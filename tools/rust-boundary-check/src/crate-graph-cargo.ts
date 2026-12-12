@@ -9,6 +9,7 @@ import {
 } from "./crate-graph.ts";
 
 export const TREE_EDGES = "normal,build";
+export const IMPORTER_FEATURES = "--no-default-features";
 const BUILDER_TARGETS = [
   "x86_64-unknown-linux-gnu",
   "aarch64-apple-darwin",
@@ -70,7 +71,12 @@ function workspacePackages(workspace: string): Pick<CrateGraph, "members" | "pac
   return { members, packages };
 }
 
-function treeOf(workspace: string, crate: string, targets: ReadonlyArray<string>) {
+function treeOf(
+  workspace: string,
+  crate: string,
+  targets: ReadonlyArray<string>,
+  features: ReadonlyArray<string>,
+) {
   const targetFlags = targets.flatMap((target) => ["--target", target]);
   return treePackages(
     run(
@@ -79,6 +85,7 @@ function treeOf(workspace: string, crate: string, targets: ReadonlyArray<string>
         "tree",
         "--package",
         crate,
+        ...features,
         "--edges",
         TREE_EDGES,
         ...targetFlags,
@@ -95,9 +102,16 @@ export function checkWorkspace(workspace: string, policy: KernelPolicy): Workspa
   const targets = checkedTargets(workspace);
   const { members, packages } = workspacePackages(workspace);
   const present = new Set(members);
-  const trees = new Map<string, ReadonlyArray<string>>();
-  for (const crate of policy.kernel) {
-    if (present.has(crate)) trees.set(crate, treeOf(workspace, crate, targets));
-  }
-  return { targets, violations: kernelViolations(policy, { members, packages, trees }) };
+  const treesOf = (crates: ReadonlyArray<string>, features: ReadonlyArray<string>) =>
+    new Map(
+      crates
+        .filter((crate) => present.has(crate))
+        .map((crate) => [crate, treeOf(workspace, crate, targets, features)] as const),
+    );
+  const trees = treesOf(policy.kernel, []);
+  const importerTrees = treesOf(policy.importer, [IMPORTER_FEATURES]);
+  return {
+    targets,
+    violations: kernelViolations(policy, { members, packages, trees, importerTrees }),
+  };
 }

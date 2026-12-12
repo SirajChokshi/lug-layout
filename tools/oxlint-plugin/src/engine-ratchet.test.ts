@@ -3,7 +3,9 @@ import {
   engineRuleScope,
   filesMoved,
   hasLintDirective,
+  primitiveWord,
   ratchetLoosening,
+  ruleEnabled,
   type EngineRatchet,
 } from "./engine-ratchet.ts";
 
@@ -235,4 +237,39 @@ describe("engineRuleScope", () => {
       expect(covered(path)).toBe(false);
     },
   );
+});
+
+describe("ruleEnabled", () => {
+  const config = {
+    rules: { "brr/no-comments": "error" },
+    overrides: [
+      { files: ["packages/domain/src/**/*.ts"], rules: { "brr/no-part-numbers": "error" } },
+      { files: ["**/*.test.ts"], rules: { "brr/no-part-numbers": "off" } },
+      { files: ["packages/render/src/**/*.ts"], rules: { "brr/no-mils": ["error"] } },
+    ],
+  };
+
+  it.each<[string, string, boolean]>([
+    ["brr/no-part-numbers", "packages/domain/src/plan/rest.ts", true],
+    ["brr/no-part-numbers", "packages/domain/src/plan/rest.test.ts", false],
+    ["brr/no-part-numbers", "packages/render/src/rest.ts", false],
+    ["brr/no-mils", "packages/render/src/rest.ts", true],
+    ["brr/no-comments", "tools/e2e/src/x.ts", true],
+  ])("reads %s on %s as %s, later overrides winning", (rule, path, enabled) => {
+    expect(ruleEnabled(config, rule, path)).toBe(enabled);
+  });
+});
+
+describe("primitiveWord", () => {
+  it.each<[string, string | null]>([
+    ["packages/client/src/edit/held-clearance.ts", "clearance"],
+    ["packages/domain/src/snap/index.ts", "snap"],
+    ["packages/sim/src/partCollision.ts", "collision"],
+    ["packages/client/src/edit/track-support.ts", "support"],
+    ["packages/client/src/edit/plan-sheet.ts", null],
+    ["packages/client/src/edit/supported-formats.ts", null],
+    ["packages/clearance/src/sheet.ts", null],
+  ])("reads %s as %s", (path, word) => {
+    expect(primitiveWord(path)).toBe(word);
+  });
 });

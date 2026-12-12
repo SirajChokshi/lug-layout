@@ -110,8 +110,8 @@ impl From<AuthoredColumns> for AuthoredIdentification {
                 line_kind: columns.excluded_line_kind,
             },
             excluded_track: AuthoredLines {
-                line: columns.excluded_track_line,
-                line_kind: columns.excluded_track_line_kind,
+                line: columns.excluded_kept_pose_line,
+                line_kind: columns.excluded_kept_pose_line_kind,
             },
             carried: CarriedParts {
                 part: columns.carried_part,

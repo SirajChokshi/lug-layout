@@ -45,9 +45,43 @@ describe("checkWorkspace", () => {
         ),
         ...crate("serde_derive", "\n[lib]\nproc-macro = true\n"),
       });
-      const policy = { kernel: ["kernel"], other: ["serde_derive"], allowed: [] };
+      const policy = {
+        kernel: ["kernel"],
+        other: ["serde_derive"],
+        allowed: [],
+        app: [],
+        importer: [],
+        partNumbers: [],
+      };
       expect(checkWorkspace(root, policy).violations).toEqual([
         { kind: "proc-macro", crate: "kernel", dependency: "serde_derive" },
+      ]);
+    },
+    CARGO_TIMEOUT_MS,
+  );
+
+  it(
+    "reads the importer without its default features, so an app crate behind one passes and a plain dependency fails",
+    () => {
+      const root = workspaceOf({
+        "Cargo.toml": '[workspace]\nresolver = "2"\nmembers = ["switched", "wired", "track"]\n',
+        ...crate(
+          "switched",
+          '\n[features]\ndefault = ["track"]\ntrack = ["dep:track"]\n\n[dependencies]\ntrack = { path = "../track", optional = true }\n',
+        ),
+        ...crate("wired", '\n[dependencies]\ntrack = { path = "../track" }\n'),
+        ...crate("track"),
+      });
+      const policy = {
+        kernel: [],
+        other: ["switched", "wired", "track"],
+        allowed: [],
+        app: ["track"],
+        importer: ["switched", "wired"],
+        partNumbers: [],
+      };
+      expect(checkWorkspace(root, policy).violations).toEqual([
+        { kind: "importer-app", crate: "wired", dependency: "track" },
       ]);
     },
     CARGO_TIMEOUT_MS,

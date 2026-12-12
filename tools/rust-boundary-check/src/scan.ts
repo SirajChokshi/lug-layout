@@ -551,7 +551,7 @@ function baseRole(
     : "source";
 }
 
-export function crateViolations(crate: CrateSources, cratesRoot: string): BoundaryViolation[] {
+function rolesAndAnalyses(crate: CrateSources, cratesRoot: string) {
   const testOnly = [...crate.files].flatMap(([path, source]) =>
     testOnlyModules(source).flatMap((name) => {
       const directory = childModuleDirectory(path);
@@ -582,7 +582,39 @@ export function crateViolations(crate: CrateSources, cratesRoot: string): Bounda
       }
     }
   }
+  return { roles, analysis };
+}
+
+export function crateViolations(crate: CrateSources, cratesRoot: string): BoundaryViolation[] {
+  const { roles, analysis } = rolesAndAnalyses(crate, cratesRoot);
   return [...crate.files].flatMap(
     ([path, source]) => analysis(path, source, roles.get(path) ?? "source").violations,
   );
+}
+
+export function crateRoles(
+  crate: CrateSources,
+  cratesRoot: string,
+): ReadonlyMap<string, RustFileRole> {
+  return rolesAndAnalyses(crate, cratesRoot).roles;
+}
+
+export interface NonTestCode {
+  readonly code: string;
+  readonly literals: ReadonlyArray<Literal>;
+}
+
+export function nonTestCode(source: string): NonTestCode {
+  const { code, literals } = lex(source);
+  const tests: Blank[] = [];
+  for (const item of testItems(code)) {
+    const last = tests.at(-1);
+    if (last === undefined || item.start >= last[1]) tests.push([item.start, item.end, false]);
+  }
+  const inTest = (offset: number): boolean =>
+    tests.some(([start, end]) => offset >= start && offset < end);
+  return {
+    code: blankOut(code, tests),
+    literals: literals.filter((literal) => !inTest(literal.start)),
+  };
 }

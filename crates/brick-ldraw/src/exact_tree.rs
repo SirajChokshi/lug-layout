@@ -465,7 +465,7 @@ pub fn flat_polygons_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
         .collect()
 }
 
-pub fn rail_surfaces_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
+pub fn top_polygons_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
     tree.polygons
         .iter()
         .filter_map(|polygon| {
