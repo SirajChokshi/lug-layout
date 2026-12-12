@@ -33274,7 +33274,7 @@ it("lists a library table placed more often than the club owns it as a warning a
       ["Club board", 1, 2, 0],
     ],
     tablesOwned: ["Warning: Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
-    panel: { errors: 2, warnings: 3 },
+    panel: { errors: 2, warnings: 4 },
     verdict: `${issueTallyText(panel)} · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
     schedule: ["Tables owned: Show table: 2 placed, 1 owned, 1 to get"],
   });

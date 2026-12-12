@@ -10,7 +10,6 @@ import {
   REAL_SET_TITLE,
   buildableAsPlanned,
   cmText,
-  issueTally,
   realSetsText,
   issueTallyText,
   planTally,

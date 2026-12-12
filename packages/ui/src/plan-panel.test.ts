@@ -544,9 +544,11 @@ it.each([
     const container = clientContainer();
     container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
     if (loading) {
-      container
-        .get(SHEET_SETS)
-        .showWorld({ load: () => new Promise<unknown>(() => undefined), save: () => undefined });
+      container.get(SHEET_SETS).showWorld({
+        load: () => new Promise<unknown>(() => undefined),
+        save: () => undefined,
+        refused: () => undefined,
+      });
     }
     const scrolled: Element[] = [];
     const scrollIntoView = vi

@@ -18,6 +18,8 @@ export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
       return "not held up";
     case "clearance":
       return "low clearance";
+    case "trainClearance":
+      return "trains don't clear it";
     case "seam":
     case "trackSeam":
       return "across a seam";
@@ -29,10 +31,16 @@ export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
       return "road doesn't join";
     case "bomMapping":
       return "no catalog id";
+    case "realElements":
+      return "never made in that colour";
+    case "realElementsUnverifiable":
+      return "colour can't be checked";
     case "unchecked":
       return "not checked";
     case "unloaded":
       return "not loaded";
+    case "leftOut":
+      return "left out";
     case "trackOpenEnd":
       return severity === "warning" ? "dead-end siding" : "open end";
     case "trackJoin":
@@ -43,6 +51,8 @@ export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
       return "unidentified track";
     case "trackReversing":
       return "reversing loop";
+    case "trackMixedPower":
+      return "mixed-power loop";
     default: {
       const unhandled: never = rule;
       throw new Error(`unhandled plan rule ${String(unhandled)}`);
