@@ -11,7 +11,7 @@ import {
   TWO_FINGER_TO_NDC_Y,
 } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -47,7 +47,7 @@ class TotallingCamera extends EditorCamera {
   panTravel = 0;
   zoom = 1;
 
-  override twoFingerMove(move: Float64Array): void {
+  override twoFingerMoveAbout(move: Float64Array): void {
     this.pans++;
     this.panTravel +=
       Math.abs((move[TWO_FINGER_TO_NDC_X] ?? 0) - (move[TWO_FINGER_FROM_NDC_X] ?? 0)) +
@@ -95,6 +95,7 @@ it("runs two-finger pinches and pans through the input controller without alloca
     container.get(TRAIN_PLAY),
     container.get(HOTBAR),
     container.get(SHOWCASE),
+    container.get(OUTCOMES),
   );
   const finger: Finger = {
     pointerId: FIRST,

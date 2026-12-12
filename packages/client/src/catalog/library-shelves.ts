@@ -12,12 +12,8 @@ const STATIONS: LibraryShelf = { id: "stations", label: "Stations" };
 const TRAINS: LibraryShelf = { id: "trains", label: "Trains" };
 export const YOUR_MODELS: LibraryShelf = { id: "yours", label: "Your models" };
 export const OTHER_SETS: LibraryShelf = { id: "other", label: "Other sets" };
-const SHELVES_AFTER_THEMES: ReadonlyArray<LibraryShelf> = [
-  STATIONS,
-  TRAINS,
-  YOUR_MODELS,
-  OTHER_SETS,
-];
+const SHELVES_BEFORE_THEMES: ReadonlyArray<LibraryShelf> = [YOUR_MODELS];
+const SHELVES_AFTER_THEMES: ReadonlyArray<LibraryShelf> = [STATIONS, TRAINS, OTHER_SETS];
 
 function themeKey(theme: ReadonlyArray<string>): string {
   return JSON.stringify(theme);
@@ -50,7 +46,9 @@ export function bundleShelving(
 }
 
 function rank(shelf: LibraryShelf): number {
-  return SHELVES_AFTER_THEMES.findIndex((after) => after.id === shelf.id);
+  const before = SHELVES_BEFORE_THEMES.findIndex(({ id }) => id === shelf.id);
+  if (before >= 0) return before - SHELVES_BEFORE_THEMES.length - 1;
+  return SHELVES_AFTER_THEMES.findIndex(({ id }) => id === shelf.id);
 }
 
 export function compareShelves(a: LibraryShelf, b: LibraryShelf): number {

@@ -78,7 +78,7 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
     derailSpeed: 0,
   });
   const cab = page.locator("section.play-panel");
-  await cab.getByLabel("Follow").uncheck();
+  await cab.locator('[data-camera="free"]').click();
   await page.locator('[data-action="fit-all"]').click();
   await editor.restingView();
   const wagonsTag = page.locator('.train-tag[data-train="2"]');

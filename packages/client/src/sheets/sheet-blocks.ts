@@ -13,6 +13,7 @@ import {
   type TextStyle,
 } from "./draw-list.ts";
 import { scaleText } from "./drawing-scale.ts";
+import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
@@ -163,6 +164,27 @@ export interface LegendEntry {
 
 const SHOWN_PROBLEMS = 8;
 const NOTE_INDENT = "  ";
+const LEFT_OFF_TITLE = "Left off this sheet";
+const LEFT_OFF_WORDS: Readonly<Record<LeftOffNote["kind"], string>> = {
+  zone: "Zone name",
+  text: "Label",
+  ruler: "Ruler length",
+};
+const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOffReason, string>>>> =
+  {
+    zone: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot on its zone",
+    },
+    text: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot where it's placed",
+    },
+    ruler: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot by its ruler",
+    },
+  };
 
 export class SheetBlocks {
   private readonly titleStyle: TextStyle;
@@ -282,12 +304,23 @@ export class SheetBlocks {
   }
 
   notes(title: string, notes: ReadonlyArray<string>, widthMm: number): Block | null {
+    return this.titledNotes([title], notes, widthMm);
+  }
+
+  private titledNotes(
+    title: ReadonlyArray<string>,
+    notes: ReadonlyArray<string>,
+    widthMm: number,
+  ): Block | null {
     if (notes.length === 0) return null;
     const { type } = this;
     const pitch = type.smallMm * LINE_SPACING;
+    const titlePitch = type.textMm * LINE_SPACING;
     const indentMm = this.typeface.widthMm(NOTE_INDENT, type.smallMm);
-    const items: DrawItem[] = [text([0, type.textMm], title, this.textBold, "notes")];
-    let y = type.textMm * LINE_SPACING;
+    const items: DrawItem[] = title.map((line, at) =>
+      text([0, type.textMm + at * titlePitch], line, this.textBold, "notes"),
+    );
+    let y = titlePitch * title.length;
     for (const note of notes) {
       const [first = "", ...more] = this.typeface.wrapped(
         `· ${note}`,
@@ -327,6 +360,17 @@ export class SheetBlocks {
 
   uncheckedNotes(verdict: SheetVerdict, widthMm: number): Block | null {
     return this.notes("Not checked yet", verdict.notChecked, widthMm);
+  }
+
+  leftOffNotes(leftOff: ReadonlyArray<LeftOffNote>, widthMm: number): Block | null {
+    return this.titledNotes(
+      this.typeface.wrapped(LEFT_OFF_TITLE, this.type.textMm, widthMm),
+      leftOff.map(
+        (note) =>
+          `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
+      ),
+      widthMm,
+    );
   }
 
   footerLines(lines: ReadonlyArray<string>, widthMm: number, style: TextStyle = this.small): Block {

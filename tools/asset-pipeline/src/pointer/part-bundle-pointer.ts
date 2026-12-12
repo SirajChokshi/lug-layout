@@ -2,11 +2,8 @@ import { BundleLod } from "@brr/schema/bundle";
 import {
   BUNDLE_POINTER_CACHE_CONTROL,
   BUNDLE_POINTER_FILE,
-  BundleManifestFile,
   BundlePointer,
 } from "@brr/schema/bundle-pointer";
-import { readFile } from "node:fs/promises";
-import * as v from "valibot";
 import type { ObjectReader } from "../library/ldraw-library.ts";
 import {
   decodeJsonFile,
@@ -18,8 +15,6 @@ import { referencedDigest, referencedNames } from "../publication/referenced-nam
 import { BUNDLE_FILE_EXTENSIONS, isContentAddressed } from "../remote-bundle.ts";
 
 const JSON_EXTENSION = ".json";
-
-const BundleFallback = v.strictObject({ manifest_file: BundleManifestFile });
 
 function namesIn(key: string, bytes: Uint8Array): Set<string> {
   let json: unknown;
@@ -86,7 +81,7 @@ async function manifestReferences(
   return { indexes, files };
 }
 
-export function partBundlePointer(fallbackPath: string): PointerAdapter<string> {
+export function partBundlePointer(): PointerAdapter<string> {
   return {
     key: BUNDLE_POINTER_FILE,
     prefixes: BundleLod.options.map((lod) => `${lod}/`),
@@ -102,8 +97,6 @@ export function partBundlePointer(fallbackPath: string): PointerAdapter<string> 
     sameManifest: (a, b) => a === b,
     describeManifest: (manifestFile) => manifestFile,
     references: manifestReferences,
-    retained: async () => [
-      decodeJsonFile(BundleFallback, await readFile(fallbackPath), fallbackPath).manifest_file,
-    ],
+    retained: async () => [],
   };
 }

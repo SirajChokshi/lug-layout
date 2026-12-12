@@ -245,7 +245,7 @@ it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
 });
 
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
-  it("comes back exactly after zooming, panning, orbiting and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
+  it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
     const camera = settledCamera("orbit");
     camera.orbit(140, -60);
     const entered = ray(camera, 0, 0).slice(3);
@@ -260,18 +260,58 @@ describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mo
     camera.step(SETTLED_MS * 3);
     camera.zoomAt(0.3, 0.2, -1.1);
     camera.grabPan(0, 0, 0.4, -0.3);
-    camera.orbit(-300, 80);
+    camera.orbit(-1400, 80);
     camera.resume(captured);
     camera.step(SETTLED_MS * 3 + 1);
     camera.step(SETTLED_MS * 4);
     const after = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+    const resumedView = camera.savedView();
     camera.setMode("orbit");
     camera.step(SETTLED_MS * 4 + 1);
     camera.step(SETTLED_MS * 5);
     const left = ray(camera, 0, 0).slice(3);
 
+    expect(resumedView).toEqual(captured.pose);
     after.flat().forEach((value, i) => expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 6));
     left.forEach((component, i) => expect(component).toBeCloseTo(entered[i] ?? NaN, 9));
+  });
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("in the %s view, a point's screen position", (mode) => {
+  it.each([
+    [0, 0],
+    [0.7, -0.4],
+    [-0.55, 0.3],
+  ])("is where the ray through it lands, at %d, %d", (ndcX, ndcY) => {
+    const camera = settledCamera(mode);
+    camera.orbit(90, -30);
+    camera.step(SETTLED_MS * 2);
+    const [x, z] = ground(camera, ndcX, ndcY);
+    const out = new Float64Array(2);
+
+    expect(camera.ndcOf(x, 0, z, out)).toBe(true);
+    expect(out[0]).toBeCloseTo(ndcX, 9);
+    expect(out[1]).toBeCloseTo(ndcY, 9);
+  });
+
+  it("holds still while a point stays in the middle of the uncovered area, and centres it there once it leaves", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(0, 0, 320, 0);
+    const resting = camera.savedView();
+    const [insideX, insideZ] = ground(camera, -0.25, 0.1);
+    camera.keepInView(insideX, 0, insideZ, 0.6);
+    camera.step(SETTLED_MS * 2);
+    const held = camera.savedView();
+    const [outsideX, outsideZ] = ground(camera, -0.9, -0.85);
+    camera.keepInView(outsideX, 0, outsideZ, 0.6);
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    const out = new Float64Array(2);
+    camera.ndcOf(outsideX, 0, outsideZ, out);
+
+    expect(held).toEqual(resting);
+    expect(out[0]).toBeCloseTo(-320 / WIDTH_PX, 6);
+    expect(out[1]).toBeCloseTo(0, 6);
   });
 });
 

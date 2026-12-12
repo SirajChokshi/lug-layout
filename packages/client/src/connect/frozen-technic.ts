@@ -1,5 +1,6 @@
 import { modelTechnic, type PartInstances, type TechnicSet } from "@brr/domain";
 import type { PartTechnic } from "@brr/schema/bundle";
+import { boxesInLdu, type PartBoxes } from "./part-boxes.ts";
 
 export class FrozenTechnic implements TechnicSet {
   readonly #itemOfInstance: Int32Array;
@@ -83,8 +84,8 @@ export class FrozenTechnic implements TechnicSet {
   static ofParts(
     parts: ReadonlyArray<PartTechnic | null>,
     instances: PartInstances,
-    boxes: ArrayLike<number>,
+    boxes: PartBoxes,
   ): FrozenTechnic {
-    return new FrozenTechnic(parts, instances, boxes);
+    return new FrozenTechnic(parts, instances, boxesInLdu(boxes));
   }
 }

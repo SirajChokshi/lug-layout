@@ -24,15 +24,15 @@ const MOUSE: Pointer = {
   rest: (button) => button.hover(),
 };
 
-async function openStationStop(page: Page, pointer: Pointer): Promise<void> {
+async function openStationStreet(page: Page, pointer: Pointer): Promise<void> {
   await page.goto("/?api=webgl2");
   await expect(page.locator(".welcome")).toBeVisible({ timeout: READY_TIMEOUT_MS });
-  await pointer.press(page.locator('.welcome [data-starter="station-stop"]'));
+  await pointer.press(page.locator('.welcome [data-starter="station-street"]'));
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
 }
 
 async function expectHints(page: Page, pointer: Pointer, shown: Shown): Promise<void> {
-  await openStationStop(page, pointer);
+  await openStationStreet(page, pointer);
   const measure = page.locator('.toolstrip [data-action="measure"]');
   await pointer.rest(measure);
   await shown(measure.locator(".tool-tip"));

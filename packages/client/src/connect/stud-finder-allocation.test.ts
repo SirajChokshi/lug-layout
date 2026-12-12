@@ -1,7 +1,8 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { LatticeStudFinder, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
+import { ConnectionSolver, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import {
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
@@ -82,8 +84,9 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
     return search.model(tables, placeable.partTransforms, []);
   };
   const plate = await connectors(outcome.item.id);
-  const finder = new LatticeStudFinder(container.get(SNAP_MATING));
-  finder.insert(await connectors(BASEPLATE), ON_THE_ORIGIN, BASEPLATE_OWNER);
+  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  const solver = new ConnectionSolver(container.get(SNAP_MATING), ["studs"]).useKernel(kernel);
+  solver.insert(await connectors(BASEPLATE), ON_THE_ORIGIN, BASEPLATE_OWNER);
   const report = new MateReport();
   let studs = 0;
   let held = 0;
@@ -91,11 +94,8 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
     for (let m = 0; m < moves; m++) {
       const pose = HELD_POSES[held] ?? ON_THE_ORIGIN;
       held = (held + 1) % HELD_POSES.length;
-      studs = finder.count(plate, pose);
-      for (let r = 0; r < MATE_REPORTS_PER_HELD_MOVE; r++) {
-        report.clear();
-        finder.mates(plate, pose, report);
-      }
+      studs = solver.denseVotes(plate, pose);
+      for (let r = 0; r < MATE_REPORTS_PER_HELD_MOVE; r++) solver.evaluate(plate, pose, report);
     }
   };
 

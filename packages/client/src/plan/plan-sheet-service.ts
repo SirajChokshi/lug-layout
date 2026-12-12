@@ -14,7 +14,7 @@ import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
-import type { IBomSource } from "../bom/bom-service.ts";
+import type { BillOfMaterials, IBomService, IBomSource } from "../bom/bom-service.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
@@ -35,6 +35,7 @@ import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
+  BOM_SERVICE,
   EVENT_DETAILS,
   NEXT_TASK,
   PDF_SHEET_WRITER,
@@ -48,6 +49,7 @@ import type {
   PlanSheet,
   SheetEvent,
   SheetPartsList,
+  SheetNote,
   SheetPlacement,
   SheetProblem,
   SheetVerdict,
@@ -67,6 +69,7 @@ export interface PlanSheetShapes {
 
 export interface IPlanSheetSource extends IBomSource {
   planSheetShapes(): PlanSheetShapes;
+  planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
 }
 
@@ -75,7 +78,7 @@ export type SheetDownload =
   | { readonly ok: false; readonly refused: ReadonlyArray<string> };
 
 export interface IPlanSheetService {
-  printable(source: IPlanSheetSource, planId: string): string;
+  printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
   download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
   downloadAll(
     source: IPlanSheetSource,
@@ -180,13 +183,15 @@ function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<She
   }));
 }
 
-function partsListOf(source: IBomSource, planId: string): SheetPartsList {
-  const bom = source.bomInput({ kind: "plan", planId });
+function sheetPartsList(planId: string, bom: BillOfMaterials): SheetPartsList {
+  if (bom.scope.kind !== "plan" || bom.scope.planId !== planId) {
+    throw new Error(`plan ${planId}'s sheet was given another scope's parts list`);
+  }
   return {
     placements: bom.placements,
-    parts: bom.counter.total(),
-    lines: bom.counter.lines().length,
-    uncounted: bom.uncounted.length,
+    parts: bom.listed.parts,
+    lines: bom.listed.lines,
+    uncounted: bom.notCounted.length,
   };
 }
 
@@ -217,12 +222,13 @@ export class PlanSheetService implements IPlanSheetService {
     @inject(SVG_SHEET_WRITER) private readonly svg: ISvgSheetWriter,
     @inject(PDF_SHEET_WRITER) private readonly pdf: ISheetWriter,
     @inject(PNG_SHEET_WRITER) private readonly png: ISheetWriter,
+    @inject(BOM_SERVICE) private readonly boms: IBomService,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(NEXT_TASK) private readonly nextTask: NextTask,
   ) {}
 
-  printable(source: IPlanSheetSource, planId: string): string {
-    const sheet = this.sheetOf(source, planId);
+  printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string {
+    const sheet = this.sheetOf(source, planId, this.checked(planId) ? partsList : null);
     const { pages, description } = this.composer.compose(
       sheet,
       { kind: "whole" },
@@ -241,7 +247,7 @@ export class PlanSheetService implements IPlanSheetService {
     planId: string,
     request: SheetRequest,
   ): Promise<SheetDownload> {
-    const sheet = this.sheetOf(source, planId);
+    const sheet = await this.builtSheet(source, planId);
     await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
     await this.nextTask();
@@ -259,7 +265,7 @@ export class PlanSheetService implements IPlanSheetService {
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
   ): Promise<SheetDownload> {
-    const sheet = this.sheetOf(source, planId);
+    const sheet = await this.builtSheet(source, planId);
     const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
     for (const request of requests) {
       await this.nextTask();
@@ -307,7 +313,22 @@ export class PlanSheetService implements IPlanSheetService {
     }
   }
 
-  private sheetOf(source: IPlanSheetSource, planId: string): PlanSheet {
+  private checked(planId: string): boolean {
+    return !this.plans.issues(planId).some((issue) => issue.rule === "unchecked");
+  }
+
+  private async builtSheet(source: IPlanSheetSource, planId: string): Promise<PlanSheet> {
+    const partsList = this.checked(planId)
+      ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
+      : null;
+    return this.sheetOf(source, planId, partsList);
+  }
+
+  private sheetOf(
+    source: IPlanSheetSource,
+    planId: string,
+    partsList: BillOfMaterials | null,
+  ): PlanSheet {
     const plans = this.plans;
     const region = plans.plans().find((plan) => plan.id === planId);
     if (!region) throw new Error(`no plan ${planId}`);
@@ -332,7 +353,7 @@ export class PlanSheetService implements IPlanSheetService {
         const segment = rows.segmentOf(row);
         return {
           segment,
-          name: rows.nameOf(row),
+          name: `${rows.refOf(row)}\u0000${rows.nameOf(row)}`,
           run: runOfRow.get(row) ?? NO_ROW,
           box: {
             minX: rows.minX(row),
@@ -390,7 +411,8 @@ export class PlanSheetService implements IPlanSheetService {
       roadway,
       ramps: shapes.crossingRamps.filter((ramp) => rectsOverlap(ringsBounds(ramp), view.room)),
       placements,
-      partsList: unchecked === null ? partsListOf(source, planId) : null,
+      notes: source.planSheetNotes(),
+      partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, [
         ...sheetProblems(issues, numberOf, sheetNameOf),
         ...shortfallProblems(shortfalls),

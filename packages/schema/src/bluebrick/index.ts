@@ -1,7 +1,7 @@
-import { isCanonicalExactDecimalText } from "@brr/math";
+import { ZETA16_COEFFICIENT_COUNT, ZETA16_ORDER, isCanonicalExactDecimalText } from "@brr/math";
 import * as v from "valibot";
 
-export const BLUEBRICK_NEWEST_FORMAT = 9;
+const BLUEBRICK_NEWEST_FORMAT = 9;
 const OPAQUE_PERCENT = 100;
 const UINT32_MAX = 0xffff_ffff;
 const RGB_MAX = 0xff_ffff;
@@ -27,13 +27,13 @@ export const BlueBrickDecimal = v.pipe(
 );
 export type BlueBrickDecimal = v.InferOutput<typeof BlueBrickDecimal>;
 
-export const BlueBrickId = v.pipe(
+const BlueBrickId = v.pipe(
   v.string(),
   v.regex(/^(?:0|[1-9]\d*)$/u, "must be a whole number written canonically"),
   v.check((id) => BigInt(id) <= UINT64_MAX, "must fit in 64 bits"),
   v.description("a BlueBrick item id: an unsigned 64-bit integer, kept as text"),
 );
-export type BlueBrickId = v.InferOutput<typeof BlueBrickId>;
+type BlueBrickId = v.InferOutput<typeof BlueBrickId>;
 
 export const BlueBrickColor = v.variant("kind", [
   v.strictObject({ kind: v.literal("named"), name: v.string() }),
@@ -44,7 +44,7 @@ export const BlueBrickColor = v.variant("kind", [
 ]);
 export type BlueBrickColor = v.InferOutput<typeof BlueBrickColor>;
 
-export const BlueBrickFont = v.strictObject({
+const BlueBrickFont = v.strictObject({
   family: v.string(),
   size: Finite,
   bold: v.boolean(),
@@ -52,35 +52,35 @@ export const BlueBrickFont = v.strictObject({
   underline: v.boolean(),
   strikeout: v.boolean(),
 });
-export type BlueBrickFont = v.InferOutput<typeof BlueBrickFont>;
+type BlueBrickFont = v.InferOutput<typeof BlueBrickFont>;
 
-export const BlueBrickRect = v.strictObject({
+const BlueBrickRect = v.strictObject({
   x: BlueBrickDecimal,
   y: BlueBrickDecimal,
   width: BlueBrickDecimal,
   height: BlueBrickDecimal,
 });
-export type BlueBrickRect = v.InferOutput<typeof BlueBrickRect>;
+type BlueBrickRect = v.InferOutput<typeof BlueBrickRect>;
 
 export const BlueBrickPoint = v.strictObject({ x: BlueBrickDecimal, y: BlueBrickDecimal });
 export type BlueBrickPoint = v.InferOutput<typeof BlueBrickPoint>;
 
-export const BlueBrickConnectionRef = v.strictObject({
+const BlueBrickConnectionRef = v.strictObject({
   layer: Index,
   brick: Index,
   connection: Index,
 });
-export type BlueBrickConnectionRef = v.InferOutput<typeof BlueBrickConnectionRef>;
+type BlueBrickConnectionRef = v.InferOutput<typeof BlueBrickConnectionRef>;
 
 export const BlueBrickBrickRef = v.strictObject({ layer: Index, brick: Index });
 export type BlueBrickBrickRef = v.InferOutput<typeof BlueBrickBrickRef>;
 
-export const BlueBrickGroup = v.strictObject({
+const BlueBrickGroup = v.strictObject({
   id: BlueBrickId,
   part: v.nullable(v.string()),
   parent: v.nullable(Index),
 });
-export type BlueBrickGroup = v.InferOutput<typeof BlueBrickGroup>;
+type BlueBrickGroup = v.InferOutput<typeof BlueBrickGroup>;
 
 const LayerEntries = {
   id: v.nullable(BlueBrickId),
@@ -95,7 +95,7 @@ const LayerEntries = {
 const IndexLabels = v.picklist(["letters", "numbers"]);
 const Stroke = v.strictObject({ color: BlueBrickColor, thickness: Finite });
 
-export const BlueBrickGridLayer = v.strictObject({
+const BlueBrickGridLayer = v.strictObject({
   ...LayerEntries,
   kind: v.literal("grid"),
   lines: Stroke,
@@ -113,15 +113,15 @@ export const BlueBrickGridLayer = v.strictObject({
     origin: v.strictObject({ x: Integer, y: Integer }),
   }),
 });
-export type BlueBrickGridLayer = v.InferOutput<typeof BlueBrickGridLayer>;
+type BlueBrickGridLayer = v.InferOutput<typeof BlueBrickGridLayer>;
 
-export const BlueBrickConnection = v.strictObject({
+const BlueBrickConnection = v.strictObject({
   id: BlueBrickId,
   link: v.nullable(BlueBrickConnectionRef),
 });
-export type BlueBrickConnection = v.InferOutput<typeof BlueBrickConnection>;
+type BlueBrickConnection = v.InferOutput<typeof BlueBrickConnection>;
 
-export const BlueBrickBrick = v.strictObject({
+const BlueBrickBrick = v.strictObject({
   id: v.nullable(BlueBrickId),
   part: v.string(),
   area: BlueBrickRect,
@@ -131,7 +131,7 @@ export const BlueBrickBrick = v.strictObject({
   group: v.nullable(Index),
   connections: list(BlueBrickConnection),
 });
-export type BlueBrickBrick = v.InferOutput<typeof BlueBrickBrick>;
+type BlueBrickBrick = v.InferOutput<typeof BlueBrickBrick>;
 
 export const BlueBrickBrickLayer = v.strictObject({
   ...LayerEntries,
@@ -167,13 +167,13 @@ export const BlueBrickTextCell = v.strictObject({
 });
 export type BlueBrickTextCell = v.InferOutput<typeof BlueBrickTextCell>;
 
-export const BlueBrickTextLayer = v.strictObject({
+const BlueBrickTextLayer = v.strictObject({
   ...LayerEntries,
   kind: v.literal("text"),
   texts: list(BlueBrickTextCell),
   groups: list(BlueBrickGroup),
 });
-export type BlueBrickTextLayer = v.InferOutput<typeof BlueBrickTextLayer>;
+type BlueBrickTextLayer = v.InferOutput<typeof BlueBrickTextLayer>;
 
 const RulerEntries = {
   area: BlueBrickRect,
@@ -213,13 +213,13 @@ export const BlueBrickRuler = v.variant("shape", [
 ]);
 export type BlueBrickRuler = v.InferOutput<typeof BlueBrickRuler>;
 
-export const BlueBrickRulerLayer = v.strictObject({
+const BlueBrickRulerLayer = v.strictObject({
   ...LayerEntries,
   kind: v.literal("ruler"),
   rulers: list(BlueBrickRuler),
   groups: list(BlueBrickGroup),
 });
-export type BlueBrickRulerLayer = v.InferOutput<typeof BlueBrickRulerLayer>;
+type BlueBrickRulerLayer = v.InferOutput<typeof BlueBrickRulerLayer>;
 
 export const BlueBrickLayer = v.variant("kind", [
   BlueBrickGridLayer,
@@ -230,7 +230,7 @@ export const BlueBrickLayer = v.variant("kind", [
 ]);
 export type BlueBrickLayer = v.InferOutput<typeof BlueBrickLayer>;
 
-export const BlueBrickReadIssue = v.variant("kind", [
+const BlueBrickReadIssue = v.variant("kind", [
   v.strictObject({ kind: v.literal("skippedLayer"), position: Index, layerType: v.string() }),
   v.strictObject({
     kind: v.literal("duplicateId"),
@@ -257,7 +257,7 @@ export const BlueBrickReadIssue = v.variant("kind", [
     target: BlueBrickId,
   }),
 ]);
-export type BlueBrickReadIssue = v.InferOutput<typeof BlueBrickReadIssue>;
+type BlueBrickReadIssue = v.InferOutput<typeof BlueBrickReadIssue>;
 
 const BlueBrickMapShape = v.strictObject({
   version: v.pipe(Integer, v.minValue(0), v.maxValue(BLUEBRICK_NEWEST_FORMAT)),
@@ -411,8 +411,8 @@ export const BlueBrickMap = v.pipe(
 );
 export type BlueBrickMap = v.InferOutput<typeof BlueBrickMap>;
 
-export const BlueBrickRejectionKind = v.picklist(["notXml", "notMap", "newerVersion", "malformed"]);
-export type BlueBrickRejectionKind = v.InferOutput<typeof BlueBrickRejectionKind>;
+const BlueBrickRejectionKind = v.picklist(["notXml", "notMap", "newerVersion", "malformed"]);
+type BlueBrickRejectionKind = v.InferOutput<typeof BlueBrickRejectionKind>;
 
 export const BlueBrickRead = v.variant("status", [
   v.strictObject({ status: v.literal("read"), map: BlueBrickMap }),
@@ -423,3 +423,156 @@ export const BlueBrickRead = v.variant("status", [
   }),
 ]);
 export type BlueBrickRead = v.InferOutput<typeof BlueBrickRead>;
+
+const IntegerText = v.pipe(v.string(), v.regex(/^-?\d+$/u));
+const Studs = v.pipe(Finite, v.minValue(0));
+
+export const BlueBrickPose = v.strictObject({
+  coefficients: v.pipe(v.array(IntegerText), v.length(ZETA16_COEFFICIENT_COUNT), v.readonly()),
+  heading: v.pipe(Integer, v.minValue(0), v.maxValue(ZETA16_ORDER - 1)),
+});
+export type BlueBrickPose = v.InferOutput<typeof BlueBrickPose>;
+
+export const BlueBrickRelayTarget = v.variant("kind", [
+  v.strictObject({ kind: v.literal("track"), layer: Index, brick: Index, piece: Index }),
+  v.strictObject({ kind: v.literal("part"), layer: Index, brick: Index, part: Index }),
+]);
+export type BlueBrickRelayTarget = v.InferOutput<typeof BlueBrickRelayTarget>;
+
+export const BlueBrickRelayPiece = v.strictObject({
+  connectors: list(
+    v.strictObject({
+      coefficients: v.pipe(v.array(IntegerText), v.length(ZETA16_COEFFICIENT_COUNT), v.readonly()),
+      heading: Integer,
+    }),
+  ),
+  hull: v.pipe(
+    list(Finite),
+    v.check((hull) => hull.length % 2 === 0, "must hold x, z pairs"),
+  ),
+  frame: v.pipe(v.tuple([Finite, Finite]), v.readonly()),
+});
+export type BlueBrickRelayPiece = v.InferOutput<typeof BlueBrickRelayPiece>;
+
+export const BlueBrickRelayPart = v.strictObject({
+  plan: v.pipe(
+    v.tuple([Finite, Finite, Finite, Finite]),
+    v.readonly(),
+    v.description("the placeable's plan box in its own frame, LDU: min x, min z, max x, max z"),
+  ),
+});
+export type BlueBrickRelayPart = v.InferOutput<typeof BlueBrickRelayPart>;
+
+export const BlueBrickRelayQuery = v.strictObject({
+  targets: list(BlueBrickRelayTarget),
+  pieces: list(BlueBrickRelayPiece),
+  parts: list(BlueBrickRelayPart),
+});
+export type BlueBrickRelayQuery = v.InferOutput<typeof BlueBrickRelayQuery>;
+
+export const BlueBrickRelayIssue = v.variant("kind", [
+  v.strictObject({
+    kind: v.literal("unpaired"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+  }),
+  v.strictObject({
+    kind: v.literal("ambiguous"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+  }),
+  v.strictObject({
+    kind: v.literal("notClosing"),
+    from: BlueBrickConnectionRef,
+    to: BlueBrickConnectionRef,
+    gapStuds: Studs,
+  }),
+  v.strictObject({
+    kind: v.literal("altitude"),
+    brick: BlueBrickBrickRef,
+    altitude: BlueBrickDecimal,
+  }),
+  v.strictObject({
+    kind: v.literal("notQuarterTurn"),
+    brick: BlueBrickBrickRef,
+    orientation: BlueBrickDecimal,
+  }),
+]);
+export type BlueBrickRelayIssue = v.InferOutput<typeof BlueBrickRelayIssue>;
+
+export const BlueBrickRelay = v.strictObject({
+  components: list(
+    v.strictObject({
+      pieces: v.pipe(
+        list(
+          v.strictObject({
+            brick: BlueBrickBrickRef,
+            piece: Index,
+            placement: BlueBrickPose,
+            shiftStuds: Studs,
+          }),
+        ),
+        v.minLength(1),
+      ),
+      turnDegrees: Finite,
+      shiftStuds: Studs,
+    }),
+  ),
+  parts: list(
+    v.strictObject({
+      brick: BlueBrickBrickRef,
+      part: Index,
+      x: Integer,
+      z: Integer,
+      rot: v.picklist([0, 1, 2, 3]),
+      shiftStuds: Studs,
+    }),
+  ),
+  issues: list(BlueBrickRelayIssue),
+});
+export type BlueBrickRelay = v.InferOutput<typeof BlueBrickRelay>;
+
+export const BlueBrickRelayed = v.variant("status", [
+  v.strictObject({ status: v.literal("relayed"), relay: BlueBrickRelay }),
+  v.strictObject({
+    status: v.literal("rejected"),
+    kind: BlueBrickRejectionKind,
+    message: v.string(),
+  }),
+]);
+export type BlueBrickRelayed = v.InferOutput<typeof BlueBrickRelayed>;
+
+const Sha256 = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u, "must be a SHA-256 in hex"));
+
+export const BlueBrickAliasProvenance = v.strictObject({
+  repo: v.string(),
+  commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/u, "must be a full commit SHA")),
+  path: v.string(),
+  sha256: Sha256,
+  description: v.string(),
+  imageUrl: v.string(),
+});
+export type BlueBrickAliasProvenance = v.InferOutput<typeof BlueBrickAliasProvenance>;
+
+export const BlueBrickAlias = v.strictObject({
+  id: v.pipe(v.string(), v.nonEmpty()),
+  part: v.pipe(v.string(), v.startsWith("ldraw:")),
+  bricklink: v.pipe(v.string(), v.nonEmpty()),
+  bluebrick: BlueBrickAliasProvenance,
+});
+export type BlueBrickAlias = v.InferOutput<typeof BlueBrickAlias>;
+
+export const BLUEBRICK_ALIAS_FORMAT = 1;
+
+export const BlueBrickAliasFile = v.pipe(
+  v.strictObject({
+    format: v.literal(BLUEBRICK_ALIAS_FORMAT),
+    rule: v.string(),
+    aliases: list(BlueBrickAlias),
+  }),
+  v.check(
+    ({ aliases }) => new Set(aliases.map((alias) => alias.id)).size === aliases.length,
+    "names each BlueBrick part number once",
+  ),
+);
+export type BlueBrickAliasFile = v.InferOutput<typeof BlueBrickAliasFile>;

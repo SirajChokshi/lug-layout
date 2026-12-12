@@ -7,12 +7,15 @@ import {
   MM_PER_STUD,
   OBSTACLE_KINDS,
   UNSTATED_OBSTACLE_KIND,
+  REAL_SET_TITLE,
   buildableAsPlanned,
   cmText,
   issueTally,
+  realSetsText,
   issueTallyText,
   planTally,
   lduFromMm,
+  loopKey,
   lowestFreePlanName,
   placedTableCounts,
   placementKeyText,
@@ -35,7 +38,6 @@ import {
   type MmRect,
   type PlanIssue,
   type PlanRegion,
-  type PlanRuleId,
   type PlacementKey,
   type PlanTable,
   type SeamTally,
@@ -58,6 +60,17 @@ import {
   type RefObject,
 } from "react";
 import { downloadBlob } from "./download.ts";
+import {
+  CHECKED_RULES,
+  checkIssues,
+  NO_ISSUES,
+  type IssuesByRule,
+  type CheckRow,
+  type CheckWords,
+  checkRow,
+  checkWords,
+  tallyClass,
+} from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
@@ -387,11 +400,6 @@ function PlanItems({
       {open && children}
     </details>
   );
-}
-
-function tallyClass({ errors, warnings }: IssueTally): string {
-  if (errors > 0) return "plan-errors";
-  return warnings > 0 ? "plan-warnings" : "plan-ok";
 }
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
@@ -1002,84 +1010,6 @@ function VenueEditors({
   );
 }
 
-type CheckedRule = Exclude<PlanRuleId, "unchecked">;
-
-interface CheckWords {
-  readonly passing: string;
-  readonly failing: string;
-}
-
-const PLAN_CHECKS = {
-  footprint: { passing: "Room and tables", failing: "Room and table problems" },
-  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
-  fit: { passing: "On the tables", failing: "Not on the tables" },
-  unsupported: { passing: "Supported", failing: "Unsupported" },
-  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
-  seam: { passing: "Clear of seams", failing: "Across table seams" },
-  reach: { passing: "Within reach", failing: "Out of reach" },
-  overlap: { passing: "No overlaps", failing: "Overlaps" },
-  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
-  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
-  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
-  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
-  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
-  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
-  trackUnidentified: {
-    passing: "Model track on exact poses",
-    failing: "Model track off exact poses",
-  },
-  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
-  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
-  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
-} satisfies Record<CheckedRule, CheckWords>;
-
-const FOLDED_INTO: Partial<Record<CheckedRule, CheckedRule>> = { trackSeam: "seam" };
-
-function isCheckedRule(rule: string): rule is CheckedRule {
-  return rule in PLAN_CHECKS;
-}
-
-const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS)
-  .filter(isCheckedRule)
-  .filter((rule) => FOLDED_INTO[rule] === undefined);
-
-function rulesOfCheck(check: CheckedRule): ReadonlyArray<CheckedRule> {
-  return [
-    check,
-    ...Object.keys(FOLDED_INTO)
-      .filter(isCheckedRule)
-      .filter((rule) => FOLDED_INTO[rule] === check),
-  ];
-}
-
-function checkIssues(byRule: IssuesByRule, check: CheckedRule): ReadonlyArray<PlanIssue> {
-  return rulesOfCheck(check).flatMap((rule) => byRule.get(rule) ?? NO_ISSUES);
-}
-
-const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
-
-type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
-
-interface CheckRow {
-  readonly rule: CheckedRule;
-  readonly issues: ReadonlyArray<PlanIssue>;
-  readonly tally: IssueTally;
-  readonly words: string;
-}
-
-function checkWords({ passing, failing }: CheckWords, issueCount: number): string {
-  return issueCount === 0 ? passing : failing;
-}
-
-function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  return {
-    rule,
-    issues,
-    tally: issueTally(issues),
-    words: checkWords(PLAN_CHECKS[rule], issues.length),
-  };
-}
-
 function failingRank({ tally }: CheckRow): number {
   if (tally.errors > 0) return 0;
   return tally.warnings > 0 ? 1 : 2;
@@ -1107,6 +1037,9 @@ function endMarkAction(kind: EndMark): string {
 }
 
 type MarkEnd = (issue: PlanIssue, kind: EndMark) => void;
+type MarkLoop = (issue: PlanIssue, isolated: boolean) => void;
+
+const MARK_LOOP_ISOLATED = "Mark as isolated (insulated section or auto-reverser)";
 
 type PlanItem = NonNullable<PlanIssue["item"]>;
 
@@ -1203,18 +1136,42 @@ function worstSeverity(issues: ReadonlyArray<PlanIssue>): IssueSeverity {
   return issues.some((issue) => issue.severity === "error") ? "error" : "warning";
 }
 
+function LoopActions({
+  issue,
+  onMarkLoop,
+}: {
+  readonly issue: PlanIssue;
+  readonly onMarkLoop: MarkLoop;
+}) {
+  const isolated = issue.loop?.isolated === true;
+  return (
+    <span className="plan-end-actions">
+      {isolated && <span className="plan-note">Marked as isolated</span>}
+      <button
+        type="button"
+        data-action={isolated ? "unmark-loop" : "mark-loop-isolated"}
+        onClick={() => onMarkLoop(issue, !isolated)}
+      >
+        {isolated ? "Unmark" : MARK_LOOP_ISOLATED}
+      </button>
+    </span>
+  );
+}
+
 function IssueRow({
   issue,
   selected,
   currentRow,
   onShow,
   onMarkEnd,
+  onMarkLoop,
 }: {
   readonly issue: PlanIssue;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd | undefined;
+  readonly onMarkLoop?: MarkLoop | undefined;
 }) {
   const { item } = issue;
   const current = coversExactly(selected, issue.placements);
@@ -1261,6 +1218,7 @@ function IssueRow({
           ))}
         </span>
       )}
+      {issue.loop && onMarkLoop && <LoopActions issue={issue} onMarkLoop={onMarkLoop} />}
     </li>
   );
 }
@@ -1337,12 +1295,14 @@ function IssueRows({
   currentRow,
   onShow,
   onMarkEnd,
+  onMarkLoop,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
+  readonly onMarkLoop?: MarkLoop;
 }) {
   if (issues.length === 0) return null;
   return (
@@ -1356,6 +1316,7 @@ function IssueRows({
             currentRow={currentRow}
             onShow={onShow}
             onMarkEnd={onMarkEnd}
+            onMarkLoop={onMarkLoop}
           />
         ) : (
           <IssueGroupRow
@@ -1397,6 +1358,32 @@ function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly
         </ul>
       )}
     </li>
+  );
+}
+
+function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+  const stale = plans.isolatedLoops(plan.id).filter((loop) => loop.stale);
+  if (stale.length === 0) return null;
+  return (
+    <ul className="plan-marked-list">
+      {stale.map((loop) => (
+        <li key={loopKey(loop.pieces)} data-stale-loop={loop.pieces.length}>
+          <span>
+            A loop of {counted(loop.pieces.length, "placement", "placements")} marked as isolated:
+            no reversing loop is made of those placements now, so the mark doesn&apos;t apply
+          </span>
+          <span className="plan-end-actions">
+            <button
+              type="button"
+              data-action="unmark-loop"
+              onClick={() => plans.markLoopIsolated(plan.id, loop.pieces, false)}
+            >
+              Unmark
+            </button>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1531,6 +1518,7 @@ function PlanChecks({
   const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
+  const realSets = realSetsText(plans.realSets(planId));
   const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
   const selected = new Set(editor.selectedPlacements().map(placementKeyText));
   const section = useRef<HTMLElement>(null);
@@ -1546,6 +1534,9 @@ function PlanChecks({
   };
   const markEnd: MarkEnd = (issue, kind) => {
     if (issue.end) plans.markEnd(planId, issue.end, kind);
+  };
+  const markLoop: MarkLoop = (issue, isolated) => {
+    if (issue.loop) plans.markLoopIsolated(planId, issue.loop.pieces, isolated);
   };
   return (
     <section className="plan-section" aria-label="Plan issues" ref={section}>
@@ -1580,12 +1571,14 @@ function PlanChecks({
             {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
             {rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
             {rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
+            {rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
             <IssueRows
               issues={ruleIssues}
               selected={selected}
               currentRow={currentRow}
               onShow={show}
               {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
+              {...(rule === "trackReversing" ? { onMarkLoop: markLoop } : {})}
             />
           </li>
         ))}
@@ -1593,6 +1586,11 @@ function PlanChecks({
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
+        {realSets !== null && (
+          <li className="plan-note" data-real-sets={plans.realSets(planId).length}>
+            {REAL_SET_TITLE}: {realSets}
           </li>
         )}
       </ul>
@@ -1707,6 +1705,12 @@ function ActivePlan({
             · {plans.unloadedCount(plan.id)} not loaded
           </span>
         )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
@@ -1763,40 +1767,46 @@ function PlanFiles({
     if (!file) return;
     void file
       .arrayBuffer()
-      .then((buffer) => editor.openPlan(new Uint8Array(buffer)))
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         field.value = "";
       });
   };
   return (
-    <div className="plan-actions" role="group" aria-label="Plan files">
-      {plan && (
+    <>
+      <div className="plan-actions" role="group" aria-label="Plan files">
+        {plan && (
+          <button
+            type="button"
+            data-action="save-plan"
+            disabled={!ready}
+            onClick={() => onSave(plan.id)}
+          >
+            Save plan file
+          </button>
+        )}
         <button
           type="button"
-          data-action="save-plan"
-          disabled={!ready}
-          onClick={() => onSave(plan.id)}
+          data-action="open-plan"
+          disabled={!ready || readOnly}
+          onClick={() => input.current?.click()}
         >
-          Save plan file
+          Open plan file
         </button>
-      )}
-      <button
-        type="button"
-        data-action="open-plan"
-        disabled={!ready || readOnly}
-        onClick={() => input.current?.click()}
-      >
-        Open plan file
-      </button>
-      <input
-        ref={input}
-        className="world-import"
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="Open a .brrplan.zip plan file"
-        onChange={onOpen}
-      />
-    </div>
+        <input
+          ref={input}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Open a .brrplan.zip plan file"
+          onChange={onOpen}
+        />
+      </div>
+      <p className="plan-file-note">
+        A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
+        Trains, notes and table types stay in the world file (Export .brr.zip).
+      </p>
+    </>
   );
 }
 

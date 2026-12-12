@@ -54,7 +54,7 @@ export function itemThumbnail(
   const { studs } = model;
   const count = model.count + studs.count;
   const mesh = new Uint32Array(count);
-  const color = new Uint16Array(count);
+  const color = new Uint32Array(count);
   const matrices = new Float32Array(count * MATRIX_FLOATS);
   const scene = new SceneMeshes();
   for (let i = 0; i < model.count; i++) {

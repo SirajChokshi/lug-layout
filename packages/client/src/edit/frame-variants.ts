@@ -30,11 +30,21 @@ interface FrameFamily {
 const NO_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
 const BUILDING: FrameVariantLookup = { kind: "building" };
 
+function sameOffset(a: ArrayLike<number>, b: Int32Array): boolean {
+  for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
+    if ((a[d] ?? 0) !== b[d]) return false;
+  }
+  return true;
+}
+
 export class FrameVariants {
   private readonly families = new Map<string, FrameFamily>();
   private readonly settled = new Map<string, FrameVariantLookup>();
   private readonly building = new Set<string>();
   private readonly target = new Int32Array(FRAME_OFFSET_INTS);
+  private lastHeld: string | null = null;
+  private readonly lastResidual = new Int32Array(FRAME_OFFSET_INTS);
+  private lastLookup: FrameVariantLookup = BUILDING;
 
   constructor(private readonly host: FrameVariantHost) {}
 
@@ -43,6 +53,15 @@ export class FrameVariants {
   }
 
   variantFor(held: string, residual: ArrayLike<number>): FrameVariantLookup {
+    if (held === this.lastHeld && sameOffset(residual, this.lastResidual)) return this.lastLookup;
+    const lookup = this.lookUp(held, residual);
+    this.lastHeld = held;
+    for (let d = 0; d < FRAME_OFFSET_INTS; d++) this.lastResidual[d] = residual[d] ?? 0;
+    this.lastLookup = lookup;
+    return lookup;
+  }
+
+  private lookUp(held: string, residual: ArrayLike<number>): FrameVariantLookup {
     const family = this.families.get(held);
     const source = family?.source ?? held;
     addFrameOffsets(family?.offset ?? NO_OFFSET, residual, this.target);
@@ -67,6 +86,7 @@ export class FrameVariants {
     held: string,
     outcome: FrameVariantOutcome,
   ): void {
+    this.lastHeld = null;
     this.building.delete(key);
     if (outcome.kind === "refused") {
       const refusal = { source, offsetSixteenths: offset, reason: outcome.reason };
