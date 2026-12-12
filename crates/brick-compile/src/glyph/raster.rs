@@ -37,6 +37,7 @@ const Y: usize = 1;
 const Z: usize = 2;
 
 struct PlanTriangle {
+    key: u64,
     corners: [Point; 3],
     color: u32,
     layer: Layer,
@@ -45,32 +46,6 @@ struct PlanTriangle {
 pub(super) struct PlanTriangles<'a> {
     colours: &'a ColourTable,
     triangles: Vec<PlanTriangle>,
-    instance: Vec<(FilePlace, PlanTriangle)>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct FilePlace {
-    slot: u64,
-    stud: u32,
-    face: u32,
-}
-
-impl FilePlace {
-    pub(super) fn body(face: u32) -> Self {
-        FilePlace {
-            slot: 2 * u64::from(face) + 1,
-            stud: 0,
-            face: 0,
-        }
-    }
-
-    pub(super) fn stud(after_triangles: u32, stud: u32, face: u32) -> Self {
-        FilePlace {
-            slot: 2 * u64::from(after_triangles),
-            stud,
-            face,
-        }
-    }
 }
 
 fn sixteenths(value: f64) -> Result<i64, GlyphError> {
@@ -93,7 +68,6 @@ impl<'a> PlanTriangles<'a> {
         PlanTriangles {
             colours,
             triangles: Vec::new(),
-            instance: Vec::new(),
         }
     }
 
@@ -102,7 +76,7 @@ impl<'a> PlanTriangles<'a> {
         mesh: &Mesh,
         matrix: &Affine,
         inherited: u32,
-        place: impl Fn(u32) -> FilePlace,
+        key: impl Fn(u32) -> u64,
     ) -> Result<(), GlyphError> {
         let points = mesh
             .positions
@@ -118,36 +92,24 @@ impl<'a> PlanTriangles<'a> {
                 ])
             })
             .collect::<Result<Vec<Point>, GlyphError>>()?;
-        let mut file_order = mesh.file_order.iter();
-        for group in &mesh.groups {
-            let color = resolve_color(group.color, inherited);
+        for (color, corners, order) in mesh.faces_in_file_order() {
+            let color = resolve_color(color, inherited);
             let layer = if self.colours.translucent(color) || is_translucent_file_colour(color) {
                 Layer::Clear
             } else {
                 Layer::Opaque
             };
-            for corners in group.indices.as_chunks::<3>().0 {
-                let face = *file_order.next().ok_or(GlyphError::FileOrder)?;
-                let corners = corners.map(|index| points[index as usize]);
-                if faces_up(&corners) {
-                    self.instance.push((
-                        place(face),
-                        PlanTriangle {
-                            corners,
-                            color,
-                            layer,
-                        },
-                    ));
-                }
+            let corners = corners.map(|index| points[index as usize]);
+            if faces_up(&corners) {
+                self.triangles.push(PlanTriangle {
+                    key: key(order),
+                    corners,
+                    color,
+                    layer,
+                });
             }
         }
         Ok(())
-    }
-
-    pub(super) fn close_instance(&mut self) {
-        self.instance.sort_by_key(|&(place, _)| place);
-        self.triangles
-            .extend(self.instance.drain(..).map(|(_, triangle)| triangle));
     }
 }
 
@@ -209,10 +171,7 @@ impl Extent {
                 max[axis] = max[axis].max(corner[axis]);
             }
         }
-        let first = [
-            min[X].div_euclid(PIXEL_SIXTEENTHS),
-            min[Z].div_euclid(PIXEL_SIXTEENTHS),
-        ];
+        let first = [X, Z].map(|axis| min[axis].div_euclid(PIXEL_SIXTEENTHS));
         let width = (max[X].div_euclid(PIXEL_SIXTEENTHS) - first[0] + 1) as u64;
         let depth = (max[Z].div_euclid(PIXEL_SIXTEENTHS) - first[1] + 1) as u64;
         let side = u64::from(MAX_SIDE_PIXELS);
@@ -309,12 +268,10 @@ impl Top {
     }
 
     fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32, face: u32) {
-        if self.filled[at] {
-            let mine = height * i128::from(self.scale[at]);
-            let held = self.height[at] * i128::from(scale);
-            if mine <= held {
-                return;
-            }
+        if self.filled[at]
+            && height * i128::from(self.scale[at]) <= self.height[at] * i128::from(scale)
+        {
+            return;
         }
         self.filled[at] = true;
         self.height[at] = height;
@@ -396,15 +353,14 @@ impl Tile {
 
     fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32, u32)> {
         let at = Tile::index(&self.rect, x, z);
-        let (opaque, clear) = (&self.opaque, &self.clear);
-        match (opaque.filled[at], clear.filled[at]) {
-            (true, true) if clear.above(at, opaque) => Some((
+        match (self.opaque.filled[at], self.clear.filled[at]) {
+            (true, true) if self.clear.above(at, &self.opaque) => Some((
                 Layer::Opaque,
-                clear_over_opaque(clear.color[at], opaque.color[at], colours),
-                clear.face[at],
+                clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
+                self.clear.face[at],
             )),
-            (true, _) => Some((Layer::Opaque, opaque.color[at], opaque.face[at])),
-            (false, true) => Some((Layer::Clear, clear.color[at], clear.face[at])),
+            (true, _) => Some((Layer::Opaque, self.opaque.color[at], self.opaque.face[at])),
+            (false, true) => Some((Layer::Clear, self.clear.color[at], self.clear.face[at])),
             (false, false) => None,
         }
     }
@@ -420,41 +376,24 @@ fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
     }
 }
 
-struct ColorCount {
-    color: u32,
-    count: u32,
-    first_face: u32,
-}
-
 #[derive(Default)]
 struct Tally {
-    counts: Vec<ColorCount>,
+    counts: Vec<(u32, u32, u32)>,
 }
 
 impl Tally {
     fn add(&mut self, color: u32, face: u32) {
-        match self.counts.iter_mut().find(|held| held.color == color) {
-            Some(held) => {
-                held.count += 1;
-                held.first_face = held.first_face.min(face);
-            }
-            None => self.counts.push(ColorCount {
-                color,
-                count: 1,
-                first_face: face,
-            }),
+        match self.counts.iter_mut().find(|(held, ..)| *held == color) {
+            Some((_, count, first)) => (*count, *first) = (*count + 1, (*first).min(face)),
+            None => self.counts.push((color, 1, face)),
         }
     }
 
     fn dominant(&self) -> Option<u32> {
         self.counts
             .iter()
-            .max_by(|a, b| a.count.cmp(&b.count).then(b.first_face.cmp(&a.first_face)))
-            .map(|held| held.color)
-    }
-
-    fn clear(&mut self) {
-        self.counts.clear();
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)))
+            .map(|&(color, ..)| color)
     }
 }
 
@@ -482,8 +421,8 @@ impl Pixels {
         for pz in rect.z0 / SAMPLES..=rect.z1 / SAMPLES {
             for px in rect.x0 / SAMPLES..=rect.x1 / SAMPLES {
                 let mut covered = 0u8;
-                opaque.clear();
-                clear.clear();
+                opaque.counts.clear();
+                clear.counts.clear();
                 for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
                     for sx in px * SAMPLES..(px + 1) * SAMPLES {
                         let Some((layer, color, face)) = tile.sample(sx, sz, colours) else {
@@ -531,6 +470,7 @@ impl Pixels {
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     let colours = plan.colours;
     let mut triangles = plan.triangles;
+    triangles.sort_by_key(|triangle| triangle.key);
     if triangles.is_empty() {
         return Ok(Glyph::empty());
     }

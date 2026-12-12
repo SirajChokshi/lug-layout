@@ -29,6 +29,19 @@ impl Mesh {
         self.groups.iter().map(|g| g.indices.len() / 3).sum()
     }
 
+    pub fn faces_in_file_order(&self) -> Vec<(u32, [u32; 3], u32)> {
+        let corners = self.groups.iter().flat_map(|group| {
+            let triangles = group.indices.as_chunks::<3>().0;
+            triangles.iter().map(|&corners| (group.color, corners))
+        });
+        let mut faces: Vec<(u32, [u32; 3], u32)> = corners
+            .zip(&self.file_order)
+            .map(|((color, corners), &order)| (color, corners, order))
+            .collect();
+        faces.sort_by_key(|&(_, _, order)| order);
+        faces
+    }
+
     pub fn bounds(&self) -> Option<[[f32; 3]; 2]> {
         if self.positions.is_empty() {
             return None;

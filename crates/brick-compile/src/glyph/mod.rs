@@ -12,7 +12,7 @@ use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
 
-use self::raster::{rasterize, FilePlace, PlanTriangles};
+use self::raster::{rasterize, PlanTriangles};
 
 pub const GLYPH_MAGIC: &[u8; 8] = b"BRRGLYF1";
 pub const PIXELS_PER_STUD: u32 = 8;
@@ -21,7 +21,7 @@ pub const MAX_SIDE_PIXELS: u32 = 16_383;
 pub const MAX_PIXELS: u64 = 1 << 24;
 pub const MAX_COLORS: usize = 1 << 16;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Glyph {
     pub origin: [i32; 2],
     pub width: u32,
@@ -34,15 +34,7 @@ pub struct Glyph {
 
 impl Glyph {
     pub fn empty() -> Self {
-        Glyph {
-            origin: [0, 0],
-            width: 0,
-            depth: 0,
-            colors: Vec::new(),
-            coverage: Vec::new(),
-            color_index: Vec::new(),
-            outline: Vec::new(),
-        }
+        Glyph::default()
     }
 }
 
@@ -53,7 +45,6 @@ pub enum GlyphError {
     TooTall { sixteenths: i64 },
     TooManyColors { colors: usize },
     UnknownStud { primitive: String },
-    FileOrder,
 }
 
 impl std::fmt::Display for GlyphError {
@@ -76,10 +67,6 @@ impl std::fmt::Display for GlyphError {
             GlyphError::UnknownStud { primitive } => {
                 write!(f, "stud primitive {primitive} was not compiled for glyphs")
             }
-            GlyphError::FileOrder => write!(
-                f,
-                "its mesh gives fewer file orders than triangles, so its ties can't follow the file"
-            ),
         }
     }
 }
@@ -151,14 +138,10 @@ impl<'a> GlyphBaker<'a> {
 
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
         let mut triangles = PlanTriangles::new(self.colours);
-        for instance in instances {
-            triangles.add(
-                instance.mesh,
-                instance.matrix,
-                instance.color,
-                FilePlace::body,
-            )?;
-            for (index, stud) in (0u32..).zip(instance.studs) {
+        for (owner, instance) in (0u64..).zip(instances) {
+            let body = |order| (owner << 40) | (2 * u64::from(order) + 1);
+            triangles.add(instance.mesh, instance.matrix, instance.color, body)?;
+            for stud in instance.studs {
                 let mesh =
                     self.studs
                         .mesh(&stud.primitive)
@@ -169,10 +152,9 @@ impl<'a> GlyphBaker<'a> {
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
-                    |face| FilePlace::stud(stud.file_order, index, face),
+                    |_| (owner << 40) | (2 * u64::from(stud.file_order)),
                 )?;
             }
-            triangles.close_instance();
         }
         rasterize(triangles)
     }
