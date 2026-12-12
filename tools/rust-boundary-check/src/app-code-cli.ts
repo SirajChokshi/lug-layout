@@ -1,5 +1,6 @@
-import { relative, resolve, sep } from "node:path";
-import { argv, cwd, stderr } from "node:process";
+import { join, relative, sep } from "node:path";
+import { stderr } from "node:process";
+import { fileURLToPath } from "node:url";
 import { appCodeViolations, type AppCodeViolation, type ScannedCrate } from "./app-code.ts";
 import { readCrates } from "./crate-sources.ts";
 import { POLICY_NAME, RATCHET_NAME, readPolicy, readRatchet } from "./policy.ts";
@@ -34,8 +35,9 @@ function message(violation: AppCodeViolation): string {
   }
 }
 
-const cratesRoot = resolve(argv[2] ?? "crates");
-const repoPath = (path: string) => relative(cwd(), path).split(sep).join("/");
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const cratesRoot = join(repoRoot, "crates");
+const repoPath = (path: string) => relative(repoRoot, path).split(sep).join("/");
 const crates: ScannedCrate[] = (await readCrates(cratesRoot)).map((crate) => {
   const roles = crateRoles(crate, cratesRoot);
   return {
