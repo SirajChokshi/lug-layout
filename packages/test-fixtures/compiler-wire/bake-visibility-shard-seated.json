@@ -12,12 +12,12 @@
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
       "op": "bake",
       "seatOffset": [-0.25,0.0],
       "shard": {"from":0,"of":2,"to":1,"visibilityOnly":true},
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
       "tableDepthLdu": 4.0,
-      "translucentColors": [36,47],
       "unofficialAllowlist": [],
       "vehicles": null
     },

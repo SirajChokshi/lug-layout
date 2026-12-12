@@ -1,10 +1,10 @@
 mod common;
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{FarVoxels, ModelBaker};
+use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
 use brick_solid::voxel::VoxelError;
@@ -32,7 +32,7 @@ fn far_voxels_of_a_brick_raised_by(height: f64) -> FarVoxels {
         &library,
         vec!["stud.dat".to_string()],
         Vec::new(),
-        HashSet::new(),
+        ColourTable::default(),
         table_depth(),
     )
     .expect("the stud primitive compiles");

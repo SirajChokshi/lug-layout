@@ -30,7 +30,7 @@ use brick_extract::{
     CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
-use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
@@ -742,7 +742,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         unofficial_allowlist,
-        translucent_codes(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -1201,7 +1201,7 @@ fn run(args: &Args) -> Result<(), String> {
             "glyph": glyph_file(
                 &args.out,
                 format!("model-{}.glyph", stem(name)),
-                baker.glyph(&drawn),
+                baker.glyph(&drawn, &baked.file_colours),
             )?,
         });
         if !not_drawn.is_empty() {
@@ -1242,7 +1242,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         third_party_options.unofficial_allowlist.clone(),
-        translucent_codes(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;

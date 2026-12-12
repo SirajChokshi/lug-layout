@@ -1,10 +1,11 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use brick_outcome::{Code, Reason, CORE};
 
 use crate::file_reasons::OFF_GRID;
+use brick_ldraw::colors::ColourTable;
 
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 
@@ -18,7 +19,7 @@ use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::library::{Library, Lod};
-use brick_ldraw::model::ModelInstance;
+use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
@@ -250,7 +251,7 @@ pub struct ModelBaker<'a, L: Library> {
     stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     opacity: Opacity,
     index: HashMap<String, usize>,
     records: Option<&'a RecordShelf>,
@@ -266,7 +267,7 @@ pub struct KeptParts {
     stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     opacity: Opacity,
     index: HashMap<String, usize>,
     sources: Vec<PartSource>,
@@ -285,12 +286,12 @@ impl KeptParts {
         &self,
         stud_primitives: &[String],
         unofficial_allowlist: &[String],
-        translucent: &HashSet<u32>,
+        colours: &ColourTable,
         table_depth: f64,
     ) -> bool {
         self.options.stud_primitives == stud_primitives
             && self.options.unofficial_allowlist == unofficial_allowlist
-            && &self.translucent == translucent
+            && &self.colours == colours
             && self.table_depth.to_bits() == table_depth.to_bits()
     }
 }
@@ -300,7 +301,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         library: &'a L,
         stud_primitives: Vec<String>,
         unofficial_allowlist: Vec<String>,
-        translucent: HashSet<u32>,
+        colours: ColourTable,
         table_depth: f64,
     ) -> Result<Self, BakeError> {
         let options = CompileOptions {
@@ -322,8 +323,8 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            opacity: Opacity::new(translucent.iter().copied()),
-            translucent,
+            opacity: Opacity::new(colours.translucent_codes()),
+            colours,
             options,
             index: HashMap::new(),
             records: None,
@@ -346,7 +347,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -361,7 +362,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             records: None,
@@ -379,7 +380,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -394,7 +395,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -752,7 +753,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         )?)
     }
 
-    pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {
+    pub fn glyph(
+        &mut self,
+        drawn: &[ModelInstance],
+        file_colours: &[FileColour],
+    ) -> Result<Glyph, BakeError> {
         let slots = self.slots(drawn)?;
         let instances: Vec<GlyphInstance> = drawn
             .iter()
@@ -764,15 +769,18 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
             })
             .collect();
-        GlyphBaker::new(&self.stud_meshes, &self.translucent)
-            .model(&instances)
-            .map_err(BakeError::Glyph)
+        GlyphBaker::new(
+            &self.stud_meshes,
+            &self.colours.with_file_colours(file_colours),
+        )
+        .model(&instances)
+        .map_err(BakeError::Glyph)
     }
 
     pub fn part_glyph(&mut self, reference: &str) -> Result<Glyph, BakeError> {
         let slot = self.slot(reference)?;
         let source = &self.sources[slot];
-        GlyphBaker::new(&self.stud_meshes, &self.translucent)
+        GlyphBaker::new(&self.stud_meshes, &self.colours)
             .part(source.mesh(), source.studs())
             .map_err(BakeError::Glyph)
     }
@@ -795,7 +803,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
             })
             .collect();
-        match voxelize(&parts, lattice, &self.translucent) {
+        match voxelize(&parts, lattice, &self.colours.translucent_codes()) {
             Ok(grid) => Ok(FarVoxels::Grid(grid)),
             Err(reason @ VoxelError::FractionalPhaseLayer(_)) => Ok(FarVoxels::Omitted(reason)),
             Err(error) => Err(BakeError::Voxel(error)),

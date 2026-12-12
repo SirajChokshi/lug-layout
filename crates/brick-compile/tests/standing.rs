@@ -10,6 +10,7 @@ use brick_extract::{
     verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
     PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
+use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, ModelInstance};
 use brick_ldraw::{Library, Lod};
@@ -396,7 +397,7 @@ impl Bench {
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile")
@@ -507,7 +508,7 @@ impl Bench {
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile");

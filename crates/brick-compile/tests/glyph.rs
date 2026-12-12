@@ -1,6 +1,5 @@
 mod common;
 
-use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -8,7 +7,7 @@ use brick_compile::bake::ModelBaker;
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::glyph::{Glyph, GlyphBaker, GlyphInstance, StudMeshes};
 use brick_compile::{compile_part, CompileOptions};
-use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
 use brick_math::affine::Affine;
@@ -21,6 +20,9 @@ const MAIN_COLOUR: u32 = 16;
 const RED: u32 = 4;
 const YELLOW: u32 = 14;
 const TRANS_CLEAR: u32 = 47;
+const TRANS_CLEAR_OVER_RED: u32 = 0x02D8_7E7E;
+const GLOW_IN_DARK_OVER_RED: u32 = 0x02DE_F5A9;
+const TRANS_GREEN_OVER_RED: u32 = 0x026B_3C21;
 
 fn repository_file(path: &str) -> Vec<u8> {
     fs::read(
@@ -39,10 +41,10 @@ fn stud_primitives() -> Vec<String> {
     stud_primitives_from_table(&table).expect("the table lists studs")
 }
 
-fn translucent() -> HashSet<u32> {
+fn colours() -> ColourTable {
     let ldconfig =
         String::from_utf8(repository_file(".cache/ldraw/LDConfig.ldr")).expect("LDConfig is UTF-8");
-    translucent_codes(&parse_ldconfig(&ldconfig))
+    ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig))
 }
 
 fn table_depth() -> f64 {
@@ -69,7 +71,7 @@ fn covered_samples(glyph: &Glyph) -> u64 {
 struct Glyphs<L: Library> {
     library: L,
     studs: StudMeshes,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     options: CompileOptions,
 }
 
@@ -84,14 +86,14 @@ impl<L: Library> Glyphs<L> {
         Glyphs {
             library,
             studs,
-            translucent: translucent(),
+            colours: colours(),
             options,
         }
     }
 
     fn placed(&self, part: &str, matrix: &Affine, color: u32) -> Glyph {
         let compiled = compile_part(&self.library, part, &self.options).expect("the part compiles");
-        GlyphBaker::new(&self.studs, &self.translucent)
+        GlyphBaker::new(&self.studs, &self.colours)
             .model(&[GlyphInstance {
                 mesh: &compiled.mesh,
                 studs: &compiled.studs,
@@ -103,7 +105,7 @@ impl<L: Library> Glyphs<L> {
 
     fn part(&self, part: &str) -> Glyph {
         let compiled = compile_part(&self.library, part, &self.options).expect("the part compiles");
-        GlyphBaker::new(&self.studs, &self.translucent)
+        GlyphBaker::new(&self.studs, &self.colours)
             .part(&compiled.mesh, &compiled.studs)
             .expect("the glyph bakes")
     }
@@ -114,12 +116,12 @@ impl<L: Library> Glyphs<L> {
             &self.library,
             self.options.stud_primitives.clone(),
             Vec::new(),
-            self.translucent.clone(),
+            self.colours.clone(),
             table_depth(),
         )
         .expect("the baker starts");
         baker
-            .glyph(&model.instances)
+            .glyph(&model.instances, &model.file_colours)
             .expect("the model glyph bakes")
     }
 }
@@ -252,7 +254,8 @@ fn a_model_glyph_is_its_parts_glyphs_whatever_order_its_lines_come_in() {
 }
 
 #[test]
-fn the_highest_opaque_face_colours_a_pixel_and_clear_parts_show_what_lies_beneath() {
+fn the_highest_opaque_face_colours_a_pixel_a_clear_face_above_it_blends_over_it_and_clear_over_nothing_shows_as_itself(
+) {
     let glyphs = Glyphs::new(fixture_library());
     let glyph = glyphs.model(
         "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
@@ -265,7 +268,8 @@ fn the_highest_opaque_face_colours_a_pixel_and_clear_parts_show_what_lies_beneat
         for column in 0..glyph.width {
             let expected = match (column, row) {
                 (0..8, 0..8) => YELLOW,
-                (0..32, _) => RED,
+                (0..16, _) => RED,
+                (16..32, _) => TRANS_CLEAR_OVER_RED,
                 _ => TRANS_CLEAR,
             };
             assert_eq!(
@@ -275,6 +279,71 @@ fn the_highest_opaque_face_colours_a_pixel_and_clear_parts_show_what_lies_beneat
             );
         }
     }
+}
+
+#[test]
+fn a_nearly_opaque_glow_part_above_an_opaque_face_blends_by_its_own_alpha_and_a_clear_part_below_one_doesnt_show(
+) {
+    let glyphs = Glyphs::new(fixture_library());
+    let glyph = glyphs.model(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 21 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n\
+         1 47 -30 8 10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    assert_eq!(glyph.origin, [-16, -8]);
+    assert_eq!((glyph.width, glyph.depth), (32, 16));
+    for row in 0..glyph.depth {
+        for column in 0..glyph.width {
+            let expected = match (column, row) {
+                (24..32, 8..16) => GLOW_IN_DARK_OVER_RED,
+                _ => RED,
+            };
+            assert_eq!(
+                pixel(&glyph, column, row),
+                (FULL, expected),
+                "pixel {column}, {row}"
+            );
+        }
+    }
+}
+
+fn assert_one_plate_over_red(glyph: &Glyph, over_red: u32) {
+    assert_eq!(glyph.origin, [-16, -8]);
+    assert_eq!((glyph.width, glyph.depth), (32, 16));
+    for row in 0..glyph.depth {
+        for column in 0..glyph.width {
+            let expected = match (column, row) {
+                (24..32, 8..16) => over_red,
+                _ => RED,
+            };
+            assert_eq!(
+                pixel(glyph, column, row),
+                (FULL, expected),
+                "pixel {column}, {row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_nearly_opaque_colour_the_users_own_file_defines_blends_over_the_opaque_face_beneath_it_by_its_own_alpha(
+) {
+    let glyph = Glyphs::new(fixture_library()).model(
+        "0 !COLOUR My_Glow CODE 600 VALUE #E0FFB0 EDGE #B8FF4D ALPHA 245\n\
+         1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 600 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    assert_one_plate_over_red(&glyph, GLOW_IN_DARK_OVER_RED);
+}
+
+#[test]
+fn a_trans_green_the_users_own_file_defines_at_half_alpha_blends_over_the_opaque_face_beneath_it() {
+    let glyph = Glyphs::new(fixture_library()).model(
+        "0 !COLOUR My_Trans_Green CODE 601 VALUE #237841 EDGE #174F2B ALPHA 128\n\
+         1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 601 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    assert_one_plate_over_red(&glyph, TRANS_GREEN_OVER_RED);
 }
 
 fn with_custom_part(name: &str, text: &str) -> MemoryLibrary {

@@ -11,6 +11,7 @@ use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
+use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance};
 use brick_ldraw::Library;
 use serde_json::Value;
@@ -181,7 +182,7 @@ impl Pipeline {
             &self.library,
             self.stud_primitives(),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile")
