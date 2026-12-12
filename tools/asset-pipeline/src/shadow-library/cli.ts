@@ -16,14 +16,14 @@ import {
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
-import { assembleShadowLibrary, SHADOW_LIBRARY_PIN } from "./assemble.ts";
+import { assembleShadowLibrary, SHADOW_LIBRARY_OUT, SHADOW_LIBRARY_PIN } from "./assemble.ts";
 import { shadowLibraryPublication } from "./publish.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
-const outRoot = join(toolRoot, "dist", "shadow-library");
+const outRoot = join(repoRoot, SHADOW_LIBRARY_OUT);
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 
 async function restoreShadowArchive(): Promise<PinnedShadowArchive> {

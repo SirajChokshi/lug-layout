@@ -1,0 +1,19 @@
+name: Asset pipeline tools
+description: Sets up what the asset pipeline's builds run on, for the part bundle build in the bundle job and the library prebuild in its own job. That's Node and pnpm with the asset pipeline's packages, the Rust toolchain with its cache, and the pinned LDraw inputs.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - uses: pnpm/action-setup@v4
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.100.0
+        targets: wasm32-wasip1
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ env.SAVE_CACHES == 'true' }}
+    - shell: bash
+      run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
+    - uses: ./.github/actions/ldraw-inputs

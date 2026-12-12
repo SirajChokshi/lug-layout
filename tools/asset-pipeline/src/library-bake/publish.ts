@@ -1,5 +1,6 @@
-import { LibraryBakeBucket, LibraryBakeIndex, type LibraryBakePin } from "@brr/schema/bundle";
+import type { LibraryBakePin } from "@brr/schema/bundle";
 import { extname } from "node:path";
+import * as v from "valibot";
 import {
   decodeJsonFile,
   pinnedIndexPointer,
@@ -19,9 +20,12 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 };
 const LIBRARY_BAKE_FILE_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(CONTENT_TYPES));
 
+const AnyReleaseIndex = v.looseObject({ buckets: v.array(v.string()) });
+const AnyReleaseBucket = v.looseObject({ parts: v.record(v.string(), v.unknown()) });
+
 function listed(file: string, bytes: Uint8Array): IndexListing {
   if (file === LIBRARY_BAKE_INDEX) {
-    const index = decodeJsonFile(LibraryBakeIndex, bytes, file);
+    const index = decodeJsonFile(AnyReleaseIndex, bytes, file);
     const buckets = new Set(index.buckets);
     return {
       indexes: index.buckets.map((bucket) => ({ file: bucket })),
@@ -34,7 +38,7 @@ function listed(file: string, bytes: Uint8Array): IndexListing {
     indexes: [],
     leaves: [
       ...referencedNames(
-        decodeJsonFile(LibraryBakeBucket, bytes, file),
+        decodeJsonFile(AnyReleaseBucket, bytes, file),
         LIBRARY_BAKE_FILE_EXTENSIONS,
       ),
     ],
@@ -57,7 +61,7 @@ export const libraryBakePublication: Publication<LibraryBakePin> = {
   contentType,
 };
 
-export const LIBRARY_BAKE_POINTER = "latest.json";
+const LIBRARY_BAKE_POINTER = "latest.json";
 
 export const libraryBakePointer: PointerAdapter<PinnedIndex> = pinnedIndexPointer(
   libraryBakePublication,

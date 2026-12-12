@@ -127,8 +127,11 @@ export class WithFixtureModels implements IPartBundleLoader {
     return this.shipped.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.shipped.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.shipped.loadPartShapes(lod, parts);
   }
 
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -201,6 +204,10 @@ export class WithFixtureModels implements IPartBundleLoader {
 
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
     return this.shipped.loadBricklinkParts(lod);
+  }
+
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return this.shipped.loadBlueBrickParts(lod);
   }
 
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {

@@ -47,11 +47,11 @@ Commit the URL only after the library is published and `verify-served` passes ag
 
 ## CI
 
-The library publishes from `.github/workflows/part-bundle.yml`, the part bundle's workflow, in two jobs of its own. They share the bundle's concurrency group, `part-bundle-production` with `cancel-in-progress: false`, because pruning the library reads the bundle's pointer (*Pruning old commits*), and runs of two differently triggered workflows sharing a group would cancel each other's pending runs. The workflow runs on every push to `main` and on *Actions → Part bundle → Run workflow*.
+The library publishes from `.github/workflows/deploy.yml`, the bundle's workflow, in two jobs of its own. They share the bundle's concurrency group, `deploy-${{ github.ref }}` with `cancel-in-progress: false`, because pruning the library reads the bundle's pointer (*Pruning old commits*), and runs of two differently triggered workflows sharing a group would cancel each other's pending runs. The workflow runs on every push to `main` and on *Actions → Part bundle → Run workflow*.
 
 **`library-status`** has no environment and no secrets. On every push it costs one filtered `pnpm install`; when a public URL is set (the repository variable `LDRAW_LIBRARY_BASE_URL`, otherwise `public_base_url`) it also makes two small requests there, a `HEAD` of the pinned index and a `GET` of `index/latest.json`. It asks for `library-publish` when the index isn't served or the pointer doesn't name it as current, and on *Run workflow*. While neither URL is set it can't see the bucket, so only *Run workflow* publishes or prunes the library. Since it decides from what the bucket serves, not from what a push changed, a run that GitHub cancels while it's pending (a newer push replaces it) loses nothing: the next run sees the same unfinished state and does the work. The one exception is a *Run workflow* run replaced while pending by a push that finds the library current: its forced `library-publish` doesn't run, so start *Run workflow* again.
 
-**`library-publish`** runs in `production`, under whatever protection that environment has (the bundle's jobs already do), after the bundle's `pointer` job, or when that job is skipped or fails. Neither publication's jobs depend on the other's success. It uses the same `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_API_TOKEN_ID` as the part bundle and the catalog deploy:
+**`library-publish`** runs in `production`, under whatever protection that environment has (the bundle's jobs already do), after the bundle's `prune` job, or when that job is skipped or fails. Neither publication's jobs depend on the other's success. It uses the same `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_API_TOKEN_ID` as the part bundle and the catalog deploy:
 1. It checks the bucket for the index over R2's S3 API (`published`).
 2. Unless the index is there, it restores the archive into `.cache/catalog/ldraw-library` (the same path and pin that `restore-ldraw` uses) without secrets, runs the checks above, and uploads the objects the bucket doesn't have yet, checking each file against its index hash again just before upload, and then the index.
 3. With a public URL, it fetches every published file and compares SHA-256 values (`verify-served --all`).
@@ -63,7 +63,7 @@ Every step is idempotent, so any later run that asks for `library-publish` finis
 
 ## Pruning old commits
 
-The bucket keeps only the commits a site can need: the current and previous commits of `index/latest.json`, and every commit that the part bundle's live manifests name in their `source`: its current, previous and committed fallback bundles (`docs/part-bundle.md`). The import worker reads library files from the commit the loaded bundle names, so those are the commits a rollback of the bundle pointer needs. `prune` deletes every other object in the bucket, which holds nothing but the library.
+The bucket keeps only the commits a site can need: the current and previous commits of `index/latest.json`, and every commit that the part bundle's live manifests name in their `source`: the bundles the live app and the app it replaced pin (`docs/part-bundle.md`). The import worker reads library files from the commit the loaded bundle names, so those are the commits the live app and a rollback need. `prune` deletes every other object in the bucket, which holds nothing but the library.
 - **What a commit references:** its index, which has to decode and name that commit, and every path it lists, with the full SHA-256 the index gives (`src/library/library-pointer.ts`).
 - **It refuses, deleting nothing,** if the library pointer, the bundle pointer, any of the bundle manifests or any kept commit's index can't be read or verified, if nothing is referenced, or if the pointer or the kept commits change while the bucket is being listed. It exits non-zero.
 - **It is idempotent and interrupt-safe:** deletes are keyed and a missing key counts as deleted, so a rerun deletes nothing and a stopped prune is finished by the next one. There's no time-based grace period; the shared concurrency group keeps the bundle pointer still while the library prunes.
@@ -98,9 +98,9 @@ pnpm --filter @brr/asset-pipeline ldraw-library prune [--dry-run]
 ## Setup
 
 1. Apply `infra/cloudflare`, which creates `brr-ldraw-library`, its CORS and its r2.dev domain (*LDraw library bucket* in its README). After a merge, the catalog deploy workflow plans and applies it.
-2. Run the part bundle workflow (*Actions → Part bundle → Run workflow*), approving `library-publish` if `production` asks. It publishes the library and points `index/latest.json` at it; the bundle's jobs in the same run skip what's already published.
+2. Run the Deploy workflow (*Actions → Deploy → Run workflow*), approving `library-publish` if `production` asks. It publishes the library and points `index/latest.json` at it; the bundle's jobs in the same run skip what's already published.
 3. Check the bucket: `LDRAW_LIBRARY_BASE_URL=<ldraw_library_base_url> pnpm --filter @brr/asset-pipeline ldraw-library verify-served`. The publish job already ran this if the URL was known to it.
-4. Commit the Terraform output `ldraw_library_base_url` as `public_base_url` in `infra/cloudflare/ldraw-library.json`. That commit is the switch to R2. `ignoreCommand` skips commits that touch only `infra/`, so redeploy Vercel Production by hand after it.
+4. Commit the Terraform output `ldraw_library_base_url` as `public_base_url` in `infra/cloudflare/ldraw-library.json`. That commit is the switch to R2, and its push to `main` deploys Production with it.
 
 Until step 4, deployed builds keep reading GitHub raw, and nothing in steps 1 to 3 affects them. To move to a custom domain later, follow the part bundle's three steps with `ldraw_library_domain` and `ldraw_library_r2_dev`.
 

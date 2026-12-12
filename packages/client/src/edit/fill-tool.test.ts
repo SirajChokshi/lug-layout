@@ -2,31 +2,59 @@ import type { LduRect } from "@brr/domain";
 import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import type { GuideSegment, WorldBox } from "@brr/render";
 import { describe, expect, it } from "vitest";
-import { FillTool, MAX_FILL_TILES, nextFillGrid } from "./fill-tool.ts";
+import {
+  FillTool,
+  MAX_FILL_TILES,
+  OWN_SIZE_FILL_STUDS,
+  fillGridText,
+  nextFillGrid,
+  type FillFootprint,
+} from "./fill-tool.ts";
 import type { LocalBox } from "./local-box.ts";
 import { posedBox } from "./placed-chunks.ts";
 
 const GUIDE_Y = -8;
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
-const GRIDS_STUDS = [8, 16, 32] as const;
-const FOOTPRINTS: ReadonlyArray<readonly [string, LocalBox]> = [
-  ["a 32 × 32 baseplate", { min: [-320, -4, -320], max: [320, 0, 320] }],
-  ["a 16 × 32 baseplate", { min: [-160, -4, -320], max: [160, 0, 320] }],
-  ["a 2 × 4 brick", { min: [-40, -24, -20], max: [40, 0, 20] }],
-  ["a 13 × 9 model centred off the stud lattice", { min: [-130, -96, -90], max: [130, 0, 90] }],
-  ["an off-centre model with a fractional edge", { min: [-37.5, -40, -10], max: [52.25, 8, 71] }],
+const GRIDS_STUDS = [OWN_SIZE_FILL_STUDS, 8, 16, 32] as const;
+const PLATE_32: FillFootprint = { cellX0: -16, cellZ0: -16, width: 32, depth: 32 };
+const BRICK_2X4: FillFootprint = { cellX0: -2, cellZ0: -1, width: 4, depth: 2 };
+const FENCE_1X4: FillFootprint = { cellX0: -2, cellZ0: -1, width: 4, depth: 1 };
+const FOOTPRINTS: ReadonlyArray<readonly [string, FillFootprint]> = [
+  ["a 32 × 32 baseplate", PLATE_32],
+  ["a 16 × 32 baseplate", { cellX0: -8, cellZ0: -16, width: 16, depth: 32 }],
+  ["a 2 × 4 brick", BRICK_2X4],
+  ["a 33 × 32 module", { cellX0: -16, cellZ0: -16, width: 33, depth: 32 }],
+  ["an off-centre 5 × 4 model", { cellX0: -1, cellZ0: 0, width: 5, depth: 4 }],
 ];
 
-function boxesAt(fill: FillTool, box: LocalBox, rot: number): WorldBox[] {
+function boxOf({ cellX0, cellZ0, width, depth }: FillFootprint): LocalBox {
+  return {
+    min: [cellX0 * STUD_LDU, 0, cellZ0 * STUD_LDU],
+    max: [(cellX0 + width) * STUD_LDU, 0, (cellZ0 + depth) * STUD_LDU],
+  };
+}
+
+function boxesAt(fill: FillTool, footprint: FillFootprint, rot: number): WorldBox[] {
   const boxes: WorldBox[] = [];
   for (let tile = 0; tile < fill.laid; tile++) {
-    boxes.push(posedBox(box, fill.xAt(tile), fill.zAt(tile), 0, rot));
+    boxes.push(posedBox(boxOf(footprint), fill.xAt(tile), fill.zAt(tile), 0, rot));
   }
   return boxes;
 }
 
 function overlap(a: WorldBox, b: WorldBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
+}
+
+function overlappingPairs(boxes: ReadonlyArray<WorldBox>): Array<readonly [number, number]> {
+  const pairs: Array<readonly [number, number]> = [];
+  boxes.forEach((a, i) => {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (b && overlap(a, b)) pairs.push([i, j]);
+    }
+  });
+  return pairs;
 }
 
 function contains(outer: LduRect, inner: WorldBox): boolean {
@@ -43,43 +71,54 @@ function pivots(fill: FillTool): Array<readonly [number, number]> {
 }
 
 function dragged(
-  box: LocalBox,
+  footprint: FillFootprint,
   rot: number,
   gridStuds: number,
+  anchor: readonly [number, number],
   from: readonly [number, number],
   to: readonly [number, number],
 ): FillTool {
   const fill = new FillTool(GUIDE_Y);
-  fill.begin(box, rot, gridStuds * STUD_LDU, from[0], from[1]);
+  fill.begin(
+    footprint,
+    rot,
+    gridStuds * STUD_LDU,
+    { x: anchor[0], z: anchor[1], copyYPlates: null },
+    ...from,
+  );
   fill.drag(to[0], to[1]);
   return fill;
 }
 
 describe("dragging a fill", () => {
   it.each(FOOTPRINTS)(
-    "tiles %s on the stud lattice at the smallest grid multiple that keeps tiles apart, in every turn, grid and drag direction",
-    (_, box) => {
+    "tiles %s from the anchor at its own size rounded up to the chosen spacing, never overlapping, in every turn, spacing and drag direction",
+    (_, footprint) => {
       for (const rot of QUARTER_TURNS) {
         for (const gridStuds of GRIDS_STUDS) {
           const gridLdu = gridStuds * STUD_LDU;
-          const turned = posedBox(box, 0, 0, 0, rot);
-          for (const to of [
-            [2530, 1690],
-            [-2530, -1690],
-            [-1900, 1400],
+          const turned = posedBox(boxOf(footprint), 0, 0, 0, rot);
+          const tileX = Math.max(gridLdu, turned.maxX - turned.minX);
+          const tileZ = Math.max(gridLdu, turned.maxZ - turned.minZ);
+          for (const [across, along] of [
+            [3.6, 2.4],
+            [-3.6, -2.4],
+            [-2.7, 2.1],
           ] as const) {
-            const fill = dragged(box, rot, gridStuds, [130, -70], to);
+            const to = [130 + across * tileX, -70 + along * tileZ] as const;
+            const fill = dragged(footprint, rot, gridStuds, [140, -60], [130, -70], to);
             const columns = new Set(pivots(fill).map(([x]) => x)).size;
             const rows = new Set(pivots(fill).map(([, z]) => z)).size;
-            const stepX = fill.xAt(1) - fill.xAt(0);
-            const stepZ = fill.zAt(columns) - fill.zAt(0);
-            const boxes = boxesAt(fill, box, rot);
+            const stepX = Math.abs(fill.xAt(1) - fill.xAt(0));
+            const stepZ = Math.abs(fill.zAt(columns) - fill.zAt(0));
+            const boxes = boxesAt(fill, footprint, rot);
 
             expect(fill.laid).toBe(columns * rows);
             expect(Math.min(columns, rows)).toBeGreaterThan(1);
+            expect(pivots(fill)).toContainEqual([140, -60]);
             for (let tile = 0; tile < fill.laid; tile++) {
-              expect(Number.isInteger(fill.xAt(tile) / STUD_LDU)).toBe(true);
-              expect(Number.isInteger(fill.zAt(tile) / STUD_LDU)).toBe(true);
+              expect(Number.isInteger((fill.xAt(tile) - 140) / STUD_LDU)).toBe(true);
+              expect(Number.isInteger((fill.zAt(tile) + 60) / STUD_LDU)).toBe(true);
             }
             for (const [step, extent] of [
               [stepX, turned.maxX - turned.minX],
@@ -87,85 +126,82 @@ describe("dragging a fill", () => {
             ] as const) {
               expect(step % gridLdu).toBe(0);
               expect(step).toBeGreaterThanOrEqual(extent);
-              expect(step - gridLdu).toBeLessThan(extent + STUD_LDU);
+              expect(step - gridLdu).toBeLessThan(extent);
             }
-            boxes.forEach((a, i) =>
-              boxes.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)),
-            );
+            expect(overlappingPairs(boxes)).toEqual([]);
           }
         }
       }
     },
   );
 
-  it("anchors on the chosen grid line nearest the press and steps by the plate's own size", () => {
-    const plate: LocalBox = { min: [-320, -4, -320], max: [320, 0, 320] };
-    const strip: LocalBox = { min: [-160, -4, -320], max: [160, 0, 320] };
-
-    expect(pivots(dragged(plate, 0, 8, [130, -70], [1530, 690]))).toEqual([
-      [480, 320],
-      [1120, 320],
-      [1760, 320],
-      [480, 960],
-      [1120, 960],
-      [1760, 960],
-    ]);
-    expect(pivots(dragged(plate, 0, 32, [130, -70], [1530, 10]))).toEqual([
-      [320, 320],
+  it("starts at the anchor and steps by the plate's own size, so a fill begun beside a field continues it flush", () => {
+    expect(
+      pivots(dragged(PLATE_32, 0, OWN_SIZE_FILL_STUDS, [960, -320], [1010, -280], [1010, 380])),
+    ).toEqual([
+      [960, -320],
       [960, 320],
-      [1600, 320],
     ]);
-    expect(pivots(dragged(strip, 1, 16, [-10, 10], [-700, 10]))).toEqual([
-      [-960, 160],
-      [-320, 160],
+    expect(
+      pivots(dragged(PLATE_32, 0, OWN_SIZE_FILL_STUDS, [960, -320], [1010, -280], [-300, -280])),
+    ).toEqual([
+      [-320, -320],
+      [320, -320],
+      [960, -320],
     ]);
   });
 
-  it("rounds a footprint up to the chosen grid, leaving the same gap after every tile", () => {
-    const brick: LocalBox = { min: [-40, -24, -20], max: [40, 0, 20] };
-
-    expect(pivots(dragged(brick, 0, 8, [0, 0], [500, 10]))).toEqual([
-      [40, 20],
-      [200, 20],
-      [360, 20],
-      [520, 20],
+  it("lays a 4-stud fence end to end along the dragged row, and a coarser spacing leaves the same gap after each", () => {
+    expect(pivots(dragged(FENCE_1X4, 0, OWN_SIZE_FILL_STUDS, [0, 0], [0, 0], [250, -5]))).toEqual([
+      [0, 0],
+      [80, 0],
+      [160, 0],
+      [240, 0],
     ]);
-    expect(pivots(dragged(brick, 0, 32, [0, 0], [500, 10]))).toEqual([[40, 20]]);
+    expect(pivots(dragged(FENCE_1X4, 0, 8, [0, 0], [0, 0], [500, -5]))).toEqual([
+      [0, 0],
+      [160, 0],
+      [320, 0],
+      [480, 0],
+    ]);
   });
 
-  it("lays the same drag again from its press when the grid or the turn changes mid-drag", () => {
-    const brick: LocalBox = { min: [-40, -24, -20], max: [40, 0, 20] };
-    const fill = dragged(brick, 0, 8, [0, 0], [500, 10]);
-    const coarser = fill.reframe(brick, 0, 32 * STUD_LDU) ? pivots(fill) : [];
-    const turned = fill.reframe(brick, 1, 8 * STUD_LDU) ? pivots(fill) : [];
+  it("lays the same drag again from its anchor when the spacing or the turn changes mid-drag", () => {
+    const fill = dragged(BRICK_2X4, 0, OWN_SIZE_FILL_STUDS, [0, 0], [0, 0], [250, 10]);
+    const coarser = fill.reframe(BRICK_2X4, 0, 16 * STUD_LDU) ? pivots(fill) : [];
+    const turned = fill.reframe(BRICK_2X4, 1, OWN_SIZE_FILL_STUDS * STUD_LDU) ? pivots(fill) : [];
 
-    expect(coarser).toEqual([[40, 20]]);
+    expect(coarser).toEqual([[0, 0]]);
     expect(turned).toEqual([
-      [20, 40],
-      [180, 40],
-      [340, 40],
-      [500, 40],
+      [0, 0],
+      [40, 0],
+      [80, 0],
+      [120, 0],
+      [160, 0],
+      [200, 0],
+      [240, 0],
     ]);
   });
 
   it("lays nothing until the pointer leaves the stud it was pressed on", () => {
     const fill = new FillTool(GUIDE_Y);
-    fill.begin({ min: [-320, -4, -320], max: [320, 0, 320] }, 0, CHUNK_LDU, 130, -70);
+    fill.begin(PLATE_32, 0, CHUNK_LDU, { x: 320, z: 320, copyYPlates: null }, 130, -70);
     fill.drag(135, -65);
     const before = { previewing: fill.previewing, count: fill.laid, label: fill.label() };
     fill.drag(150, -65);
 
     expect(before).toEqual({ previewing: false, count: 0, label: null });
-    expect({ previewing: fill.previewing, count: fill.laid }).toEqual({
+    expect({ previewing: fill.previewing, count: fill.laid, at: pivots(fill) }).toEqual({
       previewing: true,
       count: 1,
+      at: [[320, 320]],
     });
   });
 
   it("refuses a drag that asks for more tiles than one fill places, and places none of them", () => {
-    const brick: LocalBox = { min: [-10, -24, -10], max: [10, 0, 10] };
-    const side = Math.ceil(Math.sqrt(MAX_FILL_TILES + 1)) * 8 * STUD_LDU;
-    const fill = dragged(brick, 0, 8, [0, 0], [side, side]);
+    const stud: FillFootprint = { cellX0: 0, cellZ0: 0, width: 1, depth: 1 };
+    const side = Math.ceil(Math.sqrt(MAX_FILL_TILES + 1)) * STUD_LDU;
+    const fill = dragged(stud, 0, OWN_SIZE_FILL_STUDS, [0, 0], [0, 0], [side, side]);
 
     const guides: GuideSegment[] = [];
     fill.guides(guides);
@@ -184,29 +220,37 @@ describe("filling tables", () => {
   ];
 
   it.each(FOOTPRINTS)(
-    "packs %s whole inside each table from its first grid line, in every turn and grid",
-    (_, box) => {
+    "packs %s whole inside each table from its first stud, in every turn and spacing",
+    (_, footprint) => {
+      const overflowing: Array<{ readonly overLimit: boolean; readonly requests: unknown[] }> = [];
       for (const rot of QUARTER_TURNS) {
         for (const gridStuds of GRIDS_STUDS) {
           const fill = new FillTool(GUIDE_Y);
-          fill.layTables(box, rot, gridStuds * STUD_LDU, tables);
-          const boxes = boxesAt(fill, box, rot);
+          fill.layTables(footprint, rot, gridStuds * STUD_LDU, tables);
+          if (fill.wanted > MAX_FILL_TILES) {
+            overflowing.push({ overLimit: fill.overLimit, requests: fill.requests(0, 0, 0, 0) });
+            continue;
+          }
+          const boxes = boxesAt(fill, footprint, rot);
 
           expect(fill.laid).toBe(fill.wanted);
-          for (const placed of boxes) {
-            expect(tables.some((table) => contains(table, placed))).toBe(true);
-          }
-          boxes.forEach((a, i) =>
-            boxes.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)),
-          );
+          expect(
+            boxes.filter((placed) => !tables.some((table) => contains(table, placed))),
+          ).toEqual([]);
+          expect(overlappingPairs(boxes)).toEqual([]);
         }
       }
+      expect(overflowing.filter((tried) => !tried.overLimit || tried.requests.length > 0)).toEqual(
+        [],
+      );
     },
   );
 
-  it("starts 32 × 32 plates at a table's back-left corner, the first stud inside it, on any grid, and takes only whole ones", () => {
-    const plate: LocalBox = { min: [-320, -4, -320], max: [320, 0, 320] };
-    const fromCorner = [
+  it("starts 32 × 32 plates at a table's back-left corner, the first stud inside it, and takes only whole ones", () => {
+    const fill = new FillTool(GUIDE_Y);
+    fill.layTables(PLATE_32, 0, OWN_SIZE_FILL_STUDS * STUD_LDU, tables);
+
+    expect(pivots(fill)).toEqual([
       [160, 660],
       [800, 660],
       [1440, 660],
@@ -215,21 +259,13 @@ describe("filling tables", () => {
       [800, 1300],
       [1440, 1300],
       [2080, 1300],
-    ];
-
-    for (const gridStuds of GRIDS_STUDS) {
-      const fill = new FillTool(GUIDE_Y);
-      fill.layTables(plate, 0, gridStuds * STUD_LDU, tables);
-
-      expect(pivots(fill)).toEqual(fromCorner);
-    }
+    ]);
   });
 });
 
 describe("a settled fill", () => {
   it("asks to place only the free tiles, at the height each one settled at, and marks only the refused ones", () => {
-    const plate: LocalBox = { min: [-320, -4, -320], max: [320, 0, 320] };
-    const fill = dragged(plate, 1, 32, [0, 0], [1900, 10]);
+    const fill = dragged(PLATE_32, 1, OWN_SIZE_FILL_STUDS, [320, 320], [0, 0], [1300, 10]);
     fill.settle(0, 3, "free");
     fill.settle(1, 0, "refused");
     fill.settle(2, 1, "already-there");
@@ -248,6 +284,12 @@ describe("a settled fill", () => {
   });
 });
 
-it("cycles the fill grid through 8, 16 and 32 studs", () => {
-  expect([8, 16, 32].map(nextFillGrid)).toEqual([16, 32, 8]);
+it("cycles the fill spacing through the item's own size, then 8, 16 and 32 studs", () => {
+  expect(GRIDS_STUDS.map(nextFillGrid)).toEqual([8, 16, 32, OWN_SIZE_FILL_STUDS]);
+  expect(GRIDS_STUDS.map(fillGridText)).toEqual([
+    "own size",
+    "8-stud grid",
+    "16-stud grid",
+    "32-stud grid",
+  ]);
 });

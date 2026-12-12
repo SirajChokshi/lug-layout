@@ -8,8 +8,8 @@ import {
 } from "./frame-variants.ts";
 
 const PIN = "import:pin";
-const SEAT = Int32Array.of(0, 96, 0);
-const OTHER_SEAT = Int32Array.of(160, 96, 0);
+const SEAT = Int32Array.of(0, -32, 0);
+const OTHER_SEAT = Int32Array.of(160, -32, 0);
 const POINTER_MOVES = 5;
 
 class RecordingHost implements FrameVariantHost {
@@ -91,14 +91,14 @@ describe("frame variants", () => {
     await settled();
 
     expect({ first, builds: host.builds, held: host.held }).toEqual({
-      first: "variant:0,96,0",
+      first: "variant:0,-32,0",
       builds: [
-        [PIN, [0, 96, 0]],
+        [PIN, [0, -32, 0]],
         [PIN, [160, 0, 0]],
       ],
       held: [
-        ["variant:0,96,0", PIN],
-        ["variant:160,0,0", "variant:0,96,0"],
+        ["variant:0,-32,0", PIN],
+        ["variant:160,0,0", "variant:0,-32,0"],
       ],
     });
   });

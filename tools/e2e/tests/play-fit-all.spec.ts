@@ -31,7 +31,7 @@ async function fitAll(editor: EditorPage): Promise<void> {
 
 async function playWithoutFollow(editor: EditorPage): Promise<void> {
   await editor.startPlay();
-  await editor.page.locator(".play-follow input").uncheck();
+  await editor.page.locator('.play-camera [data-camera="free"]').click();
 }
 
 async function offCanvasInBuildThenPlay(editor: EditorPage): Promise<OffCanvas> {
