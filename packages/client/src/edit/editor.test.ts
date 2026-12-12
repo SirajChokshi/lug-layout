@@ -23730,6 +23730,7 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
 }, 120_000);
 
 const OFF_THE_MODULE_X = [2560, 2580, 2600];
+const MESH_FILE = ".glb";
 const SLOW_CLOCK_STEP_MS = 1;
 const FRAMES_FOR_AN_ABANDONED_SEARCH = 200;
 
@@ -24193,8 +24194,9 @@ it("restarts an unsettled assist search when an import's studs land under it, an
   }
 }, 240_000);
 
-it("constructs no typed array once warm while hovers slice, settle and publish, refusals named included", async () => {
-  const { editor, backend, frame } = await setTwoStudsIntoSet();
+it("constructs no typed array once warm while hovers slice, settle and publish, refusals named included, once the meshes still on their way after warm-up have landed", async () => {
+  const meshes = new PathGate(new BundleDirectoryFetcher(), new Set());
+  const { editor, backend, frame } = await setTwoStudsIntoSet(meshes);
   const sweep = async () => {
     for (let x = 0; x <= 1_400; x += 20) {
       backend.aim(x, 320);
@@ -24202,19 +24204,40 @@ it("constructs no typed array once warm while hovers slice, settle and publish, 
       await settledHover(editor, frame);
     }
   };
-  await sweep();
+  const slicing = slowClock();
+  try {
+    meshes.close((path) => path.endsWith(MESH_FILE));
+    await sweep();
+  } finally {
+    slicing.mockRestore();
+  }
+  const landingAfterWarmUp = !meshesSettled(editor.snapshot().meshes);
+  meshes.open();
+  await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+    timeout: 60_000,
+  });
   const refusals = () => (editor.snapshot().hover?.refusal ? 1 : 0);
   let refused = 0;
-  const constructed = await typedArraysConstructedDuring(async () => {
-    for (let x = 0; x <= 1_400; x += 20) {
-      backend.aim(x, 320);
-      editor.pointerMove(0, 0);
-      await settledHover(editor, frame);
-      refused += refusals();
-    }
-  });
+  const sliced = slowClock();
+  let constructed: number;
+  try {
+    constructed = await typedArraysConstructedDuring(async () => {
+      for (let x = 0; x <= 1_400; x += 20) {
+        backend.aim(x, 320);
+        editor.pointerMove(0, 0);
+        await settledHover(editor, frame);
+        refused += refusals();
+      }
+    });
+  } finally {
+    sliced.mockRestore();
+  }
 
-  expect({ constructed, refused: refused > 0 }).toEqual({ constructed: 0, refused: true });
+  expect({ landingAfterWarmUp, constructed, refused: refused > 0 }).toEqual({
+    landingAfterWarmUp: true,
+    constructed: 0,
+    refused: true,
+  });
 }, 240_000);
 
 it("publishes the assist radius as the farthest lattice pose within 32 px at the cursor, never under one stud nor over the custom pair's 60 LDU basin", async () => {
