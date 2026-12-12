@@ -1,7 +1,7 @@
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import { rgb, type Paint, type Rgb, type TextAnchor, type TextStyle } from "./draw-list.ts";
 
-export const INK = rgb("#1b1f23");
+const INK = rgb("#1b1f23");
 export const PAPER = rgb("#ffffff");
 const ISSUE = rgb("#c62828");
 const ISSUE_DASH_MM = [1.6, 0.8];

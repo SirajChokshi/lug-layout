@@ -1,0 +1,9 @@
+0 my-road-layout.ldr, a user's own road layout of official road baseplates: two straights in a row ending in a curve, a T junction off the first straight with a straight beyond it, and a grass baseplate in the corner they make
+0 Name: my-road-layout.ldr
+0 Author: lug-layout tests
+1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat
+1 72 640 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat
+1 72 1280 0 0 1 0 0 0 1 0 0 0 1 44342p02.dat
+1 72 0 0 -640 0 0 1 0 1 0 -1 0 0 44341p02.dat
+1 72 0 0 -1280 0 0 1 0 1 0 -1 0 0 44336p04.dat
+1 2 640 0 -640 1 0 0 0 1 0 0 0 1 3811.dat

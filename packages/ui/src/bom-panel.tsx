@@ -1,4 +1,5 @@
 import {
+  MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
   colourLabel,
   partLabel,
@@ -11,6 +12,7 @@ import {
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  type LeftOutLine,
   type PartNames,
   type PlacementRegion,
   type PlanRegion,
@@ -22,9 +24,11 @@ import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
+import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 
 interface BomPanelProps {
   readonly service: IBomService;
@@ -282,6 +286,36 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
   );
 }
 
+function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
+  if (lines.length === 0) return null;
+  const one = lines.length === 1;
+  return (
+    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+      <summary className="plan-errors">
+        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
+      </summary>
+      <p>
+        {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
+        {one ? "it" : "them"}, so {one ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The spreadsheet lists {one ? "it" : "them"}.
+      </p>
+      <ul>
+        {lines.map((line) => (
+          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
+            {line.name} from {line.layout}: {line.reason}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function unmappedColourLabel(names: PartNames, ldrawColor: number): string {
+  return ldrawColor === MAIN_COLOR
+    ? `in the main colour (${MAIN_COLOR}), which its file never sets`
+    : colourLabel(names, ldrawColor);
+}
+
 function UnmappedLines({
   catalog,
   name,
@@ -300,7 +334,8 @@ function UnmappedLines({
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
-            {line.quantity}× {partLabel(names, line.part)}, {colourLabel(names, line.ldrawColor)}{" "}
+            {line.quantity}× {partLabel(names, line.part)},{" "}
+            {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
               {line.notSoldAlone
                 ? "(not sold alone)"
@@ -436,6 +471,7 @@ export function BomPanel({
         )}
         {error && <p className="error">{error}</p>}
         {bom && <UnloadedLines lines={bom.unloaded} />}
+        {bom && <LeftOutLines lines={bom.leftOut} />}
         {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
         <div role="status">
           {bom && (
@@ -495,6 +531,24 @@ export function BomPanel({
                 </p>
               </details>
             )}
+            {bom.lsynth.length > 0 && (
+              <details data-kind="lsynth" open>
+                <summary title="Each listed once, rather than per segment">
+                  Hoses and strings ({integer.format(bom.lsynth.length)})
+                </summary>
+                <ul>
+                  {bom.lsynth.map((line) => (
+                    <li
+                      key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
+                      data-lsynth={line.label}
+                    >
+                      {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                      {integer.format(line.segmentsNotCounted)} segments not counted
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {bom.rebrickable.thirdParty.length > 0 && (
               <details data-kind="thirdPartyParts" open>
                 <summary>
@@ -511,6 +565,9 @@ export function BomPanel({
                   ))}
                 </ul>
               </details>
+            )}
+            {bom.scope.kind === "plan" && plans !== null && (
+              <PlanCheckRows plans={plans} planId={bom.scope.planId} rules={PARTS_LIST_FLAGS} />
             )}
             <UnmappedLines catalog={bom.rebrickable} name="Rebrickable" names={bom.names} />
             <UnmappedLines catalog={bom.bricklink} name="BrickLink" names={bom.names} />

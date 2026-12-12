@@ -134,5 +134,7 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(roadModule.status, roadModule.text).toBe("placeable");
   const overRoadway = await heldOffer(editor, roadModule.item, at(320), ROAD_ALONG_THE_TRACK);
   expect(overRoadway.lifts).toEqual([]);
-  expect(overRoadway.shown).toMatch(/ · lift strands Train Track 9V Straight #\d+/u);
+  expect(overRoadway.shown).toContain(
+    "Can't replace the plates under it: Train Track 9V Straight would be left without support",
+  );
 });

@@ -44,7 +44,7 @@ function xmlCharacters(content: string): string {
     .join("");
 }
 
-export function svgNumber(value: number): string {
+function svgNumber(value: number): string {
   if (!Number.isFinite(value)) throw new RangeError(`a sheet can't hold ${value}`);
   const rounded = Math.round(value * DECIMALS) / DECIMALS;
   return String(rounded === 0 ? 0 : rounded);
@@ -244,15 +244,19 @@ export class SvgSheetWriter implements ISvgSheetWriter {
 
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
     const { pages } = document;
-    const entries = pages.map((page) => ({
-      name: page.name,
-      bytes: utf8.encode(
-        this.pageSvg(page, {
-          title: pages.length === 1 ? document.title : `${document.title} · ${page.name}`,
-          ...(document.description === undefined ? {} : { description: document.description }),
-        }),
-      ),
-    }));
+    const entries = pages.map((page) => {
+      const description = page.description ?? document.description;
+      const pageName = page.sheet === undefined ? page.name : `${page.sheet} · ${page.name}`;
+      return {
+        name: page.name,
+        bytes: utf8.encode(
+          this.pageSvg(page, {
+            title: pages.length === 1 ? document.title : `${document.title} · ${pageName}`,
+            ...(description === undefined ? {} : { description }),
+          }),
+        ),
+      };
+    });
     return packedSheetFile(baseName, "svg", "image/svg+xml", entries, pages.length);
   }
 }

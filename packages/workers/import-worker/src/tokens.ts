@@ -3,6 +3,7 @@ import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import type { IHeldWrites } from "./held-writes.ts";
 import type { ImportWorkerHost } from "./import-worker-host.ts";
 import type {
   IImportWorkerService,
@@ -12,6 +13,9 @@ import type {
 
 export const IMPORT_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.importWorker.Port");
 export const IMPORT_FETCH: ServiceIdentifier<FetchFunction> = Symbol.for("brr.importWorker.Fetch");
+export const PART_LIBRARY_FETCH: ServiceIdentifier<FetchFunction> = Symbol.for(
+  "brr.importWorker.PartLibraryFetch",
+);
 export const IMPORT_CLOCK: ServiceIdentifier<() => number> = Symbol.for("brr.importWorker.Clock");
 export const IMPORT_WORKER_SERVICE: ServiceIdentifier<IImportWorkerService> = Symbol.for(
   "brr.importWorker.ImportWorkerService",
@@ -30,3 +34,6 @@ export const BAKE_HELPER_REGISTRY: ServiceIdentifier<IBakeHelperRegistry> = Symb
 );
 export const IMPORT_WORKER_HOST: ServiceIdentifier<ImportWorkerHost> =
   Symbol.for("brr.importWorker.Host");
+export const BAKE_WRITES: ServiceIdentifier<IHeldWrites> = Symbol.for(
+  "brr.importWorker.BakeWrites",
+);

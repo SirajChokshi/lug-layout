@@ -255,11 +255,11 @@ describe("checkPlan with float model boxes", () => {
     const box = { minX: 2000, maxX: 2640, minZ: 1660, maxZ: 2000 + 330.0482535107422 };
     const [limited] = checkPlan(at(832, 100), [placed(box)]).issues;
     expect(limited?.message).toContain(
-      "reaches 100.1 mm past the nearest table edge along x or z (limit 100 mm)",
+      "reaches 100.1 mm past the nearest table edge along x or z (Overhang limit 100 mm)",
     );
     const [bare] = checkPlan(at(932, 0), [placed(box)]).issues;
     expect(bare?.message).toContain(
-      "reaches 0.1 mm past the nearest table edge along x or z (limit 0 mm), with 5 mm²",
+      "reaches 0.1 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 5 mm²",
     );
     expect(checkPlan(at(932, 0), [placed({ ...box, maxZ: 2330 })]).issues).toEqual([]);
   });

@@ -33,7 +33,7 @@ const { values } = parseArgs({
     bake: { type: "string", default: "../../.cache/library-bake" },
     wasm: {
       type: "string",
-      default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+      default: "../../packages/engine-wasm/dist/brick-compile.wasm",
     },
     native: { type: "string", default: "../../target/release/wheelset-rides" },
     geometry: { type: "string", default: "../../docs/verified-facts/geometry.json" },

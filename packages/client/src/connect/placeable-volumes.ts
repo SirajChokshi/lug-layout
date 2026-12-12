@@ -1,5 +1,5 @@
 import { EMPTY_COLUMN } from "@brr/catalog";
-import type { CellParts, CellVolumes } from "@brr/domain";
+import type { CellParts, RestModel, RoadSurface } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlaceableCells } from "../edit/placeable.ts";
@@ -12,6 +12,7 @@ type ColumnCells = Pick<
 export interface PlaceableColumns {
   readonly cells: ColumnCells;
   readonly slabBoxes: Float32Array;
+  readonly road?: RoadSurface | null;
 }
 
 function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array {
@@ -32,16 +33,23 @@ function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array 
   return bottoms;
 }
 
-export class FrozenVolumes implements CellVolumes {
+export const NO_CELL = -1;
+
+export class FrozenVolumes implements RestModel {
   readonly #cellX: Int32Array;
   readonly #cellZ: Int32Array;
   readonly #bottomLdu: Int32Array;
   readonly #topLdu: Int32Array;
   readonly #partsAt: Int32Array;
+  #cellAt: Int32Array | null = null;
   readonly turn = 0;
   readonly sixteenthsUp = 0;
 
   private constructor(
+    readonly minCellX: number,
+    readonly minCellZ: number,
+    readonly maxCellX: number,
+    readonly maxCellZ: number,
     readonly count: number,
     cellX: Int32Array,
     cellZ: Int32Array,
@@ -49,6 +57,7 @@ export class FrozenVolumes implements CellVolumes {
     topLdu: Int32Array,
     partsAt: Int32Array,
     readonly parts: CellParts,
+    readonly road: RoadSurface | null,
   ) {
     this.#cellX = cellX;
     this.#cellZ = cellZ;
@@ -75,6 +84,21 @@ export class FrozenVolumes implements CellVolumes {
 
   get partsAt(): ArrayLike<number> {
     return this.#partsAt;
+  }
+
+  cellAt(cellX: number, cellZ: number): number {
+    const width = this.maxCellX - this.minCellX + 1;
+    const i = cellX - this.minCellX;
+    const j = cellZ - this.minCellZ;
+    if (i < 0 || j < 0 || i >= width || cellZ > this.maxCellZ) return NO_CELL;
+    this.#cellAt ??= this.cellGrid(width);
+    return this.#cellAt[j * width + i] ?? NO_CELL;
+  }
+
+  private cellGrid(width: number): Int32Array {
+    const grid = new Int32Array(width * (this.maxCellZ - this.minCellZ + 1)).fill(NO_CELL);
+    for (let n = 0; n < this.count; n++) grid[this.#partsAt[n] ?? 0] = n;
+    return grid;
   }
 
   static ofPlaceable(placeable: PlaceableColumns): FrozenVolumes {
@@ -104,6 +128,19 @@ export class FrozenVolumes implements CellVolumes {
         n++;
       }
     }
-    return new FrozenVolumes(count, cellX, cellZ, bottomLdu, topLdu, partsAt, cells.parts);
+    return new FrozenVolumes(
+      cells.cellX0,
+      cells.cellZ0,
+      cells.cellX0 + cells.width - 1,
+      cells.cellZ0 + cells.depth - 1,
+      count,
+      cellX,
+      cellZ,
+      bottomLdu,
+      topLdu,
+      partsAt,
+      cells.parts,
+      placeable.road ?? null,
+    );
   }
 }

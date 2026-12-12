@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use brick_compile::track_geometry::track_geometry;
-use brick_compile::Library;
+use brick_ldraw::Library;
 use serde_json::{json, Value};
 
 struct MemoryLibrary {

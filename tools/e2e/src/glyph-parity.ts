@@ -142,7 +142,7 @@ async function main(): Promise<void> {
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       wasm: {
         type: "string",
-        default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+        default: "../../packages/engine-wasm/dist/brick-compile.wasm",
       },
       workers: { type: "string", default: String(availableParallelism()) },
     },

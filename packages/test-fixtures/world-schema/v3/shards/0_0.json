@@ -1,0 +1,91 @@
+{
+  "format": "brr.shard",
+  "placements": [
+    {
+      "color": 2,
+      "layer": 3,
+      "pose": {
+        "heading": 0,
+        "height": -128,
+        "position": [
+          "10240",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ]
+      },
+      "ref": "ldraw:3811"
+    },
+    {
+      "color": 0,
+      "group": 2,
+      "owner": 4,
+      "pose": {
+        "heading": 0,
+        "height": 0,
+        "position": [
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ]
+      },
+      "ref": "omr:10190-1"
+    }
+  ],
+  "schemaVersion": 3,
+  "superChunk": [
+    0,
+    0
+  ],
+  "track": [
+    {
+      "index": 0,
+      "layer": 3,
+      "owner": 0,
+      "pose": {
+        "heading": 3,
+        "height": 0,
+        "position": [
+          "640",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0",
+          "0"
+        ]
+      },
+      "ref": "ldraw:74746"
+    },
+    {
+      "group": 1,
+      "index": 1,
+      "pose": {
+        "heading": 4,
+        "height": 256,
+        "position": [
+          "3200",
+          "0",
+          "0",
+          "0",
+          "960",
+          "0",
+          "0",
+          "0"
+        ]
+      },
+      "ref": "ldraw:74747",
+      "rise": 1
+    }
+  ]
+}

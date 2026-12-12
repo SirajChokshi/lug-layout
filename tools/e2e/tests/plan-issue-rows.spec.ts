@@ -18,6 +18,9 @@ const ZOOM_IN = 2400;
 const SHED = "my-shed.ldr";
 const PLASTIC_RUN = "my-plastic-run.ldr";
 const PLASTIC_RUN_AT: LatticePoint = { x: 0, z: 160 };
+const GLOWING_WALL = "my-glowing-wall.ldr";
+const GLOWING_WALL_AT: LatticePoint = { x: -560, z: 160 };
+const GLOW_IN_DARK_OPAQUE = 21;
 const SHORT_RUN_STRAIGHTS = 2;
 const SHORT_RUN_START: LatticePoint = { x: RUN_START.x, z: -160 };
 const SHORT_RUN_END: LatticePoint = {
@@ -54,6 +57,18 @@ function plasticRun(): string {
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
     "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
     "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    "",
+  ].join("\n");
+}
+
+function glowingWall(): string {
+  return [
+    "0 A wall with one brick in a colour LEGO never made it in",
+    `0 Name: ${GLOWING_WALL}`,
+    "0 Author: lug-layout e2e (a user's model written at test time from official parts)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
     "",
   ].join("\n");
 }
@@ -304,7 +319,7 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
   expect({ selected, nudged }).toEqual({ selected: held, nudged: [held, held, held] });
 });
 
-test("a plan check reads its passing words only while it has no issue rows, whichever run or model the rows name: a laid run with two open ends on the table and a user's own plastic run with two more", async ({
+test("a plan check reads its passing words only while it has no issue rows, whichever run or model the rows name: a laid run with two open ends on the table, a user's own plastic run in Main Colour with two more, and a user's wall with a brick in a colour it was never produced in", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -323,6 +338,12 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   expect(imported.status, imported.text).toBe("placeable");
   await editor.placeAt(imported.item, PLASTIC_RUN_AT);
   await editor.escape();
+  const wallFile = test.info().outputPath(GLOWING_WALL);
+  await writeFile(wallFile, glowingWall());
+  const wall = await editor.importModel(wallFile);
+  expect(wall.status, wall.text).toBe("placeable");
+  await editor.placeAt(wall.item, GLOWING_WALL_AT);
+  await editor.escape();
   const lines = await checkLines(page);
   const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
   await openEnds.scrollIntoViewIfNeeded();
@@ -337,10 +358,25 @@ test("a plan check reads its passing words only while it has no issue rows, whic
     line: lines.find((line) => line.rule === "trackOpenEnd"),
     plasticRunEnds: openEndRows.filter((row) => row.includes(`on ${PLASTIC_RUN}`)).length,
     laidRunEnds: openEndRows.filter((row) => row.includes("on Train Track 9V Straight")).length,
+    realElements: lines.filter((line) => line.rule.startsWith("realElements")),
   }).toEqual({
     line: { rule: "trackOpenEnd", tally: "4 errors", words: "Open track ends", rows: 4 },
     plasticRunEnds: 2,
     laidRunEnds: 2,
+    realElements: [
+      {
+        rule: "realElements",
+        tally: "1 error",
+        words: "Part and colour pairs never produced",
+        rows: 1,
+      },
+      {
+        rule: "realElementsUnverifiable",
+        tally: "1 warning",
+        words: "Part and colour pairs that can't be checked",
+        rows: 1,
+      },
+    ],
   });
   expect(
     lines.filter((line) => (line.rows === 0) !== (line.words === passingWords.get(line.rule))),

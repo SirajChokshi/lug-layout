@@ -1,11 +1,12 @@
 import { CompilerColors, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
+import { withRunDirectory } from "../catalog/run-directory.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import {
   extractLibrary,
@@ -28,13 +29,12 @@ const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
-const buildRoot = join(repoRoot, ".cache", "library-bake-build");
+const buildPrefix = join(repoRoot, ".cache", "library-bake-build-");
 const outRoot = join(repoRoot, ".cache", "library-bake");
 const palettePath = join(toolRoot, "palette.json");
 const primitivesPath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
 const binary = join(repoRoot, "target", "release", "library-bake");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const LDCONFIG = "LDConfig.ldr";
 const COLORS_FILE = "colors.json";
 
@@ -80,49 +80,48 @@ async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
   const ldconfig = await libraryLdconfig(await restoreLibrary(lock), lock);
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
-  await rm(buildRoot, { recursive: true, force: true });
-  await mkdir(buildRoot, { recursive: true });
-  const ldconfigPath = join(buildRoot, LDCONFIG);
-  await writeFile(ldconfigPath, ldconfig);
   const shards = availableParallelism();
   const started = performance.now();
-  await Promise.all(
-    Array.from({ length: shards }, (_, shard) =>
-      runShard([
-        "--ldraw",
-        ldrawLibraryRoot,
-        "--palette",
-        palettePath,
-        "--primitives",
-        primitivesPath,
-        "--ldconfig",
-        ldconfigPath,
-        "--out",
-        buildRoot,
-        "--shard",
-        `${shard}/${shards}`,
-      ]),
-    ),
-  );
-  const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
-  const primitives = await readPrimitiveTable(primitivesPath);
-  const colorsPath = join(buildRoot, COLORS_FILE);
-  const colors = decodedOrThrow(
-    decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
-    colorsPath,
-  );
-  const pin = await assembleLibraryBake({
-    build: buildRoot,
-    out: outRoot,
-    source: pinnedArchive(lock).mirror,
-    options: {
-      studPrimitives: studPrimitives(primitives),
-      unofficialAllowlist: palette.unofficialAllowlist,
-      primitives,
-      colors,
-    },
+  const pin = await withRunDirectory(buildPrefix, async (build) => {
+    const ldconfigPath = join(build, LDCONFIG);
+    await writeFile(ldconfigPath, ldconfig);
+    await Promise.all(
+      Array.from({ length: shards }, (_, shard) =>
+        runShard([
+          "--ldraw",
+          ldrawLibraryRoot,
+          "--palette",
+          palettePath,
+          "--primitives",
+          primitivesPath,
+          "--ldconfig",
+          ldconfigPath,
+          "--out",
+          build,
+          "--shard",
+          `${shard}/${shards}`,
+        ]),
+      ),
+    );
+    const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
+    const primitives = await readPrimitiveTable(primitivesPath);
+    const colorsPath = join(build, COLORS_FILE);
+    const colors = decodedOrThrow(
+      decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
+      colorsPath,
+    );
+    return assembleLibraryBake({
+      build,
+      out: outRoot,
+      source: pinnedArchive(lock).mirror,
+      options: {
+        studPrimitives: studPrimitives(primitives),
+        unofficialAllowlist: palette.unofficialAllowlist,
+        primitives,
+        colors,
+      },
+    });
   });
-  await rm(buildRoot, { recursive: true, force: true });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records} records, ${pin.failed} failed, index ${pin.index.sha256}`;
   const outcome = await writeOrCheckPin(
@@ -162,10 +161,7 @@ const commands = {
 const libraryBakePointerRetainingLiveBundles = {
   ...libraryBakePointer,
   retained: async () =>
-    liveBundleLibraryBakeIndexes(
-      httpReader(await bundleBaseUrl(storeConfigPath)),
-      bundleFallbackPath,
-    ),
+    liveBundleLibraryBakeIndexes(httpReader(await bundleBaseUrl(storeConfigPath))),
 };
 
 switch (process.argv[2]) {

@@ -1,11 +1,25 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TrackPiece } from "@brr/schema/bundle";
+import * as v from "valibot";
 import { expect, it } from "vitest";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { buildTrackCatalog } from "./track-catalog.ts";
+import {
+  measuredCurveSources,
+  readThirdPartyTrack,
+  thirdPartyRoot,
+} from "../third-party/third-party-sources.ts";
+import { buildTrackCatalog, type MeasuredCurveSource } from "./track-catalog.ts";
 import { CERTIFIED_RESIDUAL_LIMIT_LDU } from "./track-ends.ts";
 
 const PINNED_LIBRARY = fileURLToPath(new URL("../../../../.cache/ldraw/", import.meta.url));
+const PINNED_THIRD_PARTY = fileURLToPath(
+  new URL("../../../../.cache/third-party/", import.meta.url),
+);
+const THIRD_PARTY_TRACK = fileURLToPath(new URL("../../third-party-track.json", import.meta.url));
+const USERS_CURVE = "my-own-curve";
 const R40_LDU = 800;
 const HALF_TURN_STEP_RADIANS = Math.PI / 16;
 const PLASTIC_END_X_AS_PRINTED = 156.073;
@@ -69,4 +83,53 @@ it("identifies both curves' rails from their own end faces", () => {
     ["certified", "ldraw:74746"],
     ["certified", "ldraw:74746"],
   ]);
+});
+
+function usersCurveOf(vendorPart: string): string {
+  const root = mkdtempSync(join(tmpdir(), "users-curve-"));
+  mkdirSync(join(root, "parts"));
+  writeFileSync(
+    join(root, "parts", `${USERS_CURVE}.dat`),
+    [
+      `0 A user's own curve, of ${vendorPart}`,
+      `0 Name: ${USERS_CURVE}.dat`,
+      "0 Author: a user",
+      "0 !LDRAW_ORG Unofficial_Part",
+      `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${vendorPart}.dat`,
+      "",
+    ].join("\n"),
+  );
+  return root;
+}
+
+it("gives a user's own curve built from a pinned third-party curve the colour its own rail heads are drawn in on each measured end face, read as the vendor's own curve is read, and the bundle's piece schema keeps it", async () => {
+  const file = await readThirdPartyTrack(THIRD_PARTY_TRACK);
+  const [source] = file.sources;
+  const [vendor] = measuredCurveSources(file, PINNED_THIRD_PARTY);
+  const vendorPart = vendor?.parts[0];
+  if (source === undefined || vendor === undefined || vendorPart === undefined) {
+    throw new Error("third-party-track.json pins no curve");
+  }
+  const users: MeasuredCurveSource = {
+    ...vendor,
+    parts: [USERS_CURVE],
+    library: new LdrawLibrary([
+      usersCurveOf(vendorPart),
+      thirdPartyRoot(PINNED_THIRD_PARTY, source),
+    ]),
+  };
+  const railColors = [vendor, users].map((measured) => {
+    const { pieces } = buildTrackCatalog(
+      new LdrawLibrary([PINNED_LIBRARY]),
+      [],
+      [{ ...measured, parts: measured.parts.slice(0, 1) }],
+    );
+    const [piece] = pieces;
+    if (piece === undefined) throw new Error(`${measured.parts[0]} is not offered`);
+    return v.parse(TrackPiece, piece).connectors.map(({ railColor }) => railColor);
+  });
+  const [vendorColors, usersColors] = railColors;
+
+  expect(vendorColors?.every((color) => typeof color === "number")).toBe(true);
+  expect(usersColors).toEqual(vendorColors);
 });

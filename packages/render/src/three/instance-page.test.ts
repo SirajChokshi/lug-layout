@@ -7,6 +7,7 @@ import {
   linearColorsOf,
   matricesOf,
   pageOf,
+  PooledInstancePage,
   regroupedPage,
   studBasisAndColorIndexOf,
   studBasisIndexOf,
@@ -216,6 +217,29 @@ it("page groups follow chunk instance order whatever palette indices its parts h
   }
 });
 
+const MANY_SHAPES = 40;
+const COPIES_OF_EACH = 3;
+
+it("groups a chunk of many distinct parts, interleaved, into one run per part in the order each part first appears, every run in chunk order", () => {
+  const parts = Array.from({ length: MANY_SHAPES * COPIES_OF_EACH }, (_, i) => ({
+    shape: (i * 7) % MANY_SHAPES,
+    colorIndex: 0,
+    voxelized: 0,
+    matrix: at(UPRIGHT, i, 0, 0),
+  }));
+  const firstSeen = [...new Set(parts.map((p) => p.shape))];
+
+  const page = pageOf(chunkOf(parts, []), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
+
+  expect({
+    shapes: [...page.partRuns.shape],
+    translations: translationsIn(page, page.partRuns),
+  }).toEqual({
+    shapes: firstSeen,
+    translations: firstSeen.map((shape) => parts.flatMap((p, i) => (p.shape === shape ? [i] : []))),
+  });
+});
+
 it("a regrouped page under a slot renumbering has the group order of a fresh page", () => {
   const regrouped = regroupedPage(
     pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable()),
@@ -386,4 +410,62 @@ it("hands meshes views of the page rather than copies", () => {
   expect([colors.byteOffset, colors.length]).toEqual([2 * 3 * 4, 3 * 3]);
   expect([translations.byteOffset, translations.length]).toEqual([1 * 3 * 4, 2 * 3]);
   expect([basisAndColorIndex.byteOffset, basisAndColorIndex.length]).toEqual([1 * 4, 2]);
+});
+
+const MIRRORED = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+function runsSnapshot(runs: InstanceRuns): unknown {
+  return {
+    shape: [...runs.shape],
+    lookSlot: [...runs.lookSlot],
+    instanceClass: [...runs.instanceClass],
+    start: [...runs.start],
+    end: [...runs.end],
+  };
+}
+
+function pageSnapshot(page: InstancePage): unknown {
+  return {
+    originX: page.originX,
+    originZ: page.originZ,
+    partCount: page.partCount,
+    instanceCount: page.instanceCount,
+    matrices: [...page.matrices],
+    linearColors: [...page.linearColors],
+    colorIndex: [...page.colorIndex],
+    voxelized: [...page.voxelized],
+    shape: [...page.shape],
+    studTranslations: [...page.studTranslations],
+    studBasisAndColorIndex: [...page.studBasisAndColorIndex],
+    studMirrored: [...page.studMirrored],
+    partRuns: runsSnapshot(page.partRuns),
+    studRuns: runsSnapshot(page.studRuns),
+  };
+}
+
+it("writes the page pageOf builds into the arrays it keeps, for chunks that grow, shrink, empty and grow again", () => {
+  const { voxelized: _dropped, ...withoutVoxels } = chunkOf(PARTS.slice(1, 4), STUDS);
+  const chunks: ReadonlyArray<ChunkInstances> = [
+    chunk(),
+    chunkOf(PARTS.slice(0, 2), STUDS.slice(0, 1)),
+    chunkOf([...PARTS, ...PARTS], [...STUDS, ...STUDS]),
+    chunkOf([], []),
+    withoutVoxels,
+    chunkOf(
+      [...PARTS, { shape: 1, colorIndex: 2, voxelized: 0, matrix: at(MIRRORED, 5, 0, 5) }],
+      [{ shape: 3, colorIndex: 0, voxelized: 0, matrix: at(MIRRORED, 6, 0, 6) }],
+    ),
+  ];
+  const pooled = new PooledInstancePage();
+  const pooledBases = new StudBasisTable();
+  const freshBases = new StudBasisTable();
+
+  const written = chunks.map((instances) =>
+    pageSnapshot(pooled.write(instances, LINEAR, COLOR_LOOK_SLOT, pooledBases)),
+  );
+  const built = chunks.map((instances) =>
+    pageSnapshot(pageOf(instances, LINEAR, COLOR_LOOK_SLOT, freshBases)),
+  );
+
+  expect(written).toEqual(built);
 });

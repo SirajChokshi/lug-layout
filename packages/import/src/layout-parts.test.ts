@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { reasonOfError, type Reason } from "@brr/schema/outcome";
 import { beforeAll, expect, it } from "vitest";
 import { BrickCompiler, type ModelRead } from "./brick-compiler.ts";
 import { mpdSections } from "./custom-parts.ts";
 import { layoutParts } from "./layout-parts.ts";
 
-const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const MATRIX_FLOATS = 12;
 
 const BLUEBRICK_STYLE_LAYOUT = [
@@ -45,13 +45,21 @@ const BLUEBRICK_STYLE_LAYOUT = [
 let compiler: BrickCompiler;
 
 beforeAll(async () => {
-  const manifest = JSON.parse(await readFile(new URL("manifest.json", bundleRoot), "utf8")) as {
-    readonly compiler: { readonly file: string };
-  };
-  compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
 });
+
+function refusalOf(text: string): Reason | null {
+  try {
+    compiler.readModel(text);
+  } catch (error: unknown) {
+    return reasonOfError(error);
+  }
+  return null;
+}
+
+function drawnOrNothing(text: string): ReadonlyArray<string> {
+  return refusalOf(text)?.code === "core:no-parts" ? [] : drawnInstances(compiler.readModel(text));
+}
 
 function drawnInstances(read: ModelRead): ReadonlyArray<string> {
   return Array.from(read.instancePart, (part, i) => {
@@ -64,17 +72,38 @@ it("splits a layout into one file per top-level submodel line and one for the ma
   const parts = layoutParts(compiler, "my-layout.mpd", BLUEBRICK_STYLE_LAYOUT);
 
   expect(
-    parts.map(({ name, text }) => ({ name, sections: [...mpdSections(text).keys()] })),
+    parts.map(({ name, text, placedAt }) => ({
+      name,
+      sections: [...mpdSections(text).keys()],
+      placedAt: placedAt && `${placedAt.position.join(" ")} ${placedAt.turn.join(" ")}`,
+    })),
   ).toEqual([
-    { name: "my-layout.mpd", sections: ["my layout.ldr", "tile.dat"] },
-    { name: "Grid.ldr", sections: ["my layout.ldr", "grid.ldr"] },
-    { name: "Station.ldr", sections: ["my layout.ldr", "station.ldr", "roof.ldr", "tile.dat"] },
-    { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
-    { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
+    { name: "my-layout.mpd", sections: ["my layout.ldr", "tile.dat"], placedAt: null },
+    {
+      name: "Grid.ldr",
+      sections: ["my layout.ldr", "grid.ldr"],
+      placedAt: "0 0 0 1 0 0 0 1 0 0 0 1",
+    },
+    {
+      name: "Station.ldr",
+      sections: ["my layout.ldr", "station.ldr", "roof.ldr", "tile.dat"],
+      placedAt: "80 0 0 0 0 1 0 1 0 -1 0 0",
+    },
+    {
+      name: "Shed.ldr",
+      sections: ["my layout.ldr", "shed.ldr"],
+      placedAt: "-80 -24 40 1 0 0 0 1 0 0 0 1",
+    },
+    {
+      name: "Shed.ldr",
+      sections: ["my layout.ldr", "shed.ldr"],
+      placedAt: "0 0 -80 1 0 0 0 1 0 0 0 1",
+    },
   ]);
-  expect(parts.flatMap(({ text }) => drawnInstances(compiler.readModel(text))).toSorted()).toEqual(
+  expect(parts.flatMap(({ text }) => drawnOrNothing(text)).toSorted()).toEqual(
     drawnInstances(compiler.readModel(BLUEBRICK_STYLE_LAYOUT)).toSorted(),
   );
+  expect(refusalOf(parts[1]?.text ?? "")).toEqual({ code: "core:no-parts", subjects: [] });
 });
 
 it("keeps a file without submodels whole, as one part named after the file", () => {
@@ -86,6 +115,6 @@ it("keeps a file without submodels whole, as one part named after the file", () 
   ].join("\n");
 
   expect(layoutParts(compiler, "two-bricks.ldr", plain)).toEqual([
-    { name: "two-bricks.ldr", text: plain },
+    { name: "two-bricks.ldr", text: plain, placedAt: null },
   ]);
 });

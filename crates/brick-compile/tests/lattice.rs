@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
-use brick_compile::colors::ColourTable;
-use brick_compile::model::bake_model;
+use brick_ldraw::colors::ColourTable;
+use brick_ldraw::model::bake_model;
 use common::fixture_library;
 
 const CUSTOM_TWO_AXLE_WAGON: &str = "0 Custom two-axle wagon from official parts

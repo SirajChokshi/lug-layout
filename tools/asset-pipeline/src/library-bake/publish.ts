@@ -57,7 +57,7 @@ export const libraryBakePublication: Publication<LibraryBakePin> = {
   contentType,
 };
 
-export const LIBRARY_BAKE_POINTER = "latest.json";
+const LIBRARY_BAKE_POINTER = "latest.json";
 
 export const libraryBakePointer: PointerAdapter<PinnedIndex> = pinnedIndexPointer(
   libraryBakePublication,

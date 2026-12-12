@@ -8,6 +8,34 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const FOCUS_RING = "solid 2px";
 const READY_TIMEOUT_MS = 120_000;
+const SHOWCASE_VIEWPORTS = [
+  { width: 1440, height: 900, hasTouch: false },
+  { width: 390, height: 844, hasTouch: true },
+] as const;
+
+function controlsOutsideLandmarks(): string[] {
+  const landmark = [
+    "header",
+    "main",
+    "nav",
+    "aside",
+    "footer",
+    "section[aria-label]",
+    "[role='banner']",
+    "[role='main']",
+    "[role='navigation']",
+    "[role='complementary']",
+    "[role='contentinfo']",
+    "[role='region'][aria-label]",
+  ].join(", ");
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, summary, [role='button']",
+    ),
+  ]
+    .filter((control) => control.getClientRects().length > 0 && control.closest(landmark) === null)
+    .map((control) => control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "");
+}
 
 async function ringOf(control: Locator): Promise<string> {
   return control.evaluate((element) => {
@@ -71,7 +99,7 @@ test("the library search controls a list that's on the page, while browsing and 
   expect(await controlled()).toBe(1);
 });
 
-test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboard focus ring", async ({
+test("the Scroll select, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -89,7 +117,7 @@ test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboa
   await editor.startPlay();
   const scroll = page.locator(".view-scroll select");
   const throttle = page.locator(".play-throttle input");
-  const follow = page.locator(".play-follow input");
+  const cameraButton = page.locator('.play-camera [data-camera="free"]');
 
   await page.locator('button[title^="Zoom in"]').focus();
   await page.keyboard.press("Tab");
@@ -101,13 +129,13 @@ test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboa
   const throttleRing = await ringOf(throttle);
   await page.locator('[data-action="stop-play"]').focus();
   await page.keyboard.press("Tab");
-  await expect(follow).toBeFocused();
-  const followRing = await ringOf(follow);
+  await expect(cameraButton).toBeFocused();
+  const cameraRing = await ringOf(cameraButton);
 
-  expect({ scrollRing, throttleRing, followRing }).toEqual({
+  expect({ scrollRing, throttleRing, cameraRing }).toEqual({
     scrollRing: FOCUS_RING,
     throttleRing: FOCUS_RING,
-    followRing: FOCUS_RING,
+    cameraRing: FOCUS_RING,
   });
 });
 
@@ -127,3 +155,24 @@ test("each hotbar slot is named by the caption and key it shows", async ({ page 
     );
   }
 });
+
+for (const { width, height, hasTouch } of SHOWCASE_VIEWPORTS) {
+  test.describe(`${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch });
+
+    test("with the showcase on, its bar is a toolbar in the Showcase region and no shown control sits outside a landmark, and the region goes when the showcase is left", async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      const showcase = page.getByRole("region", { name: "Showcase", exact: true });
+      await expect(showcase).toHaveCount(0);
+      await page.keyboard.press("h");
+      await expect(editor.root).toHaveAttribute("data-showcase", "on");
+      await expect(showcase.getByRole("toolbar", { name: "Showcase view" })).toBeVisible();
+      expect(await page.evaluate(controlsOutsideLandmarks)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(editor.root).toHaveAttribute("data-showcase", "off");
+      await expect(showcase).toHaveCount(0);
+    });
+  });
+}
