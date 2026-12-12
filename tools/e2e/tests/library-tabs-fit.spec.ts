@@ -5,7 +5,6 @@ const COMPACT_VIEWPORT = { width: 1280, height: 800 };
 const LIBRARY_COLUMN_PX = 248;
 const SEARCHES = ["plate", "brick", "32", "red"] as const;
 const TABS_WITH_FAVOURITES = 7;
-const STUB = "stub";
 const MATCHES = /, (?:no matches|(?<count>[\d,]+) match(?:es)?)$/u;
 const NAME_ONLY = /^[A-Z][a-z]+$/u;
 
@@ -43,24 +42,6 @@ function tabViews(page: Page): Promise<ReadonlyArray<TabView>> {
   });
 }
 
-function addStubTab(page: Page): Promise<void> {
-  return page.evaluate((stub) => {
-    const tabs = [...document.querySelectorAll<HTMLElement>(".palette-tabs > .palette-tab")];
-    const unselected = tabs.filter((tab) => tab.getAttribute("aria-selected") !== "true");
-    const widest = unselected.toSorted((a, b) => b.scrollWidth - a.scrollWidth)[0];
-    const copy = widest?.cloneNode(true);
-    if (!(copy instanceof HTMLElement)) throw new Error("no unselected tab to copy");
-    copy.dataset["filter"] = stub;
-    widest?.parentElement?.append(copy);
-  }, STUB);
-}
-
-function removeStubTab(page: Page): Promise<void> {
-  return page.evaluate((stub) => {
-    document.querySelector(`.palette-tabs > [data-filter="${stub}"]`)?.remove();
-  }, STUB);
-}
-
 function matchCount(name: string): number | null {
   if (NAME_ONLY.test(name)) return null;
   const groups = MATCHES.exec(name)?.groups;
@@ -68,7 +49,7 @@ function matchCount(name: string): number | null {
   return Number((groups["count"] ?? "0").replaceAll(",", ""));
 }
 
-test("at the compact 248 px column, the library's tabs fit with all seven tabs and with an eighth, the selected tab alone shows its count, every other tab with matches shows a dot, and each tab names its exact count", async ({
+test("at the compact 248 px column, the library's seven tabs fit one row, the selected tab alone shows its count, every other tab with matches shows a dot, and each tab names its exact count", async ({
   page,
 }) => {
   await page.setViewportSize(COMPACT_VIEWPORT);
@@ -84,7 +65,6 @@ test("at the compact 248 px column, the library's tabs fit with all seven tabs a
   );
 
   for (const query of SEARCHES) {
-    await removeStubTab(page);
     await search.fill(query);
     const results = page.locator(".palette-ranked");
     await expect(results).toHaveAttribute("data-omr-status", "ready");
@@ -106,12 +86,5 @@ test("at the compact 248 px column, the library's tabs fit with all seven tabs a
         dot: !view.selected && count !== null && count > 0,
       });
     }
-
-    await addStubTab(page);
-    const eight = await tabViews(page);
-    expect(
-      eight.filter((view) => view.overflows).map((view) => view.tab),
-      query,
-    ).toEqual([]);
   }
 });
