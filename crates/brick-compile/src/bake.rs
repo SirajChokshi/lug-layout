@@ -19,7 +19,7 @@ use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::library::{Library, Lod};
-use brick_ldraw::model::ModelInstance;
+use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
@@ -753,7 +753,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         )?)
     }
 
-    pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {
+    pub fn glyph(
+        &mut self,
+        drawn: &[ModelInstance],
+        file_colours: &[FileColour],
+    ) -> Result<Glyph, BakeError> {
         let slots = self.slots(drawn)?;
         let instances: Vec<GlyphInstance> = drawn
             .iter()
@@ -765,9 +769,12 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
             })
             .collect();
-        GlyphBaker::new(&self.stud_meshes, &self.colours)
-            .model(&instances)
-            .map_err(BakeError::Glyph)
+        GlyphBaker::new(
+            &self.stud_meshes,
+            &self.colours.with_file_colours(file_colours),
+        )
+        .model(&instances)
+        .map_err(BakeError::Glyph)
     }
 
     pub fn part_glyph(&mut self, reference: &str) -> Result<Glyph, BakeError> {

@@ -109,6 +109,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
     .map_err(|e| e.to_string())?;
     let drawn = drawable(&mut baker, &model.instances);
     let framed_by_origin = model.framed_by_origin;
+    let file_colours = model.file_colours;
     let instances: Vec<ModelInstance> = model
         .instances
         .into_iter()
@@ -131,7 +132,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
         baker.seated(&instances, &drawn_shapes)
     }
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut entry = match baker.glyph(&seated.instances) {
+    let mut entry = match baker.glyph(&seated.instances, &file_colours) {
         Ok(glyph) => {
             let file = format!("{index:03}-{name}{GLYPH_EXTENSION}");
             fs::write(args.out.join(&file), glyph.encode()).map_err(|e| format!("{file}: {e}"))?;

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::model::FileColour;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Finish {
     Chrome,
@@ -73,6 +75,13 @@ pub fn is_translucent_file_colour(code: u32) -> bool {
 }
 
 impl Colour {
+    pub fn value(&self) -> ColourValue {
+        ColourValue {
+            rgb: self.rgb,
+            alpha: self.alpha,
+        }
+    }
+
     pub fn is_opaque(&self) -> bool {
         self.alpha == OPAQUE
     }
@@ -278,15 +287,17 @@ impl ColourTable {
     }
 
     pub fn from_ldconfig(colours: &[Colour]) -> Self {
-        ColourTable::new(colours.iter().map(|colour| {
-            (
-                colour.code,
-                ColourValue {
-                    rgb: colour.rgb,
-                    alpha: colour.alpha,
-                },
-            )
-        }))
+        ColourTable::new(colours.iter().map(|colour| (colour.code, colour.value())))
+    }
+
+    pub fn with_file_colours(&self, file_colours: &[FileColour]) -> Self {
+        let mut values = self.values.clone();
+        values.extend(
+            file_colours
+                .iter()
+                .map(|used| (used.drawn_as, used.colour.value())),
+        );
+        ColourTable { values }
     }
 
     pub fn value(&self, code: u32) -> Option<ColourValue> {

@@ -1201,7 +1201,7 @@ fn run(args: &Args) -> Result<(), String> {
             "glyph": glyph_file(
                 &args.out,
                 format!("model-{}.glyph", stem(name)),
-                baker.glyph(&drawn),
+                baker.glyph(&drawn, &baked.file_colours),
             )?,
         });
         if !not_drawn.is_empty() {

@@ -22,6 +22,7 @@ const YELLOW: u32 = 14;
 const TRANS_CLEAR: u32 = 47;
 const TRANS_CLEAR_OVER_RED: u32 = 0x02D8_7E7E;
 const GLOW_IN_DARK_OVER_RED: u32 = 0x02DE_F5A9;
+const TRANS_GREEN_OVER_RED: u32 = 0x026B_3C21;
 
 fn repository_file(path: &str) -> Vec<u8> {
     fs::read(
@@ -120,7 +121,7 @@ impl<L: Library> Glyphs<L> {
         )
         .expect("the baker starts");
         baker
-            .glyph(&model.instances)
+            .glyph(&model.instances, &model.file_colours)
             .expect("the model glyph bakes")
     }
 }
@@ -304,6 +305,45 @@ fn a_nearly_opaque_glow_part_above_an_opaque_face_blends_by_its_own_alpha_and_a_
             );
         }
     }
+}
+
+fn assert_one_plate_over_red(glyph: &Glyph, over_red: u32) {
+    assert_eq!(glyph.origin, [-16, -8]);
+    assert_eq!((glyph.width, glyph.depth), (32, 16));
+    for row in 0..glyph.depth {
+        for column in 0..glyph.width {
+            let expected = match (column, row) {
+                (24..32, 8..16) => over_red,
+                _ => RED,
+            };
+            assert_eq!(
+                pixel(glyph, column, row),
+                (FULL, expected),
+                "pixel {column}, {row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_nearly_opaque_colour_the_users_own_file_defines_blends_over_the_opaque_face_beneath_it_by_its_own_alpha(
+) {
+    let glyph = Glyphs::new(fixture_library()).model(
+        "0 !COLOUR My_Glow CODE 600 VALUE #E0FFB0 EDGE #B8FF4D ALPHA 245\n\
+         1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 600 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    assert_one_plate_over_red(&glyph, GLOW_IN_DARK_OVER_RED);
+}
+
+#[test]
+fn a_trans_green_the_users_own_file_defines_at_half_alpha_blends_over_the_opaque_face_beneath_it() {
+    let glyph = Glyphs::new(fixture_library()).model(
+        "0 !COLOUR My_Trans_Green CODE 601 VALUE #237841 EDGE #174F2B ALPHA 128\n\
+         1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 601 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    assert_one_plate_over_red(&glyph, TRANS_GREEN_OVER_RED);
 }
 
 fn with_custom_part(name: &str, text: &str) -> MemoryLibrary {

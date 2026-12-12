@@ -25,7 +25,7 @@ use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, ModelInstance,
+    bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     RecordedIdentification, RecordedRow, UndrawnSections,
 };
 use brick_ldraw::Lod;
@@ -105,6 +105,7 @@ struct BakeInputs<'a> {
     piece: Option<Vec<bool>>,
     seat_offset: Option<[f64; 2]>,
     framed_by_origin: bool,
+    file_colours: Vec<FileColour>,
 }
 
 struct PartGlyphs {
@@ -375,6 +376,7 @@ impl Session {
                 let Drawn {
                     instances: drawn,
                     framed_by_origin,
+                    file_colours,
                 } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
                     Some(piece_mask(
@@ -396,6 +398,7 @@ impl Session {
                     piece,
                     seat_offset: *seat_offset,
                     framed_by_origin,
+                    file_colours,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -792,6 +795,7 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
 struct Drawn {
     instances: Vec<ModelInstance>,
     framed_by_origin: bool,
+    file_colours: Vec<FileColour>,
 }
 
 fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
@@ -805,6 +809,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
+        file_colours: model.file_colours,
         instances: model
             .instances
             .into_iter()
@@ -1011,7 +1016,7 @@ fn bake_drawn(
         body,
         inputs.glyph.then(|| {
             baker
-                .glyph(geometry)
+                .glyph(geometry, &inputs.file_colours)
                 .map(|glyph| glyph.encode())
                 .map_err(|e| e.to_string())
         }),
