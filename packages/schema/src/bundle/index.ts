@@ -741,6 +741,7 @@ const SetMatchLine = v.strictObject({
   part: v.string(),
   color: Integer,
   quantity: v.pipe(Integer, v.minValue(1)),
+  category: v.nullable(Integer),
 });
 
 export const RealSetMatch = v.strictObject({

@@ -320,6 +320,7 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
+export type { ElementsDescriber, RealElementsDescription } from "./plan/real-element-issues.ts";
 export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
@@ -352,6 +353,9 @@ export {
 } from "./plan/seam-meetings.ts";
 export {
   FACT_CONNECTIONS,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

@@ -28,6 +28,7 @@ const ModelInstances = v.object({
 export interface RealSetInputs {
   readonly crosswalk: CrosswalkFile;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly partCategories: ReadonlyMap<string, string>;
   readonly relationships: ReadonlyArray<CsvRecord>;
   readonly tables: InventoryTables;
   readonly setOf: ReadonlyMap<string, string>;
@@ -39,6 +40,7 @@ export interface RealSets {
   readonly crosswalk: Crosswalk;
   readonly familyOf: (part: string) => string;
   readonly ldrawOf: (part: string) => string | null;
+  readonly categoryOf: (part: string) => number | null;
 }
 
 export function realSets(inputs: RealSetInputs): RealSets {
@@ -54,6 +56,10 @@ export function realSets(inputs: RealSetInputs): RealSets {
         ldrawOf.set(part, ldrawPartOf(inputs.crosswalk, inputs.ldrawParts, part));
       }
       return ldrawOf.get(part) ?? null;
+    },
+    categoryOf: (part) => {
+      const category = inputs.partCategories.get(part);
+      return category === undefined || category === "" ? null : Number(category);
     },
   };
 }
@@ -94,6 +100,7 @@ export async function attachRealSets(directory: string, sets: RealSets): Promise
         crosswalk: sets.crosswalk,
         familyOf: sets.familyOf,
         ldrawOf: sets.ldrawOf,
+        categoryOf: sets.categoryOf,
       });
       return { ...model, realSet };
     }),

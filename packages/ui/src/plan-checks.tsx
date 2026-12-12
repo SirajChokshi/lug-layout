@@ -29,6 +29,11 @@ const PLAN_CHECKS = {
   overlap: { passing: "No overlaps", failing: "Overlaps" },
   roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
   bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
+  realElements: { passing: "Real elements", failing: "Part and colour pairs never produced" },
+  realElementsUnverifiable: {
+    passing: "Real elements checked",
+    failing: "Part and colour pairs that can't be checked",
+  },
   unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
   leftOut: { passing: "Every layout piece placed", failing: "Layout pieces left out" },
   trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },

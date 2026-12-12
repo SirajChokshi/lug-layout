@@ -1,4 +1,4 @@
-export const FACT_STRIDE = 9;
+export const FACT_STRIDE = 12;
 export const FACT_FLAGS = 0;
 export const FACT_OVERLAP_SEGMENT = 1;
 export const FACT_OVERLAP_SOURCE = 2;
@@ -8,6 +8,9 @@ export const FACT_UNMAPPED_REBRICKABLE = 5;
 export const FACT_UNMAPPED_BRICKLINK = 6;
 export const FACT_CUSTOM_PARTS = 7;
 export const FACT_CONNECTIONS = 8;
+export const FACT_NEVER_PRODUCED = 9;
+export const FACT_UNVERIFIABLE_ELEMENTS = 10;
+export const FACT_EXPLAINED_NEVER_PRODUCED = 11;
 export const FLAG_UNMEASURED = 1;
 export const NO_OVERLAP_PARTNER = -1;
 
@@ -18,6 +21,9 @@ export interface PlacementFacts {
   readonly roadMismatchedCells: number;
   readonly unmappedRebrickable: number;
   readonly unmappedBrickLink: number;
+  readonly neverProduced: number;
+  readonly explainedNeverProduced: number;
+  readonly unverifiableElements: number;
 }
 
 export function clearFacts(facts: Int32Array, at: number): void {

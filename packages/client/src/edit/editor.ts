@@ -111,6 +111,7 @@ import {
   CandidatePoses,
   type ConnectorTable,
   type ModelConnectors,
+  type RealElementsDescription,
   ASSEMBLY_ROOT,
   NO_NODE,
   SOLID_BOX_FLOATS,
@@ -499,6 +500,11 @@ import {
 } from "./cursor-pick.ts";
 import { PlanFacts, type PlanTrackFacts, type TrackOverlap } from "./plan-facts.ts";
 import { RealElementsCheck, type RealElementsView } from "./real-elements-check.ts";
+import {
+  describeRealElements,
+  PlaceableElementCounts,
+  type ElementCounts,
+} from "../plan/real-elements-text.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -3832,6 +3838,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly bridgedPieces = new Map<string, WorldBox>();
   private syncedSeatPieces: ReadonlyArray<SeatPiece> | null = null;
   private readonly realElements: RealElementsCheck;
+  private readonly elementCounts = new PlaceableElementCounts();
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
@@ -11275,10 +11282,36 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       this.facts.mapWith(await this.loader.loadCrosswalk(EDITOR_LOD));
       this.queueFactFlush();
+      if (!(await this.realElements.load())) return;
+      this.facts.checkElementsWith((placeable) => this.elementCountsOf(placeable));
+      this.plans.describeElementsWith((ref) => this.describeElements(ref));
+      this.plans.realSetsWith((ref) => this.catalog.realSetOf(ref));
+      this.queueFactFlush();
     } catch (error) {
       this.mappingRequested = false;
       this.update({ catalogError: `part mappings can't be read: ${errorText(error)}` });
     }
+  }
+
+  private elementCountsOf(placeable: Placeable): ElementCounts | null {
+    const known = this.elementCounts.known(placeable);
+    if (known) return known;
+    const result = this.realElements.checked(placeable);
+    return (
+      result &&
+      this.elementCounts.remember(placeable, result, this.catalog.realSetOf(placeable.group))
+    );
+  }
+
+  private describeElements(ref: string): RealElementsDescription | null {
+    const placeable = this.catalog.placeables()[this.catalog.refs().indexOf(ref)];
+    const result = placeable ? this.realElements.checked(placeable) : null;
+    if (!result) return null;
+    return describeRealElements(
+      result,
+      (code) => this.realElements.colorName(code),
+      this.catalog.realSetOf(ref),
+    );
   }
 
   private showGuides(): void {
