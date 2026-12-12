@@ -7,12 +7,13 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
+import { join } from "node:path";
 import { PerformanceObserver, performance } from "node:perf_hooks";
+import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR, PLACEABLE_CATALOG } from "../src/tokens.ts";
 import { loadCatalogItem } from "../src/catalog/catalog-item.test-support.ts";
@@ -301,7 +302,7 @@ async function startEditor(): Promise<{
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -444,6 +445,15 @@ const snapshot = editor.snapshot();
 const totalParts = partsOf(editor);
 const placeSamples = Float64Array.from(clickMs);
 const built = digestOf([editor.dump(), observed(editor)]);
+const worldOut = process.env["LARGE_LAYOUT_OUT"];
+if (worldOut) {
+  await mkdir(worldOut, { recursive: true });
+  await writeFile(join(worldOut, "large-layout.brr.zip"), (await editor.exportWorld()).bytes);
+  const edits = {
+    module: { item: "omr:10185-1", at: { x: tileCentre(GRID_TILES), z: tileCentre(1) } },
+  };
+  await writeFile(join(worldOut, "large-layout.edits.json"), `${JSON.stringify(edits, null, 2)}\n`);
+}
 record("build: place click (whole build)", placeSamples, 0, built);
 record(
   "build: place click (last 25%)",

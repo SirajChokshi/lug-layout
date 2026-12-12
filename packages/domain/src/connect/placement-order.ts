@@ -1,4 +1,4 @@
-import type { LatticePose } from "@brr/domain";
+import type { LatticePose } from "./candidate-poses.ts";
 
 export function placementBefore(
   pose: LatticePose,

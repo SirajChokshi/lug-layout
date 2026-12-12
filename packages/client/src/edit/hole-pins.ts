@@ -7,52 +7,37 @@ import {
 } from "@brr/catalog";
 import {
   AXIS_FREE,
-  ConnectorTable,
   axisDimension,
-  type FaceColumns,
-  type KernelCompletion,
-  type KernelHeldPins,
-  type KernelJoin,
-  type KernelProposals,
-  type KernelRegion,
-  type LatticePose,
-  type LayoutKernel,
-  type SnapShapes,
-  type SnapWindow,
+  ConnectorTable,
   hasTechnicHole,
+  HELD_PLACEMENT,
+  LAYOUT_ASK,
+  type KernelCompletion,
+  type KernelJoin,
+  type LatticePose,
+  type LayoutCursor,
+  type ModelConnectors,
+  type SnapShapes,
   type TechnicSet,
 } from "@brr/domain";
-import {
-  PLATE_SIXTEENTHS,
-  SIXTEENTHS_PER_LDU,
-  STUD_LDU,
-  rot90Cos,
-  rot90Sin,
-  type Rot90,
-} from "@brr/math";
+import { PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { BundleLod } from "@brr/schema/bundle";
-import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
-import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
+import type { LayoutLink } from "../layout/layout-link.ts";
+import { LAYOUT_LINK, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
 import { inventoryCounts, producedColors } from "./produced-colors.ts";
-import { StalePlacements } from "./stale-placements.ts";
 import type { IWorldSession, ModelFileInput } from "./world-session.ts";
 
 const PIN_PARTS_LOD: BundleLod = "standard";
 const PINS_PLUGIN = "pins";
 const LDRAW_PART_PREFIX = "ldraw:";
 const VECTOR_INTS = 3;
-const SMALL_INTEGER_LIMIT = 2 ** 30;
-const HELD_PLACEMENT = SMALL_INTEGER_LIMIT - 1;
-const TURNS = 4;
-const CORNERS = 8;
 const POOL_SLICE_MS = 8;
-const BOX_ENDS = 2;
-const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const RANK_WORDS = 4;
+const ABSENT_PROPOSALS = -1;
 
 export interface PinPart {
   readonly part: string;
@@ -89,35 +74,14 @@ export type PinRef =
 const PENDING: PinRef = { kind: "pending" };
 const REFUSED: PinRef = { kind: "refused" };
 const NO_PAIRS: ReadonlyArray<HolePair> = [];
-const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 
-export interface IHoleWorld {
-  insert(placement: number, model: FaceColumns, pose: LatticePose): void;
-  remove(placement: number): void;
-  clear(): void;
-  withhold(placements: ReadonlySet<number>): void;
-  release(): void;
-  count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
-  heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null;
-  heldPinsAcross(
-    model: FaceColumns,
-    window: SnapWindow,
-    moving: number | null,
-  ): KernelHeldPins | null;
-}
-
-export interface IHolePins extends IHoleWorld {
+export interface IHolePins {
   start(): Promise<boolean>;
   startingFor(technic: TechnicSet): boolean;
-  pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
+  pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
   ref(placement: PinPlacement): PinRef;
   prepare(placements: ReadonlyArray<PinPlacement>, studsChecked: StudsChecked): Promise<void>;
-}
-
-interface Placed {
-  readonly model: FaceColumns;
-  readonly pose: LatticePose;
 }
 
 function slicedPauses(): () => Promise<void> {
@@ -161,108 +125,47 @@ function byId(a: PinChoice, b: PinChoice): number {
   return a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0;
 }
 
-function joinedHeld(joins: readonly [KernelJoin, KernelJoin], held: number): number | null {
+function joinedHeld(joins: Joins, held: number): number | null {
   const [first, second] = joins;
   if (first[0] === held) return second[0];
   if (second[0] === held) return first[0];
   return null;
 }
 
+type Joins = readonly [KernelJoin, KernelJoin];
+
 interface MutablePair {
   readonly partner: number;
-  readonly joins: readonly [KernelJoin, KernelJoin];
+  readonly joins: Joins;
   readonly choices: PinChoice[];
 }
 
-function pairKey(joins: readonly [KernelJoin, KernelJoin]): string {
+function pairKey(joins: Joins): string {
   return joins.map(([placement, connector]) => `${placement}:${connector}`).join(" ");
 }
 
-interface LocalBox {
-  readonly min: readonly [number, number, number];
-  readonly max: readonly [number, number, number];
+function joinsOf(answer: LayoutCursor): Joins {
+  const first: KernelJoin = [answer.next(), answer.next()];
+  const second: KernelJoin = [answer.next(), answer.next()];
+  return [first, second];
 }
 
-function localBox(model: FaceColumns): LocalBox | null {
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < model.count; i++) {
-    if ((model.axis[i] ?? AXIS_FREE) === AXIS_FREE) continue;
-    for (let k = 0; k < VECTOR_INTS; k++) {
-      const at = model.origin[i * VECTOR_INTS + k] ?? 0;
-      min[k] = Math.min(min[k] ?? 0, at);
-      max[k] = Math.max(max[k] ?? 0, at);
-    }
-  }
-  if (!Number.isFinite(min[0])) return null;
+function completionOf(answer: LayoutCursor): KernelCompletion {
+  const part = answer.next();
+  const pose = answer.pose({ x: 0, z: 0, yPlates: 0, rot: 0 });
+  const orientation = answer.next();
+  const offset: readonly [number, number, number] = [answer.next(), answer.next(), answer.next()];
+  const joins = joinsOf(answer);
+  const rank: number[] = [];
+  for (let k = 0; k < RANK_WORDS; k++) rank.push(answer.next());
   return {
-    min: [min[0] ?? 0, min[1] ?? 0, min[2] ?? 0],
-    max: [max[0] ?? 0, max[1] ?? 0, max[2] ?? 0],
+    part,
+    pose,
+    orientation,
+    offset,
+    joins,
+    rank: [rank[0] ?? 0, rank[1] ?? 0, rank[2] ?? 0, rank[3] ?? 0],
   };
-}
-
-interface WidenedRegion extends KernelRegion {
-  readonly min: [number, number, number];
-  readonly max: [number, number, number];
-}
-
-interface HeldQuery {
-  placement: number;
-  part: number;
-  pose: LatticePose;
-}
-
-function emptyRegion(): WidenedRegion {
-  return { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-}
-
-function clearRegion(region: WidenedRegion): void {
-  region.min[0] = Infinity;
-  region.min[1] = Infinity;
-  region.min[2] = Infinity;
-  region.max[0] = -Infinity;
-  region.max[1] = -Infinity;
-  region.max[2] = -Infinity;
-}
-
-function widenAround(
-  region: WidenedRegion,
-  box: LocalBox,
-  x: number,
-  z: number,
-  yPlates: number,
-  rot: number,
-): void {
-  const turn = rot as Rot90;
-  const cos = rot90Cos(turn);
-  const sin = rot90Sin(turn);
-  const margin = COMPILER_WIRE.units.nearMarginSixteenths;
-  const dx = x * SIXTEENTHS_PER_LDU;
-  const dz = z * SIXTEENTHS_PER_LDU;
-  const dy = yPlates * PLATE_SIXTEENTHS;
-  for (let i = 0; i < BOX_ENDS; i++) {
-    const across = i === 0 ? box.min[0] : box.max[0];
-    for (let j = 0; j < BOX_ENDS; j++) {
-      const along = j === 0 ? box.min[2] : box.max[2];
-      const worldX = cos * across + sin * along + dx;
-      const worldZ = cos * along - sin * across + dz;
-      region.min[0] = Math.min(region.min[0], worldX - margin);
-      region.max[0] = Math.max(region.max[0], worldX + margin);
-      region.min[2] = Math.min(region.min[2], worldZ - margin);
-      region.max[2] = Math.max(region.max[2], worldZ + margin);
-    }
-  }
-  region.min[1] = Math.min(region.min[1], box.min[1] + dy - margin);
-  region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
-}
-
-function meets(region: KernelRegion, other: KernelRegion): boolean {
-  for (let k = 0; k < VECTOR_INTS; k++) {
-    if ((region.min[k] ?? 0) > (other.max[k] ?? 0) || (region.max[k] ?? 0) < (other.min[k] ?? 0)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
@@ -288,31 +191,14 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
 
 @injectable()
 export class HolePins implements IHolePins {
-  private kernel: LayoutKernel | null = null;
   private opening: Promise<boolean> | null = null;
   private loadingModule = false;
   private measuringPool = false;
-  private readonly keys = new WeakMap<FaceColumns, number>();
-  private readonly boxes = new WeakMap<FaceColumns, LocalBox | null>();
-  private nextKey = 1;
+  private open = false;
   private readonly pins = new Map<number, PinPart>();
-  private readonly placed = new Map<number, Placed>();
-  private readonly mirrored = new Map<number, Placed>();
-  private readonly stale = new StalePlacements();
-  private readonly staleRegion = emptyRegion();
-  private readonly shownRegion = emptyRegion();
-  private withheld = NO_PLACEMENTS;
-  private readonly lifted: number[] = [];
-  private liftedCount = 0;
-  private liftedSlot = new Int32Array(0);
-  private liftingKernel: LayoutKernel | null = null;
-  private liftingNear: KernelRegion = this.staleRegion;
   private readonly refs = new Map<string, number>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
-  private readonly near = emptyRegion();
-  private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
-  private readonly pinsHeld = { placement: HELD_PLACEMENT, part: 0, near: this.near };
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -320,11 +206,11 @@ export class HolePins implements IHolePins {
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
     @inject(LIBRARY_PART_CATALOG) private readonly library: ILibraryPartCatalog,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
-    @inject(LAYOUT_KERNEL_LOADER) private readonly kernels: ILayoutKernelLoader,
+    @inject(LAYOUT_LINK) private readonly link: LayoutLink,
   ) {}
 
   start(): Promise<boolean> {
-    this.opening ??= this.open().catch((error: unknown) => {
+    this.opening ??= this.openPins().catch((error: unknown) => {
       this.opening = null;
       throw error;
     });
@@ -335,138 +221,30 @@ export class HolePins implements IHolePins {
     return (this.loadingModule || this.measuringPool) && hasTechnicHole(technic);
   }
 
-  insert(placement: number, model: FaceColumns, pose: LatticePose): void {
-    if (!Number.isInteger(placement) || placement < 0 || placement >= HELD_PLACEMENT) {
-      throw new RangeError(
-        `placement ${placement} isn't a hole world id, a whole number from 0 to ${HELD_PLACEMENT - 1}`,
-      );
-    }
-    this.placed.set(placement, { model, pose });
-    this.markStale(placement);
-  }
-
-  remove(placement: number): void {
-    this.markStale(placement);
-    this.placed.delete(placement);
-  }
-
-  clear(): void {
-    for (const placement of this.placed.keys()) this.markStale(placement);
-    this.placed.clear();
-  }
-
-  withhold(placements: ReadonlySet<number>): void {
-    if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    this.withheld = placements;
-  }
-
-  release(): void {
-    this.withheld = NO_PLACEMENTS;
-  }
-
-  private markStale(placement: number): void {
-    this.fileStale(placement, this.placed.get(placement));
-    this.fileStale(placement, this.mirrored.get(placement));
-  }
-
-  private fileStale(placement: number, shown: Placed | undefined): void {
-    if (!shown) return;
-    const box = this.boxOf(shown.model);
-    if (!box) return;
-    const region = this.staleRegion;
-    clearRegion(region);
-    widenAround(region, box, shown.pose.x, shown.pose.z, shown.pose.yPlates, shown.pose.rot);
-    this.stale.file(placement, region);
-  }
-
-  count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
-    const kernel = this.kernel;
-    const box = this.boxOf(model);
-    if (!kernel || box === null) return 0;
-    const near = this.nearAround(box, pose);
-    this.flush(kernel, near);
-    const part = this.keyOf(kernel, model);
-    if (part === null) return 0;
-    const count = kernel.countHeld(this.heldQuery(moving ?? HELD_PLACEMENT, part, pose), near);
-    return count === "unknown-part" ? 0 : count;
-  }
-
-  heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null {
-    const kernel = this.kernel;
-    const box = this.boxOf(model);
-    if (!kernel || box === null) return null;
-    this.flush(kernel, this.nearAround(box, pose));
-    const part = this.keyOf(kernel, model);
-    if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
-    this.pinsHeld.part = part;
-    return this.pinsHeld;
-  }
-
-  heldPinsAcross(
-    model: FaceColumns,
-    window: SnapWindow,
-    moving: number | null,
-  ): KernelHeldPins | null {
-    const kernel = this.kernel;
-    const box = this.boxOf(model);
-    if (!kernel || box === null) return null;
-    const near = this.near;
-    clearRegion(near);
-    const reach = window.cells * STUD_LDU;
-    for (let turn = 0; turn < window.turns; turn++) {
-      const rot = (window.rot + turn) % TURNS;
-      for (let corner = 0; corner < CORNERS; corner++) {
-        widenAround(
-          near,
-          box,
-          window.x + (corner & 1 ? reach : -reach),
-          window.z + (corner & 2 ? reach : -reach),
-          window.yPlates + (corner & 4 ? window.plates : -window.plates),
-          rot,
-        );
-      }
-    }
-    this.flush(kernel, near);
-    const part = this.keyOf(kernel, model);
-    if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
-    this.pinsHeld.part = part;
-    return this.pinsHeld;
-  }
-
-  private nearAround(box: LocalBox, pose: LatticePose): KernelRegion {
-    const near = this.near;
-    clearRegion(near);
-    widenAround(near, box, pose.x, pose.z, pose.yPlates, pose.rot);
-    return near;
-  }
-
-  private heldQuery(placement: number, part: number, pose: LatticePose): HeldQuery {
-    const held = this.held;
-    held.placement = placement;
-    held.part = part;
-    held.pose = pose;
-    return held;
-  }
-
-  pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
-    const proposals = this.proposalsFor(model, pose, HELD_PLACEMENT);
-    if (!proposals) return NO_PAIRS;
+  pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair> {
+    if (!this.open) return NO_PAIRS;
+    const words = this.link.request();
+    words.push(this.link.modelId(model));
+    words.pose(pose);
+    const answer = this.link.ask(LAYOUT_ASK.holeProposals);
+    const completions = answer.next();
+    if (completions === ABSENT_PROPOSALS) return NO_PAIRS;
     const pairs = new Map<string, MutablePair>();
-    const pairOf = (joins: readonly [KernelJoin, KernelJoin]): MutablePair | null => {
+    const pairOf = (joins: Joins): MutablePair | null => {
       const partner = joinedHeld(joins, HELD_PLACEMENT);
       if (partner === null) return null;
       const found = pairs.get(pairKey(joins)) ?? { partner, joins, choices: [] };
       pairs.set(pairKey(joins), found);
       return found;
     };
-    for (const completion of proposals.completions) {
+    for (let c = 0; c < completions; c++) {
+      const completion = completionOf(answer);
       const pin = this.pins.get(completion.part);
       const pair = pairOf(completion.joins);
       if (pin && pair) pair.choices.push({ pin, completion });
     }
-    for (const joins of proposals.unmet) pairOf(joins);
+    const unmet = answer.next();
+    for (let u = 0; u < unmet; u++) pairOf(joinsOf(answer));
     return [...pairs.values()].map(({ partner, joins, choices }) => ({
       partner,
       joins,
@@ -474,29 +252,6 @@ export class HolePins implements IHolePins {
         (a, b) => compareRank(a.completion, b.completion) || mostInventoried(a, b) || byId(a, b),
       ),
     }));
-  }
-
-  private proposalsFor(
-    model: FaceColumns,
-    pose: LatticePose,
-    placement: number,
-  ): KernelProposals | null {
-    const kernel = this.kernel;
-    const box = this.boxOf(model);
-    if (!kernel || box === null) return null;
-    const near = this.nearAround(box, pose);
-    this.flush(kernel, near);
-    const part = this.keyOf(kernel, model);
-    if (part === null) return null;
-    const proposals = kernel.proposeHeld(this.heldQuery(placement, part, pose), near);
-    return proposals === "unknown-part" ? null : proposals;
-  }
-
-  private boxOf(model: FaceColumns): LocalBox | null {
-    if (this.boxes.has(model)) return this.boxes.get(model) ?? null;
-    const box = localBox(model);
-    this.boxes.set(model, box);
-    return box;
   }
 
   placement(choice: PinChoice): PinPlacement {
@@ -520,128 +275,30 @@ export class HolePins implements IHolePins {
     if (failed) throw failed.reason;
   }
 
-  private async open(): Promise<boolean> {
+  private async openPins(): Promise<boolean> {
     this.loadingModule = true;
-    let kernel: LayoutKernel | null;
+    let status;
     try {
-      kernel = await this.kernels.load();
+      status = await this.link.start();
     } finally {
       this.loadingModule = false;
     }
-    if (!kernel || !kernel.plugins.some((plugin) => plugin.id === PINS_PLUGIN)) return false;
+    if (status.state !== "loaded" || !status.plugins.some((plugin) => plugin.id === PINS_PLUGIN)) {
+      return false;
+    }
     this.measuringPool = true;
     try {
       const pool = await this.measurePool();
-      const pause = slicedPauses();
-      for (const { table, pin } of pool) {
-        await pause();
-        const key = this.keyOf(kernel, table);
-        if (key !== null) this.pins.set(key, pin);
-      }
+      const keys = await this.link.openPins(pool.map(({ table }) => table));
+      keys.forEach((key, k) => {
+        const pin = pool[k]?.pin;
+        if (key !== null && pin) this.pins.set(key, pin);
+      });
     } finally {
       this.measuringPool = false;
     }
-    this.kernel = kernel;
-    for (const placement of this.placed.keys()) this.markStale(placement);
+    this.open = true;
     return true;
-  }
-
-  private flush(kernel: LayoutKernel, near: KernelRegion): void {
-    this.placeReleased(kernel);
-    if (this.stale.size > 0) {
-      const taken = this.stale.take(near);
-      for (let k = 0; k < taken.length; k++) this.refresh(kernel, taken[k] ?? 0);
-    }
-    if (this.withheld.size === 0) return;
-    this.liftingKernel = kernel;
-    this.liftingNear = near;
-    this.withheld.forEach(this.liftShownNear);
-    this.liftingKernel = null;
-  }
-
-  private refresh(kernel: LayoutKernel, placement: number): void {
-    const wanted = this.placed.get(placement);
-    const shown = this.mirrored.get(placement);
-    if (wanted === shown) return;
-    if (shown) {
-      if (this.isLifted(placement)) this.unlift(placement);
-      else kernel.unplacePart(placement);
-      this.mirrored.delete(placement);
-    }
-    if (!wanted) return;
-    const key = this.keyOf(kernel, wanted.model);
-    if (key !== null && kernel.placePart(placement, key, wanted.pose) === "placed") {
-      this.mirrored.set(placement, wanted);
-    }
-  }
-
-  private placeReleased(kernel: LayoutKernel): void {
-    let kept = 0;
-    for (let k = 0; k < this.liftedCount; k++) {
-      const placement = this.lifted[k] ?? 0;
-      if (this.withheld.has(placement)) {
-        this.lifted[kept] = placement;
-        this.liftedSlot[placement] = ++kept;
-        continue;
-      }
-      this.liftedSlot[placement] = 0;
-      const shown = this.mirrored.get(placement);
-      const key = shown ? this.keys.get(shown.model) : undefined;
-      if (
-        !shown ||
-        key === undefined ||
-        kernel.placePart(placement, key, shown.pose) !== "placed"
-      ) {
-        this.mirrored.delete(placement);
-        this.markStale(placement);
-      }
-    }
-    this.liftedCount = kept;
-  }
-
-  private readonly liftShownNear = (placement: number): void => {
-    const kernel = this.liftingKernel;
-    const shown = this.mirrored.get(placement);
-    if (!kernel || !shown || this.isLifted(placement)) return;
-    const box = this.boxOf(shown.model);
-    if (!box) return;
-    const region = this.shownRegion;
-    clearRegion(region);
-    widenAround(region, box, shown.pose.x, shown.pose.z, shown.pose.yPlates, shown.pose.rot);
-    if (!meets(region, this.liftingNear)) return;
-    kernel.unplacePart(placement);
-    this.lift(placement);
-  };
-
-  private isLifted(placement: number): boolean {
-    return (this.liftedSlot[placement] ?? 0) !== 0;
-  }
-
-  private lift(placement: number): void {
-    if (placement >= this.liftedSlot.length) {
-      const grown = new Int32Array(Math.max(placement + 1, this.liftedSlot.length * 2));
-      grown.set(this.liftedSlot);
-      this.liftedSlot = grown;
-    }
-    this.lifted[this.liftedCount] = placement;
-    this.liftedSlot[placement] = ++this.liftedCount;
-  }
-
-  private unlift(placement: number): void {
-    const at = (this.liftedSlot[placement] ?? 0) - 1;
-    const last = this.lifted[--this.liftedCount] ?? 0;
-    this.lifted[at] = last;
-    this.liftedSlot[last] = at + 1;
-    this.liftedSlot[placement] = 0;
-  }
-
-  private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {
-    const known = this.keys.get(model);
-    if (known !== undefined) return known;
-    const key = this.nextKey++;
-    if (kernel.partLoad(key, model, this.shapes).kind !== "loaded") return null;
-    this.keys.set(model, key);
-    return key;
   }
 
   private prepared(placement: PinPlacement, studsChecked: StudsChecked): Promise<void> {

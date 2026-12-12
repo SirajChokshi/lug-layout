@@ -2,6 +2,7 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { measureSteady } from "@brr/config/allocation";
 import {
   ConnectorTable,
+  type KernelHoleWorld,
   ModelConnectors,
   SnapMating,
   type LatticePose,
@@ -17,9 +18,12 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
-import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
-import type { IHolePins } from "./hole-pins.ts";
+import {
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionOf,
+} from "../layout/layout-module.test-support.ts";
+import { HOLE_PINS } from "../tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -56,7 +60,7 @@ const ACROSS_THE_WALK: SnapWindow = {
 };
 
 interface BesideAPlacedCopy {
-  readonly holes: IHolePins;
+  readonly holes: KernelHoleWorld;
   readonly model: ModelConnectors;
 }
 
@@ -78,16 +82,18 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleFiles());
-  container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+  await installTestLayoutKernel(container);
   const loader = container.get(PART_BUNDLE_LOADER);
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     PIN_HOLE_MODULE,
     PIN_HOLE_MODULE_TEXT,
   );
-  const shapes = container.get(SNAP_SHAPES);
+  const session = sessionOf(container);
+  const shapes = session.search.shapes;
   const model = ModelConnectors.fromParts(
     imported.partIds.map((part, index) => {
       const connectors = imported.connectors[index];
@@ -100,8 +106,8 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
     },
     new SnapMating(shapes),
   );
-  const holes = container.get(HOLE_PINS);
-  expect(await holes.start()).toBe(true);
+  expect(await container.get(HOLE_PINS).start()).toBe(true);
+  const holes = session.holes;
   holes.insert(PLACED_COPY, model, AT_ORIGIN);
   return { holes, model };
 }

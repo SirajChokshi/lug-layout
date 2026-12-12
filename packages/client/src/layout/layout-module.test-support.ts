@@ -1,11 +1,45 @@
-import type { LayoutKernel } from "@brr/domain";
+import {
+  KernelHoleWorld,
+  LAYOUT_IMPORTS,
+  LayoutKernel,
+  PlacementSearch,
+  LayoutSession,
+  layoutExportsFrom,
+  resumableClearClosure,
+  type LayoutExports,
+  type LayoutReply,
+  type LayoutRequest,
+  type BodyFacts,
+  type ClosureKernel,
+  type ModelConnectors,
+  type PlacementBody,
+  type ResumableClearClosure,
+  type SnapMating,
+  type TableColumns,
+} from "@brr/domain";
+import {
+  LAYOUT_RPC_PROTOCOL,
+  RpcEndpoint,
+  loopbackPorts,
+  type LayoutWorkerStart,
+  type RpcPort,
+} from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import type { Container } from "inversify";
+import { Container } from "inversify";
+import { mainThreadModules } from "../client.module.ts";
 import type { EngineModuleSources } from "../engine/engine-modules.ts";
-import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
-import { layoutModuleError } from "./layout-kernel-installer.ts";
-import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import type { ILaidTrack } from "./layout-track-network.ts";
+import {
+  LAID_TRACK,
+  LAYOUT_CLOSURES,
+  LAYOUT_LINK,
+  LAYOUT_MODULE,
+  PLACEMENT_SEARCH,
+  SNAP_MATING,
+  SNAP_SHAPES,
+} from "../tokens.ts";
+import type { ILayoutDrive } from "./layout-link.ts";
+import { layoutModuleError } from "./layout-module-installer.ts";
 
 export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
   return engineModuleBytes("layout");
@@ -15,21 +49,171 @@ export async function layoutEngine(): Promise<EngineModuleSources> {
   return { layout: { bytes: await layoutModuleBytes() }, compiler: null };
 }
 
+export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
+  return layoutExportsFrom(instance.exports);
+}
+
+export function layoutKernelOf(module: WebAssembly.Module): LayoutKernel {
+  return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(module, LAYOUT_IMPORTS)));
+}
+
 export async function layoutKernelForTests(): Promise<LayoutKernel> {
   return layoutKernelOf(new WebAssembly.Module(await layoutModuleBytes()));
 }
 
-export class TestLayoutKernelLoader implements ILayoutKernelLoader {
-  private loading: Promise<LayoutKernel> | null = null;
+export interface LoopbackLayout {
+  readonly start: () => RpcPort;
+  readonly drive: ILayoutDrive;
+  readonly session: () => LayoutSession | null;
+}
 
-  load(): Promise<LayoutKernel> {
-    this.loading ??= layoutKernelForTests();
-    return this.loading;
-  }
+const sessions = new WeakMap<RpcPort, () => LayoutSession | null>();
+const pinTables = new WeakMap<LayoutSession, ReadonlyArray<TableColumns>>();
+
+export function sessionPinTables(session: LayoutSession): ReadonlyArray<TableColumns> {
+  return (pinTables.get(session) ?? []).map((table) => session["mainShaped"](table));
+}
+
+export function sessionOf(container: Container): LayoutSession {
+  const link = container.get(LAYOUT_LINK);
+  const endpoint = link["endpoint"];
+  const session = endpoint ? sessions.get(endpoint["port"])?.() : null;
+  if (!session) throw new Error("this container runs no loopback layout session");
+  return session;
+}
+
+export function messageChannelPorts(posted: { count: number }): readonly [RpcPort, RpcPort] {
+  const channel = new MessageChannel();
+  channel.port1.start();
+  channel.port2.start();
+  const main: RpcPort = {
+    postMessage: (message, transfer) => {
+      posted.count++;
+      channel.port1.postMessage(message, transfer);
+    },
+    addEventListener: (type, listener) => channel.port1.addEventListener(type, listener),
+  };
+  return [main, channel.port2];
+}
+
+export function loopbackLayout(
+  kernelOf: (module: WebAssembly.Module) => LayoutKernel = layoutKernelOf,
+  ports: () => readonly [RpcPort, RpcPort] = loopbackPorts,
+): LoopbackLayout {
+  let session: LayoutSession | null = null;
+  const start = (): RpcPort => {
+    const [near, far] = ports();
+    sessions.set(near, () => session);
+    const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+      far,
+      LAYOUT_RPC_PROTOCOL,
+    );
+    const reply = (answer: LayoutReply): void => host.post(answer);
+    host.listen((request) => {
+      if (request.kind === "pins" && session) pinTables.set(session, request.tables);
+      if (request.kind !== "start") {
+        session?.handle(request);
+        return;
+      }
+      try {
+        session = new LayoutSession(kernelOf(request.module), reply, () => performance.now());
+        reply(session.ready);
+      } catch (error) {
+        reply({ kind: "failed", reason: error instanceof Error ? error.message : String(error) });
+      }
+    });
+    return near;
+  };
+  const drive: ILayoutDrive = {
+    until: (deadlineMs, budget) => {
+      session?.drive(deadlineMs, budget);
+    },
+  };
+  return { start, drive, session: () => session };
+}
+
+export async function layoutConfig(): Promise<{
+  readonly engine: EngineModuleSources;
+  readonly startLayoutWorker: () => RpcPort;
+  readonly layoutDrive: ILayoutDrive;
+}> {
+  const loopback = loopbackLayout();
+  return {
+    engine: await layoutEngine(),
+    startLayoutWorker: loopback.start,
+    layoutDrive: loopback.drive,
+  };
 }
 
 export async function installTestLayoutKernel(container: Container): Promise<void> {
-  container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
-  const status = await container.get(LAYOUT_KERNEL_INSTALLER).install();
+  const status = await container.get(LAYOUT_MODULE).install();
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
+}
+
+export async function workerTrackKernel(): Promise<
+  readonly [ILaidTrack, () => ResumableClearClosure, ClosureKernel]
+> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
+  await installTestLayoutKernel(container);
+  const closureKernel = container.get(LAYOUT_CLOSURES);
+  let closures: ResumableClearClosure | null = null;
+  return [
+    container.get(LAID_TRACK),
+    () => {
+      closures ??= resumableClearClosure(closureKernel);
+      return closures;
+    },
+    closureKernel,
+  ];
+}
+
+export function trackKernelFor(
+  kernel: LayoutKernel,
+): readonly [LayoutKernel, () => ResumableClearClosure] {
+  let closures: ResumableClearClosure | null = null;
+  return [
+    kernel,
+    () => {
+      closures ??= resumableClearClosure(kernel);
+      return closures;
+    },
+  ];
+}
+
+export function engineSearchOn(kernel: LayoutKernel, mating?: SnapMating): PlacementSearch {
+  const holes = new KernelHoleWorld(kernel);
+  const search = new PlacementSearch(kernel, holes, () => performance.now(), mating);
+  holes.mirror(search.shapes);
+  return search;
+}
+
+export async function engineSearchIn(container: Container): Promise<PlacementSearch> {
+  const search = engineSearchOn(await layoutKernelForTests());
+  container.rebind(SNAP_SHAPES).toConstantValue(search.shapes);
+  container.rebind(SNAP_MATING).toConstantValue(search.mating);
+  return search;
+}
+
+export function sessionKernel(session: LayoutSession): LayoutKernel {
+  return session["kernel"];
+}
+
+export function sessionModel(container: Container, model: ModelConnectors): ModelConnectors {
+  const link = container.get(LAYOUT_LINK);
+  link["flushFacts"](link["loaded"]());
+  return sessionOf(container)["model"](link.modelId(model));
+}
+
+export function sessionBody(container: Container, item: string, facts: BodyFacts): PlacementBody {
+  const link = container.get(LAYOUT_LINK);
+  const body = container.get(PLACEMENT_SEARCH).body(item, facts);
+  link["flushFacts"](link["loaded"]());
+  return sessionOf(container)["body"](link.bodyId(body));
 }

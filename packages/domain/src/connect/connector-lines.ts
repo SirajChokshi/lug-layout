@@ -1,4 +1,4 @@
-import { AXIS_FREE, axisDimension } from "@brr/domain";
+import { AXIS_FREE, axisDimension } from "./connector-table.ts";
 
 const COORDINATES = 3;
 const LINE_KEYS = 4;

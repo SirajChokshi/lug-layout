@@ -114,12 +114,12 @@ async function checkCornerModule(
 ): Promise<PairOutcome> {
   const started = performance.now();
   const corner = cornerJoinedModule(pools, seed, neighbour.edges);
-  const { editor, backend, frame, clock } = await startHeadlessEditor(
+  const { editor, backend, frame, clock, answered } = await startHeadlessEditor(
     BUNDLE_ROOT,
     bundle,
     fetchUrl,
   );
-  const path = new EditorPath(editor, backend, frame, clock);
+  const path = new EditorPath(editor, backend, frame, clock, answered);
   path.snapRoads(false);
   const neighbourItem = await path.importModel({ name: neighbour.name, text: neighbour.text });
   const neighbourPose = await placeAtOrigin(path, neighbourItem);
@@ -168,12 +168,12 @@ async function checkPair(
   pair: ModulePair,
 ): Promise<PairOutcome> {
   const started = performance.now();
-  const { editor, backend, frame, clock } = await startHeadlessEditor(
+  const { editor, backend, frame, clock, answered } = await startHeadlessEditor(
     BUNDLE_ROOT,
     bundle,
     fetchUrl,
   );
-  const path = new EditorPath(editor, backend, frame, clock);
+  const path = new EditorPath(editor, backend, frame, clock, answered);
   path.snapRoads(false);
   const subject = await path.importModel({
     name: pair.subject.names.file,
@@ -197,13 +197,13 @@ async function checkPair(
   const pinned = await pinnedPairChecks(path, poses, pair, subject, partner, FULL_SWEEP);
   const turned = await turnedAwayCheck(path, poses, partner, pair.pins);
   const pinnedRoadSnap = await roadSnapCheck(path, poses, partner, "pinned", FULL_SWEEP);
-  path.undoLast();
+  await path.undoLast();
 
   const holedPose = await placeAtOrigin(path, holed);
   const holedPoses = pairPoses(path, pair.partnerOffset, pair.alongEdge, holed, holedPose, partner);
   const holes = await holesAgainstHolesCheck(path, holedPoses, partner);
   const holedRoadSnap = await roadSnapCheck(path, holedPoses, partner, "holed", FULL_SWEEP);
-  path.undoLast();
+  await path.undoLast();
 
   const renamedPose = await placeAtOrigin(path, renamed);
   const renamedRun = await pinnedPairChecks(
@@ -215,7 +215,7 @@ async function checkPair(
     FULL_SWEEP,
   );
   const differences = sameOutcomes(pinned, renamedRun);
-  path.undoLast();
+  await path.undoLast();
 
   const solid = await path.importModel({
     name: pair.solidPartner.names.file,

@@ -20,8 +20,8 @@ import { EDITOR } from "../src/tokens.ts";
 import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
-import { placementChoice, type PlacementChoice } from "../src/connect/placement-search.ts";
-import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { placementChoice, type PlacementChoice } from "@brr/domain";
+import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
@@ -244,7 +244,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl: "unused",
     disclaimer: "unused",
-    engine: await layoutEngine(),
+    ...(await layoutConfig()),
   }),
 );
 container.rebind(ASSET_FETCHER).toConstantValue(new Fetcher());

@@ -315,7 +315,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
 export function membersAmong(
   placements: number,
   ends: ReadonlyArray<PieceEnds>,
-  kernel: LayoutKernel,
+  kernel: Pick<LayoutKernel, "networkAmong">,
 ): GraphMembers {
   const among: NetworkAmongEnd[] = [];
   const firstEnd = new Int32Array(placements + 1);

@@ -69,6 +69,9 @@ importers:
       '@brr/import-worker':
         specifier: workspace:*
         version: link:../../packages/workers/import-worker
+      '@brr/layout-worker':
+        specifier: workspace:*
+        version: link:../../packages/workers/layout-worker
       '@brr/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -514,6 +517,31 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
 
+  packages/workers/layout-worker:
+    dependencies:
+      '@brr/domain':
+        specifier: workspace:*
+        version: link:../../domain
+      '@brr/rpc':
+        specifier: workspace:*
+        version: link:../../rpc
+    devDependencies:
+      '@brr/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../../test-fixtures
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.0
+        version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
+
   packages/workers/sim-worker:
     dependencies:
       '@brr/rpc':
@@ -593,6 +621,9 @@ importers:
       '@brr/import':
         specifier: workspace:*
         version: link:../../packages/import
+      '@brr/layout-worker':
+        specifier: workspace:*
+        version: link:../../packages/workers/layout-worker
       '@brr/math':
         specifier: workspace:*
         version: link:../../packages/math

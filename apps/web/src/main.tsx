@@ -57,6 +57,8 @@ const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
+const startLayoutWorker = (): Worker =>
+  new Worker(new URL("@brr/layout-worker/entry", import.meta.url), { type: "module" });
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
@@ -83,6 +85,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl,
     startSimWorker,
+    startLayoutWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined

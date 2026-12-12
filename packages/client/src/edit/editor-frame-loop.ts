@@ -57,6 +57,7 @@ export interface IEditorFrameLoop {
   measureFrames(): void;
   timeNextFrame(onPresented: (frame: FrameTimes) => void): void;
   setFrameWork(work: FrameWork | null): void;
+  setBeforeRender(work: (() => void) | null): void;
 }
 
 export type FrameWork = (startMs: number) => void;
@@ -105,6 +106,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private firstFrame = false;
   private onPresented: ((frame: FrameTimes) => void) | null = null;
   private frameWork: FrameWork | null = null;
+  private beforeRender: (() => void) | null = null;
   private measureIndex = -1;
   private readonly measuredFrameMs = new Float64Array(MEASURED_FRAMES);
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
@@ -193,6 +195,20 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.frameWork = work;
   }
 
+  setBeforeRender(work: (() => void) | null): void {
+    this.beforeRender = work;
+  }
+
+  private runBeforeRender(): void {
+    try {
+      this.beforeRender?.();
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+
   private readonly step = (): void => {
     try {
       this.resizeToCanvas();
@@ -200,6 +216,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.camera.frame(startMs);
       this.scaleBar.refresh();
       this.session.pollCamera();
+      this.runBeforeRender();
       const onPresented = this.onPresented;
       const awaitsGpu = this.awaitsGpu();
       if (awaitsGpu || this.backend.needsFrame()) {

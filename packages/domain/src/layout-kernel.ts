@@ -10,6 +10,7 @@ import {
 } from "./solid-contact.ts";
 
 export const LAYOUT_PROTOCOL = 23;
+export const LAID_TRACK_OWNER = 0xffffffff;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -309,7 +310,7 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
-const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
+export const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
@@ -922,6 +923,8 @@ export type SolverFamily = "studs" | "sparse";
 
 export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
 
+export const TRACK_FAMILY = SOLVER_FAMILIES.length;
+
 export interface KernelProposalProgress {
   finder: number;
   turn: number;
@@ -1274,6 +1277,38 @@ function checkWindow(window: KernelSnapWindow): void {
     );
   }
 }
+
+export type NetworkAmongKernel = Pick<LayoutKernel, "networkAmong">;
+
+export type ConnectorKernel = Pick<
+  LayoutKernel,
+  | "kind"
+  | "lattice"
+  | "connectorWords"
+  | "place"
+  | "clearConnectors"
+  | "hold"
+  | "snap"
+  | "candidates"
+  | "snapJoins"
+>;
+
+export type ClosureKernel = Pick<
+  LayoutKernel,
+  | "clearanceNew"
+  | "clearanceDrop"
+  | "clearanceCount"
+  | "clearanceTruncate"
+  | "clearanceAdd"
+  | "trackKitNew"
+  | "trackKitDrop"
+  | "closureBegin"
+  | "closureAdvance"
+  | "closureAnswer"
+  | "closureRun"
+  | "closureBlocker"
+  | "closureDrop"
+>;
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;

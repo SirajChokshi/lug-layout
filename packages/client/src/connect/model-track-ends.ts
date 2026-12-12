@@ -624,7 +624,7 @@ function runFrames(
 
 export function openEndsAmong(
   ends: ReadonlyArray<TrackEnd>,
-  kernel: LayoutKernel,
+  kernel: Pick<LayoutKernel, "networkAmong">,
 ): ReadonlyArray<TrackEnd> {
   const { partner } = kernel.networkAmong(
     ends.map((end) => ({ pose: end.pose, yPlates: end.yPlates, frame: end.frame.id })),
@@ -634,7 +634,7 @@ export function openEndsAmong(
 
 export function openTrackEnds(
   pieces: ReadonlyArray<ModelTrackPiece>,
-  kernel: LayoutKernel,
+  kernel: Pick<LayoutKernel, "networkAmong">,
 ): ReadonlyArray<TrackEnd> {
   const among: NetworkAmongEnd[] = [];
   const held: ModelTrackPiece[] = [];
@@ -745,7 +745,7 @@ export function withPlacedTrackParts(
 }
 
 export function modelTrackEnds(
-  kernel: LayoutKernel,
+  kernel: Pick<LayoutKernel, "networkAmong">,
   instances: TrackInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   catalog: TrackCatalog,

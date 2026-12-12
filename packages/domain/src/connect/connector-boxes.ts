@@ -1,4 +1,6 @@
-import { INT_KEY_MISSING, IntKeyMap, type LatticePose, type ModelConnectors } from "@brr/domain";
+import type { LatticePose } from "./candidate-poses.ts";
+import { IntKeyMap, MISSING as INT_KEY_MISSING } from "./int-key-map.ts";
+import type { ModelConnectors } from "./model-connectors.ts";
 import { CHUNK_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 
 const BOX_INTS = 6;
@@ -51,7 +53,6 @@ function grown(from: Int32Array, capacity: number): Int32Array<ArrayBuffer> {
 export class Candidates {
   list = new Int32Array(INITIAL_CANDIDATES);
   count = 0;
-
   push(owner: number): void {
     if (this.count === this.list.length) this.list = grown(this.list, this.count * 2);
     this.list[this.count++] = owner;
@@ -79,7 +80,6 @@ export class ConnectorBoxes {
   private freeEntry = NONE;
   private stamp = 0;
   private readonly reached = new Int32Array(BOX_INTS);
-
   add(owner: number, model: ModelConnectors, pose: LatticePose): void {
     if (this.slotOf.has(owner)) throw new RangeError(`placement ${owner} already has a box`);
     const slot = this.allocateSlot();

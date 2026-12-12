@@ -15,8 +15,7 @@ import { chosen } from "../edit/editor-choice.test-support.ts";
 import { Editor } from "../edit/editor.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import { PlacementSearch } from "./placement-search.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig, sessionModel, sessionOf } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
@@ -52,7 +51,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -69,7 +68,7 @@ async function startEditor() {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
+  return { editor, backend, container };
 }
 
 async function imported(editor: Editor, name: string, bytes: Uint8Array): Promise<string> {
@@ -81,7 +80,7 @@ async function imported(editor: Editor, name: string, bytes: Uint8Array): Promis
 }
 
 async function holdingTheYardAroundItsJoin() {
-  const { editor, backend } = await startEditor();
+  const { editor, backend, container } = await startEditor();
   const yard = await imported(editor, CRANE_YARD, await readFile(CRANE_YARD_FILE));
   await chosen(editor, yard);
   backend.aim(0, 0);
@@ -98,16 +97,12 @@ async function holdingTheYardAroundItsJoin() {
       picks.push(pick);
     }
   }
-  const search = editor["search"];
-  if (!(search instanceof PlacementSearch)) {
-    throw new Error("the placement search is another class");
-  }
   const held = editor["active"];
   if (!held) throw new Error(`${CRANE_YARD} isn't held`);
   return {
     placements: editor.snapshot().placements,
-    search,
-    model: editor["connectedOf"](held).model,
+    search: sessionOf(container).search,
+    model: sessionModel(container, editor["connectedOf"](held).model),
     picks,
   };
 }

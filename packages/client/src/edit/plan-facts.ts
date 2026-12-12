@@ -1,5 +1,10 @@
+import { isLayoutPending } from "../layout/layout-link.ts";
+import type { IPlacementSearch, TableStanding } from "../layout/layout-placement-search.ts";
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
+  type BomLine,
+  type CatalogSystem,
+  type Crosswalk,
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
@@ -17,8 +22,15 @@ import {
   MEETING_JOINED,
   MEETING_LINE,
   MEETING_TO,
+  meetingStretches,
   MODEL_SEGMENT,
   NO_MEETINGS,
+  NO_OVERLAP_PARTNER,
+  toCatalog,
+  PLACEMENT_CELL_INTS,
+  PLACEMENT_JOINED,
+  PLACEMENT_MISMATCHED,
+  type PlacementKey,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
@@ -26,24 +38,14 @@ import {
   REGION_MIN_X,
   REGION_MIN_Y,
   REGION_MIN_Z,
-  NO_OVERLAP_PARTNER,
-  PLACEMENT_CELL_INTS,
-  PLACEMENT_JOINED,
-  PLACEMENT_MISMATCHED,
-  TRACK_SEGMENT,
-  meetingStretches,
-  sameMeetings,
-  toCatalog,
-  type BomLine,
-  type CatalogSystem,
-  type Crosswalk,
-  type PlacementKey,
   type RoadJoinReport,
+  sameMeetings,
+  type TableCellCovered,
+  TRACK_SEGMENT,
 } from "@brr/domain";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
@@ -141,15 +143,11 @@ export class PlanFacts {
   private readonly unsupportedIds = new Set<number>();
   private readonly onTrack = new Set<PlacedModel>();
   private readonly overTrack = new Set<PlacedModel>();
-  private coverage: TableCellCovered = () => false;
-  private coveredSeen = false;
-  private readonly seenCovered: TableCellCovered = (cellX, cellZ) => {
-    const covered = this.coverage(cellX, cellZ);
-    if (covered) this.coveredSeen = true;
-    return covered;
-  };
+  private readonly standingOut: TableStanding = { stands: false, coveredSeen: false };
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
+  private readonly attempted = new Int32Array(FACT_STRIDE);
+  private readonly owed = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
   private readonly region = new Float64Array(REGION_FLOATS);
   private readonly matedPairs = new Map<number, Map<number, boolean>>();
@@ -285,17 +283,20 @@ export class PlanFacts {
     out.length = 0;
     this.standing.clear();
     this.trackBridges.forget();
+    for (const model of this.owed) this.dirty.add(model);
+    this.owed.clear();
     for (const model of this.dirty) {
-      if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
+      if (!this.placed.contains(model)) continue;
+      if (this.settled(model, () => this.measure(model))) this.rewritten.add(model);
     }
     const rewalk = this.addedMayOverlap();
     for (const model of this.nearby) {
       if (this.dirty.has(model) || !this.placed.contains(model)) continue;
-      if (this.remeasureBeside(model, rewalk)) this.rewritten.add(model);
+      if (this.settled(model, () => this.remeasureBeside(model, rewalk))) this.rewritten.add(model);
     }
     for (const model of this.meetingsStale) {
       if (this.dirty.has(model) || this.nearby.has(model) || !this.placed.contains(model)) continue;
-      if (this.remeasureMeetings(model)) this.rewritten.add(model);
+      if (this.settled(model, () => this.remeasureMeetings(model))) this.rewritten.add(model);
     }
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
@@ -307,6 +308,24 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     return out.length;
+  }
+
+  get owes(): boolean {
+    return this.owed.size > 0;
+  }
+
+  private settled(model: PlacedModel, measure: () => boolean): boolean {
+    this.attempted.set(model.facts);
+    const meetings = model.meetings;
+    try {
+      return measure();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      model.facts.set(this.attempted);
+      model.meetings = meetings;
+      this.owed.add(model);
+      return false;
+    }
   }
 
   private nearbyOf(model: PlacedModel): void {
@@ -353,8 +372,9 @@ export class PlanFacts {
 
   private refreshMeetings(model: PlacedModel, id: number): boolean {
     if (this.meetingsCurrent.has(model)) return false;
+    const met = this.writeMeetings(model, id);
     this.meetingsCurrent.add(model);
-    return this.writeMeetings(model, id);
+    return met;
   }
 
   private writeMeetings(model: PlacedModel, id: number): boolean {
@@ -461,10 +481,14 @@ export class PlanFacts {
   private stands(model: PlacedModel, id: number): boolean {
     const known = this.standing.get(id);
     if (known !== undefined) return known;
-    this.coverage = this.track.tableCovered(model);
-    this.coveredSeen = false;
-    const stands = this.search.standsOnTable(id, this.tableYPlates, this.seenCovered);
-    if (this.coveredSeen) this.overTrack.add(model);
+    const standing = this.standingOut;
+    const stands = this.search.standsOnTable(
+      id,
+      this.tableYPlates,
+      this.track.tableCovered(model),
+      standing,
+    );
+    if (standing.coveredSeen) this.overTrack.add(model);
     else this.overTrack.delete(model);
     this.standing.set(id, stands);
     return stands;

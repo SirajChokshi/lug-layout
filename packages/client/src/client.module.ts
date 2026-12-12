@@ -14,13 +14,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  SOLVER_FAMILIES,
-  SnapMating,
-  SnapShapes,
-  TrackEndFinder,
-} from "@brr/domain";
+import { SnapMating, SnapShapes } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -51,9 +45,6 @@ import { HotbarService } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
-import { RestFaces } from "./connect/rest-faces.ts";
-import { BodyIndex } from "./connect/body-index.ts";
-import { PlacementSearch } from "./connect/placement-search.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
@@ -78,10 +69,14 @@ import {
   NO_ENGINE_MODULES,
   type EngineModuleSources,
 } from "./engine/engine-modules.ts";
-import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
-import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
-import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
-import { TrackNetworkService } from "./layout/track-network.ts";
+import { LayoutClosureKernel } from "./layout/layout-closure-kernel.ts";
+import { LayoutConnectorKernel } from "./layout/layout-connector-kernel.ts";
+import { LayoutEnvelopeKernel } from "./layout/layout-envelope-kernel.ts";
+import { LayoutRoadWorld } from "./layout/layout-road-world.ts";
+import { DRIVEN_ELSEWHERE, LayoutLink, type ILayoutDrive } from "./layout/layout-link.ts";
+import { LayoutModuleInstaller } from "./layout/layout-module-installer.ts";
+import { LayoutPlacementSearch } from "./layout/layout-placement-search.ts";
+import { LayoutLaidTrack, LayoutTrackEnds } from "./layout/layout-track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -118,16 +113,21 @@ import {
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
-  CONNECTION_SOLVER,
   HOLE_PINS,
   PLACEMENT_SEARCH,
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
-  BODY_INDEX,
-  REST_FACES,
   TRACK_END_FINDER,
-  TRACK_NETWORK,
+  LAYOUT_LINK,
+  LAYOUT_MODULE,
+  LAYOUT_CLOSURES,
+  LAYOUT_ENVELOPES,
+  LAYOUT_ROADS,
+  LAYOUT_CONNECTORS,
+  LAYOUT_WORKER,
+  LAYOUT_DRIVE,
+  LAID_TRACK,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
@@ -139,8 +139,6 @@ import {
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
   CONNECTOR_SNAP,
-  LAYOUT_KERNEL_INSTALLER,
-  LAYOUT_KERNEL_LOADER,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -270,9 +268,13 @@ const clientModule = new ContainerModule(({ bind }) => {
     )
     .inSingletonScope();
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
-  bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
-  bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
-  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
+  bind(LAYOUT_LINK).to(LayoutLink).inSingletonScope();
+  bind(LAYOUT_MODULE).to(LayoutModuleInstaller).inSingletonScope();
+  bind(LAYOUT_CLOSURES).to(LayoutClosureKernel).inSingletonScope();
+  bind(LAYOUT_ENVELOPES).to(LayoutEnvelopeKernel).inSingletonScope();
+  bind(LAYOUT_ROADS).to(LayoutRoadWorld).inSingletonScope();
+  bind(LAYOUT_CONNECTORS).to(LayoutConnectorKernel).inSingletonScope();
+  bind(LAID_TRACK).to(LayoutLaidTrack).inSingletonScope();
   bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
@@ -281,27 +283,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SNAP_MATING)
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
-  bind(BODY_INDEX)
-    .toDynamicValue((context) => new BodyIndex(context.get(SNAP_MATING)))
-    .inSingletonScope();
-  bind(REST_FACES)
-    .toDynamicValue(() => new RestFaces())
-    .inSingletonScope();
-  bind(TRACK_END_FINDER)
-    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
-    .inSingletonScope();
-  bind(CONNECTION_SOLVER)
-    .toDynamicValue(
-      (context) =>
-        new ConnectionSolver(
-          context.get(SNAP_MATING),
-          SOLVER_FAMILIES,
-          [context.get(TRACK_END_FINDER)],
-          layoutEngineMissing,
-        ),
-    )
-    .inSingletonScope();
-  bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();
+  bind(TRACK_END_FINDER).to(LayoutTrackEnds).inSingletonScope();
+  bind(PLACEMENT_SEARCH).to(LayoutPlacementSearch).inSingletonScope();
   bind(CONNECTOR_TABLES).to(ConnectorTables).inSingletonScope();
   bind(CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
   bind(COMMAND_CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
@@ -347,6 +330,8 @@ export interface MainThreadConfig {
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
+  readonly startLayoutWorker?: () => RpcPort;
+  readonly layoutDrive?: ILayoutDrive;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -373,6 +358,12 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
+    bind(LAYOUT_WORKER).toConstantValue(() => {
+      if (!config.startLayoutWorker)
+        throw new Error("this composition root starts no layout worker");
+      return config.startLayoutWorker();
+    });
+    bind(LAYOUT_DRIVE).toConstantValue(config.layoutDrive ?? DRIVEN_ELSEWHERE);
     bind(SIM_WORKER_PORT)
       .toDynamicValue(() => {
         if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");

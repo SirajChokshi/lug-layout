@@ -17,7 +17,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 
 const CONSTRUCTION_CALLS = 1_000;
 const HELD_PART = 1;
