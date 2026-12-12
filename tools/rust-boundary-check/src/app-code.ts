@@ -1,9 +1,10 @@
+import { posix } from "node:path";
 import { type KernelPolicy } from "./crate-graph.ts";
 import { type Literal } from "./scan.ts";
 
 export interface AppRatchet {
   readonly appLines: Readonly<Record<string, number>>;
-  readonly files: Readonly<Record<string, number>>;
+  readonly frozen: ReadonlyArray<string>;
 }
 
 export interface ScannedFile {
@@ -31,25 +32,20 @@ export type AppCodeViolation =
       readonly text: string;
     }
   | {
-      readonly kind: "app-words";
+      readonly kind: "app-lines";
       readonly crate: string;
       readonly allowed: number;
+      readonly frozenLines: number;
       readonly found: ReadonlyArray<AppLine>;
     }
   | {
-      readonly kind: "app-words-lower";
+      readonly kind: "app-lines-lower";
       readonly crate: string;
       readonly allowed: number;
       readonly count: number;
     }
   | { readonly kind: "unknown-crate"; readonly crate: string }
-  | { readonly kind: "frozen-missing"; readonly path: string }
-  | {
-      readonly kind: "frozen-over" | "frozen-under";
-      readonly path: string;
-      readonly lines: number;
-      readonly budget: number;
-    };
+  | { readonly kind: "frozen-missing"; readonly path: string };
 
 const APP_WORDS: ReadonlySet<string> = new Set([
   "mils",
@@ -69,7 +65,7 @@ const APP_WORDS: ReadonlySet<string> = new Set([
   "locomotives",
   "vehicle",
   "vehicles",
-  "rolling",
+  "rollingstock",
   "road",
   "roads",
   "pier",
@@ -77,34 +73,74 @@ const APP_WORDS: ReadonlySet<string> = new Set([
   "turnout",
   "turnouts",
   "bluebrick",
-  "glyph",
-  "glyphs",
+  "planglyph",
+  "planglyphs",
 ]);
-
-const PART_OR_SET_NUMBER = [
-  /\bldraw:\d/u,
-  /\b\d{3,7}(?:[a-z]{1,3}\d{0,3})*\.dat\b/iu,
-  /^\d{4,7}-\d{1,2}$/u,
-  /^\d{4,6}(?:[a-z]\d{0,3}|[a-z]{2,3}\d{1,3})?$/iu,
-];
-const TOKEN = /[A-Za-z0-9_]+/gu;
+const VERB_OBJECT = /ed$/u;
+const IDENTIFIER = /[A-Za-z0-9_]+/gu;
 const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
+const PROSE = /[A-Za-z][ \t]+[A-Za-z]/u;
+const ATTRIBUTE_OPEN = /#!?\s*\[/gu;
+const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*\(\s*/gu;
 
-export function appWordsIn(text: string): ReadonlyArray<string> {
+const LDRAW_ID = /\bldraw:[A-Za-z0-9][^\s"',;)\]}]*/gu;
+const DAT_NAME = /[A-Za-z0-9_#\-./\\]*[A-Za-z0-9_#-]\.dat\b/giu;
+const PRIMITIVE_FOLDER = /(?:^|[/\\])(?:p|48|8)$/iu;
+const PART_FOLDER = /(?:^|[/\\])(?:parts|s)$/iu;
+const FRACTION_PRIMITIVE = /^\d{1,2}-\d{1,2}[a-z]/iu;
+const PART_STEM = /^(?:\d|u\d|ms\d|t\d{4}|s\d)/iu;
+const NUMBER_TOKEN = /[A-Za-z0-9-]+/gu;
+const SET_NUMBER = /^\d{3,7}-\d{1,2}$/u;
+const BARE_PART = /^(?:\d{3,7}(?:[a-z]+\d*)+(?:-f\d+)?|\d{3,7}-f\d+|(?:u|ms|t)\d{4}[a-z0-9]*)$/u;
+
+interface Found {
+  readonly offset: number;
+  readonly text: string;
+}
+
+function wordsOf(token: string): ReadonlyArray<string> {
+  return (token.match(WORD) ?? []).map((word) => word.toLowerCase());
+}
+
+function appWordsIn(text: string): ReadonlyArray<string> {
   const found = new Set<string>();
-  for (const [token] of text.matchAll(TOKEN)) {
-    const words = (token.match(WORD) ?? []).map((word) => word.toLowerCase());
+  for (const [token] of text.matchAll(IDENTIFIER)) {
+    const words = wordsOf(token);
     words.forEach((word, i) => {
-      const pair = `${word}${words[i + 1] ?? ""}`;
-      if (APP_WORDS.has(word)) found.add(word);
-      if (i + 1 < words.length && APP_WORDS.has(pair)) found.add(pair);
+      const next = words[i + 1];
+      if (next !== undefined && APP_WORDS.has(`${word}${next}`)) found.add(`${word}${next}`);
+      const verb = word === "track" && next !== undefined && VERB_OBJECT.test(next);
+      if (APP_WORDS.has(word) && !verb) found.add(word);
     });
   }
   return [...found];
 }
 
-function namesPartNumber(text: string): boolean {
-  return PART_OR_SET_NUMBER.some((pattern) => pattern.test(text));
+function partNumberName(name: string): boolean {
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  const folder = name.slice(0, Math.max(slash, 0));
+  if (PRIMITIVE_FOLDER.test(folder)) return false;
+  if (PART_FOLDER.test(folder)) return true;
+  const stem = name.slice(slash + 1);
+  return !FRACTION_PRIMITIVE.test(stem) && PART_STEM.test(stem);
+}
+
+function partNumbersIn(text: string): ReadonlyArray<Found> {
+  const found: Found[] = [];
+  for (const match of text.matchAll(LDRAW_ID)) found.push({ offset: match.index, text: match[0] });
+  for (const match of text.matchAll(DAT_NAME)) {
+    if (partNumberName(match[0])) found.push({ offset: match.index, text: match[0] });
+  }
+  const named = [...found];
+  for (const match of text.matchAll(NUMBER_TOKEN)) {
+    const inName = named.some(
+      ({ offset, text: name }) => match.index >= offset && match.index < offset + name.length,
+    );
+    if (!inName && (SET_NUMBER.test(match[0]) || BARE_PART.test(match[0]))) {
+      found.push({ offset: match.index, text: match[0] });
+    }
+  }
+  return found.toSorted((a, b) => a.offset - b.offset);
 }
 
 function lineAt(text: string, offset: number): number {
@@ -117,7 +153,24 @@ function codeLineCount(code: string): number {
   return code.split("\n").filter((line) => line.trim() !== "").length;
 }
 
-function appLinesOf(file: ScannedFile): AppLine[] {
+function withoutAttributes(code: string): string {
+  let out = "";
+  let from = 0;
+  for (const match of code.matchAll(ATTRIBUTE_OPEN)) {
+    if (match.index < from) continue;
+    let depth = 0;
+    let end = match.index + match[0].length - 1;
+    for (; end < code.length; end++) {
+      if (code[end] === "[") depth++;
+      else if (code[end] === "]" && --depth === 0) break;
+    }
+    out += code.slice(from, match.index) + code.slice(match.index, end + 1).replace(/[^\n]/gu, " ");
+    from = end + 1;
+  }
+  return out + code.slice(from);
+}
+
+function appLinesOf(file: ScannedFile, code: string): AppLine[] {
   const byLine = new Map<number, Set<string>>();
   const note = (line: number, words: ReadonlyArray<string>) => {
     if (words.length === 0) return;
@@ -125,60 +178,82 @@ function appLinesOf(file: ScannedFile): AppLine[] {
     for (const word of words) known.add(word);
     byLine.set(line, known);
   };
-  file.code.split("\n").forEach((text, i) => note(i + 1, appWordsIn(text)));
+  code.split("\n").forEach((text, i) => note(i + 1, appWordsIn(text)));
   for (const literal of file.literals) {
-    note(lineAt(file.code, literal.start), appWordsIn(literal.value));
+    if (!PROSE.test(literal.value)) note(lineAt(code, literal.start), appWordsIn(literal.value));
   }
   return [...byLine]
     .toSorted(([a], [b]) => a - b)
     .map(([line, words]) => ({ path: file.path, line, words: [...words].toSorted() }));
 }
 
+function partNumberViolations(
+  file: ScannedFile,
+  code: string,
+  read: (path: string) => string | null,
+): AppCodeViolation[] {
+  const violations: AppCodeViolation[] = [];
+  for (const literal of file.literals) {
+    for (const { text } of partNumbersIn(literal.value)) {
+      violations.push({
+        kind: "part-number",
+        path: file.path,
+        line: lineAt(code, literal.start),
+        text,
+      });
+    }
+  }
+  for (const match of code.matchAll(INCLUDE_DATA)) {
+    const at = match.index + match[0].length;
+    const target = file.literals.find((literal) => literal.start === at)?.value;
+    if (target === undefined || target.endsWith(".rs")) continue;
+    const path = posix.normalize(posix.join(posix.dirname(file.path), target));
+    const data = read(path);
+    if (data === null) continue;
+    for (const { offset, text } of partNumbersIn(data)) {
+      violations.push({ kind: "part-number", path, line: lineAt(data, offset), text });
+    }
+  }
+  return violations;
+}
+
 export function appCodeViolations(
   policy: Pick<KernelPolicy, "app" | "partNumbers">,
   ratchet: AppRatchet,
   crates: ReadonlyArray<ScannedCrate>,
+  read: (path: string) => string | null,
 ): AppCodeViolation[] {
   const app = new Set(policy.app);
   const partNumbers = new Set(policy.partNumbers);
-  const frozen = new Map(Object.entries(ratchet.files));
+  const frozen = new Set(ratchet.frozen);
   const violations: AppCodeViolation[] = [];
   const names = new Set(crates.map((crate) => crate.name));
   for (const crate of Object.keys(ratchet.appLines)) {
     if (!names.has(crate)) violations.push({ kind: "unknown-crate", crate });
   }
-  const scannedPaths = new Map<string, ScannedFile>();
+  const scanned = new Set<string>();
   for (const crate of crates) {
     const found: AppLine[] = [];
+    let frozenLines = 0;
     for (const file of crate.files) {
-      scannedPaths.set(file.path, file);
-      if (!partNumbers.has(crate.name)) {
-        for (const literal of file.literals) {
-          if (namesPartNumber(literal.value)) {
-            const line = lineAt(file.code, literal.start);
-            violations.push({ kind: "part-number", path: file.path, line, text: literal.value });
-          }
-        }
-      }
-      if (!app.has(crate.name) && !frozen.has(file.path)) found.push(...appLinesOf(file));
+      scanned.add(file.path);
+      const code = withoutAttributes(file.code);
+      if (!partNumbers.has(crate.name)) violations.push(...partNumberViolations(file, code, read));
+      if (app.has(crate.name)) continue;
+      if (frozen.has(file.path)) frozenLines += codeLineCount(file.code);
+      else found.push(...appLinesOf(file, code));
     }
     if (app.has(crate.name)) continue;
     const allowed = ratchet.appLines[crate.name] ?? 0;
-    if (found.length > allowed) {
-      violations.push({ kind: "app-words", crate: crate.name, allowed, found });
-    } else if (found.length < allowed) {
-      violations.push({ kind: "app-words-lower", crate: crate.name, allowed, count: found.length });
+    const count = frozenLines + found.length;
+    if (count > allowed) {
+      violations.push({ kind: "app-lines", crate: crate.name, allowed, frozenLines, found });
+    } else if (count < allowed) {
+      violations.push({ kind: "app-lines-lower", crate: crate.name, allowed, count });
     }
   }
-  for (const [path, budget] of frozen) {
-    const file = scannedPaths.get(path);
-    if (file === undefined) {
-      violations.push({ kind: "frozen-missing", path });
-      continue;
-    }
-    const lines = codeLineCount(file.code);
-    if (lines > budget) violations.push({ kind: "frozen-over", path, lines, budget });
-    else if (lines < budget) violations.push({ kind: "frozen-under", path, lines, budget });
+  for (const path of frozen) {
+    if (!scanned.has(path)) violations.push({ kind: "frozen-missing", path });
   }
   return violations;
 }

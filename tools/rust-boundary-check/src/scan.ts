@@ -61,7 +61,10 @@ interface Analysis {
 }
 
 const CHAR_LITERAL = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'])'/su;
-const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/gu;
+const TEST_ATTRIBUTE = /#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]/gu;
+const CFG_OPEN = /#\s*\[\s*cfg\s*\(/gu;
+const TEST_IN_LIST = /^\s*(?:any|all)\s*\(.*\btest\b/su;
+const NOT_TEST = /\bnot\s*\(\s*test\b/u;
 const ATTRIBUTE_OPEN = /^#\s*\[/u;
 const PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/gu;
 const HAS_PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/u;
@@ -240,10 +243,33 @@ interface TestItem {
   readonly end: number;
 }
 
-function testItems(code: string): TestItem[] {
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+function testAttributes(code: string, withTestLists: boolean): Span[] {
+  const found = [...code.matchAll(TEST_ATTRIBUTE)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  if (!withTestLists) return found;
+  for (const match of code.matchAll(CFG_OPEN)) {
+    const open = match.index + match[0].length - 1;
+    const close = matchingClose(code, open);
+    const predicate = code.slice(open + 1, close);
+    const end = code.indexOf("]", close);
+    if (end !== -1 && TEST_IN_LIST.test(predicate) && !NOT_TEST.test(predicate)) {
+      found.push({ start: match.index, end: end + 1 });
+    }
+  }
+  return found.toSorted((a, b) => a.start - b.start);
+}
+
+function testItems(code: string, withTestLists = false): TestItem[] {
   const items: TestItem[] = [];
-  for (const match of code.matchAll(CFG_TEST)) {
-    let at = match.index + match[0].length;
+  for (const match of testAttributes(code, withTestLists)) {
+    let at = match.end;
     for (;;) {
       const next = skipSpace(code, at);
       const attribute = ATTRIBUTE_OPEN.exec(code.slice(next, next + 16));
@@ -253,7 +279,7 @@ function testItems(code: string): TestItem[] {
       }
       at = matchingClose(code, next + attribute[0].length - 1) + 1;
     }
-    items.push({ start: match.index, itemStart: at, end: itemEnd(code, at) });
+    items.push({ start: match.start, itemStart: at, end: itemEnd(code, at) });
   }
   return items;
 }
@@ -607,7 +633,7 @@ export interface NonTestCode {
 export function nonTestCode(source: string): NonTestCode {
   const { code, literals } = lex(source);
   const tests: Blank[] = [];
-  for (const item of testItems(code)) {
+  for (const item of testItems(code, true)) {
     const last = tests.at(-1);
     if (last === undefined || item.start >= last[1]) tests.push([item.start, item.end, false]);
   }
