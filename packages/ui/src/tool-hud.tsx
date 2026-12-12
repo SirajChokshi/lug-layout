@@ -3,10 +3,13 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
+  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
+  type IEditor,
   type IHotbar,
+  type IOutcomes,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -18,14 +21,22 @@ import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
+import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
-interface ToolHudProps {
+interface ToolStatusProps {
+  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
-  readonly hotbar: IHotbar;
   readonly shellMode: ShellMode;
   readonly onTryAgain: () => void;
+}
+
+interface HotbarDockProps {
+  readonly snapshot: EditorSnapshot;
+  readonly hotbar: IHotbar;
+  readonly outcomes: IOutcomes;
+  readonly shellMode: ShellMode;
 }
 
 interface HotbarSlotsProps {
@@ -149,9 +160,13 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       disabled={disabled}
       onClick={onPick}
     >
-      <span className="hotbar-shape" style={shapeStyle(slot)} />
+      {slot.sketch === null ? (
+        <span className="hotbar-shape" style={shapeStyle(slot)} />
+      ) : (
+        <img className="hotbar-sketch" src={slot.sketch} alt="" />
+      )}
       <span className="hotbar-size" aria-hidden="true">
-        {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
+        {footprint?.sizeLabel ?? ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
@@ -210,6 +225,30 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
+function HeldReplaceOffer({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  const { modelImport, activeItem, mode, readOnly } = snapshot;
+  const item = modelImport?.item ?? null;
+  const offer = modelImport?.replaces;
+  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="tool-replace"
+      data-action="replace-placed-copies"
+      disabled={readOnly}
+      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
+    >
+      {replaceOfferText(offer)}
+    </button>
+  );
+}
+
 function UnreachableBundle({
   error,
   onTryAgain,
@@ -232,22 +271,31 @@ function UnreachableBundle({
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, shellMode, onTryAgain }: ToolHudProps) {
-  const view = toolHints(snapshot, play, shellMode);
-  const hotbarSnapshot = useHotbarSnapshot(hotbar);
-  const slots = useMemo(
-    () => hotbarView(hotbarSnapshot, snapshot.catalog),
-    [hotbarSnapshot, snapshot.catalog],
+function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="reload" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
   );
+}
+
+export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
+  const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
-    <section aria-label="Tool">
+    <>
       <div className="tool-hud" data-tone={view.tone}>
-        {shellMode !== "play" && slots.length > 0 && (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
-        )}
+        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"
@@ -259,6 +307,9 @@ export function ToolHud({ snapshot, play, hotbar, shellMode, onTryAgain }: ToolH
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
+          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
+            <MissingLayoutEngine error={snapshot.error} />
           )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">
@@ -273,6 +324,22 @@ export function ToolHud({ snapshot, play, hotbar, shellMode, onTryAgain }: ToolH
         </div>
       </div>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
+    </>
+  );
+}
+
+export function HotbarDock({ snapshot, hotbar, outcomes, shellMode }: HotbarDockProps) {
+  const hotbarSnapshot = useHotbarSnapshot(hotbar);
+  const slots = useMemo(
+    () => hotbarView(hotbarSnapshot, snapshot.catalog),
+    [hotbarSnapshot, snapshot.catalog],
+  );
+  return (
+    <section aria-label="Tool">
+      <OutcomeLine outcomes={outcomes} />
+      <div className="hotbar-dock" hidden={shellMode === "play" || slots.length === 0}>
+        <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+      </div>
     </section>
   );
 }

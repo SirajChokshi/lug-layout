@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use brick_compile::Library;
+use brick_ldraw::Library;
 
 pub struct MemoryLibrary(pub HashMap<String, String>);
 

@@ -5,11 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, PartSpan};
-use brick_compile::cover::{CellsCause, CellsTooLarge, CoverShard};
-use brick_compile::model::ModelInstance;
 use brick_compile::{compile_part, CompileError, CompileOptions};
+use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
 use brick_math::units;
+use brick_solid::cover::{CellsCause, CellsTooLarge, CoverShard};
 use common::{fixture_library, MemoryLibrary};
 
 const CA: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -129,6 +129,7 @@ fn parts_placed_beyond_any_stud_cover_fail_the_bake_softly_naming_both_parts() {
         .lattice(&drawn, &shapes.iter().collect::<Vec<_>>())
         .expect("both bricks agree on one lattice phase")
         .expect("both bricks have studs on the lattice");
+    assert_eq!(lattice.base_studs, None);
     let span = |ldu: f64| {
         Box::new(PartSpan {
             from: "3001.dat".to_string(),

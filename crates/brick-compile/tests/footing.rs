@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
-use brick_compile::cover::{CoverShard, ModelCells, EMPTY_COLUMN};
-use brick_compile::model::bake_model;
+use brick_ldraw::model::bake_model;
+use brick_solid::cover::{CoverShard, ModelCells, EMPTY_COLUMN};
 use common::fixture_library;
 
 const NEAR_STRAIGHT: usize = 0;

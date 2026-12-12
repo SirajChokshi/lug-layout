@@ -6,8 +6,9 @@ import {
   checkPlan,
   type PlanIssue,
   type PlanPlacement,
-  type RealElementsDescription,
+  type TrainClearanceGap,
 } from "./plan-rules.ts";
+import type { RealElementsDescription } from "./real-element-issues.ts";
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -439,6 +440,56 @@ describe("measured facts on a placement", () => {
         "realElementsUnverifiable",
         "warning",
         "brick 1 has 2 part and colour pairs that can't be checked against real elements.",
+      ],
+    ]);
+  });
+});
+
+describe("trains clear the models", () => {
+  it("lists a model a train sweeps into as an error naming the train and the track, one that couldn't be proved clear as a warning, and a clearance check that couldn't run or is still running before them", () => {
+    const plan = region([table("A", 0, 0, 1000, 1000)]);
+    const platform = {
+      ...placed(0, 200, 200),
+      trainBlock: { train: "10133-1 Locomotive", piece: "a curve", proved: true },
+    };
+    const signal = {
+      ...placed(1, 600, 600),
+      trainBlock: { train: "my-log-train.ldr", piece: null, proved: false },
+    };
+    const clear = placed(2, 400, 400);
+    const listed = (gap: TrainClearanceGap) =>
+      checkPlan(plan, [platform, signal, clear], gap).issues.map((i) => [
+        i.rule,
+        i.severity,
+        i.placements.map((key) => key.slot),
+        i.message,
+      ]);
+    expect(listed({ kind: "checking" })[0]).toEqual([
+      "trainClearance",
+      "warning",
+      [],
+      "Checking the trains against the models…",
+    ]);
+    expect(
+      listed({ kind: "unchecked", reason: "the layout engine didn't load in this browser" }),
+    ).toEqual([
+      [
+        "trainClearance",
+        "warning",
+        [],
+        "Trains weren't checked against the models: the layout engine didn't load in this browser",
+      ],
+      [
+        "trainClearance",
+        "error",
+        [0],
+        "brick 0 is in the way of 10133-1 Locomotive: the train sweeps into it as it runs past on a curve.",
+      ],
+      [
+        "trainClearance",
+        "warning",
+        [1],
+        "brick 1 couldn't be proved clear of where my-log-train.ldr runs: a part only touches the space the train sweeps.",
       ],
     ]);
   });

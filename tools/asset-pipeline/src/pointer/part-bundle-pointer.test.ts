@@ -1,10 +1,7 @@
 import { BundleLod } from "@brr/schema/bundle";
 import { BUNDLE_POINTER_FILE, BundlePointer } from "@brr/schema/bundle-pointer";
 import { decode } from "@brr/schema/decode";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { movePointer, pruneUnreferenced } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
 import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
@@ -35,12 +32,6 @@ class MemoryStore implements PrunableStore {
     for (const key of keys) this.objects.delete(key);
   }
 }
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
 
 const encoder = new TextEncoder();
 
@@ -85,25 +76,23 @@ function publish(objects: MemoryStore, version: string, parts: ReadonlyArray<str
       JSON.stringify({ parts: glbs, shapes, glyphs }),
     );
     const thumb = store(objects, lod, "thumb/ground.png", `${lod} thumb ${parts.length}`);
-    const manifest = JSON.stringify({ bundleVersion: version, partTable: table, thumbs: [thumb] });
+    const pack = store(objects, lod, "catalog-pack.bin", `${lod} catalog pack ${parts.join()}`);
+    const manifest = JSON.stringify({
+      bundleVersion: version,
+      partTable: table,
+      thumbs: [thumb],
+      catalogPack: { file: pack },
+    });
     objects.objects.set(`${lod}/${file}`, encoder.encode(manifest));
-    keys.push(`${lod}/${file}`, `${lod}/${table}`, `${lod}/${thumb}`);
+    keys.push(`${lod}/${file}`, `${lod}/${table}`, `${lod}/${thumb}`, `${lod}/${pack}`);
     keys.push(...glbs.map((glb) => `${lod}/${glb}`), ...shapes.map((shape) => `${lod}/${shape}`));
     keys.push(...glyphs.map((glyph) => `${lod}/${glyph}`));
   }
   return keys;
 }
 
-async function fallbackNaming(version: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "bundle-fallback-"));
-  roots.push(root);
-  const path = join(root, "bundle-fallback.json");
-  await writeFile(path, JSON.stringify({ manifest_file: manifestFile(version) }));
-  return path;
-}
-
 it("writes a pointer every deployed app still reads, and reads the pointer they wrote before", () => {
-  const adapter = partBundlePointer("/unused");
+  const adapter = partBundlePointer();
   const written = adapter.encode({ current: manifestFile("b"), previous: manifestFile("a") });
   const read = decode(BundlePointer, JSON.parse(new TextDecoder().decode(written)), "pointer");
   expect(read.ok && read.value.manifestFile).toBe(manifestFile("b"));
@@ -114,7 +103,7 @@ it("writes a pointer every deployed app still reads, and reads the pointer they 
 it("keeps every file the three LOD manifests reach, through nested JSON, without taking a top-surface row for a file name, and refuses a missing or altered index", async () => {
   const objects = new MemoryStore();
   const keys = publish(objects, "a", ["3001", "3002"]);
-  const adapter = partBundlePointer("/unused");
+  const adapter = partBundlePointer();
   const read = (key: string) => objects.get(key);
   const references = await adapter.references(manifestFile("a"), read);
   expect([...references.indexes, ...references.files.map((file) => file.key)].toSorted()).toEqual(
@@ -139,19 +128,18 @@ it("keeps every file the three LOD manifests reach, through nested JSON, without
   );
 });
 
-it("prunes the bundle prefixes to the current, previous and committed fallback bundles, leaving shared files, the pointer and other prefixes", async () => {
+it("prunes the bundle prefixes to the bundles the live app and the app it replaced pin, leaving shared files, the pointer and other prefixes", async () => {
   const objects = new MemoryStore();
-  const fallback = publish(objects, "fallback", ["3001", "3003"]);
   const first = publish(objects, "a", ["3001", "3004"]);
   const second = publish(objects, "b", ["3001", "3005"]);
   const third = publish(objects, "c", ["3001", "3006"]);
   objects.objects.set("library-bake/latest.json", encoder.encode("{}"));
-  const adapter = partBundlePointer(await fallbackNaming("fallback"));
+  const adapter = partBundlePointer();
   for (const version of ["a", "b", "c"]) await movePointer(adapter, objects, manifestFile(version));
 
   const outcome = await pruneUnreferenced(adapter, objects, false);
 
-  const kept = new Set([...fallback, ...second, ...third, BUNDLE_POINTER_FILE]);
+  const kept = new Set([...second, ...third, BUNDLE_POINTER_FILE]);
   const gone = first.filter((key) => !kept.has(key));
   expect(gone.length).toBeGreaterThan(0);
   expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(gone.toSorted());
@@ -161,16 +149,17 @@ it("prunes the bundle prefixes to the current, previous and committed fallback b
   expect((await pruneUnreferenced(adapter, objects, false)).deleted).toBe(0);
 });
 
-it("refuses to prune, deleting nothing, while the committed fallback's manifests are missing", async () => {
+it("refuses to prune, deleting nothing, while a manifest of the bundle the replaced app pins is missing", async () => {
   const objects = new MemoryStore();
   publish(objects, "a", ["3001"]);
   publish(objects, "b", ["3002"]);
-  const adapter = partBundlePointer(await fallbackNaming("fallback"));
+  const adapter = partBundlePointer();
   for (const version of ["a", "b"]) await movePointer(adapter, objects, manifestFile(version));
+  objects.objects.delete(`standard/${manifestFile("a")}`);
   const before = [...objects.objects.keys()];
 
   await expect(pruneUnreferenced(adapter, objects, false)).rejects.toThrow(
-    `standard/${manifestFile("fallback")} is not stored`,
+    `standard/${manifestFile("a")} is not stored`,
   );
   expect([...objects.objects.keys()]).toEqual(before);
 });

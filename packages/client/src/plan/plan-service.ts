@@ -58,6 +58,8 @@ import {
   type ReachContext,
   type SeamTally,
   type TableJoint,
+  type TrainBlock,
+  type TrainClearanceGap,
   type TableTop,
   type TableType,
   type TrackEndPoint,
@@ -75,6 +77,7 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
   planIdAt,
@@ -188,6 +191,8 @@ export interface IPlanService {
   customParts(planId: string): number;
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
+  leftOutCount(planId: string): number;
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
@@ -209,6 +214,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   describeElementsWith(describe: ElementsDescriber | null): void;
   realSetsWith(lookup: RealSetLookup | null): void;
@@ -251,6 +257,7 @@ export interface IPlanService {
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
   open(state: PlanState): void;
+  reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
 
@@ -442,6 +449,7 @@ export interface PlanRenames {
   readonly dropped: ReadonlyMap<string, PlanRegion>;
   readonly returned: ReadonlyMap<string, PlanRegion>;
   readonly opened: boolean;
+  readonly reloaded: boolean;
 }
 
 export function followedPlanId(planId: string, renames: PlanRenames): string | null {
@@ -455,7 +463,9 @@ const OPENED: PlanRenames = {
   dropped: NO_REGIONS,
   returned: NO_REGIONS,
   opened: true,
+  reloaded: false,
 };
+const RELOADED: PlanRenames = { ...OPENED, reloaded: true };
 
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
@@ -463,6 +473,20 @@ function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion
     if (a[i]?.id !== b[i]?.id) return false;
   }
   return true;
+}
+
+const worded = new WeakMap<ReadonlyArray<PlanIssue>, ReadonlyArray<PlanIssue>>();
+
+function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue> {
+  const known = worded.get(issues);
+  if (known !== undefined) return known;
+  const words = issues.some((issue) => issue.reason !== undefined)
+    ? issues.map((issue) =>
+        issue.reason === undefined ? issue : { ...issue, message: reasonLine(issue.reason) },
+      )
+    : issues;
+  worded.set(issues, words);
+  return words;
 }
 
 @injectable()
@@ -597,6 +621,18 @@ export class PlanService implements IPlanService {
     if (evaluation.version !== before) this.afterChange(false);
   }
 
+  leftOutCount(planId: string): number {
+    return this.evaluation.leftOutCount(this.indexOf(planId));
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setLeftOut(points);
+    if (evaluation.version !== before) this.afterChange(false);
+  }
+
   seamTally(planId: string): SeamTally {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? NO_SEAMS_MET : this.evaluation.seamTally(index);
@@ -654,7 +690,7 @@ export class PlanService implements IPlanService {
 
   issues(planId: string): ReadonlyArray<PlanIssue> {
     const index = this.indexOf(planId);
-    if (!this.evaluation.unchecked()) return this.evaluation.issues(index);
+    if (!this.evaluation.unchecked()) return wordedIssues(this.evaluation.issues(index));
     const at = this.evaluation.issueVersion(index);
     const cached = this.uncheckedIssues.get(planId);
     if (cached && cached.at === at) return cached.issues;
@@ -711,7 +747,7 @@ export class PlanService implements IPlanService {
         tables: ctx.tables,
         obstacles: ctx.obstacles,
         inside,
-        issues: evaluation.issues(index),
+        issues: wordedIssues(evaluation.issues(index)),
         seams: evaluation.seamTally(index),
       };
     });
@@ -782,6 +818,14 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setLowClearance(TRACK_SEGMENT, track, train);
     const modelsChanged = evaluation.setLowClearance(MODEL_SEGMENT, models, train);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
+    const gapChanged = evaluation.setTrainClearanceGap(gap);
+    if (blocksChanged || gapChanged) this.afterChange(false);
   }
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {
@@ -934,12 +978,17 @@ export class PlanService implements IPlanService {
     }
     const returned = new Map<string, PlanRegion>();
     for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
-    return { renamed, dropped, returned, opened: false };
+    return { renamed, dropped, returned, opened: false, reloaded: false };
   }
 
   open(state: PlanState): void {
     this.replace(state);
     this.announce(OPENED);
+  }
+
+  reload(state: PlanState): void {
+    this.replace(state);
+    this.announce(RELOADED);
   }
 
   restore(state: PlanState): void {
@@ -1054,7 +1103,7 @@ export class PlanService implements IPlanService {
       this.afterChange(true);
     });
     const dropped = new Map(removed ? [[planId, removed]] : []);
-    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
   }
 
   activatePlan(planId: string | null): void {

@@ -13,9 +13,10 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
+import { replaceDirectory } from "../catalog/run-directory.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { connectorPackageIssues } from "../connector-license.ts";
 import { contentAddressedName } from "../publish.ts";
@@ -80,8 +81,14 @@ async function writeAddressed(out: string, file: string, value: unknown): Promis
 export async function assembleLibraryConnectors(
   inputs: LibraryConnectorsInputs,
 ): Promise<LibraryConnectorsPin> {
-  const { build, out, ldraw, shadow, sectionVocabulary } = inputs;
-  await rm(out, { recursive: true, force: true });
+  return replaceDirectory(inputs.out, (staging) => assembleInto(staging, inputs));
+}
+
+async function assembleInto(
+  out: string,
+  inputs: LibraryConnectorsInputs,
+): Promise<LibraryConnectorsPin> {
+  const { build, ldraw, shadow, sectionVocabulary } = inputs;
   for (const pkg of PACKAGES) await mkdir(join(out, pkg), { recursive: true });
   const parts = await listings(build);
   const entries: Record<ConnectorPackage, Record<string, { file: string } | null>> = {

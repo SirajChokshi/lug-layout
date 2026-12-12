@@ -182,12 +182,20 @@ function AddLayer({ layers, readOnly, report }: AddLayerProps) {
 interface LayersPanelProps {
   readonly layers: ILayerService;
   readonly readOnly: boolean;
+  readonly opening: boolean;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly revealed: number;
 }
 
-export function LayersPanel({ layers, readOnly, open, onOpenChange, revealed }: LayersPanelProps) {
+export function LayersPanel({
+  layers,
+  readOnly,
+  opening,
+  open,
+  onOpenChange,
+  revealed,
+}: LayersPanelProps) {
   const { table, active } = useLayers(layers);
   const [issue, setIssue] = useState<string | null>(null);
   const panel = useRef<HTMLDetailsElement>(null);
@@ -244,7 +252,9 @@ export function LayersPanel({ layers, readOnly, open, onOpenChange, revealed }: 
           )}
           {readOnly && (
             <p className="layers-note">
-              This world is open in another tab, so its layers can't change here.
+              {opening
+                ? "This world is still opening, so its layers can't change until every model is in."
+                : "This world is open in another tab, so its layers can't change here."}
             </p>
           )}
         </>

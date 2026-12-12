@@ -59,6 +59,10 @@ export function nearestStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
+export function nearestStudAt(values: Float64Array, at: number): number {
+  return Math.round((values[at] ?? 0) / STUD_LDU) * STUD_LDU + 0;
+}
+
 export function latticeCentre(box: WorldBox): LatticePoint {
   return { x: nearestStud((box.minX + box.maxX) / 2), z: nearestStud((box.minZ + box.maxZ) / 2) };
 }
@@ -71,22 +75,29 @@ export function liftedBy<P extends PlacementPose>(pose: P, dyPlates: number): P 
   return dyPlates === 0 ? pose : { ...pose, yPlates: pose.yPlates + dyPlates };
 }
 
-export function turnedAbout<P extends PlacementPose>(
-  pose: P,
+export function pointTurnedAbout<P extends LatticePoint>(
+  point: P,
   pivot: LatticePoint,
   turns: number,
 ): P {
   const turn = quarterTurn(turns);
   const cos = rot90Cos(turn);
   const sin = rot90Sin(turn);
-  const dx = pose.x - pivot.x;
-  const dz = pose.z - pivot.z;
+  const dx = point.x - pivot.x;
+  const dz = point.z - pivot.z;
   return {
-    ...pose,
+    ...point,
     x: pivot.x + cos * dx + sin * dz + 0,
     z: pivot.z - sin * dx + cos * dz + 0,
-    rot: quarterTurned(pose.rot, turns),
   };
+}
+
+export function turnedAbout<P extends PlacementPose>(
+  pose: P,
+  pivot: LatticePoint,
+  turns: number,
+): P {
+  return { ...pointTurnedAbout(pose, pivot, turns), rot: quarterTurned(pose.rot, turns) };
 }
 
 function latticeZeta16(x: number, z: number): Zeta16 {
@@ -104,7 +115,10 @@ export function pieceTurnedAbout(pose: Pose16, pivot: LatticePoint, turns: numbe
   return pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
 }
 
-export function pieceRelativePose(pose: Pose16, frame: PlacementPose): Pose16 {
+export function pieceRelativePose(
+  pose: Pose16,
+  frame: Pick<PlacementPose, "x" | "z" | "rot">,
+): Pose16 {
   const steps = QUARTER_TURN_16 * frame.rot;
   const offset = subtractZeta16(pose.position, latticeZeta16(frame.x, frame.z));
   return pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));

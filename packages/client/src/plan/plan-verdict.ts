@@ -25,12 +25,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",
   },
-  { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
-  {
-    id: "mixedTrack",
-    text: "Mixed 9V and plastic track in one powered loop",
-    owner: NOT_YET_ASSIGNED,
-  },
   {
     id: "aisleWidth",
     text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",

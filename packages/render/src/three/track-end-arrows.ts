@@ -69,8 +69,8 @@ const RIM_LDU = 2.5;
 const RIM_ORDER_STEP = 1 / 64;
 
 export const TRACK_END_HEAD_SHAPES = ["arrow", "double-arrow", "ring", "cross"] as const;
-export type TrackEndHeadShape = (typeof TRACK_END_HEAD_SHAPES)[number];
-export const TRACK_END_HEADS: Readonly<Record<TrackEndKind, TrackEndHeadShape>> = {
+type TrackEndHeadShape = (typeof TRACK_END_HEAD_SHAPES)[number];
+const TRACK_END_HEADS: Readonly<Record<TrackEndKind, TrackEndHeadShape>> = {
   open: "arrow",
   target: "double-arrow",
   joinable: "ring",

@@ -15,8 +15,13 @@ export class LayoutKernelLoader implements ILayoutKernelLoader {
   constructor(@inject(ENGINE_MODULES) private readonly modules: IEngineModules) {}
 
   load(): Promise<LayoutKernel | null> {
-    this.loading ??= this.instantiate();
-    return this.loading;
+    if (this.loading) return this.loading;
+    const loading = this.instantiate();
+    this.loading = loading;
+    loading.catch(() => {
+      if (this.loading === loading) this.loading = null;
+    });
+    return loading;
   }
 
   private async instantiate(): Promise<LayoutKernel | null> {

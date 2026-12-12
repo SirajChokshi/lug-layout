@@ -1,29 +1,33 @@
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
+import { idleTime } from "../edit/idle-time.ts";
 import {
   CATALOG_SEARCH,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_SEARCH,
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
-import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
+import { rankedRows, type CatalogRow } from "./catalog-results.ts";
+import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
+import { ANY_OMR_SET, type OmrSetFilter } from "./omr-set-index.ts";
 import type { IOmrSetSearch, OmrSetSearchView } from "./omr-set-search.ts";
 import type { IPaletteCatalog, PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import type { TrackBrushChoice } from "../edit/track-edit-session.ts";
 import type { IPaletteMemory } from "./palette-memory.ts";
 import {
   PALETTE_CATEGORIES,
-  PALETTE_TABS,
   itemInColor,
+  type PaletteFilter,
   type PaletteCategory,
   type PaletteColorChoice,
-  type PaletteFilter,
   type PaletteEntry,
   type PaletteHit,
   type PaletteIndex,
@@ -74,17 +78,18 @@ export interface PaletteSearchSnapshot {
   readonly query: string;
   readonly searching: boolean;
   readonly tab: PaletteTab;
-  readonly scope: LibraryFilterScope;
-  readonly filteredTabs: ReadonlySet<PaletteTab>;
   readonly color: number | null;
   readonly sections: ReadonlyArray<PaletteSection>;
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
+  readonly ranked: ReadonlyArray<CatalogRow>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly status: CatalogSearchStatus;
   readonly library: LibrarySearchView | null;
   readonly omrSets: OmrSetSearchView | null;
+  readonly setFilter: OmrSetFilter;
+  readonly browsingSets: boolean;
   readonly hiddenThirdParty: HiddenThirdPartyMatches | null;
 }
 
@@ -94,12 +99,17 @@ export interface IPaletteSearch {
   setQuery(query: string): void;
   setTab(tab: PaletteTab): void;
   chooseColor(code: number | null): void;
-  setScope(scope: LibraryFilterScope): void;
+  setSetFilter(filter: OmrSetFilter): void;
 }
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
 
-const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [...PALETTE_CATEGORIES, "favorites", "all"];
+const NARROWEST_TAB_FIRST: ReadonlyArray<PaletteTab> = [
+  ...PALETTE_CATEGORIES,
+  "parts",
+  "favorites",
+  "all",
+];
 
 function tabsMatching(
   counts: ReadonlyMap<PaletteTab, number>,
@@ -113,15 +123,32 @@ function listsOnDemandSets(tab: PaletteTab): boolean {
   return tab === "all" || tab === "sets";
 }
 
+function listsLibraryParts(tab: PaletteTab): boolean {
+  return tab === "all" || tab === "parts";
+}
+
+function paletteFilter(tab: PaletteTab): PaletteFilter {
+  return tab === "favorites" || tab === "parts" ? "all" : tab;
+}
+
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
-  return tab === "favorites" ? [] : [tab];
+  return tab === "favorites" || tab === "parts" ? [] : [tab];
+}
+
+function ownRow(tab: PaletteTab, row: CatalogRow): boolean {
+  return tab === "parts" ? row.kind === "part" : row.kind === "item" || row.kind === "unplaceable";
+}
+
+function libraryCount(library: LibrarySearchView, searching: boolean): number | null {
+  if (searching) return library.status === "ready" ? library.total : null;
+  return library.parts > 0 ? library.parts : null;
 }
 
 type BrushNames = ReadonlyMap<string, string>;
 
 function brushNameOf(names: BrushNames, items: ReadonlyArray<CatalogItemView>): string | null {
-  const brush = items[0]?.trackBrush;
+  const brush = items[0]?.trackBrushes?.[0];
   return brush === undefined ? null : (names.get(brush) ?? null);
 }
 
@@ -156,7 +183,9 @@ function trackCategories(
 function inTrackCategory(row: PaletteRow, track: PaletteTrackCategories | null): boolean {
   if (track === null) return true;
   const chosen = track.chosen?.brush;
-  return chosen !== undefined && row.entry.items.some((item) => item.trackBrush === chosen);
+  return (
+    chosen !== undefined && row.entry.items.some((item) => item.trackBrushes?.includes(chosen))
+  );
 }
 
 function shelfOf(item: CatalogItemView | undefined): LibraryShelf {
@@ -217,21 +246,14 @@ function hiddenMatches(
   return { count: hits.length, vendors: [...new Set(vendors)] };
 }
 
-function localCount(
-  index: PaletteIndex,
-  tab: PaletteTab,
-  query: LibraryQuery,
-  isFavorite: FavoriteTest,
-): number {
-  if (tab === "favorites") return index.search(query, "all").filter(isFavorite).length;
-  return index.search(query, tab).length;
-}
-
 @injectable()
 export class PaletteSearch implements IPaletteSearch {
   private readonly listeners = new Set<() => void>();
   private filters: LibraryFilters;
+  private setFilter: OmrSetFilter = ANY_OMR_SET;
+  private setFilterOffTheSetsTab: OmrSetFilter = ANY_OMR_SET;
   private state: PaletteSearchSnapshot;
+  private preparing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -241,14 +263,18 @@ export class PaletteSearch implements IPaletteSearch {
     @inject(LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(LIBRARY_FILTER_STORE) private readonly store: ILibraryFilterStore,
     @inject(OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
+    @inject(LIBRARY_PART_INDEX_SOURCE)
+    private readonly partIndex: Pick<ILibraryPartIndexSource, "prepare">,
   ) {
     this.filters = store.load();
     this.state = this.searched();
+    this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
     library.subscribe(() => this.update());
     omrSets.subscribe(() => this.update());
+    this.openTabSource();
     if (this.filters.current().query !== "") this.searchSources();
   }
 
@@ -267,22 +293,44 @@ export class PaletteSearch implements IPaletteSearch {
 
   setTab(tab: PaletteTab): void {
     this.change(this.filters.withTab(tab));
+    this.openTabSource();
+  }
+
+  private openTabSource(): void {
+    const { tab } = this.filters;
+    if (tab === "parts") this.library.open();
+    if (tab === "sets") this.omrSets.open();
+  }
+
+  setSetFilter(filter: OmrSetFilter): void {
+    this.setFilter = filter;
+    this.setFilterOffTheSetsTab =
+      filter.theme.length === 0 ? filter : { modelledOnly: filter.modelledOnly, theme: [] };
+    this.searchLibraries(this.currentQuery());
+    this.update();
+  }
+
+  private omrFilter(): OmrSetFilter {
+    return this.filters.tab === "sets" ? this.setFilter : this.setFilterOffTheSetsTab;
+  }
+
+  private themed(item: Pick<CatalogItemView, "theme"> | undefined): boolean {
+    const { theme } = this.setFilter;
+    return theme.every((name, depth) => item?.theme?.[depth] === name);
   }
 
   chooseColor(code: number | null): void {
     this.change(this.filters.withColor(code));
   }
 
-  setScope(scope: LibraryFilterScope): void {
-    this.change(this.filters.withScope(scope));
-  }
-
   private change(next: LibraryFilters): void {
     if (next === this.filters) return;
     const queryBefore = this.filters.current().query;
+    const tabBefore = this.filters.tab;
     this.filters = next;
     this.store.save(next);
     if (next.current().query !== queryBefore) this.searchSources();
+    else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
     this.update();
   }
 
@@ -299,12 +347,19 @@ export class PaletteSearch implements IPaletteSearch {
   private searchLibraries(query: LibraryQuery): void {
     const { offeredParts, itemIds } = this.catalog.snapshot();
     this.library.search(query, offeredParts);
-    this.omrSets.search(query, itemIds);
+    this.omrSets.search(query, itemIds, this.omrFilter());
   }
 
   private reindexed(): void {
+    this.prepareWhenListed();
     this.searchLibraries(this.currentQuery());
     this.update();
+  }
+
+  private prepareWhenListed(): void {
+    if (this.preparing || this.catalog.snapshot().catalog.length === 0) return;
+    this.preparing = true;
+    void idleTime().then(() => this.partIndex.prepare());
   }
 
   private update(): void {
@@ -313,9 +368,8 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private searched(): PaletteSearchSnapshot {
-    const { filters } = this;
-    const { tab, scope } = filters;
-    const { query, color } = filters.current();
+    const { tab } = this.filters;
+    const { query, color } = this.filters.current();
     const parsed = LibraryQuery.parse(query);
     const catalog = this.catalog.snapshot();
     const { index, skipped, unplaceable } = catalog;
@@ -324,66 +378,94 @@ export class PaletteSearch implements IPaletteSearch {
     );
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
-    const filter = tab === "favorites" ? "all" : tab;
+    const filter = paletteFilter(tab);
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view());
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
-      return searching ? found : [];
+      return searching && tab !== "parts" ? found : [];
     };
     const hits = listed(results.hits);
-    const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
-      skipped.filter((model) => model.item.id === entry.key),
+    const unplaceableHits = listed(unplaceable.search(parsed, filter)).flatMap(
+      ({ entry, quality }) =>
+        skipped.filter((model) => model.item.id === entry.key).map((model) => ({ model, quality })),
     );
+    const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
-    const shownCounts = new Map<PaletteTab, number>([
+    const libraryView = this.library.view();
+    const counts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
-          [option, listsOnDemandSets(option) ? count + onDemandSets.total : count] as const,
+          [
+            option,
+            searching && listsOnDemandSets(option) ? count + onDemandSets.total : count,
+          ] as const,
       ),
-      ["favorites", localCount(index, "favorites", parsed, isFavorite)],
+      ["favorites", index.search(parsed, "all").filter(isFavorite).length],
     ]);
-    const countsForThisQuery = scope === "shared";
-    const counts = countsForThisQuery
-      ? shownCounts
-      : this.perTabCounts(index, shownCounts, isFavorite);
-    const listsNoItems = hits.length === 0 && unplaceableHere.length === 0;
+    const parts = libraryCount(libraryView, searching);
+    if (parts !== null) counts.set("parts", parts);
+    if (parts !== null && searching) counts.set("all", (counts.get("all") ?? 0) + parts);
+    const rows = hits.map(({ entry, items, quality }) => {
+      const chosen = index.defaultItem(items, color);
+      return {
+        row: { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) },
+        quality,
+      };
+    });
+    const themedSets = tab === "sets" && this.setFilter.theme.length > 0;
+    const browsingSets = themedSets && !searching;
+    const browsedItems = browsingSets
+      ? index.entries("sets").map((entry) => {
+          const chosen = index.defaultItem(entry.items, color);
+          return {
+            row: {
+              entry,
+              items: entry.items,
+              chosen,
+              preview: chosen,
+              trackBrush: brushNameOf(names, entry.items),
+            },
+            quality: "exact" as const,
+          };
+        })
+      : rows;
+    const browsedUnplaceable = browsingSets
+      ? skipped.map((model) => ({ model, quality: "exact" as const }))
+      : unplaceableHits;
+    const ranked = rankedRows({
+      items: themedSets
+        ? browsedItems.filter(({ row }) => this.themed(row.entry.items[0]))
+        : browsedItems,
+      unplaceable: themedSets
+        ? browsedUnplaceable.filter(({ model }) => this.themed(model.item))
+        : browsedUnplaceable,
+      parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
+      sets: (searching || browsingSets) && listsOnDemandSets(tab) ? onDemandSets.hits : [],
+    });
+    if (themedSets) {
+      const ownSets = ranked.filter((row) => row.kind === "item" || row.kind === "unplaceable");
+      counts.set("sets", ownSets.length + onDemandSets.total);
+    }
+    const listsOwn = ranked.some((row) => ownRow(tab, row));
     return {
       query,
       searching,
       tab,
-      scope,
-      filteredTabs: new Set(
-        scope === "per-tab" ? PALETTE_TABS.filter((option) => filters.filtered(option)) : [],
-      ),
       color,
       sections: shownCategories(tab).map((category) => section(catalog, category, color, names)),
-      hits: hits.map(({ entry, items }) => {
-        const chosen = index.defaultItem(items, color);
-        return { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) };
-      }),
+      hits: rows.map(({ row }) => row),
       unplaceable: unplaceableHere,
+      ranked,
       counts,
-      elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
+      elsewhere: searching && !listsOwn ? tabsMatching(counts, tab) : [],
       status: results.status,
-      library: tab === "all" ? this.library.view() : null,
+      library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
+      setFilter: this.setFilter,
+      browsingSets,
       hiddenThirdParty:
         searching && !catalog.allowThirdParty ? hiddenMatches(catalog, parsed, filter) : null,
     };
-  }
-
-  private perTabCounts(
-    index: PaletteIndex,
-    shown: ReadonlyMap<PaletteTab, number>,
-    isFavorite: FavoriteTest,
-  ): ReadonlyMap<PaletteTab, number> {
-    return new Map(
-      PALETTE_TABS.map((option) => {
-        if (option === this.filters.tab) return [option, shown.get(option) ?? 0];
-        const query = LibraryQuery.parse(this.filters.filterOf(option).query);
-        return [option, localCount(index, option, query, isFavorite)];
-      }),
-    );
   }
 }

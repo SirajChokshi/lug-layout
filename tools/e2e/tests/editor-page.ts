@@ -25,10 +25,14 @@ const SEEK_ATTEMPTS = 4;
 const DRAG_STEPS = 10;
 const QUARTER_TURNS = 4;
 const SETTLED_STATUS = /^(?:ready|error)$/u;
-const STUDS_META = /(\d+)×(\d+)/u;
+const STUDS_META = /(\d+(?:\.\d+)?) ?× ?(\d+(?:\.\d+)?)/u;
+const PIECE_LENGTH_META = /(\d+) studs? long/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
-const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
+const PINNED_LDRAW: ReadonlyArray<URL> = [
+  new URL("../../../.cache/ldraw/", import.meta.url),
+  new URL("../../../.cache/ldraw-audit/", import.meta.url),
+];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
 
@@ -40,6 +44,14 @@ function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+}
+
+async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+  for (const root of PINNED_LDRAW) {
+    const bytes = await readFile(new URL(path, root)).catch(() => null);
+    if (bytes !== null) return bytes;
+  }
+  return null;
 }
 
 interface EditStateElement extends HTMLElement {
@@ -55,8 +67,7 @@ export function editStateText(page: Page): Promise<string> {
 export function pinnedLdrawFetch(): FetchFunction {
   return async (url) => {
     const path = pinnedLdrawPath(url);
-    const bytes =
-      path === undefined ? null : await readFile(new URL(path, PINNED_LDRAW)).catch(() => null);
+    const bytes = path === undefined ? null : await pinnedFile(path);
     return bytes === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(bytes);
   };
 }
@@ -112,6 +123,7 @@ export interface LaidTrackPiece {
   readonly heading: number;
   readonly position: ReadonlyArray<string>;
   readonly yPlates: number;
+  readonly color?: number;
 }
 
 export interface TrackChoice {
@@ -188,7 +200,7 @@ export interface TrackRoute {
   readonly to: TrackEnd;
 }
 
-export interface CrossingRamp {
+interface CrossingRamp {
   readonly part: string;
   readonly x: number;
   readonly y: number;
@@ -204,7 +216,7 @@ export interface LevelCrossing {
   readonly ramps: ReadonlyArray<CrossingRamp>;
 }
 
-export interface DumpedMateCount extends Omit<HoverMateCount, "jointIds"> {
+interface DumpedMateCount extends Omit<HoverMateCount, "jointIds"> {
   readonly jointIds: ReadonlyArray<number>;
 }
 
@@ -353,10 +365,15 @@ function libraryReference(path: string): string {
 }
 
 async function pinned(path: string): Promise<boolean> {
-  return access(new URL(path, PINNED_LDRAW)).then(
-    () => true,
-    () => false,
+  const held = await Promise.all(
+    PINNED_LDRAW.map((root) =>
+      access(new URL(path, root)).then(
+        () => true,
+        () => false,
+      ),
+    ),
   );
+  return held.includes(true);
 }
 
 async function unpinnedReference(path: string): Promise<string | null> {
@@ -373,6 +390,7 @@ export class EditorPage {
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
   private mappedView = "";
+  private mappedPlane = "";
 
   private constructor(
     readonly page: Page,
@@ -411,7 +429,12 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
+    await editor.worldOpened();
     return editor;
+  }
+
+  async worldOpened(): Promise<void> {
+    await expect(this.root).toHaveAttribute("data-opening", "", { timeout: READY_TIMEOUT_MS });
   }
 
   private async settle(): Promise<void> {
@@ -430,10 +453,15 @@ export class EditorPage {
 
   async reload(): Promise<void> {
     await this.page.reload();
+    await this.reopened();
+  }
+
+  async reopened(): Promise<void> {
     await expect(this.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
     });
     expect(await this.root.getAttribute("data-status")).toBe("ready");
+    await this.worldOpened();
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
@@ -518,7 +546,12 @@ export class EditorPage {
       (points) => [
         ...new Set(
           points
-            .filter(({ sx, sy }) => !document.elementFromPoint(sx, sy)?.matches("canvas.scene"))
+            .filter(({ sx, sy }) => {
+              const under = document
+                .elementsFromPoint(sx, sy)
+                .find((element) => !element.closest(".train-tags"));
+              return !under?.matches("canvas.scene");
+            })
             .map(({ ref }) => ref),
         ),
       ],
@@ -541,9 +574,20 @@ export class EditorPage {
     if (hover) this.samples.push({ ...point, ...hover });
   }
 
+  private async readoutPlane(): Promise<string> {
+    return this.root.evaluate((root) => {
+      if (root.getAttribute("data-mode") !== "track") return "ground";
+      const plates = document
+        .querySelector("[data-drawing-plates]")
+        ?.getAttribute("data-drawing-plates");
+      return `track drawn ${plates ?? "unknown"} plates up`;
+    });
+  }
+
   private async groundMap(): Promise<GroundMap> {
     const view = await this.viewAtRest();
-    if (this.map && view === this.mappedView) return this.map;
+    const plane = await this.readoutPlane();
+    if (this.map && view === this.mappedView && plane === this.mappedPlane) return this.map;
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
@@ -560,6 +604,7 @@ export class EditorPage {
     const map = fitGroundMap(this.samples);
     this.map = map;
     this.mappedView = view;
+    this.mappedPlane = plane;
     return map;
   }
 
@@ -582,6 +627,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
+    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
     let resting = "";
     await expect
       .poll(
@@ -688,12 +734,38 @@ export class EditorPage {
     await expect(this.stateDump).not.toHaveAttribute("data-held-tables", "loading");
   }
 
+  async holdModel(item: string): Promise<string | null> {
+    await showDrawer(this.page, "toggle-library");
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    const refusal = this.page.locator(".world-menu p.error");
+    const refusalText = async () =>
+      (await refusal.count()) > 0 ? await refusal.textContent() : null;
+    const before = await refusalText();
+    await button.click();
+    await expect
+      .poll(
+        async () =>
+          ((await this.stateDump.getAttribute("data-held-item")) === item &&
+            (await this.heldTables()) === "ready") ||
+          (await refusalText()) !== before,
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    const after = await refusalText();
+    await this.escape();
+    return after === before ? null : after;
+  }
+
   async heldTables(): Promise<string | null> {
     return this.stateDump.getAttribute("data-held-tables");
   }
 
   async toolHud(): Promise<string> {
-    return (await this.page.locator(".tool-hud").textContent()) ?? "";
+    return this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector(selector)?.textContent ?? "")
+        .join(" "),
+    );
   }
 
   async holdModelRecords(): Promise<() => void> {
@@ -774,8 +846,22 @@ export class EditorPage {
   }
 
   async itemStuds(item: string): Promise<{ readonly wide: number; readonly deep: number }> {
+    const meta = await this.itemMeta(item);
+    const match = STUDS_META.exec(meta);
+    if (!match) throw new Error(`the palette gives no stud size for ${item}: "${meta}"`);
+    return { wide: Number(match[1]), deep: Number(match[2]) };
+  }
+
+  async pieceStuds(item: string): Promise<number> {
+    const meta = await this.itemMeta(item);
+    const match = PIECE_LENGTH_META.exec(meta);
+    if (!match) throw new Error(`the palette gives no length for ${item}: "${meta}"`);
+    return Number(match[1]);
+  }
+
+  private async itemMeta(item: string): Promise<string> {
     await this.revealTrackItem(item);
-    const meta = await this.page
+    return this.page
       .locator(`.palette [data-item="${item}"]`)
       .evaluate(
         (button) =>
@@ -783,9 +869,6 @@ export class EditorPage {
           button.closest(".palette-row")?.querySelector(".palette-size")?.textContent ??
           "",
       );
-    const match = STUDS_META.exec(meta);
-    if (!match) throw new Error(`the palette gives no stud size for ${item}: "${meta}"`);
-    return { wide: Number(match[1]), deep: Number(match[2]) };
   }
 
   async snapState(): Promise<string> {
@@ -825,7 +908,12 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
-    return (await this.page.locator(".tool-hud").innerText()).replaceAll("\n", " ");
+    const said = await this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
+        .join(" "),
+    );
+    return said.replaceAll("\n", " ");
   }
 
   async dragFrom(from: LatticePoint, ...through: ReadonlyArray<LatticePoint>): Promise<void> {
@@ -900,7 +988,7 @@ export class EditorPage {
   }
 
   async trackChoice(): Promise<TrackChoice | null> {
-    const strip = this.page.locator("section.track-extend-panel .track-extend");
+    const strip = this.page.locator(".track-extend-panel .track-extend");
     if ((await strip.count()) === 0) return null;
     return {
       kind: (await strip.getAttribute("data-choice")) ?? "",
@@ -910,7 +998,7 @@ export class EditorPage {
   }
 
   private loopsPanel(): Locator {
-    return this.page.locator("section.track-loops-panel");
+    return this.page.locator(".track-loops-panel");
   }
 
   async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {
@@ -973,6 +1061,12 @@ export class EditorPage {
   }
 
   async layoutModule(): Promise<LayoutModuleState> {
+    await expect
+      .poll(async () => (await this.editState()).engine.layout.state, {
+        message: "the layout module finishes loading",
+        timeout: READY_TIMEOUT_MS,
+      })
+      .not.toBe("loading");
     return (await this.editState()).engine.layout;
   }
 
@@ -996,10 +1090,7 @@ export class EditorPage {
     await this.page.context().route(GITHUB_RAW, async (route) => {
       const url = route.request().url();
       const path = pinnedLdrawPath(url);
-      const text =
-        path === undefined
-          ? undefined
-          : await readFile(new URL(path, PINNED_LDRAW), "utf8").catch(() => undefined);
+      const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
       if (text !== undefined) {
         served += 1;
         await route.fulfill({ status: 200, body: text });
@@ -1009,7 +1100,7 @@ export class EditorPage {
       if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
         reported.add(missing);
         expect
-          .soft(false, `the editor asked for ${path ?? url}, which .cache/ldraw doesn't hold`)
+          .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
           .toBe(true);
       }
       await route.fulfill({ status: HTTP_NOT_FOUND });
@@ -1033,6 +1124,23 @@ export class EditorPage {
     return this.importOutcome(basename(file));
   }
 
+  async importBlueBrickMap(file: string): Promise<ModelImport> {
+    await this.page.locator("input.bluebrick-file-import").setInputFiles(file);
+    return this.importOutcome(basename(file));
+  }
+
+  async dropFile(file: string): Promise<ModelImport> {
+    const dropped = { name: basename(file), bytes: [...(await readFile(file))] };
+    const transfer = await this.page.evaluateHandle(({ name, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name));
+      return data;
+    }, dropped);
+    await this.canvas.dispatchEvent("dragover", { dataTransfer: transfer });
+    await this.canvas.dispatchEvent("drop", { dataTransfer: transfer });
+    return this.importOutcome(dropped.name);
+  }
+
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
@@ -1049,13 +1157,21 @@ export class EditorPage {
     return {
       status: (await status.getAttribute("data-status")) ?? "",
       item: (await status.getAttribute("data-item")) ?? "",
-      text: (await status.locator("p").first().textContent()) ?? "",
+      text: await status
+        .locator("p")
+        .first()
+        .evaluate((line) => {
+          const headline = line.querySelector(":scope > strong")?.textContent ?? null;
+          const detail = line.querySelector(":scope > span")?.textContent ?? null;
+          if (headline === null) return line.textContent ?? "";
+          return detail === null ? headline : `${headline}: ${detail}`;
+        }),
     };
   }
 
   async searchPalette(query: string): Promise<void> {
     await this.page.locator(".palette-search").fill(query);
-    await expect(this.page.locator(".palette-library")).toHaveAttribute(
+    await expect(this.page.locator(".palette-ranked")).toHaveAttribute(
       "data-library-status",
       "ready",
       { timeout: READY_TIMEOUT_MS },
@@ -1064,16 +1180,16 @@ export class EditorPage {
 
   async libraryParts(): Promise<ReadonlyArray<string>> {
     return this.page
-      .locator(".palette-library [data-library-part]")
+      .locator(".palette-ranked [data-library-part]")
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
   async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${number}@${color}"]`);
+    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
     if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
     const refused = this.page.locator(
-      `.palette-library [data-library-refused="${number}@${color}"]`,
+      `.palette-ranked [data-library-refused="${number}@${color}"]`,
     );
     await swatch.click();
     await expect
@@ -1093,25 +1209,25 @@ export class EditorPage {
 
   async searchSets(query: string): Promise<Locator> {
     await this.page.locator(".palette-search").fill(query);
-    const sets = this.page.locator(".palette-more-sets");
+    const sets = this.page.locator(".palette-ranked");
     await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
     return sets;
   }
 
   async pickOmrModel(file: string): Promise<string | null> {
-    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    const model = this.page.locator(`.palette-ranked [data-omr-model="${file}"]`);
     await model.click();
     await expect(model).not.toHaveAttribute("aria-busy", "true", {
       timeout: MODEL_IMPORT_TIMEOUT_MS,
     });
-    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-omr-refused="${file}"]`);
     return (await refused.count()) > 0 ? await refused.textContent() : null;
   }
 
   async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
-      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .locator(`.palette-ranked [data-omr-set="${set}"] input[type="file"]`)
       .setInputFiles(file);
     return this.importOutcome(basename(file));
   }

@@ -10,10 +10,11 @@
       "partBoxes": [10000,0],
       "partCell": [10000,0],
       "partInstance": [10000,0],
+      "unenclosed": [0,0],
       "visibleBits": [10000,0]
     },
     "cover": {
-      "cells": {"bottomY":0.0,"origin":[0.0,-20.0],"size":[2500,1]},
+      "cells": {"bottomY":0.0,"fieldStuds":null,"origin":[0.0,-20.0],"size":[2500,1]},
       "coveredStuds": 0,
       "keptOpenBelow": 0,
       "studs": 0
@@ -69,6 +70,7 @@
       "faceGenders": [101,0],
       "faceGroups": [101,2],
       "faceParts": [89,4],
+      "facePieces": [107,0],
       "faceSectionCodes": [107,0],
       "faceSectionLengths": [107,0],
       "faceSectionSizes": [107,0],

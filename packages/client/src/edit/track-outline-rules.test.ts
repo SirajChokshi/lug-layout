@@ -18,6 +18,10 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -110,7 +114,7 @@ function piecesLaidIn(
   overhangMm = 0,
 ): LaidPlan {
   const { plans, planId } = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const change = {
     lift: [],
     lay: pieces.map(([partId, pose], index) => ({
@@ -121,6 +125,7 @@ function piecesLaidIn(
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
   drawing.applyTrack(change);
@@ -416,7 +421,7 @@ function carriedIn(
   readonly outlines: ReadonlyArray<TrackOutline>;
 } {
   const plan = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const outlines = [model, ...(model.beside ? [model.beside] : [])].flatMap((run) =>
     chainedPoses(bundle, run.start, run.track).map(([partId, pose]) =>
       drawing.outlineAt(bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)), pose),
@@ -427,7 +432,7 @@ function carriedIn(
   const source: PlanModelSource = {
     id: 1,
     order: 1,
-    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
+    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0, name: null },
     placeable: { id: `user:${model.label}`, label: model.label },
     box: {
       minX: Math.min(...rects.map((rect) => rect.minX)),

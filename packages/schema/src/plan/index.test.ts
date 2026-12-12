@@ -6,7 +6,9 @@ import {
   importRef,
   shardEntry,
   worldShardsV1,
+  type EventRecordV2,
   type PlacementRecordV1,
+  type SheetSetRecordV2,
   type TrackRecordV1,
 } from "../world/index.ts";
 import {
@@ -98,6 +100,49 @@ function planFiles(): Map<string, string> {
   );
 }
 
+const EVENT: EventRecordV2 = {
+  title: "Winter Show",
+  club: "Bay Area LUG",
+  startDate: "2027-01-16",
+};
+const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
+  {
+    name: "Club table plan",
+    content: "placements",
+    layers: ["tables", "models", "notes"],
+    layout: { kind: "tiled", paper: "a4", orientation: "landscape", denominator: 2, overlapMm: 10 },
+    format: "svg",
+  },
+  {
+    name: "Table 2 setup",
+    content: "placements",
+    area: { kind: "table", table: 2 },
+    layers: ["tables", "models"],
+    layout: { kind: "fit", paper: "a4", orientation: "auto" },
+    format: "pdf",
+  },
+];
+
+function showPlanFiles(): Map<string, string> {
+  const shards = worldShardsV1(placements, track);
+  const manifest = planManifest(
+    {
+      bundleVersion: "1fd935a2278f8b65",
+      plan,
+      disclaimer: "disclaimer",
+      event: EVENT,
+      sheets: SHEETS,
+    },
+    shards.map(shardEntry),
+  );
+  return new Map(
+    planArchiveFiles({ manifest, shards, credits: "credits", outputs: OUTPUTS }).map((file) => [
+      file.name,
+      file.text,
+    ]),
+  );
+}
+
 function withManifest(files: Map<string, string>, patch: Record<string, unknown>) {
   const manifest: unknown = JSON.parse(files.get(MANIFEST_FILE) ?? "{}");
   return new Map([...files, [MANIFEST_FILE, canonicalJson({ ...Object(manifest), ...patch })]]);
@@ -113,6 +158,27 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.shards.flatMap((shard) => shard.track)).toEqual(track);
     expect(read.ok && read.value.credits).toBe("credits");
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
+  });
+
+  it("carry the event and the print sheets at plan schema 4, and read a schema 3 file as schema 4 with neither", () => {
+    const show = readPlanFiles(showPlanFiles());
+    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 3 }));
+
+    expect({
+      show: show.ok && [
+        show.value.manifest.schemaVersion,
+        show.value.manifest.event,
+        show.value.manifest.sheets,
+      ],
+      older: older.ok && [
+        older.value.manifest.schemaVersion,
+        older.value.manifest.event,
+        older.value.manifest.sheets,
+      ],
+    }).toEqual({
+      show: [PLAN_SCHEMA_VERSION, EVENT, SHEETS],
+      older: [PLAN_SCHEMA_VERSION, undefined, undefined],
+    });
   });
 
   it("still read a plan file written at schema 1, migrated to the latest schema", () => {
@@ -251,14 +317,39 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 4 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 5 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 4, newer than plan schema 3, the newest this app reads; open it in a newer version of the app",
+            "is 5, newer than plan schema 4, the newest this app reads; open it in a newer version of the app",
         },
       ],
+    ],
+    [
+      "an event and print sheets in a file that says it's plan schema 3",
+      (files: Map<string, string>) =>
+        withManifest(files, { schemaVersion: 3, event: EVENT, sheets: SHEETS }),
+      [
+        {
+          path: `${MANIFEST_FILE}.event`,
+          message: "is new in plan schema 4, and this file says it's older",
+        },
+        {
+          path: `${MANIFEST_FILE}.sheets`,
+          message: "is new in plan schema 4, and this file says it's older",
+        },
+      ],
+    ],
+    [
+      "a print sheet of a table the plan doesn't list",
+      (files: Map<string, string>) =>
+        withManifest(files, {
+          sheets: [
+            { ...SHEETS[0], area: { kind: "table", table: plan.footprint.tables.length + 1 } },
+          ],
+        }),
+      [{ path: `${MANIFEST_FILE}.sheets`, message: "must each name a table its plan lists" }],
     ],
     [
       "a placement count that disagrees with the shards",

@@ -7,7 +7,7 @@ import {
   type PlanTable,
   type TableTop,
 } from "@brr/domain";
-import { lduFromMm, STUD_LDU } from "@brr/math";
+import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
 import { readZip } from "@brr/storage/zip";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
@@ -41,6 +41,7 @@ import { DrawBounds } from "./draw-bounds.ts";
 import { FINE_MM, SMALL_MM } from "./sheet-paints.ts";
 import { MAIN_PLAN_LAYERS, TABLE_PLAN_LAYERS, WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA } from "./sheet-areas.ts";
+import { SheetType } from "./sheet-type.ts";
 
 const container = new Container();
 container.load(
@@ -136,6 +137,7 @@ function sheetWith(placements: ReadonlyArray<SheetPlacement>): PlanSheet {
     roadway: [],
     ramps: [],
     placements,
+    notes: [],
     partsList: { placements: placements.length, parts: placements.length, lines: 1, uncounted: 0 },
     verdict: {
       buildable: true,
@@ -327,6 +329,13 @@ function pdfTextBoxes(
 }
 
 const WITHIN_MM = 1e-6;
+
+interface PrintedItem {
+  readonly layer: string;
+  readonly text: string | null;
+  readonly box: Box;
+  readonly clip: Box | null;
+}
 
 function boxWithin(outer: Box, inner: Box): boolean {
   return (
@@ -906,6 +915,97 @@ describe("a sheet fitted to one page", () => {
 function bottomOf(boxes: ReadonlyArray<Box>): number {
   return Math.max(...boxes.map((box) => box.y + box.height));
 }
+
+function noteLabel(
+  text: string,
+  x: number,
+  z: number,
+  heightLdu: number,
+): PlanSheet["notes"][number] {
+  return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
+}
+
+function pageBoxOf(box: Box, transform: Similarity): Box {
+  const [x, y] = onPage([box.x, box.y], transform);
+  return { x, y, width: box.width * transform.scale, height: box.height * transform.scale };
+}
+
+describe("print notes on a table's own sheet", () => {
+  const drawings = container.get(PLAN_DRAWING);
+  const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+  const front = tableTops(REGION)[0];
+  const denominator = 10;
+  const mmPerLdu = mmFromLdu(1) / denominator;
+
+  function printed(
+    layer: string,
+    items: ReadonlyArray<DrawItem>,
+    transform: Similarity = IDENTITY,
+    clip: Box | null = null,
+  ): PrintedItem[] {
+    return items.flatMap((item): PrintedItem[] => {
+      if (item.kind === "group") {
+        const inner = composed(transform, item.transform);
+        return printed(
+          layer,
+          item.items,
+          inner,
+          item.clip === null ? clip : pageBoxOf(item.clip, inner),
+        );
+      }
+      const box = bounds.boxOf(item, transform);
+      return box ? [{ layer, text: item.kind === "text" ? item.text : null, box, clip }] : [];
+    });
+  }
+
+  function tableSheet(notes: PlanSheet["notes"]): PrintedItem[] {
+    if (!front) throw new Error("the region has a front table");
+    const sheet = { ...sheetWith([]), notes };
+    return drawings
+      .draw(sheet, denominator, new Set(drawings.layersOf(sheet)), {
+        type: SheetType.ACTUAL,
+        heights: null,
+        crop: front.surface,
+      })
+      .layers.flatMap((layer) => printed(layer.id, layer.items));
+  }
+
+  it("prints a user's long label 1 stud from its table's edge whole inside the table's drawing, moved in rather than cut at the edge", () => {
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const text = "Crew access only, no public";
+    const near = noteLabel(text, surface.maxX - STUD_LDU, surface.minZ + 4 * STUD_LDU, 80);
+
+    const labels = tableSheet([near]).filter((item) => item.text === text);
+
+    expect(labels.map(({ box, clip }) => clip !== null && boxWithin(clip, box))).toEqual([true]);
+  });
+
+  it("moves the table's name label on its own sheet clear of a note's text lying where the label would go", () => {
+    if (!front) throw new Error("the region has a front table");
+    const { surface } = front;
+    const nameOf = (items: ReadonlyArray<PrintedItem>) =>
+      items.find((item) => item.text?.startsWith(`${front.name} · `))?.box;
+    const spot = nameOf(tableSheet([]));
+    if (!spot) throw new Error("the table's name is labelled on its sheet");
+    const note = noteLabel(
+      "Crew access",
+      surface.minX + spot.x / mmPerLdu,
+      surface.minZ + spot.y / mmPerLdu,
+      2 * STUD_LDU,
+    );
+
+    const texts = tableSheet([note]);
+    const name = nameOf(texts);
+    const noted = texts.filter((text) => text.text === "Crew access").map((text) => text.box);
+
+    expect({
+      noted: noted.length,
+      onTheSpot: noted.some((box) => boxesOverlap(box, spot)),
+      nameClear: name !== undefined && !noted.some((box) => boxesOverlap(box, name)),
+    }).toEqual({ noted: 1, onTheSpot: true, nameClear: true });
+  });
+});
 
 describe("a table's notes on the plan", () => {
   const drawings = container.get(PLAN_DRAWING);

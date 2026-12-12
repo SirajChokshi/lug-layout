@@ -2,26 +2,31 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 
 use brick_compile::bake::ModelBaker;
-use brick_compile::connect::{
+use brick_compile::vehicle::PartFace;
+use brick_connect::{constants, Gender};
+use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::model::bake_model;
-use brick_compile::vehicle::PartFace;
-use brick_compile::{wire, Library};
-use brick_connect::{constants, Gender};
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry, UndrawnSections};
+use brick_ldraw::Library;
+use brick_math::trig::{cos, sin};
+use brick_math::units;
+use brick_math::zeta16::{
+    attach_pose16, connector_pose, step_radians, to_studs, Pose16, Zeta16, ORDER,
+};
 use serde_json::{json, Value};
 
 use super::harness::{
     face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
 };
 use super::host_interface;
+use crate::wire;
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
 const PROTOCOL_PIN: &str = "protocol.json";
 const HOST_PIN: &str = "host.json";
-const PROTOCOL_SOURCE: &str =
-    "protocol.version in packages/schema/src/compiler-wire/wire-constants.json";
+const PROTOCOL_SOURCE: &str = "protocol.version in crates/brick-compile-wasm/constants.json";
 const REWRITE: &str = "pnpm wire-corpus";
 const LIBRARY_KEY: &str = "compiler-wire-corpus";
 const RECORDS_KEY: &str = "compiler-wire-corpus-records";
@@ -30,10 +35,11 @@ const INDENT: usize = 2;
 const GLB_JSON_CHUNK_AT: usize = 12;
 const GLB_CHUNK_HEADER_BYTES: usize = 8;
 const TRANSLUCENT_COLORS: [u32; 2] = [36, 47];
-const OPAQUE_BUNDLE_INPUTS: [&str; 3] = [
+const OPAQUE_BUNDLE_INPUTS: [&str; 4] = [
     "request.request.connectors.primitives",
     "request.request.connectors.sectionVocabulary",
     "request.request.connectors.shadowPatchManifest",
+    "request.request.query.interlock",
 ];
 const KEYED_BY_DATA: [&str; 1] = ["reply.bricklinkIds"];
 
@@ -131,6 +137,7 @@ struct Inputs {
     manifest: Value,
     rails: Vec<Value>,
     table_depth: f64,
+    track_catalog: Value,
 }
 
 impl Inputs {
@@ -152,6 +159,7 @@ impl Inputs {
                     "railPart": format!("ldraw:{}", rail["part"].as_str().expect("a rail part")),
                     "inner": head["from"],
                     "outer": head["to"],
+                    "tightestCurveLdu": rail["tightestCurveLdu"],
                 })
             })
             .collect();
@@ -185,6 +193,7 @@ impl Inputs {
             manifest: json_file("tools/asset-pipeline/shadow-patches/manifest.json"),
             rails,
             table_depth: table_depth(),
+            track_catalog: json_file("docs/verified-facts/track-catalog.json"),
         }
     }
 
@@ -306,6 +315,7 @@ fn face(published: &PartFace) -> Face {
             .iter()
             .map(|section| (section.code, section.size, section.length))
             .collect(),
+        piece: published.piece,
     }
 }
 
@@ -509,15 +519,17 @@ impl Corpus {
                 *timing = json!(0.0);
             }
         }
-        let op = compiler.last_envelope["request"]["op"]
+        let request = &compiler.last_envelope["request"];
+        let op = request["op"].as_str().expect("every request names its op");
+        let scope = request["query"]["op"]
             .as_str()
-            .expect("every request names its op");
+            .map_or_else(|| op.to_string(), |query| format!("{op} {query}"));
         let status = header["status"].as_str().expect("every reply has a status");
-        wire_fields(&compiler.last_envelope, "request", op, &mut self.fields);
+        wire_fields(&compiler.last_envelope, "request", &scope, &mut self.fields);
         wire_fields(
             &header,
             "reply",
-            &format!("{op} {status}"),
+            &format!("{scope} {status}"),
             &mut self.fields,
         );
         let exchange = json!({ "request": compiler.last_envelope, "reply": header });
@@ -584,10 +596,32 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 0 Compiler wire corpus model
 0 Name: corpus.mpd
 0 Author: Brick Railroad
+0 !COLOUR Corpus_Teal CODE 500 VALUE #20A0A0 EDGE #333333
+0 !COLOUR Corpus_Chrome CODE 501 VALUE #E0E0E0 EDGE #333333 CHROME
+0 !COLOUR Corpus_Glitter CODE 502 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 LUMINANCE 5 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1
+0 !COLOUR Corpus_Sparkle CODE 503 VALUE #1E1E1E EDGE #595959 MATERIAL GLITTER VALUE #FFFFFF ALPHA 200 LUMINANCE 3 FRACTION 0.3 VFRACTION 0.1 MINSIZE 1 MAXSIZE 2
+0 !COLOUR Corpus_Speckle CODE 504 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 ALPHA 255 LUMINANCE 2 FRACTION 0.4 SIZE 1
+0 !COLOUR Corpus_Granite CODE 505 VALUE #6D6E5C EDGE #333333 MATERIAL SPECKLE VALUE #A0A0A0 FRACTION 0.2 MINSIZE 1 MAXSIZE 3
+0 !COLOUR Corpus_Velvet CODE 506 VALUE #6C0B4A EDGE #333333 MATERIAL FABRIC VELVET
+0 !COLOUR Corpus_Shimmer CODE 507 VALUE #A0A0C0 EDGE #333333 MATERIAL SHIMMER FRACTION 0.5
 1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 501 0 -72 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 502 0 -96 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 503 0 -120 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 504 0 -144 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 505 0 -168 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 506 0 -192 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 507 0 -216 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
+1 16 706.146652 0 0.02 1 0 0 0 1 0 0 0 1 74746.dat
 3 16 0 0 0 20 0 0 0 0 20
+0 SYNTH BEGIN HOSE_FLEXIBLE_8.5L 0
+0 SYNTH SYNTHESIZED BEGIN
+1 0 0 -8 40 1 0 0 0 1 0 0 0 1 3024.dat
+0 SYNTH SYNTHESIZED END
+0 SYNTH END
 0 FILE corpus-sub.ldr
 0 Corpus submodel
 1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
@@ -598,7 +632,17 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 ";
     let mut compiler = inputs.compiler();
     let read = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "authoredPoseParts": ["74746"],
+            "keptAuthored": {
+                "line": [1],
+                "lineKind": ["placement"],
+                "axis": [2],
+                "carried": { "part": [2], "via": [2], "onto": [1] },
+            },
+        }),
         &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
         None,
     );
@@ -607,6 +651,28 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-loop",
+        "0 FILE left.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 right.ldr\n0 FILE right.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 left.ldr\n",
+    );
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-damaged",
+        "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
+    );
+}
+
+fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
+    let refused = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record(name, compiler, &refused);
 }
 
 fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
@@ -724,6 +790,318 @@ fn read_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("read-bluebrick-rejected", &compiler, &refused);
+}
+
+const RELAY_TRACK: [&str; 2] = ["ldraw:74746", "ldraw:74747"];
+const RELAY_STRAIGHT: usize = 0;
+const RELAY_CURVE: usize = 1;
+const RELAY_STUD_LDU: f64 = units::STUD_LDU as f64;
+const RELAY_DEGREES_PER_STEP: f64 = 360.0 / ORDER as f64;
+const RELAY_LAYER_ID: u64 = 9000;
+const RELAY_FIRST_CONNECTION_ID: u64 = 1000;
+const RELAY_PLATE_PLAN: [f64; 4] = [-320.0, -320.0, 320.0, 320.0];
+const RELAY_PLATE_STUDS: [f64; 2] = [32.0, 32.0];
+const RELAY_TRACK_STUDS: [f64; 2] = [2.0, 2.0];
+
+type RelayEnd = (usize, usize);
+
+struct RelayPiece {
+    connectors: Vec<Pose16>,
+    record: Value,
+}
+
+struct RelayBrick {
+    part: &'static str,
+    centre: [f64; 2],
+    size: [f64; 2],
+    orientation: String,
+    altitude: &'static str,
+}
+
+fn relay_piece(catalog: &Value, id: &str) -> RelayPiece {
+    let piece = catalog["pieces"]
+        .as_array()
+        .and_then(|pieces| pieces.iter().find(|piece| piece["id"] == id))
+        .unwrap_or_else(|| panic!("{id} is in the track catalog"));
+    let records: Vec<Value> = piece["connectors"]
+        .as_array()
+        .expect("the piece's connectors")
+        .iter()
+        .map(|connector| json!({ "coefficients": connector["coefficients"], "heading": connector["heading"] }))
+        .collect();
+    let connectors: Vec<Pose16> = records
+        .iter()
+        .map(|record| {
+            let position: Zeta16 = std::array::from_fn(|k| {
+                record["coefficients"][k]
+                    .as_str()
+                    .and_then(|text| text.parse().ok())
+                    .expect("an integer coefficient")
+            });
+            Pose16::new(position, record["heading"].as_i64().expect("a heading"))
+        })
+        .collect();
+    let frame = [
+        piece["partFrame"]["xLdu"].as_f64().expect("xLdu"),
+        piece["partFrame"]["zLdu"].as_f64().expect("zLdu"),
+    ];
+    let hull: Vec<f64> = connectors
+        .iter()
+        .flat_map(|connector| {
+            let at = to_studs(&connector.position);
+            [
+                at.x * RELAY_STUD_LDU - frame[0],
+                at.z * RELAY_STUD_LDU - frame[1],
+            ]
+        })
+        .collect();
+    RelayPiece {
+        connectors,
+        record: json!({ "connectors": records, "hull": hull, "frame": frame }),
+    }
+}
+
+fn relay_laid(pieces: &[RelayPiece], sequence: &[usize]) -> Vec<Pose16> {
+    let mut poses: Vec<Pose16> = Vec::new();
+    for (i, &piece) in sequence.iter().enumerate() {
+        let pose = match poses.last() {
+            None => Pose16::IDENTITY,
+            Some(previous) => {
+                let end = connector_pose(previous, &pieces[sequence[i - 1]].connectors[1]);
+                attach_pose16(&pieces[piece].connectors[0], &end)
+            }
+        };
+        poses.push(pose);
+    }
+    poses
+}
+
+fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> RelayBrick {
+    let turn = pose.heading as f64 * step_radians();
+    let (cos, sin) = (cos(turn), sin(turn));
+    let ends: Vec<[f64; 2]> = piece
+        .connectors
+        .iter()
+        .map(|connector| {
+            let at = to_studs(&connector.position);
+            [cos * at.x - sin * at.z, sin * at.x + cos * at.z]
+        })
+        .collect();
+    let middle = |axis: usize| {
+        let low = ends
+            .iter()
+            .map(|end| end[axis])
+            .fold(f64::INFINITY, f64::min);
+        let high = ends
+            .iter()
+            .map(|end| end[axis])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (low + high) / 2.0
+    };
+    let origin = to_studs(&pose.position);
+    RelayBrick {
+        part: "track",
+        centre: [
+            origin.x + middle(0) + offset[0],
+            origin.z + middle(1) + offset[1],
+        ],
+        size: RELAY_TRACK_STUDS,
+        orientation: (pose.heading as f64 * RELAY_DEGREES_PER_STEP).to_string(),
+        altitude: "0",
+    }
+}
+
+fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> RelayBrick {
+    RelayBrick {
+        part: "plate",
+        centre,
+        size: RELAY_PLATE_STUDS,
+        orientation: orientation.to_string(),
+        altitude,
+    }
+}
+
+fn relay_connection(brick: usize, end: usize) -> u64 {
+    RELAY_FIRST_CONNECTION_ID + 2 * brick as u64 + end as u64
+}
+
+fn relay_map(bricks: &[RelayBrick], links: &[(RelayEnd, RelayEnd)]) -> Vec<u8> {
+    let linked = |end: RelayEnd| {
+        links.iter().find_map(|&(a, b)| {
+            if a == end {
+                Some(relay_connection(b.0, b.1))
+            } else if b == end {
+                Some(relay_connection(a.0, a.1))
+            } else {
+                None
+            }
+        })
+    };
+    let xml: String = bricks
+        .iter()
+        .enumerate()
+        .map(|(i, brick)| {
+            let ends = links
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&(owner, _)| owner == i)
+                .map(|(_, end)| end + 1)
+                .max()
+                .unwrap_or(0);
+            let connections: String = (0..ends)
+                .map(|end| {
+                    let to = linked((i, end)).map(|id| id.to_string()).unwrap_or_default();
+                    format!(
+                        "<Connexion id=\"{}\"><LinkedTo>{to}</LinkedTo></Connexion>",
+                        relay_connection(i, end)
+                    )
+                })
+                .collect();
+            format!(
+                "<Brick id=\"{}\"><DisplayArea><X>{:.4}</X><Y>{:.4}</Y><Width>{}</Width><Height>{}</Height></DisplayArea>\
+                 <MyGroup /><PartNumber>{}</PartNumber><Orientation>{}</Orientation>\
+                 <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>{}</Altitude>\
+                 <Connexions count=\"{ends}\">{connections}</Connexions></Brick>",
+                i + 1,
+                brick.centre[0] - brick.size[0] / 2.0,
+                brick.centre[1] - brick.size[1] / 2.0,
+                brick.size[0],
+                brick.size[1],
+                brick.part,
+                brick.orientation,
+                brick.altitude,
+            )
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
+         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment><Layers>\
+         <Layer type=\"brick\" id=\"{RELAY_LAYER_ID}\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>\
+         <HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>\
+         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{xml}</Bricks><Groups /></Layer></Layers></Map>"
+    )
+    .into_bytes()
+}
+
+fn relay_track_target(brick: usize, piece: usize) -> Value {
+    json!({ "kind": "track", "layer": 0, "brick": brick, "piece": piece })
+}
+
+fn relay_part_target(brick: usize) -> Value {
+    json!({ "kind": "part", "layer": 0, "brick": brick, "part": 0 })
+}
+
+fn relay_issue_kinds(reply: &Reply) -> BTreeSet<String> {
+    reply.header["relay"]["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|issue| issue["kind"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
+    let catalog = json_file("docs/verified-facts/track-catalog.json");
+    let pieces: Vec<RelayPiece> = RELAY_TRACK
+        .iter()
+        .map(|id| relay_piece(&catalog, id))
+        .collect();
+    let records: Vec<Value> = pieces.iter().map(|piece| piece.record.clone()).collect();
+    let straight = &pieces[RELAY_STRAIGHT];
+    let mut compiler = inputs.compiler();
+
+    let joined = relay_laid(&pieces, &[RELAY_STRAIGHT, RELAY_STRAIGHT]);
+    let across = connector_pose(&Pose16::IDENTITY, &straight.connectors[1]);
+    let across = Pose16::new(across.position, ORDER / 4);
+    let stacked = |orientation: &str| RelayBrick {
+        orientation: orientation.to_string(),
+        ..relay_track(straight, &Pose16::IDENTITY, [40.3456, 7.891])
+    };
+    let bricks = [
+        relay_track(straight, &joined[0], [5.5, 5.5]),
+        relay_track(straight, &joined[1], [5.5, 5.5]),
+        stacked("0"),
+        stacked("7.3"),
+        relay_track(straight, &Pose16::IDENTITY, [0.0, 60.0]),
+        relay_track(straight, &across, [0.3, 60.2]),
+        relay_plate([26.3, 11.4], "90", "0"),
+        relay_plate([40.0, 40.0], "45", "0"),
+        relay_plate([-16.0, 16.0], "-180", "24"),
+    ];
+    let links = [((0, 1), (1, 0)), ((2, 1), (3, 0)), ((4, 1), (5, 0))];
+    let targets: Vec<Value> = (0..6)
+        .map(|brick| relay_track_target(brick, RELAY_STRAIGHT))
+        .chain((6..9).map(relay_part_target))
+        .collect();
+    let query =
+        json!({ "targets": targets, "pieces": records, "parts": [{ "plan": RELAY_PLATE_PLAN }] });
+    let relayed = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": query }),
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        None,
+    );
+    assert_eq!(relayed.status(), "relayed", "{}", relayed.header);
+    assert_eq!(
+        relay_issue_kinds(&relayed),
+        ["altitude", "ambiguous", "notQuarterTurn", "unpaired"]
+            .map(str::to_string)
+            .into(),
+        "{}",
+        relayed.header
+    );
+    assert!(relayed.header["relay"]["components"]
+        .as_array()
+        .is_some_and(|components| components
+            .iter()
+            .any(|component| component["pieces"].as_array().is_some_and(|p| p.len() == 2))));
+    assert!(relayed.header["relay"]["parts"]
+        .as_array()
+        .is_some_and(|parts| parts.len() == 2));
+    corpus.record("relay-bluebrick", &compiler, &relayed);
+
+    let open_loop = [
+        [RELAY_CURVE; 8].as_slice(),
+        &[RELAY_STRAIGHT; 2],
+        &[RELAY_CURVE; 8],
+        &[RELAY_STRAIGHT],
+    ]
+    .concat();
+    let poses = relay_laid(&pieces, &open_loop);
+    let bricks: Vec<RelayBrick> = poses
+        .iter()
+        .zip(&open_loop)
+        .map(|(pose, &piece)| relay_track(&pieces[piece], pose, [5.5, 5.5]))
+        .collect();
+    let mut links: Vec<(RelayEnd, RelayEnd)> =
+        (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
+    links.push(((open_loop.len() - 1, 1), (0, 0)));
+    let targets: Vec<Value> = open_loop
+        .iter()
+        .enumerate()
+        .map(|(brick, &piece)| relay_track_target(brick, piece))
+        .collect();
+    let query = json!({ "targets": targets, "pieces": records, "parts": [] });
+    let not_closing = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": query }),
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        None,
+    );
+    assert_eq!(not_closing.status(), "relayed", "{}", not_closing.header);
+    assert_eq!(
+        relay_issue_kinds(&not_closing),
+        ["notClosing".to_string()].into(),
+        "{}",
+        not_closing.header
+    );
+    corpus.record("relay-bluebrick-not-closing", &compiler, &not_closing);
+
+    let refused = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": { "targets": [], "pieces": [], "parts": [] } }),
+        &[(wire::segment::BBM, b"<NotABlueBrickMap/>".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("relay-bluebrick-rejected", &compiler, &refused);
 }
 
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
@@ -854,6 +1232,7 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let mut baking = bake_request(inputs, false);
     baking["keepParts"] = json!(true);
     baking["omrAuthoringIdentification"] = json!(true);
+    baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
@@ -868,6 +1247,13 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let shard = compiler.served(&visibility, &model_segments(BAKE_MODEL), None);
     assert_eq!(shard.status(), "baked", "{}", shard.header);
     corpus.record("bake-visibility-shard", &compiler, &shard);
+
+    let mut seated = bake_request(inputs, false);
+    seated["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
+    seated["seatOffset"] = json!([-0.25, 0.0]);
+    let seated_shard = compiler.served(&seated, &model_segments(A_PLATE_A_QUARTER_LDU_OFF), None);
+    assert_eq!(seated_shard.status(), "baked", "{}", seated_shard.header);
+    corpus.record("bake-visibility-shard-seated", &compiler, &seated_shard);
 
     let mut split = ModelFaces::of(inputs, BAKE_MODEL);
     split.instance_parts[1] = split.instance_parts[2];
@@ -895,6 +1281,10 @@ const PLATES_HALF_A_STUD_APART: &str = "0 Custom pair of 1 x 1 plates half a stu
 1 4 30 0 0 1 0 0 0 1 0 0 0 1 3024.dat
 ";
 
+const A_PLATE_A_QUARTER_LDU_OFF: &str = "0 Custom 1 x 1 plate a quarter LDU off whole LDU
+1 4 0.25 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
 const A_PART_TOO_WIDE_FOR_A_GLYPH: &str = "0 Custom part wider than a plan glyph holds
 1 4 0 0 0 1 0 0 0 1 0 0 0 1 corpus-wide.dat
 ";
@@ -906,6 +1296,12 @@ const A_WAGON_ON_ONE_BOGIE: &str = "0 Custom wagon on one bogie and a pair of fi
 1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 -80 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const MY_WALL_ON_OPEN_STUDS: &str =
+    "0 Custom 1 x 6 x 5 wall turned half round, capped with a 1 x 6 plate, standing on its open studs' anti-studs
+1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat
+1 15 0 -8 0 -1 0 0 0 1 0 0 0 -1 3666.dat
 ";
 
 fn bake_outcome(corpus: &mut Corpus, inputs: &Inputs, name: &str, model: &str, vehicles: bool) {
@@ -947,13 +1343,27 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
     bake_outcome(
         corpus,
         inputs,
+        "bake-seated",
+        A_PLATE_A_QUARTER_LDU_OFF,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-unenclosed",
+        MY_WALL_ON_OPEN_STUDS,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
         "bake-glyph-issue",
         A_PART_TOO_WIDE_FOR_A_GLYPH,
         false,
     );
 }
 
-fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
+fn corpus_wheelset_surfaces(inputs: &Inputs) -> Value {
     let mut compiler = inputs.compiler();
     let compiled = compiler.served(
         &json!({
@@ -970,7 +1380,11 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
     );
     let outcome = &compiled.header["parts"][0];
     assert_eq!(outcome["status"], "compiled", "{}", compiled.header);
-    let surfaces = glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone();
+    glb_extras(compiled.range(&outcome["glb"]))["rolling"]["surfaces"].clone()
+}
+
+fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
+    let surfaces = corpus_wheelset_surfaces(inputs);
     let heads: Vec<Value> = inputs
         .rails
         .iter()
@@ -1006,17 +1420,450 @@ fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("track-geometry", &compiler, &geometry);
 }
 
+const RECORDED_MODEL_NAME: &str = "corpus-recorded.mpd";
+
+const RECORDED_MODEL: &str = "0 FILE corpus-recorded.mpd
+0 Compiler wire corpus recorded identification
+0 Name: corpus-recorded.mpd
+0 Author: Brick Railroad
+1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 corpus-recorded-sub.ldr
+1 4 3.13 -24 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE corpus-recorded-sub.ldr
+0 Corpus recorded submodel
+1 1 10.02 -24.03 4.1 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+const RECORDED_ROW_COLUMNS: [&str; 5] = ["line", "lineKind", "axis", "printed", "identified"];
+
+const THE_SUBMODEL_BRICK_ALONE: [u8; 2] = [1, 0];
+
+fn recorded_identification(authored: &Value) -> Value {
+    let rows = &authored["rows"];
+    let mut recorded = serde_json::Map::new();
+    recorded.insert("model".to_string(), json!(RECORDED_MODEL_NAME));
+    for column in RECORDED_ROW_COLUMNS {
+        recorded.insert(column.to_string(), rows[column].clone());
+    }
+    recorded.insert("carried".to_string(), authored["carried"].clone());
+    recorded.insert("undrawnSections".to_string(), json!([]));
+    Value::Object(recorded)
+}
+
+fn recorded_pieces(corpus: &mut Corpus, inputs: &Inputs) {
+    let source = RECORDED_MODEL.as_bytes().to_vec();
+    let mut compiler = inputs.compiler();
+    let authored = compiler.call(
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "keptAuthored": {
+                "line": [0],
+                "lineKind": ["instance"],
+                "axis": [2],
+                "carried": { "part": [1], "via": [1], "onto": [0] },
+            },
+        }),
+        &[(wire::segment::SOURCE, source.clone())],
+        None,
+    );
+    assert_eq!(authored.status(), "read", "{}", authored.header);
+    corpus.record("read-model-authored", &compiler, &authored);
+    let recorded = recorded_identification(&authored.header["authoredIdentification"]);
+    let identified = recorded["identified"].as_array();
+    assert!(
+        identified.is_some_and(|identified| identified.iter().any(Value::is_object)),
+        "the authoring walk identifies a line of {RECORDED_MODEL_NAME}: {}",
+        authored.header
+    );
+    assert!(
+        identified.is_some_and(|identified| identified.iter().any(Value::is_null)),
+        "the authoring walk keeps a coordinate of {RECORDED_MODEL_NAME} as authored: {}",
+        authored.header
+    );
+    assert!(
+        recorded["carried"]["part"]
+            .as_array()
+            .is_some_and(|parts| !parts.is_empty()),
+        "the authoring walk carries a part of {RECORDED_MODEL_NAME}: {}",
+        authored.header
+    );
+
+    let read = compiler.call(
+        &json!({ "op": "readModel", "recordedIdentification": recorded }),
+        &[(wire::segment::SOURCE, source)],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    corpus.record("read-model-recorded", &compiler, &read);
+
+    let faces = ModelFaces::of(inputs, RECORDED_MODEL);
+    let mut segments = with_faces(RECORDED_MODEL, &faces);
+    segments.push((wire::segment::PIECE, THE_SUBMODEL_BRICK_ALONE.to_vec()));
+    let mut baking = bake_request(inputs, false);
+    baking["recordedIdentification"] = recorded;
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(&baking, &segments, None);
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake-piece-recorded", &compiler, &baked);
+}
+
+const RECORDED_UNDRAWN_NAME: &str = "corpus-recorded-undrawn.mpd";
+
+const RECORDED_UNDRAWN_SECTION: &str = "corpus-recorded-hose.ldr";
+
+const RECORDED_UNDRAWN_BRICKS: &str = "1 4 3.13 -24 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+1 1 3.14 -48 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+const THE_HOSE_UNDRAWN: [u8; 3] = [0, 1, 1];
+
+const TRANSFORM_FLOATS: usize = 12;
+
+const FLOAT_BYTES: usize = 8;
+
+fn recorded_undrawn_model() -> String {
+    format!(
+        "0 FILE {RECORDED_UNDRAWN_NAME}
+0 Compiler wire corpus recorded identification past an undrawn section
+0 Name: {RECORDED_UNDRAWN_NAME}
+0 Author: Brick Railroad
+1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 {RECORDED_UNDRAWN_SECTION}
+{RECORDED_UNDRAWN_BRICKS}0 FILE {RECORDED_UNDRAWN_SECTION}
+0 Corpus recorded hose
+4 16 0 0 0 10 0 0 10 0 10 0 0 10
+"
+    )
+}
+
+fn instance_transforms(reply: &Reply) -> Vec<[f64; TRANSFORM_FLOATS]> {
+    let floats: Vec<f64> = reply
+        .range(&reply.header["blobs"][wire::blob::INSTANCE_TRANSFORM])
+        .as_chunks::<FLOAT_BYTES>()
+        .0
+        .iter()
+        .map(|bytes| f64::from_le_bytes(*bytes))
+        .collect();
+    floats.as_chunks::<TRANSFORM_FLOATS>().0.to_vec()
+}
+
+fn the_second_brick_carried_onto_the_first() -> Carry {
+    Carry {
+        parts: vec![2],
+        via: 2,
+        onto: 1,
+    }
+}
+
+fn published_through_the_drawn_index(model: &str, carry: Carry, undrawn: &str) -> Value {
+    let baked = bake_model_with(
+        model,
+        BakeOptions {
+            omr_authoring_identification: true,
+            carried: vec![carry],
+            ..BakeOptions::default()
+        },
+    )
+    .expect("the authoring walk bakes");
+    let undrawn_sections = UndrawnSections::new([undrawn]);
+    let mut drawn = 0;
+    let drawn_index: Vec<Option<usize>> = baked
+        .instances
+        .iter()
+        .map(|instance| {
+            undrawn_sections.draws(instance.inline.as_deref()).then(|| {
+                drawn += 1;
+                drawn - 1
+            })
+        })
+        .collect();
+    let columns = baked
+        .authored_identification
+        .as_ref()
+        .expect("the authoring walk records provenance")
+        .columns(|line| drawn_index[line]);
+    let identified: Vec<Value> = columns
+        .identified
+        .iter()
+        .map(|value| {
+            value.as_ref().map_or(
+                Value::Null,
+                |value| json!({ "numerator": value.numerator, "denominator": value.denominator }),
+            )
+        })
+        .collect();
+    json!({
+        "model": RECORDED_UNDRAWN_NAME,
+        "line": columns.line,
+        "lineKind": columns.line_kind,
+        "axis": columns.axis,
+        "printed": columns.printed,
+        "identified": identified,
+        "carried": {
+            "part": columns.carried_part,
+            "via": columns.carried_via,
+            "onto": columns.carried_onto,
+        },
+        "undrawnSections": [undrawn],
+    })
+}
+
+fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
+    let model = recorded_undrawn_model();
+    let carry = the_second_brick_carried_onto_the_first();
+    let source = model.as_bytes().to_vec();
+    let mut compiler = inputs.compiler();
+    let authored = compiler.call(
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "keptAuthored": {
+                "line": [],
+                "lineKind": [],
+                "axis": [],
+                "carried": {
+                    "part": carry.parts,
+                    "via": [carry.via],
+                    "onto": [carry.onto],
+                },
+            },
+        }),
+        &[(wire::segment::SOURCE, source.clone())],
+        None,
+    );
+    assert_eq!(authored.status(), "read", "{}", authored.header);
+    let recorded =
+        published_through_the_drawn_index(&model, carry.clone(), RECORDED_UNDRAWN_SECTION);
+    assert!(
+        recorded["undrawnSections"]
+            .as_array()
+            .is_some_and(|sections| !sections.is_empty()),
+        "the record names {RECORDED_UNDRAWN_SECTION} as undrawn: {recorded}"
+    );
+    assert!(
+        recorded["carried"]["part"]
+            .as_array()
+            .is_some_and(|parts| !parts.is_empty()),
+        "the record carries a part past {RECORDED_UNDRAWN_SECTION}: {recorded}"
+    );
+    let walk_lines = &authored.header["authoredIdentification"]["rows"]["line"];
+    assert!(
+        recorded["lineKind"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "instance"))
+            && recorded["line"] != *walk_lines,
+        "the record numbers instance rows past {RECORDED_UNDRAWN_SECTION} among the drawn instances: {recorded}"
+    );
+
+    let read = compiler.call(
+        &json!({ "op": "readModel", "recordedIdentification": recorded }),
+        &[(wire::segment::SOURCE, source)],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let identified = instance_transforms(&authored);
+    let replayed = instance_transforms(&read);
+    for (instance, &is_drawn) in THE_HOSE_UNDRAWN.iter().enumerate() {
+        if is_drawn != 0 {
+            assert_eq!(
+                replayed[instance], identified[instance],
+                "{RECORDED_UNDRAWN_NAME}'s drawn instance {instance} replays to where the authoring walk identified it"
+            );
+        }
+    }
+    for &part in &carry.parts {
+        assert_eq!(
+            replayed[part], identified[part],
+            "{RECORDED_UNDRAWN_NAME}'s carried instance {part}, past {RECORDED_UNDRAWN_SECTION}, replays to where the authoring walk carried it"
+        );
+    }
+    corpus.record("read-model-recorded-undrawn", &compiler, &read);
+
+    let faces = ModelFaces::of(inputs, RECORDED_UNDRAWN_BRICKS);
+    let mut segments = vec![
+        (wire::segment::SOURCE, model.as_bytes().to_vec()),
+        (wire::segment::DRAWN, THE_HOSE_UNDRAWN.to_vec()),
+    ];
+    segments.extend(faces.segments());
+    let mut baking = bake_request(inputs, false);
+    baking["recordedIdentification"] = recorded;
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(&baking, &segments, None);
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake-recorded-undrawn", &compiler, &baked);
+}
+
+const OFFICIAL_STRAIGHT: &str = "parts/53401.dat";
+const OFFICIAL_9V_STRAIGHT: &str = "parts/74746.dat";
+const LDRAW_PART: &str = "ldraw:";
+const VENDOR_TRACK: &str = ".cache/third-party/fxbricks";
+const VENDOR_CURVE: &str = "FxTrackR56";
+const VENDOR_CURVE_FILES: &str = "r56";
+const MY_SIDING: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat
+1 16 320 0 0 1 0 0 0 1 0 0 0 1 53401.dat
+";
+const MY_TEE: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat
+1 16 320 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat
+1 16 160 0 160 0 0 1 0 1 0 -1 0 0 my-straight.dat
+";
+const MY_MISSING: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-nowhere.dat\n";
+const RECOLOURED_RAILS: [(&str, &str); 2] = [
+    ("1 494 0 0 -50.5 ", "1 72 0 0 -50.5 "),
+    ("1 494 0 0 50.5 ", "1 16 0 0 50.5 "),
+];
+const USERS_TRACK: [&str; 7] = [
+    "my-straight",
+    "my-9v-straight",
+    "my-two-colour-straight",
+    "my-siding",
+    "my-tee",
+    "my-missing",
+    VENDOR_CURVE,
+];
+
+fn shape_lines(source: &str) -> String {
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && (!line.starts_with('0') || line.starts_with("0 BFC")))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+fn with_rails_recoloured(lines: String) -> String {
+    RECOLOURED_RAILS
+        .iter()
+        .fold(lines, |lines, (rail, recoloured)| {
+            assert!(
+                lines.contains(rail),
+                "the official 9V straight places {rail}"
+            );
+            lines.replace(rail, recoloured)
+        })
+}
+
+fn users_own_track(inputs: &Inputs) -> Files {
+    let official = |path: &str| {
+        inputs
+            .library
+            .source(path)
+            .unwrap_or_else(|| panic!("the pinned library holds {path}"))
+    };
+    let mut files = Files::default()
+        .with(
+            "parts/my-straight.dat",
+            &part(
+                "my-straight.dat",
+                "",
+                &shape_lines(official(OFFICIAL_STRAIGHT)),
+            ),
+        )
+        .with(
+            "parts/my-9v-straight.dat",
+            &part(
+                "my-9v-straight.dat",
+                "",
+                &shape_lines(official(OFFICIAL_9V_STRAIGHT)),
+            ),
+        )
+        .with(
+            "parts/my-two-colour-straight.dat",
+            &part(
+                "my-two-colour-straight.dat",
+                "",
+                &with_rails_recoloured(shape_lines(official(OFFICIAL_9V_STRAIGHT))),
+            ),
+        )
+        .with("parts/my-siding.dat", &part("my-siding.dat", "", MY_SIDING))
+        .with("parts/my-tee.dat", &part("my-tee.dat", "", MY_TEE))
+        .with(
+            "parts/my-missing.dat",
+            &part("my-missing.dat", "", MY_MISSING),
+        );
+    files.0.extend(
+        Files::under(VENDOR_TRACK, "")
+            .0
+            .into_iter()
+            .filter(|(path, _)| path.contains(VENDOR_CURVE_FILES)),
+    );
+    files
+}
+
+fn catalog_parts(inputs: &Inputs) -> Vec<&str> {
+    let mut parts: Vec<&str> = Vec::new();
+    for piece in inputs.track_catalog["pieces"]
+        .as_array()
+        .expect("the track catalog lists its pieces")
+    {
+        let library_part = piece["part"]
+            .as_str()
+            .and_then(|part| part.strip_prefix(LDRAW_PART));
+        if let Some(part) = library_part.filter(|part| !parts.contains(part)) {
+            parts.push(part);
+        }
+    }
+    parts
+}
+
+fn negated(decimal: &str) -> String {
+    decimal
+        .strip_prefix('-')
+        .map_or_else(|| format!("-{decimal}"), str::to_string)
+}
+
+fn import_rails(inputs: &Inputs) -> Vec<Value> {
+    inputs
+        .rails
+        .iter()
+        .map(|rail| {
+            let [inner, outer] = ["inner", "outer"]
+                .map(|side| rail[side].as_str().expect("a rail head side is a decimal"));
+            json!({
+                "part": rail["railPart"],
+                "heads": [[negated(outer), negated(inner)], [inner, outer]],
+            })
+        })
+        .collect()
+}
+
+fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
+    let request = json!({
+        "op": "trackGeometry",
+        "query": {
+            "op": "import-pieces",
+            "parts": USERS_TRACK,
+            "catalogParts": catalog_parts(inputs),
+            "contactColors": inputs.track_catalog["contactColors"],
+            "rails": import_rails(inputs),
+            "wheelsets": [{ "surfaces": corpus_wheelset_surfaces(inputs), "wheelset": 0 }],
+            "interlock": inputs.track_catalog["interlock"],
+        },
+    });
+    let mut compiler = users_own_track(inputs)
+        .0
+        .iter()
+        .fold(inputs.compiler(), |compiler, (path, text)| {
+            compiler.with_file(path, text)
+        });
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry-import-pieces", &compiler, &geometry);
+}
+
 fn generated() -> Corpus {
     let inputs = Inputs::load();
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
+    relay_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);
     bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);
+    recorded_pieces(&mut corpus, &inputs);
+    recorded_past_undrawn(&mut corpus, &inputs);
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
+    import_pieces(&mut corpus, &inputs);
     corpus
 }
 

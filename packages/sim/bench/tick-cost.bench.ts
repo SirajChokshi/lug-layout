@@ -1,7 +1,10 @@
 import {
+  LayoutKernel,
   NO_SWITCH,
   TrackGraph,
   TrackLayout,
+  LAYOUT_IMPORTS,
+  layoutExportsFrom,
   backwardEdge,
   buildSimTrack,
   forwardEdge,
@@ -17,9 +20,19 @@ import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { getHeapSpaceStatistics } from "node:v8";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { createSimSession } from "../src/create-sim-session.ts";
 import type { SimTrainLoad } from "../src/sim-session.ts";
 import { SIM_TICK_HZ, type Simulation, type TrainSpec } from "../src/simulation.ts";
+
+const kernel = new LayoutKernel(
+  layoutExportsFrom(
+    new WebAssembly.Instance(
+      new WebAssembly.Module(await engineModuleBytes("layout")),
+      LAYOUT_IMPORTS,
+    ).exports,
+  ),
+);
 
 const RING_PIECES = 64;
 const RADIUS_LDU = 4000;
@@ -157,7 +170,7 @@ function blockLoop(): { readonly graph: TrackGraph; readonly track: SimTrack } {
       segments.push([straight]);
     }
   }
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
   for (let edge = 0; edge < graph.edgeCount; edge++) {
     if (graph.successorStart[edge] === graph.successorStart[edge + 1]) {
       throw new Error(`the bench loop leaves directed edge ${edge} open`);

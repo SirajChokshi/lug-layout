@@ -266,5 +266,5 @@ test("every Print sheets layer checkbox has a target at least 24 px square: its 
     layers: sides.length,
     tooSmall: sides.filter((side) => side < MIN_TARGET_PX).length,
     toggledFromTheCorner: (await room.isChecked()) !== wasChecked,
-  }).toEqual({ layers: 11, tooSmall: 0, toggledFromTheCorner: true });
+  }).toEqual({ layers: 12, tooSmall: 0, toggledFromTheCorner: true });
 });

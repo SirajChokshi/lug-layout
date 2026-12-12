@@ -33,7 +33,6 @@ import {
   type MmRect,
   type PlanIssue,
   type PlanRegion,
-  type PlanRuleId,
   type PlacementKey,
   type PlanTable,
   type SeamTally,
@@ -56,6 +55,15 @@ import {
   type RefObject,
 } from "react";
 import { downloadBlob } from "./download.ts";
+import {
+  CHECKED_RULES,
+  checkIssues,
+  NO_ISSUES,
+  type IssuesByRule,
+  type CheckRow,
+  checkRow,
+  tallyClass,
+} from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { useSettledText } from "./use-settled-text.ts";
@@ -384,11 +392,6 @@ function PlanItems({
       {open && children}
     </details>
   );
-}
-
-function tallyClass({ errors, warnings }: IssueTally): string {
-  if (errors > 0) return "plan-errors";
-  return warnings > 0 ? "plan-warnings" : "plan-ok";
 }
 
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
@@ -997,86 +1000,6 @@ function VenueEditors({
       />
     </>
   );
-}
-
-type CheckedRule = Exclude<PlanRuleId, "unchecked">;
-
-interface CheckWords {
-  readonly passing: string;
-  readonly failing: string;
-}
-
-const PLAN_CHECKS = {
-  footprint: { passing: "Room and tables", failing: "Room and table problems" },
-  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
-  fit: { passing: "On the tables", failing: "Not on the tables" },
-  unsupported: { passing: "Supported", failing: "Unsupported" },
-  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
-  seam: { passing: "Clear of seams", failing: "Across table seams" },
-  reach: { passing: "Within reach", failing: "Out of reach" },
-  overlap: { passing: "No overlaps", failing: "Overlaps" },
-  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
-  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
-  realElements: { passing: "Real elements", failing: "Part and colour pairs never produced" },
-  realElementsUnverifiable: {
-    passing: "Real elements checked",
-    failing: "Part and colour pairs that can't be checked",
-  },
-  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
-  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
-  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
-  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
-  trackUnidentified: {
-    passing: "Model track on exact poses",
-    failing: "Model track off exact poses",
-  },
-  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
-  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
-  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
-} satisfies Record<CheckedRule, CheckWords>;
-
-const FOLDED_INTO: Partial<Record<CheckedRule, CheckedRule>> = { trackSeam: "seam" };
-
-function isCheckedRule(rule: string): rule is CheckedRule {
-  return rule in PLAN_CHECKS;
-}
-
-const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS)
-  .filter(isCheckedRule)
-  .filter((rule) => FOLDED_INTO[rule] === undefined);
-
-function rulesOfCheck(check: CheckedRule): ReadonlyArray<CheckedRule> {
-  return [
-    check,
-    ...Object.keys(FOLDED_INTO)
-      .filter(isCheckedRule)
-      .filter((rule) => FOLDED_INTO[rule] === check),
-  ];
-}
-
-function checkIssues(byRule: IssuesByRule, check: CheckedRule): ReadonlyArray<PlanIssue> {
-  return rulesOfCheck(check).flatMap((rule) => byRule.get(rule) ?? NO_ISSUES);
-}
-
-const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
-
-type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
-
-interface CheckRow {
-  readonly rule: CheckedRule;
-  readonly issues: ReadonlyArray<PlanIssue>;
-  readonly tally: IssueTally;
-  readonly words: string;
-}
-
-function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  const { passing, failing } = PLAN_CHECKS[rule];
-  return {
-    rule,
-    issues,
-    tally: issueTally(issues),
-    words: issues.length === 0 ? passing : failing,
-  };
 }
 
 function failingRank({ tally }: CheckRow): number {
@@ -1744,6 +1667,12 @@ function ActivePlan({
             · {plans.unloadedCount(plan.id)} not loaded
           </span>
         )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
@@ -1797,40 +1726,46 @@ function PlanFiles({
     if (!file) return;
     void file
       .arrayBuffer()
-      .then((buffer) => editor.openPlan(new Uint8Array(buffer)))
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         field.value = "";
       });
   };
   return (
-    <div className="plan-actions" role="group" aria-label="Plan files">
-      {plan && (
+    <>
+      <div className="plan-actions" role="group" aria-label="Plan files">
+        {plan && (
+          <button
+            type="button"
+            data-action="save-plan"
+            disabled={!ready}
+            onClick={() => onSave(plan.id)}
+          >
+            Save plan file
+          </button>
+        )}
         <button
           type="button"
-          data-action="save-plan"
-          disabled={!ready}
-          onClick={() => onSave(plan.id)}
+          data-action="open-plan"
+          disabled={!ready || readOnly}
+          onClick={() => input.current?.click()}
         >
-          Save plan file
+          Open plan file
         </button>
-      )}
-      <button
-        type="button"
-        data-action="open-plan"
-        disabled={!ready || readOnly}
-        onClick={() => input.current?.click()}
-      >
-        Open plan file
-      </button>
-      <input
-        ref={input}
-        className="world-import"
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="Open a .brrplan.zip plan file"
-        onChange={onOpen}
-      />
-    </div>
+        <input
+          ref={input}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Open a .brrplan.zip plan file"
+          onChange={onOpen}
+        />
+      </div>
+      <p className="plan-file-note">
+        A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
+        Trains, notes and table types stay in the world file (Export .brr.zip).
+      </p>
+    </>
   );
 }
 

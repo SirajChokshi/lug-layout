@@ -34,6 +34,7 @@ const EndsRows = v.array(
 const CatalogReport = v.object({
   pieces: v.array(v.looseObject({ part: v.string() })),
   interlock: TrackInterlock,
+  contactColors: v.array(v.number()),
 });
 const GatePool = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
 const GeometryRails = v.object({
@@ -51,6 +52,10 @@ const SurveyRows = v.array(
     error: v.optional(v.string()),
   }),
 );
+const ThirdPartyTrack = v.object({
+  sources: v.array(v.looseObject({ namespace: v.string(), track: v.array(v.string()) })),
+});
+const MeasuredRows = v.array(v.looseObject({ part: v.string(), piece: v.optional(v.unknown()) }));
 
 type PartRow = v.InferOutput<typeof PartRows>[number];
 
@@ -215,6 +220,7 @@ async function importRequest(
   values: { readonly bake: string; readonly gate: string; readonly geometry: string },
   catalogParts: ReadonlyArray<string>,
   interlock: TrackInterlock,
+  contactColors: ReadonlyArray<number>,
 ): Promise<ImportRequest> {
   const pool = v
     .parse(GatePool, JSON.parse(await readFile(values.gate, "utf8")))
@@ -237,6 +243,7 @@ async function importRequest(
     }));
   return {
     catalogParts: [...catalogParts],
+    contactColors: [...contactColors],
     rails,
     wheelsets,
     interlock,
@@ -247,6 +254,55 @@ function decodedRows(value: unknown, what: string): ReadonlyArray<PartRow> {
   const decoded = v.safeParse(PartRows, value);
   if (!decoded.success) throw new Error(`${what} doesn't answer with a row per part`);
   return decoded.output;
+}
+
+interface MeasuredImports {
+  readonly identical: number;
+  readonly rows: number;
+  readonly measured: number;
+  readonly mismatches: ReadonlyArray<string>;
+}
+
+async function measuredImports(
+  values: {
+    readonly wasm: string;
+    readonly native: string;
+    readonly thirdParty: string;
+    readonly vendors: string;
+  },
+  request: ImportRequest,
+): Promise<MeasuredImports> {
+  const { sources } = v.parse(
+    ThirdPartyTrack,
+    JSON.parse(await readFile(values.thirdParty, "utf8")),
+  );
+  const module = new WebAssembly.Module(await readFile(values.wasm));
+  const mismatches: string[] = [];
+  let identical = 0;
+  let rows = 0;
+  let measured = 0;
+  for (const { namespace, track } of sources) {
+    const root = join(values.vendors, namespace);
+    const query = importQuery(request, track);
+    const nativeRows = v.parse(
+      MeasuredRows,
+      await native(values.native, { ...query, roots: [root] }),
+    );
+    const wasmRows = await new WasmTrackGeometry(
+      new BrickCompiler(module),
+      await libraryPaths(root),
+    ).answer(query);
+    const result = compared(
+      `${namespace} import-pieces`,
+      nativeRows,
+      decodedRows(wasmRows, "WASM import-pieces"),
+    );
+    identical += result.identical;
+    rows += nativeRows.length;
+    measured += nativeRows.filter((row) => row.piece !== undefined).length;
+    mismatches.push(...result.mismatches);
+  }
+  return { identical, rows, measured, mismatches };
 }
 
 function runWorker(job: ShardJob): Promise<ShardResult> {
@@ -293,6 +349,8 @@ async function main(): Promise<void> {
       bake: { type: "string", default: "../../.cache/library-bake" },
       gate: { type: "string", default: "../../docs/verified-facts/track-gate.json" },
       geometry: { type: "string", default: "../../docs/verified-facts/geometry.json" },
+      thirdParty: { type: "string", default: "../../tools/asset-pipeline/third-party-track.json" },
+      vendors: { type: "string", default: "../../.cache/third-party" },
       workers: { type: "string", default: String(availableParallelism()) },
     },
   });
@@ -305,7 +363,11 @@ async function main(): Promise<void> {
     .map((piece) => piece.part)
     .filter((part) => part.startsWith(BUNDLE_PART_PREFIX))
     .map((part) => part.slice(BUNDLE_PART_PREFIX.length));
-  const catalogQuery = { op: "catalog", parts: catalogParts } as const;
+  const catalogQuery = {
+    op: "catalog",
+    parts: catalogParts,
+    contactColors: catalogReport.contactColors,
+  } as const;
 
   const nativeStarted = performance.now();
   const endsRows = await inBatches(parts, NATIVE_BATCH_PARTS, workers, async (batch) =>
@@ -338,7 +400,12 @@ async function main(): Promise<void> {
     "library-survey": surveyRows,
   };
   const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
-  const request = await importRequest(values, catalogParts, catalogReport.interlock);
+  const request = await importRequest(
+    values,
+    catalogParts,
+    catalogReport.interlock,
+    catalogReport.contactColors,
+  );
   const catalog = new Set(catalogParts);
   const importParts = surveyRows.map((row) => row.part).filter((part) => !catalog.has(part));
   const importBatches = batchesOf(importParts, WASM_BATCH_PARTS);
@@ -395,9 +462,12 @@ async function main(): Promise<void> {
   mismatches.push(...imports.mismatches);
   const catalogIdentical = isDeepStrictEqual(nativeCatalog, wasmCatalog);
   if (!catalogIdentical) mismatches.push(`catalog of ${catalogParts.join(", ")}: differs`);
+  const measured = await measuredImports(values, request);
+  mismatches.push(...measured.mismatches);
+  if (measured.measured === 0) mismatches.push("no third-party curve imports as a measured curve");
 
   process.stdout.write(
-    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
+    `track geometry parity: the face rule finds ends on ${faceEndParts.length} of ${parts.length} library parts (${unreadableRows.length} unreadable); identical natively and in the shipped WASM compiler: ${counts.join(", ")}, ${imports.identical} of ${nativeImports.length} import-pieces in ${importBatches.length} batches against the bundle's ${request.wheelsets.length} pool wheelsets, ${measured.identical} of ${measured.rows} third-party curves imported as a user's own part (${measured.measured} measured as curves), and the catalog of ${catalogParts.length} pieces${catalogIdentical ? "" : " differs"}; native ${nativeSeconds.toFixed(0)} s on ${workers} processes, WASM ${wasmSeconds.toFixed(0)} s on ${workers} workers\n`,
   );
   for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
     process.stdout.write(`  ${mismatch}\n`);

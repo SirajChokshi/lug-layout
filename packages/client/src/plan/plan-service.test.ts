@@ -42,11 +42,13 @@ class IssueBoxBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
     this.overlays = overlays;
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -56,6 +58,7 @@ class IssueBoxBackend implements ISceneBackend {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -100,7 +103,7 @@ function baseplateWithBox(box: WorldBox): PlanModelSource {
   return {
     id: 1,
     order: 1,
-    handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
+    handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
     placeable: { id: "ldraw:3811", label: "3811" },
     box,
     shape: null,
@@ -513,7 +516,7 @@ it("names a placement's never-produced pairs once the plan learns them, though i
       {
         id: 1,
         order: 1,
-        handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
+        handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
         placeable: { id: "ldraw:3001", label: "3001" },
         box: { minX: 200, minY: 0, minZ: 100, maxX: 280, maxY: 24, maxZ: 140 },
         shape: null,

@@ -24,8 +24,9 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { finishIndexOf } from "@brr/render";
-import { TRACK_PARTS } from "../scene/track-scene.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
+
+const TRACK_PARTS = (part: { readonly role: string }): boolean => part.role === "track";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const fixtureBundleRoot = new URL(
@@ -78,6 +79,27 @@ async function catalogOutlines(lod: string): Promise<ReadonlyMap<string, PlanOut
     if (shape.outline) outlines.set(part.id, shape.outline);
   }
   return outlines;
+}
+
+const STUD_UP = { x: 1, y: 5, z: 9, base: 7 } as const;
+
+async function catalogUpwardStudBases(lod: string): Promise<ReadonlyMap<string, number[]>> {
+  const bases = new Map<string, number[]>();
+  for (const part of manifestOf(lod).catalogParts) {
+    const shape = decodedOrThrow(
+      decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
+      part.shape.file,
+    );
+    bases.set(
+      part.id,
+      shape.studs.flatMap(({ matrix }) =>
+        matrix[STUD_UP.x] === 0 && matrix[STUD_UP.z] === 0 && (matrix[STUD_UP.y] ?? 0) > 0
+          ? [matrix[STUD_UP.base] ?? 0]
+          : [],
+      ),
+    );
+  }
+  return bases;
 }
 
 function cross(a: PlanPoint, b: PlanPoint, c: PlanPoint): bigint {
@@ -201,6 +223,7 @@ const CHROME_SILVER = 383;
 const RUBBER_BLACK = 256;
 const GLOW_IN_DARK_OPAQUE = 21;
 const SPECKLE_BLACK_COPPER = 75;
+const CANVAS_BLACK = 20000;
 
 const LDCONFIG_FINISHES = [
   { code: 0, name: "Black", rgb: "#1B2A34", alpha: 255, edge: "#808080" },
@@ -286,7 +309,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     expect(carried.toSorted((a, b) => a.code - b.code)).toEqual(LDCONFIG_FINISHES);
   });
 
-  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4", () => {
+  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4, Canvas Black as fabric", () => {
     const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
     for (const code of [
       BLACK,
@@ -294,6 +317,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
       RUBBER_BLACK,
       GLOW_IN_DARK_OPAQUE,
       SPECKLE_BLACK_COPPER,
+      CANVAS_BLACK,
     ]) {
       colors.indexOfCode(code);
     }
@@ -310,10 +334,11 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
         finishIndexOf("rubber"),
         finishIndexOf(undefined),
         finishIndexOf(undefined),
+        finishIndexOf("fabric"),
       ],
-      luminance: [0, 0, 0, 15, 0],
-      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38],
-      grainFraction: [0, 0, 0, 0, 0.4],
+      luminance: [0, 0, 0, 15, 0, 0],
+      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38, 0, 0, 0],
+      grainFraction: [0, 0, 0, 0, 0.4, 0],
     });
   });
 
@@ -396,10 +421,11 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     }
   });
 
-  it("hold each track piece's footprints at all 16 headings, its plan hull, its height range and its outline turned into its own frame, keeping each ring's exact area and dropping only rings that lie on one line and points that enclose nothing", async () => {
+  it("hold each track piece's footprints at all 16 headings, its plan hull, its height range, its outline turned into its own frame, keeping each ring's exact area and dropping only rings that lie on one line and points that enclose nothing, and, when its part has upward studs, the height its lowest ones stand at", async () => {
     const manifest = manifestOf(lod);
     const parts = new Map(manifest.parts.map((part) => [part.id, part]));
     const outlines = await catalogOutlines(lod);
+    const studBases = await catalogUpwardStudBases(lod);
     expect(manifest.trackShapes.map((shape) => shape.piece)).toEqual(
       manifest.trackCatalog.pieces.map((piece) => piece.id),
     );
@@ -412,7 +438,15 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
       if (!outline) throw new Error(`track part ${piece.part} has no plan outline`);
       const shape = manifest.trackShapes.find((entry) => entry.piece === piece.id);
       if (!shape) throw new Error(`track piece ${piece.id} has no track shape`);
-      const { outline: shipped, ...measured } = shape;
+      const { outline: shipped, studSurface, ...measured } = shape;
+      const bases = studBases.get(piece.part) ?? [];
+      expect({
+        surface: studSurface?.y ?? null,
+        flatRaisedRings: (studSurface?.above ?? []).filter(isOnOneLine).length,
+      }).toEqual({
+        surface: bases.length > 0 ? Math.min(...bases) : null,
+        flatRaisedRings: 0,
+      });
       expect(measured).toEqual({
         piece: piece.id,
         footprints: Array.from(headingFootprints(positions, piece.partFrame.headingHalfSteps)),
@@ -435,8 +469,8 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     async () => {
       const manifest = manifestOf(lod);
       const loaded = new Map<string, boolean | string>();
-      for (const part of manifest.catalogParts) {
-        loaded.set(part.id, decodedGlyph((await loader.loadPartShape(lod, part)).glyph));
+      for (const shape of await loader.loadPartShapes(lod, manifest.catalogParts)) {
+        loaded.set(shape.id, decodedGlyph(shape.glyph));
       }
       for (const entry of manifest.models) {
         loaded.set(

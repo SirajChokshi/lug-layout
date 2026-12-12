@@ -230,6 +230,11 @@ export class PlanFacts {
     }
   }
 
+  noteSupportChanged(box: WorldBox): void {
+    this.placed.touching(box, this.near);
+    for (const other of this.near) this.dirty.add(other);
+  }
+
   noteTouching(box: WorldBox): void {
     this.placed.touching(box, this.near);
     for (const other of this.near) {
@@ -314,12 +319,6 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     return out.length;
-  }
-
-  private dirtyAround(model: PlacedModel): void {
-    this.dirty.add(model);
-    this.placed.touching(model.box, this.near);
-    for (const other of this.near) this.dirty.add(other);
   }
 
   private nearbyOf(model: PlacedModel): void {

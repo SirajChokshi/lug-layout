@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { CandidatePoses } from "@brr/domain";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
@@ -15,7 +16,7 @@ import { Editor } from "../edit/editor.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { PlacementSearch } from "./placement-search.ts";
-import { UNKNOWN } from "./pose-memo.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
@@ -51,6 +52,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -136,7 +138,7 @@ const ALLOCATES_NOTHING = {
 it("proposes a held user's track model's joins to a placed copy, hover cell after hover cell around the join, without allocating in either generation once warm, with inlining off", async () => {
   const { placements, search, model, picks } = await holdingTheYardAroundItsJoin();
   const solver = search["solver"];
-  const proposals = search["proposals"];
+  const proposals = new CandidatePoses();
   let proposed = 0;
   for (const pick of picks) {
     solver.proposeMates(model, pick, proposals);
@@ -153,25 +155,4 @@ it("proposes a held user's track model's joins to a placed copy, hover cell afte
     proposedJoins: proposed > 0,
     ...warmedThenMeasured(hover),
   }).toEqual({ placements: 1, proposedJoins: true, ...ALLOCATES_NOTHING });
-}, 240_000);
-
-it("counts the placement search's reach disc from its pose memo, hover cell after hover cell around a held user's track model's join to a placed copy, without allocating in either generation once warm, with inlining off", async () => {
-  const { placements, search, model, picks } = await holdingTheYardAroundItsJoin();
-  const memo = search["memo"];
-  let call = 0;
-  const hover = (): void => {
-    const pick = pickAt(picks, call);
-    search["countLevel"](model, pick, pick.rot, pick.yPlates);
-    call++;
-  };
-  for (let cell = 0; cell < picks.length; cell++) hover();
-  const everyCellCounted = picks.every(
-    (pick) => memo.dense[memo.slot(pick.x, pick.z, pick.yPlates, pick.rot)] !== UNKNOWN,
-  );
-
-  expect({
-    placements,
-    everyCellCounted,
-    ...warmedThenMeasured(hover),
-  }).toEqual({ placements: 1, everyCellCounted: true, ...ALLOCATES_NOTHING });
 }, 240_000);

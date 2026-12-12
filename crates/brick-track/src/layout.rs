@@ -1,6 +1,8 @@
 use brick_layout::exact_pose::HEADINGS;
 use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
-use brick_layout::{LayoutPlugin, MatingRule, PartKey, PluginRefusal, Pose, PoseLattice, Turns};
+use brick_layout::{
+    LayoutPlugin, MatingRule, PartKey, PluginRefusal, Pose, PoseLattice, RecordFace, Turns,
+};
 use brick_plugin::{Described, Descriptor, PluginId};
 
 pub const DESCRIPTOR: Descriptor = Descriptor::new(PluginId::new("track"), 1);
@@ -17,7 +19,7 @@ impl Described for TrackLayout {
 }
 
 impl LayoutPlugin for TrackLayout {
-    fn load(&mut self, _: PartKey, _: &[u32]) -> Result<(), PluginRefusal> {
+    fn load(&mut self, _: PartKey, _: &[RecordFace]) -> Result<(), PluginRefusal> {
         Ok(())
     }
 
