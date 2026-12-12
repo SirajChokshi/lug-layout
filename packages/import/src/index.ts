@@ -1,3 +1,4 @@
+export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
@@ -38,12 +39,7 @@ export {
   type LdrawPartResolver,
   type ResolvedPart,
 } from "./bluebrick-mapping.ts";
-export {
-  blueBrickNotes,
-  type BlueBrickNoteAnchor,
-  type BlueBrickNoteIssue,
-  type BlueBrickNotes,
-} from "./bluebrick-notes.ts";
+export { blueBrickNotes, type BlueBrickNoteIssue, type BlueBrickNotes } from "./bluebrick-notes.ts";
 export {
   importStudioFile,
   MirrorPartExists,
@@ -60,7 +56,31 @@ export {
   type MirrorStats,
 } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
-export { layoutParts, type LayoutPart } from "./layout-parts.ts";
+export {
+  LibraryListing,
+  type ILibraryListing,
+  type LibraryFilesSource,
+  type ListedFiles,
+} from "./library-listing.ts";
+export {
+  layoutParts,
+  type AuthoredPlacement,
+  type AuthoredTurn,
+  type LayoutPart,
+} from "./layout-parts.ts";
+export {
+  blueBrickLayout,
+  blueBrickParts,
+  type BlueBrickBundle,
+  type BlueBrickLaidPiece,
+  type BlueBrickLayout,
+  type BlueBrickPartBrick,
+  type BlueBrickPartPlacement,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartTarget,
+  type BlueBrickPlan,
+  type BlueBrickTrackComponent,
+} from "./bluebrick-layout.ts";
 export {
   bundlePartId,
   ModelImportEngine,
@@ -70,8 +90,11 @@ export {
   type CompiledSource,
   type ImportResult,
   type ImportJob,
+  type ModelPiece,
   type ImportReport,
   type ImportTimings,
+  type LsynthElementLine,
+  type LsynthSegment,
   type ModelBake,
   type PlacedImport,
   type PlacementBake,
@@ -97,7 +120,6 @@ export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-fil
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
-  type ImportedTrackRow,
   type ImportTrackInputs,
   type PlacedTrackPart,
   type TrackPartOutcome,
@@ -107,16 +129,22 @@ export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
   transferablesOf,
+  type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartsRequest,
   type LayoutPartsRequest,
   type StudioSourceRequest,
-  type WarmCompilerRequest,
+  type PostedCompiler,
+  type ThumbnailRequest,
+  type UseCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,
+  type PartLibraryFailure,
   type ShadowLibrarySource,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,

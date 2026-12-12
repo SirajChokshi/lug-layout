@@ -35,7 +35,7 @@ async function view(page: Page): Promise<string | null> {
   return page.locator(".view-controls").getAttribute("data-view");
 }
 
-test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; a running train always shows Play and leaving Play stops it; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
+test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give the view back; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -64,7 +64,7 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
     {
       mode: "build",
       view: "orbit",
-      shown: ["library", "world", "minimap", "hotbar", "drawTrack", "find"],
+      shown: ["library", "world", "minimap", "parts", "hotbar", "drawTrack", "find"],
     },
     {
       mode: "plan",
@@ -74,10 +74,21 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
     { mode: "play", view: "orbit", shown: ["minimap", "play", "find"] },
   ]);
 
-  await page.locator('section.play-panel [data-action="play"]').click();
-  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "running");
+  const panel = page.locator("section.play-panel");
+  await expect(panel).toHaveAttribute("data-play-status", "running");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
   await editor.chooseMode("build");
-  await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "idle");
+  await expect(panel).toHaveAttribute("data-play-status", "idle");
+  const buildView = await editor.restingView();
+
+  await editor.chooseMode("play");
+  await expect(panel).toHaveAttribute("data-play-status", "running");
+  await editor.press("]");
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await panel.locator('[data-action="stop-play"]').click();
+  await expect(panel).toHaveAttribute("data-play-status", "idle");
+  await expect(editor.root).toHaveAttribute("data-shell-mode", "build");
+  expect(await editor.restingView()).toBe(buildView);
 
   await editor.startPlay();
   await expect(editor.root).toHaveAttribute("data-shell-mode", "play");

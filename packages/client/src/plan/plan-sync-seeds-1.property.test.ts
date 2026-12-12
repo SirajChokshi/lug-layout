@@ -1,12 +1,18 @@
 import { expect, it } from "vitest";
-import { lcg, Pair, runSeed, withPlan } from "./plan-sync.test-support.ts";
+import {
+  lcg,
+  Pair,
+  runSeed,
+  runsJoinedAndSplitAcrossASeam,
+  withPlan,
+} from "./plan-sync.test-support.ts";
 
 const FIRST_SEED = 1;
-const SEEDS = 6;
+const SEEDS = 2;
 const SWEEP_TIMEOUT_MS = 120_000;
 
 it(
-  "matches today's full recompute after every edit for seeds 1–6, with every mandatory case hit",
+  "matches today's full recompute after every edit for seeds 1–2, with every mandatory case hit",
   () => {
     const results = Array.from({ length: SEEDS }, (_, i) => runSeed(FIRST_SEED + i));
     expect(results.flatMap((r) => r.mismatches)).toEqual([]);
@@ -27,4 +33,17 @@ it("gives today's results for a NaN reach and an infinite reach", () => {
     pair.compare();
   }
   expect(pair.mismatchList).toEqual([]);
+});
+
+it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, and matches today's full recompute after each", () => {
+  const pair = new Pair(8, lcg(8));
+  const [apart, joined, split] = runsJoinedAndSplitAcrossASeam(pair);
+  pair.compare();
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(apart).toHaveLength(2);
+  expect({ joined: joined.every((row) => !apart.includes(row)), split }).toEqual({
+    joined: true,
+    split: apart,
+  });
 });

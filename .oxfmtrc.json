@@ -4,14 +4,19 @@
   "ignorePatterns": [
     "**/dist/**",
     "pnpm-lock.yaml",
-    "packages/compile-wasm/**",
     "docs/**",
     ".cursor/**",
     "AGENTS.md",
     "README.md",
     "packages/test-fixtures/**",
     "tools/asset-pipeline/ldraw.lock.json",
+    "tools/asset-pipeline/library-bake.json",
+    "tools/asset-pipeline/library-connectors.json",
+    "tools/asset-pipeline/library-end-faces.json",
+    "tools/asset-pipeline/omr-errata.json",
     "tools/asset-pipeline/omr-library.json",
+    "tools/asset-pipeline/section-vocabulary.json",
+    "tools/asset-pipeline/shadow-library.json",
     "tools/asset-pipeline/shadow-patches/**",
     "target/**"
   ]

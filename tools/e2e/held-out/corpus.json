@@ -296,9 +296,9 @@
       "bytes": 28417
     },
     {
-      "url": "https://raw.githubusercontent.com/joyedit/Brickwright/acfbcb4831b3f7eba3663982b82e92b87d119656/samples/cottage.ldr",
-      "sha256": "8a691f00117e28d77c462d8cf44469b8ce4748851294b9b08770437c641f405d",
-      "bytes": 1894
+      "url": "https://raw.githubusercontent.com/tomsep/robot-lego-assembler/40ece36281730feee106bf3d6887943ad35209ca/small_house.ldr",
+      "sha256": "91073f1599befd958646ebf68ddf2b50ba38e3790a3e904575ae604f338d14e6",
+      "bytes": 991
     },
     {
       "url": "https://raw.githubusercontent.com/Xaxis/brickworks/ef83af88f7fa5d2156174493da63816786b512bf/tools/web/gallery_seeds/working_windmill.ldr",

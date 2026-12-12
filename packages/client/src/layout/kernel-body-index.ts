@@ -1,0 +1,261 @@
+import {
+  NO_OVERLAP,
+  VOLUME_CELL_WORDS,
+  type CellVolumes,
+  type LatticePose,
+  type LayoutKernel,
+  type SnapMating,
+  type TechnicSet,
+} from "@brr/domain";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import type { HeldCells, IBodyIndex, SearchBody, TableCellCovered } from "../connect/body-index.ts";
+
+const NO_MOVING = -1;
+const BOX_INTS = 6;
+const FEATURE_WORDS = 6;
+const CONNECTOR_WORDS = 6;
+const BODY_HEADER_WORDS = 8;
+const COORDINATES = 3;
+
+function movingOrNull(moving: number): number | null {
+  return moving === NO_MOVING ? null : moving;
+}
+
+function technicWords(technic: TechnicSet): number {
+  const items = technic.count;
+  const features = technic.axis.length;
+  return (
+    technic.itemOfInstance.length +
+    items +
+    items * BOX_INTS +
+    items +
+    1 +
+    features * FEATURE_WORDS +
+    technic.radii.length
+  );
+}
+
+export class KernelBodyIndex implements IBodyIndex {
+  readonly world: number;
+  private readonly volumeKeys = new WeakMap<CellVolumes, number>();
+  private readonly bodyKeys = new WeakMap<SearchBody, number>();
+  private readonly releasedVolumes: FinalizationRegistry<number>;
+  private readonly releasedBodies: FinalizationRegistry<number>;
+  private readonly items = new Map<string, number>();
+  private nextKey = 1;
+  private withheldWords = new Uint32Array(0);
+  private withheldCount = 0;
+  private readonly stageWithheld = (placement: number): void => {
+    this.withheldWords[this.withheldCount++] = placement;
+  };
+
+  constructor(
+    readonly kernel: LayoutKernel,
+    private readonly mating: SnapMating,
+  ) {
+    this.world = kernel.volumesNew();
+    this.releasedVolumes = new FinalizationRegistry((key) => kernel.volumesUnload(this.world, key));
+    this.releasedBodies = new FinalizationRegistry((key) =>
+      kernel.volumesBodyUnload(this.world, key),
+    );
+  }
+
+  add(placement: number, body: SearchBody, pose: LatticePose, item: string): void {
+    this.kernel.volumesAdd(this.world, placement, this.bodyKeyOf(body), pose, this.itemOf(item));
+  }
+
+  remove(placement: number): void {
+    this.kernel.volumesRemove(this.world, placement);
+  }
+
+  clear(): void {
+    this.kernel.volumesClear(this.world);
+  }
+
+  checkIndex(): KernelBodyIndex {
+    return this;
+  }
+
+  withhold(placements: ReadonlySet<number>): void {
+    if (this.withheldWords.length < placements.size) {
+      this.withheldWords = new Uint32Array(placements.size);
+    }
+    this.withheldCount = 0;
+    placements.forEach(this.stageWithheld);
+    this.kernel.volumesWithhold(this.world, this.withheldWords, this.withheldCount);
+  }
+
+  restingOn(held: HeldCells, moving: number): number[] {
+    const owners: number[] = [];
+    this.restingOnInto(held, moving, owners);
+    return owners;
+  }
+
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
+    const count = this.kernel.volumesRestingOn(
+      this.world,
+      this.volumesKeyOf(held.local),
+      held.pose,
+      movingOrNull(moving),
+    );
+    const rows = this.kernel.rows(count);
+    for (let i = 0; i < count; i++) out[i] = rows[i] ?? 0;
+    return count;
+  }
+
+  standsOnTable(
+    held: HeldCells,
+    standing: number,
+    tableLdu: number,
+    covered: TableCellCovered,
+  ): boolean {
+    const posed = held.posed;
+    const key = this.volumesKeyOf(held.local);
+    let from = 0;
+    let next: number;
+    do {
+      next = this.kernel.volumesStandingCell(this.world, key, held.pose, standing, tableLdu, from);
+      const end = next === NO_OVERLAP ? posed.count : next + 1;
+      for (let c = from; c < end; c++) {
+        const bottom = posed.bottomLdu[c] ?? 0;
+        if (bottom > tableLdu || (posed.topLdu[c] ?? 0) <= bottom) continue;
+        const uncovered = !covered(posed.cellX[c] ?? 0, posed.cellZ[c] ?? 0);
+        if (uncovered && c === next) return true;
+      }
+      from = next + 1;
+    } while (next !== NO_OVERLAP);
+    return false;
+  }
+
+  private itemOf(item: string): number {
+    let id = this.items.get(item);
+    if (id !== undefined) return id;
+    id = this.items.size;
+    this.kernel.volumesItem(this.world, id, item);
+    this.items.set(item, id);
+    return id;
+  }
+
+  private volumesKeyOf(local: CellVolumes): number {
+    let key = this.volumeKeys.get(local);
+    if (key !== undefined) return key;
+    key = this.nextKey++;
+    this.loadVolumes(local, key);
+    this.volumeKeys.set(local, key);
+    this.releasedVolumes.register(local, key);
+    return key;
+  }
+
+  bodyKeyOf(body: SearchBody): number {
+    let key = this.bodyKeys.get(body);
+    if (key !== undefined) return key;
+    const volumes = this.volumesKeyOf(body.volumes);
+    key = this.nextKey++;
+    const words = this.bodyWords(body);
+    this.kernel.mirror(this.mating.shapes);
+    this.kernel.volumesBody(this.world, key, volumes, words, words.length);
+    this.bodyKeys.set(body, key);
+    this.releasedBodies.register(body, key);
+    return key;
+  }
+
+  private bodyWords(body: SearchBody): Uint32Array {
+    const { boxes, technic, studs } = body;
+    const model = studs.model;
+    const instances = boxes.boxes.length / BOX_INTS;
+    const lines = studs.lineConnector.length;
+    const words = new Uint32Array(
+      BODY_HEADER_WORDS +
+        boxes.boxes.length +
+        technicWords(technic) +
+        studs.count * (2 + BOX_INTS) +
+        studs.count +
+        1 +
+        lines +
+        model.count * CONNECTOR_WORDS,
+    );
+    let at = 0;
+    for (const count of [
+      instances,
+      technic.count,
+      technic.axis.length,
+      technic.radii.length,
+      technic.itemOfInstance.length,
+      studs.count,
+      lines,
+      model.count,
+    ]) {
+      words[at++] = count;
+    }
+    words.set(boxes.boxes, at);
+    at += boxes.boxes.length;
+    at = this.writeTechnic(technic, words, at);
+    for (let s = 0; s < studs.count; s++) words[at++] = studs.instance[s] ?? 0;
+    words.set(studs.solid.subarray(0, studs.count * BOX_INTS), at);
+    at += studs.count * BOX_INTS;
+    for (let s = 0; s < studs.count; s++) words[at++] = studs.axis[s] ?? 0;
+    words.set(studs.lineStart.subarray(0, studs.count + 1), at);
+    at += studs.count + 1;
+    words.set(studs.lineConnector, at);
+    at += lines;
+    for (let c = 0; c < model.count; c++) {
+      words[at++] = model.origin[c * COORDINATES] ?? 0;
+      words[at++] = model.origin[c * COORDINATES + 1] ?? 0;
+      words[at++] = model.origin[c * COORDINATES + 2] ?? 0;
+      words[at++] = model.axis[c] ?? 0;
+      words[at++] = model.gender[c] ?? 0;
+      words[at++] = model.shape[c] ?? 0;
+    }
+    return words;
+  }
+
+  private writeTechnic(technic: TechnicSet, words: Uint32Array, from: number): number {
+    let at = from;
+    for (let i = 0; i < technic.itemOfInstance.length; i++) {
+      words[at++] = technic.itemOfInstance[i] ?? 0;
+    }
+    for (let item = 0; item < technic.count; item++) words[at++] = technic.kind[item] ?? 0;
+    for (let k = 0; k < technic.count * BOX_INTS; k++) {
+      words[at++] = (technic.box[k] ?? 0) * SIXTEENTHS_PER_LDU;
+    }
+    for (let item = 0; item <= technic.count; item++) words[at++] = technic.featureStart[item] ?? 0;
+    for (let f = 0; f < technic.axis.length; f++) {
+      words[at++] = technic.axis[f] ?? 0;
+      words[at++] = technic.atU[f] ?? 0;
+      words[at++] = technic.atV[f] ?? 0;
+      words[at++] = technic.from[f] ?? 0;
+      words[at++] = technic.bins[f] ?? 0;
+      words[at++] = technic.radiusStart[f] ?? 0;
+    }
+    for (let r = 0; r < technic.radii.length; r++) words[at++] = technic.radii[r] ?? 0;
+    return at;
+  }
+
+  private loadVolumes(local: CellVolumes, key: number): void {
+    const parts = local.parts;
+    const groups = parts.start.length - 1;
+    const entries = parts.instance.length;
+    const words = new Uint32Array(
+      local.count * VOLUME_CELL_WORDS + groups + 1 + entries + entries * 4 + entries * 2,
+    );
+    let at = 0;
+    for (let c = 0; c < local.count; c++) {
+      words[at++] = local.cellX[c] ?? 0;
+      words[at++] = local.cellZ[c] ?? 0;
+      words[at++] = local.bottomLdu[c] ?? 0;
+      words[at++] = local.topLdu[c] ?? 0;
+      words[at++] = local.partsAt[c] ?? 0;
+    }
+    for (let g = 0; g <= groups; g++) words[at++] = parts.start[g] ?? 0;
+    for (let e = 0; e < entries; e++) words[at++] = parts.instance[e] ?? 0;
+    for (let e = 0; e < entries * 4; e++) words[at++] = parts.cellBox[e] ?? 0;
+    for (let e = 0; e < entries * 2; e++) words[at++] = parts.heightBox[e] ?? 0;
+    this.kernel.volumesLoad(this.world, key, words, {
+      cells: local.count,
+      groups,
+      entries,
+      turn: local.turn,
+      sixteenthsUp: local.sixteenthsUp,
+    });
+  }
+}

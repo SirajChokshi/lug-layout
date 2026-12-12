@@ -1,11 +1,9 @@
 import { expect, type BrowserContext, type Route } from "@playwright/test";
-import { appendFileSync } from "node:fs";
 
 const LIBRARY_BAKE_ROUTE = "**/library-bake/**";
 const LIBRARY_BAKE_FILE = /^\/library-bake\/(?<file>.+)$/u;
 const LIBRARY_BAKE_INDEX = /^library-bake\.[0-9a-f]{16}\.json$/u;
 const HTTP_NOT_FOUND = 404;
-const REQUEST_LOG = process.env["LIBRARY_BAKE_REQUEST_LOG"];
 const BAKE_REQUIRED = (process.env["CI"] ?? "") !== "";
 
 export class ServedBake {
@@ -54,7 +52,6 @@ export class ServedBake {
     const index = LIBRARY_BAKE_INDEX.test(file);
     if (ok) {
       if (index) this.indexServed = true;
-      if (REQUEST_LOG !== undefined) appendFileSync(REQUEST_LOG, `${file}\n`);
       return;
     }
     if (index && !BAKE_REQUIRED) {

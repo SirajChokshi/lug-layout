@@ -1,23 +1,32 @@
 import {
+  blueBrickParts,
   layoutParts,
   transferablesOf,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartsRequest,
+  type FlushBakesRequest,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
-  type WarmCompilerRequest,
+  type ThumbnailRequest,
+  type UseCompilerRequest,
 } from "@brr/import";
-import { PartLibraryUnanswered } from "@brr/catalog/part-library-unanswered";
+import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
+import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import type { IHeldWrites } from "./held-writes.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
+import { thumbnailDataUrl } from "./thumbnail-png.ts";
 import {
   BAKE_HELPER_REGISTRY,
+  BAKE_WRITES,
   COMPILER_LOADER,
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
@@ -27,7 +36,22 @@ type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
 
 function failureOf(error: unknown): FailedReply {
   if (error instanceof PartLibraryUnanswered) {
-    return { kind: "failed", message: error.message, unansweredPart: error.part };
+    return {
+      kind: "failed",
+      message: error.message,
+      libraryFailure: { kind: "unanswered", part: error.part },
+    };
+  }
+  if (error instanceof PartLibraryUnserved) {
+    const status = error.status === null ? {} : { status: error.status };
+    return {
+      kind: "failed",
+      message: error.message,
+      libraryFailure: { kind: "unserved", part: error.part, ...status },
+    };
+  }
+  if (error instanceof ReasonError) {
+    return { kind: "failed", message: error.message, reason: error.reason };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
 }
@@ -40,7 +64,11 @@ export class ImportWorkerHost {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
-    | WarmCompilerRequest
+    | BlueBrickLayoutRequest
+    | BlueBrickPartsRequest
+    | ThumbnailRequest
+    | UseCompilerRequest
+    | FlushBakesRequest
     | BakeHelperHandoff
   >;
 
@@ -49,6 +77,7 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
+    @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -75,10 +104,25 @@ export class ImportWorkerHost {
           return;
         case "layoutParts":
           this.compilers
-            .load(message.compilerUrl)
-            .then((compiler) => layoutParts(compiler, message.fileName, message.text))
+            .load()
+            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "blueBrickLayout":
+          this.service.blueBrickLayout(message).then(
+            (layout) => this.endpoint.reply(id, { kind: "blueBrickLayout", layout }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "blueBrickParts":
+          this.compilers
+            .load()
+            .then(({ compiler }) => blueBrickParts(compiler, message.bytes, message.targets))
+            .then(
+              (placements) => this.endpoint.reply(id, { kind: "blueBrickParts", placements }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
@@ -88,14 +132,23 @@ export class ImportWorkerHost {
             (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
-        case "warmCompiler":
-          this.compilers.load(message.compilerUrl).catch(() => undefined);
+        case "thumbnail":
+          thumbnailDataUrl(message).then(
+            (url) => this.endpoint.reply(id, { kind: "thumbnail", url }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "useCompiler":
+          this.compilers.use(message);
           return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, (url) => this.compilers.load(url));
+          serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "flushBakes":
+          void this.bakeWrites.flush();
           return;
         default: {
           const unhandled: never = message;

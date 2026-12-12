@@ -17,8 +17,9 @@ import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { CLOSURE_BUDGET } from "./closure.ts";
 import { drawingKit } from "./drawing-kit.ts";
-import { arranged, type TrackArrangement } from "./track-arrangement.ts";
+import { arranged, arrangementSpan, type TrackArrangement } from "./track-arrangement.ts";
 import {
+  crossingOf,
   crossoverBlueprint,
   doubleOvalBlueprint,
   ovalBlueprint,
@@ -30,8 +31,11 @@ import {
 import type { DrawingKit } from "./drawing-kit.ts";
 import { TrackGraph } from "./track-graph.ts";
 import { trackInsertions, type TrackInsertion } from "./track-insertion.ts";
-import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
-import { connectorPose, layMoves, type TrackPieceDef } from "./track-pose.ts";
+import { TrackLayout, type TrackPieceSpec, type TrackRoute } from "./track-layout.ts";
+import { connectorPose, layMoves, trackMove, type TrackPieceDef } from "./track-pose.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -89,12 +93,12 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
   for (const { piece, placement } of arrangement.pieces) {
     layout.place(piece, composePose16(frame, placement), 0);
   }
-  return TrackGraph.of(layout);
+  return TrackGraph.of(layout, kernel);
 }
 
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
-  const graph = TrackGraph.of(run);
+  const graph = TrackGraph.of(run, kernel);
   const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
@@ -191,7 +195,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const layout = doubleTrack(apart);
     const insertion = trackInsertions(
-      TrackGraph.of(layout),
+      TrackGraph.of(layout, kernel),
       layout,
       layout.count,
       RUN / 2,
@@ -213,11 +217,39 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
-      trackInsertions(TrackGraph.of(closer), closer, closer.count, RUN / 2, crossover).filter(
-        reachesBesideLine,
-      ),
+      trackInsertions(
+        TrackGraph.of(closer, kernel),
+        closer,
+        closer.count,
+        RUN / 2,
+        crossover,
+      ).filter(reachesBesideLine),
     ).toEqual([]);
   }
+});
+
+it("spans a passing siding of each size along its one line exactly as far as the straights it replaces in a run, and a crossover along two lines, its first as far as the straights it replaces there", () => {
+  for (let size = 0; size < SIZES; size++) {
+    const siding = arranged(
+      passingSidingBlueprint(kit, RIGHT, LEFT, size, CLOSURE_BUDGET),
+      indexOf,
+    );
+    const span = arrangementSpan(siding);
+    const replaced = insertedInRun(siding)?.replaced ?? 0;
+
+    expect(span).toEqual({
+      firstLine: replaced * Number(kit.straightStuds),
+      whole: replaced * Number(kit.straightStuds),
+      lines: 1,
+    });
+  }
+  const crossover = arranged(crossoverBlueprint(kit, RIGHT), indexOf);
+  const span = arrangementSpan(crossover);
+  const replacedOnOneLine = insertedInRun(crossover)?.replaced ?? 0;
+
+  expect(span?.lines).toBe(2);
+  expect(span?.firstLine).toBe(replacedOnOneLine * Number(kit.straightStuds));
+  expect(span?.whole).toBeGreaterThan(span?.firstLine ?? Infinity);
 });
 
 it("closes a reversing loop from a switch's straight exit back into its branch, leaving one open end at its points", () => {
@@ -333,7 +365,7 @@ function shiftedFrom(arrangement: TrackArrangement, first: number, shift: Pose16
 }
 
 function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
   return [RIGHT, LEFT].map((hand) => {
     const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
     for (let through = 0; through < innerPieces; through++) {
@@ -374,4 +406,51 @@ it("builds no double oval from a kit whose straight doesn't divide the crossover
   for (let size = 0; size < SIZES; size++) {
     expect(doubleOvalBlueprint(tripled.kit, RIGHT, LEFT, size)).toEqual([]);
   }
+});
+
+const LONGEST_SCISSORS_DIAGONAL = 16;
+
+function crossingSteps(piece: TrackPieceDef, routes: ReadonlyArray<TrackRoute>): number | null {
+  const crossing = crossingOf(piece, routes);
+  if (!crossing) return null;
+  const [[a], [c]] = crossing.routes;
+  const across =
+    normalizeHeading16((piece.connectors[c]?.heading ?? 0) - (piece.connectors[a]?.heading ?? 0)) %
+    HALF_TURN_16;
+  return Math.min(across, HALF_TURN_16 - across);
+}
+
+it("finds no 9V scissors crossover on a lattice double track: the switches' 22.5° diagonals need a 45° crossing, none is pinned, and the 45° diagonals 32087 crosses at 90° put the lines a non-whole number of studs apart however long", () => {
+  const crossings = pieces.flatMap((piece, index) => {
+    const def = defs[index];
+    const steps = def ? crossingSteps(def, specs[index]?.routes ?? []) : null;
+    return def && steps !== null ? [{ def, steps, routes: specs[index]?.routes ?? [] }] : [];
+  });
+  const [ninety] = crossings;
+  const branchSteps = normalizeHeading16(
+    (RIGHT.piece.connectors[RIGHT.branch]?.heading ?? 0) -
+      (RIGHT.piece.connectors[RIGHT.straight]?.heading ?? 0),
+  );
+  const route = ninety ? crossingOf(ninety.def, ninety.routes)?.routes[0] : undefined;
+  if (!ninety || !route) throw new Error("the certified 9V catalog has no crossing");
+  const lines = Array.from({ length: LONGEST_SCISSORS_DIAGONAL + 1 }, (_v, straights) => {
+    const diagonal = Array.from({ length: straights }, () => kit.straight);
+    const { end } = layMoves(POSE16_IDENTITY, [
+      trackMove(RIGHT.piece, RIGHT.points, RIGHT.branch),
+      kit.left,
+      ...diagonal,
+      trackMove(ninety.def, route[0], route[1]),
+      ...diagonal,
+      kit.right,
+      trackMove(RIGHT.piece, RIGHT.branch, RIGHT.points),
+    ]);
+    return { parallel: end.heading === POSE16_IDENTITY.heading, onLattice: isLatticePose16(end) };
+  });
+
+  expect(crossings.map(({ steps }) => steps)).toEqual([QUARTER_TURN_16]);
+  expect(branchSteps).toBe(1);
+  expect(kit.left.turn).toBe(branchSteps);
+  expect(new Set(lines.map((line) => JSON.stringify(line)))).toEqual(
+    new Set([JSON.stringify({ parallel: true, onLattice: false })]),
+  );
 });

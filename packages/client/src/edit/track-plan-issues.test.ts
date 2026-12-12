@@ -50,6 +50,10 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing, type TrackCarrier } from "./track-drawing.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -57,6 +61,10 @@ const CURVE = "ldraw:74747";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_CURVE = "ldraw:53400";
+const TWELVE_VOLT_STRAIGHT = "ldraw:3240bc01";
+const TWELVE_VOLT_CURVE = "ldraw:3241ac01";
+const FOUR_AND_A_HALF_VOLT_STRAIGHT = "ldraw:3228bc01";
+const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
@@ -65,7 +73,6 @@ const FAR_EAST_STUDS = 600n;
 const ROOM_DEPTH_MM = 3000;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
 const UNCHECKED_ENDS = "off exact track poses";
-const UNVERIFIED_POSES = "poses unverified";
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -125,7 +132,7 @@ function room(widthMm = 4000): Room {
     rect: { x: 0, z: 0, width: widthMm, depth: ROOM_DEPTH_MM },
     heightMm: 750,
   });
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   return { plans, backend, planId, tableId, drawing, delta: new PlanDelta() };
 }
 
@@ -188,15 +195,17 @@ function userModel(
   const frame = latticeFrame(MODEL_AT.x, MODEL_AT.z, 0);
   if (!frame) throw new Error("the model is off the lattice");
   const instances = written(instancesAt(bundle, pieces));
-  const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
   const held = heldPieces(track, frame, 0);
   const model: PlanModelSource = {
     id: 1,
+    order: 1,
     handle: {
       chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)),
       slot: 0,
       x: MODEL_AT.x,
       z: MODEL_AT.z,
+      name: null,
     },
     placeable: { id: `user:${label}`, label },
     box: boundsOf(instances),
@@ -241,6 +250,7 @@ function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): Track
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -411,7 +421,7 @@ it("counts a point where laid track meets without joining only in a room one of 
   expect(at.backend.boxes).toEqual([]);
 });
 
-it("joins a user's model's plastic curves to its straight on their unverified connector poses, warns that they're unverified with the part and count, and lists the run's two open ends", () => {
+it("joins a user's model's plastic curves to its straight, so the run lists only its two open ends", () => {
   const at = room();
   const run = chainedPoses(bundle, studPose(0n, 0n, 0), [
     PLASTIC_STRAIGHT,
@@ -431,15 +441,30 @@ it("joins a user's model's plastic curves to its straight on their unverified co
   ).toEqual([
     ["trackOpenEnd", "error", `Open end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}`],
     ["trackOpenEnd", "error", `Open end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}`],
+  ]);
+});
+
+it("reports as an error that a user's model holds a third-party curve whose connector poses are unverified, with the part and count", () => {
+  const at = room();
+  place(
+    at,
+    userModel("My wide run", chainedPoses(bundle, studPose(0n, 0n, 0), [STRAIGHT, WIDE_CURVE])),
+  );
+
+  expect(
+    at.plans
+      .issues(at.planId)
+      .filter((issue) => issue.rule === "trackUnverified")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
     [
-      "trackUnverified",
-      "warning",
-      `My plastic run ${MODEL_LABEL_AT} holds 2 × 53400 Train Track 6 Studs Wide Curved, ${UNVERIFIED_POSES}`,
+      "error",
+      `My wide run ${MODEL_LABEL_AT} holds 1 × Fx Bricks Curve R56, whose connector poses haven't been verified, so its joins can't be checked`,
     ],
   ]);
 });
 
-it("warns that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
+it("reports as an error that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
   const at = room();
   place(
     at,
@@ -457,7 +482,7 @@ it("warns that a user's model holds a straight turned off the exact track field,
     ["trackOpenEnd", "error", `Open end at ${KINK} on My bent run ${MODEL_LABEL_AT}`],
     [
       "trackUnidentified",
-      "warning",
+      "error",
       `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
     ],
   ]);
@@ -536,6 +561,7 @@ function layAt(at: Room, pieces: ReadonlyArray<readonly [string, Pose16]>): Trac
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -554,17 +580,14 @@ function throatOfBalloon(): ReadonlyArray<readonly [string, Pose16]> {
   ];
 }
 
-function listedNames(names: ReadonlyArray<string>): string {
-  return names.length <= 1
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-}
+const SHORTS_POWER = "it turns a train round, which shorts two-rail powered track";
+const MARK_ISOLATED = "mark it isolated if it has an insulated section or auto-reverser";
 
 function reversingRows(at: Room) {
   return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackReversing");
 }
 
-it("warns once about a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
+it("reports once, as an error, a reversing loop that laid track closes through the switch a user's own model holds, on the table it turns on, with its pieces, why it's an error and what clears it, framing every laid piece and the model, and clears it while any piece of the loop is lifted", () => {
   const at = room();
   const throat = userModel("My balloon throat", throatOfBalloon());
   place(at, throat);
@@ -577,25 +600,22 @@ it("warns once about a reversing loop that laid track closes through the switch 
   const broken = reversingRows(at);
   commit(at, { lift: [], lay: [middle] });
 
-  const laidNames = loop.lay.map(
-    ({ piece, index }) => `${bundle.trackCatalog.pieces[piece]?.title ?? ""} #${index + 1}`,
-  );
   expect(closed).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [
         ...loop.lay.map(({ index }) => at.drawing.footprintAt(index).key),
         { chunkKey: throat.model.handle.chunkKey, slot: 0 },
       ],
-      message: `Reversing loop through ${listedNames([...laidNames, `My balloon throat ${MODEL_LABEL_AT}`])}, ${WEST_END}`,
+      message: `Reversing loop on Table (${loop.lay.length + 1} pieces): ${SHORTS_POWER} · ${MARK_ISOLATED}`,
     },
   ]);
   expect(broken).toEqual([]);
   expect(reversingRows(at)).toEqual(closed);
 });
 
-it("warns once about a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
+it("reports once, as an error, a user's own model that holds a whole balloon loop, counting the loop's pieces inside the model and framing the model once", () => {
   const at = room();
   const throat = throatOfBalloon();
   const [turnout] = throat;
@@ -610,9 +630,9 @@ it("warns once about a user's own model that holds a whole balloon loop, naming 
   expect(reversingRows(at)).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
-      message: `Reversing loop through My balloon ${MODEL_LABEL_AT}, ${WEST_END}`,
+      message: `Reversing loop on Table (${loop.length + 1} pieces): ${SHORTS_POWER} · ${MARK_ISOLATED}`,
     },
   ]);
 });
@@ -702,4 +722,76 @@ it("warns, rather than errs, at the end of a dead-end siding a train can run int
       ["error", `Open end at ${broken.stubEnd} ${brokenOn}`],
     ].toSorted(),
   );
+});
+
+function ovalOf(straight: string, curve: string): ReadonlyArray<string> {
+  const side = Array<string>(2).fill(straight);
+  const end = Array<string>(HALF_TURN_CURVES).fill(curve);
+  return [...side, ...end, ...side, ...end];
+}
+
+function mixedPowerRows(at: Room) {
+  return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackMixedPower");
+}
+
+it("warns once that a user's own loop of 9V curves and plastic straights mixes powered and unpowered rails, naming the model, at the lowest joint where the rails change", () => {
+  const at = room();
+  place(
+    at,
+    userModel(
+      "My mixed loop",
+      chainedPoses(bundle, studPose(0n, 0n, 0), ovalOf(PLASTIC_STRAIGHT, CURVE)),
+    ),
+  );
+
+  expect(rows(at.plans.issues(at.planId)).filter(({ severity }) => severity === "error")).toEqual(
+    [],
+  );
+  expect(mixedPowerRows(at)).toEqual([
+    {
+      rule: "trackMixedPower",
+      severity: "warning",
+      placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
+      message: `Powered and unpowered rails in one loop through My mixed loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+    },
+  ]);
+});
+
+it("warns that a user's own loop of 12V track with one 4.5V straight in it mixes powered and unpowered rails, reading the 12V pieces' contact strips as their rails' colour", () => {
+  const at = room();
+  const [, ...rest] = ovalOf(TWELVE_VOLT_STRAIGHT, TWELVE_VOLT_CURVE);
+  place(
+    at,
+    userModel(
+      "My 12V loop",
+      chainedPoses(bundle, studPose(0n, 0n, 0), [FOUR_AND_A_HALF_VOLT_STRAIGHT, ...rest]),
+    ),
+  );
+
+  expect(mixedPowerRows(at)).toEqual([
+    {
+      rule: "trackMixedPower",
+      severity: "warning",
+      placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
+      message: `Powered and unpowered rails in one loop through My 12V loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+    },
+  ]);
+});
+
+it.each([
+  ["a loop of 9V track alone", ovalOf(STRAIGHT, CURVE)],
+  [
+    "an open run of 9V and plastic track",
+    [
+      STRAIGHT,
+      PLASTIC_STRAIGHT,
+      ...Array<string>(HALF_TURN_CURVES / 2).fill(CURVE),
+      PLASTIC_STRAIGHT,
+    ],
+  ],
+])("doesn't warn about mixed power in a user's own model holding %s", (_name, partIds) => {
+  const at = room();
+  place(at, userModel("My track", chainedPoses(bundle, studPose(0n, 0n, 0), partIds)));
+
+  expect(mixedPowerRows(at)).toEqual([]);
 });

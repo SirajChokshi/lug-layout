@@ -2,7 +2,12 @@ import { lduFromMm } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import type { PlacementFacts } from "./plan-facts.ts";
 import type { LduRect, PlanFootprint, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
-import { checkPlan, type PlanIssue, type PlanPlacement } from "./plan-rules.ts";
+import {
+  checkPlan,
+  type PlanIssue,
+  type PlanPlacement,
+  type TrainClearanceGap,
+} from "./plan-rules.ts";
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -97,7 +102,7 @@ describe("seams between two tables pushed together", () => {
   it("reports a placement whose footing stands on both tables, naming the pair", () => {
     const issues = checkPlan(sideBySide, [placed(0, 1000, 500)]).issues;
     expect(issues.map((issue) => issue.message)).toEqual([
-      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements.',
+      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
     ]);
   });
 
@@ -114,6 +119,71 @@ describe("seams between two tables pushed together", () => {
   it("only counts the seam where the two tables share an edge", () => {
     const short = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 500)]);
     expect(rulesOf(checkPlan(short, [placed(0, 1000, 800)]).issues)).toEqual([["fit", [0]]]);
+  });
+});
+
+function numbered(number: number, name: string, rect: readonly [number, number, number, number]) {
+  const [x, z, width, depth] = rect;
+  return { ...table(name, x, z, width, depth), id: name, number };
+}
+
+const ONE_TOP_HINT = "If these tables are one fixed top, mark them as one top under Tables.";
+
+describe("tables butted into one top", () => {
+  const shelf = [
+    numbered(1, "Left arm", [0, 0, 1000, 1000]),
+    numbered(2, "Back", [1000, 0, 1000, 2000]),
+    numbered(3, "Right arm", [0, 1000, 1000, 1000]),
+  ];
+  const acrossTheFirstJoint = placed(0, 1000, 500);
+  const acrossTheLastJoint = placed(1, 500, 1000);
+
+  it("has no seam where tables are marked one top, and the tops are the connected pairs, so two tables joined only through a third are one top too", () => {
+    const oneTop = region(shelf);
+    const joined = {
+      ...oneTop,
+      footprint: {
+        ...oneTop.footprint,
+        joinedTables: [
+          [1, 2],
+          [2, 3],
+        ] as const,
+      },
+    };
+    expect(checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues).toEqual([]);
+  });
+
+  it("keeps a real seam a seam: a table butted to the joined tables but not joined to them still parts them", () => {
+    const partly = region(shelf);
+    const joined = {
+      ...partly,
+      footprint: { ...partly.footprint, joinedTables: [[1, 2]] as const },
+    };
+    expect(
+      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues.map((i) => i.message),
+    ).toEqual([
+      `brick 1 stands across the seam between tables "Left arm" and "Right arm"; a seam must fall between placements. Move it 1 stud toward "Left arm" or 1 stud toward "Right arm". ${ONE_TOP_HINT}`,
+    ]);
+  });
+});
+
+describe("overhang judged by where a model stands on studs", () => {
+  const edge = region([table("A", 0, 0, 1000, 1000)]);
+  const pins = { footing: BRICK_FOOTING, occupancy: [-60, -20, 60, 20] };
+
+  it("lets parts that only reach past the table edge, like a module's end pins, hang over it", () => {
+    expect(checkPlan(edge, [placed(0, 984, 500, pins)]).issues).toEqual([]);
+  });
+
+  it("reports a footing that really overhangs, naming the plan's Overhang limit, and passes it within that limit", () => {
+    const [fit] = checkPlan(edge, [placed(0, 992, 500, pins)]).issues;
+    expect([fit?.rule, fit?.overhangMm, fit?.message]).toEqual([
+      "fit",
+      8,
+      "brick 0 overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 128 mm² of its footing off the table tops.",
+    ]);
+    const limited = region([table("A", 0, 0, 1000, 1000)], { maxOverhangMm: 8 });
+    expect(checkPlan(limited, [placed(0, 992, 500, pins)]).issues).toEqual([]);
   });
 });
 
@@ -249,6 +319,33 @@ describe("reach from crew aisles", () => {
     expect(checkPlan(setBack, [nearBack, nearFront]).issues).toEqual([]);
   });
 
+  it("reports each part out of reach on its own, naming the table it stands on most", () => {
+    const twoTables = region(
+      [
+        { ...table("Table 1", 500, 500, 1500, 2000), number: 1 },
+        { ...table("Table 2", 2000, 500, 1500, 2000), number: 2 },
+      ],
+      {},
+      { aisles: [{ ...backAisle, side: "crew" }] },
+    );
+    const parts = [
+      placed(0, 1000, 2300),
+      placed(1, 1200, 2300),
+      placed(2, 2600, 2300),
+      placed(3, 1990, 2300),
+    ];
+
+    const issues = checkPlan(twoTables, parts).issues;
+
+    expect(issues.map((i) => [i.rule, i.placements.map((key) => key.slot), i.group])).toEqual([
+      ["reach", [0], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [1], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [2], { id: "Table 2", label: "Table 2", order: 2 }],
+      ["seam", [3], undefined],
+      ["reach", [3], { id: "Table 1", label: "Table 1", order: 1 }],
+    ]);
+  });
+
   it("measures from the aisle's edge, so a gap before the table counts against the reach", () => {
     const setBack = {
       ...backAisle,
@@ -302,6 +399,56 @@ describe("measured facts on a placement", () => {
         "unsupported",
         "error",
         "brick 1 carries track that isn't held: none of that track's anti-studs sits on a stud, and it doesn't stand on the bare table.",
+      ],
+    ]);
+  });
+});
+
+describe("trains clear the models", () => {
+  it("lists a model a train sweeps into as an error naming the train and the track, one that couldn't be proved clear as a warning, and a clearance check that couldn't run or is still running before them", () => {
+    const plan = region([table("A", 0, 0, 1000, 1000)]);
+    const platform = {
+      ...placed(0, 200, 200),
+      trainBlock: { train: "10133-1 Locomotive", piece: "a curve", proved: true },
+    };
+    const signal = {
+      ...placed(1, 600, 600),
+      trainBlock: { train: "my-log-train.ldr", piece: null, proved: false },
+    };
+    const clear = placed(2, 400, 400);
+    const listed = (gap: TrainClearanceGap) =>
+      checkPlan(plan, [platform, signal, clear], gap).issues.map((i) => [
+        i.rule,
+        i.severity,
+        i.placements.map((key) => key.slot),
+        i.message,
+      ]);
+    expect(listed({ kind: "checking" })[0]).toEqual([
+      "trainClearance",
+      "warning",
+      [],
+      "Checking the trains against the models…",
+    ]);
+    expect(
+      listed({ kind: "unchecked", reason: "the layout engine didn't load in this browser" }),
+    ).toEqual([
+      [
+        "trainClearance",
+        "warning",
+        [],
+        "Trains weren't checked against the models: the layout engine didn't load in this browser",
+      ],
+      [
+        "trainClearance",
+        "error",
+        [0],
+        "brick 0 is in the way of 10133-1 Locomotive: the train sweeps into it as it runs past on a curve.",
+      ],
+      [
+        "trainClearance",
+        "warning",
+        [1],
+        "brick 1 couldn't be proved clear of where my-log-train.ldr runs: a part only touches the space the train sweeps.",
       ],
     ]);
   });

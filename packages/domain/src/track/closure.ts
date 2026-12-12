@@ -10,8 +10,14 @@ import {
   type Pose16,
 } from "@brr/math";
 import type { DrawingKit } from "./drawing-kit.ts";
+import type { TrackClearance } from "./track-clearance.ts";
 import { layMoves, type TrackMove } from "./track-pose.ts";
-import { clearClosure, type ClosureSite } from "./clear-closure.ts";
+import {
+  settled,
+  type AlgebraicClosure,
+  type ClearClosureResult,
+  type ClosureSite,
+} from "./clear-closure.ts";
 import { SearchAllowance, UNLIMITED_BUDGET, type SearchBudget } from "./search-budget.ts";
 import {
   closuresWithinTurns,
@@ -538,11 +544,54 @@ export function solveClosure(
   start: Pose16,
   goal: Pose16,
   budget: SearchBudget = UNLIMITED_BUDGET,
-  site?: ClosureSite,
+  ...clearing: [] | [site: ClosureSite, clear: ResumableClearClosure]
 ): ClosureResult {
+  const [site, clear] = clearing;
+  if (!site || !clear) return algebraicClosure(kit, start, goal, budget).result;
+  return settled(beginClosure(kit, start, goal, budget, site, clear));
+}
+
+export interface ClearClosureJob {
+  advance(work: number): ClearClosureResult | null;
+  drop(): void;
+}
+
+export interface ResumableClearClosure {
+  prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean;
+  begin(
+    kit: DrawingKit,
+    start: Pose16,
+    goal: Pose16,
+    site: ClosureSite,
+    algebraic: AlgebraicClosure,
+  ): ClearClosureJob;
+}
+
+export type ClosureEngine = () => ResumableClearClosure;
+
+export interface ClosureJob {
+  advance(work: number): ClosureResult | null;
+  drop(): void;
+}
+
+function answered<Result>(result: Result): {
+  advance(work: number): Result;
+  drop(): void;
+} {
+  return { advance: () => result, drop: () => undefined };
+}
+
+export function beginClosure(
+  kit: DrawingKit,
+  start: Pose16,
+  goal: Pose16,
+  budget: SearchBudget,
+  site: ClosureSite,
+  clear: ResumableClearClosure,
+): ClosureJob {
   const { result, fewestPieces, withinTurns } = algebraicClosure(kit, start, goal, budget);
-  if (!site || result.kind === "impossible") return result;
-  return clearClosure(kit, start, goal, site, {
+  if (result.kind === "impossible") return answered(result);
+  return clear.begin(kit, start, goal, site, {
     run: result.kind === "exact" ? result.run : null,
     fewestPieces,
     withinTurns,

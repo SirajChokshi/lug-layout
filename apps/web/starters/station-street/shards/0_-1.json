@@ -1,0 +1,106 @@
+{
+  "format": "brr.shard",
+  "placements": [],
+  "schemaVersion": 2,
+  "superChunk": [0, -1],
+  "track": [
+    {
+      "heading": 0,
+      "index": 0,
+      "position": ["40", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 1,
+      "position": ["56", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 2,
+      "position": ["72", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 3,
+      "position": ["88", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 4,
+      "position": ["104", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 5,
+      "position": ["120", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 6,
+      "position": ["136", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 7,
+      "position": ["152", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 8,
+      "position": ["168", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 9,
+      "position": ["184", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 10,
+      "position": ["200", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 0,
+      "index": 11,
+      "position": ["216", "0", "0", "0", "-8", "0", "0", "0"],
+      "ref": "ldraw:74747",
+      "yPlates": 0
+    },
+    {
+      "heading": 1,
+      "index": 12,
+      "position": ["216", "0", "0", "0", "32", "-40", "0", "0"],
+      "ref": "ldraw:74747",
+      "yPlates": 0
+    },
+    {
+      "heading": 15,
+      "index": 48,
+      "position": ["40", "0", "0", "-40", "32", "0", "0", "0"],
+      "ref": "ldraw:74747",
+      "yPlates": 0
+    }
+  ]
+}

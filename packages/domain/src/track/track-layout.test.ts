@@ -12,6 +12,9 @@ import { WORLD_TRACK_FRAME, endGaps, type TrackFrame } from "./end-gaps.ts";
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import { NO_END, TrackGraph } from "./track-graph.ts";
 import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 function straight(studs: bigint): TrackPieceSpec {
   return {
@@ -136,7 +139,7 @@ describe("track heights", () => {
     const ramp = layout.place(STRAIGHT, POSE16_IDENTITY, 2, 1);
     const above = layout.attach(STRAIGHT, 0, { placement: ramp, connector: 1 });
     const level = layout.place(STRAIGHT, layout.pose(above), 2);
-    const graph = TrackGraph.of(layout);
+    const graph = TrackGraph.of(layout, kernel);
 
     expect(layout.endYPlates(ramp, 0)).toBe(2);
     expect(layout.endYPlates(above, 0)).toBe(3);
@@ -169,7 +172,7 @@ describe("run frames", () => {
       runFrame,
     );
     const inOtherRun = layout.place(0, exit, 0, 0, otherRun);
-    const graph = TrackGraph.of(layout);
+    const graph = TrackGraph.of(layout, kernel);
     expect(partnerOf(graph, world, 1)).toBe(NO_END);
     expect(partnerOf(graph, inOtherRun, 0)).toBe(NO_END);
     expect(partnerOf(graph, inRun, 1)).toBe((graph.endStart[sameRun] ?? 0) + 0);
@@ -181,7 +184,7 @@ describe("run frames", () => {
     const layout = new TrackLayout([straight(16n)]);
     layout.place(0, POSE16_IDENTITY, 0);
     const inRun = layout.place(0, exit, 0, 0, runFrame);
-    const graph = TrackGraph.of(layout);
+    const graph = TrackGraph.of(layout, kernel);
     const end = graph.endStart[inRun] ?? 0;
     expect([graph.endXLdu[end], graph.endZLdu[end], graph.endFrame[end]]).toEqual([
       16 * STUD_LDU + runFrame.xLdu,
@@ -235,7 +238,7 @@ it("builds the graph from given ends only when each placement's were computed fr
 
   const refusal = (ends: ReadonlyArray<PieceEnds>): string | null => {
     try {
-      TrackGraph.fromEnds(layout, ends);
+      TrackGraph.fromEnds(layout, ends, kernel);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
@@ -243,7 +246,7 @@ it("builds the graph from given ends only when each placement's were computed fr
   };
   const notFromItsRow = expect.stringMatching(/weren't computed from its row/);
 
-  expect(TrackGraph.fromEnds(layout, own)).toEqual(TrackGraph.of(layout));
+  expect(TrackGraph.fromEnds(layout, own, kernel)).toEqual(TrackGraph.of(layout, kernel));
   expect(
     Object.fromEntries(Object.entries(refused).map(([name, ends]) => [name, refusal(ends)])),
   ).toEqual(Object.fromEntries(Object.keys(refused).map((name) => [name, notFromItsRow])));

@@ -7,7 +7,8 @@ import {
   type PlacementView,
 } from "./placement-feedback.ts";
 import { distinctJoints } from "./placement-hover.ts";
-import { refusalText } from "./placement-hover-view.ts";
+import { hitReason } from "./placement-hover-view.ts";
+import { reasonLine } from "../outcomes/reason-text.ts";
 import type {
   ConnectorKindView,
   HoverMateCount,
@@ -73,8 +74,16 @@ const PLATE_SOCKET: ConnectorKindView = {
   sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 4 }],
 };
 
+const HIP_SOCKET: ConnectorKindView = {
+  gender: "female",
+  slides: false,
+  stud: false,
+  sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 11 }],
+};
+const HIP_PEG: ConnectorKindView = { ...HIP_SOCKET, gender: "male" };
+
 function model(label: string, x: number): PlacedModelView {
-  return { item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
+  return { id: `0:${x}:0`, item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
 }
 
 const PINNED = model("custom-modular-pinned", 0);
@@ -96,20 +105,22 @@ function mate(
   status: {
     readonly inferred?: number;
     readonly jointIds?: ReadonlyArray<number>;
+    readonly connectors?: number;
+    readonly seatable?: number;
   } = {},
 ): HoverMateCount {
+  const connectors = status.connectors ?? joints * 2;
   return {
     kind,
     partnerKinds,
-    connectors: joints * 2,
+    connectors,
+    seatable: status.seatable ?? connectors,
     joints,
     jointIds: new Set(status.jointIds ?? Array.from({ length: joints }, (_, joint) => joint)),
     partners,
     inferred: status.inferred ?? 0,
   };
 }
-
-const HELD = "custom-modular-holes.ldr";
 
 function hover(
   placement: Partial<PlacementHover>,
@@ -127,13 +138,14 @@ function hover(
     placementMode: "assist",
     placementModeOverride: false,
     hover: {
-      refusal: refused ? refusalText(HELD, placement.hit ?? null) : null,
+      refusal: refused ? reasonLine(hitReason(placement.hit ?? null)) : null,
       placement: {
         pose: { x: 320, z: 0, yPlates: 0, rot: 0 },
         accepted: true,
         hit: null,
         mates: [],
         joints: distinctJoints(placement.mates ?? []),
+        bridges: [],
         lifted: false,
         restsOn: [],
         lifts: [],
@@ -146,6 +158,8 @@ function hover(
         assistNeighbourhood: { ldu: 40, cells: 2, plates: 2 },
         settled: true,
         turnSettled: true,
+        trackEnds: 0,
+        trackJoins: 0,
         ...placement,
       },
     },
@@ -159,6 +173,8 @@ const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
+  wholeModel: false,
+  hasCopies: false,
   cellX: 16,
   cellZ: -7,
   placedBottomLdu: 0,
@@ -212,7 +228,7 @@ it.each([
     lines: ["Click replaces 2 plates"],
   },
   {
-    name: "a refusal naming the hit part by id when its label is empty, and a turn that would meet pins",
+    name: "a refusal naming the model in the way, never the part of it that meets, and a turn that would meet pins",
     placement: {
       accepted: false,
       hit: { ...HIT, partLabel: "" },
@@ -220,7 +236,7 @@ it.each([
       turnMates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])],
     },
     tone: "refused",
-    lines: [`${HELD} overlaps ldraw:3700 in Market Street`, "Turn it to meet the pins"],
+    lines: ["Overlaps Market Street", "Turn it to meet the pins"],
   },
   {
     name: "a precise hover still carrying a magnet, a mate with no joints and a lift of no plates, none of which it claims",
@@ -261,6 +277,66 @@ it.each([
     ],
   },
   {
+    name: "held empty pin holes snapped onto a neighbour's, joined by the pins the click adds",
+    placement: {
+      magnetised: true,
+      magnet: { dxLdu: -20, dzLdu: 0, dyPlates: 0, distanceLdu: 20 },
+      bridges: [
+        { pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED], waiting: false },
+      ],
+    },
+    tone: "mates",
+    lines: [
+      "Snapped 1 stud to mate",
+      "Adds 2 × Technic Pin with Friction and Slots to join custom-modular-holes",
+    ],
+  },
+  {
+    name: "empty pin holes flush with three neighbours' that no pin fits, which joins nothing",
+    placement: {
+      bridges: [{ pin: null, holes: 3, partners: [HOLED, PINNED, BASEPLATE], waiting: false }],
+    },
+    tone: "fits",
+    lines: ["Pin holes line up with custom-modular-holes and 2 more, but no pin fits"],
+  },
+  {
+    name: "empty pin holes flush with a neighbour's while the pins that fit them are still loading",
+    placement: {
+      bridges: [{ pin: null, holes: 2, partners: [HOLED], waiting: true }],
+    },
+    tone: "fits",
+    lines: ["Finding pins to join custom-modular-holes"],
+  },
+  {
+    name: "a pose resting 4 plates up on a neighbour with neither a mate nor a pin, which stands loose there",
+    placement: { pose: { x: 320, z: 0, yPlates: 4, rot: 0 }, restsOn: [PINNED] },
+    tone: "fits",
+    lines: ["Stands loose 4 plates up on custom-modular-pinned, not clipped"],
+  },
+  {
+    name: "a pose resting on a neighbour and joined only by the pins the click adds, which isn't loose",
+    placement: {
+      restsOn: [PINNED],
+      bridges: [
+        { pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED], waiting: false },
+      ],
+    },
+    tone: "mates",
+    lines: ["Adds 2 × Technic Pin with Friction and Slots to join custom-modular-holes"],
+  },
+  {
+    name: "a pose resting on a neighbour whose pin holes line up with another's but take no pin, which stands loose",
+    placement: {
+      restsOn: [PINNED],
+      bridges: [{ pin: null, holes: 2, partners: [HOLED], waiting: false }],
+    },
+    tone: "fits",
+    lines: [
+      "Pin holes line up with custom-modular-holes, but no pin fits",
+      "Stands loose on custom-modular-pinned, not clipped",
+    ],
+  },
+  {
     name: "a settled verdict whose turn probe hasn't settled, which says nothing about turning",
     placement: {
       turnSettled: false,
@@ -280,6 +356,35 @@ it.each([
         mate(BRICK_SOCKET, [STUD], 3, [], { jointIds: [0, 1, 2] }),
         mate(PLATE_SOCKET, [STUD], 2, [], { jointIds: [2, 3] }),
       ],
+    },
+    tone: "mates",
+    lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
+  },
+  {
+    name: "a seat engaging fewer of a joint's pegs than the two parts could engage says how many hold it",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 1, [PINNED], { connectors: 1, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: [
+      "1 round socket takes 1 round peg from custom-modular-pinned · held by 1 of 2 round pegs",
+    ],
+  },
+  {
+    name: "a seat engaging every peg the two parts could engage says nothing more",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 2, [PINNED], { connectors: 2, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: ["2 round sockets take 2 round pegs from custom-modular-pinned"],
+  },
+  {
+    name: "studs held by fewer than the two parts could engage, as in a running bond, say nothing more",
+    placement: {
+      pose: { x: 0, z: 0, yPlates: 3, rot: 0 },
+      lifted: true,
+      restsOn: [PINNED],
+      mates: [mate(BRICK_SOCKET, [STUD], 4, [], { connectors: 4, seatable: 8 })],
     },
     tone: "mates",
     lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
@@ -353,10 +458,47 @@ it.each([
   expect({ tone: feedback?.tone, lines: feedback?.lines.map(lineText) }).toEqual({ tone, lines });
 });
 
+const MISMATCHED_ROAD = {
+  item: null,
+  continues: 0,
+  level: 0,
+  mismatched: 2,
+  ends: 0,
+  stepped: 0,
+  stepPlates: null,
+};
+
+function pastStage(view: PlacementView): PlacementView {
+  return { ...view, hover: view.hover && { ...view.hover, pastStage: true } };
+}
+
+function stageSaid(view: PlacementView) {
+  const feedback = placementFeedback(view);
+  return {
+    tone: feedback?.tone,
+    stage: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+  };
+}
+
+it("says a held model past the stage's edge is past it whenever it would land, a road that needs attention included, and never over a refusal", () => {
+  const past = ["Past the table's edge: the table grows to take it"];
+
+  expect({
+    fits: stageSaid(pastStage(hover({}))),
+    warns: stageSaid(pastStage(hover({}, { snap: { partners: [MISMATCHED_ROAD] } }))),
+    refused: stageSaid(pastStage(hover({ accepted: false, hit: HIT }))),
+  }).toEqual({
+    fits: { tone: "fits", stage: past },
+    warns: { tone: "warns", stage: past },
+    refused: { tone: "refused", stage: [] },
+  });
+});
+
 it("boxes a refusal's hit in its stud cell over the height the held and placed parts share", () => {
   expect(ghostVerdict(hover({ accepted: false, hit: HIT }))).toEqual({
     tone: "refused",
     hit: { minX: 320, minY: 8, minZ: -140, maxX: 340, maxY: 24, maxZ: -120 },
+    blockers: [],
     precise: false,
   });
 });
@@ -369,9 +511,9 @@ it("marks the ghost precise when the hover was searched in precise mode, settled
     ghostVerdict({ ...precise, ghostSettled: true }),
     ghostVerdict(hover({})),
   ]).toEqual([
-    { tone: "fits", hit: null, precise: true },
-    { tone: null, hit: null, precise: true },
-    { tone: "fits", hit: null, precise: false },
+    { tone: "fits", hit: null, blockers: [], precise: true },
+    { tone: null, hit: null, blockers: [], precise: true },
+    { tone: "fits", hit: null, blockers: [], precise: false },
   ]);
 });
 
@@ -398,19 +540,32 @@ it("reads an unsettled assist hover or a wait on part shapes as neutral, never a
     provisional: {
       tone: "pending",
       lines: ["Finding a fit…"],
-      ghost: { tone: null, hit: null, precise: false },
+      ghost: { tone: null, hit: null, blockers: [], precise: false },
     },
-    waiting: { tone: null, hit: null, precise: false },
+    waiting: { tone: null, hit: null, blockers: [], precise: false },
     settled: {
       tone: "refused",
-      lines: [`${HELD} overlaps Technic Brick 1 x 2 with Hole in Market Street`],
+      lines: ["Overlaps Market Street"],
       ghost: {
         tone: "refused",
         hit: { minX: 320, minY: 8, minZ: -140, maxX: 340, maxY: 24, maxZ: -120 },
+        blockers: [],
         precise: false,
       },
     },
   });
+});
+
+it("outlines what is in the way only on a refused ghost, never on one that fits or is still finding a fit", () => {
+  const blocker = { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 };
+  const outlined = (view: PlacementView) => ghostVerdict(view, [blocker])?.blockers;
+  expect({
+    refused: outlined(hover({ accepted: false, hit: HIT })),
+    finding: outlined(hover({ accepted: false, hit: HIT, settled: false })),
+    fits: outlined(hover({})),
+    group: outlined(holdingGroup("brick-2x4: overlaps 10014-1 Caboose (2001)")),
+    groupLands: outlined(holdingGroup(null)),
+  }).toEqual({ refused: [blocker], finding: [], fits: [], group: [blocker], groupLands: [] });
 });
 
 it("changes nothing when the turn probe settles without finding a snapping turn", () => {
@@ -430,19 +585,19 @@ function holdingGroup(refusal: string | null): PlacementView {
   return {
     ...hover({ magnetised: true, mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
     mode: "select",
-    gesture: { kind: "move", refusal },
+    gesture: { kind: "move", refusal, placement: null, leaves: [] },
   };
 }
 
 it.each([
-  "brick-2x4 overlaps Plate 2 x 8 in 10014-1 Caboose (2001)",
-  "terrain-module overlaps Technic Brick 1 x 4 with Holes in terrain-module",
-  "brick-2x4: nothing to rest on",
+  "brick-2x4: overlaps 10014-1 Caboose (2001)",
+  "terrain-module: overlaps another terrain-module",
+  "brick-2x4: nothing here to rest on",
 ])("presents a held group's refusal as it reads, %s, and never a snap or a mate", (refusal) => {
   expect(read(holdingGroup(refusal))).toEqual({
     tone: "refused",
     lines: [refusal],
-    ghost: { tone: "refused", hit: null, precise: false },
+    ghost: { tone: "refused", hit: null, blockers: [], precise: false },
   });
 });
 
@@ -453,7 +608,11 @@ it("tints a held group that would land, says nothing over it, and claims nothing
     boxing: read({ ...holdingGroup(null), gesture: { kind: "box" } }),
     filling: read(filling),
   }).toEqual({
-    lands: { tone: "fits", lines: [], ghost: { tone: "fits", hit: null, precise: false } },
+    lands: {
+      tone: "fits",
+      lines: [],
+      ghost: { tone: "fits", hit: null, blockers: [], precise: false },
+    },
     boxing: { tone: undefined, lines: undefined, ghost: null },
     filling: { tone: undefined, lines: undefined, ghost: null },
   });
