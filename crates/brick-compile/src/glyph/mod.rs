@@ -12,7 +12,7 @@ use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
 
-use self::raster::{rasterize, PlanTriangles};
+use self::raster::{rasterize, FilePlace, PlanTriangles};
 
 pub const GLYPH_MAGIC: &[u8; 8] = b"BRRGLYF1";
 pub const PIXELS_PER_STUD: u32 = 8;
@@ -53,6 +53,7 @@ pub enum GlyphError {
     TooTall { sixteenths: i64 },
     TooManyColors { colors: usize },
     UnknownStud { primitive: String },
+    FileOrder,
 }
 
 impl std::fmt::Display for GlyphError {
@@ -75,6 +76,10 @@ impl std::fmt::Display for GlyphError {
             GlyphError::UnknownStud { primitive } => {
                 write!(f, "stud primitive {primitive} was not compiled for glyphs")
             }
+            GlyphError::FileOrder => write!(
+                f,
+                "its mesh gives fewer file orders than triangles, so its ties can't follow the file"
+            ),
         }
     }
 }
@@ -147,8 +152,13 @@ impl<'a> GlyphBaker<'a> {
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
         let mut triangles = PlanTriangles::new(self.colours);
         for instance in instances {
-            triangles.add(instance.mesh, instance.matrix, instance.color)?;
-            for stud in instance.studs {
+            triangles.add(
+                instance.mesh,
+                instance.matrix,
+                instance.color,
+                FilePlace::body,
+            )?;
+            for (index, stud) in (0u32..).zip(instance.studs) {
                 let mesh =
                     self.studs
                         .mesh(&stud.primitive)
@@ -159,8 +169,10 @@ impl<'a> GlyphBaker<'a> {
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
+                    |face| FilePlace::stud(stud.file_order, index, face),
                 )?;
             }
+            triangles.close_instance();
         }
         rasterize(triangles)
     }

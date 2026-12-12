@@ -44,8 +44,8 @@
     },
     "records": {
       "files": [
-        {"bytes":[8617,7978],"reference":"3001.dat"},
-        {"bytes":[16595,149],"reference":"corpus-wide.dat"}
+        {"bytes":[8617,8646],"reference":"3001.dat"},
+        {"bytes":[17263,157],"reference":"corpus-wide.dat"}
       ],
       "key": "compiler-wire-corpus-records",
       "references": ["3001.dat","corpus-wide.dat"]

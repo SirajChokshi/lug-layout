@@ -303,17 +303,18 @@ They go to `.cache/library-bake`. The import will fetch them for pinned parts in
 
 ### Record format
 
-Every record is little-endian, versioned by its magic `BRRBAKE3`, and lossless. `BakeRecord` in `crates/brick-compile/src/record.rs` encodes and decodes it, refusing a truncated, padded or inconsistent record. The fields, in order:
+Every record is little-endian, versioned by its magic `BRRBAKE4`, and lossless. `BakeRecord` in `crates/brick-compile/src/record.rs` encodes and decodes it, refusing a truncated, padded or inconsistent record. The fields, in order:
 
 | Field | Encoding |
 |---|---|
-| Magic | `BRRBAKE3`, 8 bytes |
+| Magic | `BRRBAKE4`, 8 bytes |
 | Counts | vertices V, colour groups G, stud references S and round faces F, each u32 |
 | Whole-geometry bounds | min then max, 6 × f64 |
 | Positions | 3V × f32, the compiled mesh's positions bit for bit |
 | Group headers | G × (colour u32, index count u32) |
 | Indices | every group's indices in group order; u16 when V ≤ 65,536, otherwise u32 |
-| Stud references | S × (colour u32, primitive name as u16 length plus UTF-8, matrix as 12 × f64) |
+| File order | the span N, one more than the largest entry, as u32; then one entry per triangle in group order, u16 when N ≤ 65,536, otherwise u32 |
+| Stud references | S × (colour u32, primitive name as u16 length plus UTF-8, matrix as 12 × f64, file order u32) |
 | Round faces | F × (axis u8, kind u8 (0 wall, 1 annulus), centre as 2 × f64, then radius, from and to for a wall, or inner, outer and at for an annulus, as 3 × f64) |
 | Tree order | T = indices / 3 entries; u16 when T ≤ 65,536, otherwise u32 |
 | Rolling surfaces | a u8 flag, 0 when the compile read no rolling and 1 when it did; then R as u32 and R × (axis u8, `at` 2 × i32, `from` i32, `to` i32, radii 2 × i32), all in sixteenths |
@@ -324,10 +325,12 @@ Every record is little-endian, versioned by its magic `BRRBAKE3`, and lossless. 
 
 **Round faces** are the part's round primitives, placed in the part's y-up frame: every reference whose own geometry is a unit cylinder wall or a flat unit annulus or disc (`round::unit_round`, the same recognition the inferred connector tier uses), under a circular, axis-aligned placement (`round::place`). The stud-field seat test reads a facet lying on one of them at its ideal circle where that is farther from the stud (*Seat test* in `docs/architecture.md` §M1 S5). `BRRBAKE2` had no round faces, so `BRRBAKE3` records replaced them; a reader refuses the old magic.
 
+**File order** is where each triangle and each stud reference comes in the part's own flattened file, so the plan glyph can break its ties by the file's order rather than the colour groups' (*Plan glyphs* below). A triangle's entry is the index of the flattened triangle it was built from; a stud's is the number of flattened triangles that come before it. `BRRBAKE3` had neither, so `BRRBAKE4` records replaced them; a reader refuses the old magic.
+
 **Tree order** is the permutation `TriangleTree::build` produces for the part's triangles, taken in group order. `BakeRecord::part_solid` (through `PartSolid::from_ordered`) rebuilds the identical tree from it, without sorting, through `TriangleTree::from_order`:
 - **Speed:** 105 ms instead of 1,160 ms over the distinct parts of 89 inputs.
 - **Size cost:** 19% of the library's compressed record bytes, and 181 KB extra for 10185-1.
-- **Builder invariants** that `BRRBAKE3` depends on:
+- **Builder invariants** that `BRRBAKE4` depends on:
   - leaves hold at most 4 triangles (`LEAF_TRIANGLES`);
   - a branch splits along the widest axis of its bounds;
   - the lower child takes the first half (`len / 2`) of its triangles, stably sorted by the sum of their corners on that axis.
@@ -461,7 +464,7 @@ A plan glyph is what the 2D plan draws for a part or a model: its top view as a 
 **What it shows.** The view looks straight down the item's own −Y-up-converted +Y axis, x to the right and z down the rows.
 - **Grid:** 8 pixels a stud, so a pixel is 2.5 LDU, anchored at the item's origin; each pixel holds 4 × 4 samples, one every 0.625 LDU, centred in their cells. A quarter turn about y and any move by whole pixels map the grid onto itself, so a model placed at a quarter turn on whole studs draws the same pixels turned.
 - **Triangles:** every body triangle of the standard mesh, and every stud, drawn from its stud primitive's own standard mesh at the stud's matrix, in the stud's colour. A triangle counts only where it faces up; faces seen edge-on cover nothing, so a part made only of upright faces has an empty glyph.
-- **Exact rasterisation:** each corner is identified once to the nearest sixteenth of an LDU. Whether a sample lies in a triangle, edges included, and which triangle is highest there are then decided in exact integer arithmetic, with no tolerance; at equal heights the face that comes first in the file's own order wins, never the lower colour code, so resolving colour 16 before or after baking can't change a pixel. Floats decide nothing after that one identification, so the native bake and the WASM compiler give the same bytes.
+- **Exact rasterisation:** each corner is identified once to the nearest sixteenth of an LDU. Whether a sample lies in a triangle, edges included, and which triangle is highest there are then decided in exact integer arithmetic, with no tolerance; at equal heights the face that comes first in the file's own order wins, never the lower colour code, so resolving colour 16 before or after baking can't change a pixel. The file's own order is the order the flattened file lists its faces in, which the mesh keeps beside its colour groups as each triangle's file order: a stud's faces sit where its reference does, and a model's instances come in the order its lines do, each in its own part's file order. Floats decide nothing after that one identification, so the native bake and the WASM compiler give the same bytes.
 - **Colour:** each sample takes the highest opaque face over it. Clear colours are those whose LDConfig `ALPHA` is below 255, as the far LOD's voxels read them; the caller passes the LDConfig colours in, each code's `VALUE` and `ALPHA`, and nothing names a colour code. Where the highest clear face over a sample is higher than its highest opaque face, the sample takes the clear colour laid over the opaque one by the clear colour's own `ALPHA`, as an LDraw direct colour `0x2RRGGBB`: each channel is (clear × α + opaque × (255 − α) + 127) ÷ 255, in integers on the sRGB values. So trans-clear glass over a red brick shows pink, Glow In Dark Opaque (`ALPHA` 245) over a plate shows almost its own colour, and a clear face below an opaque one doesn't show. A sample with no opaque face takes the highest clear one, so glass over nothing shows as glass, its alpha applied when drawn. Colour 16 stays 16 in a part's glyph, for the colour it's placed in, and a clear face over or under colour 16 isn't blended, since that colour isn't known until the part is placed; a model's instances resolve it as their bake does, so a model's glyph blends them.
 - **Pixels:** a pixel's coverage is how many of its 16 samples are covered, and its colour is the one most of its covered samples show, opaque colours (blended ones among them) first; on equal counts the colour whose first face comes first in the file's own order wins, again never the lower code, so a quarter turn still turns the pixels with it.
 - **Outline:** the boundary of the covered samples, traced along sample edges, as closed loops whose covered side lies to the right when x points right and z down; diagonal neighbours are separate. Outer loops have positive shoelace area in (x, z), holes negative. The 2D plan outlines a held item along its outer loops (`docs/architecture.md` §6, *Held item in the plan*).

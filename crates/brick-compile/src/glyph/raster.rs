@@ -45,6 +45,32 @@ struct PlanTriangle {
 pub(super) struct PlanTriangles<'a> {
     colours: &'a ColourTable,
     triangles: Vec<PlanTriangle>,
+    instance: Vec<(FilePlace, PlanTriangle)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct FilePlace {
+    slot: u64,
+    stud: u32,
+    face: u32,
+}
+
+impl FilePlace {
+    pub(super) fn body(face: u32) -> Self {
+        FilePlace {
+            slot: 2 * u64::from(face) + 1,
+            stud: 0,
+            face: 0,
+        }
+    }
+
+    pub(super) fn stud(after_triangles: u32, stud: u32, face: u32) -> Self {
+        FilePlace {
+            slot: 2 * u64::from(after_triangles),
+            stud,
+            face,
+        }
+    }
 }
 
 fn sixteenths(value: f64) -> Result<i64, GlyphError> {
@@ -67,6 +93,7 @@ impl<'a> PlanTriangles<'a> {
         PlanTriangles {
             colours,
             triangles: Vec::new(),
+            instance: Vec::new(),
         }
     }
 
@@ -75,6 +102,7 @@ impl<'a> PlanTriangles<'a> {
         mesh: &Mesh,
         matrix: &Affine,
         inherited: u32,
+        place: impl Fn(u32) -> FilePlace,
     ) -> Result<(), GlyphError> {
         let points = mesh
             .positions
@@ -90,6 +118,7 @@ impl<'a> PlanTriangles<'a> {
                 ])
             })
             .collect::<Result<Vec<Point>, GlyphError>>()?;
+        let mut file_order = mesh.file_order.iter();
         for group in &mesh.groups {
             let color = resolve_color(group.color, inherited);
             let layer = if self.colours.translucent(color) || is_translucent_file_colour(color) {
@@ -98,17 +127,27 @@ impl<'a> PlanTriangles<'a> {
                 Layer::Opaque
             };
             for corners in group.indices.as_chunks::<3>().0 {
+                let face = *file_order.next().ok_or(GlyphError::FileOrder)?;
                 let corners = corners.map(|index| points[index as usize]);
                 if faces_up(&corners) {
-                    self.triangles.push(PlanTriangle {
-                        corners,
-                        color,
-                        layer,
-                    });
+                    self.instance.push((
+                        place(face),
+                        PlanTriangle {
+                            corners,
+                            color,
+                            layer,
+                        },
+                    ));
                 }
             }
         }
         Ok(())
+    }
+
+    pub(super) fn close_instance(&mut self) {
+        self.instance.sort_by_key(|&(place, _)| place);
+        self.triangles
+            .extend(self.instance.drain(..).map(|(_, triangle)| triangle));
     }
 }
 

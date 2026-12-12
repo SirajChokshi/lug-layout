@@ -26,6 +26,7 @@ pub struct StudReference {
     pub primitive: String,
     pub color: u32,
     pub matrix: Affine,
+    pub file_order: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -339,6 +340,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                             primitive: reference.clone(),
                             color: child_color,
                             matrix: child_matrix,
+                            file_order: out.triangles.len() as u32,
                         });
                         if self.exact_studs {
                             out.exact_stud_origins.push(match (&frame.exact, exact) {

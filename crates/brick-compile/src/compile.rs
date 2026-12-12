@@ -357,6 +357,7 @@ pub fn compile_part<L: Library>(
             matrix: Affine {
                 m: stud.matrix.ldraw_to_y_up().m.map(|v| v + 0.0),
             },
+            file_order: stud.file_order,
         })
         .collect();
     let top_surface = match &standard {
