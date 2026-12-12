@@ -1492,6 +1492,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
     depthTest: false,
+    depthWrite: false,
     transparent: true,
   });
   private readonly rayPoint = new Vector3();

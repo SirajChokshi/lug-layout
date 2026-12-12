@@ -407,8 +407,12 @@ export class EditorPage {
     return editor;
   }
 
-  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
-    const editor = await EditorPage.load(page, "", "webgl2");
+  static async openStarter(
+    page: Page,
+    starter: string,
+    api: GraphicsApi = "webgl2",
+  ): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", api);
     const welcome = page.locator(".welcome");
     await welcome.locator(`[data-starter="${starter}"]`).click();
     await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
