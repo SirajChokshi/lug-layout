@@ -48,7 +48,12 @@ import {
   type DerivedElementExistence,
 } from "./catalog/element-existence.ts";
 import {
+  deriveAssemblyCompositions,
+  readAssemblyCompositions,
+} from "./catalog/assembly-compositions.ts";
+import {
   catalogSources,
+  compositionPins,
   crosswalkSources,
   ldrawArchivePath,
   readCrosswalkInputs,
@@ -57,9 +62,15 @@ import {
   readInventoryTables,
   readPartCategories,
   readPartGroups,
+  readRebrickableParts,
   readSetCatalog,
 } from "./catalog/inputs.ts";
-import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import {
+  erratumOf,
+  inventoryErrata,
+  isInventoryErratum,
+  ldrawPartOf as ldrawPartForRebrickable,
+} from "./catalog/inventory-errata.ts";
 import {
   correctedModels,
   modelPartUses,
@@ -67,6 +78,7 @@ import {
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
+import { SetInventories } from "./catalog/set-inventory.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
@@ -221,6 +233,7 @@ const palettePath = join(repoRoot, BUNDLE_DATA_FILES.palette);
 const primitiveTablePath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
 const fixtureModelsPath = join(repoRoot, BUNDLE_DATA_FILES.fixtureModels);
 const omrErrataPath = join(repoRoot, BUNDLE_DATA_FILES.omrErrata);
+const assemblyCompositionsPath = join(repoRoot, BUNDLE_DATA_FILES.assemblyCompositions);
 const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
@@ -665,6 +678,57 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
     return;
   }
   process.stdout.write(`${BUNDLE_DATA_FILES.omrErrata} matches: ${summary}\n`);
+}
+
+function paletteSets(palette: Palette): ReadonlyMap<string, string> {
+  return new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
+}
+
+async function assemblyCompositionsCommand(check: boolean): Promise<void> {
+  await restoreCommand();
+  const lock = await readLock();
+  const catalog = catalogLock(lock);
+  const sets = paletteSets(await readPalette(palettePath));
+  const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
+  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const inventories = new SetInventories(
+    await readInventoryTables(catalog, catalogRoot, sets.values()),
+  );
+  const generated = deriveAssemblyCompositions({
+    assemblies: [...sets.values()].flatMap((set) => [
+      ...(inventories.setInventory(set)?.parts.keys() ?? []),
+    ]),
+    crosswalk,
+    ldrawParts: crosswalkInputs.ldrawParts,
+    ldrawOf: (part) => ldrawPartForRebrickable(crosswalk, crosswalkInputs.ldrawParts, part),
+    parts: await readRebrickableParts(catalog, catalogRoot),
+    colors: crosswalkInputs.apiColors,
+    pins: compositionPins(catalog),
+  });
+  for (const { assembly, reason } of generated.reported) {
+    process.stdout.write(`${assembly}: left undecomposed, ${reason}\n`);
+  }
+  const text = `${JSON.stringify(generated, null, 2)}\n`;
+  const summary = `${generated.compositions.length} assembly compositions, ${generated.reported.length} assemblies reported`;
+  if (!check) {
+    await writeFile(assemblyCompositionsPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.assemblyCompositions}: ${summary}\n`);
+    return;
+  }
+  const committed = await readFile(assemblyCompositionsPath, "utf8");
+  if (text !== committed) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.assemblyCompositions} differs from the compositions the pinned inputs give (${summary}); run assembly-compositions and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.assemblyCompositions} matches: ${summary}\n`);
 }
 
 async function sectionVocabularyCommand(check: boolean): Promise<void> {
@@ -1514,19 +1578,15 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
-  const paletteSets = new Map(
-    palette.models.flatMap((model) => {
-      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
-      return set === null ? [] : [[model.name, set] as const];
-    }),
-  );
+  const setOf = paletteSets(palette);
   const realSetData = realSets({
     crosswalk,
     ldrawParts,
     partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
-    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
-    setOf: paletteSets,
+    tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
+    setOf,
+    compositions: await readAssemblyCompositions(assemblyCompositionsPath),
   });
   const omrSets = deriveOmrSets(
     {
@@ -1713,6 +1773,9 @@ switch (command) {
   case "inventory-errata":
     await inventoryErrataCommand(process.argv.includes("--check"));
     break;
+  case "assembly-compositions":
+    await assemblyCompositionsCommand(process.argv.includes("--check"));
+    break;
   case "colors":
     await colorsCommand(
       process.argv.slice(3).find((arg) => !arg.startsWith("--")),
@@ -1742,7 +1805,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }
