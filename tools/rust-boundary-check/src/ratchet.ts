@@ -90,11 +90,16 @@ export function linesMovedOutOfFrozen(
     }
     run = [];
   };
+  const codeBetween = (path: string, after: number, before: number) => {
+    for (let line = after + 1; line < before; line++) if (isCode(path, line)) return true;
+    return false;
+  };
   for (const line of added) {
     const left = removed.get(line.text) ?? 0;
     const matches = line.text.length >= MEANINGFUL_LINE_CHARACTERS && left > 0;
     const last = run.at(-1);
-    if (!matches || last?.path !== line.path || last.line + 1 !== line.line) flush();
+    const follows = last?.path === line.path && !codeBetween(line.path, last.line, line.line);
+    if (!matches || !follows) flush();
     if (matches) {
       removed.set(line.text, left - 1);
       run.push(line);

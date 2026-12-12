@@ -45,7 +45,7 @@ describe("appCodeViolations", () => {
         'pub fn fail() -> String { String::from("lost track of the stud layer") }',
         "#[test]",
         "fn adds_rail_lengths() {}",
-        '#[cfg(any(test, feature = "probe"))]',
+        '#[cfg(all(test, feature = "probe"))]',
         "pub mod probe {",
         "    pub fn road_probe() {}",
         "}",
@@ -77,6 +77,11 @@ describe("appCodeViolations", () => {
         "pub fn rolling_stock_count(set: WheelSet) -> usize { 0 }",
         "pub fn plan_glyph_bytes() {}",
         "pub const MILS_MODULE_STUDS: u32 = 32;",
+        "#[cfg(any(test, unix))]",
+        "pub fn road_width() {}",
+        "#[cfg(all(not(test), unix))]",
+        "pub fn pier_height() {}",
+        'const FAULT: &str = "the rail profile has no head band";',
         "",
       ].join("\n"),
     });
@@ -93,6 +98,9 @@ describe("appCodeViolations", () => {
           { path: "crates/brick-layout/src/snap.rs", line: 6, words: ["rollingstock", "wheelset"] },
           { path: "crates/brick-layout/src/snap.rs", line: 7, words: ["planglyph"] },
           { path: "crates/brick-layout/src/snap.rs", line: 8, words: ["mils"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 10, words: ["road"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 12, words: ["pier"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 13, words: ["rail"] },
         ],
       },
     ]);
@@ -134,9 +142,9 @@ describe("appCodeViolations", () => {
     const layout = crate("brick-layout", {
       "crates/brick-layout/src/lib.rs": [
         'const NAMES: [&str; 4] = ["3626bpr0001.dat", "103671-f1.dat", "u9017.dat", "s/cog2.dat"];',
-        'const IDS: [&str; 3] = ["ldraw:u9017", "10017-1", "3070b"];',
-        'const PRIMITIVES: [&str; 4] = ["stud4.dat", "48\\\\4-4cyli.dat", "t04i0625.dat", "box3#8p.dat"];',
-        'const PLAIN: [&str; 4] = ["1024", "2026", "{part}.dat", "ldraw:{}"];',
+        'const IDS: [&str; 3] = ["ldraw:u9017", "10017-1", "973pb001"];',
+        'const PRIMITIVES: [&str; 6] = ["stud4.dat", "48\\\\4-4cyli.dat", "1-16chrd.dat", "11-16cyli.dat", "t04i0625.dat", "box3#8p.dat"];',
+        'const PLAIN: [&str; 9] = ["1024", "2026", "250ms", "1024x768", "1080p", "4096px", "100th", "{part}.dat", "ldraw:{}"];',
         "",
       ].join("\n"),
     });
@@ -153,7 +161,7 @@ describe("appCodeViolations", () => {
       part("crates/brick-layout/src/lib.rs", 1, "s/cog2.dat"),
       part("crates/brick-layout/src/lib.rs", 2, "ldraw:u9017"),
       part("crates/brick-layout/src/lib.rs", 2, "10017-1"),
-      part("crates/brick-layout/src/lib.rs", 2, "3070b"),
+      part("crates/brick-layout/src/lib.rs", 2, "973pb001"),
       part("crates/brick-track/src/lib.rs", 2, "ldraw:2865"),
     ]);
   });

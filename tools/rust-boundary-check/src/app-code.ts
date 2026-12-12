@@ -79,19 +79,19 @@ const APP_WORDS: ReadonlySet<string> = new Set([
 const VERB_OBJECT = /ed$/u;
 const IDENTIFIER = /[A-Za-z0-9_]+/gu;
 const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
-const PROSE = /[A-Za-z][ \t]+[A-Za-z]/u;
+const TRACK_IDIOM = /\b(?:keeps?|keeping|kept|lose|loses|losing|lost)\s+track\b|\btrack\s+of\b/giu;
 const ATTRIBUTE_OPEN = /#!?\s*\[/gu;
 const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*\(\s*/gu;
 
 const LDRAW_ID = /\bldraw:[A-Za-z0-9][^\s"',;)\]}]*/gu;
 const DAT_NAME = /[A-Za-z0-9_#\-./\\]*[A-Za-z0-9_#-]\.dat\b/giu;
-const PRIMITIVE_FOLDER = /(?:^|[/\\])(?:p|48|8)$/iu;
 const PART_FOLDER = /(?:^|[/\\])(?:parts|s)$/iu;
 const FRACTION_PRIMITIVE = /^\d{1,2}-\d{1,2}[a-z]/iu;
 const PART_STEM = /^(?:\d|u\d|ms\d|t\d{4}|s\d)/iu;
 const NUMBER_TOKEN = /[A-Za-z0-9-]+/gu;
 const SET_NUMBER = /^\d{3,7}-\d{1,2}$/u;
-const BARE_PART = /^(?:\d{3,7}(?:[a-z]+\d*)+(?:-f\d+)?|\d{3,7}-f\d+|(?:u|ms|t)\d{4}[a-z0-9]*)$/u;
+const BARE_PART =
+  /^(?:\d{3,7}[a-z]?(?:p[a-z]{0,2}|c)\d+[a-z0-9]*|\d{3,7}[a-z]?-f\d+|(?:u|ms|t)\d{4}[a-z0-9]*)$/u;
 
 interface Found {
   readonly offset: number;
@@ -118,9 +118,7 @@ function appWordsIn(text: string): ReadonlyArray<string> {
 
 function partNumberName(name: string): boolean {
   const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
-  const folder = name.slice(0, Math.max(slash, 0));
-  if (PRIMITIVE_FOLDER.test(folder)) return false;
-  if (PART_FOLDER.test(folder)) return true;
+  if (PART_FOLDER.test(name.slice(0, Math.max(slash, 0)))) return true;
   const stem = name.slice(slash + 1);
   return !FRACTION_PRIMITIVE.test(stem) && PART_STEM.test(stem);
 }
@@ -180,7 +178,7 @@ function appLinesOf(file: ScannedFile, code: string): AppLine[] {
   };
   code.split("\n").forEach((text, i) => note(i + 1, appWordsIn(text)));
   for (const literal of file.literals) {
-    if (!PROSE.test(literal.value)) note(lineAt(code, literal.start), appWordsIn(literal.value));
+    note(lineAt(code, literal.start), appWordsIn(literal.value.replace(TRACK_IDIOM, " ")));
   }
   return [...byLine]
     .toSorted(([a], [b]) => a - b)

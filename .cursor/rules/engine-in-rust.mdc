@@ -73,7 +73,7 @@ alwaysApply: true
 ## What the checks can't see
 Reviewers catch these; nothing else does:
 - Engine logic written fresh in a file that imports nothing from the engine and isn't named for engine work, or added to an existing file, or split out of a listed file into new files that git doesn't pair with it as a rename.
-- App logic written fresh in a new compiler file without naming an app concept, and compiler code moved out of a frozen file in runs shorter than three lines.
+- App logic written fresh in a new compiler file without naming an app concept, and compiler code moved out of a frozen file in runs shorter than three code lines.
 - Lines freed by deleting blank lines in a listed file, refilled with code. The budget counts lines, and the formatter stops code being packed onto fewer of them.
 - An importer the ratchet already allows exposing engine behaviour through its own exports: a wrapper function, a value alias (`export const s = solidsCross`) or a delegating class. Re-exports by name are followed. Likewise, a kernel class given another name by a value alias in a shared package; the guard follows names through re-exports only, and no kernel runs without instantiation, which it checks.
 - The global object passed into the code's own function (also as `this`, through `.call`), which then writes to it (`process.env` included) or reads `eval`, a timer or `getBuiltinModule` from it by a computed key. The ratchet allows passing it to the code's own functions, as the worker hosts pass `self`; the guard doesn't.

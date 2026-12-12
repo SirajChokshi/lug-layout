@@ -63,8 +63,7 @@ interface Analysis {
 const CHAR_LITERAL = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'])'/su;
 const TEST_ATTRIBUTE = /#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]/gu;
 const CFG_OPEN = /#\s*\[\s*cfg\s*\(/gu;
-const TEST_IN_LIST = /^\s*(?:any|all)\s*\(.*\btest\b/su;
-const NOT_TEST = /\bnot\s*\(\s*test\b/u;
+const CFG_ALL = /^\s*all\s*\((.*)\)\s*$/su;
 const ATTRIBUTE_OPEN = /^#\s*\[/u;
 const PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/gu;
 const HAS_PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/u;
@@ -248,27 +247,43 @@ interface Span {
   readonly end: number;
 }
 
-function testAttributes(code: string, withTestLists: boolean): Span[] {
+function topLevelArguments(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i] ?? "";
+    if (OPENERS.has(ch)) depth++;
+    else if (CLOSERS.has(ch)) depth--;
+    else if (ch === "," && depth === 0) {
+      parts.push(list.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return [...parts, list.slice(start).trim()];
+}
+
+function testAttributes(code: string, withAllTest: boolean): Span[] {
   const found = [...code.matchAll(TEST_ATTRIBUTE)].map((match) => ({
     start: match.index,
     end: match.index + match[0].length,
   }));
-  if (!withTestLists) return found;
+  if (!withAllTest) return found;
   for (const match of code.matchAll(CFG_OPEN)) {
     const open = match.index + match[0].length - 1;
     const close = matchingClose(code, open);
-    const predicate = code.slice(open + 1, close);
+    const all = CFG_ALL.exec(code.slice(open + 1, close))?.[1];
     const end = code.indexOf("]", close);
-    if (end !== -1 && TEST_IN_LIST.test(predicate) && !NOT_TEST.test(predicate)) {
+    if (end !== -1 && all !== undefined && topLevelArguments(all).includes("test")) {
       found.push({ start: match.index, end: end + 1 });
     }
   }
   return found.toSorted((a, b) => a.start - b.start);
 }
 
-function testItems(code: string, withTestLists = false): TestItem[] {
+function testItems(code: string, withAllTest = false): TestItem[] {
   const items: TestItem[] = [];
-  for (const match of testAttributes(code, withTestLists)) {
+  for (const match of testAttributes(code, withAllTest)) {
     let at = match.end;
     for (;;) {
       const next = skipSpace(code, at);

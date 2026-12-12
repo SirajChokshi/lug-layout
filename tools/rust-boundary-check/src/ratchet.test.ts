@@ -13,6 +13,7 @@ const GLYPH = "crates/brick-compile/src/glyph/mod.rs";
 const base: AppRatchet = { appLines: { "brick-compile": 14922 }, frozen: [GLYPH, VEHICLE] };
 const everything = (): boolean => true;
 const noMoves = new Map<string, string>();
+const oddLinesAreCode = (_path: string, line: number): boolean => line % 2 === 1;
 
 describe("ratchetLoosening", () => {
   it.each<[string, AppRatchet, (path: string) => boolean, ReadonlyMap<string, string>]>([
@@ -100,10 +101,29 @@ describe("linesMovedOutOfFrozen", () => {
     ].join("\n");
   const frozen = new Set([RELAY, VEHICLE]);
 
-  it("finds a block moved from a frozen file into another compiler file", () => {
+  it("finds a block moved from a frozen file into another compiler file, blank lines between its lines or not", () => {
     expect(linesMovedOutOfFrozen(diff(PLACED, block), frozen, everything)).toEqual([
       { path: PLACED, lines: 4 },
     ]);
+    const spaced = block.flatMap((line) => [line, ""]);
+    expect(linesMovedOutOfFrozen(diff(PLACED, spaced), frozen, oddLinesAreCode)).toEqual([
+      { path: PLACED, lines: 4 },
+    ]);
+  });
+
+  it("doesn't count short lines such as closing braces as moved", () => {
+    const closers = ["}", "})?;", "Ok(())", "}"];
+    const shortDiff = [
+      `--- a/${RELAY}`,
+      `+++ b/${RELAY}`,
+      "@@ -540,4 +539,0 @@",
+      ...closers.map((line) => `-${line}`),
+      "--- /dev/null",
+      `+++ b/${PLACED}`,
+      "@@ -0,0 +1,4 @@",
+      ...closers.map((line) => `+${line}`),
+    ].join("\n");
+    expect(linesMovedOutOfFrozen(shortDiff, frozen, everything)).toEqual([]);
   });
 
   it("leaves a block moved into another frozen file or into test code, and lines that match only one by one", () => {
