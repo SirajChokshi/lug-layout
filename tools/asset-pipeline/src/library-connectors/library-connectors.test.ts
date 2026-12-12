@@ -2,6 +2,7 @@ import {
   CONNECTIVITY_LICENSE,
   CONNECTOR_SOURCE,
   LIBRARY_CONNECTORS_INDEX_FILE,
+  contentDigestOf,
   type LibraryConnectorsPin,
 } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import * as v from "valibot";
 import { afterEach, expect, it } from "vitest";
 import { contentAddressedName } from "../publish.ts";
 import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
@@ -385,31 +387,65 @@ it("the library-connectors pointer's manifest references the pinned index, both 
   );
 });
 
-it("the library-connectors pointer verifies and keeps the previous index an earlier release wrote with fields this release no longer has", async () => {
+it("the library-connectors pointer verifies the previous index an earlier release wrote, and prune keeps every file it names, in top and part fields this release doesn't know too", async () => {
   const store = new MemoryStore();
+  const stored = async (name: string, text: string): Promise<string> => {
+    const addressed = contentAddressedName(name, sha256Hex(text));
+    await store.put(`library-connectors/${addressed}`, new TextEncoder().encode(text));
+    return addressed;
+  };
+  const storedJson = (key: string): unknown => {
+    const bytes = store.objects.get(key);
+    if (bytes === undefined) throw new Error(`${key} is not stored`);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
   const earlier = await assembled(2);
   const current = await assembled(3);
   for (const { out, pin } of [earlier, current]) {
     await uploadPublication(libraryConnectorsPublication, store, out, pin);
   }
-  const earlierBytes = store.objects.get(
-    publicationIndexKey(libraryConnectorsPublication, earlier.pin),
+  const top = v.parse(
+    v.looseObject({ connectors: v.looseObject({ file: v.string() }) }),
+    storedJson(publicationIndexKey(libraryConnectorsPublication, earlier.pin)),
   );
-  if (earlierBytes === undefined) throw new Error("the earlier index");
-  const written: unknown = JSON.parse(new TextDecoder().decode(earlierBytes));
-  if (typeof written !== "object" || written === null) throw new Error("an index object");
-  const olderText = JSON.stringify({ ...written, retiredField: [] });
-  const older = { file: LIBRARY_CONNECTORS_INDEX_FILE, sha256: sha256Hex(olderText) };
-  const olderKey = `library-connectors/${contentAddressedName(older.file, older.sha256)}`;
-  await store.put(olderKey, new TextEncoder().encode(olderText));
+  const packageFile = top.connectors.file;
+  const packageDigest = contentDigestOf(packageFile);
+  if (packageDigest === null) throw new Error(`${packageFile} is not content-addressed`);
+  const packageIndex = v.parse(
+    v.looseObject({ parts: v.record(v.string(), v.nullable(v.looseObject({ file: v.string() }))) }),
+    storedJson(`library-connectors/${packageFile}`),
+  );
+  const part = packageIndex.parts["ldraw:3815c01"];
+  if (part === undefined || part === null) throw new Error("the part's records");
+  const retiredTopFile = await stored("retired/package.json", "named only by a top-level field");
+  const retiredPartFile = await stored("retired/3815c01.json", "named only by a part field");
+  const olderPackage = await stored(
+    packageFile.replace(`.${packageDigest}`, ""),
+    JSON.stringify({
+      ...packageIndex,
+      parts: { ...packageIndex.parts, "ldraw:3815c01": { ...part, retiredFile: retiredPartFile } },
+    }),
+  );
+  const olderText = JSON.stringify({
+    ...top,
+    connectors: { ...top.connectors, file: olderPackage },
+    retiredPackage: { file: retiredTopFile },
+  });
+  const olderIndex = await stored(LIBRARY_CONNECTORS_INDEX_FILE, olderText);
   await store.put(
     libraryConnectorsPointer.key,
-    libraryConnectorsPointer.encode({ current: current.pin.index, previous: older }),
+    libraryConnectorsPointer.encode({
+      current: current.pin.index,
+      previous: { file: LIBRARY_CONNECTORS_INDEX_FILE, sha256: sha256Hex(olderText) },
+    }),
+  );
+  const named = [olderIndex, olderPackage, retiredTopFile, retiredPartFile].map(
+    (file) => `library-connectors/${file}`,
   );
 
   expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
   await pruneUnreferenced(libraryConnectorsPointer, store, false);
-  expect(store.objects.has(olderKey)).toBe(true);
+  expect(named.filter((key) => !store.objects.has(key))).toEqual([]);
   expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
 });
 

@@ -3,6 +3,7 @@ import {
   LibraryBakeBucket,
   LibraryBakeIndex,
   LibraryBakePart,
+  contentDigestOf,
   libraryBakeBucket,
   type LibraryBakePin,
 } from "@brr/schema/bundle";
@@ -549,9 +550,14 @@ it("the library-bake prune keeps the index the bundle the replaced app pins name
   expect([...store.objects.keys()].toSorted()).toEqual(before);
 });
 
-it("the library-bake pointer verifies and keeps the previous index an earlier release wrote with fields this release no longer has", async () => {
+it("the library-bake pointer verifies the previous index an earlier release wrote, and prune keeps every file it names, in index and part fields this release doesn't know too", async () => {
   const store = new MemoryStore();
   const read = (key: string) => store.get(key);
+  const stored = async (name: string, text: string): Promise<string> => {
+    const addressed = contentAddressedName(name, sha256(text));
+    await store.put(`library-bake/${addressed}`, new TextEncoder().encode(text));
+    return addressed;
+  };
   const bakes: { readonly out: string; readonly pin: LibraryBakePin }[] = [];
   for (const version of ["earlier", "current"]) {
     const inputs = await build([[{ id: "ldraw:3001", record: `3001 ${version}` }]]);
@@ -562,21 +568,45 @@ it("the library-bake pointer verifies and keeps the previous index an earlier re
   const [earlier, current] = bakes;
   if (earlier === undefined || current === undefined) throw new Error("two bakes");
   const written = await readIndex(earlier.out);
+  const bucketAt = libraryBakeBucket("ldraw:3001");
+  const bucketFile = written.buckets[bucketAt];
+  const bucketDigest = bucketFile === undefined ? null : contentDigestOf(bucketFile);
+  if (bucketFile === undefined || bucketDigest === null) throw new Error("the part's bucket");
+  const bucket = decodedOrThrow(
+    decode(LibraryBakeBucket, JSON.parse(await readFile(join(earlier.out, bucketFile), "utf8"))),
+    bucketFile,
+  );
+  const part = bucket.parts["ldraw:3001"];
+  if (part === undefined) throw new Error("the part");
+  const retiredIndexFile = await stored("retired/table.json", "named only by an index field");
+  const retiredPartFile = await stored("retired/3001.bin", "named only by a part field");
+  const olderBucket = await stored(
+    bucketFile.replace(`.${bucketDigest}`, ""),
+    JSON.stringify({
+      ...bucket,
+      parts: { ...bucket.parts, "ldraw:3001": { ...part, retiredFile: retiredPartFile } },
+    }),
+  );
   const olderText = JSON.stringify({
     ...written,
-    options: { ...written.options, retiredOption: [] },
+    options: { ...written.options, retiredTable: retiredIndexFile },
+    buckets: written.buckets.with(bucketAt, olderBucket),
   });
-  const older = { file: LIBRARY_BAKE_INDEX, sha256: sha256(olderText) };
-  const olderKey = `library-bake/${contentAddressedName(LIBRARY_BAKE_INDEX, older.sha256)}`;
-  await store.put(olderKey, new TextEncoder().encode(olderText));
+  const olderIndex = await stored(LIBRARY_BAKE_INDEX, olderText);
   await store.put(
     libraryBakePointer.key,
-    libraryBakePointer.encode({ current: current.pin.index, previous: older }),
+    libraryBakePointer.encode({
+      current: current.pin.index,
+      previous: { file: LIBRARY_BAKE_INDEX, sha256: sha256(olderText) },
+    }),
+  );
+  const named = [olderIndex, olderBucket, retiredIndexFile, retiredPartFile].map(
+    (file) => `library-bake/${file}`,
   );
 
   expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
   await pruneUnreferenced(libraryBakePointer, store, false);
-  expect(await store.has(olderKey)).toBe(true);
+  expect(named.filter((key) => !store.objects.has(key))).toEqual([]);
   expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
 });
 
