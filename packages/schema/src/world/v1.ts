@@ -5,7 +5,7 @@ import {
   CatalogRef,
   Count,
   FiniteNumber,
-  LatticeLdu,
+  Ldu,
   QuarterTurn,
   SHARD_FORMAT,
   SafeInteger,
@@ -59,8 +59,8 @@ export const PlacementRecordV1 = v.strictObject(
   {
     ref: CatalogRef,
     color: Count,
-    x: LatticeLdu,
-    z: LatticeLdu,
+    x: Ldu,
+    z: Ldu,
     yPlates: YPlates,
     rot: QuarterTurn,
   },
@@ -129,12 +129,15 @@ export const CoupledVehicleV1 = v.strictObject(
   },
   strictMessage,
 );
-export type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
+type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
 
 export const ConsistRecordV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
+    leadReversed: v.exactOptional(
+      v.literal(true, "is written only when the lead vehicle faces backward"),
+    ),
     track: ConsistPieceV1,
     route: Count,
     reversed: v.boolean(),
@@ -150,6 +153,12 @@ export type ConsistRecordV1 = v.InferOutput<typeof ConsistRecordV1>;
 export const ConsistListV1 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV1), v.minLength(1, "is empty: leave it out instead")),
 );
+
+export function rollingStockCount(consists: ReadonlyArray<ConsistRecordV1> | undefined): number {
+  let models = 0;
+  for (const consist of consists ?? []) models += 1 + (consist.coupled?.length ?? 0);
+  return models;
+}
 
 export function shardTotals(entries: ReadonlyArray<ShardEntryV1>): {
   readonly placements: number;
@@ -263,7 +272,7 @@ function untaggedPiece(piece: TrackRecordV1): TrackRecordV1 {
   };
 }
 
-export function worldShardV1(
+function worldShardV1(
   superChunk: SuperChunk,
   placements: ReadonlyArray<PlacementRecordV1>,
   track: ReadonlyArray<TrackRecordV1>,

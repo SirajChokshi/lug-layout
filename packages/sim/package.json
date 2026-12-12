@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@brr/config": "workspace:*",
+    "@brr/test-fixtures": "workspace:*",
     "@types/node": "22.20.5",
     "typescript": "7.0.2",
     "vitest": "5.1.0"

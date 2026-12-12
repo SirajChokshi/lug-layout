@@ -1,10 +1,6 @@
-import {
-  ImportedTrackParts,
-  TrackPiece,
-  type ImportedTrackPart,
-  type RollingSurface,
-} from "@brr/schema/bundle";
+import { TrackPiece, type ImportedTrackPart, type RollingSurface } from "@brr/schema/bundle";
 import type { ImportTrackContext } from "@brr/catalog";
+import { TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 
 export type ImportTrackInputs = ImportTrackContext;
@@ -14,7 +10,7 @@ export interface PoolWheelset {
   readonly wheelset: number;
 }
 
-export type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
+type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
 
 export interface PlacedTrackPart {
   readonly partId: string;
@@ -68,6 +64,10 @@ function systemOf(row: ImportedTrackPart, partIds: ReadonlyMap<string, string>):
   return system.own === null ? null : (partIds.get(system.own) ?? null);
 }
 
+function measuredAtImport(partId: string): string {
+  return `measured at import from ${partId}, the user's own part, from its own end-face polygons`;
+}
+
 function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null {
   const wire = row.piece;
   if (wire === undefined) return null;
@@ -80,8 +80,13 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
       system,
       joinClass: JOIN_CLASS,
       status: wire.status,
-      connectors: wire.connectors,
+      connectors: wire.connectors.map(({ endFace, ...connector }) =>
+        endFace === undefined
+          ? connector
+          : { ...connector, endFace: { ...endFace, provenance: measuredAtImport(row.partId) } },
+      ),
       routes: wire.routes,
+      size: wire.size,
       partFrame: wire.partFrame,
     }),
     `${row.partId} derived at import`,
@@ -92,7 +97,10 @@ export function importedTrack(
   result: unknown,
   candidates: ReadonlyMap<string, string>,
 ): ImportedTrack {
-  const rows = decodedOrThrow(decode(ImportedTrackParts, result), "imported track");
+  const rows = decodedOrThrow(
+    decode(TrackGeometryResults["import-pieces"], result),
+    "imported track",
+  );
   const parts: ImportedTrackRow[] = rows.map((row) => {
     const partId = candidates.get(row.part);
     if (partId === undefined) throw new Error(`the import asked for no part ${row.part}`);
@@ -146,7 +154,10 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
   return track.parts
     .filter(
       (row) =>
-        row.unreadable !== undefined || (row.faceEnds ?? 0) > 0 || (row.placed ?? []).length > 0,
+        row.unreadable !== undefined ||
+        (row.faceEnds ?? 0) > 0 ||
+        (row.measuredEnds ?? 0) > 0 ||
+        (row.placed ?? []).length > 0,
     )
     .map((row) => {
       const piece = track.pieces.find((derived) => derived.part === row.partId);

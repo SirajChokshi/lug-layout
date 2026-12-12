@@ -1,0 +1,25 @@
+name: Pipeline inputs
+description: Says whether this job runs its whole-library pipeline checks, as the bundle job's run-scope step decided (the decided input). The bundle job skips a library job whose inputs a run doesn't change, so this says true whenever the job runs; it also says true when the bundle job didn't decide, so a run whose scope is unknown checks everything. tools/asset-pipeline/src/run-scope/run-scope.ts holds the rules.
+inputs:
+  decided:
+    description: the bundle job's run-scope output for this job, true or false; empty when the bundle job didn't decide
+    required: false
+    default: ""
+outputs:
+  changed:
+    description: true when the checks have to run
+    value: ${{ steps.decide.outputs.changed }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        DECIDED: ${{ inputs.decided }}
+      run: |
+        if [ "$DECIDED" = false ]; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          echo "This run changes none of the pipeline's inputs against its base, so this job's whole-library checks are left to main, its queue tails and the nightly run." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi

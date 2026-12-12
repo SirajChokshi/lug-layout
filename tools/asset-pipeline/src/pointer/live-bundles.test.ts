@@ -1,17 +1,8 @@
 import { BundleCompiler, BundleIndex, BundleLod, BundleModelEntry } from "@brr/schema/bundle";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { sha256Hex } from "../r2.ts";
 import { liveBundleLibraryBakeIndexes } from "./live-bundles.ts";
 import { partBundlePointer } from "./part-bundle-pointer.ts";
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
 
 const encoder = new TextEncoder();
 
@@ -23,23 +14,14 @@ function libraryBakeIndex(version: string) {
   return { file: "library-bake.json", sha256: sha256Hex(`library-bake ${version}`) };
 }
 
-async function fallbackNaming(version: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "live-bundles-"));
-  roots.push(root);
-  const path = join(root, "bundle-fallback.json");
-  await writeFile(path, JSON.stringify({ manifest_file: manifestFile(version) }));
-  return path;
-}
-
-it("reads the library-bake index every LOD manifest of the current, previous and committed fallback bundles names, skips bundles that name none, and refuses without the pointer or a manifest", async () => {
+it("reads the library-bake index every LOD manifest of the bundles the live app and the app it replaced pin names, skips bundles that name none or that no live app pins, and refuses without the pointer or a manifest", async () => {
   const objects = new Map<string, Uint8Array>();
   const read = async (key: string) => objects.get(key);
-  const fallback = await fallbackNaming("fallback");
-  await expect(liveBundleLibraryBakeIndexes(read, fallback)).rejects.toThrow(
+  await expect(liveBundleLibraryBakeIndexes(read)).rejects.toThrow(
     "current/latest.json is not served",
   );
   const compilers: Record<string, unknown> = {
-    fallback: { file: "brick-compile", libraryBake: libraryBakeIndex("old") },
+    unpinned: { file: "brick-compile", libraryBake: libraryBakeIndex("old") },
     previous: { file: "brick-compile" },
     current: { file: "brick-compile", libraryBake: libraryBakeIndex("new") },
   };
@@ -48,20 +30,17 @@ it("reads the library-bake index every LOD manifest of the current, previous and
       objects.set(`${lod}/${manifestFile(version)}`, encoder.encode(JSON.stringify({ compiler })));
     }
   }
-  const pointer = partBundlePointer(fallback);
+  const pointer = partBundlePointer();
   objects.set(
     pointer.key,
     pointer.encode({ current: manifestFile("current"), previous: manifestFile("previous") }),
   );
 
-  expect(await liveBundleLibraryBakeIndexes(read, fallback)).toEqual([
-    libraryBakeIndex("new"),
-    libraryBakeIndex("old"),
-  ]);
+  expect(await liveBundleLibraryBakeIndexes(read)).toEqual([libraryBakeIndex("new")]);
 
-  objects.delete(`far/${manifestFile("fallback")}`);
-  await expect(liveBundleLibraryBakeIndexes(read, fallback)).rejects.toThrow(
-    `far/${manifestFile("fallback")} is not served`,
+  objects.delete(`far/${manifestFile("previous")}`);
+  await expect(liveBundleLibraryBakeIndexes(read)).rejects.toThrow(
+    `far/${manifestFile("previous")} is not served`,
   );
 });
 
@@ -85,21 +64,25 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "disclaimer",
       "inputs",
       "trackCatalog",
+      "trackBrushes",
       "trackGate",
       "trackShapes",
       "tablePlane",
       "levelCrossing",
+      "pierCourses",
       "compiler",
       "connectors",
       "connectivity",
       "crosswalk",
       "connectorPacks",
+      "catalogPack",
       "partTable",
       "creditTable",
       "thumbnails",
       "rollingDiagnostics",
       "libraryParts",
       "omrSets",
+      "elementExistence",
     ],
     model: [
       "name",
@@ -121,6 +104,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "errata",
       "farMesh",
       "glyph",
+      "realSet",
     ],
     compiler: [
       "file",
@@ -132,6 +116,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "libraryBake",
       "libraryConnectors",
       "shadowLibrary",
+      "libraryFiles",
     ],
   });
 });

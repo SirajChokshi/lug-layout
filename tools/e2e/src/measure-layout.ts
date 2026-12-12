@@ -166,6 +166,8 @@ const PLAN_INPUT = 'input[aria-label="Open a .brrplan.zip plan file"]';
 const WORLD_ARCHIVE = /\.brr\.zip$/u;
 const PLAN_ARCHIVE = /\.brrplan\.zip$/u;
 const LIBRARY_BAKE_ROUTE = "/library-bake/";
+const TRACK_PIECE_SELECTION = "track-piece:";
+const ESCAPES_TO_SELECT = 4;
 const LIBRARY_BAKE_ROOT = fileURLToPath(new URL("../../../.cache/library-bake/", import.meta.url));
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".glb": "model/gltf-binary",
@@ -216,8 +218,25 @@ const { values } = parseArgs({
     "gesture-ms": { type: "string", default: "4000" },
     "hover-ms": { type: "string", default: "15000" },
     repeats: { type: "string", default: "8" },
+    api: { type: "string", default: "webgl2" },
   },
 });
+
+const GRAPHICS_APIS = ["webgl2", "webgpu"] as const;
+type GraphicsApi = (typeof GRAPHICS_APIS)[number];
+
+function graphicsApi(name: string | undefined): GraphicsApi {
+  const api = GRAPHICS_APIS.find((candidate) => candidate === name);
+  if (!api) throw new Error(`--api takes ${GRAPHICS_APIS.join(" or ")}, not ${name}`);
+  return api;
+}
+
+const API = graphicsApi(values.api);
+const WEBGPU_ON_SWIFTSHADER = [
+  "--enable-unsafe-webgpu",
+  "--enable-features=Vulkan",
+  "--use-webgpu-adapter=swiftshader",
+];
 
 interface Memory {
   readonly heapUsedBytes: number;
@@ -226,6 +245,7 @@ interface Memory {
 
 interface TierMeasurement extends Memory {
   readonly tier: string;
+  readonly gpuFrames: GpuFrames;
   readonly placements: number;
   readonly drawCalls: number;
   readonly triangles: number;
@@ -274,12 +294,19 @@ interface EditRow {
 interface EditMeasurement {
   readonly rows: ReadonlyArray<EditRow>;
   readonly refused: ReadonlyArray<string>;
-  readonly hover: { readonly pointerMoveMs: Distribution; readonly frames: FrameTimes };
+  readonly hover: HoverMeasurement;
+  readonly assistHover: HoverMeasurement;
+}
+
+interface HoverMeasurement {
+  readonly pointerMoveMs: Distribution;
+  readonly frames: FrameTimes;
 }
 
 interface WorldMeasurement {
   readonly world: string;
   readonly archive: string;
+  readonly api: string | null;
   readonly placements: number | null;
   readonly open: OpenTimes | null;
   readonly tiers: ReadonlyArray<TierMeasurement>;
@@ -412,8 +439,10 @@ async function measureTier(
   outDir: string,
   reading: HudReading,
 ): Promise<TierMeasurement> {
+  const frames = await gpuFrames(page);
   return {
     tier,
+    gpuFrames: frames,
     placements: count(reading["Placements"]),
     drawCalls: count(reading["Draw calls"]),
     triangles: count(reading["Drawn triangles"]),
@@ -457,7 +486,7 @@ async function reopenWarm(page: Page, baseUrl: string): Promise<OpenTimes> {
     "the world to save",
   );
   const started = Date.now();
-  await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
+  await page.goto(`${baseUrl}?api=${API}&tier=far&dev=1`);
   await page.waitForSelector('.editor[data-status="ready"]', {
     state: "attached",
     timeout: READY_TIMEOUT_MS,
@@ -524,10 +553,16 @@ async function view(page: Page, mode: "plan" | "orbit"): Promise<void> {
 }
 
 async function gpuFrames(page: Page): Promise<GpuFrames> {
+  const previous = (await readHud(page))["Frame time (M), GPU-synced"];
   await page.keyboard.press("m");
   let match: RegExpExecArray | null = null;
+  let measuring = false;
   await until(async () => {
-    match = FRAME_TIME.exec((await readHud(page))["Frame time (M), GPU-synced"] ?? "");
+    const hud = await readHud(page);
+    if (hud["Frame time (M)"] !== undefined) measuring = true;
+    const shown = hud["Frame time (M), GPU-synced"];
+    if (shown === undefined || (!measuring && shown === previous)) return false;
+    match = FRAME_TIME.exec(shown);
     return match !== null;
   }, "the GPU-synced frame measurement");
   const found: RegExpExecArray | null = match;
@@ -702,9 +737,9 @@ class LatencyLog {
   }
 }
 
-async function setPrecise(page: Page): Promise<void> {
+async function setPlacementMode(page: Page, mode: "precise" | "assist"): Promise<void> {
   const control = page.locator('[data-action="placement-mode"]');
-  if ((await control.getAttribute("data-placement-mode")) !== "precise") await control.click();
+  if ((await control.getAttribute("data-placement-mode")) !== mode) await control.click();
 }
 
 function nearestStud(ldu: number): number {
@@ -780,8 +815,37 @@ async function trackCycle(
   for (let press = 0; press < script.track.extensions; press++) {
     if (await log.edit("track commit, W", () => page.keyboard.press("w"))) commits++;
   }
+  await deleteLaidPiece(page, map, log, script);
   for (let undo = 0; undo < commits; undo++) {
     await log.edit("undo track", () => page.keyboard.press("Control+z"));
+  }
+}
+
+async function deleteLaidPiece(
+  page: Page,
+  map: ScreenMap,
+  log: LatencyLog,
+  script: EditScript,
+): Promise<void> {
+  for (
+    let press = 0;
+    press < ESCAPES_TO_SELECT && (await editorAttribute(page, "data-mode")) !== "select";
+    press++
+  ) {
+    await page.keyboard.press("Escape");
+  }
+  const middle = await map.aim({
+    x: (script.track.from.x + script.track.to.x) / 2,
+    z: (script.track.from.z + script.track.to.z) / 2,
+  });
+  await page.mouse.click(middle.sx, middle.sy);
+  const selected = await editorAttribute(page, "data-selection");
+  if (!selected.startsWith(TRACK_PIECE_SELECTION)) {
+    log.refused.push(`delete track: the click selected ${selected || "nothing"}, not a laid piece`);
+    return;
+  }
+  if (await log.edit("delete track", () => page.keyboard.press("Delete"))) {
+    await log.edit("undo track delete", () => page.keyboard.press("Control+z"));
   }
 }
 
@@ -791,7 +855,7 @@ async function hoverHeld(
   map: ScreenMap,
   script: EditScript,
   gestureMs: number,
-): Promise<EditMeasurement["hover"]> {
+): Promise<HoverMeasurement> {
   await page.keyboard.press("Escape");
   await pick(page, script.module.item);
   const { sy } = await map.aim(script.module.at);
@@ -817,13 +881,15 @@ async function measureEdits(
   hoverMs: number,
 ): Promise<EditMeasurement> {
   const map = await zoomOnto(page, script);
-  await setPrecise(page);
+  await setPlacementMode(page, "precise");
   await until(() => meshesSettled(page), "the meshes at the edit site");
   const log = new LatencyLog(page);
   for (let cycle = 0; cycle < repeats; cycle++) await moduleCycle(page, map, log, script);
   for (let cycle = 0; cycle < repeats; cycle++) await trackCycle(page, map, log, script);
   const hover = await hoverHeld(browser, page, map, script, hoverMs);
-  return { rows: log.rows(), refused: log.refused, hover };
+  await setPlacementMode(page, "assist");
+  const assistHover = await hoverHeld(browser, page, map, script, hoverMs);
+  return { rows: log.rows(), refused: log.refused, hover, assistHover };
 }
 
 function stemOf(path: string): string {
@@ -851,6 +917,7 @@ async function measureWorld(
   let row: WorldMeasurement = {
     world,
     archive: basename(archive),
+    api: null,
     placements: null,
     open: null,
     tiers: [],
@@ -870,9 +937,10 @@ async function measureWorld(
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(READY_TIMEOUT_MS);
   try {
-    await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
+    await page.goto(`${baseUrl}?api=${API}&tier=far&dev=1`);
     await page.waitForSelector('.editor[data-status="ready"]', { state: "attached" });
     update({ open: await openArchive(page, archive), placements: await placements(page) });
+    update({ api: (await readHud(page))["API"] ?? null });
     await view(page, "orbit");
     await page.getByRole("button", { name: "Fit all" }).click();
     const cdp = await page.context().newCDPSession(page);
@@ -937,6 +1005,15 @@ function report(rows: ReadonlyArray<WorldMeasurement>): string {
       "|---|---:|---:|---:|",
       ...opens.flatMap(([label, open]) => (open ? [openRow(label, open)] : [])),
       "",
+      `Graphics API: ${row.api ?? "?"}.`,
+      "",
+      "| 3D view | GPU-synced frame (M) median / p95 | Frames |",
+      "|---|---:|---:|",
+      ...row.tiers.map(
+        (tier) =>
+          `| ${tier.tier} tier | ${ms(tier.gpuFrames.medianMs)} / ${ms(tier.gpuFrames.p95Ms)} ms | ${tier.gpuFrames.frames} |`,
+      ),
+      "",
       "| View | Draw calls | Triangles | Chunks near/mid/far | Heap | ArrayBuffers |",
       "|---|---:|---:|---|---:|---:|",
       ...row.tiers.map((tier) => viewRow(`3D, ${tier.tier} tier`, tier)),
@@ -967,6 +1044,10 @@ function report(rows: ReadonlyArray<WorldMeasurement>): string {
         "",
         `While hovering: ${row.edits.hover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.hover.frames.mainThreadJsMs)} ms.${row.edits.refused.length > 0 ? ` Refused: ${row.edits.refused.join("; ")}.` : ""}`,
         "",
+        `Hover with a model held in assist: pointermove handler p50 / p95 / max ${spread(row.edits.assistHover.pointerMoveMs)} ms over ${row.edits.assistHover.pointerMoveMs.count} events.`,
+        "",
+        `While hovering in assist: ${row.edits.assistHover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.assistHover.frames.mainThreadJsMs)} ms.`,
+        "",
       );
     }
     if (row.failure) lines.push(`Stopped: ${row.failure}`, "");
@@ -992,6 +1073,7 @@ async function main(): Promise<void> {
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
       "--enable-precise-memory-info",
+      ...(API === "webgpu" ? WEBGPU_ON_SWIFTSHADER : []),
     ],
   });
   const rows: WorldMeasurement[] = [];

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint, type PlanRect } from "./editor-page.ts";
+import { readZip } from "@brr/storage/zip";
 
 const BOOTH_FILE = "my-ticket-booth.ldr";
 const USER_BOOTH = [
@@ -20,27 +21,17 @@ const TABLE: readonly [LatticePoint, LatticePoint] = [
   { x: 8960, z: 5760 },
 ];
 const BOOTH_ON_THE_FRONT_EDGE: LatticePoint = { x: 6560, z: 5440 };
-
-type VenueList = "rooms" | "obstacles" | "aisles";
+const AISLE_BEHIND: readonly [LatticePoint, LatticePoint] = [
+  { x: 4160, z: 1920 },
+  { x: 8960, z: 3840 },
+];
+const AISLE_IN_FRONT: readonly [LatticePoint, LatticePoint] = [
+  { x: 4160, z: 5760 },
+  { x: 8960, z: 8000 },
+];
 
 function mmRect(x: number, z: number, width: number, depth: number): PlanRect {
   return { x, z, width, depth };
-}
-
-async function addVenueItem(
-  page: Page,
-  list: VenueList,
-  rect: Partial<PlanRect>,
-  choice?: string,
-): Promise<void> {
-  await page.locator(`[data-action="add-${list}"]`).click();
-  const item = page.locator(`[data-venue="${list}"]`).last();
-  if (choice !== undefined) await item.locator("select").selectOption(choice);
-  for (const [key, value] of Object.entries(rect)) {
-    const field = item.locator(`input[name$="-${key}"]`);
-    await field.fill(String(value));
-    await field.press("Enter");
-  }
 }
 
 function withoutId<T extends { readonly id: string }>({ id: _id, ...rest }: T) {
@@ -75,9 +66,13 @@ async function tablePlanSheet(
     sheets.getByRole("button", { name: "Download sheet" }).click(),
   ]);
   const name = file.suggestedFilename();
-  const svg = await readFile(await file.path(), "utf8");
-  await writeFile(test.info().outputPath(name), svg);
-  return { file: name, svg };
+  const bytes = await readFile(await file.path());
+  await writeFile(test.info().outputPath(name), bytes);
+  if (!name.endsWith(".zip")) return { file: name, svg: new TextDecoder().decode(bytes) };
+  const zip = await readZip(bytes);
+  if (!zip.ok) throw new Error(`${name} is not a readable zip`);
+  const pages = [...zip.value.values()].map((entry) => new TextDecoder().decode(entry));
+  return { file: name, svg: pages.join("\n") };
 }
 
 function venueOnSheet({ file, svg }: { readonly file: string; readonly svg: string }) {
@@ -98,7 +93,7 @@ async function shot(editor: EditorPage, page: Page, name: string): Promise<void>
   await page.screenshot({ path: test.info().outputPath(name) });
 }
 
-test("a venue's room rectangles, pillar, door, power point and public and crew aisles are drawn on the plan and on its printed table plan by kind and side, saved with the plan, and a user's own model is reached from the crew aisles alone", async ({
+test("a venue's room rectangles, pillar, door, power point and the aisles drawn on the plan canvas flush behind and in front of the table are drawn on the plan and on its printed table plan by kind and side, saved with the plan, and a user's own model is reached from the crew aisles alone", async ({
   page,
 }) => {
   const boothFile = test.info().outputPath(BOOTH_FILE);
@@ -118,13 +113,14 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
   await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
   const beforeVenue = await rowsOf(editor);
 
-  await addVenueItem(page, "rooms", {});
-  await addVenueItem(page, "rooms", { width: 1200, depth: 1600, x: 4000 });
-  await addVenueItem(page, "obstacles", {});
-  await addVenueItem(page, "obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
-  await addVenueItem(page, "obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
-  await addVenueItem(page, "aisles", { x: 640, z: 0, width: 1920, depth: 768 });
-  await addVenueItem(page, "aisles", { x: 640, z: 1536, width: 1920, depth: 900 }, "public");
+  await editor.addVenueItem("rooms", {});
+  await editor.addVenueItem("rooms", { width: 1200, depth: 1600, x: 4000 });
+  await editor.addVenueItem("obstacles", {});
+  await editor.addVenueItem("obstacles", { x: 3600, z: 2900, width: 400, depth: 100 }, "door");
+  await editor.addVenueItem("obstacles", { x: 700, z: 800, width: 100, depth: 100 }, "power");
+  await editor.drawAisles([AISLE_BEHIND, AISLE_IN_FRONT]);
+  const drawnAisles = (await venueOf(editor)).aisles;
+  await editor.editVenueItem("aisles", 1, { depth: 900 }, "public");
   await editor.saved();
   const publicFront = { venue: await venueOf(editor), rows: await rowsOf(editor) };
   await page.locator('.plan-panel [data-action="view-plan"]').click();
@@ -156,10 +152,14 @@ test("a venue's room rectangles, pillar, door, power point and public and crew a
       { name: "Aisle 2", rect: mmRect(640, 1536, 1920, 900), side: "public" },
     ],
   };
-  expect({ beforeVenue, publicFront, tablePlan, crewBothSides }).toEqual({
+  expect({ beforeVenue, drawnAisles, publicFront, tablePlan, crewBothSides }).toEqual({
     beforeVenue: [],
+    drawnAisles: [
+      { name: "Aisle 1", rect: mmRect(640, 0, 1920, 768), side: "crew" },
+      { name: "Aisle 2", rect: mmRect(640, 1536, 1920, 896), side: "crew" },
+    ],
     tablePlan: {
-      file: "World-1.plan-1.table-plan-fit-a3.svg",
+      file: expect.stringMatching(/^World-1\.plan-1\.table-plan-fit-a3\.svg(?:\.zip)?$/u),
       areas: ["aisle crew", "aisle public", "obstacle pillar", "obstacle door", "obstacle power"],
       hatches: 2,
       aisleLabels: ["Aisle 1 · crew", "Aisle 2 · public"],

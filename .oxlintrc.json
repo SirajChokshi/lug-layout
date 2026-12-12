@@ -8,11 +8,13 @@
   },
   "rules": {
     "brr/no-comments": "error",
+    "brr/no-interface-merge": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-type-imports": "error",
     "import/no-default-export": "error",
     "no-console": "error",
+    "no-underscore-dangle": ["error", { "allow": ["_onChange"] }],
     "react/react-in-jsx-scope": "off"
   },
   "overrides": [
@@ -30,6 +32,70 @@
     },
     {
       "files": [
+        "packages/domain/src/**/*.ts",
+        "packages/client/src/**/*.ts",
+        "packages/import/src/**/*.ts",
+        "packages/catalog/src/**/*.ts",
+        "packages/schema/src/**/*.ts",
+        "packages/sim/src/**/*.ts",
+        "packages/workers/*/src/**/*.ts"
+      ],
+      "rules": {
+        "brr/no-mils": "error",
+        "brr/no-part-numbers": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/**/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "apps/*/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "tools/asset-pipeline/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/engine-in-rust": ["error", { "ratchet": "tools/oxlint-plugin/engine-ratchet.json" }]
+      }
+    },
+    {
+      "files": [
+        "packages/client/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/ui/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/render/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "apps/web/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/layout-kernel-off-main-thread": [
+          "error",
+          { "workerHost": "packages/workers/layout-worker/package.json" }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/domain/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/math/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/schema/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/catalog/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/storage/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/rpc/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/layout-kernel-off-main-thread": [
+          "error",
+          { "workerHost": "packages/workers/layout-worker/package.json", "scope": "shared" }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*test-support*.ts"],
+      "rules": {
+        "brr/no-mils": "off",
+        "brr/no-part-numbers": "off",
+        "brr/engine-in-rust": "off",
+        "brr/layout-kernel-off-main-thread": "off"
+      }
+    },
+    {
+      "files": [
         "**/*.config.ts",
         "tools/oxlint-plugin/src/index.ts",
         "apps/catalog-api/src/index.ts"
@@ -39,10 +105,5 @@
       }
     }
   ],
-  "ignorePatterns": [
-    "**/dist/**",
-    "**/node_modules/**",
-    "**/coverage/**",
-    "packages/compile-wasm/**"
-  ]
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/coverage/**"]
 }

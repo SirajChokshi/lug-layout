@@ -19,6 +19,7 @@ import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { EDITOR, EDITOR_CAMERA } from "../src/tokens.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WINDOW_FRAMES = 2_000;
@@ -59,6 +60,7 @@ class FrameBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -75,9 +77,11 @@ class FrameBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -85,8 +89,10 @@ class FrameBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -199,7 +205,13 @@ function settle(): Promise<void> {
 async function startEditor(backend: FrameBackend) {
   Object.assign(globalThis, { requestAnimationFrame: scheduleFrame });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
@@ -218,8 +230,8 @@ async function startEditor(backend: FrameBackend) {
 }
 
 function pumpUntilStatsPublished(editor: IEditor, camera: IEditorCamera, moving: boolean): void {
-  const before = editor.snapshot().stats;
-  while (editor.snapshot().stats === before) pump(1, camera, moving);
+  const before = editor.frameStats();
+  while (editor.frameStats() === before) pump(1, camera, moving);
 }
 
 async function measureOnce(
@@ -243,14 +255,14 @@ async function measureOnce(
   }
   const windowAllocations = new Float64Array(WINDOWS);
   pumpUntilStatsPublished(editor, camera, row.moving);
-  const statsBefore = editor.snapshot().stats;
+  const statsBefore = editor.frameStats();
   const startMs = realNow();
   const probe = windowBytes(PROBE_FRAMES, camera, row.moving);
   for (let window = 0; window < WINDOWS; window++) {
     windowAllocations[window] = windowBytes(WINDOW_FRAMES, camera, row.moving) - probe;
   }
   const endMs = realNow();
-  const crossedPublication = editor.snapshot().stats !== statsBefore;
+  const crossedPublication = editor.frameStats() !== statsBefore;
   await settle();
   observer.disconnect();
   if (crossedPublication) return null;

@@ -1,0 +1,49 @@
+{
+  "reply": {
+    "status": "rides",
+    "wheelsets": [
+      {
+        "contacts": [{"denominator":"1","numerator":"336"}],
+        "wheelset": {
+          "at": [0,0],
+          "axis": 0,
+          "centreHalves": 0,
+          "wheels": [
+            {
+              "flange": {"from":-736,"radius":464,"to":-704},
+              "tread": {"from":-832,"radii":[336,336],"to":-736}
+            },
+            {
+              "flange": {"from":704,"radius":464,"to":736},
+              "tread": {"from":736,"radii":[336,336],"to":832}
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "heads": [
+        {
+          "bands": [
+            {
+              "inner": {"denominator":"8","numerator":"379"},
+              "outer": {"denominator":"8","numerator":"429"}
+            }
+          ]
+        }
+      ],
+      "op": "wheelsetRides",
+      "surfaces": [
+        {"at":[0,0],"axis":0,"from":-832,"radii":[336,336],"source":"measured","to":-736},
+        {"at":[0,0],"axis":0,"from":-736,"radii":[464,464],"source":"measured","to":-704},
+        {"at":[0,0],"axis":0,"from":-704,"radii":[40,40],"source":"measured","to":704},
+        {"at":[0,0],"axis":0,"from":704,"radii":[464,464],"source":"measured","to":736},
+        {"at":[0,0],"axis":0,"from":736,"radii":[336,336],"source":"measured","to":832}
+      ]
+    },
+    "segments": {}
+  }
+}

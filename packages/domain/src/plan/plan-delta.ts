@@ -2,6 +2,7 @@ import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE } from "./plan-rules.ts";
 import { BOX_READ } from "./plan-rows.ts";
 import type { PlanShape } from "./plan-shape.ts";
+import { NO_MEETINGS } from "./seam-meetings.ts";
 import { TrackIssueRows } from "./track-issue-rows.ts";
 import type { TrackOutline } from "./track-outline.ts";
 import type { CarriedTrack } from "./plan-rules.ts";
@@ -41,6 +42,7 @@ export class PlanDelta {
   writeKind = new Uint8Array(INITIAL_ENTRIES);
   writeSegment = new Uint8Array(INITIAL_ENTRIES);
   writeSource = new Int32Array(INITIAL_ENTRIES);
+  writeRank = new Int32Array(INITIAL_ENTRIES);
   chunkKey = new Float64Array(INITIAL_ENTRIES);
   slot = new Int32Array(INITIAL_ENTRIES);
   labelKind = new Uint8Array(INITIAL_ENTRIES);
@@ -52,6 +54,7 @@ export class PlanDelta {
   readonly shape: Array<PlanShape | null> = [];
   readonly outline: Array<TrackOutline | null> = [];
   readonly carried: Array<CarriedTrack | null> = [];
+  readonly meetings: Float64Array[] = [];
   readonly ref: string[] = [];
   readonly labelBase: string[] = [];
   readonly original: unknown[] = [];
@@ -109,6 +112,7 @@ export class PlanDelta {
     this.writeKind[at] = kind;
     this.writeSegment[at] = segment;
     this.writeSource[at] = source;
+    this.writeRank[at] = source;
     this.slot[at] = slot;
     this.ref[at] = ref;
     this.labelKind[at] = labelKind;
@@ -117,6 +121,7 @@ export class PlanDelta {
     this.shape[at] = null;
     this.outline[at] = null;
     this.carried[at] = null;
+    this.meetings[at] = NO_MEETINGS;
     clearFacts(this.facts, at * FACT_STRIDE);
     this.original[at] = undefined;
     this.caught[at] = undefined;
@@ -133,6 +138,7 @@ export class PlanDelta {
     this.writeKind = roomUint8(this.writeKind, entries);
     this.writeSegment = roomUint8(this.writeSegment, entries);
     this.writeSource = roomInt32(this.writeSource, entries);
+    this.writeRank = roomInt32(this.writeRank, entries);
     this.chunkKey = roomFloat64(this.chunkKey, entries);
     this.slot = roomInt32(this.slot, entries);
     this.labelKind = roomUint8(this.labelKind, entries);

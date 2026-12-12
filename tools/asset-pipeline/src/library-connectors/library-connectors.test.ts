@@ -30,6 +30,7 @@ import { CA_LICENSE_LINES } from "../verify/license-audit.ts";
 const [PART_LICENSE = ""] = CA_LICENSE_LINES;
 const NON_CA_LICENSE = "Not redistributable : see NonCAreadme.txt";
 const VOCABULARY = "a".repeat(64);
+const RACING_PARTS = 1000;
 const ldraw = { kind: "github-mirror" as const, repo: "owner/ldraw", commit: "abc", root: "ldraw" };
 const shadow = { kind: "github-archive" as const, repo: "owner/shadow", commit: "def", root: "" };
 const directories: string[] = [];
@@ -115,6 +116,79 @@ async function assembled(
   return { out, pin };
 }
 
+async function recordsBuild(parts: number): Promise<string> {
+  const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
+  directories.push(build);
+  for (const pkg of ["connectivity", "connectors"]) await mkdir(join(build, pkg));
+  const listing = [];
+  for (let part = 0; part < parts; part++) {
+    const stem = `p${part}`;
+    const id = `ldraw:${stem}`;
+    await writeFile(
+      join(build, "connectivity", `${stem}.json`),
+      JSON.stringify(record(id, CONNECTIVITY_LICENSE, CONNECTOR_SOURCE.shadow, 0)),
+    );
+    await writeFile(
+      join(build, "connectors", `${stem}.json`),
+      JSON.stringify(record(id, PART_LICENSE, CONNECTOR_SOURCE.inferred, 0)),
+    );
+    listing.push({
+      part: id,
+      path: `parts/${stem}.dat`,
+      license: PART_LICENSE,
+      connectivity: `connectivity/${stem}.json`,
+      connectors: `connectors/${stem}.json`,
+    });
+  }
+  await writeFile(
+    join(build, "parts-0-of-1.jsonl"),
+    listing.map((line) => JSON.stringify(line)).join("\n"),
+  );
+  return build;
+}
+
+it("leaves one whole set of records when two assemblies into the same directory run at once", async () => {
+  const build = await recordsBuild(RACING_PARTS);
+  const parent = await mkdtemp(join(tmpdir(), "brr-library-race-"));
+  directories.push(parent);
+  const out = join(parent, "library-connectors");
+  const assemble = () =>
+    assembleLibraryConnectors({ build, out, ldraw, shadow, sectionVocabulary: VOCABULARY });
+
+  const firstRun = assemble();
+  const settled = { first: false };
+  void firstRun.finally(() => (settled.first = true)).catch(() => undefined);
+  while (!settled.first && (await filesUnder(parent).catch(() => [])).length < RACING_PARTS / 4) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  const [first, second] = await Promise.all([firstRun, assemble()]);
+
+  const index = JSON.parse(await readFile(join(out, LIBRARY_CONNECTORS_INDEX_FILE), "utf8"));
+  const packageFiles = await Promise.all(
+    (["connectivity", "connectors"] as const).map(async (pkg) => {
+      const packageIndex = JSON.parse(await readFile(join(out, index[pkg].file), "utf8"));
+      return Object.values<{ file: string }>(packageIndex.parts).map(({ file }) => file);
+    }),
+  );
+  expect({
+    second,
+    records: first.records,
+    files: (await filesUnder(out)).toSorted(),
+    beside: await readdir(parent),
+  }).toEqual({
+    second: first,
+    records: { connectivity: RACING_PARTS, connectors: RACING_PARTS },
+    files: [
+      LIBRARY_CONNECTORS_INDEX_FILE,
+      contentAddressedName(LIBRARY_CONNECTORS_INDEX_FILE, first.index.sha256),
+      index.connectivity.file,
+      index.connectors.file,
+      ...packageFiles.flat(),
+    ].toSorted(),
+    beside: ["library-connectors"],
+  });
+});
+
 it("publishes each part's records under their content addresses, whatever licence the part names, and stamps the connector records with the section vocabulary", async () => {
   const { out, pin } = await assembled();
 
@@ -142,6 +216,58 @@ it("publishes each part's records under their content addresses, whatever licenc
     expect(file).toMatch(new RegExp(`^${pkg}/3815c01\\.[0-9a-f]{16}\\.json$`, "u"));
     expect(JSON.parse(await readFile(join(out, file), "utf8")).sectionVocabulary).toBe(stamped);
   }
+});
+
+it("assembles a byte-identical index whatever locale the pipeline runs in", async () => {
+  const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
+  directories.push(build);
+  const listing = ["ldraw:3hx", "ldraw:3chx", "ldraw:3cz"].map((part) => ({
+    part,
+    path: `parts/${part.slice("ldraw:".length)}.dat`,
+    license: PART_LICENSE,
+    connectivity: null,
+    connectors: null,
+  }));
+  await writeFile(
+    join(build, "parts-0-of-1.jsonl"),
+    listing.map((line) => JSON.stringify(line)).join("\n"),
+  );
+  const assembleScript = [
+    `const { assembleLibraryConnectors } = await import("./src/library-connectors/assemble.ts");`,
+    `const pin = await assembleLibraryConnectors(JSON.parse(process.env.BRR_ASSEMBLE));`,
+    `process.stdout.write(pin.index.sha256);`,
+  ].join("\n");
+  const indexHashIn = async (locale: string): Promise<string> => {
+    const out = await mkdtemp(join(tmpdir(), "brr-library-out-"));
+    directories.push(out);
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "--eval", assembleScript],
+      {
+        cwd: toolRoot,
+        env: {
+          ...process.env,
+          LANG: locale,
+          LC_ALL: locale,
+          BRR_ASSEMBLE: JSON.stringify({
+            build,
+            out,
+            ldraw,
+            shadow,
+            sectionVocabulary: VOCABULARY,
+          }),
+        },
+      },
+    );
+    return stdout;
+  };
+
+  const english = await indexHashIn("C.UTF-8");
+  const czech = await indexHashIn("cs_CZ.UTF-8");
+
+  expect(english).toMatch(/^[0-9a-f]{64}$/u);
+  expect(czech).toBe(english);
 });
 
 class RecordingStore implements ObjectStore {
@@ -295,7 +421,7 @@ it("prune keeps the current and previous indexes and every record they share, de
   expect([...store.objects.keys()].toSorted()).toEqual(before);
 });
 
-it("the library-connectors prune keeps the index a live bundle manifest names beyond its own current and previous, and refuses while a named index is missing", async () => {
+it("the library-connectors prune keeps the index the bundle the replaced app pins names beyond its own current and previous, and refuses while a named index is missing", async () => {
   const store = new MemoryStore();
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4, 5]) {
@@ -303,16 +429,12 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
     await uploadPublication(libraryConnectorsPublication, store, out, pin);
     pins.push(pin);
   }
-  const [fallbackPin, firstPin, secondPin, thirdPin] = pins;
-  if (!fallbackPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
-  const root = await mkdtemp(join(tmpdir(), "brr-library-live-"));
-  directories.push(root);
-  const fallbackPath = join(root, "bundle-fallback.json");
+  const [replacedPin, firstPin, secondPin, thirdPin] = pins;
+  if (!replacedPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
   const manifests = {
-    fallback: "manifest.0000000000000001.json",
+    replaced: "manifest.0000000000000001.json",
     current: "manifest.0000000000000002.json",
   };
-  await writeFile(fallbackPath, JSON.stringify({ manifest_file: manifests.fallback }));
   const nameIndex = async (manifest: string, index: LibraryConnectorsPin["index"]) => {
     for (const lod of ["standard", "low", "far"]) {
       await store.put(
@@ -321,13 +443,16 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
       );
     }
   };
-  await nameIndex(manifests.fallback, fallbackPin.index);
+  await nameIndex(manifests.replaced, replacedPin.index);
   await nameIndex(manifests.current, thirdPin.index);
-  const bundle = partBundlePointer(fallbackPath);
-  await store.put(bundle.key, bundle.encode({ current: manifests.current, previous: null }));
+  const bundle = partBundlePointer();
+  await store.put(
+    bundle.key,
+    bundle.encode({ current: manifests.current, previous: manifests.replaced }),
+  );
   const adapter = {
     ...libraryConnectorsPointer,
-    retained: () => liveBundleLibraryConnectorsIndexes(store.read, fallbackPath),
+    retained: () => liveBundleLibraryConnectorsIndexes(store.read),
   };
   for (const pin of [firstPin, secondPin, thirdPin]) await movePointer(adapter, store, pin.index);
   const keys = async (pin: LibraryConnectorsPin) => {
@@ -335,7 +460,7 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
     return [...indexes, ...files.map((file) => file.key)];
   };
   const kept = new Set([
-    ...(await keys(fallbackPin)),
+    ...(await keys(replacedPin)),
     ...(await keys(secondPin)),
     ...(await keys(thirdPin)),
   ]);
@@ -345,10 +470,10 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
   const outcome = await pruneUnreferenced(adapter, store, false);
 
   expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(firstOnly.toSorted());
-  expect((await keys(fallbackPin)).every((key) => store.objects.has(key))).toBe(true);
+  expect((await keys(replacedPin)).every((key) => store.objects.has(key))).toBe(true);
   expect((await pruneUnreferenced(adapter, store, false)).deleted).toBe(0);
 
-  await nameIndex(manifests.fallback, firstPin.index);
+  await nameIndex(manifests.replaced, firstPin.index);
   const before = [...store.objects.keys()].toSorted();
   await expect(pruneUnreferenced(adapter, store, false)).rejects.toThrow("is not stored");
   expect([...store.objects.keys()].toSorted()).toEqual(before);
