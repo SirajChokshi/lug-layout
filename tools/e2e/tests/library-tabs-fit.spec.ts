@@ -6,7 +6,6 @@ const LIBRARY_COLUMN_PX = 248;
 const SEARCHES = ["plate", "brick", "32", "red"] as const;
 const TABS_WITH_FAVOURITES = 7;
 const MATCHES = /, (?:no matches|(?<count>[\d,]+) match(?:es)?)$/u;
-const NAME_ONLY = /^[A-Z][a-z]+$/u;
 
 interface TabView {
   readonly tab: string;
@@ -42,8 +41,7 @@ function tabViews(page: Page): Promise<ReadonlyArray<TabView>> {
   });
 }
 
-function matchCount(name: string): number | null {
-  if (NAME_ONLY.test(name)) return null;
+function matchCount(name: string): number {
   const groups = MATCHES.exec(name)?.groups;
   if (groups === undefined) throw new Error(`"${name}" doesn't say how many matches`);
   return Number((groups["count"] ?? "0").replaceAll(",", ""));
@@ -82,8 +80,8 @@ test("at the compact 248 px column, the library's seven tabs fit one row, the se
       ).toHaveAccessibleName(view.name);
       expect({ tab: view.tab, shown: view.shownCount, dot: view.dot }, query).toEqual({
         tab: view.tab,
-        shown: view.selected && count !== null && count > 0 ? count : null,
-        dot: !view.selected && count !== null && count > 0,
+        shown: view.selected && count > 0 ? count : null,
+        dot: !view.selected && count > 0,
       });
     }
   }
