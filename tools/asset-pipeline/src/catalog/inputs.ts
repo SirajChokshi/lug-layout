@@ -23,8 +23,6 @@ import type {
 const LDCONFIG = "LDConfig.ldr";
 const LDRAW_STICKER_CATEGORY = "Sticker";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
-const REBRICKABLE_DUMP_SOURCE = "rebrickable-dump";
-const PARTS_FILE = "parts.csv.gz";
 const REBRICKABLE_COLORS_SOURCE = "rebrickable-colors-api";
 const COLORS_FILE = "colors.json";
 const LDRAW_PART_FOLDER = "parts";
@@ -37,6 +35,9 @@ const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
 const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
 const INVENTORY_ID_COLUMN = "inventory_id";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
+const PART_CATEGORIES_FILE = "part_categories.csv.gz";
+const PART_DUMP_SOURCE = "rebrickable-dump";
+const PARTS_FILE = "parts.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
@@ -75,7 +76,7 @@ export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSou
   return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
-export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
+function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
 }
 
@@ -83,7 +84,7 @@ export async function readRebrickableParts(
   lock: CatalogLock,
   catalogRoot: string,
 ): Promise<ReadonlyArray<CsvRecord>> {
-  return readGzipCsv(sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE));
+  return readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
 }
 
 function pinnedFile(lock: CatalogLock, name: string, file: string): string {
@@ -99,7 +100,7 @@ export function compositionPins(lock: CatalogLock): CompositionPins {
     throw new Error(`catalog ${LDRAW_ARCHIVE_SOURCE} pins no file`);
   }
   return {
-    parts: pinnedFile(lock, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
+    parts: pinnedFile(lock, PART_DUMP_SOURCE, PARTS_FILE),
     colors: pinnedFile(lock, REBRICKABLE_COLORS_SOURCE, COLORS_FILE),
     ldraw: {
       commit: archive.source.commit,
@@ -112,9 +113,7 @@ export async function readPartCategories(
   lock: CatalogLock,
   catalogRoot: string,
 ): Promise<ReadonlyMap<string, string>> {
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
 }
 
@@ -156,6 +155,23 @@ export async function readElementsAndRelationships(
     ),
   );
   return { elements: elements ?? [], relationships: relationships ?? [] };
+}
+
+export async function readPartGroups(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const [parts, categories] = await Promise.all([
+    readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE)),
+    readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, PART_CATEGORIES_FILE)),
+  ]);
+  const names = new Map(categories.map((row) => [row["id"] ?? "", row["name"] ?? ""]));
+  const groups = new Map<string, string>();
+  for (const row of parts) {
+    const name = names.get(row["part_cat_id"] ?? "");
+    if (name !== undefined && name !== "") groups.set(row["part_num"] ?? "", name);
+  }
+  return groups;
 }
 
 export async function readSetCatalog(
@@ -294,9 +310,7 @@ export async function readCrosswalkInputs(
       await readFile(sourceFile(lock, catalogRoot, REBRICKABLE_COLORS_SOURCE, COLORS_FILE), "utf8"),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, REBRICKABLE_DUMP_SOURCE, PARTS_FILE),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   const ldrawParts = await ldrawPartFacts(archivePath, pin);
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),

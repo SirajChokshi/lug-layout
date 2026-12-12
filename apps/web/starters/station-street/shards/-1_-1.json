@@ -1,0 +1,16 @@
+{
+  "format": "brr.shard",
+  "placements": [
+    {
+      "color": 0,
+      "ref": "import:8f0721b51d7ed888b9c9a4a02d5a6420cca1d94fa0a487956be10cd40d96f178",
+      "rot": 0,
+      "x": -200,
+      "yPlates": 0,
+      "z": -200
+    }
+  ],
+  "schemaVersion": 2,
+  "superChunk": [-1, -1],
+  "track": []
+}

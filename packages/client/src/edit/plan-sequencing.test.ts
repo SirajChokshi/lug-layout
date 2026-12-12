@@ -32,6 +32,10 @@ import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GROUND_PARTS = ["ldraw:3811", "ldraw:30225b"];
@@ -108,7 +112,7 @@ class Sequence {
   readonly next: () => number;
   readonly history = new EditHistory(new World());
   readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
-  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   readonly plansBackend = new RecordingBackend();
   readonly plans = withRegions(new PlanService(this.plansBackend));
   readonly delta = new PlanDelta();

@@ -2,9 +2,12 @@ import type { BundleSource, LibraryEndFaces, PlacedCatalogTrack } from "@brr/sch
 import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const LIBRARY_END_FACES = "tools/asset-pipeline/library-end-faces.json";
 
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const TRACK_GEOMETRY = join(REPO_ROOT, "target", "release", "track-geometry");
 const PARTS_FOLDER = "parts";
 const SUBPARTS_FOLDER = "s";
 const PART_FILE = /\.dat$/iu;
@@ -32,12 +35,11 @@ async function partNames(libraryRoot: string): Promise<ReadonlyArray<string>> {
 }
 
 function surveyShard(
-  binary: string,
   request: { readonly roots: ReadonlyArray<string>; readonly catalogParts: ReadonlyArray<string> },
   parts: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<SurveyRow>> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(TRACK_GEOMETRY, [], { stdio: ["pipe", "pipe", "inherit"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.on("error", reject);
@@ -62,7 +64,6 @@ function libraryReference(id: string): string {
 }
 
 export interface SurveyInputs {
-  readonly binary: string;
   readonly libraryRoot: string;
   readonly ldraw: BundleSource;
   readonly catalogParts: ReadonlyArray<string>;
@@ -80,7 +81,7 @@ export async function surveyEndFaces(inputs: SurveyInputs): Promise<LibraryEndFa
   const rows = (
     await Promise.all(
       Array.from({ length: inputs.shards }, (_, shard) =>
-        surveyShard(inputs.binary, request, names.slice(shard * size, (shard + 1) * size)),
+        surveyShard(request, names.slice(shard * size, (shard + 1) * size)),
       ),
     )
   ).flat();

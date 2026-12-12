@@ -5,9 +5,12 @@ import type { DrawItem } from "./draw-list.ts";
 import { TILED_SCALE_DENOMINATORS } from "./drawing-scale.ts";
 import type { OrientationChoice, PageSize, PaperId } from "./paper.ts";
 import type { SheetLayerId } from "./plan-drawing.ts";
+import type { SheetArea } from "./sheet-areas.ts";
 
 export interface SheetPage {
   readonly name: string;
+  readonly description?: string;
+  readonly sheet?: string;
   readonly size: PageSize;
   readonly items: ReadonlyArray<DrawItem>;
 }
@@ -159,6 +162,7 @@ export type SheetContent = "placements" | "tables";
 export interface SheetSelection {
   readonly name: string;
   readonly content: SheetContent;
+  readonly area: SheetArea;
   readonly layers: ReadonlyArray<SheetLayerId>;
 }
 

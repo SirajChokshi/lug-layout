@@ -16,9 +16,10 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import * as v from "valibot";
+import { replaceDirectory } from "../catalog/run-directory.ts";
 import { contentAddressedName } from "../publish.ts";
 
 export const LIBRARY_BAKE_INDEX = "library-bake.json";
@@ -137,9 +138,11 @@ async function writeBuckets(
 }
 
 export async function assembleLibraryBake(inputs: LibraryBakeInputs): Promise<LibraryBakePin> {
-  const { build, out, source, options } = inputs;
-  await rm(out, { recursive: true, force: true });
-  await mkdir(out, { recursive: true });
+  return replaceDirectory(inputs.out, (staging) => assembleInto(staging, inputs));
+}
+
+async function assembleInto(out: string, inputs: LibraryBakeInputs): Promise<LibraryBakePin> {
+  const { build, source, options } = inputs;
   const parts: Record<string, LibraryBakePart> = {};
   const diagnostics: DiagnosticsRows = {};
   const failed: Record<string, string> = {};

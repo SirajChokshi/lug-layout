@@ -24,7 +24,7 @@ interface Plane {
   maxY: number;
 }
 
-export function bundleTriangles(polygons: ReadonlyArray<PlacedPolygon>): Triangle3[] {
+function bundleTriangles(polygons: ReadonlyArray<PlacedPolygon>): Triangle3[] {
   const triangles: Triangle3[] = [];
   for (const { vertices } of polygons) {
     const points = vertices.map(([x, y, z]): Point3 => [x, -y + 0, -z + 0]);

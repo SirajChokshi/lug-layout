@@ -4,10 +4,13 @@
   "tasks": {
     "build": {
       "inputs": [
+        "src/**",
+        "!src/**/*.test.ts",
         "$TURBO_ROOT$/crates/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
-        "$TURBO_ROOT$/rust-toolchain.toml"
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/tools/cargo-reproducible.sh"
       ],
       "outputs": ["dist/**"],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]

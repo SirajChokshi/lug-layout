@@ -29,8 +29,10 @@ export class MirroredGeometries {
   private readonly twins = new WeakMap<BufferGeometry, BufferGeometry>();
 
   of(geometry: BufferGeometry): BufferGeometry {
-    const known = this.twins.get(geometry);
-    if (known) return known;
+    return this.twins.get(geometry) ?? this.twinFor(geometry);
+  }
+
+  private twinFor(geometry: BufferGeometry): BufferGeometry {
     const twin = twinOf(geometry);
     this.twins.set(geometry, twin);
     const disposeTwin = (): void => {

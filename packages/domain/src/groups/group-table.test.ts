@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   GroupTable,
   groupingChange,
+  relabellingChange,
   ungroupingChange,
   type GroupMembers,
   type GroupTagged,
@@ -189,5 +190,34 @@ describe("grouping and ungrouping", () => {
     expect(
       after.map(({ member, group }) => (restored.has(member) ? restored.get(member) : group)),
     ).toEqual(start.map(({ group }) => group));
+  });
+});
+
+describe("group names and owners", () => {
+  it("renames a group and gives it an owner as a label change that retags nothing, keeps the owner of a group whose parent is ungrouped, and refuses a blank name", () => {
+    const groups = table([STATION, { ...PLATFORM, owner: 4 }, LAMP]);
+    const relabelled = relabellingChange<string>(groups, 2, { name: " Main station ", owner: 1 });
+    const ungrouped = ungroupingChange(groups, members([loose("platform", 5)]));
+    const blank = relabellingChange<string>(groups, 2, { name: "   ", owner: null });
+
+    expect({
+      relabelled: relabelled.ok && {
+        action: relabelled.value.action,
+        groups: relabelled.value.groups,
+        station: relabelled.value.after.group(2),
+        retags: relabelled.value.placements.length + relabelled.value.pieces.length,
+      },
+      platformAfterUngroup: ungrouped.ok && ungrouped.value.after.group(5),
+      blank: blank.ok,
+    }).toEqual({
+      relabelled: {
+        action: "label",
+        groups: [2],
+        station: { id: 2, name: "Main station", owner: 1 },
+        retags: 0,
+      },
+      platformAfterUngroup: { id: 5, name: "Platform", owner: 4 },
+      blank: false,
+    });
   });
 });

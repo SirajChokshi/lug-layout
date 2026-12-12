@@ -22,7 +22,7 @@ const SCENE_AUTHOR = "Brick Railroad tools/asset-pipeline (cli.ts facts)";
 const STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = STEP_RADIANS / 2;
 
-export interface ChainStep {
+interface ChainStep {
   readonly part: string;
   readonly via: number;
   readonly onto?: { readonly placement: number; readonly connector: number };
@@ -40,7 +40,7 @@ interface Placed {
   readonly pose: Pose16;
 }
 
-export interface LayoutCheck {
+interface LayoutCheck {
   readonly name: string;
   readonly status: v.InferInput<typeof TrackPiece>["status"];
   readonly unverifiedPieces: ReadonlyArray<string>;
@@ -113,7 +113,7 @@ function rotationY(angle: number): ReadonlyArray<number> {
   return [cos, 0, -sin, 0, 1, 0, sin, 0, cos];
 }
 
-export function ldrawPlacement(item: Placed): Affine {
+function ldrawPlacement(item: Placed): Affine {
   const origin = zeta16ToStuds(item.pose.position);
   const rotation = item.pose.heading * STEP_RADIANS;
   const { xLdu, zLdu, headingHalfSteps } = item.piece.partFrame;

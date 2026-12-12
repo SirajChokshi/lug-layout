@@ -1,9 +1,15 @@
 import { inject, injectable } from "inversify";
 import { openDatabase, requestResult, transactionDone, type StoreSpec } from "./indexed-db.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
-import { ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
+import {
+  ASSET_CACHE_BUDGET,
+  ASSET_CACHE_DATABASE,
+  INDEXED_DB,
+  STORAGE_ESTIMATE,
+} from "./tokens.ts";
 
-const ASSET_CACHE_DATABASE = "brr-assets";
+export const ASSET_CACHE_DATABASE_NAME = "brr-assets";
+export const BAKE_CACHE_DATABASE_NAME = "brr-bakes";
 export const DEFAULT_ASSET_CACHE_BUDGET_BYTES = 256 * 1024 * 1024;
 const QUOTA_SHARE = 0.1;
 const TOUCH_FLUSH_MS = 2000;
@@ -98,6 +104,7 @@ export class IndexedDbAssetCache implements IAssetCache {
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
     @inject(ASSET_CACHE_BUDGET) private readonly budget: number,
     @inject(STORAGE_ESTIMATE) private readonly storage: StorageEstimator | null,
+    @inject(ASSET_CACHE_DATABASE) private readonly databaseName: string,
   ) {}
 
   async get(key: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -164,7 +171,7 @@ export class IndexedDbAssetCache implements IAssetCache {
   }
 
   private async connect(): Promise<IDBDatabase> {
-    const db = await openDatabase(this.factory, ASSET_CACHE_DATABASE, STORES);
+    const db = await openDatabase(this.factory, this.databaseName, STORES);
     db.addEventListener("versionchange", () => {
       db.close();
       this.connection = Promise.resolve(null);

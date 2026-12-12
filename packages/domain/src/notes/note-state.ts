@@ -77,7 +77,7 @@ export function modelEnd(placement: PlacementRecordV1, point: NotePoint): ModelE
   };
 }
 
-export function namesPlacement(end: ModelEndV2, placement: PlacementRecordV1): boolean {
+function namesPlacement(end: ModelEndV2, placement: PlacementRecordV1): boolean {
   return (
     end.ref === placement.ref &&
     end.color === placement.color &&
