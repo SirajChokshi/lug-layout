@@ -19,7 +19,7 @@ fn bake(extra: &Value) -> Value {
         "op": "bake",
         "studPrimitives": stud_primitives(),
         "unofficialAllowlist": [],
-        "translucentColors": [],
+        "colors": [],
         "tableDepthLdu": table_depth(),
         "vehicles": null,
         "shard": null,

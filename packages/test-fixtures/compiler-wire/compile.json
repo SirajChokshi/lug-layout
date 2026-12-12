@@ -1692,7 +1692,9 @@
           ]
         }
       },
-      "glyphs": {"translucentColors":[36,47]},
+      "glyphs": {
+        "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}]
+      },
       "inlineChecks": [
         {"inline":"3024.dat","official":"3024.dat"},
         {"inline":"corpus-ghost.dat","official":"corpus-ghost.dat"},

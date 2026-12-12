@@ -12,7 +12,7 @@ type GlyphBakeInputs = Pick<
   | "recordedIdentification"
   | "studPrimitives"
   | "unofficialAllowlist"
-  | "translucentColors"
+  | "colors"
   | "seatOffset"
 >;
 
@@ -34,7 +34,7 @@ export class PlanGlyphCache {
         library,
         bake.studPrimitives,
         bake.unofficialAllowlist,
-        bake.translucentColors,
+        bake.colors,
         bake.seatOffset ?? null,
         bake.source,
         bake.recordedIdentification ?? null,

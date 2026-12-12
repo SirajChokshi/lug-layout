@@ -39,6 +39,7 @@
       "key": "compiler-wire-corpus"
     },
     "request": {
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
       "op": "bake",
       "recordedIdentification": {
         "axis": [0,2,0,2],
@@ -57,7 +58,6 @@
       },
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
       "tableDepthLdu": 4.0,
-      "translucentColors": [36,47],
       "unofficialAllowlist": [],
       "vehicles": null
     },

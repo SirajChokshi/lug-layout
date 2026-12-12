@@ -21,6 +21,7 @@ use brick_compile::vehicle::{
 use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::authored::Rational;
+use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{
@@ -52,7 +53,7 @@ use crate::reply::{
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
-    GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
+    colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
     RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
@@ -85,7 +86,7 @@ impl KeptBake {
         let serves = self.parts.serves(
             inputs.stud_primitives,
             inputs.unofficial_allowlist,
-            &inputs.translucent,
+            &inputs.colours,
             inputs.table_depth,
         );
         (self.library == library && self.offered == offered && serves).then_some(self.parts)
@@ -95,7 +96,7 @@ impl KeptBake {
 struct BakeInputs<'a> {
     stud_primitives: &'a [String],
     unofficial_allowlist: &'a [String],
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     table_depth: f64,
     vehicles: Option<&'a VehicleInputs>,
     shard: CoverShard,
@@ -108,7 +109,7 @@ struct BakeInputs<'a> {
 
 struct PartGlyphs {
     studs: StudMeshes,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
 }
 
 impl PartGlyphs {
@@ -116,16 +117,16 @@ impl PartGlyphs {
         library: &TrackingLibrary,
         stud_primitives: &[String],
         unofficial_allowlist: &[String],
-        inputs: &GlyphInputs,
+        colours: ColourTable,
     ) -> Result<Self, CompileError> {
         Ok(PartGlyphs {
             studs: StudMeshes::compile(library, stud_primitives, unofficial_allowlist)?,
-            translucent: inputs.translucent_colors.iter().copied().collect(),
+            colours,
         })
     }
 
     fn encoded(&self, part: &CompiledPart) -> Result<Vec<u8>, String> {
-        GlyphBaker::new(&self.studs, &self.translucent)
+        GlyphBaker::new(&self.studs, &self.colours)
             .part(&part.mesh, &part.studs)
             .map(|glyph| glyph.encode())
             .map_err(|e| e.to_string())
@@ -245,12 +246,16 @@ impl Session {
                     return Err(GLYPH_LOD.to_string());
                 }
                 let rolling_mode = rolling_mode_from_studs(&self.library, stud_primitives);
-                let part_glyphs = glyphs.as_ref().map(|inputs| {
+                let glyph_colours = glyphs
+                    .as_ref()
+                    .map(|inputs: &GlyphInputs| colour_table(&inputs.colors))
+                    .transpose()?;
+                let part_glyphs = glyph_colours.map(|colours| {
                     PartGlyphs::compile(
                         &self.library,
                         stud_primitives,
                         unofficial_allowlist,
-                        inputs,
+                        colours,
                     )
                 });
                 let stud_needs = self.library.take_requested();
@@ -319,7 +324,7 @@ impl Session {
             Operation::Bake {
                 stud_primitives,
                 unofficial_allowlist,
-                translucent_colors,
+                colors,
                 table_depth_ldu,
                 vehicles,
                 shard,
@@ -382,7 +387,7 @@ impl Session {
                 let inputs = BakeInputs {
                     stud_primitives,
                     unofficial_allowlist,
-                    translucent: translucent_colors.iter().copied().collect(),
+                    colours: colour_table(colors)?,
                     table_depth: *table_depth_ldu,
                     vehicles: vehicles.as_ref(),
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
@@ -933,7 +938,7 @@ fn bake_drawn(
             library,
             inputs.stud_primitives.to_vec(),
             inputs.unofficial_allowlist.to_vec(),
-            inputs.translucent.clone(),
+            inputs.colours.clone(),
             inputs.table_depth,
         )
         .map_err(|e| e.to_string())?,

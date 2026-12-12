@@ -275,7 +275,7 @@ it("gives a bundle part the same connector table from the catalog loader as when
         cavityProbe: context.cavityProbe,
         bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
         ldconfigCodes: context.ldconfigCodes,
-        translucentColors: context.translucentCodes,
+        colors: context.compilerColors,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
         track: null,
@@ -364,7 +364,7 @@ it("gives a part the bundle's connector packages don't list the record a pinned 
           cavityProbe: context.cavityProbe,
           bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
           ldconfigCodes: context.ldconfigCodes,
-          translucentColors: context.translucentCodes,
+          colors: context.compilerColors,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
           track: null,
@@ -539,7 +539,7 @@ it("refuses, and reports, a bundle part whose connector record was inferred with
           cavityProbe: context.cavityProbe,
           bundlePartIds: context.partIds,
           ldconfigCodes: context.ldconfigCodes,
-          translucentColors: context.translucentCodes,
+          colors: context.compilerColors,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
           track: null,
@@ -676,7 +676,7 @@ it("reads a custom part's shadow files through the shadow library the request na
         cavityProbe: context.cavityProbe,
         bundlePartIds: context.partIds,
         ldconfigCodes: context.ldconfigCodes,
-        translucentColors: context.translucentCodes,
+        colors: context.compilerColors,
         tableDepthLdu: context.tableDepthLdu,
         vehicles: context.vehicles,
         track: null,
@@ -710,13 +710,16 @@ const standardBundleRoot = new URL(
 const probeFile = new URL("../../../import/test-data/critic-gap-3.mpd", import.meta.url);
 const LIBRARY_URL = "https://library.example/mirror";
 const BUNDLE_URL = "https://bundle.example/standard/";
-const OPAQUE_ALPHA = 255;
 
 interface Manifest {
   readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
   readonly partTable: { readonly file: string };
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly compiler: {
     readonly vehicles?: CompilerVehicles;
     readonly primitives?: PrimitiveConnectorTable;
@@ -790,9 +793,7 @@ async function probeRequests(): Promise<{
         unofficialAllowlist: [],
         bundlePartIds: partTable.parts.map((part) => part.id),
         ldconfigCodes: manifest.colors.map((color) => color.code),
-        translucentColors: manifest.colors
-          .filter((color) => color.alpha < OPAQUE_ALPHA)
-          .map((color) => color.code),
+        colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
         vehicles: manifest.compiler.vehicles ?? null,
         track: null,
         tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
