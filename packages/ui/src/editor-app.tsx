@@ -70,6 +70,7 @@ import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
+import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
 import { RoadsPanel } from "./roads-panel.tsx";
@@ -297,7 +298,21 @@ function revealFocused(event: FocusEvent<HTMLElement>): void {
   event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function EditorApp({
+export function EditorApp(props: EditorAppProps) {
+  const [printRequests, setPrintRequests] = useState(0);
+  const requestPrint = useCallback(() => setPrintRequests((count) => count + 1), []);
+  const printRequest = useMemo(
+    () => ({ count: printRequests, request: requestPrint }),
+    [printRequests, requestPrint],
+  );
+  return (
+    <PrintRequestContext.Provider value={printRequest}>
+      <EditorShell {...props} />
+    </PrintRequestContext.Provider>
+  );
+}
+
+function EditorShell({
   editor,
   camera,
   scaleBar,
@@ -363,6 +378,7 @@ export function EditorApp({
     [editor, camera, play],
   );
   const { picker, inputs: fileInputs } = useModelFilePicker(editor);
+  const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
   const [deferred, retryDeferred] = useDeferredPanels();
   const layout = useEditorLayout();
@@ -397,8 +413,9 @@ export function EditorApp({
       }
       setOverlay(null);
       chooseMode(next);
+      if (id === "print-sheets") requestPrint();
     },
-    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase],
+    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase, requestPrint],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),

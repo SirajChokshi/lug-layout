@@ -1174,10 +1174,12 @@ export class SheetComposer implements ISheetComposer {
     const layers = this.drawings
       .layersOf(job.sheet)
       .filter((layer) => job.layers.has(layer) && (layer !== "notes" || drawn.drawn));
-    const flagged =
-      job.sheet.placements.some((placement) => placement.flagged) &&
-      (layers.includes("models") || layers.includes("track"));
-    const all = flagged ? ["issue" as const, ...extras] : extras;
+    const drawsPlacements = layers.includes("models") || layers.includes("track");
+    const severities = new Set(job.sheet.placements.map(({ issue }) => issue?.severity));
+    const marks = (["error", "warning"] as const).filter(
+      (severity) => drawsPlacements && severities.has(severity),
+    );
+    const all: ReadonlyArray<LegendExtra> = [...marks, ...extras];
     const { heights } = job;
     if (!heights || !layers.includes("tables")) {
       return job.blocks.legend(legendEntries(job.sheet, layers, all));
