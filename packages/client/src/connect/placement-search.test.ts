@@ -5,22 +5,37 @@ import {
   AXIS_POS_X,
   AXIS_POS_Y,
   AXIS_POS_Z,
+  BOX_MAX_X,
+  BOX_MAX_Z,
+  BOX_MIN_X,
+  BOX_MIN_Z,
   CAP_FAR,
   CAP_ROOT,
   type CellVolumes,
   type ConnectionSolver,
   ConnectorTable,
-  FootprintGrid,
+  ENGAGED_AXIS,
+  ENGAGED_FROM,
+  ENGAGED_RADIUS,
+  ENGAGED_TO,
+  ENGAGED_U,
+  ENGAGED_V,
+  ENGAGEMENT_FLOATS,
+  LAYOUT_IMPORTS,
+  LayoutKernel,
   GENDER_FEMALE,
   GENDER_MALE,
   MateReport,
   ModelConnectors,
+  NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
+  NOT_ENGAGED,
   SECTION_AXLE,
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
+  type SnapMating,
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
@@ -28,9 +43,9 @@ import {
   type LatticePose,
   type OverlapHit,
   type TrackEnd,
-  VolumeIndex,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
+import { TRACK_FAMILY } from "./finders.ts";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   PLATE_LDU,
@@ -48,7 +63,7 @@ import type { PartTechnic } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
@@ -57,29 +72,36 @@ import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts
 import type { PlaceablePartCells } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
+  BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
+  REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
+  TRACK_NETWORK,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
 import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
 import { FrozenVolumes } from "./placeable-volumes.ts";
-import { MateZones, type PlacedParts } from "./mate-zones.ts";
 import { StudSolids } from "./stud-solids.ts";
 import {
   BARE_TABLE,
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
 } from "./placement-search.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
+import { LazyHeld, type BodyIndex, type HeldCells } from "./body-index.ts";
+import { PosedCells } from "./posed-cells.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -103,12 +125,20 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const TEST_ITEM = "test:piece";
 const TABLE_Y_PLATES = 0;
+const COLUMN_ABOVE_COUNT = 6;
+const COLUMN_ABOVE_FROM_Y_PLATES = 12;
+const COLUMN_ABOVE_STEP_PLATES = 6;
+const ROW_AWAY_COUNT = 24;
+const ROW_AWAY_FROM_STUDS = 6;
+const ROW_AWAY_STEP_STUDS = 3;
+const PINNED_AWAY_STUDS = 20;
 
 type Box = ReadonlyArray<number>;
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
 
 interface Fixture {
   readonly search: IPlacementSearch;
+  readonly bodies: BodyIndex;
   readonly solver: ConnectionSolver;
   readonly shapes: SnapShapes;
   readonly connectors: (
@@ -135,14 +165,31 @@ interface Piece {
   readonly studs?: StudSolids;
 }
 
-function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+const layoutModule = new WebAssembly.Module(await engineModuleBytes("layout"));
+
+function freshLayoutKernel(): LayoutKernel {
+  return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
+}
+
+function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const layoutKernel = freshLayoutKernel();
+  container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
+  container.get(REST_FACES).useKernel(layoutKernel);
+  container.get(BODY_INDEX).useKernel(layoutKernel);
+  container.get(TRACK_NETWORK).useKernel(layoutKernel);
+  return container;
+}
+
+function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+  const container = searchContainer();
   const shapes = container.get(SNAP_SHAPES);
   prelude(shapes);
   const mating = container.get(SNAP_MATING);
   return {
     search: container.get(PLACEMENT_SEARCH),
+    bodies: container.get(BODY_INDEX),
     solver: container.get(CONNECTION_SOLVER),
     shapes,
     connectors: (parts, trackEnds = []) =>
@@ -341,7 +388,7 @@ function partsOf(
         partIndex: boxes.map((_, i) => i),
         matrices: Float64Array.from(boxes.flatMap(() => IDENTITY)),
       },
-      measured.boxes,
+      measured,
     ),
   };
 }
@@ -365,6 +412,23 @@ function studsOf(piece: Piece): StudSolids {
   return studs;
 }
 
+const bodies = new WeakMap<Piece, PlacementBody>();
+
+function bodyOf(piece: Piece): PlacementBody {
+  let body = bodies.get(piece);
+  if (!body) {
+    body = {
+      model: piece.connectors,
+      volumes: piece.volumes,
+      boxes: piece.parts.boxes,
+      technic: piece.parts.technic,
+      studs: studsOf(piece),
+    };
+    bodies.set(piece, body);
+  }
+  return body;
+}
+
 function place(
   f: Fixture,
   owner: number,
@@ -372,16 +436,7 @@ function place(
   pose: LatticePose = ORIGIN,
   item: string = TEST_ITEM,
 ): void {
-  f.search.add(
-    owner,
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    pose,
-    item,
-  );
+  f.search.add(owner, bodyOf(piece), pose, item);
 }
 
 function choose(
@@ -391,17 +446,7 @@ function choose(
   moving: number | null = null,
 ): PlacementChoice {
   const choice = placementChoice();
-  f.search.search(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    moving,
-    choice,
-  );
+  f.search.search(bodyOf(piece), at, TABLE_Y_PLATES, moving, choice);
   return choice;
 }
 
@@ -415,17 +460,7 @@ function chooseInSlices(
   betweenSlices: () => void = () => {},
 ): SlicedChoice {
   const choice = placementChoice();
-  const ticket = f.search.begin(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    null,
-    choice,
-  );
+  const ticket = f.search.begin(bodyOf(piece), at, TABLE_Y_PLATES, null, choice);
   let slices = 1;
   if (ticket !== SETTLED_AT_ONCE) {
     while (f.search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
@@ -1030,6 +1065,93 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
+  it("names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands", () => {
+    const f = fixture();
+    const owner = 31;
+    const ellBoxes = [
+      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
+      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+    ];
+    const ell: Piece = {
+      connectors: f.connectors([null, null]),
+      volumes: FrozenVolumes.ofPlaceable({
+        cells: {
+          cellX0: 0,
+          cellZ0: 0,
+          width: 2,
+          depth: 2,
+          columnBottom: new Int16Array(4),
+          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+          parts: boxCells(0, 0, 2, 2, ellBoxes),
+        },
+        slabBoxes: new Float32Array(0),
+      }),
+      parts: partsOf(ellBoxes),
+    };
+    const [heldWidth, heldDepth] = [3, 2];
+    const held: Piece = {
+      connectors: f.connectors([null]),
+      volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
+      parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
+    };
+    place(f, owner, ell, ORIGIN);
+    const ellCells = new Set(["0,0", "1,0", "0,1"]);
+    const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
+      const cos = [1, 0, -1, 0][pose.rot] ?? 1;
+      const sin = [0, 1, 0, -1][pose.rot] ?? 0;
+      const cx = i * STUD_LDU + HALF;
+      const cz = j * STUD_LDU + HALF;
+      return [
+        Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
+        Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
+      ];
+    };
+    const expected = (pose: LatticePose) => {
+      for (let j = 0; j < heldDepth; j++) {
+        for (let i = 0; i < heldWidth; i++) {
+          const [x, z] = landing(i, j, pose);
+          if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
+        }
+      }
+      return { accepted: true, owner: null, cellX: null, cellZ: null };
+    };
+    const answer = (pose: LatticePose) => {
+      const choice = placementChoice();
+      f.search.check(bodyOf(held), pose, TABLE_Y_PLATES, choice);
+      return choice.accepted
+        ? { accepted: true, owner: null, cellX: null, cellZ: null }
+        : {
+            accepted: false,
+            owner: choice.overlap.owner,
+            cellX: choice.overlap.cellX,
+            cellZ: choice.overlap.cellZ,
+          };
+    };
+    const offsets = [
+      -3 * STUD_LDU,
+      -2 * STUD_LDU - HALF,
+      -STUD_LDU - 7,
+      -HALF,
+      0,
+      3,
+      HALF,
+      STUD_LDU,
+      STUD_LDU + 13,
+      2 * STUD_LDU,
+    ];
+    const poses = [0, 1, 2, 3].flatMap((rot) =>
+      offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
+    );
+
+    const answers = poses.map(answer);
+
+    expect(answers).toEqual(poses.map(expected));
+    expect({
+      blocked: answers.filter(({ accepted }) => !accepted).length > 0,
+      clear: answers.filter(({ accepted }) => accepted).length > 0,
+    }).toEqual({ blocked: true, clear: true });
+  });
+
   it("judges a placed pair's overlap as search judges the pose, from either side, with each one's own volume exempt", () => {
     const f = fixture();
     place(f, BORED, boredBlock(f));
@@ -1511,16 +1633,7 @@ class LiveWorld {
     this.listed.get(placement)?.pose.yPlates === TABLE_Y_PLATES;
 
   place(placement: number, piece: Piece, pose: LatticePose, item: string = TEST_ITEM): void {
-    this.search.add(
-      placement,
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
-      pose,
-      item,
-    );
+    this.search.add(placement, bodyOf(piece), pose, item);
     this.listed.set(placement, { piece, pose, item });
   }
 
@@ -2132,6 +2245,44 @@ describe("PlacementSearch stranding by removal", () => {
     ]);
   });
 
+  it("evaluates only the model a removed model holds, once, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
+    const f = fixture();
+    const live = new LiveWorld(f.search);
+    live.place(50, block(f, 2, 1, BRICK_LDU), ORIGIN);
+    const seated = { ...ORIGIN, yPlates: 3 };
+    live.place(51, block(f, 2, 1, BRICK_LDU), seated);
+    for (let k = 0; k < COLUMN_ABOVE_COUNT; k++) {
+      live.place(60 + k, block(f, 2, 1, BRICK_LDU), {
+        ...ORIGIN,
+        yPlates: COLUMN_ABOVE_FROM_Y_PLATES + COLUMN_ABOVE_STEP_PLATES * k,
+      });
+    }
+    for (let k = 0; k < ROW_AWAY_COUNT; k++) {
+      live.place(100 + k, block(f, 2, 1, BRICK_LDU), {
+        ...ORIGIN,
+        x: (ROW_AWAY_FROM_STUDS + ROW_AWAY_STEP_STUDS * k) * STUD_LDU,
+      });
+    }
+    const pinnedAt = { ...ORIGIN, z: PINNED_AWAY_STUDS * STUD_LDU, yPlates: RAISED_Y_PLATES };
+    live.place(70, pinnedBlock(f, STUD_LDU), pinnedAt);
+    live.place(71, boredBlock(f), pinnedAt);
+    const evaluate = vi.spyOn(f.solver, "evaluate");
+    const removing = (placement: number) => {
+      evaluate.mockClear();
+      const answer = live.stranded(new Set([placement]));
+      const evaluated = evaluate.mock.calls.map(([, pose]) => ({
+        z: pose.z,
+        yPlates: pose.yPlates,
+      }));
+      return { answer, evaluated };
+    };
+
+    expect([removing(50), removing(70)]).toEqual([
+      { answer: stranded(51), evaluated: [{ z: seated.z, yPlates: seated.yPlates }] },
+      { answer: stranded(71), evaluated: [{ z: pinnedAt.z, yPlates: pinnedAt.yPlates }] },
+    ]);
+  });
+
   it("names the stranded placement first by height, then x, z and turn, then placeable id, whatever order the search holds them", () => {
     const f = fixture();
     const live = new LiveWorld(f.search);
@@ -2161,8 +2312,7 @@ const OFFICIAL_JUMPER = "generated:jumper";
 const ON_THE_TABLE_FAR_AWAY = 50 * STUD_LDU;
 
 async function officialParts() {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -2184,12 +2334,39 @@ async function officialParts() {
         technic: FrozenTechnic.ofParts(
           catalog.parts().map((part) => part.technic),
           placeable.partTransforms,
-          boxes.boxes,
+          boxes,
         ),
       },
     };
   };
   const officialBrick = await piece(OFFICIAL_BRICK);
+  const officialBaseplate = await piece(OFFICIAL_BASEPLATE);
+  const baseplate = await loaded(OFFICIAL_BASEPLATE);
+  const baseplatePart = baseplate.placeable.partTransforms.partIndex[0] ?? 0;
+  const baseplateAt = Array.from(
+    baseplate.placeable.partTransforms.matrices.subarray(0, MATRIX_FLOATS),
+  );
+  const baseplateBox = baseplate.placeable.partBoxes;
+  const baseplateWidth = (baseplateBox[BOX_MAX_X] ?? 0) - (baseplateBox[BOX_MIN_X] ?? 0);
+  const baseplateDepth = (baseplateBox[BOX_MAX_Z] ?? 0) - (baseplateBox[BOX_MIN_Z] ?? 0);
+  const displayBase = (): Piece => {
+    const partIndex: number[] = [];
+    const matrices: number[] = [];
+    for (let column = 0; column < DISPLAY_BASE_COLUMNS; column++) {
+      for (let row = 0; row < DISPLAY_BASE_ROWS; row++) {
+        partIndex.push(baseplatePart);
+        matrices.push(...shifted(baseplateAt, column * baseplateWidth, row * baseplateDepth));
+      }
+    }
+    return {
+      ...officialBaseplate,
+      connectors: search.model(
+        baseplate.parts,
+        { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
+        [],
+      ),
+    };
+  };
   const brick = await loaded(OFFICIAL_BRICK);
   const jumper = await loaded(OFFICIAL_JUMPER);
   const brickPart = brick.placeable.partTransforms.partIndex[0] ?? 0;
@@ -2212,8 +2389,10 @@ async function officialParts() {
     live: new LiveWorld(search),
     solver: container.get(CONNECTION_SOLVER),
     shapes: container.get(SNAP_SHAPES),
-    officialBaseplate: await piece(OFFICIAL_BASEPLATE),
+    officialBaseplate,
     officialBrick,
+    displayBase,
+    displayBaseWidth: DISPLAY_BASE_COLUMNS * baseplateWidth,
     officialJumper: await piece(OFFICIAL_JUMPER),
     sideStudPair: custom(
       [brickPart, brickPart],
@@ -2225,9 +2404,15 @@ async function officialParts() {
 
 const MATRIX_FLOATS = 12;
 const BRICK_PAIR_LIFT_LDU = 2 * BRICK_LDU;
+const DISPLAY_BASE_COLUMNS = 4;
+const DISPLAY_BASE_ROWS = 2;
 
 function lifted(matrix: ReadonlyArray<number>, ldu: number): number[] {
   return matrix.map((value, k) => (k === 7 ? value + ldu : value));
+}
+
+function shifted(matrix: ReadonlyArray<number>, xLdu: number, zLdu: number): number[] {
+  return matrix.map((value, k) => (k === 3 ? value + xLdu : k === 11 ? value + zLdu : value));
 }
 
 function turnedOnItsSide(matrix: ReadonlyArray<number>, liftLdu: number): number[] {
@@ -2238,17 +2423,7 @@ function turnedOnItsSide(matrix: ReadonlyArray<number>, liftLdu: number): number
 
 function seatedNear(live: LiveWorld, piece: Piece, at: PlacementWindow): LatticePose {
   const choice = placementChoice();
-  live.search.search(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    null,
-    choice,
-  );
+  live.search.search(bodyOf(piece), at, TABLE_Y_PLATES, null, choice);
   if (!choice.accepted || choice.votes === 0) {
     throw new Error(`no mated pose near ${at.x}, ${at.z}, ${at.yPlates}`);
   }
@@ -2293,6 +2468,132 @@ describe("PlacementSearch stranding by removal, on official parts", () => {
       underTheTop: stranded(82),
       underAndOverTheJumper: stranded(84),
       theJumper: stranded(85),
+    });
+  }, 60_000);
+});
+
+const DISPLAY_BASES = 9;
+const DISPLAY_SEED = 20261204;
+const DISPLAY_SINGLE_REMOVALS = 12;
+const DISPLAY_SMALL_REMOVALS = 8;
+const DISPLAY_SMALL_REMOVAL = 3;
+const DISPLAY_LARGE_REMOVALS = 4;
+const DISPLAY_LARGE_REMOVAL = 12;
+const DISPLAY_REORDERS = 2;
+const FIRST_DISPLAY_ID = 1000;
+
+interface DisplayBaseSite {
+  readonly base: number;
+  readonly lower: number;
+  readonly upper: number;
+  readonly carrier: number;
+  readonly jumper: number;
+  readonly rider: number;
+}
+
+function displayBaseLayout(parts: OfficialParts): ReadonlyArray<DisplayBaseSite> {
+  const { live } = parts;
+  let id = FIRST_DISPLAY_ID;
+  const sites: DisplayBaseSite[] = [];
+  for (let k = 0; k < DISPLAY_BASES; k++) {
+    const x = 2 * k * parts.displayBaseWidth;
+    const base = id++;
+    live.place(base, parts.displayBase(), { x, z: 0, yPlates: 0, rot: 0 });
+    const lower = id++;
+    const seat = seatedNear(live, parts.officialBrick, window(x + 2 * STUD_LDU, 2 * STUD_LDU, 1));
+    live.place(lower, parts.officialBrick, seat);
+    const upper = id++;
+    live.place(
+      upper,
+      parts.officialBrick,
+      seatedNear(live, parts.officialBrick, window(seat.x, seat.z, 1, seat.yPlates + 3)),
+    );
+    const carrier = id++;
+    const carried = seatedNear(
+      live,
+      parts.officialBrick,
+      window(x + 8 * STUD_LDU, 2 * STUD_LDU, 1),
+    );
+    live.place(carrier, parts.officialBrick, carried);
+    const jumper = id++;
+    const bridged = seatedNear(
+      live,
+      parts.officialJumper,
+      window(carried.x, carried.z, 1, carried.yPlates + 3),
+    );
+    live.place(jumper, parts.officialJumper, bridged);
+    const rider = id++;
+    live.place(
+      rider,
+      parts.officialBrick,
+      seatedNear(
+        live,
+        parts.officialBrick,
+        window(bridged.x + HALF, bridged.z, 1, bridged.yPlates + 1),
+      ),
+    );
+    sites.push({ base, lower, upper, carrier, jumper, rider });
+  }
+  return sites;
+}
+
+function displayRemovals(
+  sites: ReadonlyArray<DisplayBaseSite>,
+  placements: ReadonlyArray<number>,
+  pick: (below: number) => number,
+): ReadonlyArray<ReadonlySet<number>> {
+  const bases = sites.map((site) => site.base);
+  const sets: Set<number>[] = [new Set(bases)];
+  for (const site of sites) sets.push(new Set([site.base, site.lower]));
+  for (let k = 0; k < DISPLAY_SINGLE_REMOVALS; k++) {
+    const one = new Set<number>();
+    drawn(pick, placements, 1, one);
+    sets.push(one);
+  }
+  for (let k = 0; k < DISPLAY_SMALL_REMOVALS; k++) {
+    const few = new Set<number>();
+    drawn(pick, placements, DISPLAY_SMALL_REMOVAL, few);
+    sets.push(few);
+  }
+  for (let k = 0; k < DISPLAY_LARGE_REMOVALS; k++) {
+    const many = new Set<number>();
+    drawn(pick, bases, DISPLAY_LARGE_REMOVAL / 3, many);
+    drawn(pick, placements, DISPLAY_LARGE_REMOVAL, many);
+    sets.push(many);
+  }
+  return sets;
+}
+
+describe("PlacementSearch stranding by removal, on a user's display bases", () => {
+  it("names the same stranded placement as checking every placed model with the removed ones withdrawn, on nine display bases each a user's own model of eight official 3811s, with official 3001s stacked on them and 3794b jumpers carrying 3001s, whatever is removed and in whatever order they were placed", async () => {
+    const parts = await officialParts();
+    const { live } = parts;
+    const sites = displayBaseLayout(parts);
+    live.search.pinModels(
+      new Set([...live.listed.values()].map((entry) => entry.piece.connectors)),
+    );
+    const placements = [...live.listed.keys()];
+    const pick = seeded(DISPLAY_SEED);
+    const disagreements: unknown[] = [];
+    for (const removed of displayRemovals(sites, placements, pick)) {
+      const disagreement = live.disagreement(removed);
+      if (disagreement !== null) disagreements.push(disagreement);
+      for (let k = 0; k < DISPLAY_REORDERS; k++) {
+        const moved = placements[pick(placements.length)];
+        if (moved !== undefined) live.replace(moved);
+      }
+    }
+    const [first] = sites;
+    expect({
+      disagreements,
+      everyBase: live.stranded(new Set(sites.map((site) => site.base))),
+      baseAndLower: live.stranded(new Set([first?.base ?? 0, first?.lower ?? 0])),
+      carrierAndRider: live.stranded(new Set([first?.carrier ?? 0, first?.rider ?? 0])),
+    }).toEqual({
+      disagreements: [],
+      everyBase: { kind: "none" },
+      baseAndLower: stranded(first?.upper ?? 0),
+      carrierAndRider: stranded(first?.jumper ?? 0),
     });
   }, 60_000);
 });
@@ -2859,12 +3160,21 @@ class CanonicalHistory {
     const listed = this.live.listed.get(owner);
     if (!listed) return null;
     const item = this.recipe.items.get(listed.piece) ?? "unknown";
-    return { item, label: item, pose: listed.pose };
+    return { id: viewId(item, listed.pose), item, label: item, pose: listed.pose };
   };
 
   evaluate(probe: Probe): MateReport {
     this.live.search.evaluate(probe.piece.connectors, probe.pose, this.report);
     return this.report;
+  }
+
+  trackMatesOf(name: string): number {
+    const probe = this.recipe.probes.find((candidate) => candidate.name === name);
+    if (!probe) return -1;
+    const report = this.evaluate(probe);
+    let mates = 0;
+    for (let k = 0; k < report.count; k++) if (report.family[k] === TRACK_FAMILY) mates++;
+    return mates;
   }
 
   hover(report: MateReport): string {
@@ -2907,6 +3217,10 @@ function shapeContent(shapes: SnapShapes, shape: number): unknown {
       shapes.span(first + s),
     ]),
   ];
+}
+
+function viewId(item: string, { x, z, yPlates, rot }: LatticePose): string {
+  return `${item}@${x},${yPlates},${z},${rot}`;
 }
 
 function talliesJson(mates: ReadonlyArray<HoverMateCount>): string {
@@ -2999,6 +3313,7 @@ function specifiedMateCounts(
     kind: tally.kind,
     partnerKinds: [...tally.partnerKinds.values()],
     connectors: tally.connectors,
+    seatable: tally.connectors,
     joints: tally.joints.size,
     jointIds: tally.joints,
     partners: [...tally.partners.values()],
@@ -3126,7 +3441,7 @@ describe("mateCounts' canonical join order", () => {
         witnessed("pin into two bored items at one pose", inOrder, edited) ||
         witnessed("pin into two bored items at one pose", inOrder, permuted),
       classIds: witnessed("stud under two receptor classes", inOrder, reinterned),
-      trackHolders: witnessed("track end on two holders", inOrder, reinterned),
+      crowdedTrackPointJoinsNone: inOrder.trackMatesOf("track end on two holders") === 0,
       secondInstanceFirst,
       shapeIdsDiffer: inOrder.recipe.f.stud !== reinterned.recipe.f.stud,
     }).toEqual({
@@ -3134,7 +3449,7 @@ describe("mateCounts' canonical join order", () => {
       gatherCache: true,
       chainRecency: true,
       classIds: true,
-      trackHolders: true,
+      crowdedTrackPointJoinsNone: true,
       secondInstanceFirst: true,
       shapeIdsDiffer: true,
     });
@@ -3188,7 +3503,7 @@ describe("mateCounts' canonical join order", () => {
             const other = parts.live.listed.get(partner);
             if (!other) return null;
             const item = officialName(parts, other.piece);
-            return { item, label: item, pose: other.pose };
+            return { id: viewId(item, other.pose), item, label: item, pose: other.pose };
           }),
         );
       }),
@@ -3230,6 +3545,7 @@ describe("mateCounts' canonical join order", () => {
       rot: pick(4),
     }));
     const view = (owner: number): PlacedModelView => ({
+      id: String(owner),
       item: `item ${owner % 3}`,
       label: `item ${owner % 3}`,
       pose: poses[owner] ?? ORIGIN,
@@ -3288,6 +3604,7 @@ interface NamedEntry {
 interface NamingParts {
   readonly search: IPlacementSearch;
   readonly solver: ConnectionSolver;
+  readonly mating: SnapMating;
   readonly shapes: SnapShapes;
   readonly pieces: Readonly<Record<string, NamedPiece>>;
 }
@@ -3304,7 +3621,6 @@ interface Overlap {
   readonly heights: readonly [number, number, number, number];
 }
 
-const NAMING_TURNS = 4;
 const NOT_BLOCKED = "not blocked";
 const IMPORT_HASH = "sha256";
 const realBundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -3319,57 +3635,221 @@ function realBundleFetcher(): IAssetFetcher {
   };
 }
 
-function posedCells(local: CellVolumes, pose: LatticePose): CellVolumes {
+const BOX_AXES = 3;
+const AXIS_X = 0;
+const AXIS_Y = 1;
+const AXIS_Z = 2;
+const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+
+interface ZoneCells {
+  readonly owner: number;
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly cellX1: number;
+  readonly cellZ1: number;
+}
+
+interface PosedParts {
+  readonly boxes: PartBoxes;
+  readonly pose: LatticePose;
+}
+
+function posedPartBox(parts: PosedParts, instance: number): Float64Array {
+  const { boxes, pose } = parts;
+  const at = instance * BOX_AXES * 2;
+  const [loX, loY, loZ, hiX, hiY, hiZ] = [0, 1, 2, 3, 4, 5].map((k) => boxes.boxes[at + k] ?? 0);
   const rot = isRot90(pose.rot) ? pose.rot : 0;
   const cos = rot90Cos(rot);
   const sin = rot90Sin(rot);
-  const yLdu = pose.yPlates * PLATE_LDU;
-  const cellX = new Int32Array(local.count);
-  const cellZ = new Int32Array(local.count);
-  const bottomLdu = new Int32Array(local.count);
-  const topLdu = new Int32Array(local.count);
-  const partsAt = new Int32Array(local.count);
-  for (let c = 0; c < local.count; c++) {
-    const cx = (local.cellX[c] ?? 0) * STUD_LDU + HALF;
-    const cz = (local.cellZ[c] ?? 0) * STUD_LDU + HALF;
-    cellX[c] = Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU);
-    cellZ[c] = Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU);
-    bottomLdu[c] = (local.bottomLdu[c] ?? 0) + yLdu;
-    topLdu[c] = (local.topLdu[c] ?? 0) + yLdu;
-    partsAt[c] = local.partsAt[c] ?? 0;
+  const x = pose.x * SIXTEENTHS_PER_LDU;
+  const z = pose.z * SIXTEENTHS_PER_LDU;
+  const y = pose.yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU;
+  const lx = loX ?? 0;
+  const lz = loZ ?? 0;
+  const hx = hiX ?? 0;
+  const hz = hiZ ?? 0;
+  return Float64Array.of(
+    Math.min(cos * lx, cos * hx) + Math.min(sin * lz, sin * hz) + x,
+    (loY ?? 0) + y,
+    Math.min(-sin * lx, -sin * hx) + Math.min(cos * lz, cos * hz) + z,
+    Math.max(cos * lx, cos * hx) + Math.max(sin * lz, sin * hz) + x,
+    (hiY ?? 0) + y,
+    Math.max(-sin * lx, -sin * hx) + Math.max(cos * lz, cos * hz) + z,
+  );
+}
+
+function intersection(a: Float64Array, b: Float64Array): Float64Array | null {
+  const out = new Float64Array(BOX_AXES * 2);
+  for (let k = 0; k < BOX_AXES; k++) {
+    out[k] = Math.max(a[k] ?? 0, b[k] ?? 0);
+    out[BOX_AXES + k] = Math.min(a[BOX_AXES + k] ?? 0, b[BOX_AXES + k] ?? 0);
+    if ((out[k] ?? 0) >= (out[BOX_AXES + k] ?? 0)) return null;
   }
-  return {
-    count: local.count,
-    cellX,
-    cellZ,
-    bottomLdu,
-    topLdu,
-    partsAt,
-    parts: local.parts,
-    turn: (local.turn + rot) % NAMING_TURNS,
-    sixteenthsUp: local.sixteenthsUp + yLdu * SIXTEENTHS_PER_LDU,
-  };
+  return out;
 }
 
-function singleOwnerIndex(owner: number, piece: Piece, pose: LatticePose): VolumeIndex {
-  const posed = posedCells(piece.volumes, pose);
-  const xs = Array.from(posed.cellX);
-  const zs = Array.from(posed.cellZ);
-  const x0 = Math.min(...xs);
-  const z0 = Math.min(...zs);
-  const yLdu = pose.yPlates * PLATE_LDU;
-  const width = Math.max(...xs) - x0 + 1;
-  const depth = Math.max(...zs) - z0 + 1;
-  const index = new VolumeIndex();
-  index.add(owner, FootprintGrid.of(posed, x0, z0, width, depth, yLdu), x0, z0, yLdu);
-  return index;
+function engagedCylinder(report: MateReport, row: number): Float64Array {
+  const at = row * ENGAGEMENT_FLOATS;
+  const along = report.engagement[at + ENGAGED_AXIS] ?? AXIS_Y;
+  const u = along === AXIS_X ? AXIS_Y : AXIS_X;
+  const v = along === AXIS_Z ? AXIS_Y : AXIS_Z;
+  const atU = report.engagement[at + ENGAGED_U] ?? 0;
+  const atV = report.engagement[at + ENGAGED_V] ?? 0;
+  const radius = report.engagement[at + ENGAGED_RADIUS] ?? 0;
+  const cylinder = new Float64Array(BOX_AXES * 2);
+  cylinder[along] = report.engagement[at + ENGAGED_FROM] ?? 0;
+  cylinder[BOX_AXES + along] = report.engagement[at + ENGAGED_TO] ?? 0;
+  cylinder[u] = atU - radius;
+  cylinder[BOX_AXES + u] = atU + radius;
+  cylinder[v] = atV - radius;
+  cylinder[BOX_AXES + v] = atV + radius;
+  if (along === AXIS_Y) {
+    for (const across of [u, v]) {
+      cylinder[across] = Math.floor((cylinder[across] ?? 0) / CELL_SIXTEENTHS) * CELL_SIXTEENTHS;
+      cylinder[BOX_AXES + across] =
+        Math.ceil((cylinder[BOX_AXES + across] ?? 0) / CELL_SIXTEENTHS) * CELL_SIXTEENTHS;
+    }
+  }
+  return cylinder;
 }
 
-function emptyHit(): OverlapHit {
-  return placementChoice().overlap;
+function mateZoneCells(
+  report: MateReport,
+  held: PosedParts,
+  placed: (owner: number) => PosedParts | undefined,
+): ReadonlyArray<ZoneCells> {
+  const regions = new Map<number, { owner: number; region: Float64Array }>();
+  for (let k = 0; k < report.count; k++) {
+    const owner = report.partner[k] ?? NO_PARTNER;
+    const own = report.instance[k] ?? NO_INSTANCE;
+    const theirs = report.partnerInstance[k] ?? NO_INSTANCE;
+    const other = owner === NO_PARTNER ? undefined : placed(owner);
+    if (!other || own === NO_INSTANCE || theirs === NO_INSTANCE) continue;
+    let region = intersection(posedPartBox(held, own), posedPartBox(other, theirs));
+    if (!region) continue;
+    if ((report.engagement[k * ENGAGEMENT_FLOATS + ENGAGED_AXIS] ?? NOT_ENGAGED) !== NOT_ENGAGED) {
+      region = intersection(region, engagedCylinder(report, k));
+      if (!region) continue;
+    }
+    const joint = report.joint[k] ?? 0;
+    const zone = regions.get(joint);
+    if (!zone) {
+      regions.set(joint, { owner, region });
+      continue;
+    }
+    for (let a = 0; a < BOX_AXES; a++) {
+      zone.region[a] = Math.min(zone.region[a] ?? 0, region[a] ?? 0);
+      zone.region[BOX_AXES + a] = Math.max(
+        zone.region[BOX_AXES + a] ?? 0,
+        region[BOX_AXES + a] ?? 0,
+      );
+    }
+  }
+  return [...regions.values()].map(({ owner, region }) => ({
+    owner,
+    cellX0: Math.floor((region[AXIS_X] ?? 0) / CELL_SIXTEENTHS),
+    cellZ0: Math.floor((region[AXIS_Z] ?? 0) / CELL_SIXTEENTHS),
+    cellX1: Math.ceil((region[BOX_AXES + AXIS_X] ?? 0) / CELL_SIXTEENTHS),
+    cellZ1: Math.ceil((region[BOX_AXES + AXIS_Z] ?? 0) / CELL_SIXTEENTHS),
+  }));
 }
 
-const NEVER_IGNORED = (): boolean => false;
+function zoneCovers(zones: ReadonlyArray<ZoneCells>, owner: number, x: number, z: number): boolean {
+  return zones.some(
+    (zone) =>
+      zone.owner === owner &&
+      x >= zone.cellX0 &&
+      x < zone.cellX1 &&
+      z >= zone.cellZ0 &&
+      z < zone.cellZ1,
+  );
+}
+
+function heldAt(local: CellVolumes, pose: LatticePose): HeldCells {
+  return new LazyHeld(new PosedCells(0)).as(local, pose);
+}
+
+const cellBodies = new WeakMap<PlacementBody, PlacementBody[]>();
+const noStuds = new WeakMap<SnapMating, StudSolids>();
+
+function studlessFor(mating: SnapMating): StudSolids {
+  let studs = noStuds.get(mating);
+  if (!studs) {
+    studs = StudSolids.of({
+      instances: NO_INSTANCES,
+      parts: [],
+      tables: [],
+      primitiveBoxes: [],
+      model: ModelConnectors.fromParts([], NO_INSTANCES, mating),
+    });
+    noStuds.set(mating, studs);
+  }
+  return studs;
+}
+
+function oneCell(local: FrozenVolumes, c: number): FrozenVolumes {
+  const { parts } = local;
+  const group = local.partsAt[c] ?? 0;
+  const from = parts.start[group] ?? 0;
+  const to = parts.start[group + 1] ?? from;
+  const cellX = local.cellX[c] ?? 0;
+  const cellZ = local.cellZ[c] ?? 0;
+  const bottom = local.bottomLdu[c] ?? 0;
+  const onPlates = bottom % PLATE_LDU === 0;
+  const slice = (values: ArrayLike<number>, stride: number) =>
+    Array.from({ length: (to - from) * stride }, (_, k) => values[from * stride + k] ?? 0);
+  return FrozenVolumes.ofPlaceable({
+    cells: {
+      cellX0: cellX,
+      cellZ0: cellZ,
+      width: 1,
+      depth: 1,
+      columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
+      columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
+      parts: {
+        start: Int32Array.of(0, to - from),
+        instance: Uint32Array.from(slice(parts.instance, 1)),
+        cellBox: Int16Array.from(slice(parts.cellBox, 4)),
+        heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+      },
+    },
+    slabBoxes: onPlates
+      ? new Float32Array(0)
+      : Float32Array.of(
+          cellX * STUD_LDU,
+          bottom,
+          cellZ * STUD_LDU,
+          (cellX + 1) * STUD_LDU,
+          0,
+          (cellZ + 1) * STUD_LDU,
+        ),
+  });
+}
+
+function cellBody(body: PlacementBody, c: number, mating: SnapMating): PlacementBody {
+  let cells = cellBodies.get(body);
+  if (!cells) {
+    cells = [];
+    cellBodies.set(body, cells);
+  }
+  let one = cells[c];
+  if (!one) {
+    one = { ...body, volumes: oneCell(body.volumes, c), studs: studlessFor(mating) };
+    cells[c] = one;
+  }
+  return one;
+}
+
+function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): IPlacementSearch {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SNAP_SHAPES).toConstantValue(parts.shapes);
+  container.rebind(SNAP_MATING).toConstantValue(parts.mating);
+  container.get(CONNECTION_SOLVER).useKernel(kernel);
+  container.get(REST_FACES).useKernel(kernel);
+  container.get(BODY_INDEX).useKernel(kernel);
+  return container.get(PLACEMENT_SEARCH);
+}
 
 class NamingHistory {
   private readonly ids = new Map<string, number>();
@@ -3391,17 +3871,7 @@ class NamingHistory {
   insert(name: string): void {
     const { piece, pose } = this.entry(name);
     const id = this.next++;
-    const { boxes, technic } = piece.parts;
-    this.parts.search.add(
-      id,
-      piece.connectors,
-      piece.volumes,
-      boxes,
-      technic,
-      studsOf(piece),
-      pose,
-      piece.item,
-    );
+    this.parts.search.add(id, bodyOf(piece), pose, piece.item);
     this.ids.set(name, id);
     this.names.set(id, name);
     this.linked.push(name);
@@ -3428,11 +3898,7 @@ class NamingHistory {
   carry(held: NamedEntry, moving: string): void {
     const { piece, pose } = held;
     this.parts.search.search(
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
+      bodyOf(piece),
       window(pose.x, pose.z, 2, pose.yPlates),
       TABLE_Y_PLATES,
       this.idOf(moving),
@@ -3449,16 +3915,7 @@ class NamingHistory {
   overlap(held: NamedEntry): string {
     const { piece, pose } = held;
     const choice = placementChoice();
-    this.parts.search.check(
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
-      pose,
-      TABLE_Y_PLATES,
-      choice,
-    );
+    this.parts.search.check(bodyOf(piece), pose, TABLE_Y_PLATES, choice);
     if (choice.accepted || choice.overlap.owner < 0) return NOT_BLOCKED;
     return this.describe(choice.overlap);
   }
@@ -3493,18 +3950,32 @@ class NamingHistory {
 }
 
 class NamingOracle {
-  private readonly indexes = new Map<string, VolumeIndex>();
+  private readonly soloWorlds = new Map<string, IPlacementSearch>();
+  private readonly kernel = freshLayoutKernel();
+  private readonly checked = placementChoice();
 
   constructor(private readonly history: NamingHistory) {}
 
-  private index(name: string): VolumeIndex {
-    let index = this.indexes.get(name);
-    if (!index) {
+  private solo(name: string): IPlacementSearch {
+    let alone = this.soloWorlds.get(name);
+    if (!alone) {
       const { piece, pose } = this.history.entry(name);
-      index = singleOwnerIndex(this.history.idOf(name), piece, pose);
-      this.indexes.set(name, index);
+      alone = oneOwnerSearch(this.history.parts, this.kernel);
+      alone.add(this.history.idOf(name), bodyOf(piece), pose, piece.item);
+      this.soloWorlds.set(name, alone);
     }
-    return index;
+    return alone;
+  }
+
+  private cellOf(piece: NamedPiece, c: number): PlacementBody {
+    return cellBody(bodyOf(piece), c, this.history.parts.mating);
+  }
+
+  private placedParts(owner: number): PosedParts | undefined {
+    const name = this.history.linked.find((linked) => this.history.idOf(linked) === owner);
+    if (name === undefined) return undefined;
+    const { piece, pose } = this.history.entry(name);
+    return { boxes: piece.parts.boxes, pose };
   }
 
   private lower(a: string, b: string): boolean {
@@ -3518,14 +3989,12 @@ class NamingOracle {
   }
 
   contactsByCell(held: NamedEntry): ReadonlyArray<ReadonlyArray<string>> {
-    const cells = posedCells(held.piece.volumes, held.pose);
-    const contact = emptyHit();
+    const cells = heldAt(held.piece.volumes, held.pose).posed;
     return Array.from({ length: cells.count }, (_, c) => {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) return [];
-      const x = cells.cellX[c] ?? 0;
-      const z = cells.cellZ[c] ?? 0;
-      return this.history.linked.filter((name) =>
-        this.index(name).firstContactBelow(x, z, cells, c, NEVER_IGNORED, contact),
+      const one = this.cellOf(held.piece, c).volumes;
+      return this.history.linked.filter(
+        (name) => this.solo(name).restingOn(one, held.pose, null).length > 0,
       );
     });
   }
@@ -3538,20 +4007,14 @@ class NamingOracle {
   blockers(held: NamedEntry, moving: string | null): Blockers | null {
     const { piece, pose } = held;
     const { solver } = this.history.parts;
-    const cells = posedCells(piece.volumes, pose);
-    const zones = new MateZones();
-    if (solver.votes(piece.connectors, pose) > 0) {
-      const report = new MateReport();
-      solver.partMates(piece.connectors, pose, report);
-      const placed = new Map<number, PlacedParts>(
-        this.history.linked.map((name) => {
-          const entry = this.history.entry(name);
-          const { boxes, technic } = entry.piece.parts;
-          return [this.history.idOf(name), { boxes, technic, pose: entry.pose }] as const;
-        }),
-      );
-      zones.collect(report, piece.parts.boxes, piece.parts.technic, pose, placed);
-    }
+    const report = new MateReport();
+    if (solver.votes(piece.connectors, pose) > 0) solver.partMates(piece.connectors, pose, report);
+    const zones = mateZoneCells(report, { boxes: piece.parts.boxes, pose }, (owner) =>
+      this.placedParts(owner),
+    );
+    const others = this.history.linked.filter((name) => name !== moving);
+    const cells = heldAt(piece.volumes, pose).posed;
+    const checked = this.checked;
     const tiers: Array<Array<Blockers>> = [[], []];
     for (let c = 0; c < cells.count; c++) {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) continue;
@@ -3561,21 +4024,13 @@ class NamingOracle {
         { names: [], hits: new Map() },
         { names: [], hits: new Map() },
       ];
-      for (const name of this.history.linked) {
-        if (name === moving) continue;
+      for (const name of others) {
         const owner = this.history.idOf(name);
-        const raw = emptyHit();
-        if (!this.index(name).firstOverlap(x, z, cells, c, NEVER_IGNORED, raw)) continue;
-        if (!zones.covers(owner, x, z)) {
-          found[0]?.names.push(name);
-          found[0]?.hits.set(name, { ...raw, owner, cellX: x, cellZ: z });
-          continue;
-        }
-        const unexcused = emptyHit();
-        if (!this.index(name).firstUnexcusedOverlap(x, z, cells, c, owner, zones, unexcused))
-          continue;
-        found[1]?.names.push(name);
-        found[1]?.hits.set(name, { ...unexcused, owner, cellX: x, cellZ: z });
+        this.solo(name).check(this.cellOf(piece, c), pose, TABLE_Y_PLATES, checked);
+        if (checked.overlap.owner !== owner) continue;
+        const tier = found[zoneCovers(zones, owner, x, z) ? 1 : 0];
+        tier?.names.push(name);
+        tier?.hits.set(name, { ...checked.overlap, owner, cellX: x, cellZ: z });
       }
       found.forEach((tier, t) => {
         if (tier.names.length > 0) tiers[t]?.push(tier);
@@ -3677,7 +4132,7 @@ async function namedPieceLoader(container: Container) {
         technic: FrozenTechnic.ofParts(
           catalog.parts().map((part) => part.technic),
           partTransforms,
-          boxes.boxes,
+          boxes,
         ),
       },
       partOf: (instance) => {
@@ -3689,8 +4144,7 @@ async function namedPieceLoader(container: Container) {
 }
 
 async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -3708,6 +4162,7 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
   return {
     search: container.get(PLACEMENT_SEARCH),
     solver: container.get(CONNECTION_SOLVER),
+    mating: container.get(SNAP_MATING),
     shapes,
     pieces,
   };
@@ -3733,8 +4188,7 @@ const PIN_OVER_PLATE = [
 const LONE_PLATE = ["1 1 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 
 async function technicNamingParts(): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(realBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
@@ -3754,6 +4208,7 @@ async function technicNamingParts(): Promise<NamingParts> {
   return {
     search: container.get(PLACEMENT_SEARCH),
     solver: container.get(CONNECTION_SOLVER),
+    mating: container.get(SNAP_MATING),
     shapes: container.get(SNAP_SHAPES),
     pieces: {
       "technic brick": await imported("my-technic-brick.ldr", TECHNIC_BRICK),
@@ -4086,16 +4541,7 @@ function answersAfterReAdd(history: CanonicalHistory, kept: ReadonlyArray<number
   const search = history.live.search;
   const answers: unknown[] = recipeQueries(history.recipe).map((query) => {
     const checked = placementChoice();
-    search.check(
-      query.piece.connectors,
-      query.piece.volumes,
-      query.piece.parts.boxes,
-      query.piece.parts.technic,
-      studsOf(query.piece),
-      query.pose,
-      TABLE_Y_PLATES,
-      checked,
-    );
+    search.check(bodyOf(query.piece), query.pose, TABLE_Y_PLATES, checked);
     return [
       query.name,
       history.raw(history.evaluate(query)),

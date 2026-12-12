@@ -2,10 +2,13 @@
 
 use std::collections::HashMap;
 
-use brick_compile::cover::CoverShard;
+use brick_compile::bluebrick::relay::RelayQuery;
+use brick_compile::kept_joints::KeptJoints;
 use brick_compile::vehicle::RailHeadBand;
-use brick_compile::Lod;
-use serde::Deserialize;
+use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
+use brick_ldraw::Lod;
+use brick_solid::cover::CoverShard;
+use serde::{Deserialize, Serialize};
 
 pub type Range = (usize, usize);
 
@@ -59,9 +62,18 @@ pub enum Operation {
     ReadModel {
         #[serde(default)]
         omr_authoring_identification: bool,
+        #[serde(default)]
+        authored_pose_parts: Vec<String>,
+        #[serde(default)]
+        kept_authored: Option<KeptAuthored>,
+        #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
     },
     ReadStudio {},
     ReadBlueBrick {},
+    RelayBlueBrick {
+        query: RelayQuery,
+    },
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,
@@ -98,8 +110,37 @@ pub enum Operation {
         #[serde(default)]
         omr_authoring_identification: bool,
         #[serde(default)]
+        authored_pose_parts: Vec<String>,
+        #[serde(default)]
+        kept_authored: Option<KeptAuthored>,
+        #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
+        #[serde(default)]
         glyph: bool,
+        #[serde(default)]
+        seat_offset: Option<[f64; 2]>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RecordedIdentificationInput {
+    pub model: String,
+    pub line: Vec<usize>,
+    pub line_kind: Vec<String>,
+    pub axis: Vec<u8>,
+    pub printed: Vec<String>,
+    pub identified: Vec<Option<RationalInput>>,
+    #[serde(default)]
+    pub carried: CarriedParts,
+    pub undrawn_sections: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RationalInput {
+    pub numerator: String,
+    pub denominator: String,
 }
 
 #[derive(Deserialize)]
@@ -176,13 +217,108 @@ struct RailHead {
     rail_part: String,
     inner: String,
     outer: String,
+    tightest_curve_ldu: Option<f64>,
 }
 
 impl VehicleInputs {
     pub fn rails(&self) -> Result<Vec<RailHeadBand>, String> {
         self.rail_heads
             .iter()
-            .map(|rail| RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer))
+            .map(|rail| {
+                RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer)?
+                    .with_tightest_curve(rail.tightest_curve_ldu)
+            })
             .collect()
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeptAuthored {
+    pub line: Vec<usize>,
+    pub line_kind: Vec<String>,
+    pub axis: Vec<u8>,
+    #[serde(default)]
+    pub carried: CarriedParts,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CarriedParts {
+    pub part: Vec<usize>,
+    pub via: Vec<usize>,
+    pub onto: Vec<usize>,
+}
+
+impl KeptAuthored {
+    pub fn joints(&self) -> Result<KeptJoints, String> {
+        if self.line_kind.len() != self.line.len() || self.axis.len() != self.line.len() {
+            return Err("keptAuthored's columns differ in length".to_string());
+        }
+        let kept_authored = self
+            .line
+            .iter()
+            .zip(&self.line_kind)
+            .zip(&self.axis)
+            .map(|((&line, kind), &axis)| {
+                let kind = [AuthoredLineKind::Instance, AuthoredLineKind::Placement]
+                    .into_iter()
+                    .find(|known| known.name() == kind)
+                    .ok_or_else(|| format!("keptAuthored names an unknown line kind {kind}"))?;
+                Ok(AuthoredCoordinate { kind, line, axis })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(KeptJoints {
+            kept_authored,
+            carried: self.carried.groups()?,
+        })
+    }
+}
+
+impl CarriedParts {
+    pub fn groups(&self) -> Result<Vec<Carry>, String> {
+        if self.via.len() != self.part.len() || self.onto.len() != self.part.len() {
+            return Err("keptAuthored's carried columns differ in length".to_string());
+        }
+        let mut groups: Vec<Carry> = Vec::new();
+        for ((&part, &via), &onto) in self.part.iter().zip(&self.via).zip(&self.onto) {
+            match groups.last_mut() {
+                Some(group) if group.via == via && group.onto == onto => group.parts.push(part),
+                _ => groups.push(Carry {
+                    parts: vec![part],
+                    via,
+                    onto,
+                }),
+            }
+        }
+        Ok(groups)
+    }
+}
+
+impl From<&KeptJoints> for KeptAuthored {
+    fn from(kept: &KeptJoints) -> Self {
+        let coordinates = &kept.kept_authored;
+        let rows = kept
+            .carried
+            .iter()
+            .flat_map(|group| group.parts.iter().map(move |&part| (part, group)));
+        let (part, (via, onto)): (Vec<usize>, (Vec<usize>, Vec<usize>)) = rows
+            .map(|(part, group)| (part, (group.via, group.onto)))
+            .unzip();
+        KeptAuthored {
+            line: coordinates
+                .iter()
+                .map(|coordinate| coordinate.line)
+                .collect(),
+            line_kind: coordinates
+                .iter()
+                .map(|coordinate| coordinate.kind.name().to_string())
+                .collect(),
+            axis: coordinates
+                .iter()
+                .map(|coordinate| coordinate.axis)
+                .collect(),
+            carried: CarriedParts { part, via, onto },
+        }
     }
 }

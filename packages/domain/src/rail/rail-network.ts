@@ -444,6 +444,7 @@ export class RailRun implements PathSampler {
   private readonly edges: Int32Array;
   private count = 0;
   private headOffset = 0;
+  private deepest = 0;
 
   constructor(private readonly network: RailNetwork) {
     this.edges = new Int32Array(network.edgeCount / 2 + 1);
@@ -453,6 +454,10 @@ export class RailRun implements PathSampler {
     return this.count;
   }
 
+  get sampledLdu(): number {
+    return this.deepest;
+  }
+
   edge(index: number): number {
     return this.edges[index] ?? NO_EDGE;
   }
@@ -460,6 +465,7 @@ export class RailRun implements PathSampler {
   standAt(edge: number, offset: number, lengthLdu: number): boolean {
     this.count = 0;
     this.headOffset = offset;
+    this.deepest = 0;
     let current = edge;
     let covered = offset;
     this.edges[this.count++] = current;
@@ -491,7 +497,9 @@ export class RailRun implements PathSampler {
   private edgeBehind(io: Float64Array, at: number): number {
     let i = 0;
     let edge = this.edges[0] ?? 0;
-    let offset = this.headOffset - (io[at] ?? 0);
+    const behind = io[at] ?? 0;
+    if (behind > this.deepest) this.deepest = behind;
+    let offset = this.headOffset - behind;
     while (offset < 0 && i + 1 < this.count) {
       i++;
       edge = this.edges[i] ?? 0;

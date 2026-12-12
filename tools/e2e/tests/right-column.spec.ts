@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const FOLDING_SECTIONS = [".world-menu", ".minimap"] as const;
+const FOLDING_SECTIONS = [".world-menu", ".select-filter", ".minimap"] as const;
 
 interface CanvasSpan {
   readonly left: number;

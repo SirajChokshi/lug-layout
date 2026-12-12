@@ -1,6 +1,6 @@
 import { INHERIT_COLOR, type PartAsset } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { CHUNK_LDU, chunkKey } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, chunkKey } from "@brr/math";
 import {
   SCENE_BACKEND,
   finishIndexOf,
@@ -32,6 +32,7 @@ const PINCH_AT_NDC_X = 0.2;
 const PINCH_AT_NDC_Y = -0.1;
 const PLAN_TWEEN_FRAMES = 250;
 const FRAME_MS = 16;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
 const TRACKPAD_PINCH_DELTA_PX = 3;
 const WHEEL_NOTCH_PX = 100;
 const WHEEL_EVENT_TIME_MS = 1_000;
@@ -40,8 +41,8 @@ const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
 const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
 const WHEEL_NOTCH_OUT = wheelAt(WHEEL_NOTCH_PX, false);
 const OPEN_ENDS: ReadonlyArray<TrackEndMarker> = [
-  { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open" },
-  { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open" },
+  { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: TRACK_WIDTH_LDU },
+  { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open", widthLdu: null },
 ];
 
 function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
@@ -155,8 +156,8 @@ function cameraOverPlacedChunks() {
   };
   const pinches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
-      camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y);
+      camera.pinch(PINCH_IN, PINCH_AT_NDC_X, PINCH_AT_NDC_Y, null);
+      camera.pinch(PINCH_OUT, PINCH_AT_NDC_X, PINCH_AT_NDC_Y, null);
     }
   };
   let nowMs = 0;
@@ -169,16 +170,16 @@ function cameraOverPlacedChunks() {
   };
   const trackpadPinches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.wheel(TRACKPAD_PINCH_IN);
-      camera.wheel(TRACKPAD_PINCH_OUT);
+      camera.wheel(TRACKPAD_PINCH_IN, null);
+      camera.wheel(TRACKPAD_PINCH_OUT, null);
     }
   };
   const wheelNotches = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.wheel(WHEEL_NOTCH_IN);
+      camera.wheel(WHEEL_NOTCH_IN, null);
       nowMs += FRAME_MS;
       camera.frame(nowMs);
-      camera.wheel(WHEEL_NOTCH_OUT);
+      camera.wheel(WHEEL_NOTCH_OUT, null);
       nowMs += FRAME_MS;
       camera.frame(nowMs);
     }
@@ -200,7 +201,7 @@ const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WI
   collections: 0,
 }));
 
-it("pans and pinches the editor camera over placed chunks and open track ends, in 3D and panning the 2D plan, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+it("pans and pinches the editor camera over placed chunks and open track ends, one carrying its track's width and one without, in 3D and panning the 2D plan, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
   const { pans, pinches, showPlan, tierChanges } = cameraOverPlacedChunks();
   const heldBefore = tierChanges.held;
   const pan = windowsOf(pans);

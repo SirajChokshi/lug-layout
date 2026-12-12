@@ -13,11 +13,12 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-export const SIDING = "my-gantry-siding.ldr";
-export const STRAIGHT = "ldraw:74746";
+const SIDING = "my-gantry-siding.ldr";
+const STRAIGHT = "ldraw:74746";
 export const SIDING_AT_JOINT_X = 160;
-export const RUN_FIRST_STRAIGHT_X = 480;
+const RUN_FIRST_STRAIGHT_X = 480;
 export const TURNED_ABOUT = 2;
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const NO_LOOK: LookSettings = {
@@ -29,7 +30,7 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 
-export function sidingFile(plate: string): Uint8Array {
+function sidingFile(plate: string): Uint8Array {
   return new TextEncoder().encode(
     [
       `0 ${SIDING}, a user's own model`,
@@ -54,7 +55,13 @@ export interface ImportedSiding {
 export async function importedSiding(plate: string): Promise<ImportedSiding> {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   container

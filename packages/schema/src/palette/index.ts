@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 export const PALETTE_MEMORY_VERSION = 2;
-export const LEGACY_PALETTE_MEMORY_VERSION = 1;
+const LEGACY_PALETTE_MEMORY_VERSION = 1;
 
 export const PaletteMemory = v.strictObject({
   version: v.literal(PALETTE_MEMORY_VERSION),

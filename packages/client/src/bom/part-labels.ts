@@ -1,3 +1,4 @@
+import { ldrawColorText } from "@brr/catalog";
 import type { UncountedWhy } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
 import type { PartNames } from "./bom-service.ts";
@@ -17,12 +18,14 @@ export function partLabel(names: PartNames, partId: string): string {
 }
 
 export function colourLabel(names: PartNames, ldrawColor: number): string {
-  return names.color(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+  return names.color(ldrawColor) ?? `LDraw colour ${ldrawColorText(ldrawColor)}`;
 }
 
 export const UNCOUNTED_WHY_TEXT: Readonly<Record<UncountedWhy, string>> = {
   drawnInFile: "a shape the file draws itself, not a part you can buy",
+  leftOut: "a piece of an imported layout that couldn't be placed, so it isn't counted",
   looseGeometry: "loose shapes outside any part, not something you can buy",
+  lsynth: "an LSynth hose or string, listed once rather than per segment",
   notLoaded: "a placement this catalog has no part or colour for, so it isn't counted",
   partNotFound: "a part the import couldn't find, so it isn't counted",
   unknownColour: "in a colour LDraw doesn't define, so these aren't drawn or counted",

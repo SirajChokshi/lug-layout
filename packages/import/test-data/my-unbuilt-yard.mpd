@@ -1,0 +1,32 @@
+0 FILE my-unbuilt-yard.mpd
+0 My unbuilt yard: a base, a sign placed turned 45 degrees and a lamp placed half an LDU off whole LDU, neither built yet
+0 Name: my-unbuilt-yard.mpd
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr
+1 16 60 0 300 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 sign.ldr
+1 16 100.5 0 -200 1 0 0 0 1 0 0 0 1 lamp.ldr
+0
+
+0 FILE base.ldr
+0 Base
+0 Name: base.ldr
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+0
+
+0 FILE sign.ldr
+0 Sign, not built yet
+0 Name: sign.ldr
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0
+
+0 FILE lamp.ldr
+0 Lamp, not built yet
+0 Name: lamp.ldr
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0

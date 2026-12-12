@@ -2,25 +2,27 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::bands::{end_faces, outward_round_bands};
-use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
-    mating_faces, Caps, Connector, ConnectorExtractor, CoveredFloor, EntranceClosure, FaceSection,
-    Gender, Grid, IncludeRefusal, InferredFeatures, Issue, MatingFace, MetaError, Openness,
-    PartRecords, PrimitiveConnectors, PrimitiveTable, Section, SectionShape, SectionVocabulary,
-    ShadowPatches, ShadowSnaps, Shape, Source, Status, Uninferred, Unreadable, Withholding,
-    CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
-    FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+use brick_connect::{
+    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
+    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
-use brick_compile::ends::{cylinder_ends, read_end, End, Reading};
-use brick_compile::flatten::{Flattener, Triangle};
-use brick_compile::ldraw::{parse, Line};
-use brick_compile::library::Lod;
-use brick_compile::malformed::Malformation;
-use brick_compile::pieces::PieceNumbering;
-use brick_compile::technic::is_circular_primitive;
-use brick_compile::Library;
+use brick_extract::bands::{end_faces, outward_round_bands};
+use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
+use brick_extract::ends::{cylinder_ends, read_end, End, Reading};
+use brick_extract::technic::is_circular_primitive;
+use brick_extract::{
+    ConnectorExtractor, CoveredFloor, EntranceClosure, IncludeRefusal, InferredFeatures, Issue,
+    MetaError, Openness, PartRecords, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps, Uninferred, Withholding,
+};
+use brick_ldraw::flatten::{Flattener, Triangle};
+use brick_ldraw::ldraw::{parse, Line};
+use brick_ldraw::library::Lod;
+use brick_ldraw::malformed::Malformation;
+use brick_ldraw::pieces::PieceNumbering;
+use brick_ldraw::Library;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
@@ -29,6 +31,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
+const SIXTEENTHS_PER_LDU: f64 = units::SIXTEENTHS_PER_LDU as f64;
 
 struct MemoryLibrary(HashMap<String, String>);
 
@@ -583,7 +586,7 @@ fn a_shadow_grid_steps_along_the_snaps_own_axes_after_its_orientation() {
 #[test]
 fn plate_two_by_four_bakes_studs_up_and_receptors_up_into_the_body() {
     let library = pinned("ldraw");
-    let shadow = pinned("ldcad-shadow");
+    let shadow = pinned("ldcad-shadow-bundle");
     let extraction = ShadowSnaps::new(&library, &shadow).snaps("parts/3020.dat");
     assert!(extraction.curated);
     assert!(extraction.issues.is_empty(), "{:?}", extraction.issues);
@@ -729,9 +732,9 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
         if let Some(snaps) = entry["snaps"].as_array() {
             for snap in snaps {
                 let line = format!("0 !LDCAD {}", snap.as_str().expect("snap text"));
-                let parsed = brick_compile::connect::parse_metas(&line);
-                let Ok(brick_compile::connect::ParsedMeta {
-                    meta: brick_compile::connect::Meta::Snap(connector),
+                let parsed = brick_extract::parse_metas(&line);
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
                     ..
                 }) = &parsed[0]
                 else {
@@ -766,9 +769,9 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
         if let Some(snaps) = entry["whereOpen"].as_array() {
             for snap in snaps {
                 let line = format!("0 !LDCAD {}", snap.as_str().expect("snap text"));
-                let parsed = brick_compile::connect::parse_metas(&line);
-                let Ok(brick_compile::connect::ParsedMeta {
-                    meta: brick_compile::connect::Meta::Snap(connector),
+                let parsed = brick_extract::parse_metas(&line);
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
                     ..
                 }) = &parsed[0]
                 else {
@@ -834,7 +837,7 @@ fn faces_of(connectors: &[Connector]) -> Vec<MatingFace> {
 #[test]
 fn a_stud_is_attached_only_at_its_root_so_a_deep_blind_receptor_takes_it() {
     let library = pinned("ldraw");
-    let shadow = pinned("ldcad-shadow");
+    let shadow = pinned("ldcad-shadow-bundle");
     let mut snaps = ShadowSnaps::new(&library, &shadow);
     let plate = faces_of(&snaps.snaps("parts/3020.dat").connectors);
     let brick = faces_of(&snaps.snaps("parts/3003.dat").connectors);
@@ -1087,7 +1090,7 @@ fn shadow_vocabulary(shadow: &MemoryLibrary) -> SectionVocabulary {
 type FaceKey = (Gender, [i64; 3], [i64; 3], Vec<(u8, i64, i64)>);
 
 fn face_keys(connectors: &[Connector]) -> Vec<FaceKey> {
-    let sixteenths = |v: f64| (v * 16.0).round() as i64;
+    let sixteenths = |v: f64| (v * SIXTEENTHS_PER_LDU).round() as i64;
     let mut keys: Vec<FaceKey> = faces_of(connectors)
         .into_iter()
         .map(|f| {
@@ -1109,9 +1112,13 @@ fn face_keys(connectors: &[Connector]) -> Vec<FaceKey> {
 fn round_face(gender: Gender, origin: [f64; 3], axis_y: i64, radius: f64, length: f64) -> FaceKey {
     (
         gender,
-        origin.map(|v| (v * 16.0).round() as i64),
+        origin.map(|v| (v * SIXTEENTHS_PER_LDU).round() as i64),
         [0, axis_y, 0],
-        vec![(ROUND, (radius * 16.0) as i64, (length * 16.0) as i64)],
+        vec![(
+            ROUND,
+            (radius * SIXTEENTHS_PER_LDU) as i64,
+            (length * SIXTEENTHS_PER_LDU) as i64,
+        )],
     )
 }
 
@@ -2642,7 +2649,7 @@ fn geometry_far_from_the_origin_extracts_exactly_like_the_same_geometry_near_it(
     let twin = inferred.infer("parts/twin.dat");
     assert!(!plate.connectors.is_empty());
     assert!(!plate.issues.is_empty());
-    let shift = 16 * i64::from(far);
+    let shift = i64::from(units::SIXTEENTHS_PER_LDU) * i64::from(far);
     let mut expected = face_keys(&plate.connectors);
     expected.extend(face_keys(&plate.connectors).into_iter().map(
         |(gender, origin, axis, sections)| {
@@ -3180,10 +3187,10 @@ fn finger_snaps_without_a_center_flag_are_centred_on_their_position_as_their_par
             .filter(|face| face.gender == Gender::Male)
             .map(|face| Affine::LDRAW_TO_Y_UP.apply(face.origin))
             .collect();
-        let along = |band: &brick_compile::bands::RoundBand, p: Vec3| -> f64 {
+        let along = |band: &brick_extract::bands::RoundBand, p: Vec3| -> f64 {
             (0..3).map(|k| (p[k] - band.point[k]) * band.axis[k]).sum()
         };
-        let on_axis = |band: &brick_compile::bands::RoundBand, p: Vec3| -> bool {
+        let on_axis = |band: &brick_extract::bands::RoundBand, p: Vec3| -> bool {
             let t = along(band, p);
             (0..3).all(|k| (band.point[k] + band.axis[k] * t - p[k]).abs() < 1e-9)
         };
@@ -3242,7 +3249,7 @@ fn file_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<String>
                 _ => None,
             })
             .nth(ordinal as usize)?;
-        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some(file)
 }
@@ -3329,7 +3336,7 @@ fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(S
             })
             .nth(ordinal as usize)?;
         matrix = matrix.then(&step);
-        file = brick_compile::library::resolve_reference(library, Lod::Standard, &reference)?;
+        file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
     Some((file, matrix))
 }
@@ -3447,7 +3454,7 @@ fn inferred_segments(library: &MemoryLibrary, part: &str) -> Vec<(Gender, u8, [[
     let shadow = pinned("ldcad-shadow");
     let mut inferred = InferredFeatures::new(library, shadow_vocabulary(&shadow), "p/stud.dat")
         .expect("the pinned stud measures");
-    let sixteenths = |p: Vec3| p.map(|c| (c * 16.0).round() as i64);
+    let sixteenths = |p: Vec3| p.map(|c| (c * SIXTEENTHS_PER_LDU).round() as i64);
     let inference = inferred.infer(part);
     let mut out: Vec<(Gender, u8, [[i64; 3]; 2])> = inference
         .connectors
@@ -3930,7 +3937,7 @@ fn geometry_over_the_square_budget_is_reported_once_and_probed_where_it_matters(
         .expect("the pinned stud measures")
         .with_axle_probe("p/axleend.dat")
         .expect("the pinned axle end measures");
-    let oversized = |inference: &brick_compile::connect::Inference| -> Vec<(Vec3, f64)> {
+    let oversized = |inference: &brick_extract::Inference| -> Vec<(Vec3, f64)> {
         inference
             .issues
             .iter()

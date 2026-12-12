@@ -24,6 +24,7 @@ import type { IEditor } from "./editor.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import { trackToolId } from "./track-edit-session.ts";
 import type { ITrackWorld } from "./track-world.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
@@ -75,6 +76,7 @@ class AimedBackend implements ISceneBackend {
       adapter: "none",
       backgroundSrgb: 0,
       look: NO_LOOK,
+      shadows: false,
     };
   }
   setPalette(): void {}
@@ -90,11 +92,13 @@ class AimedBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.trackEnds = markers;
   }
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -102,6 +106,7 @@ class AimedBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -154,6 +159,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -227,6 +233,7 @@ async function pasteHeldOnLaidRunsEnd() {
   editor.chooseItem(null);
   backend.aim(placed.x, placed.z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   editor.copySelection();
   editor.pasteClipboard();
   backend.aim(placed.x + runEndX - west.xLdu + STUD_LDU, placed.z + east.zLdu - west.zLdu);

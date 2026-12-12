@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
+  INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -10,9 +11,11 @@ import {
   type FrameStats,
   type GuideSegment,
   type NoteShapes,
+  type EnvelopeShape,
   type GroundSettings,
   type GhostVerdict,
   type ISceneBackend,
+  type LdrawColor,
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
@@ -43,6 +46,7 @@ import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import type { Placeable, PlaceableCells } from "../src/edit/placeable.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const TILE_LDU = 640;
@@ -240,14 +244,16 @@ function bytesOf(view: ArrayBufferView): Uint8Array {
 function chunkDigest(chunk: ChunkInstances): string {
   const hash = createHash("sha256");
   hash.update(Float64Array.of(chunk.originX, chunk.originZ, chunk.count, chunk.studs.count));
+  const parts = chunk.count;
+  const studs = chunk.studs.count;
   for (const array of [
-    chunk.partIndex,
-    chunk.colorIndex,
-    chunk.matrices,
-    chunk.voxelized ?? new Uint8Array(0),
-    chunk.studs.primitiveIndex,
-    chunk.studs.colorIndex,
-    chunk.studs.matrices,
+    chunk.partIndex.subarray(0, parts),
+    chunk.colorIndex.subarray(0, parts),
+    chunk.matrices.subarray(0, parts * INSTANCE_MATRIX_FLOATS),
+    chunk.voxelized?.subarray(0, parts) ?? new Uint8Array(0),
+    chunk.studs.primitiveIndex.subarray(0, studs),
+    chunk.studs.colorIndex.subarray(0, studs),
+    chunk.studs.matrices.subarray(0, studs * INSTANCE_MATRIX_FLOATS),
   ]) {
     hash.update(bytesOf(array));
   }
@@ -276,6 +282,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -294,8 +301,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colors: PaletteColors): void {
-    this.scene.setColors(colors);
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
+    this.scene.setColors(colors, ldrawColors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
@@ -320,12 +327,17 @@ class WindowlessBackend implements ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setSelectionBoxes(boxes);
   }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.scene.setHoverBoxes(boxes);
+  }
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }
@@ -340,6 +352,9 @@ class WindowlessBackend implements ISceneBackend {
   }
   setNoteShapes(shapes: NoteShapes): void {
     this.scene.setNoteShapes(shapes);
+  }
+  setEnvelope(shape: EnvelopeShape | null): void {
+    this.scene.setEnvelope(shape);
   }
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void {
     this.scene.projectToNdc(x, y, z, out, offset);
@@ -700,7 +715,13 @@ async function runChild(
   if (plan === undefined) throw new Error(`unknown scale ${scale}`);
   Object.assign(globalThis, { requestAnimationFrame: () => 0 });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   const files = new BundleDirectoryFetcher();
   container.rebind(ASSET_FETCHER).toConstantValue(files);
   if (plan.kind === "dense") {

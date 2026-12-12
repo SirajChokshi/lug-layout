@@ -2,7 +2,7 @@ import type { Vec3 } from "@brr/schema/bundle";
 import { INHERIT_COLOR, type PartMesh } from "../part-bundle.ts";
 
 export const THUMBNAIL_PX = 112;
-export const SUPERSAMPLE = 3;
+const SUPERSAMPLE = 3;
 export const MATRIX_FLOATS = 12;
 
 const FOV_DEGREES = 30;
@@ -53,7 +53,7 @@ export interface ThumbnailScene {
   readonly meshes: ReadonlyArray<PartMesh>;
   readonly count: number;
   readonly mesh: Uint32Array;
-  readonly color: Uint16Array;
+  readonly color: Uint32Array;
   readonly matrices: Float32Array;
   readonly box: ThumbnailBox;
 }
