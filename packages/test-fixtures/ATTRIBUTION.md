@@ -2369,6 +2369,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-articulated-turntable-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-finishes.mpd` | `my-panel.dat` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-flatbed-wagon.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `my-fraction-yard.mpd` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `base.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |

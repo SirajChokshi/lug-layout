@@ -845,9 +845,6 @@
       "tools/asset-pipeline/src/ldraw/parse.ts#snapIncludeReferences",
       "tools/asset-pipeline/src/ldraw/parse.ts#subfileReferences"
     ],
-    "tools/asset-pipeline/src/library-bake/cli.ts": [
-      "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts#ldconfigColors"
-    ],
     "tools/asset-pipeline/src/library/ldraw-library.ts": [
       "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw"
     ],

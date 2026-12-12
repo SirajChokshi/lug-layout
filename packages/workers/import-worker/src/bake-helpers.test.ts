@@ -29,7 +29,6 @@ const customPileFile = new URL("../../../import/test-data/custom-pile.ldr", impo
 const terrainModuleFile = new URL("../../../import/test-data/terrain-module.ldr", import.meta.url);
 const HELPERS = 2;
 const BAKE_TIMEOUT_MS = 120_000;
-const OPAQUE_ALPHA = 255;
 const HTTP_NOT_FOUND = 404;
 const COMPILER_KEY = "brick-compile.wasm";
 
@@ -37,7 +36,11 @@ interface Manifest {
   readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
   readonly partTable: { readonly file: string };
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly tablePlane: { readonly depthBelowTopLdu: number };
   readonly compiler: {
     readonly file: string;
@@ -101,9 +104,7 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
       cavityProbe: manifest.compiler.cavityProbe,
       bundlePartIds: partTable.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
-      translucentColors: manifest.colors
-        .filter((color) => color.alpha < OPAQUE_ALPHA)
-        .map((color) => color.code),
+      colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
       track: null,
@@ -269,7 +270,7 @@ it("rejects a pending bake when the helper's end of the port closes", async () =
     drawn: new Uint8Array(),
     studPrimitives: [],
     unofficialAllowlist: [],
-    translucentColors: [],
+    colors: [],
     tableDepthLdu: 0,
     vehicles: null,
     shard: { from: 0, to: 1, of: 1, visibilityOnly: true },
@@ -313,7 +314,7 @@ it("a helper bakes from exactly the records each request offers, resending one i
     drawn: new Uint8Array(),
     studPrimitives: [],
     unofficialAllowlist: [],
-    translucentColors: [],
+    colors: [],
     tableDepthLdu: 0,
     vehicles: null,
     shard: { from: 0, to: 1, of: 1, visibilityOnly: true },

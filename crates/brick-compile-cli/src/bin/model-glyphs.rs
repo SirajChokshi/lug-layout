@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,7 +8,7 @@ use std::time::Instant;
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile_cli::{read_json, strings, DirectoryLibrary};
-use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::{bake_model_with, BakeOptions, ModelInstance};
 use serde_json::{json, Value};
 
@@ -60,7 +60,7 @@ fn parse_args() -> Result<Args, String> {
 struct Inputs {
     stud_primitives: Vec<String>,
     unofficial_allowlist: Vec<String>,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     table_depth: f64,
 }
 
@@ -73,7 +73,7 @@ impl Inputs {
         Ok(Inputs {
             stud_primitives: stud_primitives_from_table(&read_json(&args.primitives)?)?,
             unofficial_allowlist: strings(&palette, "unofficialAllowlist")?,
-            translucent: translucent_codes(&parse_ldconfig(&ldconfig)),
+            colours: ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
             table_depth: geometry["tablePlane"]["depthBelowTopLdu"]
                 .as_f64()
                 .ok_or("geometry.tablePlane.depthBelowTopLdu must be a number")?,
@@ -103,12 +103,13 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
         &library,
         inputs.stud_primitives.clone(),
         inputs.unofficial_allowlist.clone(),
-        inputs.translucent.clone(),
+        inputs.colours.clone(),
         inputs.table_depth,
     )
     .map_err(|e| e.to_string())?;
     let drawn = drawable(&mut baker, &model.instances);
     let framed_by_origin = model.framed_by_origin;
+    let file_colours = model.file_colours;
     let instances: Vec<ModelInstance> = model
         .instances
         .into_iter()
@@ -131,7 +132,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
         baker.seated(&instances, &drawn_shapes)
     }
     .map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut entry = match baker.glyph(&seated.instances) {
+    let mut entry = match baker.glyph(&seated.instances, &file_colours) {
         Ok(glyph) => {
             let file = format!("{index:03}-{name}{GLYPH_EXTENSION}");
             fs::write(args.out.join(&file), glyph.encode()).map_err(|e| format!("{file}: {e}"))?;
@@ -192,7 +193,11 @@ fn run(args: &Args) -> Result<usize, String> {
         "options": {
             "studPrimitives": inputs.stud_primitives,
             "unofficialAllowlist": inputs.unofficial_allowlist,
-            "translucentColors": inputs.translucent.iter().collect::<BTreeSet<_>>(),
+            "colors": inputs
+                .colours
+                .entries()
+                .map(|(code, value)| json!({ "code": code, "rgb": value.hex(), "alpha": value.alpha }))
+                .collect::<Vec<_>>(),
             "tableDepthLdu": inputs.table_depth,
         },
         "models": models.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>(),

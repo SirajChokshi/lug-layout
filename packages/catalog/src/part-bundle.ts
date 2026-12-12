@@ -12,6 +12,7 @@ import {
   type AuthoredIdentification,
   type BundleModelEntry,
   type CatalogPart,
+  type CompilerColor,
   type BundleSource,
   type CompilerVehicles,
   type ElementExistenceFile,
@@ -247,7 +248,7 @@ export interface ImportContext {
   readonly cavityProbe: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
-  readonly translucentCodes: ReadonlyArray<number>;
+  readonly compilerColors: ReadonlyArray<CompilerColor>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackContext | null;

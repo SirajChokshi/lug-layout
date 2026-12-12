@@ -16,6 +16,7 @@ import {
   type CompilerBakePhases,
   type KeptAuthored,
   type CompilerBlobs,
+  type CompilerColor,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
   type CompilerGlyphInputs,
@@ -136,7 +137,7 @@ export interface BakeInputs {
   readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
-  readonly translucentColors: ReadonlyArray<number>;
+  readonly colors: ReadonlyArray<CompilerColor>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;

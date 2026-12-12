@@ -170,6 +170,11 @@
     "bake request.records: object",
     "bake request.request.authoredPoseParts: array",
     "bake request.request.authoredPoseParts[]: string",
+    "bake request.request.colors: array",
+    "bake request.request.colors[].alpha: number",
+    "bake request.request.colors[].code: number",
+    "bake request.request.colors[].rgb: string",
+    "bake request.request.colors[]: object",
     "bake request.request.glyph: boolean",
     "bake request.request.keepParts: boolean",
     "bake request.request.omrAuthoringIdentification: boolean",
@@ -208,8 +213,6 @@
     "bake request.request.studPrimitives: array",
     "bake request.request.studPrimitives[]: string",
     "bake request.request.tableDepthLdu: number",
-    "bake request.request.translucentColors: array",
-    "bake request.request.translucentColors[]: number",
     "bake request.request.unofficialAllowlist: array",
     "bake request.request.vehicles.railHeads: array",
     "bake request.request.vehicles.railHeads[].inner: string",
@@ -474,8 +477,11 @@
     "compile request.request.connectors.sectionVocabulary: bundle data",
     "compile request.request.connectors.shadowPatchManifest: bundle data",
     "compile request.request.connectors: object",
-    "compile request.request.glyphs.translucentColors: array",
-    "compile request.request.glyphs.translucentColors[]: number",
+    "compile request.request.glyphs.colors: array",
+    "compile request.request.glyphs.colors[].alpha: number",
+    "compile request.request.glyphs.colors[].code: number",
+    "compile request.request.glyphs.colors[].rgb: string",
+    "compile request.request.glyphs.colors[]: object",
     "compile request.request.glyphs: object",
     "compile request.request.inlineChecks: array",
     "compile request.request.inlineChecks[].inline: string",
@@ -1214,5 +1220,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 17
+  "protocol": 18
 }
