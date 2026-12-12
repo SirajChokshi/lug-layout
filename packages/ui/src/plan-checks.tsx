@@ -9,7 +9,7 @@ import {
 
 export type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
-interface CheckWords {
+export interface CheckWords {
   readonly passing: string;
   readonly failing: string;
 }
@@ -86,13 +86,16 @@ export interface CheckRow {
   readonly words: string;
 }
 
+export function checkWords({ passing, failing }: CheckWords, issueCount: number): string {
+  return issueCount === 0 ? passing : failing;
+}
+
 export function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  const { passing, failing } = PLAN_CHECKS[rule];
   return {
     rule,
     issues,
     tally: issueTally(issues),
-    words: issues.length === 0 ? passing : failing,
+    words: checkWords(PLAN_CHECKS[rule], issues.length),
   };
 }
 

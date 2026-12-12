@@ -108,6 +108,7 @@ export type ShellCommandId =
   | "show-shortcuts"
   | "open-palette"
   | "show-layers"
+  | "print-sheets"
   | ImportCommandId
   | ShellModeCommandId;
 
@@ -625,6 +626,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "mode check issues event print shopping bom tables sheets parts list 2d",
   },
   {
+    id: "print-sheets",
+    title: "Print sheets",
+    group: "View",
+    keys: [],
+    keywords: "print pdf svg png sheet sheets download paper a3 a4 plan key table setup",
+  },
+  {
     id: "play-mode",
     title: "Play mode",
     group: "View",
@@ -899,6 +907,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "build-mode":
       return "build";
     case "plan-mode":
+    case "print-sheets":
       return "plan";
     case "play-mode":
       return "play";
@@ -923,6 +932,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "import-layout",
   "build-mode",
   "plan-mode",
+  "print-sheets",
   "play-mode",
 ]);
 
