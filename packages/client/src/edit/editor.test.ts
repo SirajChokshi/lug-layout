@@ -22588,34 +22588,63 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
     deletableOffCanvas: false,
     deletableInNoPlan: false,
     deletable: true,
-    removed: { placements: 2, tables: [], issues: ["bomMapping", "bomMapping", "fit", "fit"] },
+    removed: {
+      placements: 2,
+      tables: [],
+      issues: [
+        "bomMapping",
+        "bomMapping",
+        "fit",
+        "realElementsUnverifiable",
+        "fit",
+        "realElementsUnverifiable",
+      ],
+    },
   });
   expect(undone).toEqual([
     {
       undo: "plan",
       placements: 2,
       tables: [],
-      issues: ["bomMapping", "bomMapping", "fit", "fit"],
+      issues: [
+        "bomMapping",
+        "bomMapping",
+        "fit",
+        "realElementsUnverifiable",
+        "fit",
+        "realElementsUnverifiable",
+      ],
     },
     {
       undo: "place",
       placements: 2,
       tables: [raised],
-      issues: ["bomMapping", "bomMapping", "fit"],
+      issues: [
+        "bomMapping",
+        "bomMapping",
+        "fit",
+        "realElementsUnverifiable",
+        "realElementsUnverifiable",
+      ],
     },
     {
       undo: "plan",
       placements: 1,
       tables: [raised],
-      issues: ["bomMapping", "bomMapping", "fit"],
+      issues: ["bomMapping", "bomMapping", "fit", "realElementsUnverifiable"],
     },
     {
       undo: "plan",
       placements: 1,
       tables: [narrowed],
-      issues: ["bomMapping", "bomMapping", "fit"],
+      issues: ["bomMapping", "bomMapping", "fit", "realElementsUnverifiable"],
     },
-    { undo: "plan", placements: 1, tables: [table], issues: ["bomMapping", "bomMapping"] },
+    {
+      undo: "plan",
+      placements: 1,
+      tables: [table],
+      issues: ["bomMapping", "bomMapping", "realElementsUnverifiable"],
+    },
     { undo: "place", placements: 1, tables: [], issues: [] },
   ]);
   expect(start).toEqual({ placements: 0, tables: [], issues: [], plans: 0 });
