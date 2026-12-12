@@ -408,6 +408,8 @@ const RECT_TRIANGLE_CORNERS = 6;
 const FLOOR_THICKNESS_LDU = 10;
 const GRID_LIFT_LDU = 0.5;
 const NDC_DEPTH_LIMIT = 1;
+const REVERSED_NEAR_NDC_Z = 1;
+const REVERSED_FAR_NDC_Z = 0;
 
 interface Anchored {
   readonly object: Group | LineSegments | Mesh;
@@ -1566,6 +1568,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           canvas: config.canvas,
           antialias: config.antialias,
           forceWebGL: config.api === "webgl2" || webGpuFailure !== null,
+          reversedDepthBuffer: true,
           ...(webGpu?.kind === "device" ? { device: webGpu.device } : {}),
         }),
     );
@@ -3236,8 +3239,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       .project(this.camera);
     out[offset + PROJECTED_NDC_X] = point.x;
     out[offset + PROJECTED_NDC_Y] = point.y;
-    out[offset + PROJECTED_IN_VIEW] =
-      point.z > -NDC_DEPTH_LIMIT && point.z < NDC_DEPTH_LIMIT ? 1 : 0;
+    const inDepth = this.camera.reversedDepth
+      ? point.z > REVERSED_FAR_NDC_Z && point.z < REVERSED_NEAR_NDC_Z
+      : point.z > -NDC_DEPTH_LIMIT && point.z < NDC_DEPTH_LIMIT;
+    out[offset + PROJECTED_IN_VIEW] = inDepth ? 1 : 0;
   }
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
@@ -3258,7 +3263,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const camera = this.camera;
     const point = this.rayPoint;
     if (camera === this.orthographic) {
-      point.z = ORTHOGRAPHIC_RAY_NDC_Z;
+      point.z = camera.reversedDepth ? REVERSED_NEAR_NDC_Z : ORTHOGRAPHIC_RAY_NDC_Z;
       point.unproject(camera);
       out[0] = point.x + this.renderOriginX;
       out[1] = point.y;

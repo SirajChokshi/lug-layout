@@ -46,12 +46,11 @@ export class ProjectedTransparentOrder {
     partSpheres: readonly [Sphere, ...Sphere[]],
     items: number,
   ): number {
-    if (camera.reversedDepth || camera instanceof ArrayCamera) {
-      throw new Error("reversed depth and array cameras aren't reproduced");
-    }
+    if (camera instanceof ArrayCamera) throw new Error("array cameras aren't reproduced");
     this.reserve(items);
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.setPlanes(camera.coordinateSystem);
+    this.setPlanes(camera.coordinateSystem, camera.reversedDepth);
+    const depthSign = camera.reversedDepth ? -1 : 1;
     const parts = partSpheres.length;
     let visibleCount = 0;
     for (let first = 0; first < items; first += parts) {
@@ -60,10 +59,12 @@ export class ProjectedTransparentOrder {
         const part = partSpheres[item - first];
         if (!part || !this.inFrustum(this.bounds.copy(part).applyMatrix4(this.world))) continue;
         const centre = part.center;
-        this.clipZ[item] = this.clip
-          .set(centre.x, centre.y, centre.z, 1)
-          .applyMatrix4(this.world)
-          .applyMatrix4(this.projScreen).z;
+        this.clipZ[item] =
+          depthSign *
+          this.clip
+            .set(centre.x, centre.y, centre.z, 1)
+            .applyMatrix4(this.world)
+            .applyMatrix4(this.projScreen).z;
         this.visible[visibleCount++] = item;
       }
     }
@@ -71,7 +72,7 @@ export class ProjectedTransparentOrder {
     return visibleCount;
   }
 
-  private setPlanes(coordinateSystem: CoordinateSystem): void {
+  private setPlanes(coordinateSystem: CoordinateSystem, reversedDepth: boolean): void {
     const nearIsClipped = coordinateSystem === WebGLCoordinateSystem;
     if (!nearIsClipped && coordinateSystem !== WebGPUCoordinateSystem) {
       throw new Error(`unknown coordinate system ${String(coordinateSystem)}`);
@@ -88,8 +89,12 @@ export class ProjectedTransparentOrder {
       planes[LEFT_PLANE * PLANE_FLOATS + column] = row3 + row0;
       planes[BOTTOM_PLANE * PLANE_FLOATS + column] = row3 + row1;
       planes[TOP_PLANE * PLANE_FLOATS + column] = row3 - row1;
-      planes[FAR_PLANE * PLANE_FLOATS + column] = row3 - row2;
-      planes[NEAR_PLANE * PLANE_FLOATS + column] = nearIsClipped ? row3 + row2 : row2;
+      planes[FAR_PLANE * PLANE_FLOATS + column] = reversedDepth ? row2 : row3 - row2;
+      planes[NEAR_PLANE * PLANE_FLOATS + column] = reversedDepth
+        ? row3 - row2
+        : nearIsClipped
+          ? row3 + row2
+          : row2;
     }
     for (let o = 0; o < FRUSTUM_PLANES * PLANE_FLOATS; o += PLANE_FLOATS) {
       const x = planes[o] ?? 0;
