@@ -48,6 +48,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type RealSetMatch,
   type NotDrawnSection,
   type Vec3,
 } from "@brr/schema/bundle";
@@ -260,6 +261,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   colors(): ColorTable;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
+  realSetOf(ref: string): RealSetMatch | null;
   itemIds(): ReadonlyArray<string>;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
@@ -308,6 +310,7 @@ interface CatalogSlot {
   readonly view: CatalogItemView;
   readonly model: string | null;
   readonly credit: ModelCredit | null;
+  readonly realSet: RealSetMatch | null;
 }
 
 interface ImportNaming {
@@ -585,6 +588,7 @@ function placeableSlot(
     view: catalogItem(placeable, size, colors, thumbnails, part),
     model: null,
     credit: placeable.credit,
+    realSet: null,
   };
 }
 
@@ -626,6 +630,7 @@ function lazySlot(
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
+    realSet: entry.realSet ?? null,
   };
 }
 
@@ -854,6 +859,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   itemRefId(itemId: string): number | null {
     const refId = this.slots.findIndex((slot) => slot.id === itemId);
     return refId < 0 ? null : refId;
+  }
+
+  realSetOf(ref: string): RealSetMatch | null {
+    return this.slots.find((slot) => slot.group === ref)?.realSet ?? null;
   }
 
   itemIds(): ReadonlyArray<string> {

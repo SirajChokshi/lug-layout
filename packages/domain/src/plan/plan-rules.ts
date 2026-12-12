@@ -32,6 +32,8 @@ import {
   FACT_STRIDE,
   type PlacementFacts,
 } from "./plan-facts.ts";
+import type { PlacedRealElements, RealElementsRuleId } from "./real-element-issues.ts";
+import { realElementsIssueCount, realElementsIssues } from "./real-element-issues.ts";
 import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.ts";
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
@@ -77,6 +79,7 @@ export type PlanRuleId =
   | "overlap"
   | "roadJoin"
   | "bomMapping"
+  | RealElementsRuleId
   | "unloaded"
   | "leftOut"
   | "unchecked"
@@ -111,7 +114,7 @@ export interface TrainBlock {
   readonly proved: boolean;
 }
 
-export interface PlanPlacement {
+export interface PlanPlacement extends PlacedRealElements {
   readonly key: PlacementKey;
   readonly ref: string;
   readonly label: string;
@@ -1363,7 +1366,7 @@ export function placementIssueCount(
   const at = row * FACT_STRIDE;
   if ((facts[at + FACT_OVERLAP_SEGMENT] ?? -1) >= 0) count++;
   if ((facts[at + FACT_ROAD_MISMATCHED] ?? 0) > 0) count++;
-  return count;
+  return count + realElementsIssueCount(facts, at);
 }
 
 const listScratch = new CoverageScratch();
@@ -1444,17 +1447,13 @@ function staysOnTables(
   );
 }
 
-interface AxisMoves {
+interface AxisMoves extends NearestMoves {
   readonly square: number;
   readonly onGrid: number;
   readonly lines: number;
   readonly under: number;
   readonly apartStuds: number;
   readonly pitchStuds: number;
-  readonly towardLow: number;
-  readonly towardHigh: number;
-  readonly offTables: boolean;
-  readonly disconnects: boolean;
 }
 
 function gcd(a: number, b: number): number {
@@ -2071,6 +2070,7 @@ export function placementIssues(
       ),
     );
   }
+  realElementsIssues(placement, out);
 }
 
 function trainBlockIssue(key: PlacementKey, label: string, block: TrainBlock): PlanIssue {

@@ -8,6 +8,7 @@ import {
   type PlanPlacement,
   type TrainClearanceGap,
 } from "./plan-rules.ts";
+import type { RealElementsDescription } from "./real-element-issues.ts";
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -62,6 +63,7 @@ interface Shaped {
   readonly unsupported?: boolean;
   readonly carriedTrackUnsupported?: boolean;
   readonly facts?: Partial<PlacementFacts>;
+  readonly realElements?: RealElementsDescription;
 }
 
 function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): PlanPlacement {
@@ -85,8 +87,12 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
       roadMismatchedCells: 0,
       unmappedRebrickable: 0,
       unmappedBrickLink: 0,
+      neverProduced: 0,
+      explainedNeverProduced: 0,
+      unverifiableElements: 0,
       ...shaped.facts,
     },
+    ...(shaped.realElements ? { realElements: shaped.realElements } : {}),
   };
 }
 
@@ -360,15 +366,34 @@ describe("reach from crew aisles", () => {
 });
 
 describe("measured facts on a placement", () => {
-  it("reports the footprint first, then unmapped parts per catalog as warnings, then each placement's support, overlap and road issues in rule order", () => {
+  it("reports the footprint first, then unmapped parts per catalog as warnings, then each placement's support, overlap, road and real-element issues in rule order, listing the pairs it was given, a pair the set's inventory explains as a warning", () => {
     const plan = region([table("A", 0, 0, 1000, 1000)], { maxReachMm: -1 });
     const loose = placed(0, 200, 200, {
       unsupported: true,
-      facts: { overlapWith: "brick 1", roadMismatchedCells: 3, unmappedRebrickable: 2 },
+      facts: {
+        overlapWith: "brick 1",
+        roadMismatchedCells: 3,
+        unmappedRebrickable: 2,
+        neverProduced: 1,
+        explainedNeverProduced: 1,
+      },
+      realElements: {
+        neverProduced: ["3001 in Glow In Dark Opaque ×2"],
+        explained: [
+          "3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for)",
+        ],
+        unverifiable: [],
+      },
     });
     const pending = placed(1, 600, 600, {
       carriedTrackUnsupported: true,
-      facts: { unmeasured: true, unmappedRebrickable: 1, unmappedBrickLink: 1 },
+      facts: {
+        unmeasured: true,
+        unmappedRebrickable: 1,
+        unmappedBrickLink: 1,
+        neverProduced: 3,
+        unverifiableElements: 2,
+      },
     });
     expect(
       checkPlan(plan, [loose, pending]).issues.map((i) => [i.rule, i.severity, i.message]),
@@ -396,9 +421,25 @@ describe("measured facts on a placement", () => {
         "brick 0's road doesn't continue into its neighbour on 3 edge cells: the lanes or curbs differ.",
       ],
       [
+        "realElements",
+        "error",
+        "brick 0 uses 1 part and colour pair that was never produced: 3001 in Glow In Dark Opaque ×2.",
+      ],
+      [
+        "realElements",
+        "warning",
+        "brick 0 uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 2150-1 lists upn0270 in White ×2, which LDraw has no part for).",
+      ],
+      [
         "unsupported",
         "error",
         "brick 1 carries track that isn't held: none of that track's anti-studs sits on a stud, and it doesn't stand on the bare table.",
+      ],
+      ["realElements", "error", "brick 1 uses 3 part and colour pairs that were never produced."],
+      [
+        "realElementsUnverifiable",
+        "warning",
+        "brick 1 has 2 part and colour pairs that can't be checked against real elements.",
       ],
     ]);
   });

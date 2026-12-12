@@ -15,6 +15,7 @@ export interface SetMatchInputs {
   readonly crosswalk: Crosswalk;
   readonly familyOf: (rebrickablePart: string) => string;
   readonly ldrawOf: (rebrickablePart: string) => string | null;
+  readonly categoryOf: (rebrickablePart: string) => number | null;
 }
 
 type Unmapped = RealSetMatch["unmapped"][number];
@@ -120,8 +121,15 @@ export function setMatch(inputs: SetMatchInputs): RealSetMatch {
       for (const to of setFamilies.get(family) ?? []) matched += cancel(model, set, from, to);
     }
   }
-  const missing = remaining(model);
-  const surplus = remaining(set).map((line) => ({ ...line, ldraw: inputs.ldrawOf(line.part) }));
+  const missing = remaining(model).map((line) => ({
+    ...line,
+    category: inputs.categoryOf(line.part),
+  }));
+  const surplus = remaining(set).map((line) => ({
+    ...line,
+    category: inputs.categoryOf(line.part),
+    ldraw: inputs.ldrawOf(line.part),
+  }));
   return {
     set: inputs.set,
     inventory: { id: inputs.inventory.id, version: inputs.inventory.version },
