@@ -1,0 +1,953 @@
+{
+  "engineDirectories": [
+    "packages/client/src/connect",
+    "packages/domain/src/connect",
+    "packages/domain/src/track",
+    "tools/asset-pipeline/src/ldraw"
+  ],
+  "files": {
+    "packages/client/src/catalog/part-solids.ts": 204,
+    "packages/client/src/connect/body-index.ts": 142,
+    "packages/client/src/connect/connector-boxes.ts": 276,
+    "packages/client/src/connect/connector-lines.ts": 106,
+    "packages/client/src/connect/connector-snap.ts": 271,
+    "packages/client/src/connect/connector-tables.ts": 142,
+    "packages/client/src/connect/finders.ts": 3,
+    "packages/client/src/connect/frame-snap.ts": 478,
+    "packages/client/src/connect/frozen-technic.ts": 91,
+    "packages/client/src/connect/held-track-turn.ts": 109,
+    "packages/client/src/connect/model-track-ends.ts": 911,
+    "packages/client/src/connect/part-boxes.ts": 42,
+    "packages/client/src/connect/placeable-volumes.ts": 146,
+    "packages/client/src/connect/placement-order.ts": 14,
+    "packages/client/src/connect/placement-search.ts": 879,
+    "packages/client/src/connect/posed-cells.ts": 88,
+    "packages/client/src/connect/rest-faces.ts": 47,
+    "packages/client/src/connect/stud-solids.ts": 268,
+    "packages/client/src/edit/between-frames.ts": 46,
+    "packages/client/src/edit/component-support.ts": 56,
+    "packages/client/src/edit/crossing-ramps.ts": 466,
+    "packages/client/src/edit/field-closures.ts": 140,
+    "packages/client/src/edit/frame-variant.ts": 97,
+    "packages/client/src/edit/held-sides.ts": 85,
+    "packages/client/src/edit/join-targets.ts": 29,
+    "packages/client/src/edit/lattice-seats.ts": 64,
+    "packages/client/src/edit/loop-closer.ts": 141,
+    "packages/client/src/edit/moved-track-ends.ts": 227,
+    "packages/client/src/edit/off-lattice-parts.ts": 57,
+    "packages/client/src/edit/part-box-grid.ts": 103,
+    "packages/client/src/edit/pier-ground.ts": 112,
+    "packages/client/src/edit/pier-kit.ts": 219,
+    "packages/client/src/edit/pier-sites.ts": 383,
+    "packages/client/src/edit/placeable.ts": 892,
+    "packages/client/src/edit/road-surface.ts": 374,
+    "packages/client/src/edit/support-reach.ts": 26,
+    "packages/client/src/edit/track-obstacles.ts": 428,
+    "packages/client/src/edit/track-piers.ts": 397,
+    "packages/client/src/edit/track-studs.ts": 158,
+    "packages/client/src/edit/track-support.ts": 541,
+    "packages/client/src/layout/kernel-body-index.ts": 261,
+    "packages/client/src/layout/track-network.ts": 165,
+    "packages/client/src/play/play-obstacles.ts": 268,
+    "packages/client/src/running-gear/instance-boxes.ts": 184,
+    "packages/client/src/trains/part-clash.ts": 200,
+    "packages/domain/src/connect/candidate-poses.ts": 174,
+    "packages/domain/src/connect/connection-solver.ts": 385,
+    "packages/domain/src/connect/connector-columns.ts": 21,
+    "packages/domain/src/connect/connector-table.ts": 163,
+    "packages/domain/src/connect/int-key-map.ts": 89,
+    "packages/domain/src/connect/kernel-rest-faces.ts": 160,
+    "packages/domain/src/connect/lattice-frame.ts": 71,
+    "packages/domain/src/connect/mate-finder.ts": 20,
+    "packages/domain/src/connect/mate-pairs.ts": 47,
+    "packages/domain/src/connect/mate-report.ts": 199,
+    "packages/domain/src/connect/mating.ts": 432,
+    "packages/domain/src/connect/model-cache.ts": 78,
+    "packages/domain/src/connect/model-connectors.ts": 1079,
+    "packages/domain/src/connect/proposal-progress.ts": 29,
+    "packages/domain/src/connect/side-connectors.ts": 141,
+    "packages/domain/src/connect/snap-shapes.ts": 313,
+    "packages/domain/src/connect/submodel-frames.ts": 297,
+    "packages/domain/src/connect/track-end-finder.ts": 380,
+    "packages/domain/src/level-crossings.ts": 952,
+    "packages/domain/src/plan/placed-outline.ts": 421,
+    "packages/domain/src/plan/plan-rules.ts": 2207,
+    "packages/domain/src/plan/seam-meetings.ts": 118,
+    "packages/domain/src/plan/track-outline.ts": 751,
+    "packages/domain/src/road-fit.ts": 18,
+    "packages/domain/src/road-joins.ts": 122,
+    "packages/domain/src/road-meeting.ts": 28,
+    "packages/domain/src/solid-contact.ts": 656,
+    "packages/domain/src/technic-fit.ts": 230,
+    "packages/domain/src/track/clear-closure.ts": 64,
+    "packages/domain/src/track/closure.ts": 599,
+    "packages/domain/src/track/drawing-kit.ts": 81,
+    "packages/domain/src/track/end-gaps.ts": 102,
+    "packages/domain/src/track/heading-footprints.ts": 107,
+    "packages/domain/src/track/kernel-clear-closure.ts": 235,
+    "packages/domain/src/track/kernel-track-network.ts": 351,
+    "packages/domain/src/track/kit-outlines.ts": 212,
+    "packages/domain/src/track/mixed-power-loops.ts": 81,
+    "packages/domain/src/track/piece-ends.ts": 55,
+    "packages/domain/src/track/piece-outline.ts": 30,
+    "packages/domain/src/track/pier-courses.ts": 41,
+    "packages/domain/src/track/ramp-heights.ts": 75,
+    "packages/domain/src/track/ramp-lift.ts": 36,
+    "packages/domain/src/track/reversing-sections.ts": 137,
+    "packages/domain/src/track/search-budget.ts": 36,
+    "packages/domain/src/track/siding-ends.ts": 191,
+    "packages/domain/src/track/stroke-path.ts": 195,
+    "packages/domain/src/track/stroke-router.ts": 597,
+    "packages/domain/src/track/track-arrangement.ts": 76,
+    "packages/domain/src/track/track-blueprints.ts": 230,
+    "packages/domain/src/track/track-clearance.ts": 688,
+    "packages/domain/src/track/track-graph.ts": 323,
+    "packages/domain/src/track/track-insertion.ts": 421,
+    "packages/domain/src/track/track-layout.ts": 341,
+    "packages/domain/src/track/track-link-blocks.ts": 238,
+    "packages/domain/src/track/track-network.ts": 123,
+    "packages/domain/src/track/track-paths.ts": 93,
+    "packages/domain/src/track/track-pose.ts": 125,
+    "packages/domain/src/track/track-power.ts": 22,
+    "packages/domain/src/track/track-runs.ts": 33,
+    "packages/domain/src/track/track-solver.ts": 417,
+    "packages/domain/src/volume-index.ts": 87,
+    "packages/import/src/custom-parts.ts": 202,
+    "packages/import/src/layout-parts.ts": 116,
+    "packages/import/src/studio-mapping.ts": 194,
+    "packages/math/src/cyclotomic.ts": 197,
+    "packages/math/src/exact-pose.ts": 136,
+    "packages/math/src/pose16.ts": 62,
+    "packages/math/src/zeta16-floor.ts": 85,
+    "packages/math/src/zeta16-sign.ts": 22,
+    "packages/math/src/zeta16.ts": 202,
+    "tools/asset-pipeline/src/ldraw/affine.ts": 67,
+    "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts": 35,
+    "tools/asset-pipeline/src/ldraw/library.ts": 68,
+    "tools/asset-pipeline/src/ldraw/parse.ts": 272,
+    "tools/asset-pipeline/src/ldraw/walk.ts": 99
+  },
+  "imports": {
+    "packages/client/src/bom/bom-service.ts": ["packages/client/src/edit/placeable.ts#partItemId"],
+    "packages/client/src/bom/shopping-list.ts": [
+      "packages/client/src/edit/placeable.ts#partItemId",
+      "packages/client/src/edit/placeable.ts#partTitle"
+    ],
+    "packages/client/src/catalog/catalog-listing.ts": [
+      "packages/client/src/edit/frame-variant.ts#FRAME_ORIGIN_META",
+      "packages/client/src/edit/placeable.ts#partItemId",
+      "packages/client/src/edit/placeable.ts#partTitle"
+    ],
+    "packages/client/src/catalog/library-part-placer.ts": [
+      "packages/client/src/edit/placeable.ts#partItemId"
+    ],
+    "packages/client/src/catalog/placeable-catalog.ts": [
+      "packages/client/src/catalog/part-solids.ts#PartSolids",
+      "packages/client/src/edit/frame-variant.ts#frameVariantOffsetSixteenths",
+      "packages/client/src/edit/frame-variant.ts#identificationInFrameVariant",
+      "packages/client/src/edit/frame-variant.ts#originFramedOffsetLdu",
+      "packages/client/src/edit/placeable.ts#IDENTITY_MATRIX",
+      "packages/client/src/edit/placeable.ts#NO_VARIANT_OFFSET",
+      "packages/client/src/edit/placeable.ts#modelPlaceable",
+      "packages/client/src/edit/placeable.ts#partOfItem",
+      "packages/client/src/edit/placeable.ts#partPlaceable",
+      "packages/client/src/running-gear/instance-boxes.ts#boxOfInstances",
+      "packages/client/src/running-gear/instance-boxes.ts#studPrimitiveBoxes"
+    ],
+    "packages/client/src/catalog/recorded-corrections.ts": [
+      "packages/client/src/edit/frame-variant.ts#frameVariantFile"
+    ],
+    "packages/client/src/client.module.ts": [
+      "packages/client/src/connect/body-index.ts#BodyIndex",
+      "packages/client/src/connect/connector-snap.ts#ConnectorSnap",
+      "packages/client/src/connect/connector-tables.ts#ConnectorTables",
+      "packages/client/src/connect/placement-search.ts#PlacementSearch",
+      "packages/client/src/connect/rest-faces.ts#RestFaces",
+      "packages/client/src/edit/track-piers.ts#TrackPiers",
+      "packages/client/src/layout/track-network.ts#TrackNetworkService",
+      "packages/domain/src/connect/connection-solver.ts#ConnectionSolver",
+      "packages/domain/src/connect/mating.ts#SnapMating",
+      "packages/domain/src/connect/snap-shapes.ts#SnapShapes",
+      "packages/domain/src/connect/track-end-finder.ts#TrackEndFinder"
+    ],
+    "packages/client/src/edit/editor.ts": [
+      "packages/client/src/connect/connector-snap.ts#HeldConnectors",
+      "packages/client/src/connect/connector-snap.ts#writeCandidateLatticePose",
+      "packages/client/src/connect/frame-snap.ts#FRAME_OFFSET_INTS",
+      "packages/client/src/connect/frame-snap.ts#FrameSnap",
+      "packages/client/src/connect/frame-snap.ts#addFrameOffsets",
+      "packages/client/src/connect/frame-snap.ts#restFrameOffset",
+      "packages/client/src/connect/frame-snap.ts#sightRay",
+      "packages/client/src/connect/frame-snap.ts#sightThrough",
+      "packages/client/src/connect/frozen-technic.ts#FrozenTechnic",
+      "packages/client/src/connect/model-track-ends.ts#heldOpenEnds",
+      "packages/client/src/connect/model-track-ends.ts#latticeFrame",
+      "packages/client/src/connect/model-track-ends.ts#latticeFrameHeading",
+      "packages/client/src/connect/model-track-ends.ts#onStudLattice",
+      "packages/client/src/connect/part-boxes.ts#partBoxes",
+      "packages/client/src/connect/placeable-volumes.ts#FrozenVolumes",
+      "packages/client/src/connect/placement-order.ts#placementBefore",
+      "packages/client/src/connect/placement-search.ts#BARE_TABLE",
+      "packages/client/src/connect/placement-search.ts#placementChoice",
+      "packages/client/src/connect/stud-solids.ts#StudSolids",
+      "packages/client/src/edit/between-frames.ts#BetweenFrames",
+      "packages/client/src/edit/component-support.ts#ComponentSupport",
+      "packages/client/src/edit/held-sides.ts#HeldSides",
+      "packages/client/src/edit/moved-track-ends.ts#MovedTrackEnds",
+      "packages/client/src/edit/off-lattice-parts.ts#NO_OFF_LATTICE_PARTS",
+      "packages/client/src/edit/off-lattice-parts.ts#offLatticeParts",
+      "packages/client/src/edit/pier-ground.ts#PierGround",
+      "packages/client/src/edit/placeable.ts#restPlaneLdu",
+      "packages/client/src/edit/track-obstacles.ts#OBSTACLE_RECT_FLOATS",
+      "packages/client/src/edit/track-obstacles.ts#REACHES",
+      "packages/client/src/edit/track-obstacles.ts#obstaclesOver",
+      "packages/client/src/edit/track-obstacles.ts#seatsPending",
+      "packages/client/src/edit/track-obstacles.ts#withVacated",
+      "packages/client/src/edit/track-studs.ts#takesStudAt",
+      "packages/client/src/trains/part-clash.ts#CLASH_RANK",
+      "packages/client/src/trains/part-clash.ts#NO_CLASH_PART",
+      "packages/client/src/trains/part-clash.ts#NO_SKIP",
+      "packages/client/src/trains/part-clash.ts#PartClash",
+      "packages/client/src/trains/part-clash.ts#PosedPlaceable",
+      "packages/client/src/trains/part-clash.ts#clashOut",
+      "packages/domain/src/connect/candidate-poses.ts#CandidatePoses",
+      "packages/domain/src/connect/connector-table.ts#GENDER_MALE",
+      "packages/domain/src/connect/mate-report.ts#MateReport",
+      "packages/domain/src/connect/mate-report.ts#NO_SHAPE",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#placementKeyText",
+      "packages/domain/src/road-fit.ts#RoadFit",
+      "packages/domain/src/road-joins.ts#roadwayCells",
+      "packages/domain/src/road-meeting.ts#RoadMeeting",
+      "packages/domain/src/road-meeting.ts#UNNAMED_PARTNER",
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/track/end-gaps.ts#WORLD_TRACK_FRAME",
+      "packages/domain/src/track/track-clearance.ts#NO_OBSTACLE",
+      "packages/domain/src/track/track-clearance.ts#outlinesOverlap",
+      "packages/domain/src/track/track-runs.ts#trackRuns",
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU",
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_REPRESENTATION_GUARD_LDU",
+      "packages/math/src/pose16.ts#composePose16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/zeta16-floor.ts#zeta16FloorStuds",
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#ZETA16_ZERO",
+      "packages/math/src/zeta16.ts#subtractZeta16",
+      "packages/math/src/zeta16.ts#writeZeta16NumberStuds",
+      "packages/math/src/zeta16.ts#writeZeta16Numbers",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/frame-variants.ts": [
+      "packages/client/src/connect/frame-snap.ts#FRAME_OFFSET_INTS",
+      "packages/client/src/connect/frame-snap.ts#addFrameOffsets",
+      "packages/client/src/connect/frame-snap.ts#frameOffsetKey"
+    ],
+    "packages/client/src/edit/group-transform.ts": [
+      "packages/math/src/pose16.ts#QUARTER_TURN_16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/zeta16.ts#addZeta16",
+      "packages/math/src/zeta16.ts#normalizeHeading16",
+      "packages/math/src/zeta16.ts#rotateZeta16",
+      "packages/math/src/zeta16.ts#subtractZeta16",
+      "packages/math/src/zeta16.ts#zeta16"
+    ],
+    "packages/client/src/edit/held-plan-check.ts": [
+      "packages/client/src/connect/model-track-ends.ts#onStudLattice",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/plan-rules.ts#CoverageScratch",
+      "packages/domain/src/plan/plan-rules.ts#heldPlanFacts",
+      "packages/domain/src/plan/plan-rules.ts#placementIssues"
+    ],
+    "packages/client/src/edit/hole-pins.ts": [
+      "packages/domain/src/connect/connector-table.ts#AXIS_FREE",
+      "packages/domain/src/connect/connector-table.ts#ConnectorTable",
+      "packages/domain/src/connect/connector-table.ts#axisDimension",
+      "packages/domain/src/technic-fit.ts#hasTechnicHole"
+    ],
+    "packages/client/src/edit/layout-reasons.ts": [
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU",
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_REPRESENTATION_GUARD_LDU"
+    ],
+    "packages/client/src/edit/member-ranking.ts": [
+      "packages/client/src/connect/placement-order.ts#placementBefore"
+    ],
+    "packages/client/src/edit/model-bands.ts": [
+      "packages/client/src/edit/track-obstacles.ts#REACHES",
+      "packages/client/src/edit/track-obstacles.ts#obstaclesOver",
+      "packages/client/src/edit/track-obstacles.ts#seatsPending",
+      "packages/client/src/edit/track-obstacles.ts#trackObstacles"
+    ],
+    "packages/client/src/edit/part-frame-reference.ts": [
+      "packages/domain/src/connect/connector-table.ts#axisDimension",
+      "packages/domain/src/connect/connector-table.ts#axisSign"
+    ],
+    "packages/client/src/edit/placed-chunks.ts": [
+      "packages/client/src/edit/part-box-grid.ts#partBoxGridOf",
+      "packages/client/src/edit/placeable.ts#FOOTPRINT_ANTI_STUD",
+      "packages/client/src/edit/placeable.ts#FOOTPRINT_FLAT",
+      "packages/client/src/edit/placeable.ts#FOOTPRINT_NONE",
+      "packages/client/src/edit/placeable.ts#restPlaneLdu",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/seam-meetings.ts#NO_MEETINGS",
+      "packages/domain/src/road-joins.ts#NO_STUD",
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU"
+    ],
+    "packages/client/src/edit/placement-ends.ts": [
+      "packages/domain/src/track/piece-ends.ts#pieceEnds"
+    ],
+    "packages/client/src/edit/placement-hover-view.ts": [
+      "packages/domain/src/connect/connector-table.ts#GENDER_MALE",
+      "packages/domain/src/connect/connector-table.ts#SOURCE_INFERRED",
+      "packages/domain/src/connect/mate-report.ts#NO_PARTNER",
+      "packages/domain/src/connect/mate-report.ts#NO_SHAPE",
+      "packages/domain/src/connect/model-connectors.ts#NO_INSTANCE",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_AXLE",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_FEMALE_FINGER",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_FLARE_JOINS_NEXT",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_FLARE_JOINS_PREVIOUS",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_MALE_FINGER",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_ROUND",
+      "packages/domain/src/connect/snap-shapes.ts#SECTION_SQUARE"
+    ],
+    "packages/client/src/edit/plan-facts.ts": [
+      "packages/domain/src/connect/model-connectors.ts#REGION_FLOATS",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MAX_X",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MAX_Y",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MAX_Z",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MIN_X",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MIN_Y",
+      "packages/domain/src/connect/model-connectors.ts#REGION_MIN_Z",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_AXIS",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_FLOATS",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_FROM",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_JOINED",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_LINE",
+      "packages/domain/src/plan/seam-meetings.ts#MEETING_TO",
+      "packages/domain/src/plan/seam-meetings.ts#NO_MEETINGS",
+      "packages/domain/src/plan/seam-meetings.ts#meetingStretches",
+      "packages/domain/src/plan/seam-meetings.ts#sameMeetings",
+      "packages/domain/src/road-joins.ts#PLACEMENT_CELL_INTS",
+      "packages/domain/src/road-joins.ts#PLACEMENT_JOINED",
+      "packages/domain/src/road-joins.ts#PLACEMENT_MISMATCHED",
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU"
+    ],
+    "packages/client/src/edit/plan-part-lines.ts": [
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/plan-reach.ts": [
+      "packages/domain/src/track/track-clearance.ts#OUTLINE_BOX_FLOATS"
+    ],
+    "packages/client/src/edit/plan-shapes.ts": [
+      "packages/client/src/connect/placeable-volumes.ts#FrozenVolumes"
+    ],
+    "packages/client/src/edit/smart-run.ts": [
+      "packages/domain/src/track/clear-closure.ts#shortClearClosure",
+      "packages/domain/src/track/closure.ts#solveClosure",
+      "packages/domain/src/track/search-budget.ts#CLOSURE_BUDGET",
+      "packages/domain/src/track/stroke-path.ts#PROJECTED_ARC",
+      "packages/domain/src/track/stroke-path.ts#PROJECTED_DISTANCE",
+      "packages/domain/src/track/stroke-path.ts#PROJECTED_TANGENT",
+      "packages/domain/src/track/stroke-path.ts#PROJECTION_FLOATS",
+      "packages/domain/src/track/stroke-path.ts#PROJECTION_QUERY_FLOATS",
+      "packages/domain/src/track/stroke-path.ts#QUERY_FROM_ARC",
+      "packages/domain/src/track/stroke-path.ts#QUERY_TANGENT_HALF_SPAN",
+      "packages/domain/src/track/stroke-path.ts#QUERY_TO_ARC",
+      "packages/domain/src/track/stroke-path.ts#QUERY_X",
+      "packages/domain/src/track/stroke-path.ts#QUERY_Z",
+      "packages/domain/src/track/track-clearance.ts#NO_OBSTACLE",
+      "packages/domain/src/track/track-clearance.ts#RUN_CROSSING",
+      "packages/domain/src/track/track-clearance.ts#outlinesOverlap",
+      "packages/domain/src/track/track-clearance.ts#poseLdu",
+      "packages/domain/src/track/track-clearance.ts#studlessTopOf",
+      "packages/domain/src/track/track-pose.ts#advance",
+      "packages/domain/src/track/track-pose.ts#continuingExit",
+      "packages/domain/src/track/track-pose.ts#layMoves",
+      "packages/domain/src/track/track-pose.ts#trackMove",
+      "packages/domain/src/track/track-solver.ts#runMoves",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#composePose16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/pose16.ts#posesJoin16",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#normalizeHeading16"
+    ],
+    "packages/client/src/edit/table-fit.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/plan-rules.ts#CoverageScratch",
+      "packages/domain/src/plan/plan-rules.ts#boundsMeetSeam",
+      "packages/domain/src/plan/plan-rules.ts#placementInside",
+      "packages/domain/src/plan/plan-rules.ts#trackCrossesSeam",
+      "packages/domain/src/plan/plan-rules.ts#trackOffTables",
+      "packages/domain/src/plan/plan-rules.ts#uncoveredPieces",
+      "packages/math/src/pose16.ts#POSE16_IDENTITY",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#normalizeHeading16",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/track-bands.ts": [
+      "packages/client/src/edit/track-obstacles.ts#NO_TRACK_OBSTACLES",
+      "packages/client/src/edit/track-obstacles.ts#sameNumbers",
+      "packages/client/src/edit/track-obstacles.ts#sameObstacles"
+    ],
+    "packages/client/src/edit/track-drag.ts": [
+      "packages/client/src/edit/track-obstacles.ts#OBSTACLE_RECT_FLOATS",
+      "packages/domain/src/track/stroke-path.ts#StrokePath",
+      "packages/domain/src/track/track-clearance.ts#NO_OBSTACLE",
+      "packages/domain/src/track/track-clearance.ts#RUN_CROSSING",
+      "packages/domain/src/track/track-clearance.ts#TrackClearance",
+      "packages/domain/src/track/track-clearance.ts#studlessTopOf",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#QUARTER_TURN_16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#normalizeHeading16",
+      "packages/math/src/zeta16.ts#zeta16"
+    ],
+    "packages/client/src/edit/track-drawing.ts": [
+      "packages/client/src/edit/field-closures.ts#FieldClosures",
+      "packages/client/src/edit/loop-closer.ts#LoopCloser",
+      "packages/client/src/edit/moved-track-ends.ts#StillOpenEnds",
+      "packages/client/src/edit/support-reach.ts#SupportReach",
+      "packages/client/src/edit/track-obstacles.ts#NO_SEAT_OWNER",
+      "packages/client/src/edit/track-obstacles.ts#OBSTACLE_RECT_FLOATS",
+      "packages/client/src/edit/track-obstacles.ts#cellKey",
+      "packages/client/src/edit/track-obstacles.ts#seatOwner",
+      "packages/client/src/edit/track-studs.ts#rectMeetsRings",
+      "packages/client/src/edit/track-studs.ts#rectMeetsSection",
+      "packages/client/src/edit/track-support.ts#PLACED_STUD_FLOATS",
+      "packages/client/src/edit/track-support.ts#STUD_SECTION_CODE",
+      "packages/client/src/edit/track-support.ts#STUD_SECTION_FLOATS",
+      "packages/client/src/edit/track-support.ts#STUD_SECTION_FROM",
+      "packages/client/src/edit/track-support.ts#STUD_SECTION_SIZE",
+      "packages/client/src/edit/track-support.ts#STUD_SECTION_TO",
+      "packages/client/src/edit/track-support.ts#placedStudsInto",
+      "packages/domain/src/connect/connector-table.ts#AXIS_POS_Y",
+      "packages/domain/src/connect/connector-table.ts#ConnectorTable",
+      "packages/domain/src/connect/connector-table.ts#GENDER_MALE",
+      "packages/domain/src/plan/placed-outline.ts#PlacedOutline",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/track-outline.ts#OutlineEdges",
+      "packages/domain/src/plan/track-outline.ts#TrackOutline",
+      "packages/domain/src/track/drawing-kit.ts#drawingKit",
+      "packages/domain/src/track/end-gaps.ts#NEAR_MISS_RADIUS_LDU",
+      "packages/domain/src/track/end-gaps.ts#WORLD_TRACK_FRAME",
+      "packages/domain/src/track/end-gaps.ts#endGaps",
+      "packages/domain/src/track/heading-footprints.ts#FOOTPRINT_FLOATS",
+      "packages/domain/src/track/heading-footprints.ts#convexHull",
+      "packages/domain/src/track/kernel-clear-closure.ts#KernelClearClosure",
+      "packages/domain/src/track/kit-outlines.ts#KitOutlines",
+      "packages/domain/src/track/mixed-power-loops.ts#MixedPowerLoopFinder",
+      "packages/domain/src/track/mixed-power-loops.ts#NO_MIXED_POWER_LOOPS",
+      "packages/domain/src/track/piece-ends.ts#pieceEnds",
+      "packages/domain/src/track/ramp-heights.ts#rampRises",
+      "packages/domain/src/track/ramp-heights.ts#reachablePlates",
+      "packages/domain/src/track/ramp-heights.ts#runHeights",
+      "packages/domain/src/track/ramp-lift.ts#rampShear",
+      "packages/domain/src/track/reversing-sections.ts#NO_REVERSING_SECTIONS",
+      "packages/domain/src/track/reversing-sections.ts#ReversingSectionFinder",
+      "packages/domain/src/track/search-budget.ts#CLOSURE_BUDGET",
+      "packages/domain/src/track/siding-ends.ts#SidingEndFinder",
+      "packages/domain/src/track/stroke-router.ts#StrokeRouter",
+      "packages/domain/src/track/track-arrangement.ts#arranged",
+      "packages/domain/src/track/track-arrangement.ts#arrangementSpan",
+      "packages/domain/src/track/track-arrangement.ts#pieceArrangement",
+      "packages/domain/src/track/track-blueprints.ts#crossingOf",
+      "packages/domain/src/track/track-blueprints.ts#crossoverBlueprint",
+      "packages/domain/src/track/track-blueprints.ts#doubleOvalBlueprint",
+      "packages/domain/src/track/track-blueprints.ts#ovalBlueprint",
+      "packages/domain/src/track/track-blueprints.ts#passingSidingBlueprint",
+      "packages/domain/src/track/track-blueprints.ts#reversingLoopBlueprint",
+      "packages/domain/src/track/track-blueprints.ts#turnoutOf",
+      "packages/domain/src/track/track-clearance.ts#NO_OBSTACLE",
+      "packages/domain/src/track/track-clearance.ts#OUTLINE_BOX_FLOATS",
+      "packages/domain/src/track/track-clearance.ts#ObstacleSkips",
+      "packages/domain/src/track/track-clearance.ts#TrackClearance",
+      "packages/domain/src/track/track-clearance.ts#boxesOverlap",
+      "packages/domain/src/track/track-clearance.ts#footprintOutline",
+      "packages/domain/src/track/track-clearance.ts#outlineBox",
+      "packages/domain/src/track/track-clearance.ts#outlineContains",
+      "packages/domain/src/track/track-clearance.ts#outlinesOverlap",
+      "packages/domain/src/track/track-clearance.ts#placedOutline",
+      "packages/domain/src/track/track-clearance.ts#placedOutlineInto",
+      "packages/domain/src/track/track-clearance.ts#poseLdu",
+      "packages/domain/src/track/track-clearance.ts#rotateOutline",
+      "packages/domain/src/track/track-clearance.ts#rotateOutlineOffsetInto",
+      "packages/domain/src/track/track-clearance.ts#studlessTopBlocker",
+      "packages/domain/src/track/track-graph.ts#NO_END",
+      "packages/domain/src/track/track-graph.ts#TrackGraph",
+      "packages/domain/src/track/track-insertion.ts#prepareInsertions",
+      "packages/domain/src/track/track-insertion.ts#straightThrough",
+      "packages/domain/src/track/track-insertion.ts#trackInsertions",
+      "packages/domain/src/track/track-layout.ts#TrackLayout",
+      "packages/domain/src/track/track-network.ts#LAID_TRACK_OWNER",
+      "packages/domain/src/track/track-network.ts#NO_TRACK_INSTANCE",
+      "packages/domain/src/track/track-pose.ts#freePlacement",
+      "packages/domain/src/track/track-pose.ts#layMoves",
+      "packages/domain/src/track/track-power.ts#RAILS_UNKNOWN",
+      "packages/domain/src/track/track-power.ts#pieceRails",
+      "packages/domain/src/track/track-solver.ts#prepareTurnSequences",
+      "packages/domain/src/track/track-solver.ts#runMoves",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#POSE16_IDENTITY",
+      "packages/math/src/pose16.ts#composePose16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/pose16.ts#posesJoin16",
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#ZETA16_EXACT_NUMBER_BOUND",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#ZETA16_ZERO",
+      "packages/math/src/zeta16.ts#addZeta16",
+      "packages/math/src/zeta16.ts#conjugateZeta16",
+      "packages/math/src/zeta16.ts#normalizeHeading16",
+      "packages/math/src/zeta16.ts#rotateZeta16",
+      "packages/math/src/zeta16.ts#subtractZeta16",
+      "packages/math/src/zeta16.ts#writeZeta16NumberStuds",
+      "packages/math/src/zeta16.ts#writeZeta16Numbers",
+      "packages/math/src/zeta16.ts#zeta16",
+      "packages/math/src/zeta16.ts#zeta16Direction",
+      "packages/math/src/zeta16.ts#zeta16Equals",
+      "packages/math/src/zeta16.ts#zeta16StudsInto",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/track-edit-session.ts": [
+      "packages/client/src/connect/connector-snap.ts#HeldConnectors",
+      "packages/client/src/connect/connector-snap.ts#candidatePose16",
+      "packages/client/src/connect/connector-snap.ts#candidateYPlates",
+      "packages/client/src/connect/connector-snap.ts#keepCandidate",
+      "packages/client/src/connect/connector-snap.ts#sameCandidate",
+      "packages/domain/src/track/track-arrangement.ts#arrangementSpan",
+      "packages/math/src/pose16.ts#QUARTER_TURN_16",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/track-end-markers.ts": [
+      "packages/client/src/edit/track-obstacles.ts#sameNumbers",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "packages/client/src/edit/track-extension.ts": [
+      "packages/client/src/edit/join-targets.ts#joinTargets",
+      "packages/domain/src/track/track-pose.ts#continuingMove",
+      "packages/domain/src/track/track-solver.ts#runMoves",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/zeta16.ts#normalizeHeading16",
+      "packages/math/src/zeta16.ts#rotateZeta16",
+      "packages/math/src/zeta16.ts#subtractZeta16",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ],
+    "packages/client/src/edit/track-path-selection.ts": [
+      "packages/domain/src/track/track-paths.ts#TrackPaths"
+    ],
+    "packages/client/src/edit/track-pieces.ts": [
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#pose16Equals",
+      "packages/math/src/zeta16.ts#conjugateZeta16"
+    ],
+    "packages/client/src/edit/track-world.ts": [
+      "packages/client/src/connect/held-track-turn.ts#HeldTrackTurns",
+      "packages/client/src/connect/model-track-ends.ts#heldPieces",
+      "packages/client/src/connect/model-track-ends.ts#heldRuns",
+      "packages/client/src/connect/model-track-ends.ts#latticeFrame",
+      "packages/client/src/connect/model-track-ends.ts#modelTrackEnds",
+      "packages/client/src/connect/model-track-ends.ts#openEndsAmong",
+      "packages/client/src/connect/model-track-ends.ts#placedCatalogSubParts",
+      "packages/client/src/connect/model-track-ends.ts#withPlacedTrackParts",
+      "packages/client/src/edit/crossing-ramps.ts#CrossingRamps",
+      "packages/client/src/edit/track-obstacles.ts#OBSTACLE_RECT_FLOATS",
+      "packages/client/src/edit/track-obstacles.ts#solidRectsIn",
+      "packages/client/src/edit/track-obstacles.ts#withStanding",
+      "packages/client/src/edit/track-support.ts#TrackSupport",
+      "packages/client/src/edit/track-support.ts#surfaceStudsOf",
+      "packages/client/src/edit/track-support.ts#undersideOf",
+      "packages/client/src/trains/part-clash.ts#NO_SKIP",
+      "packages/client/src/trains/part-clash.ts#PartClash",
+      "packages/client/src/trains/part-clash.ts#PosedPlaceable",
+      "packages/client/src/trains/part-clash.ts#clashOut",
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#posedBoxBounds",
+      "packages/domain/src/track/end-gaps.ts#WORLD_TRACK_FRAME",
+      "packages/domain/src/track/track-clearance.ts#TrackClearance",
+      "packages/domain/src/track/track-network.ts#LAID_TRACK_OWNER",
+      "packages/math/src/pose16.ts#composePose16"
+    ],
+    "packages/client/src/edit/world-session.ts": [
+      "packages/client/src/edit/frame-variant.ts#frameVariantFile"
+    ],
+    "packages/client/src/outcomes/plan-outcome.ts": [
+      "packages/domain/src/plan/plan-rules.ts#regionContext"
+    ],
+    "packages/client/src/placement/placement-query.ts": [
+      "packages/client/src/connect/placement-search.ts#SETTLED_AT_ONCE",
+      "packages/client/src/connect/placement-search.ts#placementChoice",
+      "packages/domain/src/connect/mate-report.ts#MateReport"
+    ],
+    "packages/client/src/plan/plan-producer.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE"
+    ],
+    "packages/client/src/plan/plan-service.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Y",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/plan-rules.ts#placementInside",
+      "packages/domain/src/plan/plan-rules.ts#uncheckedPlan"
+    ],
+    "packages/client/src/plan/plan-sheet-service.ts": [
+      "packages/domain/src/plan/plan-rules.ts#placementKeyText"
+    ],
+    "packages/client/src/play/play-models.ts": [
+      "packages/client/src/running-gear/instance-boxes.ts#instanceBoxes",
+      "packages/client/src/running-gear/instance-boxes.ts#instanceCorners",
+      "packages/client/src/running-gear/instance-boxes.ts#vehicleTop"
+    ],
+    "packages/client/src/play/train-play.ts": [
+      "packages/client/src/play/play-obstacles.ts#playObstacles"
+    ],
+    "packages/client/src/running-gear/override.ts": [
+      "packages/client/src/running-gear/instance-boxes.ts#CORNER_FLOATS",
+      "packages/client/src/running-gear/instance-boxes.ts#distanceOutside",
+      "packages/client/src/running-gear/instance-boxes.ts#planBox",
+      "packages/client/src/running-gear/instance-boxes.ts#unionBox"
+    ],
+    "packages/client/src/scene/track-plan.ts": [
+      "packages/domain/src/track/track-layout.ts#TrackLayout",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#POSE16_IDENTITY",
+      "packages/math/src/pose16.ts#pose16"
+    ],
+    "packages/client/src/sim/sim-track-input.ts": [
+      "packages/domain/src/track/ramp-lift.ts#placementLift"
+    ],
+    "packages/client/src/trains/clearance-envelopes.ts": [
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#posedBoxBounds",
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/zeta16.ts#normalizeHeading16"
+    ],
+    "packages/client/src/trains/consist-bodies.ts": [
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#composeAffine"
+    ],
+    "packages/client/src/trains/rail-track.ts": [
+      "packages/domain/src/track/end-gaps.ts#WORLD_TRACK_FRAME",
+      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
+      "packages/math/src/pose16.ts#pose16"
+    ],
+    "packages/client/src/trains/rail-yard.ts": [
+      "packages/client/src/trains/part-clash.ts#CLASH_RANK",
+      "packages/client/src/trains/part-clash.ts#NO_CLASH_PART",
+      "packages/client/src/trains/part-clash.ts#NO_SKIP",
+      "packages/client/src/trains/part-clash.ts#clashOut",
+      "packages/client/src/trains/part-clash.ts#emptyBounds",
+      "packages/client/src/trains/part-clash.ts#growBounds",
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#composeAffine",
+      "packages/domain/src/solid-contact.ts#posedBoxBounds",
+      "packages/domain/src/track/track-graph.ts#NO_EDGE",
+      "packages/math/src/cyclotomic.ts#UNROUNDED_TOLERANCE_LDU"
+    ],
+    "packages/domain/src/edit-history.ts": [
+      "packages/domain/src/track/track-layout.ts#INT8_MAX",
+      "packages/domain/src/track/track-layout.ts#INT8_MIN"
+    ],
+    "packages/domain/src/layout-kernel.ts": [
+      "packages/domain/src/solid-contact.ts#PROBE_RAYS",
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS"
+    ],
+    "packages/domain/src/plan/plan-delta.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/seam-meetings.ts#NO_MEETINGS"
+    ],
+    "packages/domain/src/plan/plan-evaluation.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_X",
+      "packages/domain/src/plan/plan-rules.ts#BOX_MIN_Z",
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/plan-rules.ts#CoverageScratch",
+      "packages/domain/src/plan/plan-rules.ts#bomMappingIssueCount",
+      "packages/domain/src/plan/plan-rules.ts#bomMappingIssues",
+      "packages/domain/src/plan/plan-rules.ts#laidTrackSeamIssue",
+      "packages/domain/src/plan/plan-rules.ts#placementInside",
+      "packages/domain/src/plan/plan-rules.ts#placementIssueCount",
+      "packages/domain/src/plan/plan-rules.ts#placementIssues",
+      "packages/domain/src/plan/plan-rules.ts#regionContext",
+      "packages/domain/src/plan/plan-rules.ts#sameTrainClearanceGap",
+      "packages/domain/src/plan/plan-rules.ts#trainClearanceGapIssue",
+      "packages/domain/src/plan/seam-meetings.ts#NO_MEETINGS",
+      "packages/domain/src/plan/seam-meetings.ts#SEAMS_BUTTED",
+      "packages/domain/src/plan/seam-meetings.ts#SEAMS_JOINED",
+      "packages/domain/src/plan/seam-meetings.ts#SEAM_TALLY_INTS",
+      "packages/domain/src/plan/seam-meetings.ts#tallySeamMeetings"
+    ],
+    "packages/domain/src/plan/plan-rows.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/domain/src/plan/seam-meetings.ts#NO_MEETINGS"
+    ],
+    "packages/domain/src/plan/track-issue-rows.ts": [
+      "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "packages/domain/src/rail/graph-track.ts": [
+      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "packages/domain/src/rail/rail-network.ts": [
+      "packages/domain/src/track/track-graph.ts#NO_EDGE"
+    ],
+    "packages/domain/src/rail/sim-track.ts": ["packages/domain/src/track/track-graph.ts#NO_SWITCH"],
+    "packages/import/src/bake-faces.ts": [
+      "packages/domain/src/connect/connector-table.ts#AXIS_FREE"
+    ],
+    "packages/import/src/bluebrick-layout.ts": [
+      "packages/import/src/studio-mapping.ts#BricklinkPartsCrosswalk",
+      "packages/math/src/pose16.ts#pose16"
+    ],
+    "packages/import/src/model-import.ts": [
+      "packages/domain/src/connect/submodel-frames.ts#MODEL_ROOT",
+      "packages/import/src/custom-parts.ts#customClosure",
+      "packages/import/src/custom-parts.ts#mpdSections",
+      "packages/import/src/custom-parts.ts#normalizeReference",
+      "packages/import/src/custom-parts.ts#renameReferences",
+      "packages/import/src/custom-parts.ts#withoutReservedPaths"
+    ],
+    "packages/import/src/studio-import.ts": [
+      "packages/import/src/studio-mapping.ts#BricklinkPartsCrosswalk",
+      "packages/import/src/studio-mapping.ts#mapStudioParts"
+    ],
+    "packages/schema/src/bluebrick/index.ts": [
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "packages/schema/src/bundle/index.ts": [
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#zeta16"
+    ],
+    "packages/schema/src/world/fields.ts": [
+      "packages/math/src/zeta16-floor.ts#zeta16FloorStuds",
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#zeta16"
+    ],
+    "packages/schema/src/world/v1.ts": ["packages/math/src/zeta16.ts#ZETA16_ORDER"],
+    "packages/schema/src/world/v3.ts": [
+      "packages/math/src/exact-pose.ts#admitsPlacementPose",
+      "packages/math/src/exact-pose.ts#exactPose",
+      "packages/math/src/exact-pose.ts#exactPoseLaid",
+      "packages/math/src/exact-pose.ts#exactPoseLattice",
+      "packages/math/src/exact-pose.ts#laidExactPose",
+      "packages/math/src/exact-pose.ts#latticeExactPose",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/zeta16-floor.ts#zeta16FloorStuds",
+      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "packages/sim/src/blocks/block-keeper.ts": [
+      "packages/domain/src/track/track-graph.ts#NO_EDGE",
+      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
+      "packages/math/src/cyclotomic.ts#UNROUNDED_TOLERANCE_LDU"
+    ],
+    "packages/sim/src/blocks/block-map.ts": [
+      "packages/domain/src/track/track-graph.ts#NO_EDGE",
+      "packages/domain/src/track/track-graph.ts#NO_END",
+      "packages/domain/src/track/track-graph.ts#NO_SWITCH"
+    ],
+    "packages/sim/src/routing/route-planner.ts": [
+      "packages/domain/src/track/track-graph.ts#NO_EDGE"
+    ],
+    "packages/sim/src/simulation.ts": ["packages/domain/src/track/track-graph.ts#NO_EDGE"],
+    "packages/sim/src/train-clearance.ts": [
+      "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
+      "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS",
+      "packages/domain/src/solid-contact.ts#boxesCross",
+      "packages/domain/src/solid-contact.ts#composeAffine",
+      "packages/domain/src/solid-contact.ts#posedBoxBounds",
+      "packages/domain/src/solid-contact.ts#solidsCross"
+    ],
+    "packages/ui/src/editor-panels.tsx": ["packages/math/src/zeta16.ts#ZETA16_ORDER"],
+    "packages/ui/src/plan-panel.tsx": ["packages/domain/src/plan/plan-rules.ts#placementKeyText"],
+    "packages/workers/import-worker/src/import-worker-host.ts": [
+      "packages/import/src/layout-parts.ts#layoutParts"
+    ],
+    "tools/asset-pipeline/src/catalog/inputs.ts": [
+      "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts#ldconfigColors",
+      "tools/asset-pipeline/src/ldraw/parse.ts#normalizeReference"
+    ],
+    "tools/asset-pipeline/src/catalog/produced-colors.ts": [
+      "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts#ldconfigColors"
+    ],
+    "tools/asset-pipeline/src/catalog/track-brushes.ts": [
+      "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts#ldconfigColors"
+    ],
+    "tools/asset-pipeline/src/cli.ts": ["tools/asset-pipeline/src/ldraw/library.ts#LdrawLibrary"],
+    "tools/asset-pipeline/src/crossing/level-crossing.ts": [
+      "tools/asset-pipeline/src/ldraw/walk.ts#walkPart"
+    ],
+    "tools/asset-pipeline/src/crossing/ramp-facts.ts": [
+      "packages/math/src/cyclotomic.ts#CERTIFIED_RESIDUAL_LIMIT_LDU"
+    ],
+    "tools/asset-pipeline/src/crossing/stud-surface.ts": [
+      "tools/asset-pipeline/src/ldraw/walk.ts#INHERIT_COLOR"
+    ],
+    "tools/asset-pipeline/src/fetch-ldraw.ts": [
+      "tools/asset-pipeline/src/ldraw/parse.ts#libraryReferences",
+      "tools/asset-pipeline/src/ldraw/parse.ts#modelStructure",
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw",
+      "tools/asset-pipeline/src/ldraw/parse.ts#snapIncludeReferences",
+      "tools/asset-pipeline/src/ldraw/parse.ts#splitMultiPart"
+    ],
+    "tools/asset-pipeline/src/ldraw-closure.ts": [
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw",
+      "tools/asset-pipeline/src/ldraw/parse.ts#snapIncludeReferences",
+      "tools/asset-pipeline/src/ldraw/parse.ts#subfileReferences"
+    ],
+    "tools/asset-pipeline/src/library/ldraw-library.ts": [
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw"
+    ],
+    "tools/asset-pipeline/src/part-faces-parity.ts": [
+      "packages/domain/src/connect/connector-table.ts#ConnectorTable",
+      "packages/domain/src/connect/snap-shapes.ts#SnapShapes"
+    ],
+    "tools/asset-pipeline/src/records.ts": [
+      "packages/domain/src/track/heading-footprints.ts#headingFootprints",
+      "packages/domain/src/track/heading-footprints.ts#planHull",
+      "packages/domain/src/track/heading-footprints.ts#verticalRange",
+      "packages/domain/src/track/piece-outline.ts#pieceFrameOutline"
+    ],
+    "tools/asset-pipeline/src/starter-inputs/starter-inputs.ts": [
+      "tools/asset-pipeline/src/ldraw/parse.ts#modelStructure",
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw",
+      "tools/asset-pipeline/src/ldraw/parse.ts#subfileReferences"
+    ],
+    "tools/asset-pipeline/src/third-party/third-party-sources.ts": [
+      "tools/asset-pipeline/src/ldraw/library.ts#LdrawLibrary"
+    ],
+    "tools/asset-pipeline/src/track/catalog-scenes.ts": [
+      "packages/math/src/pose16.ts#HALF_TURN_16",
+      "packages/math/src/pose16.ts#POSE16_IDENTITY",
+      "packages/math/src/pose16.ts#attachPose16",
+      "packages/math/src/pose16.ts#composePose16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#posesJoin16",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#zeta16ToStuds",
+      "tools/asset-pipeline/src/ldraw/affine.ts#applyToPoint",
+      "tools/asset-pipeline/src/ldraw/walk.ts#INHERIT_COLOR"
+    ],
+    "tools/asset-pipeline/src/track/track-catalog.ts": [
+      "packages/math/src/cyclotomic.ts#CERTIFIED_RESIDUAL_LIMIT_LDU",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "tools/asset-pipeline/src/track/track-ends.ts": [
+      "packages/math/src/cyclotomic.ts#CERTIFIED_RESIDUAL_LIMIT_LDU",
+      "packages/math/src/cyclotomic.ts#ZETA16_STEP_RADIANS"
+    ],
+    "tools/asset-pipeline/src/track/track-power.ts": [
+      "packages/domain/src/track/track-power.ts#RAILS_POWERED",
+      "packages/domain/src/track/track-power.ts#RAILS_UNPOWERED",
+      "packages/domain/src/track/track-power.ts#pieceRails",
+      "tools/asset-pipeline/src/ldraw/ldconfig-colors.ts#ldconfigColors"
+    ],
+    "tools/asset-pipeline/src/verify/geometry-report.ts": [
+      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER"
+    ],
+    "tools/asset-pipeline/src/verify/geometry.ts": [
+      "packages/math/src/cyclotomic.ts#ZETA16_STEP_RADIANS",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#addZeta16",
+      "packages/math/src/zeta16.ts#conjugateZeta16",
+      "packages/math/src/zeta16.ts#rotateZeta16",
+      "packages/math/src/zeta16.ts#zeta16ToStuds",
+      "tools/asset-pipeline/src/ldraw/affine.ts#applyToPoint",
+      "tools/asset-pipeline/src/ldraw/parse.ts#LDCAD_META",
+      "tools/asset-pipeline/src/ldraw/parse.ts#isStudPrimitive",
+      "tools/asset-pipeline/src/ldraw/parse.ts#metaValues",
+      "tools/asset-pipeline/src/ldraw/parse.ts#subfilePlacement",
+      "tools/asset-pipeline/src/ldraw/walk.ts#INHERIT_COLOR",
+      "tools/asset-pipeline/src/ldraw/walk.ts#dependencyClosure",
+      "tools/asset-pipeline/src/ldraw/walk.ts#walkPart"
+    ],
+    "tools/asset-pipeline/src/verify/license-audit.ts": [
+      "tools/asset-pipeline/src/ldraw/parse.ts#LDCAD_META",
+      "tools/asset-pipeline/src/ldraw/parse.ts#isStudPrimitive",
+      "tools/asset-pipeline/src/ldraw/parse.ts#keywords",
+      "tools/asset-pipeline/src/ldraw/parse.ts#metaValues",
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw",
+      "tools/asset-pipeline/src/ldraw/walk.ts#dependencyClosure"
+    ],
+    "tools/asset-pipeline/src/verify/magnet-seat.ts": [
+      "tools/asset-pipeline/src/ldraw/affine.ts#IDENTITY",
+      "tools/asset-pipeline/src/ldraw/affine.ts#applyToPoint",
+      "tools/asset-pipeline/src/ldraw/affine.ts#compose",
+      "tools/asset-pipeline/src/ldraw/parse.ts#LDCAD_META",
+      "tools/asset-pipeline/src/ldraw/parse.ts#metaValues",
+      "tools/asset-pipeline/src/ldraw/parse.ts#parseLdraw",
+      "tools/asset-pipeline/src/ldraw/parse.ts#splitMultiPart",
+      "tools/asset-pipeline/src/ldraw/parse.ts#subfilePlacement",
+      "tools/asset-pipeline/src/ldraw/walk.ts#walkPart"
+    ],
+    "tools/asset-pipeline/src/verify/scenes.ts": [
+      "tools/asset-pipeline/src/ldraw/affine.ts#IDENTITY",
+      "tools/asset-pipeline/src/ldraw/affine.ts#applyToPoint",
+      "tools/asset-pipeline/src/ldraw/walk.ts#INHERIT_COLOR"
+    ],
+    "tools/asset-pipeline/src/verify/stud-audit.ts": [
+      "tools/asset-pipeline/src/ldraw/walk.ts#walkPart"
+    ],
+    "tools/asset-pipeline/src/verify/track-loops.ts": [
+      "packages/math/src/cyclotomic.ts#ZETA16_STEP_RADIANS",
+      "packages/math/src/pose16.ts#POSE16_IDENTITY",
+      "packages/math/src/pose16.ts#attachPose16",
+      "packages/math/src/pose16.ts#composePose16",
+      "packages/math/src/pose16.ts#pose16",
+      "packages/math/src/pose16.ts#posesJoin16",
+      "packages/math/src/zeta16.ts#ZETA16_ORDER",
+      "packages/math/src/zeta16.ts#zeta16ToStuds"
+    ]
+  }
+}

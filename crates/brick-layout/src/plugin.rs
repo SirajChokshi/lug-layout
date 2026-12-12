@@ -1,13 +1,28 @@
 use brick_plugin::{Described, Descriptor, Refusal, Sealed};
 
+use crate::bridge::Bridge;
+use crate::face::RecordFace;
 use crate::ids::PartKey;
+use crate::mating::{MatingRule, PoseLattice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginRefusal(pub u32);
 
 pub trait LayoutPlugin: Described {
-    fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal>;
+    fn load(&mut self, part: PartKey, faces: &[RecordFace]) -> Result<(), PluginRefusal>;
     fn unload(&mut self, part: PartKey);
+
+    fn bridge(&self) -> Option<&dyn Bridge> {
+        None
+    }
+
+    fn mating_rule(&self) -> Option<&dyn MatingRule> {
+        None
+    }
+
+    fn pose_lattice(&self) -> Option<&dyn PoseLattice> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,16 +60,24 @@ impl LayoutPlugins {
         self.0.descriptors().nth(index)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (Descriptor, &dyn LayoutPlugin)> + '_ {
+        self.0.descriptors().zip(self.0.iter())
+    }
+
+    pub fn named(&self, id: &str) -> Option<&dyn LayoutPlugin> {
+        self.0.named(id)
+    }
+
     pub fn load(
         &mut self,
         id: &str,
         format: u32,
         part: PartKey,
-        words: &[u32],
+        faces: &[RecordFace],
     ) -> Result<(), PluginLoadError> {
         self.0
             .admit_mut(id, format)?
-            .load(part, words)
+            .load(part, faces)
             .map_err(PluginLoadError::Refused)
     }
 
@@ -70,6 +93,10 @@ impl LayoutPlugins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::axis::Axis;
+    use crate::face::Gender;
+    use crate::ids::ConnectorId;
+    use brick_connect::{FaceSection, SnapShape, ROUND};
     use brick_plugin::{PluginId, Registry};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -88,13 +115,15 @@ mod tests {
     }
 
     impl LayoutPlugin for Recording {
-        fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
-            if words.is_empty() {
+        fn load(&mut self, part: PartKey, faces: &[RecordFace]) -> Result<(), PluginRefusal> {
+            if faces.is_empty() {
                 return Err(PluginRefusal(7));
             }
-            self.log
-                .borrow_mut()
-                .push((self.descriptor.id.as_str(), part.0, words.to_vec()));
+            self.log.borrow_mut().push((
+                self.descriptor.id.as_str(),
+                part.0,
+                faces.iter().map(|face| face.connector.0).collect(),
+            ));
             Ok(())
         }
 
@@ -119,17 +148,40 @@ mod tests {
         LayoutPlugins::new(registry.seal().unwrap())
     }
 
+    fn faces(connectors: &[u32]) -> Vec<RecordFace> {
+        connectors
+            .iter()
+            .map(|&connector| RecordFace {
+                connector: ConnectorId(connector),
+                gender: Gender::Female,
+                axis: Axis::PosY,
+                origin: [0; 3],
+                shape: SnapShape::new(
+                    0,
+                    false,
+                    None,
+                    &[FaceSection {
+                        code: ROUND,
+                        size: 6.0,
+                        length: 4.0,
+                    }],
+                )
+                .unwrap(),
+            })
+            .collect()
+    }
+
     #[test]
-    fn hands_a_part_s_words_only_to_the_plugin_named_in_the_format_it_reads() {
+    fn hands_a_part_s_faces_only_to_the_plugin_named_in_the_format_it_reads() {
         let log = Log::default();
         let mut plugins = plugins(&log);
-        assert_eq!(plugins.load("pins", 3, PartKey(9), &[1, 2]), Ok(()));
+        assert_eq!(plugins.load("pins", 3, PartKey(9), &faces(&[1, 2])), Ok(()));
         assert_eq!(
-            plugins.load("pins", 2, PartKey(9), &[1]),
+            plugins.load("pins", 2, PartKey(9), &faces(&[1])),
             Err(PluginLoadError::Format { speaks: 3 })
         );
         assert_eq!(
-            plugins.load("tracks", 1, PartKey(9), &[1]),
+            plugins.load("tracks", 1, PartKey(9), &faces(&[1])),
             Err(PluginLoadError::Unknown)
         );
         assert_eq!(

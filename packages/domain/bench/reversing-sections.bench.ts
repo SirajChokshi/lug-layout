@@ -9,6 +9,9 @@ import { TrackGraph } from "../src/track/track-graph.ts";
 import { TrackLayout, type TrackPieceSpec } from "../src/track/track-layout.ts";
 import { layMoves, type TrackPieceDef } from "../src/track/track-pose.ts";
 import { runMoves } from "../src/track/track-solver.ts";
+import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -74,7 +77,7 @@ for (let b = 0; b < BALLOONS; b++) {
     layout.place(indexOf(piece.piece.id), shifted(piece.placement, offset), 0);
   }
 }
-const graph = TrackGraph.of(layout);
+const graph = TrackGraph.of(layout, kernel);
 const finder = new ReversingSectionFinder();
 const found = finder.find(graph);
 if (found.count !== BALLOONS) throw new Error(`${BALLOONS} balloons gave ${found.count} sections`);

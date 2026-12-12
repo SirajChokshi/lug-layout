@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
+use std::ops::{Add, Neg, Sub};
 use std::rc::Rc;
 
 use crate::trig::{cos, sin};
@@ -44,11 +45,17 @@ pub fn normalize_heading(steps: i64) -> i64 {
     steps.rem_euclid(ORDER)
 }
 
-pub fn add(a: &Zeta16, b: &Zeta16) -> Zeta16 {
+pub fn add<T: Copy + Add<Output = T>>(
+    a: &[T; COEFFICIENTS],
+    b: &[T; COEFFICIENTS],
+) -> [T; COEFFICIENTS] {
     std::array::from_fn(|k| a[k] + b[k])
 }
 
-pub fn subtract(a: &Zeta16, b: &Zeta16) -> Zeta16 {
+pub fn subtract<T: Copy + Sub<Output = T>>(
+    a: &[T; COEFFICIENTS],
+    b: &[T; COEFFICIENTS],
+) -> [T; COEFFICIENTS] {
     std::array::from_fn(|k| a[k] - b[k])
 }
 
@@ -56,7 +63,10 @@ pub fn scale(value: &Zeta16, factor: i64) -> Zeta16 {
     std::array::from_fn(|k| value[k] * factor)
 }
 
-pub fn rotate(value: &Zeta16, steps: i64) -> Zeta16 {
+pub fn rotate<T: Copy + Neg<Output = T>>(
+    value: &[T; COEFFICIENTS],
+    steps: i64,
+) -> [T; COEFFICIENTS] {
     let turns = normalize_heading(steps);
     let count = i64::try_from(COEFFICIENTS).unwrap_or(8);
     std::array::from_fn(|power| {
@@ -410,10 +420,17 @@ pub fn find_representation(x: f64, y: f64, tolerance: f64) -> Option<FieldRepres
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identify::JOIN_REPRESENTATION_EPSILON_LDU;
+    use crate::units::STUD_LDU;
 
     const GENERATED_POINTS: u64 = 12;
     const STUD_SPAN: f64 = 24.0;
-    const TOLERANCES_STUDS: [f64; 4] = [1e-6 / 20.0, 2e-6, 2e-5, 1e-4];
+    const TOLERANCES_STUDS: [f64; 4] = [
+        JOIN_REPRESENTATION_EPSILON_LDU / STUD_LDU as f64,
+        2e-6,
+        2e-5,
+        1e-4,
+    ];
 
     fn every_pair(x: f64, y: f64, tolerance: f64) -> Option<(Zeta16, u64)> {
         let step = step_radians();

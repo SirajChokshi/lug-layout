@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
-use crate::exact_tree::compose_floats;
-use crate::library::Library;
+use brick_ldraw::exact_tree::compose_floats;
+use brick_ldraw::library::Library;
 use brick_math::trig::{atan2, cos, sin};
 
 const LONG_EDGE_LDU: f64 = 8.0;
@@ -32,6 +32,7 @@ pub struct MeasuredEnd {
     pub outward: f64,
     pub face_offset_ldu: f64,
     pub face_across: [Point; 2],
+    pub face_span_ldu: [f64; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -203,7 +204,8 @@ fn walk<L: Library>(
                 let local = [
                     n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[0], n[1], n[2],
                 ];
-                let reference = crate::exact_tree::normalized_reference(&rest[13..].join(" "));
+                let reference =
+                    brick_ldraw::exact_tree::normalized_reference(&rest[13..].join(" "));
                 walk(
                     library,
                     &reference,
@@ -530,7 +532,23 @@ fn radial_faces(faces: &[Face], centre: Point, axis: f64) -> Vec<RadialFace> {
         .collect()
 }
 
-fn measured_end(faces: &[RadialFace], extreme: &RadialFace, sign: f64) -> MeasuredEnd {
+fn face_span(parallel: &[&RadialFace], centre: Point, direction: f64) -> [f64; 2] {
+    let (tx, tz) = (cos(direction), sin(direction));
+    let along = |point: Point| (point.x - centre.x) * tx + (point.z - centre.z) * tz;
+    parallel
+        .iter()
+        .flat_map(|face| [along(face.face.from), along(face.face.to)])
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
+            [low.min(value), high.max(value)]
+        })
+}
+
+fn measured_end(
+    faces: &[RadialFace],
+    extreme: &RadialFace,
+    sign: f64,
+    centre: Point,
+) -> MeasuredEnd {
     let parallel: Vec<&RadialFace> = faces
         .iter()
         .filter(|face| wrapped(face.direction - extreme.direction).abs() <= PARALLEL_FACE)
@@ -549,6 +567,7 @@ fn measured_end(faces: &[RadialFace], extreme: &RadialFace, sign: f64) -> Measur
         outward: wrapped(direction + (sign * PI) / 2.0),
         face_offset_ldu: -sign * main.offset,
         face_across: [main.face.from, main.face.to],
+        face_span_ldu: face_span(&parallel, centre, direction),
     }
 }
 
@@ -593,8 +612,8 @@ pub fn measure_curve<L: Library>(
         centreline_radius_ldu: radius,
         mirrored_ring_pairs: pairs,
         ends: [
-            measured_end(&faces, low, -1.0),
-            measured_end(&faces, high, 1.0),
+            measured_end(&faces, low, -1.0, centre),
+            measured_end(&faces, high, 1.0, centre),
         ],
     }))
 }

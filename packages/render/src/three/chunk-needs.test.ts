@@ -73,3 +73,17 @@ it.each([
     mixedChunk().drawsAnyPart(tier, new Set(detailedChanged), new Set(farChanged), farLevelParts),
   ).toBe(draws);
 });
+
+it.each([[[9, 2, 7, 2, 5]], [[40, 3, 3, 12, 1]], [[5, 4, 3, 2, 1]]])(
+  "redraws for each part it needs, and only those, whatever order its runs list them in: %j",
+  (needed) => {
+    const builder = new ChunkNeedsBuilder(3);
+    for (const part of needed) builder.need(NEAR, "detailed", part);
+    const needs = builder.build();
+    const redraws = (part: number) =>
+      needs.drawsAnyPart(NEAR, new Set([part]), new Set(), FAR_LEVEL_EMPTY);
+
+    const parts = Array.from({ length: 41 }, (_, part) => part);
+    expect(parts.filter(redraws)).toEqual([...new Set(needed)].toSorted((a, b) => a - b));
+  },
+);

@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
   COMPILER_PROTOCOL,
   decodePlanGlyph,
@@ -6,6 +7,7 @@ import {
   type PlanGlyph,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { reasonOfError } from "@brr/schema/outcome";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,7 +49,6 @@ const BRICK_ON_SLOPE = [
 interface Manifest {
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
   readonly compiler: {
-    readonly file: string;
     readonly primitives?: CompileRequest["connectors"]["primitives"];
     readonly sectionVocabulary: { readonly file: string };
     readonly cavityProbe: string;
@@ -73,9 +74,7 @@ async function bundleCompiler(): Promise<{
   const manifest = JSON.parse(
     await readFile(new URL("manifest.json", bundleRoot), "utf8"),
   ) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const vocabularyFile = new URL(manifest.compiler.sectionVocabulary.file, bundleRoot);
   const vocabulary = decodedOrThrow(
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyFile, "utf8"))),
@@ -400,6 +399,69 @@ it(
 
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
 
+const CRC32_POLYNOMIAL = 0xedb88320;
+const ZIP_ENCRYPTED_FLAG = 1;
+const ZIP_STORED = 0;
+const ZIP_VERSION = 20;
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? CRC32_POLYNOMIAL ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function studioArchive(name: string, contents: string, encrypted: boolean): Uint8Array {
+  const nameBytes = encode(name);
+  const data = encode(contents);
+  const flags = encrypted ? ZIP_ENCRYPTED_FLAG : 0;
+  const crc = crc32(data);
+  const local = new DataView(new ArrayBuffer(30));
+  local.setUint32(0, 0x04034b50, true);
+  local.setUint16(4, ZIP_VERSION, true);
+  local.setUint16(6, flags, true);
+  local.setUint16(8, ZIP_STORED, true);
+  local.setUint32(14, crc, true);
+  local.setUint32(18, data.length, true);
+  local.setUint32(22, data.length, true);
+  local.setUint16(26, nameBytes.length, true);
+  const central = new DataView(new ArrayBuffer(46));
+  central.setUint32(0, 0x02014b50, true);
+  central.setUint16(4, ZIP_VERSION, true);
+  central.setUint16(6, ZIP_VERSION, true);
+  central.setUint16(8, flags, true);
+  central.setUint16(10, ZIP_STORED, true);
+  central.setUint32(16, crc, true);
+  central.setUint32(20, data.length, true);
+  central.setUint32(24, data.length, true);
+  central.setUint16(28, nameBytes.length, true);
+  const localLength = 30 + nameBytes.length + data.length;
+  const centralLength = 46 + nameBytes.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, 1, true);
+  end.setUint16(10, 1, true);
+  end.setUint32(12, centralLength, true);
+  end.setUint32(16, localLength, true);
+  const parts = [
+    new Uint8Array(local.buffer),
+    nameBytes,
+    data,
+    new Uint8Array(central.buffer),
+    nameBytes,
+    new Uint8Array(end.buffer),
+  ];
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
 function encode(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
@@ -408,6 +470,9 @@ it("every BlueBrick map in the fixtures comes back through the compiler in the s
   const { compiler } = await bundleCompiler();
   const files = (await readdir(blueBrickFixtures)).filter((file) => file.endsWith(".bbm"));
   expect(files.toSorted()).toEqual([
+    "club-9v-yard.bbm",
+    "club-square.bbm",
+    "club-town.bbm",
     "fordyce-2026.bbm",
     "queue.bbm",
     "sample_track01.bbm",
@@ -427,6 +492,79 @@ it("every BlueBrick map in the fixtures comes back through the compiler in the s
   expect(track?.kind === "brick" && track.bricks[1]?.connections).toEqual([
     { id: "102", link: { layer: 2, brick: 0, connection: 1 } },
     { id: "103", link: { layer: 2, brick: 2, connection: 0 } },
+  ]);
+});
+
+it("a model the compiler can't read throws its reason, naming the submodels of a loop", async () => {
+  const { compiler } = await bundleCompiler();
+  const refusal = (source: string) => {
+    try {
+      compiler.readModel(source);
+    } catch (error: unknown) {
+      return reasonOfError(error);
+    }
+    return null;
+  };
+  const looped = [
+    "0 FILE main.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+    "0 FILE a.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr",
+    "0 FILE b.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+  ].join("\n");
+  expect([
+    refusal(""),
+    refusal("Milk 2L\nEggs\n"),
+    refusal("0 Shopping\nMilk 2L\nEggs\n"),
+    refusal("0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n"),
+    refusal("3 16 0 0 0 1 0 0 0 1\n"),
+    refusal("0 a shopping list\n0 // nothing else\n"),
+    refusal(looped),
+  ]).toEqual([
+    { code: "core:empty-file", subjects: [] },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
+    { code: "core:not-ldraw", subjects: [], count: 2 },
+    { code: "core:damaged-lines", subjects: [], count: 1 },
+    { code: "core:damaged-lines", subjects: [], count: 1 },
+    { code: "core:no-parts", subjects: [] },
+    {
+      code: "core:submodel-loop",
+      subjects: [
+        { kind: "core:section", id: "a.ldr", name: "a.ldr" },
+        { kind: "core:section", id: "b.ldr", name: "b.ldr" },
+      ],
+    },
+  ]);
+});
+
+it("a Studio file the reader refuses says whether it is empty, cut short, LDraw text or encrypted, and what to do", async () => {
+  const { compiler } = await bundleCompiler();
+  const encrypted = studioArchive("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", true);
+  const whole = studioArchive("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", false);
+  const reasons = [
+    new Uint8Array(),
+    whole.subarray(0, whole.length / 2),
+    encode("0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    encrypted,
+  ].map((bytes) => {
+    const read = compiler.readStudio(bytes);
+    return read.status === "rejected" ? read.reason : null;
+  });
+  const copyAgain = [{ code: "core:copy-again", subjects: [] }];
+  expect(reasons).toEqual([
+    { code: "brick-studio:empty", subjects: [], remedies: copyAgain },
+    { code: "brick-studio:incomplete", subjects: [], remedies: copyAgain },
+    {
+      code: "brick-studio:ldraw-text",
+      subjects: [],
+      remedies: [{ code: "brick-studio:import-as-ldraw", subjects: [] }],
+    },
+    {
+      code: "brick-studio:encrypted",
+      subjects: [],
+      remedies: [{ code: "brick-studio:resave", subjects: [] }],
+    },
   ]);
 });
 
@@ -451,10 +589,16 @@ it("a file the reader refuses comes back with the reader's reason", async () => 
 
 const WASM_PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 const TYPE_SECTION = 1;
+const IMPORT_SECTION = 2;
 const FUNCTION_SECTION = 3;
 const MEMORY_SECTION = 5;
 const EXPORT_SECTION = 7;
 const CODE_SECTION = 10;
+const DATA_SECTION = 11;
+const UNREACHABLE = 0x00;
+const FUNCTION_IMPORT = 0x00;
+const ACTIVE_DATA_SEGMENT = 0x00;
+const PANIC_AT = 32_768;
 const FUNCTION_TYPE = 0x60;
 const I32 = 0x7f;
 const I32_CONST = 0x41;
@@ -514,15 +658,35 @@ function answering(value: number): number[] {
   return body(I32_CONST, ...signedLeb(value));
 }
 
-function standInCompiler(protocol: number | null): WebAssembly.Module {
+function named(text: string): number[] {
+  const bytes = [...encode(text)];
+  return [...unsignedLeb(bytes.length), ...bytes];
+}
+
+interface StandInHost {
+  readonly imports?: ReadonlyArray<readonly [string, string]>;
+  readonly panic?: string;
+}
+
+function standInCompiler(
+  protocol: number | null,
+  { imports = [], panic }: StandInHost = {},
+): WebAssembly.Module {
+  const panicked = panic === undefined ? null : [...encode(panic)];
   const functions = [
     { name: "_initialize", type: INITIALIZER_TYPE, code: body() },
     { name: "brr_request", type: REQUEST_TYPE, code: answering(0) },
-    { name: "brr_call", type: ANSWER_TYPE, code: answering(0) },
+    { name: "brr_call", type: ANSWER_TYPE, code: panicked ? body(UNREACHABLE) : answering(0) },
     { name: "brr_response", type: ANSWER_TYPE, code: answering(0) },
     ...(protocol === null
       ? []
       : [{ name: "brr_protocol", type: ANSWER_TYPE, code: answering(protocol) }]),
+    ...(panicked
+      ? [
+          { name: "brr_panic_length", type: ANSWER_TYPE, code: answering(panicked.length) },
+          { name: "brr_panic_message", type: ANSWER_TYPE, code: answering(PANIC_AT) },
+        ]
+      : []),
   ];
   return new WebAssembly.Module(
     new Uint8Array([
@@ -532,6 +696,17 @@ function standInCompiler(protocol: number | null): WebAssembly.Module {
         [FUNCTION_TYPE, 0, 1, I32],
         [FUNCTION_TYPE, 1, I32, 1, I32],
       ]),
+      ...(imports.length === 0
+        ? []
+        : section(
+            IMPORT_SECTION,
+            imports.map(([from, name]) => [
+              ...named(from),
+              ...named(name),
+              FUNCTION_IMPORT,
+              INITIALIZER_TYPE,
+            ]),
+          )),
       ...section(
         FUNCTION_SECTION,
         functions.map(({ type }) => [type]),
@@ -539,12 +714,26 @@ function standInCompiler(protocol: number | null): WebAssembly.Module {
       ...section(MEMORY_SECTION, [[MINIMUM_ONLY, ONE_PAGE]]),
       ...section(EXPORT_SECTION, [
         exported("memory", MEMORY_EXPORT, 0),
-        ...functions.map(({ name }, index) => exported(name, FUNCTION_EXPORT, index)),
+        ...functions.map(({ name }, index) =>
+          exported(name, FUNCTION_EXPORT, imports.length + index),
+        ),
       ]),
       ...section(
         CODE_SECTION,
         functions.map(({ code }) => code),
       ),
+      ...(panicked
+        ? section(DATA_SECTION, [
+            [
+              ACTIVE_DATA_SEGMENT,
+              I32_CONST,
+              ...signedLeb(PANIC_AT),
+              END,
+              ...unsignedLeb(panicked.length),
+              ...panicked,
+            ],
+          ])
+        : []),
     ]),
   );
 }
@@ -557,4 +746,24 @@ it("a compiler that speaks another protocol than the app, or states none, is ref
   expect(() => new BrickCompiler(standInCompiler(null))).toThrow(
     `brick-compile speaks protocol 0, but this app speaks protocol ${COMPILER_PROTOCOL}`,
   );
+});
+
+it("a compiler built for the WASI host, before the host imports changed, is refused by its protocol rather than failing to link", () => {
+  const wasiHost = {
+    imports: [
+      ["wasi_snapshot_preview1", "fd_write"],
+      ["wasi_snapshot_preview1", "clock_time_get"],
+    ] as const,
+  };
+
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL - 1, wasiHost))).toThrow(
+    `brick-compile speaks protocol ${COMPILER_PROTOCOL - 1}, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
+});
+
+it("a compiler that panics hands the caller its panic message with the trap", () => {
+  const message = "index out of bounds: the len is 3 but the index is 7";
+  const compiler = new BrickCompiler(standInCompiler(COMPILER_PROTOCOL, { panic: message }));
+
+  expect(() => compiler.readStudio(new Uint8Array())).toThrow(`unreachable: ${message}`);
 });

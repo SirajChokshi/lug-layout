@@ -1,7 +1,12 @@
 #[path = "support/running_gear.rs"]
 mod running_gear;
 
-use brick_compile::vehicle::{GuideKind, Vehicle};
+use std::fs;
+use std::path::Path;
+
+use brick_compile::bake::VehiclesError;
+use brick_compile::vehicle::{face_reach, parts_join, Bogie, PartFace, Vehicle, VehicleError};
+use brick_ldraw::model::{bake_model, BakedModel};
 use running_gear::Pipeline;
 
 const MY_WAGONS: &str =
@@ -9,6 +14,11 @@ const MY_WAGONS: &str =
 
 const MY_WAGON_IN_A_CRANE_YARD: &str =
     include_str!("../../../packages/import/test-data/my-wagon-in-a-crane-yard.ldr");
+
+const MY_PUSHED_TOGETHER_TRAIN: &str =
+    include_str!("../../../packages/import/test-data/my-pushed-together-train.mpd");
+
+const COACH_LINES: usize = 29;
 
 const FIRST_WAGON: &str = "0 The first of my wagons, alone
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
@@ -64,6 +74,77 @@ const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jump
 1 4 0 -87 0 1 0 0 0 1 0 0 0 1 3794b.dat
 ";
 
+const COUPLERS_AT_240: &str = "1 0 240 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 277 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -240 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -277 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+";
+
+const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
+    "0 A wagon on a bogie at one end and a fixed axle at the other
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const FIXED_AXLE_UNDER_THE_MIDDLE: &str = "1 0 0 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 0 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 0 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const FIXED_AXLES_UNDER_BOTH_ENDS: &str = "1 0 -220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const MY_ARTICULATED_TRAIN: &str =
+    include_str!("../../../packages/import/test-data/my-articulated-turntable-train.ldr");
+
+#[derive(Debug, PartialEq)]
+enum End {
+    Bogie,
+    SharedBogie,
+    Axle,
+}
+
+fn ends(vehicle: &Vehicle) -> [End; 2] {
+    vehicle
+        .guides
+        .each_ref()
+        .map(|guide| match (guide.bogie, guide.articulated) {
+            (None, _) => End::Axle,
+            (Some(_), false) => End::Bogie,
+            (Some(_), true) => End::SharedBogie,
+        })
+}
+
+fn couplings(vehicle: &Vehicle) -> [bool; 2] {
+    [&vehicle.front_coupler, &vehicle.rear_coupler].map(Option::is_some)
+}
+
+fn omr(file: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.cache/omr")
+            .join(file),
+    )
+    .expect("the pinned OMR fixture models are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`")
+}
+
+fn refusal(text: &str) -> VehicleError {
+    match Pipeline::new().vehicles(text) {
+        Err(VehiclesError::Detection(error)) => error,
+        other => panic!("the running gear should be refused, but reads as {other:?}"),
+    }
+}
+
 fn part(name: &str, body: &str) -> String {
     format!("0 {name}\n0 Name: {name}\n{PART_HEADER}{body}")
 }
@@ -99,7 +180,7 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
         .iter()
         .map(|vehicle| {
             (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle
                     .bogies
                     .iter()
@@ -115,13 +196,15 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
             )
         })
         .collect();
-    let wagon = (
-        GuideKind::BogiePivot,
-        vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
-        vec![80.0, 200.0, -200.0, -80.0],
-        [Some((315.0, None)), Some((-315.0, None))],
-    );
-    assert_eq!(summary, vec![wagon.clone(), wagon]);
+    let wagon = || {
+        (
+            [End::Bogie, End::Bogie],
+            vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
+            vec![80.0, 200.0, -200.0, -80.0],
+            [Some((315.0, None)), Some((-315.0, None))],
+        )
+    };
+    assert_eq!(summary, vec![wagon(), wagon()]);
 }
 
 #[test]
@@ -140,7 +223,7 @@ fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
         .iter()
         .map(|vehicle| {
             (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle
                     .bogies
                     .iter()
@@ -155,11 +238,157 @@ fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
     assert_eq!(
         shape,
         vec![(
-            GuideKind::BogiePivot,
+            [End::Bogie, End::Bogie],
             vec![2, 2],
             4,
             [Some(None), Some(None)]
         )]
+    );
+}
+
+#[test]
+fn my_coaches_pushed_together_until_their_magnets_overlap_part_where_the_magnets_meet() {
+    let vehicles = Pipeline::new()
+        .vehicles(MY_PUSHED_TOGETHER_TRAIN)
+        .expect("the train is read");
+
+    assert_eq!(
+        vehicles.iter().map(instances_of).collect::<Vec<_>>(),
+        vec![
+            (0..COACH_LINES).collect::<Vec<_>>(),
+            (COACH_LINES..2 * COACH_LINES).collect::<Vec<_>>()
+        ]
+    );
+}
+
+const TURNED_HEADINGS: [(&str, &str, &str); 2] =
+    [("30°", "0.866025", "0.5"), ("45°", "0.707107", "0.707107")];
+
+fn turned(name: &str, file: &str, cos: &str, sin: &str) -> String {
+    format!(
+        "0 FILE turned.ldr\n\
+         1 16 0 0 0 {cos} 0 {sin} 0 1 0 -{sin} 0 {cos} {name}\n\
+         0 NOFILE\n\
+         {file}"
+    )
+}
+
+fn cars(text: &str, read_as: &str) -> Vec<Vec<usize>> {
+    Pipeline::new()
+        .vehicles(text)
+        .unwrap_or_else(|error| panic!("{read_as} is refused: {error:?}"))
+        .iter()
+        .map(instances_of)
+        .collect()
+}
+
+#[test]
+fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_where_their_magnets_meet(
+) {
+    let wagons = format!("0 FILE my-wagons.ldr\n{MY_WAGONS}0 NOFILE\n");
+    let trains = [
+        ("my-pushed-together-train.ldr", MY_PUSHED_TOGETHER_TRAIN),
+        ("my-wagons.ldr", wagons.as_str()),
+    ];
+    for (name, file) in trains {
+        let unturned = cars(file, name);
+        assert_eq!(unturned.len(), 2, "{name} parts into two cars as authored");
+        for (heading, cos, sin) in TURNED_HEADINGS {
+            let read_as = format!("{name} turned {heading}");
+            assert_eq!(
+                cars(&turned(name, file, cos, sin), &read_as),
+                unturned,
+                "{read_as}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
+    let text = format!(
+        "0 FILE alone.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-coach.ldr\n0 NOFILE\n{MY_PUSHED_TOGETHER_TRAIN}"
+    );
+    let pipeline = Pipeline::new();
+    let vehicles = pipeline.vehicles(&text).expect("the coach is read");
+
+    let plate = pipeline.part_bounds("4092a.dat");
+    let plate_centre = (plate[0][0] + plate[1][0]) / 2.0;
+    let mut bogie_plate_pivots: Vec<f64> = MY_PUSHED_TOGETHER_TRAIN
+        .split("0 FILE my-coach.ldr")
+        .nth(1)
+        .expect("the train holds my coach")
+        .lines()
+        .filter(|line| line.ends_with(" 4092a.dat"))
+        .map(|line| {
+            let fields: Vec<f64> = line
+                .split_whitespace()
+                .skip(2)
+                .take(4)
+                .map(|field| field.parse().expect("a placement number"))
+                .collect();
+            fields[0] + fields[3] * plate_centre
+        })
+        .collect();
+    bogie_plate_pivots.sort_by(f64::total_cmp);
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (
+                vehicle
+                    .bogies
+                    .iter()
+                    .map(|b| b.pivot[0])
+                    .collect::<Vec<_>>(),
+                [&vehicle.front_coupler, &vehicle.rear_coupler]
+                    .map(|coupler| coupler.as_ref().and_then(|c| c.bogie).is_some())
+            ))
+            .collect::<Vec<_>>(),
+        vec![(bogie_plate_pivots, [true, true])]
+    );
+}
+
+#[test]
+fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_gear_cannot_carry_it()
+{
+    let one_bogie: String = FIRST_WAGON
+        .lines()
+        .filter(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let x: f64 = fields.get(2).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            !(-200.0..=-80.0).contains(&x)
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+
+    let refusal = Pipeline::new()
+        .vehicles(&one_bogie)
+        .expect_err("a car on one bogie has nothing under its other end")
+        .to_string();
+
+    assert_eq!(
+        refusal,
+        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length"
+    );
+}
+
+#[test]
+fn a_wagon_without_couplers_ends_where_its_own_parts_end() {
+    let text: String = FIRST_WAGON
+        .lines()
+        .filter(|line| !line.ends_with("2920.dat") && !line.ends_with("73092.dat"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let pipeline = Pipeline::new();
+    let vehicles = pipeline.vehicles(&text).expect("the wagon is read");
+
+    let train_base = pipeline.part_bounds("4093b.dat");
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (vehicle.front_coupler.is_none(), vehicle.ends))
+            .collect::<Vec<_>>(),
+        vec![(true, [train_base[1][0], train_base[0][0]])]
     );
 }
 
@@ -210,10 +439,10 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
     assert_eq!(
         (
             flanged.len(),
-            flanged[0].guide_kind,
+            ends(&flanged[0]),
             flanged[0].fixed_axles.len()
         ),
-        (1, GuideKind::FixedAxle, 2)
+        (1, [End::Axle, End::Axle], 2)
     );
     assert!(flanged[0]
         .rail_contacts
@@ -231,12 +460,519 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
     assert_eq!(
         vehicles
             .iter()
+            .map(|vehicle| (ends(vehicle), vehicle.bogies.len(), vehicle.wheelsets.len()))
+            .collect::<Vec<_>>(),
+        vec![([End::Axle, End::Axle], 0, 2)]
+    );
+}
+
+#[test]
+fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() {
+    let vehicles = Pipeline::new()
+        .identified_vehicles(&omr("10170-1.mpd"))
+        .expect("10170-1 is read");
+
+    let shape: Vec<_> = vehicles
+        .iter()
+        .map(|vehicle| (ends(vehicle), couplings(vehicle), vehicle.fixed_axles.len()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ([End::SharedBogie, End::Bogie], [false, true], 0),
+            ([End::Bogie, End::SharedBogie], [true, false], 0),
+        ]
+    );
+    let shared: Vec<&Bogie> = vehicles
+        .iter()
+        .flat_map(|vehicle| {
+            vehicle
+                .guides
+                .iter()
+                .filter(|guide| guide.articulated)
+                .filter_map(|guide| guide.bogie.map(|b| &vehicle.bogies[b]))
+        })
+        .collect();
+    assert_eq!(
+        shared
+            .iter()
+            .map(|bogie| (bogie.axles.len(), bogie.instances.is_empty()))
+            .collect::<Vec<_>>(),
+        vec![(2, false), (2, true)]
+    );
+}
+
+#[test]
+fn bodies_articulated_on_turntable_trucks_run_as_a_chain_joined_where_they_share_a_truck() {
+    let vehicles = Pipeline::new()
+        .vehicles(MY_ARTICULATED_TRAIN)
+        .expect("the articulated train is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), couplings(vehicle)))
+            .collect::<Vec<_>>(),
+        vec![
+            ([End::SharedBogie, End::Bogie], [false, true]),
+            ([End::SharedBogie, End::SharedBogie], [false, false]),
+            ([End::Bogie, End::SharedBogie], [true, false]),
+        ]
+    );
+    let drawn: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
+    let mut once = drawn.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(drawn.len(), once.len());
+}
+
+#[test]
+fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_between() {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    for shifted in [
+        "1 7 -260 -71 4 1 0 0 0 1 0 0 0 1 3680c01.dat",
+        "1 7 -256 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat",
+    ] {
+        match refusal(&MY_ARTICULATED_TRAIN.replace(seated, shifted)) {
+            VehicleError::Misjoined { reason, miss } => {
+                assert_eq!(
+                    *reason,
+                    VehicleError::TooFewGuides { guides: 1 },
+                    "{shifted}"
+                );
+                assert_eq!(
+                    (
+                        miss.part.as_str(),
+                        miss.other.as_str(),
+                        miss.across,
+                        miss.along
+                    ),
+                    ("3680c01.dat", "4093b.dat", 4.0, 0.0),
+                    "{shifted}"
+                );
+            }
+            other => {
+                panic!("{shifted} should be refused naming its offset, but reads as {other:?}")
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shared_turntable_joins_the_bodies_it_sits_between_for_every_miss_up_to_the_dust_bound_and_none_beyond_whatever_its_print(
+) {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    let misses = [
+        "0.05", "0.0625", "0.1", "0.125", "0.2", "0.25", "0.27", "0.2999", "0.3", "0.3001", "0.31",
+        "0.3125", "0.35", "0.4", "0.5", "1", "4",
+    ];
+    let beyond_the_dust_bound = misses
+        .iter()
+        .position(|&miss| miss == "0.3001")
+        .expect("listed");
+    let expected: Vec<bool> = (0..misses.len())
+        .map(|at| at < beyond_the_dust_bound)
+        .collect();
+    let pipeline = Pipeline::new();
+    let joins = |x: &str, z: &str| {
+        let line = format!("1 7 {x} -71 {z} 1 0 0 0 1 0 0 0 1 3680c01.dat");
+        pipeline
+            .identified_vehicles(&MY_ARTICULATED_TRAIN.replace(seated, &line))
+            .is_ok_and(|vehicles| vehicles.len() == 3)
+    };
+    for direction in [1, -1] {
+        let across: Vec<bool> = misses
+            .iter()
+            .map(|miss| joins("-260", &moved(0, direction, miss)))
+            .collect();
+        let along: Vec<bool> = misses
+            .iter()
+            .map(|miss| joins(&moved(-260, direction, miss), "0"))
+            .collect();
+        assert_eq!(
+            across, expected,
+            "across, direction {direction}, {misses:?}"
+        );
+        assert_eq!(along, expected, "along, direction {direction}, {misses:?}");
+    }
+}
+
+fn moved(whole: i64, direction: i64, miss: &str) -> String {
+    let (units, fraction) = miss.split_once('.').unwrap_or((miss, ""));
+    let scale = 10i64.pow(fraction.len() as u32);
+    let digits: i64 = format!("{units}{fraction}")
+        .parse()
+        .expect("a decimal miss");
+    let at = whole * scale + direction * digits;
+    let sign = if at < 0 { "-" } else { "" };
+    let (whole_part, fraction_part) = (at.abs() / scale, at.abs() % scale);
+    if fraction.is_empty() {
+        format!("{sign}{whole_part}")
+    } else {
+        format!(
+            "{sign}{whole_part}.{fraction_part:0width$}",
+            width = fraction.len()
+        )
+    }
+}
+
+#[test]
+fn a_refusal_names_the_running_gear_miss_that_blocks_it_not_a_smaller_miss_in_a_load() {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    let a_plate_low = "1 7 -260 -70 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    let loaded = format!(
+        "0 FILE my-loaded-articulated-train.mpd\n{}1 4 0.416 0 0 1 0 0 0 1 0 0 0 1 my-turntable-load.ldr\n0 FILE my-turntable-load.ldr\n0 My turntable load\n1 4 -0.406 -87 0 1 0 0 0 1 0 0 0 1 3680c01.dat\n",
+        MY_ARTICULATED_TRAIN.replace(seated, a_plate_low)
+    );
+    match Pipeline::new().identified_vehicles(&loaded) {
+        Err(VehiclesError::Detection(VehicleError::Misjoined { miss, .. })) => {
+            assert_eq!(
+                (
+                    miss.part.as_str(),
+                    miss.other.as_str(),
+                    miss.across,
+                    miss.along.abs()
+                ),
+                ("3680c01.dat", "4093b.dat", 0.0, 1.0)
+            );
+        }
+        other => {
+            panic!("the lowered truck should be refused, naming its miss, but reads as {other:?}")
+        }
+    }
+}
+
+#[test]
+fn trucks_that_turn_on_turntables_are_bogies() {
+    let vehicles = Pipeline::new()
+        .identified_vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
+        .expect("the Hobby Train diesel is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
             .map(|vehicle| (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle.bogies.len(),
-                vehicle.wheelsets.len()
+                vehicle.fixed_axles.len()
             ))
             .collect::<Vec<_>>(),
-        vec![(GuideKind::FixedAxle, 0, 2)]
+        vec![([End::Bogie, End::Bogie], 2, 0)]
     );
+}
+
+#[test]
+fn a_part_with_a_single_stud_up_is_no_pivot_where_its_group_is_clutched_to_the_body() {
+    let snow_remover = Pipeline::new()
+        .identified_vehicles(&omr("4533-1.mpd"))
+        .expect("4533-1 is read");
+    let wagon = Pipeline::new()
+        .identified_vehicles(&omr("7819-1.mpd"))
+        .expect("7819-1 is read");
+
+    assert_eq!(
+        [&snow_remover, &wagon].map(|vehicles| vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), vehicle.bogies.len()))
+            .collect::<Vec<_>>()),
+        [
+            vec![([End::Axle, End::Axle], 0)],
+            vec![([End::Bogie, End::Bogie], 2)],
+        ]
+    );
+}
+
+#[test]
+fn a_body_turns_on_a_bogie_at_one_end_and_rides_a_fixed_axle_at_the_other() {
+    let text = format!("{BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER}{COUPLERS_AT_240}");
+    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), couplings(vehicle), vehicle.fixed_axles.len()))
+            .collect::<Vec<_>>(),
+        vec![([End::Bogie, End::Axle], [true, true], 1)]
+    );
+}
+
+#[test]
+fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
+    let one_wheelset = format!("0 A body on one wheelset\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n{FIXED_AXLE_UNDER_THE_MIDDLE}{COUPLERS_AT_240}");
+    let long_and_rigid = format!("0 A long body on three fixed axles\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n{FIXED_AXLES_UNDER_BOTH_ENDS}{FIXED_AXLE_UNDER_THE_MIDDLE}{COUPLERS_AT_240}");
+
+    assert_eq!(
+        refusal(&one_wheelset),
+        VehicleError::TooFewGuides { guides: 1 }
+    );
+    match refusal(&long_and_rigid) {
+        VehicleError::OffTheRails(clearance) => {
+            assert_eq!(clearance.along, 0.0);
+            assert!(clearance.offset > clearance.reach);
+        }
+        other => {
+            panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
+        }
+    }
+}
+
+#[test]
+fn a_users_recoloured_copy_of_an_official_train_reads_the_running_gear_the_official_file_does() {
+    let official = omr("10014-1.mpd");
+    let recoloured = official
+        .replace("10014 - ", "my blue caboose - ")
+        .split('\n')
+        .map(|line| match line.strip_prefix("1 0 ") {
+            Some(rest) => format!("1 1 {rest}"),
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pipeline = Pipeline::new();
+    let read = |text: &str| {
+        pipeline
+            .identified_vehicles(text)
+            .unwrap_or_else(|e| panic!("the caboose is read: {e}"))
+    };
+
+    let mine = read(&recoloured);
+
+    assert_ne!(recoloured, official);
+    assert_eq!(mine, read(&official));
+    assert_eq!(
+        mine.iter().map(ends).collect::<Vec<_>>(),
+        vec![[End::Axle, End::Axle]]
+    );
+}
+
+fn joined(pipeline: &Pipeline, model: &BakedModel, a: usize, b: usize) -> bool {
+    let faces = pipeline.faces(&model.instances);
+    parts_join(
+        &model.instances[a],
+        &faces[a],
+        &model.instances[b],
+        &faces[b],
+    )
+}
+
+fn translation(model: &BakedModel, instance: usize) -> [f64; 3] {
+    let m = &model.instances[instance].matrix.m;
+    [m[3], m[7], m[11]]
+}
+
+fn keeps_the_joint(text: &str, a: usize, b: usize) -> BakedModel {
+    let pipeline = Pipeline::new();
+    let authored = bake_model(text).expect("the model reads");
+    assert!(
+        joined(&pipeline, &authored, a, b),
+        "the two join where the file puts them"
+    );
+    let identified = pipeline.identified_model(text);
+    assert!(
+        joined(&pipeline, &identified, a, b),
+        "the identification moved them apart: {:?} and {:?}",
+        translation(&identified, a),
+        translation(&identified, b)
+    );
+    identified
+}
+
+const MY_DOOR: &str = "0 FILE my-door.ldr
+0 !LDRAW_ORG Model
+1 47 -32 0 -5 1 0 0 0 1 0 0 0 1 60616a.dat
+1 0 25 70 -16.75 1 0 0 0 0 -1 0 1 0 6141.dat
+";
+
+#[test]
+fn a_round_plate_on_a_door_handle_s_quarter_ldu_stud_keeps_its_seat() {
+    let identified = keeps_the_joint(MY_DOOR, 1, 0);
+
+    assert_eq!(translation(&identified, 1)[2], 16.75);
+}
+
+const MY_BALL_JOINT: &str = "0 FILE my-ball-joint.ldr
+0 !LDRAW_ORG Model
+1 29 -70 -24 30 -1 0 0 0 1 0 0 0 -1 3005.dat
+1 29 -70 -48 30 -1 0 0 0 1 0 0 0 -1 3005.dat
+1 4 -70 -57.25 30 -1 0 0 0 1 0 0 0 -1 32474.dat
+";
+
+#[test]
+fn a_ball_joint_seated_9_25_ldu_above_its_brick_keeps_its_seat() {
+    keeps_the_joint(MY_BALL_JOINT, 2, 1);
+}
+
+const MY_WING: &str = "0 FILE my-wing.ldr
+0 !LDRAW_ORG Model
+1 6 -150 -232 50 -1 0 0 0 1 0 0 0 -1 6541.dat
+1 19 -274.9 -122 60 0 -1 0 -1 0 0 0 0 -1 my-fan.ldr
+0 FILE my-fan.ldr
+0 !LDRAW_ORG Model
+1 0 100 -124.9 0 0 -0.781 0.625 0 -0.625 -0.781 1 0 0 2780.dat
+";
+
+#[test]
+fn a_fan_placed_an_exact_tenth_off_keeps_its_turned_pin_in_the_brick_s_hole_and_moves_onto_whole_ldu_with_nothing_to_join(
+) {
+    keeps_the_joint(MY_WING, 1, 0);
+
+    let alone = MY_WING.replace("1 6 -150 -232 50 -1 0 0 0 1 0 0 0 -1 6541.dat\n", "");
+    let identified = Pipeline::new().identified_model(&alone);
+    assert_eq!(translation(&identified, 0)[0], -150.1);
+}
+
+const MY_CRANE: &str = "0 FILE my-crane.ldr
+0 !LDRAW_ORG Model
+1 0 25 48 -96 0 -1 0 -0.8 0 -0.6 0.6 0 -0.8 41677.dat
+1 71 15 48 -96 0 0 -1 -0.8 0.6 0 0.6 0.8 0 32123a.dat
+1 71 -25 32 -96 1 0 0 0 0.6 -0.8 0 0.8 0.6 my-boom.ldr
+0 FILE my-boom.ldr
+0 !LDRAW_ORG Model
+1 71 25 9.6 -12.8 1 0 0 0 0 -1 0 1 0 4519.dat
+";
+
+#[test]
+fn an_axle_in_a_3_4_5_frame_stays_in_the_liftarm_and_bush_its_frame_puts_it_through() {
+    keeps_the_joint(MY_CRANE, 2, 0);
+    keeps_the_joint(MY_CRANE, 2, 1);
+}
+
+const MY_CRANE_ARM: &str = "0 FILE my-crane-arm.ldr
+0 !LDRAW_ORG Model
+1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 2780.dat
+1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat
+";
+
+#[test]
+fn a_liftarm_printed_beside_its_turned_pin_keeps_the_pin_in_its_hole() {
+    keeps_the_joint(MY_CRANE_ARM, 1, 0);
+}
+
+const MY_HINGED_ROOF: &str = "0 FILE my-hinged-roof.ldr
+0 !LDRAW_ORG Model
+1 15 739.99 -712 -289.996 -1 0 0 0 1 0 0 0 -1 2430.dat
+1 15 739.99 -712 -289.996 -0.69 0 0.724 0 1 0 -0.724 0 -0.69 2429.dat
+1 71 710 -720 -290 0 0 1 0 1 0 -1 0 0 2540.dat
+1 71 730 -720 -290 0 0 -1 0 1 0 1 0 0 3023.dat
+";
+
+#[test]
+fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_and_its_turned_partner_is_carried_with_it(
+) {
+    let pipeline = Pipeline::new();
+    let identified = pipeline.identified_model(MY_HINGED_ROOF);
+
+    assert_eq!(translation(&identified, 0), [740.0, 712.0, 290.0]);
+    assert!(joined(&pipeline, &identified, 0, 2));
+    assert!(joined(&pipeline, &identified, 0, 3));
+    assert!(joined(&pipeline, &identified, 0, 1));
+}
+
+const MY_STACK_IN_A_SUBMODEL: &str = "0 FILE my-stack.ldr
+0 !LDRAW_ORG Model
+1 4 0.12 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 0.42 -24 0 1 0 0 0 1 0 0 0 1 my-top.ldr
+0 FILE my-top.ldr
+0 !LDRAW_ORG Model
+1 1 -0.30 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+#[test]
+fn a_brick_in_a_sub_model_placed_past_the_dust_bound_is_carried_onto_the_brick_it_stands_on() {
+    let identified = keeps_the_joint(MY_STACK_IN_A_SUBMODEL, 1, 0);
+
+    assert_eq!(translation(&identified, 0)[0], 0.0);
+    assert_eq!(translation(&identified, 1)[0], 0.0);
+}
+
+fn authored_joints_the_identification_breaks(text: &str) -> Vec<(String, String)> {
+    let pipeline = Pipeline::new();
+    let authored = bake_model(text).expect("the model reads");
+    let identified = pipeline.identified_model(text);
+    let faces: Vec<Vec<PartFace>> = pipeline
+        .drawn_faces(&authored.instances)
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect();
+    let reach: Vec<Option<[[f64; 3]; 2]>> = authored
+        .instances
+        .iter()
+        .zip(&faces)
+        .map(|(instance, part_faces)| {
+            part_faces.iter().fold(None, |found, face| {
+                let origin = instance
+                    .matrix
+                    .apply(face.origin.map(|steps| f64::from(steps) / 16.0));
+                let pad = face_reach(face) + 1.0;
+                let [low, high] = [origin.map(|v| v - pad), origin.map(|v| v + pad)];
+                Some(found.map_or([low, high], |[min, max]: [[f64; 3]; 2]| {
+                    [
+                        std::array::from_fn(|axis| min[axis].min(low[axis])),
+                        std::array::from_fn(|axis| max[axis].max(high[axis])),
+                    ]
+                }))
+            })
+        })
+        .collect();
+    let joined = |model: &BakedModel, a: usize, b: usize| {
+        let [x, y] = [a, b].map(|at| &model.instances[at]);
+        parts_join(x, &faces[a], y, &faces[b]) || parts_join(y, &faces[b], x, &faces[a])
+    };
+    let offset = |model: &BakedModel, a: usize, b: usize| {
+        let [from, to] = [a, b].map(|at| translation(model, at));
+        [0, 1, 2].map(|axis| to[axis] - from[axis])
+    };
+    let mut broken = Vec::new();
+    for a in 0..reach.len() {
+        for b in a + 1..reach.len() {
+            let (Some([low, high]), Some([other_low, other_high])) = (reach[a], reach[b]) else {
+                continue;
+            };
+            let near =
+                (0..3).all(|axis| low[axis] <= other_high[axis] && other_low[axis] <= high[axis]);
+            if near
+                && offset(&identified, a, b) != offset(&authored, a, b)
+                && joined(&authored, a, b)
+                && !joined(&identified, a, b)
+            {
+                broken.push((
+                    authored.instances[a].part.clone(),
+                    authored.instances[b].part.clone(),
+                ));
+            }
+        }
+    }
+    broken
+}
+
+#[test]
+fn official_sets_keep_every_joint_their_files_make_through_the_identification() {
+    for set in ["10218-1.mpd", "10025-1_Baggage-Car.mpd"] {
+        assert_eq!(
+            authored_joints_the_identification_breaks(&omr(set)),
+            Vec::<(String, String)>::new(),
+            "{set}"
+        );
+    }
+}
+
+const MY_FIGURE: &str = "0 FILE my-figure.ldr
+0 !LDRAW_ORG Model
+1 14 0 -76.300003 0 1 0 0 0 1 0 0 0 1 3626bp03.dat
+1 1 0 -52.299999 0 1 0 0 0 1 0 0 0 1 973p82.dat
+1 1 0 -20.299999 0 1 0 0 0 1 0 0 0 1 3815.dat
+1 1 15.499 -44.299999 0 1 0.17 0 -0.17 1 0 0 0 1 3819.dat
+1 1 -15.501 -44.299999 0 1 -0.17 0 0.17 1 0 0 0 1 3818.dat
+1 1 0 -8.3 0 1 0 0 0 0 1 0 -1 0 3817.dat
+1 1 0 -8.3 0 1 0 0 0 0 1 0 -1 0 3816.dat
+";
+
+#[test]
+fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_legs_together() {
+    for (a, b) in [(1, 0), (1, 2), (2, 5), (2, 6)] {
+        keeps_the_joint(MY_FIGURE, a, b);
+    }
 }

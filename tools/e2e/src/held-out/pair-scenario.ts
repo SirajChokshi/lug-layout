@@ -1,3 +1,4 @@
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   collisions,
   pinOutcomes,
@@ -8,8 +9,10 @@ import {
   type Vec3,
 } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
+import type { Axis, HoleLine } from "./technic-frames.ts";
 
 const AXIS_NAMES = ["x", "y", "z"] as const;
+const VERTICAL: Axis = 1;
 const SHIFTED_POSES = [
   { sign: 1, name: "one stud forward along the edge" },
   { sign: -1, name: "one stud back along the edge" },
@@ -60,12 +63,40 @@ export function shiftedOutcomes(pair: ModulePair, sign: number): ReadonlyArray<P
   return pinOutcomes(pair.subject.assembly, partner);
 }
 
-export type SeamFit = "mated" | "free" | "out";
+type SeamFit = "mated" | "free" | "out";
 
 export interface SeamPrediction {
   readonly along: number;
   readonly fit: SeamFit;
   readonly joints: number;
+}
+
+function onOneLine(a: HoleLine, b: HoleLine): boolean {
+  return a.axis === b.axis && a.at[0] === b.at[0] && a.at[1] === b.at[1];
+}
+
+function emptyHoles(assembly: Assembly, pins: ReadonlyArray<HoleLine>): ReadonlyArray<HoleLine> {
+  return assembly
+    .flatMap((part) => part.holes)
+    .filter(
+      (hole) =>
+        !pins.some((pin) => onOneLine(pin, hole) && pin.from < hole.to && hole.from < pin.to),
+    );
+}
+
+export function linedUpEmptyHoles(subject: Assembly, partner: Assembly): number {
+  const pins = [...subject, ...partner].flatMap((part) => (part.pin ? [part.pin] : []));
+  const partnerHoles = emptyHoles(partner, pins);
+  return emptyHoles(subject, pins).filter((hole) =>
+    partnerHoles.some(
+      (other) => onOneLine(hole, other) && (hole.to === other.from || other.to === hole.from),
+    ),
+  ).length;
+}
+
+function seamFit(out: boolean, joints: number, linedUp: number): SeamFit {
+  if (out) return "out";
+  return joints > 0 || linedUp > 0 ? "mated" : "free";
 }
 
 export function seamPredictions(pair: ModulePair, span: number): ReadonlyArray<SeamPrediction> {
@@ -77,11 +108,37 @@ export function seamPredictions(pair: ModulePair, span: number): ReadonlyArray<S
     const joints = outcomes.filter((outcome) => outcome.kind === "inHole").length;
     predictions.push({
       along: along + 0,
-      fit: out ? "out" : joints > 0 ? "mated" : "free",
+      fit: seamFit(out, joints, linedUpEmptyHoles(pair.subject.assembly, partner)),
       joints,
     });
   }
   return predictions;
+}
+
+export interface Lift {
+  readonly along: number;
+  readonly across: number;
+  readonly upPlates: number;
+}
+
+function liftedOffset(pair: ModulePair, lift: Lift): Vec3 {
+  const [toX, , toZ] = pair.partnerOffset;
+  return [
+    toX + lift.along * pair.alongEdge[0] - lift.across * Math.sign(toX) * STUD_LDU,
+    pair.partnerOffset[1] + lift.along * pair.alongEdge[1] - lift.upPlates * PLATE_LDU,
+    toZ + lift.along * pair.alongEdge[2] - lift.across * Math.sign(toZ) * STUD_LDU,
+  ];
+}
+
+export function jointsAbove(pair: ModulePair, lift: Lift): number {
+  const partner = translated(pair.partner.assembly, liftedOffset(pair, lift));
+  if (collisions(pair.subject.assembly, partner) !== 0) return 0;
+  const seated = pinOutcomes(pair.subject.assembly, partner).filter(
+    (outcome) => outcome.kind === "inHole",
+  );
+  return seated.some((outcome) => outcome.pin.pin !== null && outcome.pin.pin.axis !== VERTICAL)
+    ? seated.length
+    : 0;
 }
 
 export function solidShiftCollides(pair: ModulePair, sign: number): boolean {

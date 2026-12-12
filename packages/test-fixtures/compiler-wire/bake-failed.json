@@ -3,10 +3,10 @@
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
       "op": "bake",
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
       "tableDepthLdu": 4.0,
-      "translucentColors": [36,47],
       "unofficialAllowlist": [],
       "vehicles": null
     },
@@ -17,6 +17,7 @@
       "faceGenders": [498,21],
       "faceGroups": [561,64],
       "faceParts": [201,12],
+      "facePieces": [1070,42],
       "faceSectionCodes": [713,21],
       "faceSectionLengths": [902,168],
       "faceSectionSizes": [734,168],

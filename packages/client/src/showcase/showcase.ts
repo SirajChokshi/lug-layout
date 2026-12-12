@@ -4,7 +4,8 @@ import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
 import { exportFileName } from "../edit/export-file-name.ts";
-import { EDITOR, EDITOR_CAMERA, TRADEMARK_DISCLAIMER } from "../tokens.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import { EDITOR, EDITOR_CAMERA, OUTCOMES, TRADEMARK_DISCLAIMER } from "../tokens.ts";
 
 export type PictureScale = 1 | 2;
 
@@ -74,6 +75,7 @@ export class Showcase implements IShowcase {
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
+    @inject(OUTCOMES) private readonly outcomes: Pick<IOutcomes, "dropShown">,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -93,6 +95,7 @@ export class Showcase implements IShowcase {
   setOn(on: boolean): void {
     if (on === this.state.on) return;
     if (on) this.putDownTools();
+    else this.outcomes.dropShown();
     this.renderer.setOverlaysShown(!on);
     this.update({ on, picture: { kind: "idle" } });
   }

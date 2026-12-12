@@ -12,6 +12,9 @@ concurrency:
   group: main-bundle
   cancel-in-progress: false
 
+env:
+  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
   bundle:
     runs-on: ubuntu-latest

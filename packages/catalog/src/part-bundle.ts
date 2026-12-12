@@ -9,6 +9,7 @@ import {
   BundleLod,
   type BundleIndex,
   type BundleManifest,
+  type AuthoredIdentification,
   type BundleModelEntry,
   type CatalogPart,
   type CompilerColor,
@@ -92,6 +93,7 @@ export interface ModelRecord {
   readonly entry: BundleModelEntry;
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
+  readonly identification: AuthoredIdentification | null;
 }
 
 export type FetchPriority = "high" | "low";
@@ -100,7 +102,7 @@ export interface StudPrimitiveAsset {
   readonly mesh: MeshArrays;
 }
 
-export interface ModelVoxels {
+interface ModelVoxels {
   readonly origin: Vec3;
   readonly cellLdu: Vec3;
   readonly dims: Vec3;
@@ -119,7 +121,10 @@ export interface PartModelLattice {
   readonly aabbMin: Vec3;
   readonly aabbMax: Vec3;
   readonly framed: boolean;
+  readonly seatOffset: readonly [number, number];
 }
+
+export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
 
 export { EMPTY_COLUMN } from "@brr/schema/bundle";
 
@@ -133,10 +138,12 @@ export interface ModelCells {
   readonly restY: number;
   readonly footprint: Uint32Array;
   readonly flat: Uint32Array;
+  readonly unenclosed: Uint32Array;
   readonly columnBottom: Int16Array;
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;
   readonly partCells: ModelPartCells | null;
+  readonly fieldStuds: readonly [number, number] | null;
 }
 
 export interface InstanceFooting {
@@ -150,11 +157,12 @@ export interface ModelStudCover {
   readonly visibleBits: Uint32Array;
 }
 
-export interface PartModelSubmodels {
+interface PartModelSubmodels {
   readonly count: number;
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface PartModel {
@@ -169,6 +177,7 @@ export interface PartModel {
   readonly partTransforms: Float64Array;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
+  readonly vehicleIssue?: string;
   readonly glyph?: Uint8Array;
 }
 
@@ -194,7 +203,7 @@ export type PartBundle = Pick<
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 };
 
-export type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
+type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
 
 export type PartFilter = (part: FilterablePart) => boolean;
 
@@ -217,6 +226,7 @@ export interface ImportTrackRail {
 
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
+  readonly contactColors: ReadonlyArray<number>;
   readonly rails: ReadonlyArray<ImportTrackRail>;
   readonly railwayWheelsets: ReadonlyArray<{
     readonly reference: string;
@@ -253,12 +263,12 @@ export interface CompiledPartGlb {
   readonly glb: Uint8Array;
 }
 
-export interface CatalogPartComponent {
+interface CatalogPartComponent {
   readonly part: string;
   readonly color: number;
 }
 
-export interface CatalogPartIds {
+interface CatalogPartIds {
   readonly rebrickable: string | null;
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
@@ -267,7 +277,7 @@ export interface CatalogPartIds {
   readonly notSoldAlone?: boolean;
 }
 
-export interface CatalogColorIds {
+interface CatalogColorIds {
   readonly rebrickable: number | null;
   readonly bricklink: number | null;
 }
@@ -285,7 +295,10 @@ export interface IPartBundleLoader {
   loadManifestFile(): Promise<string>;
   loadIndex(lod: BundleLod): Promise<BundleIndex>;
   loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>>;
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord>;
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>>;
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord>;
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh>;
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void;
@@ -307,6 +320,7 @@ export interface IPartBundleLoader {
   ): Promise<PartBundle>;
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk>;
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates>;
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>>;
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;
