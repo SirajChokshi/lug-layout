@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -7,6 +7,7 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -18,6 +19,7 @@ import { loadCatalogItem } from "../src/catalog/catalog-item.test-support.ts";
 import type { IPlaceableCatalog } from "../src/catalog/placeable-catalog.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { chosen } from "../src/edit/editor-choice.test-support.ts";
+import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import type { Placeable } from "../src/edit/placeable.ts";
 
@@ -38,10 +40,21 @@ const TRACK_RUNS = 5;
 const TRACK_RUN_TILES = 2;
 const RAY_HEIGHT_LDU = 10_000;
 const GC_SETTLE_MS = 50;
+const LOAD_WAIT_MS = 10;
 const HOVER_CALLS = 2_000;
 const HOVER_WARMUP_CALLS = 200;
 const CLICK_CYCLES = 60;
 const CLICK_WARMUP_CYCLES = 5;
+const SETTLE_TURNS = 20_000;
+const SETTLE_MOVES = 64;
+const SETTLE_WARMUP_MOVES = 8;
+const SETTLE_STEP_LDU = 60;
+const SETTLE_SPOTS = 8;
+const CUSTOM_MODULE = "terrain-module";
+const NEW_ITEMS: ReadonlyArray<readonly [string, string]> = [
+  ["terrain-module, a user's own module file", `generated:${CUSTOM_MODULE}`],
+  ["10020-1, a train set new to the layout", "omr:10020-1"],
+];
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
 const TRACK_CARRIER = "omr:7936-1";
@@ -85,6 +98,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -101,9 +115,11 @@ class HeadlessBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -111,6 +127,7 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -144,6 +161,7 @@ class HeadlessBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+let scheduledFrame: FrameRequestCallback | null = null;
 let collections = 0;
 const observer = new PerformanceObserver((list) => {
   collections += list.getEntries().length;
@@ -272,10 +290,25 @@ async function startEditor(): Promise<{
   catalog: IPlaceableCatalog;
 }> {
   const backend = new HeadlessBackend();
-  Object.assign(globalThis, { requestAnimationFrame: () => 0 });
+  Object.assign(globalThis, {
+    requestAnimationFrame: (frame: FrameRequestCallback) => {
+      scheduledFrame = frame;
+      return 0;
+    },
+  });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  const shipped = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(PART_BUNDLE_LOADER)
+    .toConstantValue(new WithFixtureModels(shipped, [CUSTOM_MODULE]));
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -286,7 +319,28 @@ async function startEditor(): Promise<{
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   const { status, error } = editor.snapshot();
   if (status !== "ready") throw new Error(`editor did not start: ${error ?? status}`);
+  while (editor.snapshot().engine.layout.state === "loading") {
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  if (editor.snapshot().engine.layout.state !== "loaded") throw new Error("no layout module");
   return { editor, backend, catalog: container.get(PLACEABLE_CATALOG) };
+}
+
+function hoverSettledIn(editor: IEditor): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.settled === true && placement.turnSettled;
+}
+
+async function settleHover(editor: IEditor, label: string): Promise<void> {
+  for (let f = 0; f < SETTLE_TURNS && !hoverSettledIn(editor); f++) {
+    const frame = scheduledFrame;
+    scheduledFrame = null;
+    frame?.(performance.now());
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (!hoverSettledIn(editor)) {
+    throw new Error(`${label}: the hover is unsettled after ${SETTLE_TURNS} turns`);
+  }
 }
 
 function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
@@ -294,6 +348,7 @@ function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
     await chosen(editor, item);
     backend.aim(x, z);
     editor.pointerMove(0, 0);
+    await settleHover(editor, `${item} at ${x}, ${z}`);
     const before = editor.snapshot().placements;
     const start = performance.now();
     editor.click(0, 0, 0);
@@ -455,6 +510,7 @@ async function placeAndUndo(name: string, item: string, x: number, z: number): P
   await chosen(editor, item);
   backend.aim(x, z);
   editor.pointerMove(0, 0);
+  await settleHover(editor, name);
   const placeCycle = new Float64Array(CLICK_CYCLES);
   const undoCycle = new Float64Array(CLICK_CYCLES);
   const placedSeen: unknown[] = [];
@@ -512,6 +568,61 @@ await timeCalls(editor, "select click: pick a placed set", 200, 20, (i) => {
   editor.click(0, 0, 0);
 });
 
+async function firstSettledHover(name: string, item: string, x: number, z: number): Promise<void> {
+  await settle();
+  const start = performance.now();
+  await chosen(editor, item);
+  const picked = performance.now();
+  if (editor.snapshot().activeItem !== item) throw new Error(`${name}: ${item} was not picked`);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  await settleHover(editor, name);
+  const settled = performance.now();
+  const digest = digestOf([observed(editor)]);
+  record(`pick to first settled hover: ${name}`, Float64Array.of(settled - start), 0, digest);
+  record(
+    `first settled hover after the pick: ${name}`,
+    Float64Array.of(settled - picked),
+    0,
+    digest,
+  );
+}
+
+for (const [name, item] of NEW_ITEMS) {
+  await firstSettledHover(name, item, midX, tileCentre(GRID_TILES / 2 - 1));
+}
+
+async function hoverToSettle(name: string, item: string, x0: number, z0: number): Promise<void> {
+  await chosen(editor, item);
+  await settle();
+  const samples = new Float64Array(SETTLE_MOVES);
+  const seen: unknown[] = [];
+  for (let i = -SETTLE_WARMUP_MOVES; i < SETTLE_MOVES; i++) {
+    const spot = (i + SETTLE_WARMUP_MOVES) % (SETTLE_SPOTS * SETTLE_SPOTS);
+    backend.aim(
+      x0 + (spot % SETTLE_SPOTS) * SETTLE_STEP_LDU,
+      z0 + Math.floor(spot / SETTLE_SPOTS) * SETTLE_STEP_LDU,
+    );
+    const start = performance.now();
+    editor.pointerMove(0, 0);
+    await settleHover(editor, name);
+    if (i < 0) continue;
+    samples[i] = performance.now() - start;
+    seen.push(observed(editor));
+  }
+  record(`hover to settle: ${name}`, samples, 0, digestOf(seen));
+}
+
+await hoverToSettle(
+  "10264-1 set ghost over free baseplates",
+  "omr:10264-1",
+  midX,
+  tileCentre(GRID_TILES / 2 - 1),
+);
+for (const [name, item] of NEW_ITEMS) {
+  await hoverToSettle(name, item, midX, tileCentre(GRID_TILES / 2 - 1));
+}
+
 const header = [
   `cpu: ${cpus()[0]?.model ?? "unknown"} x${cpus().length}, node ${process.version}`,
   `layout: ${snapshot.placements} placements, ${totalParts} parts, ${snapshot.track?.pieces ?? 0} track pieces, ${snapshot.roads.placements} road placements`,
@@ -530,3 +641,4 @@ const report = [...header, "", ...table].join("\n");
 process.stdout.write(`${report}\n`);
 const out = process.env["LARGE_LAYOUT_REPORT"];
 if (out) await writeFile(out, `${report}\n`);
+process.exit(0);

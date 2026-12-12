@@ -20,6 +20,9 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
 
 const SEEDS = [21, 22, 23, 24];
 const STEPS = 90;
@@ -78,9 +81,11 @@ class NoSceneBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -88,6 +93,7 @@ class NoSceneBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -137,7 +143,7 @@ async function modelPair(name: string): Promise<ModelPair> {
       null,
     );
   const checked = placeable(model.studCover);
-  const track = modelTrackEnds(checked.partTransforms, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(kernel, checked.partTransforms, bundle.parts, bundle.trackCatalog);
   const carried = new Set(
     [...track.pieces, ...track.runs.flatMap((run) => run.pieces)].map((piece) => piece.instance),
   );
@@ -149,7 +155,8 @@ async function baseplate(): Promise<Placeable> {
   const index = await loader.loadIndex("standard");
   const part = index.catalogParts.find((catalogPart) => catalogPart.id === BASEPLATE);
   if (!part) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const shape = await loader.loadPartShape("standard", part);
+  const [shape] = await loader.loadPartShapes("standard", [part]);
+  if (!shape) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return partPlaceable(
     shape,
@@ -193,6 +200,8 @@ function liveHandle(
     rot,
     layer: 0,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },
@@ -301,7 +310,7 @@ function bandFacts(band: SupportBand, models: ReadonlyArray<PlacedModel>) {
     unseated: Array.from(obstacles.unseated),
     outlines: obstacles.outlines.map((outline) => Array.from(outline)),
     outlineOwners: Array.from(obstacles.outlineOwners),
-    labels: obstacles.labels,
+    blockers: obstacles.blockers,
     pending,
     seated: seatProbe(obstacles.seats, models),
   };

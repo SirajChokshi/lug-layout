@@ -20,6 +20,7 @@ export interface ITableGround {
   subscribe(listener: () => void): () => void;
   lay(tablePlane: TablePlane): void;
   setShowGrid(show: boolean): void;
+  topHit(ray: Float64Array): number;
   stage(): GroundRect | null;
 }
 
@@ -55,6 +56,10 @@ class Bounds {
       maxZ: Math.ceil(this.maxZ / STUD_LDU) * STUD_LDU + STAGE_BORDER_LDU,
     };
   }
+}
+
+function covers(rect: GroundRect, x: number, z: number): boolean {
+  return x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
 }
 
 function sameRect(a: GroundRect | null, b: GroundRect | null): boolean {
@@ -105,6 +110,22 @@ export class TableGround implements ITableGround {
     this.state = { showGrid: show };
     this.draw();
     for (const listener of this.listeners) listener();
+  }
+
+  topHit(ray: Float64Array): number {
+    const topYLdu = this.topYLdu;
+    const dirY = ray[4] ?? 0;
+    if (topYLdu === null || !(dirY < 0)) return Number.POSITIVE_INFINITY;
+    const t = (topYLdu - (ray[1] ?? 0)) / dirY;
+    if (!(t >= 0)) return Number.POSITIVE_INFINITY;
+    const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+    const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+    return this.topCovers(x, z) ? t : Number.POSITIVE_INFINITY;
+  }
+
+  private topCovers(x: number, z: number): boolean {
+    const table = this.shown?.table;
+    return table ? covers(table, x, z) : false;
   }
 
   stage(): GroundRect | null {

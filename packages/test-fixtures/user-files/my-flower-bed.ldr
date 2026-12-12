@@ -1,0 +1,7 @@
+0 my-flower-bed.ldr, a user's own flower bed of official parts: a 2 x 4 plate with three 3741ac01 flower stems, each an assembly of a stem and three flowers
+0 Name: my-flower-bed.ldr
+0 Author: lug-layout tests
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat
+1 4 -30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat
+1 4 -10 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat
+1 14 30 -8 0 1 0 0 0 1 0 0 0 1 3741ac01.dat

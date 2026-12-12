@@ -1,10 +1,13 @@
 import {
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   mainThreadModules,
   TRAIN_PLAY,
   type EditorActionId,
   type EditorSnapshot,
+  type IContributorRoster,
   type IEditor,
+  type ItemSize,
   type PlaySnapshot,
   type ModelSelectionView,
 } from "@brr/client";
@@ -13,6 +16,12 @@ import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
+
+const STUD_LDU = 20;
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
 
 afterEach(cleanup);
 
@@ -26,9 +35,14 @@ const SELECTED: ModelSelectionView = {
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+  assembly: null,
 };
 
-function services(): { readonly editor: IEditor; readonly play: PlaySnapshot } {
+function services(): {
+  readonly editor: IEditor;
+  readonly play: PlaySnapshot;
+  readonly roster: IContributorRoster;
+} {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -37,7 +51,11 @@ function services(): { readonly editor: IEditor; readonly play: PlaySnapshot } {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  return { editor: container.get(EDITOR), play: container.get(TRAIN_PLAY).snapshot() };
+  return {
+    editor: container.get(EDITOR),
+    play: container.get(TRAIN_PLAY).snapshot(),
+    roster: container.get(CONTRIBUTOR_ROSTER),
+  };
 }
 
 function editableSnapshot(editor: IEditor): EditorSnapshot {
@@ -52,17 +70,23 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       box: SELECTED.box,
       tally: { models: 1, pieces: 0, trains: 0 },
       groups: [],
+      groupIds: [],
       loose: 1,
       movable: true,
       pivotStuds: { x: 0, z: 0 },
+      labels: null,
+      size: studField(2, 4),
     },
     history: {
       undo: "place",
       redo: "place",
       undoLabel: "place",
       redoLabel: "place",
+      undoTitle: null,
+      redoTitle: null,
       undoDepth: 1,
       redoDepth: 1,
+      began: "new",
     },
     catalog: [
       {
@@ -76,6 +100,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
         parts: 1,
         studsWide: 0,
         studsDeep: 0,
+        size: studField(0, 0),
         thumbnail: null,
         aliases: [],
         elements: [],
@@ -149,13 +174,14 @@ function panelOffers() {
 }
 
 it("offers the selection panel's position, rotation and grouping only when the arrows could move the selection, not while a train runs, the world is read-only or a drag is in hand, and Group only for two or more parts or groups, Ungroup only for a group", () => {
-  const { editor, play } = services();
+  const { editor, play, roster } = services();
   const selecting = { ...editableSnapshot(editor), mode: "select" as const };
   const panel = (snapshot: EditorSnapshot, status: PlaySnapshot["status"]) =>
     createElement(SelectionPanel, {
       editor,
       snapshot,
       play: { ...play, status },
+      roster,
       onEditorAction: () => {},
     });
 
@@ -174,10 +200,12 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,
           leaves: [],
+          plan: [],
           models: 1,
           pieces: 0,
           trains: 0,
@@ -195,16 +223,22 @@ it("offers the selection panel's position, rotation and grouping only when the a
       box: SELECTED.box,
       tally: { models: 2, pieces: 0, trains: 0 },
       groups: [],
+      groupIds: [],
       loose: 2,
       movable: true,
       pivotStuds: { x: 0, z: 0 },
+      labels: null,
+      size: studField(2, 4),
     },
   };
   rerender(panel(grouped, "idle"));
   const group = panelOffers();
   rerender(
     panel(
-      { ...grouped, selection: { ...grouped.selection, groups: ["Group 1"], loose: 0 } },
+      {
+        ...grouped,
+        selection: { ...grouped.selection, groups: ["Group 1"], groupIds: [0], loose: 0 },
+      },
       "idle",
     ),
   );
@@ -218,10 +252,12 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,
           leaves: [],
+          plan: [],
           models: 2,
           pieces: 0,
           trains: 0,

@@ -35,6 +35,15 @@ const WIDE_HALT = userFile("my-wide-halt.ldr", [
   ]),
 ]);
 
+const DOUBLED_RUN = userFile("my-doubled-run.ldr", [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 640 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+]);
+const DOUBLED_SITE: LatticePoint = { x: 960, z: -1200 };
+const WEST_HEADING = 8;
+
 const RAISED_HALT = userFile("my-raised-halt.ldr", [
   ...[-300, -100, 100, 300].map((x) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
   "1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat",
@@ -54,12 +63,36 @@ async function hoverPose(
   item: string,
   at: LatticePoint,
   rot = 0,
-): Promise<{ readonly x: number; readonly z: number; readonly joints: number } | null> {
+): Promise<{
+  readonly x: number;
+  readonly z: number;
+  readonly rot: number;
+  readonly joints: number;
+} | null> {
   await editor.aim(item, at, rot);
   await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
   const placement = (await editor.hoverState())?.placement;
   if (!placement?.accepted) return null;
-  return { x: placement.pose.x, z: placement.pose.z, joints: placement.joints };
+  return {
+    x: placement.pose.x,
+    z: placement.pose.z,
+    rot: placement.pose.rot,
+    joints: placement.joints,
+  };
+}
+
+async function heldTrackJoins(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{ readonly at: LatticePoint | null; readonly joins: string | null }> {
+  const pose = await hoverPose(editor, item, at);
+  const joins = /track joins at (\d+ of \d+) ends/u.exec(await editor.toolHud())?.[1] ?? null;
+  return { at: pose && { x: pose.x, z: pose.z }, joins };
+}
+
+function nearestStudPoint({ x, z }: LatticePoint): LatticePoint {
+  return { x: Math.round(x / STUD) * STUD, z: Math.round(z / STUD) * STUD };
 }
 
 async function placementAt(
@@ -91,7 +124,7 @@ async function openEditor(page: Page): Promise<EditorPage> {
   return editor;
 }
 
-test("a user's own 6-wide halt held two studs off where its track meets drawn track is drawn onto that exact join and placed joined, while turned a quarter or out of reach it stays at the cursor", async ({
+test("a user's own 6-wide halt held two studs off where its track meets drawn track is drawn onto that exact join and placed joined, turned a quarter with an end two studs off it turns back onto the join, and out of reach it stays at the cursor", async ({
   page,
 }) => {
   const editor = await openEditor(page);
@@ -102,9 +135,14 @@ test("a user's own 6-wide halt held two studs off where its track meets drawn tr
   const halt = await imported(editor, "my-wide-halt.ldr", WIDE_HALT);
   const [shiftX, , shiftZ] = await editor.frameShift(halt);
   const join = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+  const westEnd = { x: RUN_EAST - join.x, z: RUN_Z - join.z };
+  const turnedWithWestEndTwoStudsOff = nearestStudPoint({
+    x: RUN_EAST - westEnd.z,
+    z: RUN_Z + westEnd.x - TWO_STUDS,
+  });
 
   const off = await hoverPose(editor, halt, { x: join.x, z: join.z - TWO_STUDS });
-  const turned = await hoverPose(editor, halt, { x: join.x, z: join.z - TWO_STUDS }, QUARTER_TURN);
+  const turned = await hoverPose(editor, halt, turnedWithWestEndTwoStudsOff, QUARTER_TURN);
   const far = await hoverPose(editor, halt, {
     x: join.x + OUT_OF_REACH,
     z: join.z - OUT_OF_REACH,
@@ -113,11 +151,11 @@ test("a user's own 6-wide halt held two studs off where its track meets drawn tr
 
   expect({
     off: off && { x: off.x, z: off.z },
-    turned: turned && { x: turned.x, z: turned.z },
+    turned: turned && { x: turned.x, z: turned.z, rot: turned.rot },
     far: far && { x: far.x, z: far.z },
   }).toEqual({
     off: join,
-    turned: { x: join.x, z: join.z - TWO_STUDS },
+    turned: { ...join, rot: 0 },
     far: { x: join.x + OUT_OF_REACH, z: join.z - OUT_OF_REACH },
   });
   expect(await editor.trackCounts()).toMatchObject({ openEnds: 2, joins: 4 });
@@ -149,7 +187,7 @@ test("a user's raised halt standing on bricks keeps its stud mates on a baseplat
   await editor.placeAt(raised, { x: join.x + TWO_STUDS, z: join.z - TWO_STUDS });
 
   expect({ off, far: far && { x: far.x, z: far.z } }).toEqual({
-    off: { x: join.x, z: join.z, joints: atJoin?.joints },
+    off: { x: join.x, z: join.z, rot: 0, joints: atJoin?.joints },
     far: away,
   });
   expect(far?.joints ?? 0).toBeGreaterThan(0);
@@ -183,5 +221,39 @@ test("a user's raised halt held two studs off and refused where it would cross t
   expect(heldOff).toEqual({ accepted: false, ...held, joints: heldOff.joints });
   expect(atJoin).toMatchObject({ accepted: true, ...join });
   expect(atJoin.joints).toBeLessThan(heldOff.joints);
-  expect(await editor.toolHint()).toContain("my-raised-halt.ldr would cross the track laid there");
+  expect(await editor.toolHint()).toMatch(
+    /Placing my-raised-halt\.ldr.*Crosses the Train Track 6 Studs Wide Straight laid there/u,
+  );
+});
+
+test("a user's wide halt held two studs short of a drawn run's open end is drawn onto the join and joins 1 of its 2 ends, and held two studs short of the doubled end of a user's run whose first straight is doubled it stays where it's held and joins neither", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(WIDE_TRACK);
+  await editor.dragTrack({ x: RUN_WEST, z: RUN_Z }, { x: RUN_EAST, z: RUN_Z });
+  await editor.escape();
+  await editor.escape();
+  const doubled = await imported(editor, "my-doubled-run.ldr", DOUBLED_RUN);
+  await editor.placeAt(doubled, DOUBLED_SITE);
+  await editor.escape();
+  const halt = await imported(editor, "my-wide-halt.ldr", WIDE_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(halt);
+  const [doubledEnd] = (await editor.trackEnds())
+    .filter((end) => end.zLdu === DOUBLED_SITE.z && end.heading === WEST_HEADING)
+    .toSorted((a, b) => a.xLdu - b.xLdu);
+  if (!doubledEnd) throw new Error("my-doubled-run.ldr has no open end facing west");
+  const runJoin = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+  const shortOfTheDoubledEnd = {
+    x: doubledEnd.xLdu - STRAIGHT_LDU - TWO_STUDS - shiftX,
+    z: doubledEnd.zLdu - shiftZ,
+  };
+
+  const byTheRun = await heldTrackJoins(editor, halt, { x: runJoin.x + TWO_STUDS, z: runJoin.z });
+  const byTheDoubledEnd = await heldTrackJoins(editor, halt, shortOfTheDoubledEnd);
+
+  expect({ byTheRun, byTheDoubledEnd }).toEqual({
+    byTheRun: { at: runJoin, joins: "1 of 2" },
+    byTheDoubledEnd: { at: shortOfTheDoubledEnd, joins: "0 of 2" },
+  });
 });

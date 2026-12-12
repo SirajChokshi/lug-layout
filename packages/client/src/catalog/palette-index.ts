@@ -1,10 +1,16 @@
+import { ldrawColorText } from "@brr/catalog";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
+import { sizeText } from "../edit/size-labels.ts";
 import {
   continuesNumber,
   normalizedSearchText,
+  scoredQuality,
   searchWords,
+  weaker,
   withSpellings,
+  withStems,
+  type MatchQuality,
 } from "./search-text.ts";
 
 export type PaletteCategory = "track" | "baseplates" | "road" | "sets";
@@ -17,9 +23,14 @@ export const PALETTE_CATEGORIES: ReadonlyArray<PaletteCategory> = [
   "sets",
 ];
 
-export type PaletteTab = PaletteFilter | "favorites";
+export type PaletteTab = PaletteFilter | "favorites" | "parts";
 
-export const PALETTE_TABS: ReadonlyArray<PaletteTab> = ["all", "favorites", ...PALETTE_CATEGORIES];
+export const PALETTE_TABS: ReadonlyArray<PaletteTab> = [
+  "all",
+  "favorites",
+  ...PALETTE_CATEGORIES,
+  "parts",
+];
 
 export interface PaletteEntry {
   readonly key: string;
@@ -34,6 +45,7 @@ export interface PaletteHit {
   readonly entry: PaletteEntry;
   readonly items: ReadonlyArray<CatalogItemView>;
   readonly score: number;
+  readonly quality: MatchQuality;
 }
 
 export interface PaletteTerms {
@@ -93,6 +105,13 @@ const KIND_WORDS: Readonly<Record<PaletteCategory, string>> = {
 
 export function colorDisplayName(name: string): string {
   return name.replaceAll("_", " ");
+}
+
+export function colorNamer(
+  colors: ReadonlyArray<{ readonly code: number; readonly name: string }>,
+): (ldrawColor: number) => string {
+  const names = new Map(colors.map(({ code, name }) => [code, colorDisplayName(name)]));
+  return (ldrawColor) => names.get(ldrawColor) ?? `LDraw colour ${ldrawColorText(ldrawColor)}`;
 }
 
 export interface PaletteColorChoice {
@@ -264,9 +283,10 @@ function bestNumberScore(token: string, numbers: ReadonlyArray<string>): number 
   return Math.max(0, ...numbers.map((number) => startScore(token, number)));
 }
 
-function sizeWords(item: CatalogItemView): ReadonlyArray<string> {
-  if (item.studsWide === 0 || item.studsDeep === 0) return [];
-  return [`${item.studsWide}x${item.studsDeep}`, `${item.studsDeep}x${item.studsWide}`];
+function sizeWords({ size }: CatalogItemView): ReadonlyArray<string> {
+  if (size.kind !== "field" || size.studs === null) return [];
+  const [wide, deep] = size.studs;
+  return [`${wide}x${deep}`, `${deep}x${wide}`];
 }
 
 function groupEntries(items: ReadonlyArray<CatalogItemView>): ReadonlyArray<PaletteEntry> {
@@ -283,7 +303,7 @@ function groupEntries(items: ReadonlyArray<CatalogItemView>): ReadonlyArray<Pale
       category: CATEGORY_OF[item.kind],
       title: item.color ? item.groupLabel : item.label,
       partNumber: partNumberOf(key),
-      size: item.studsWide > 0 ? `${item.studsWide}×${item.studsDeep}` : "",
+      size: sizeText(item.size, "compact"),
       items: [item],
     });
   }
@@ -336,7 +356,7 @@ export class PaletteIndex {
         .map(searchWords)
         .map(withSpellings);
       const first = entry.items[0];
-      const words = [...phrases.flat(), ...(first ? sizeWords(first) : [])];
+      const words = [...withStems(phrases.flat()), ...(first ? sizeWords(first) : [])];
       return {
         entry,
         order,
@@ -443,7 +463,7 @@ export class PaletteIndex {
     const { terms } = query;
     const pool = this.indexed.filter(({ entry }) => filter === "all" || entry.category === filter);
     if (terms.length === 0) {
-      return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0 }));
+      return pool.map(({ entry }) => ({ entry, items: entry.items, score: 0, quality: "exact" }));
     }
     const hits: Array<PaletteHit & { readonly order: number }> = [];
     for (const indexed of pool) {
@@ -452,12 +472,13 @@ export class PaletteIndex {
     }
     return hits
       .toSorted((a, b) => b.score - a.score || a.order - b.order)
-      .map(({ entry, items, score }) => ({ entry, items, score }));
+      .map(({ entry, items, score, quality }) => ({ entry, items, score, quality }));
   }
 
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {
     const { entry } = indexed;
     let score = 0;
+    let quality: MatchQuality = "exact";
     let kept = entry.items.map((_, i) => i);
     const colorTokens: string[] = [];
     for (const term of terms) {
@@ -469,6 +490,10 @@ export class PaletteIndex {
       } else {
         if (!matched) return null;
         score += matched.score;
+        quality = weaker(
+          quality,
+          scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX),
+        );
         const colors = matched.colors;
         if (colors) {
           kept = kept.filter((i) => colors.has(i));
@@ -484,7 +509,7 @@ export class PaletteIndex {
         ).length;
       kept = kept.toSorted((a, b) => unnamed(a) - unnamed(b));
     }
-    return { entry, items: kept.flatMap((i) => entry.items[i] ?? []), score };
+    return { entry, items: kept.flatMap((i) => entry.items[i] ?? []), score, quality };
   }
 
   private matchTerm(indexed: IndexedEntry, term: QueryTerm): TokenMatch | null {

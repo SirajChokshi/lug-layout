@@ -45,6 +45,47 @@ const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
 const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
+const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
+const WHEEL_PX = 120;
+const SCROLL_REST_FRAMES = 10;
+
+const OPENED_NOTICE = 'Imported world "Station Street"';
+const UNDRAWN_FILE = {
+  name: "nothing-drawn.ldr",
+  mimeType: "text/plain",
+  buffer: Buffer.from("0 Nothing drawn\n"),
+};
+
+interface NoticeOverDrawer {
+  readonly painted: boolean;
+  readonly noticeBottom: number;
+  readonly drawerTop: number;
+}
+
+function noticeOverDrawer(drawerSelector: string): NoticeOverDrawer {
+  const notice = document.querySelector(".toasts .toast");
+  const drawer = document.querySelector(drawerSelector);
+  if (!notice || !drawer) throw new Error("the notice or the drawer is not mounted");
+  const rect = notice.getBoundingClientRect();
+  const inside = (box: DOMRect): boolean =>
+    rect.left >= box.left &&
+    rect.top >= box.top &&
+    rect.right <= box.right &&
+    rect.bottom <= box.bottom;
+  let painted =
+    notice.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    inside(new DOMRect(0, 0, innerWidth, innerHeight));
+  for (let clip = notice.parentElement; painted && clip !== null; clip = clip.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(clip);
+    if (
+      (overflowX !== "visible" || overflowY !== "visible") &&
+      !inside(clip.getBoundingClientRect())
+    ) {
+      painted = false;
+    }
+  }
+  return { painted, noticeBottom: rect.bottom, drawerTop: drawer.getBoundingClientRect().top };
+}
 
 interface Viewport {
   readonly width: number;
@@ -129,7 +170,8 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
 function measureOverlays(stepPx: number): OverlayBox[] {
   const root = document.querySelector(".editor");
   if (!root) throw new Error("the editor is not mounted");
-  const panels = [...root.children]
+  const landmarks = [...root.querySelectorAll(":scope > main, :scope > section")];
+  const panels = [...root.children, ...landmarks.flatMap((landmark) => [...landmark.children])]
     .filter((element): element is HTMLElement => element instanceof HTMLElement)
     .filter(
       (element) => !element.matches("canvas.scene, svg.scene-labels, .overlay, .placement-chip"),
@@ -282,6 +324,38 @@ async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<str
   return clipped;
 }
 
+function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[] {
+  return selectors.flatMap((selector) => {
+    const bar = document.querySelector(selector);
+    if (!bar) return [`${selector} is not mounted`];
+    const hiddenPx = bar.scrollHeight - bar.clientHeight;
+    return hiddenPx > 0 ? [`${selector} holds ${hiddenPx}px more than it shows`] : [];
+  });
+}
+
+function scrollTopAtRest({
+  selector,
+  restFrames,
+}: {
+  selector: string;
+  restFrames: number;
+}): Promise<number> {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`${selector} is not mounted`);
+  return new Promise((resolve) => {
+    let last = element.scrollTop;
+    let still = 0;
+    const tick = (): void => {
+      const now = element.scrollTop;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still >= restFrames) resolve(now);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -312,6 +386,7 @@ async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void
   expect(
     boxes.filter((box) => box.spillPx > 0).map((box) => `${box.name} spills out of its box`),
   ).toEqual([]);
+  expect(await page.evaluate(barsHoldingMoreThanTheyShow, SINGLE_ROW_BARS)).toEqual([]);
   expect(
     boxes.flatMap((box) =>
       box.clicksCaughtBy.map((other) => `${other} catches clicks aimed at ${box.name}`),
@@ -333,7 +408,7 @@ function centreSpills(): string[] {
   const [hud, status, hotbar, key] = [
     ".tool-hud",
     ".tool-hud .tool-status",
-    ".tool-hud .hotbar",
+    ".hotbar-dock .hotbar",
     ".canvas-key",
   ].map((selector) => {
     const element = editor.querySelector<HTMLElement>(selector);
@@ -402,7 +477,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       const unreachable: Record<string, ReadonlyArray<string>> = {};
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
@@ -436,10 +511,42 @@ for (const viewport of PHONE_VIEWPORTS) {
       expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
     });
 
+    test("a notice shown while a drawer is open stays painted whole above the drawer's top edge and keeps announcing in the Notices region", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-street");
+      const notices = page.getByRole("region", { name: "Notices" });
+      await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
+      await expect(notices).toHaveCount(0);
+      const notice = notices.getByRole("alert");
+      for (const [toggle, drawer] of [
+        ["toggle-library", ".library"],
+        ["toggle-side-drawer", ".side-panel"],
+      ] as const) {
+        await showDrawer(page, toggle);
+        await settle(page);
+        await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
+        await expect(notice).toContainText(UNDRAWN_FILE.name);
+        await settle(page);
+        const placed = await page.evaluate(noticeOverDrawer, drawer);
+        expect({
+          painted: placed.painted,
+          aboveDrawer: placed.noticeBottom <= placed.drawerTop,
+        }).toEqual({
+          painted: true,
+          aboveDrawer: true,
+        });
+        await expectOverlaysApart(page, viewport);
+        await notice.getByRole("button", { name: "Dismiss" }).click();
+        await expect(notices).toHaveCount(0);
+        await closeDrawers(page);
+      }
+    });
+
     test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await expect(page.locator(".canvas-key")).toBeVisible();
       for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
         await showDrawer(page, toggle);
@@ -451,9 +558,9 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await enterMode(page, "place");
-      await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
+      await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
       const spills: Record<string, ReadonlyArray<string>> = {};
       for (const { name, open } of COLUMN_STATES) {
@@ -533,10 +640,25 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
+      test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {
-        await openEditor(page, "station-stop");
+        await openEditor(page);
+        const bar = page.locator(".editor-footer");
+        await bar.getByRole("link", { name: "Credits" }).hover();
+        await page.mouse.wheel(0, WHEEL_PX);
+        const scrolledPx = await page.evaluate(scrollTopAtRest, {
+          selector: ".editor-footer",
+          restFrames: SCROLL_REST_FRAMES,
+        });
+        const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
+        expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
+      });
+
+      test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({
+        page,
+      }) => {
+        await openEditor(page, "station-street");
         await chooseShellMode(page, "play");
         await showDrawer(page, "toggle-side-drawer");
         const cab = page.locator("section.play-panel");
@@ -551,10 +673,10 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
-      test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+      test("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
         page,
       }) => {
-        await openEditor(page, "main-street");
+        await openEditor(page, "station-street");
         const key = page.locator(".canvas-key");
         await expect(key).toBeVisible();
         await expect(key.locator("[data-cue]")).not.toHaveCount(0);
@@ -589,42 +711,56 @@ for (const pointer of POINTERS) {
         await expect(cab).toHaveAttribute("data-play-status", "running");
       });
 
-      test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
+      test("the tool's status sits in the status bar, which keeps one height, and the hotbar floats a panel gap above it, centred between the columns, whether selecting, holding a part or laying track", async ({
         page,
       }) => {
         await openEditor(page);
-        const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
+        const placed = (): Promise<{
+          readonly footer: string;
+          readonly statusInFooter: boolean;
+          readonly dock: string;
+        }> =>
           page.evaluate(() => {
             const editor = document.querySelector(".editor");
-            const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
-            const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
-            if (!editor || !hud || !footer) return { box: "missing", spansColumn: false };
+            const footer = document.querySelector(".editor-footer");
+            const status = document.querySelector(".tool-hud");
+            const dock = document.querySelector(".hotbar-dock")?.getBoundingClientRect();
+            if (!editor || !footer || !status || !dock) {
+              return { footer: "missing", statusInFooter: false, dock: "missing" };
+            }
+            const bar = footer.getBoundingClientRect();
+            const reach = (token: string): number =>
+              Number.parseFloat(getComputedStyle(editor).getPropertyValue(token));
             const library = document.querySelector(".library")?.getBoundingClientRect();
-            const libraryDown = library !== undefined && library.bottom >= footer.top - 1;
-            const left = libraryDown ? library.right : 0;
-            const sideColumn = Number.parseFloat(
-              getComputedStyle(editor).getPropertyValue("--side-column"),
-            );
+            const libraryDown = library !== undefined && library.bottom >= bar.top - 1;
+            const left = (libraryDown ? library.right : 0) + reach("--panel-gap");
+            const right = innerWidth - reach("--side-column") - reach("--panel-gap");
+            const floats =
+              dock.height === 0 ||
+              (Math.abs(bar.top - dock.bottom - reach("--panel-gap")) < 1 &&
+                Math.abs(dock.left - left - (right - dock.right)) < 1);
             return {
-              box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
-              spansColumn:
-                Math.abs(hud.left - left) < 1 &&
-                Math.abs(hud.right - (innerWidth - sideColumn)) < 1,
+              footer: [bar.top, bar.height].map(Math.round).join(" "),
+              statusInFooter: footer.contains(status),
+              dock: floats
+                ? "floats"
+                : `at ${[dock.left, dock.top, dock.right, dock.bottom].map(Math.round).join(" ")}`,
             };
           });
-        const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];
+        const seen: Array<Awaited<ReturnType<typeof placed>>> = [];
         for (const mode of ["select", "place", "track"] as const) {
           await enterMode(page, mode);
           await settle(page);
-          seen.push(await docked());
+          seen.push(await placed());
           await page.keyboard.press("Escape");
           await page.keyboard.press("Escape");
         }
         const [selecting] = seen;
 
-        expect(seen.map(({ box }) => box)).toEqual(seen.map(() => selecting?.box));
-        expect(selecting?.box.endsWith(" 0")).toBe(true);
-        expect(seen.map(({ spansColumn }) => spansColumn)).toEqual([true, true, true]);
+        expect(seen.map(({ footer }) => footer)).toEqual(seen.map(() => selecting?.footer));
+        expect(seen.map(({ statusInFooter, dock }) => ({ statusInFooter, dock }))).toEqual(
+          seen.map(() => ({ statusInFooter: true, dock: "floats" })),
+        );
       });
 
       test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({

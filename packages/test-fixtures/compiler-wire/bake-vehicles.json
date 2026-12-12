@@ -1,21 +1,22 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [46355,48],
+      "bogieInstances": [72723,48],
       "columnBottom": [4707,780],
       "columnTop": [5487,780],
       "flat": [4707,0],
       "footingCell": [6267,0],
       "footingInstance": [6267,0],
       "footprint": [4707,0],
-      "partBoxes": [16171,29712],
-      "partCell": [6267,4952],
-      "partInstance": [11219,4952],
-      "vehicleBody": [45991,364],
-      "visibleBits": [45883,108]
+      "partBoxes": [22763,49488],
+      "partCell": [6267,8248],
+      "partInstance": [14515,8248],
+      "unenclosed": [4707,0],
+      "vehicleBody": [72359,364],
+      "visibleBits": [72251,108]
     },
     "cover": {
-      "cells": {"bottomY":-8.0,"origin":[-970.0,-60.0],"size":[65,6]},
+      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-970.0,-60.0],"size":[65,6]},
       "coveredStuds": 148,
       "keptOpenBelow": 176,
       "studs": 844
@@ -40,6 +41,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -53,8 +55,10 @@
             "parts/70023.dat"
           ]
         },
-        "guideKind": "bogiePivot",
-        "guides": [140.0,-140.0],
+        "guides": [
+          {"articulated":false,"at":[140.0,71.0,0.0],"bogie":0},
+          {"articulated":false,"at":[-140.0,71.0,0.0],"bogie":1}
+        ],
         "origin": [0.0,0.0],
         "railContacts": [
           {
@@ -87,7 +91,9 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277881228,
             "spreadLdu": 2.4868995751603507e-14
-          }
+          },
+          {"railPart":"ldraw:3228bc01","railTopY":0.13583683619621922,"spreadLdu":0.0},
+          {"railPart":"ldraw:3240bc01","railTopY":0.13583683619621922,"spreadLdu":0.0}
         ],
         "rearCoupler": {
           "bogie": null,
@@ -115,6 +121,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -128,8 +135,10 @@
             "parts/70023.dat"
           ]
         },
-        "guideKind": "bogiePivot",
-        "guides": [140.0,-140.0],
+        "guides": [
+          {"articulated":false,"at":[140.0,71.0,0.0],"bogie":0},
+          {"articulated":false,"at":[-140.0,71.0,0.0],"bogie":1}
+        ],
         "origin": [-640.0,0.0],
         "railContacts": [
           {
@@ -166,6 +175,16 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277898992,
             "spreadLdu": 2.131628207280301e-14
+          },
+          {
+            "railPart": "ldraw:3228bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
+          },
+          {
+            "railPart": "ldraw:3240bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
           }
         ],
         "rearCoupler": {
@@ -222,8 +241,8 @@
         "parts/8/4-4ring2.dat"
       ],
       "files": [
-        {"bytes":[23597,333],"path":"p/8/1-4chrd.dat"},
-        {"bytes":[23930,598],"path":"p/8/4-4ndis.dat"}
+        {"bytes":[24471,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[24804,598],"path":"p/8/4-4ndis.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -236,13 +255,15 @@
       "unofficialAllowlist": [],
       "vehicles": {
         "railHeads": [
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
-          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
-          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"}
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746","tightestCurveLdu":800},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2","tightestCurveLdu":null},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401","tightestCurveLdu":800},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01","tightestCurveLdu":null}
         ]
       }
     },
@@ -253,6 +274,7 @@
       "faceGenders": [10939,437],
       "faceGroups": [12250,1384],
       "faceParts": [4810,412],
+      "facePieces": [23597,874],
       "faceSectionCodes": [15386,483],
       "faceSectionLengths": [19733,3864],
       "faceSectionSizes": [15869,3864],

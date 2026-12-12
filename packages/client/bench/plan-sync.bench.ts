@@ -46,6 +46,10 @@ import { PlanService, type NewPlan, type TableInput } from "../src/plan/plan-ser
 import { RecordingBackend } from "../src/plan/plan-sync.test-support.ts";
 import { buildTrackPlan } from "../src/scene/track-plan.ts";
 import { ColorTable } from "../src/scene/viewer-scene.ts";
+import { layoutKernelForTests } from "../src/layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const ROWS = 122_880;
@@ -259,6 +263,7 @@ function brick(i: number, id: number, shiftZ: number): BenchModel {
       slot: i,
       x,
       z,
+      name: null,
     },
     placeable: BRICK,
     shape: BRICK_SHAPE,
@@ -305,6 +310,7 @@ function road(k: number, id: number): BenchModel {
       slot: k,
       x,
       z,
+      name: null,
     },
     placeable: ROAD,
     shape: ROAD_SHAPE,
@@ -682,7 +688,7 @@ async function loadTrack(): Promise<LoadedTrack> {
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
   return {
-    drawing: new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle)),
+    drawing: new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel),
     catalog: bundle.trackCatalog,
   };
 }
@@ -707,6 +713,7 @@ function planLaid(
         rise: 0,
         layer: 0,
         group: null,
+        color: null,
       };
     }),
   };
@@ -947,7 +954,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
   return {
     id: CARRIED_RUN_ID,
     order: CARRIED_RUN_ID,
-    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
+    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0, name: null },
     placeable: { id: "user:carried-run.ldr", label: "carried-run.ldr" },
     shape: null,
     carried: { outlines, bodyBox: null },
@@ -1240,7 +1247,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
     const model: BenchModel = {
       id,
       order: id,
-      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15 },
+      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15, name: null },
       placeable: BRICK,
       shape: null,
       carried: null,
@@ -1307,6 +1314,7 @@ function openStraight(straight: number, slot: number): TrackPieceAt {
     rise: 0,
     layer: 0,
     group: null,
+    color: null,
   };
 }
 
