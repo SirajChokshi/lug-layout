@@ -20,6 +20,8 @@ const MAIN_COLOUR: u32 = 16;
 const RED: u32 = 4;
 const YELLOW: u32 = 14;
 const TRANS_CLEAR: u32 = 47;
+const LIGHT_BLUISH_GREY: u32 = 71;
+const DARK_BLUISH_GREY: u32 = 72;
 const TRANS_CLEAR_OVER_RED: u32 = 0x02D8_7E7E;
 const GLOW_IN_DARK_OVER_RED: u32 = 0x02DE_F5A9;
 const TRANS_GREEN_OVER_RED: u32 = 0x026B_3C21;
@@ -346,6 +348,57 @@ fn a_trans_green_the_users_own_file_defines_at_half_alpha_blends_over_the_opaque
     assert_one_plate_over_red(&glyph, TRANS_GREEN_OVER_RED);
 }
 
+fn shown_colours(glyph: &Glyph, inherited: u32) -> Vec<Option<u32>> {
+    glyph
+        .coverage
+        .iter()
+        .zip(&glyph.color_index)
+        .map(|(&coverage, &index)| {
+            (coverage > 0).then(|| match glyph.colors[index as usize] {
+                MAIN_COLOUR => inherited,
+                color => color,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_printed_road_plates_glyph_coloured_once_placed_shows_the_same_pixels_as_one_baked_in_that_colour(
+) {
+    let glyphs = Glyphs::new(fixture_library());
+    for part in [
+        "44336p01.dat",
+        "44336p02.dat",
+        "44336p03.dat",
+        "44336p04.dat",
+        "44341p01.dat",
+        "44341p02.dat",
+        "44342p01.dat",
+        "44342p02.dat",
+        "44343p01.dat",
+        "44343p02.dat",
+        "44343p03.dat",
+    ] {
+        let palette = glyphs.part(part);
+        for color in [DARK_BLUISH_GREY, LIGHT_BLUISH_GREY] {
+            let placed = glyphs.placed(part, &Affine::IDENTITY, color);
+            assert_eq!(
+                (
+                    placed.origin,
+                    &placed.coverage,
+                    shown_colours(&placed, color)
+                ),
+                (
+                    palette.origin,
+                    &palette.coverage,
+                    shown_colours(&palette, color)
+                ),
+                "{part} in {color}"
+            );
+        }
+    }
+}
+
 fn with_custom_part(name: &str, text: &str) -> MemoryLibrary {
     let MemoryLibrary(mut files) = fixture_library();
     files.insert(name.to_string(), text.to_string());
@@ -375,6 +428,58 @@ fn a_custom_part_from_the_users_file_shows_its_own_faces_sample_by_sample() {
     }
     assert_eq!(glyph.outline.len(), 2);
     assert_eq!(glyph.outline[1], [[0, 40], [80, 40], [80, 64], [0, 64]]);
+}
+
+fn users_part_of_two_rects(name: &str, lines: [&str; 2]) -> Glyph {
+    let text = format!(
+        "0 My two rects\n0 Name: {name}\n0 Author: Brick Railroad tests\n{}\n{}\n",
+        lines[0], lines[1]
+    );
+    Glyphs::new(with_custom_part(name, &text)).part(name)
+}
+
+#[test]
+fn where_two_coplanar_faces_of_a_users_part_overlap_the_one_that_comes_first_in_the_file_shows_whatever_its_colour_code(
+) {
+    let dark_from_0_to_50 = "1 72 25 0 7.5 25 0 0 0 1 0 0 0 7.5 rect.dat";
+    let light_from_25_to_75 = "1 71 50 0 7.5 25 0 0 0 1 0 0 0 7.5 rect.dat";
+    for (lines, first) in [
+        ([dark_from_0_to_50, light_from_25_to_75], DARK_BLUISH_GREY),
+        ([light_from_25_to_75, dark_from_0_to_50], LIGHT_BLUISH_GREY),
+    ] {
+        let glyph = users_part_of_two_rects("my-overlap.dat", lines);
+        assert_eq!((glyph.width, glyph.depth), (30, 6));
+        for row in 0..glyph.depth {
+            for column in 0..glyph.width {
+                let expected = match column {
+                    0..10 => DARK_BLUISH_GREY,
+                    10..20 => first,
+                    _ => LIGHT_BLUISH_GREY,
+                };
+                assert_eq!(
+                    pixel(&glyph, column, row),
+                    (FULL, expected),
+                    "pixel {column}, {row} with {first} first"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pixel_whose_two_colours_cover_equally_many_samples_takes_the_one_that_comes_first_in_the_users_file(
+) {
+    let dark_left_half = "1 72 0.625 0 1.25 0.625 0 0 0 1 0 0 0 1.25 rect.dat";
+    let light_right_half = "1 71 1.875 0 1.25 0.625 0 0 0 1 0 0 0 1.25 rect.dat";
+    for (lines, first) in [
+        ([dark_left_half, light_right_half], DARK_BLUISH_GREY),
+        ([light_right_half, dark_left_half], LIGHT_BLUISH_GREY),
+    ] {
+        let glyph = users_part_of_two_rects("my-split-pixel.dat", lines);
+        assert_eq!((glyph.width, glyph.depth), (1, 1));
+        assert_eq!(covered_samples(&glyph), 16);
+        assert_eq!(pixel(&glyph, 0, 0), (FULL, first), "{first} first");
+    }
 }
 
 #[test]

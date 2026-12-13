@@ -37,6 +37,7 @@ const Y: usize = 1;
 const Z: usize = 2;
 
 struct PlanTriangle {
+    key: u64,
     corners: [Point; 3],
     color: u32,
     layer: Layer,
@@ -75,6 +76,7 @@ impl<'a> PlanTriangles<'a> {
         mesh: &Mesh,
         matrix: &Affine,
         inherited: u32,
+        key: impl Fn(u32) -> u64,
     ) -> Result<(), GlyphError> {
         let points = mesh
             .positions
@@ -90,22 +92,21 @@ impl<'a> PlanTriangles<'a> {
                 ])
             })
             .collect::<Result<Vec<Point>, GlyphError>>()?;
-        for group in &mesh.groups {
-            let color = resolve_color(group.color, inherited);
+        for (color, corners, order) in mesh.faces_in_file_order() {
+            let color = resolve_color(color, inherited);
             let layer = if self.colours.translucent(color) || is_translucent_file_colour(color) {
                 Layer::Clear
             } else {
                 Layer::Opaque
             };
-            for corners in group.indices.as_chunks::<3>().0 {
-                let corners = corners.map(|index| points[index as usize]);
-                if faces_up(&corners) {
-                    self.triangles.push(PlanTriangle {
-                        corners,
-                        color,
-                        layer,
-                    });
-                }
+            let corners = corners.map(|index| points[index as usize]);
+            if faces_up(&corners) {
+                self.triangles.push(PlanTriangle {
+                    key: key(order),
+                    corners,
+                    color,
+                    layer,
+                });
             }
         }
         Ok(())
@@ -170,10 +171,7 @@ impl Extent {
                 max[axis] = max[axis].max(corner[axis]);
             }
         }
-        let first = [
-            min[X].div_euclid(PIXEL_SIXTEENTHS),
-            min[Z].div_euclid(PIXEL_SIXTEENTHS),
-        ];
+        let first = [X, Z].map(|axis| min[axis].div_euclid(PIXEL_SIXTEENTHS));
         let width = (max[X].div_euclid(PIXEL_SIXTEENTHS) - first[0] + 1) as u64;
         let depth = (max[Z].div_euclid(PIXEL_SIXTEENTHS) - first[1] + 1) as u64;
         let side = u64::from(MAX_SIDE_PIXELS);
@@ -250,6 +248,7 @@ struct Top {
     height: Vec<i128>,
     scale: Vec<i64>,
     color: Vec<u32>,
+    face: Vec<u32>,
 }
 
 impl Top {
@@ -259,6 +258,7 @@ impl Top {
             height: vec![0; samples],
             scale: vec![1; samples],
             color: vec![0; samples],
+            face: vec![0; samples],
         }
     }
 
@@ -267,18 +267,17 @@ impl Top {
             > other.height[at] * i128::from(self.scale[at])
     }
 
-    fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32) {
-        if self.filled[at] {
-            let mine = height * i128::from(self.scale[at]);
-            let held = self.height[at] * i128::from(scale);
-            if mine < held || (mine == held && color >= self.color[at]) {
-                return;
-            }
+    fn offer(&mut self, at: usize, height: i128, scale: i64, color: u32, face: u32) {
+        if self.filled[at]
+            && height * i128::from(self.scale[at]) <= self.height[at] * i128::from(scale)
+        {
+            return;
         }
         self.filled[at] = true;
         self.height[at] = height;
         self.scale[at] = scale;
         self.color[at] = color;
+        self.face[at] = face;
     }
 }
 
@@ -313,7 +312,7 @@ impl Tile {
         ((x - rect.x0) + TILE_SAMPLES * (z - rect.z0)) as usize
     }
 
-    fn draw(&mut self, triangle: &PlanTriangle) {
+    fn draw(&mut self, triangle: &PlanTriangle, face: u32) {
         let Some(span) = sample_span(&triangle.corners).within(&self.rect) else {
             return;
         };
@@ -342,6 +341,7 @@ impl Tile {
                         plane.scaled_height(sample_centre(sx), cz),
                         plane.normal[Y],
                         triangle.color,
+                        face,
                     );
                 }
                 for (weight, step) in weights.iter_mut().zip(steps) {
@@ -351,15 +351,16 @@ impl Tile {
         }
     }
 
-    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32)> {
+    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32, u32)> {
         let at = Tile::index(&self.rect, x, z);
         match (self.opaque.filled[at], self.clear.filled[at]) {
             (true, true) if self.clear.above(at, &self.opaque) => Some((
                 Layer::Opaque,
                 clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
+                self.clear.face[at],
             )),
-            (true, _) => Some((Layer::Opaque, self.opaque.color[at])),
-            (false, true) => Some((Layer::Clear, self.clear.color[at])),
+            (true, _) => Some((Layer::Opaque, self.opaque.color[at], self.opaque.face[at])),
+            (false, true) => Some((Layer::Clear, self.clear.color[at], self.clear.face[at])),
             (false, false) => None,
         }
     }
@@ -377,26 +378,22 @@ fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
 
 #[derive(Default)]
 struct Tally {
-    counts: Vec<(u32, u32)>,
+    counts: Vec<(u32, u32, u32)>,
 }
 
 impl Tally {
-    fn add(&mut self, color: u32) {
-        match self.counts.iter_mut().find(|(held, _)| *held == color) {
-            Some((_, count)) => *count += 1,
-            None => self.counts.push((color, 1)),
+    fn add(&mut self, color: u32, face: u32) {
+        match self.counts.iter_mut().find(|(held, ..)| *held == color) {
+            Some((_, count, first)) => (*count, *first) = (*count + 1, (*first).min(face)),
+            None => self.counts.push((color, 1, face)),
         }
     }
 
     fn dominant(&self) -> Option<u32> {
         self.counts
             .iter()
-            .max_by(|(a, a_count), (b, b_count)| a_count.cmp(b_count).then(b.cmp(a)))
-            .map(|&(color, _)| color)
-    }
-
-    fn clear(&mut self) {
-        self.counts.clear();
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)))
+            .map(|&(color, ..)| color)
     }
 }
 
@@ -424,17 +421,17 @@ impl Pixels {
         for pz in rect.z0 / SAMPLES..=rect.z1 / SAMPLES {
             for px in rect.x0 / SAMPLES..=rect.x1 / SAMPLES {
                 let mut covered = 0u8;
-                opaque.clear();
-                clear.clear();
+                opaque.counts.clear();
+                clear.counts.clear();
                 for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
                     for sx in px * SAMPLES..(px + 1) * SAMPLES {
-                        let Some((layer, color)) = tile.sample(sx, sz, colours) else {
+                        let Some((layer, color, face)) = tile.sample(sx, sz, colours) else {
                             continue;
                         };
                         covered += 1;
                         match layer {
-                            Layer::Opaque => opaque.add(color),
-                            Layer::Clear => clear.add(color),
+                            Layer::Opaque => opaque.add(color, face),
+                            Layer::Clear => clear.add(color, face),
                         }
                         mask.set(sx as usize, sz as usize);
                     }
@@ -473,6 +470,7 @@ impl Pixels {
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     let colours = plan.colours;
     let mut triangles = plan.triangles;
+    triangles.sort_by_key(|triangle| triangle.key);
     if triangles.is_empty() {
         return Ok(Glyph::empty());
     }
@@ -510,7 +508,7 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
                 z1: ((tz + 1) * TILE_SAMPLES - 1).min(samples.z1),
             });
             for &index in bin {
-                tile.draw(&triangles[index as usize]);
+                tile.draw(&triangles[index as usize], index);
             }
             pixels.resolve(&tile, &mut mask, colours);
         }

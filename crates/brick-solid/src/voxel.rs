@@ -322,14 +322,17 @@ pub fn greedy_mesh(grid: &VoxelGrid) -> Mesh {
             }
         }
     }
+    let groups: Vec<ColorGroup> = builder
+        .groups
+        .into_iter()
+        .map(|(color, indices)| ColorGroup { color, indices })
+        .collect();
+    let triangles: usize = groups.iter().map(|group| group.indices.len() / 3).sum();
     Mesh {
         positions: builder.positions,
         normals: builder.normals,
-        groups: builder
-            .groups
-            .into_iter()
-            .map(|(color, indices)| ColorGroup { color, indices })
-            .collect(),
+        groups,
+        file_order: (0u32..).take(triangles).collect(),
     }
 }
 

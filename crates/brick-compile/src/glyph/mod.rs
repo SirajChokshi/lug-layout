@@ -21,7 +21,7 @@ pub const MAX_SIDE_PIXELS: u32 = 16_383;
 pub const MAX_PIXELS: u64 = 1 << 24;
 pub const MAX_COLORS: usize = 1 << 16;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Glyph {
     pub origin: [i32; 2],
     pub width: u32,
@@ -34,15 +34,7 @@ pub struct Glyph {
 
 impl Glyph {
     pub fn empty() -> Self {
-        Glyph {
-            origin: [0, 0],
-            width: 0,
-            depth: 0,
-            colors: Vec::new(),
-            coverage: Vec::new(),
-            color_index: Vec::new(),
-            outline: Vec::new(),
-        }
+        Glyph::default()
     }
 }
 
@@ -146,8 +138,9 @@ impl<'a> GlyphBaker<'a> {
 
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
         let mut triangles = PlanTriangles::new(self.colours);
-        for instance in instances {
-            triangles.add(instance.mesh, instance.matrix, instance.color)?;
+        for (owner, instance) in (0u64..).zip(instances) {
+            let body = |order| (owner << 40) | (2 * u64::from(order) + 1);
+            triangles.add(instance.mesh, instance.matrix, instance.color, body)?;
             for stud in instance.studs {
                 let mesh =
                     self.studs
@@ -159,6 +152,7 @@ impl<'a> GlyphBaker<'a> {
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
+                    |_| (owner << 40) | (2 * u64::from(stud.file_order)),
                 )?;
             }
         }
