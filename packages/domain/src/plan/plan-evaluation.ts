@@ -92,6 +92,7 @@ export interface PlanContents {
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
   readonly clearanceMeasured: boolean;
+  readonly trains: number;
 }
 
 const BOM_SUMS = 2;
@@ -221,7 +222,7 @@ class RegionState {
     this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
   }
 
-  contents(): Omit<PlanContents, "clearanceMeasured"> {
+  contents(): Omit<PlanContents, "clearanceMeasured" | "trains"> {
     return {
       placements: this.insideCount,
       models: this.insideCount - this.trackPieces,
@@ -490,6 +491,7 @@ export class PlanEvaluation {
   private readonly trainBlockRows = new Set<number>();
   private readonly trainBlockSources = new Map<number, ReadonlyMap<number, TrainBlock>>();
   private trainGap: TrainClearanceGap | null = null;
+  private trains = 0;
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -568,7 +570,11 @@ export class PlanEvaluation {
   }
 
   contents(region: number): PlanContents {
-    return { ...this.state(region).contents(), clearanceMeasured: this.rows.clearanceTrain !== "" };
+    return {
+      ...this.state(region).contents(),
+      clearanceMeasured: this.rows.clearanceTrain !== "",
+      trains: this.trains,
+    };
   }
 
   seamTally(region: number): SeamTally {
@@ -915,6 +921,13 @@ export class PlanEvaluation {
     for (const [row, block] of wanted) {
       if (!sameBlock(rows.trainBlock[row] ?? null, block)) this.rewriteTrainBlock(row, block);
     }
+    this.version++;
+    return true;
+  }
+
+  setTrains(count: number): boolean {
+    if (this.trains === count) return false;
+    this.trains = count;
     this.version++;
     return true;
   }

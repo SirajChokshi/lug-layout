@@ -67,6 +67,10 @@ function placementScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.placements, "placement", "placements");
 }
 
+function modelsTrainsPass(contents: PlanContents): CoverageScope {
+  return contents.trains > 0 ? modelScope(contents) : NOTHING_IN_SCOPE;
+}
+
 function roomScope({ tables }: PlanContents): CoverageScope {
   if (tables === 0) return { count: 1, text: "the room" };
   return { count: tables + 1, text: `the room and ${scopeOf(tables, "table", "tables").text}` };
@@ -146,7 +150,7 @@ const CHECKED_RULES = {
   trainClearance: {
     label: "Trains clear the models",
     failing: "Trains that don't clear the models",
-    scope: modelScope,
+    scope: modelsTrainsPass,
   },
   seam: {
     label: "Clear of seams",

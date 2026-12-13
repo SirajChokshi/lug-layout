@@ -36861,6 +36861,52 @@ it("frees the guideway and says the trains weren't checked when the layout modul
   });
 }, 180_000);
 
+it("says there is nothing to check for trains clearing the models in a world with no trains, and checks the models once a builder's own wagons stand on the track", async () => {
+  const layout = await engineModuleBytes("layout");
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { bytes: layout }, compiler: null });
+    },
+  );
+  await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
+    timeout: 60_000,
+  });
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  const trainsClear = () =>
+    planCoverage(plans, planId).rules.find((row) => row.rule === "trainClearance")?.coverage;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  const place = placer(editor, backend);
+  const myGantry = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await place(myGantry, 8 * STUD, 24 * STUD);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const noTrains = trainsClear();
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
+  await place(wagons, 0, 0);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+  const withMyWagons = trainsClear();
+
+  expect({ trains: trainsOf(editor), noTrains, withMyWagons: withMyWagons?.kind }).toEqual({
+    trains: [[wagons, true]],
+    noTrains: { kind: "nothingToCheck" },
+    withMyWagons: "ok",
+  });
+}, 180_000);
+
 const MY_PIER = `0 My viaduct pier
 0 Name: my-viaduct-pier.ldr
 0 Author: A Builder
