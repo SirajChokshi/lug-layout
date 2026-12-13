@@ -21,6 +21,7 @@ import {
   LibraryPartsFile,
   ModelFile,
   OmrSetsFile,
+  RealSetInputsFile,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -44,6 +45,7 @@ export const MANIFEST_FILE = "manifest.json";
 const CROSSWALK_FILE = "crosswalk.json";
 const LIBRARY_PARTS_FILE = "library-parts.json";
 const OMR_SETS_FILE = "omr-sets.json";
+const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 const LIBRARY_FILES_FILE = "library-files.json";
@@ -202,7 +204,7 @@ export async function attachCrosswalk(directory: string, crosswalk: unknown): Pr
 
 async function attachSearchFile(
   directory: string,
-  entry: "libraryParts" | "omrSets",
+  entry: "libraryParts" | "omrSets" | "realSetInputs",
   file: string,
   contents: unknown,
 ): Promise<void> {
@@ -219,6 +221,10 @@ export function attachLibraryParts(directory: string, libraryParts: unknown): Pr
 
 export function attachOmrSets(directory: string, omrSets: unknown): Promise<void> {
   return attachSearchFile(directory, "omrSets", OMR_SETS_FILE, omrSets);
+}
+
+export function attachRealSetInputs(directory: string, realSetInputs: unknown): Promise<void> {
+  return attachSearchFile(directory, "realSetInputs", REAL_SET_INPUTS_FILE, realSetInputs);
 }
 
 export async function attachElementExistence(
@@ -482,6 +488,7 @@ export async function publishBundle(
   const searchFiles = [
     [LibraryPartsFile, manifest.libraryParts],
     [OmrSetsFile, manifest.omrSets],
+    [RealSetInputsFile, manifest.realSetInputs],
   ] as const;
   for (const [schema, ref] of searchFiles) {
     if (ref === undefined) continue;

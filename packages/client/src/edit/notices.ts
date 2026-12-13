@@ -21,6 +21,7 @@ import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
+const CAUTIONS: ReadonlySet<string> = new Set([REASON.copyCleared, REASON.realSetUnread]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
   REASON.libraryUnanswered,
@@ -59,16 +60,22 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+function realSetUnreadText({ realSetUnread }: ModelImportView): string {
+  if (realSetUnread === undefined) return "";
+  const { set, reason } = realSetUnread;
+  return `. Its Real set check can't read set ${set}'s inventory (${reason}), so it shows no Real set match; the next official set you import tries again`;
+}
+
 function statusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
       return `Importing ${view.file}…`;
     case "checking":
-      return `${addedText(view)}, checking studs`;
+      return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
     case "placeable":
-      return `${addedText(view)}${sameNameText(view)}`;
+      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "check-failed":
-      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}`;
+      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
       return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
@@ -158,6 +165,7 @@ function replacedText(
 
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
+  if (view.realSetUnread !== undefined) return true;
   if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
@@ -188,7 +196,7 @@ function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
   switch (text.tone) {
     case "done":
-      return outcome.reasons.some((reason) => reason.code === REASON.copyCleared) ? "warn" : "note";
+      return outcome.reasons.some((reason) => CAUTIONS.has(reason.code)) ? "warn" : "note";
     case "unchanged":
       return "note";
     case "partial":

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Crosswalk } from "@brr/domain/catalog-ids";
+import { setMatch, type ModelLine } from "@brr/domain/set-match";
 import { RealSetMatch } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
 import type { AssemblyComponent } from "./assembly-compositions.ts";
 import { SetInventories } from "./set-inventory.ts";
-import { setMatch, type ModelLine } from "./set-match.ts";
 
 const RED = 4;
 const WHITE = 15;

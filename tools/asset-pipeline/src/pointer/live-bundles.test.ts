@@ -82,6 +82,8 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "rollingDiagnostics",
       "libraryParts",
       "omrSets",
+      "realSetInputs",
+      "realElementStandIns",
       "elementExistence",
     ],
     model: [

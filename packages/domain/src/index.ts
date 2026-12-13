@@ -495,6 +495,16 @@ export {
   INHERITED_COLOR,
 } from "./bom/catalog-ids.ts";
 export {
+  setMatch,
+  type AssemblyComponent,
+  type ModelLine,
+  type SetInventory,
+  type SetInventoryCount,
+  type SetMatchInputs,
+} from "./bom/set-match.ts";
+export { RealSetInputs } from "./bom/real-set-inputs.ts";
+export { RealElementStandIns, standInsOf } from "./bom/real-element-stand-ins.ts";
+export {
   realElementsOf,
   type RealElements,
   type MappedElement,

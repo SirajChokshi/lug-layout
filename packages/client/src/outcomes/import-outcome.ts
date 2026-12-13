@@ -9,6 +9,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
+import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
 import type { NoReplaceView } from "../edit/editor.ts";
 
 export interface ImportSkips {
@@ -136,6 +137,7 @@ export type ImportedFileResult =
       readonly listedAs: string | null;
       readonly skips: ImportSkips;
       readonly noReplace?: NoReplaceView;
+      readonly realSetUnread?: RealSetUnread;
     }
   | { readonly kind: "already"; readonly file: string; readonly item: string }
   | {
@@ -193,6 +195,17 @@ function noReplaceReason(
     : { code: REASON.replaceOtherName, subjects: [...scoped, placed] };
 }
 
+function realSetUnreadReason(
+  { set, reason }: RealSetUnread,
+  scoped: ReadonlyArray<Subject>,
+): Reason {
+  return {
+    code: REASON.realSetUnread,
+    subjects: [...scoped, { kind: SUBJECT.officialSet, id: set }],
+    detail: reason,
+  };
+}
+
 class ImportOutcomeBuilder {
   readonly changes: Change[] = [];
   readonly reasons: Reason[] = [];
@@ -234,6 +247,9 @@ export function importOutcome(
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
         if (result.noReplace !== undefined) {
           outcome.because(noReplaceReason(result.noReplace, scoped));
+        }
+        if (result.realSetUnread !== undefined) {
+          outcome.because(realSetUnreadReason(result.realSetUnread, scoped));
         }
         break;
       case "already":

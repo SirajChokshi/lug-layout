@@ -2,6 +2,60 @@
   "format": 1,
   "compositions": [
     {
+      "assembly": "2550c01",
+      "components": [
+        {
+          "part": "2550",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 2
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 2
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 4
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/2550c01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "298c01",
+      "components": [
+        {
+          "part": "4592",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4593",
+          "color": 14,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73587p05.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "298c02",
       "components": [
         {
@@ -18,6 +72,182 @@
       "source": {
         "kind": "ldraw-shortcut",
         "file": "parts/73587p01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "298c03",
+      "components": [
+        {
+          "part": "4592",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4593",
+          "color": 7,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73587p03.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "298c04",
+      "components": [
+        {
+          "part": "4592",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4593",
+          "color": 15,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73587p04.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "298c05",
+      "components": [
+        {
+          "part": "4592",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4593",
+          "color": 71,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73587p02.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "32495c01",
+      "components": [
+        {
+          "part": "32495",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "32496",
+          "color": 0,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/32495c01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "3403c01",
+      "components": [
+        {
+          "part": "3403",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3404",
+          "color": null,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/3403c01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "3680c02",
+      "components": [
+        {
+          "part": "3679",
+          "color": 71,
+          "quantity": 1
+        },
+        {
+          "part": "3680",
+          "color": null,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/3680c02.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "4350c02",
+      "components": [
+        {
+          "part": "4350c01",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "4352",
+          "color": null,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/73264c01.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "61903",
+      "components": [
+        {
+          "part": "62520",
+          "color": null,
+          "quantity": 2
+        },
+        {
+          "part": "62519",
+          "color": null,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/61903.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
       },
@@ -42,6 +272,41 @@
         "file": "parts/73983.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c01",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 14,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c01",
+          "name": "Hips and Yellow Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },
@@ -116,6 +381,41 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c07",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 308,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 308,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c07",
+          "name": "Hips and Dark Brown Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Brown",
+          "id": 308
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "970c08",
       "components": [
         {
@@ -151,6 +451,41 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c09",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 85,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 85,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c09",
+          "name": "Hips and Dark Purple Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Purple",
+          "id": 85
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "970c10",
       "components": [
         {
@@ -180,6 +515,41 @@
         "legs": {
           "name": "Dark Red",
           "id": 320
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c11",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 28,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 28,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c11",
+          "name": "Hips and Dark Tan Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Tan",
+          "id": 28
         },
         "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
@@ -256,6 +626,41 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c16",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 6,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 6,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c16",
+          "name": "Hips and Brown Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Brown",
+          "id": 6
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "970c17",
       "components": [
         {
@@ -291,6 +696,76 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c18",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 27,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 27,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c18",
+          "name": "Hips and Lime Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Lime",
+          "id": 27
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c19",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 70,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 70,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c19",
+          "name": "Hips and Reddish Brown Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Reddish Brown",
+          "id": 70
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "970c22",
       "components": [
         {
@@ -320,6 +795,41 @@
         "legs": {
           "name": "Red",
           "id": 4
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c23",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 84,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 84,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c23",
+          "name": "Hips and Medium Nougat Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Medium Nougat",
+          "id": 84
         },
         "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
@@ -536,6 +1046,76 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c32",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 73,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 73,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c32",
+          "name": "Hips and Medium Blue Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Medium Blue",
+          "id": 73
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c33",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 30,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 30,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c33",
+          "name": "Hips and Medium Lavender Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Medium Lavender",
+          "id": 30
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "970c34",
       "components": [
         {
@@ -606,6 +1186,335 @@
       "status": "unverified"
     },
     {
+      "assembly": "970c41",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 484,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 484,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c41",
+          "name": "Hips and Dark Orange Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Dark Orange",
+          "id": 484
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c42",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 322,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 322,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c42",
+          "name": "Hips and Medium Azure Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Medium Azure",
+          "id": 322
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "970c56",
+      "components": [
+        {
+          "part": "3815",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3816",
+          "color": 142,
+          "quantity": 1
+        },
+        {
+          "part": "3817",
+          "color": 142,
+          "quantity": 1
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-name",
+        "record": {
+          "part_num": "970c56",
+          "name": "Hips and Pearl Light Gold Legs",
+          "part_cat_id": "61"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "legs": {
+          "name": "Pearl Light Gold",
+          "id": 142
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c01h01pr0005",
+      "components": [
+        {
+          "part": "973pb0006",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1t.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c01h01pr0023",
+      "components": [
+        {
+          "part": "973p2f",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p2f.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c01h01pr1204",
+      "components": [
+        {
+          "part": "973p2d",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p2d.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c01h01pr1722",
+      "components": [
+        {
+          "part": "973pq4",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pq4.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h01pr0028",
+      "components": [
+        {
+          "part": "973p28",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p28.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h01pr0043",
+      "components": [
+        {
+          "part": "973p43",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p43.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h01pr0079",
+      "components": [
+        {
+          "part": "973p1g",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1g.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c03h01pr1184",
       "components": [
         {
@@ -670,6 +1579,166 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c03h03pr1420",
+      "components": [
+        {
+          "part": "973pb0518",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": null,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382psi.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h03pr1469",
+      "components": [
+        {
+          "part": "973psz",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": null,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382psz.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h12pr2188",
+      "components": [
+        {
+          "part": "973pb1302",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 72,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p9r.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c05h01pr1163",
+      "components": [
+        {
+          "part": "973pdd",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pdd.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c05h01pr1164",
+      "components": [
+        {
+          "part": "973p8h",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p8h.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c05h01pr1166",
       "components": [
         {
@@ -696,6 +1765,166 @@
       "source": {
         "kind": "ldraw-shortcut",
         "file": "parts/76382p7z.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c08h03pr0161",
+      "components": [
+        {
+          "part": "973pw4",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 0,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pw4.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c11h01pr1725",
+      "components": [
+        {
+          "part": "973pq7",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pq7.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c12h02pr1263",
+      "components": [
+        {
+          "part": "973psq",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 78,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p0030.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c16h01pr0005",
+      "components": [
+        {
+          "part": "973pa5",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pa5.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c17h27pr0084",
+      "components": [
+        {
+          "part": "973psh",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 7,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 7,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 15,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382psh.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
       },
@@ -734,6 +1963,38 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c26h01pr0082",
+      "components": [
+        {
+          "part": "973pr0",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pr0.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c26h01pr1155",
       "components": [
         {
@@ -760,6 +2021,38 @@
       "source": {
         "kind": "ldraw-shortcut",
         "file": "parts/76382p9x.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c26h26pr0059",
+      "components": [
+        {
+          "part": "973pr6",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": null,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pr6.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
       },
@@ -798,6 +2091,518 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c27h01pr0016",
+      "components": [
+        {
+          "part": "973p16",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p16.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0017",
+      "components": [
+        {
+          "part": "973p2h",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p2h.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0018",
+      "components": [
+        {
+          "part": "973p7g",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p7g.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0022",
+      "components": [
+        {
+          "part": "973p25",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p25.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0025",
+      "components": [
+        {
+          "part": "973p1m",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1m.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0037",
+      "components": [
+        {
+          "part": "973p1k",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1k.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0062",
+      "components": [
+        {
+          "part": "973p1e",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1e.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0067",
+      "components": [
+        {
+          "part": "973p74",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p74.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0072",
+      "components": [
+        {
+          "part": "973p72",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p72.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0101",
+      "components": [
+        {
+          "part": "973pb0101",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pz4.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0124",
+      "components": [
+        {
+          "part": "973p1n",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1n.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0130",
+      "components": [
+        {
+          "part": "973pt2",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pt2.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr0203",
+      "components": [
+        {
+          "part": "973p1c",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p1c.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr1190",
+      "components": [
+        {
+          "part": "973p20",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p20.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr1197",
+      "components": [
+        {
+          "part": "973p7s",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p7s.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01pr1241",
+      "components": [
+        {
+          "part": "973p86",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p86.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c27h01pr1580",
       "components": [
         {
@@ -830,6 +2635,70 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c27h01pr2084",
+      "components": [
+        {
+          "part": "973pb1183",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p9h.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h02pr1620",
+      "components": [
+        {
+          "part": "973pb0725",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 78,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382prn.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c27h08pr0009",
       "components": [
         {
@@ -856,6 +2725,70 @@
       "source": {
         "kind": "ldraw-shortcut",
         "file": "parts/76382p1r.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h12pr1201",
+      "components": [
+        {
+          "part": "973p1r",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 72,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p0v.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h27pr0090",
+      "components": [
+        {
+          "part": "973p90",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": null,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p90.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
       },
@@ -926,6 +2859,134 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c28h01pr0026",
+      "components": [
+        {
+          "part": "973p26",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p26.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr0027",
+      "components": [
+        {
+          "part": "973p27",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p27.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr0105",
+      "components": [
+        {
+          "part": "973pb0105",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pf7.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01pr0166",
+      "components": [
+        {
+          "part": "973p81",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p81.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c28h01pr1183",
       "components": [
         {
@@ -958,6 +3019,102 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c28h27pr0041",
+      "components": [
+        {
+          "part": "973pw1",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 15,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pw1.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h27pr0042",
+      "components": [
+        {
+          "part": "973pw3",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 15,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pw3.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c31h01pr9999",
+      "components": [
+        {
+          "part": "973p4q",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 2,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 2,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382p4q.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c32h01pr1169",
       "components": [
         {
@@ -984,6 +3141,38 @@
       "source": {
         "kind": "ldraw-shortcut",
         "file": "parts/76382p7h.dat",
+        "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
+        "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c35h02pr2058",
+      "components": [
+        {
+          "part": "973pm6",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 288,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 288,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 78,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "ldraw-shortcut",
+        "file": "parts/76382pm6.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
       },
@@ -1024,56 +3213,1572 @@
   ],
   "reported": [
     {
+      "assembly": "10039",
+      "reason": "LDraw shortcut 10039's component 10040c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "10509pr0001",
+      "reason": "LDraw shortcut 10509p01's component 10350p01c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "11403c01pr0001",
+      "reason": "LDraw shortcut 11403p02's component 11202p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "11403c01pr0005",
+      "reason": "LDraw shortcut 11403p04's component 11202p04 has no Rebrickable part"
+    },
+    {
+      "assembly": "11407c01pr0001",
+      "reason": "LDraw shortcut 11407p01's component 11244p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "11407c01pr0113",
+      "reason": "LDraw shortcut 11407p04's component 11244p04 has no Rebrickable part"
+    },
+    {
+      "assembly": "11408c01pr0001",
+      "reason": "LDraw shortcut 11408p01's component 11391p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "11408c01pr0009",
+      "reason": "LDraw shortcut 11408p03's component 11391p03 has no Rebrickable part"
+    },
+    {
+      "assembly": "122c01",
+      "reason": "LDraw shortcut 122c01's component u9132c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "122c02",
+      "reason": "LDraw shortcut 122c02's component u9132c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "125c01",
+      "reason": "LDraw shortcut 125c01's component 125 has no Rebrickable part"
+    },
+    {
+      "assembly": "12799",
+      "reason": "LDraw shortcut 12799's component u9029 has no Rebrickable part"
+    },
+    {
+      "assembly": "14379pr0005",
+      "reason": "LDraw shortcut 14397p02c01's component 13733 has no Rebrickable part"
+    },
+    {
+      "assembly": "14379pr0006",
+      "reason": "LDraw shortcut 14397p03c01's component 13733 has no Rebrickable part"
+    },
+    {
+      "assembly": "15400",
+      "reason": "LDraw shortcut 15400's component 15302 has no Rebrickable part"
+    },
+    {
+      "assembly": "160ac01",
+      "reason": "LDraw shortcut 753c02's component 499c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "160ac02",
+      "reason": "LDraw shortcut 753c01's component 499c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "164c01",
+      "reason": "LDraw shortcut 164c01's component 164 has no Rebrickable part"
+    },
+    {
+      "assembly": "164c02",
+      "reason": "LDraw shortcut 164c02's component 164 has no Rebrickable part"
+    },
+    {
+      "assembly": "16925c01pr0002",
+      "reason": "LDraw shortcut 16925p02's component 92253p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "16925c01pr0003",
+      "reason": "LDraw shortcut 16925p01's component 92253p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "185c01",
+      "reason": "LDraw shortcut 185c01's component 185 has no Rebrickable part"
+    },
+    {
+      "assembly": "185c02",
+      "reason": "LDraw shortcut 185c02's component 185 has no Rebrickable part"
+    },
+    {
+      "assembly": "18868c00",
+      "reason": "LDraw shortcut 18603c01's component 18603 has no Rebrickable part"
+    },
+    {
+      "assembly": "19071",
+      "reason": "LDraw shortcut 19071's component 19066c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "19981pr0001",
+      "reason": "LDraw shortcut 18603c02p01's component 18603 has no Rebrickable part"
+    },
+    {
+      "assembly": "19981pr0002",
+      "reason": "LDraw shortcut 18603c02p02's component 18603 has no Rebrickable part"
+    },
+    {
+      "assembly": "19981pr0003",
+      "reason": "LDraw shortcut 18603c02p03's component 18603 has no Rebrickable part"
+    },
+    {
+      "assembly": "20379c01pr0001",
+      "reason": "LDraw shortcut 20379p01's component 39199p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "20381c01pr0001",
+      "reason": "LDraw shortcut 20381p01's component 20380p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "2045c01",
+      "reason": "LDraw shortcut 2044c01's component 2044 has no Rebrickable part"
+    },
+    {
+      "assembly": "20841",
+      "reason": "LDraw shortcut 20841c01's component 20841 has no Rebrickable part"
+    },
+    {
+      "assembly": "20844",
+      "reason": "LDraw shortcut 20844c01's component 20844 has no Rebrickable part"
+    },
+    {
+      "assembly": "22127",
+      "reason": "LDraw shortcut 22127's component 25561c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "22167",
+      "reason": "LDraw shortcut 22167's component 24852c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "22169",
+      "reason": "LDraw shortcut 22169c01's component 22169 has no Rebrickable part"
+    },
+    {
+      "assembly": "22172",
+      "reason": "LDraw shortcut 22172c01's component 22172 has no Rebrickable part"
+    },
+    {
+      "assembly": "2372c01",
+      "reason": "LDraw shortcut 2372c01's component 2372 has no Rebrickable part"
+    },
+    {
+      "assembly": "2426c01",
+      "reason": "LDraw shortcut 2426c02's component 2426c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "242c01",
+      "reason": "LDraw shortcut 242c01's component 242 has no Rebrickable part"
+    },
+    {
+      "assembly": "2484c01",
+      "reason": "LDraw shortcut 2484c01's component u9070 has no Rebrickable part"
+    },
+    {
+      "assembly": "2500c01",
+      "reason": "LDraw shortcut 2500c01's component 2500 has no Rebrickable part"
+    },
+    {
+      "assembly": "2557c02",
+      "reason": "LDraw shortcut 2557c01's component 2557 has no Rebrickable part"
+    },
+    {
+      "assembly": "2559c02",
+      "reason": "LDraw shortcut 2559c01's component 2559 has no Rebrickable part"
+    },
+    {
       "assembly": "2580c01",
       "reason": "LDraw shortcut 2580c01's component 2579 has no Rebrickable part"
+    },
+    {
+      "assembly": "2605c01",
+      "reason": "LDraw shortcut 2605c01's component 70864 has no Rebrickable part"
+    },
+    {
+      "assembly": "266ac01",
+      "reason": "LDraw shortcut 266ac01's component 266a has no Rebrickable part"
+    },
+    {
+      "assembly": "266bc01",
+      "reason": "LDraw shortcut 266bc01's component 266b has no Rebrickable part"
+    },
+    {
+      "assembly": "266bc02",
+      "reason": "LDraw shortcut 266bc02's component 266b has no Rebrickable part"
+    },
+    {
+      "assembly": "2686c01",
+      "reason": "LDraw shortcut 2686c01's component 2686c02 has no Rebrickable part"
+    },
+    {
+      "assembly": "26910",
+      "reason": "LDraw shortcut 26910's component 27191c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "26912",
+      "reason": "LDraw shortcut 26912c01's component 26912 has no Rebrickable part"
+    },
+    {
+      "assembly": "270c02",
+      "reason": "LDraw shortcut 270c02's component 270c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "2740c01",
+      "reason": "LDraw shortcut 2742c01's component 2740 has no Rebrickable part"
+    },
+    {
+      "assembly": "27bc01",
+      "reason": "LDraw shortcut 27bc01's component 27b has no Rebrickable part"
+    },
+    {
+      "assembly": "27c01",
+      "reason": "LDraw shortcut 27cc01's component 846 has no Rebrickable part"
+    },
+    {
+      "assembly": "2838c01",
+      "reason": "LDraw shortcut 74569p01's component 2839a has no Rebrickable part"
+    },
+    {
+      "assembly": "2847c02",
+      "reason": "LDraw shortcut 74650c02's component 2847c02 has no Rebrickable part"
+    },
+    {
+      "assembly": "28738",
+      "reason": "LDraw shortcut 28738's component 34742 has no Rebrickable part"
     },
     {
       "assembly": "2878c01",
       "reason": "LDraw shortcut 2878c01's component 70720c01 has no Rebrickable part"
     },
     {
+      "assembly": "29085c01",
+      "reason": "LDraw shortcut 29084's component 29085c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "2983",
+      "reason": "LDraw shortcut 2986ac01's component 2986a has no Rebrickable part"
+    },
+    {
+      "assembly": "2986",
+      "reason": "LDraw shortcut u9384c01's component u9384c02 has no Rebrickable part"
+    },
+    {
+      "assembly": "29bc01",
+      "reason": "LDraw shortcut 29bc01's component 29b has no Rebrickable part"
+    },
+    {
+      "assembly": "29c01",
+      "reason": "LDraw shortcut 29cc01's component 845 has no Rebrickable part"
+    },
+    {
+      "assembly": "30080c01",
+      "reason": "LDraw shortcut 75979bp01's component 30080b has no Rebrickable part"
+    },
+    {
       "assembly": "30104",
       "reason": "LDraw shortcut 30104's component 30104k01 has no Rebrickable part"
+    },
+    {
+      "assembly": "30158",
+      "reason": "LDraw shortcut 30158c01's component 30158a has no Rebrickable part"
+    },
+    {
+      "assembly": "30185c02",
+      "reason": "LDraw shortcut 30185c02's component 30185 has no Rebrickable part"
+    },
+    {
+      "assembly": "30187a",
+      "reason": "LDraw shortcut 30187c04's component 30187 has no Rebrickable part"
+    },
+    {
+      "assembly": "30187b",
+      "reason": "LDraw shortcut 30187c05's component 30187 has no Rebrickable part"
+    },
+    {
+      "assembly": "3081bc01",
+      "reason": "LDraw shortcut 3081bc01's component 3081b has no Rebrickable part"
     },
     {
       "assembly": "3081c01",
       "reason": "LDraw shortcut 3081cc01's component 3081c has no Rebrickable part"
     },
     {
+      "assembly": "3087bc01",
+      "reason": "LDraw shortcut 3087bc01's component 3087b has no Rebrickable part"
+    },
+    {
+      "assembly": "3087cc01",
+      "reason": "LDraw shortcut 3087cc01's component 844 has no Rebrickable part"
+    },
+    {
+      "assembly": "3137c01",
+      "reason": "LDraw shortcut 3137c01's component 3137 has no Rebrickable part"
+    },
+    {
+      "assembly": "3137c02",
+      "reason": "LDraw shortcut 3137c02's component 3137 has no Rebrickable part"
+    },
+    {
+      "assembly": "3149bc01",
+      "reason": "LDraw shortcut 3149ec01's component 313 has no Rebrickable part"
+    },
+    {
+      "assembly": "31ac01",
+      "reason": "LDraw shortcut 31ac01's component 31a has no Rebrickable part"
+    },
+    {
+      "assembly": "31bc01",
+      "reason": "LDraw shortcut 31bc01's component 31b has no Rebrickable part"
+    },
+    {
+      "assembly": "31cc01",
+      "reason": "LDraw shortcut 31cc01's component 31c has no Rebrickable part"
+    },
+    {
+      "assembly": "32ac01",
+      "reason": "LDraw shortcut 32ac01's component 32a has no Rebrickable part"
+    },
+    {
+      "assembly": "32bc01",
+      "reason": "LDraw shortcut 32bc01's component 32b has no Rebrickable part"
+    },
+    {
+      "assembly": "33ac01",
+      "reason": "LDraw shortcut 33ac01's component 33a has no Rebrickable part"
+    },
+    {
+      "assembly": "33bc01",
+      "reason": "LDraw shortcut 33bc01's component 33b has no Rebrickable part"
+    },
+    {
+      "assembly": "3430c01",
+      "reason": "LDraw shortcut 3430c01-f1's component 3430 has no Rebrickable part"
+    },
+    {
+      "assembly": "3430c02",
+      "reason": "LDraw shortcut 3430c02-f1's component 3430 has no Rebrickable part"
+    },
+    {
+      "assembly": "35",
+      "reason": "LDraw shortcut 35's component u9049 has no Rebrickable part"
+    },
+    {
+      "assembly": "36036",
+      "reason": "\"Hips and Legs Under Dress/Robe\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "36036pr0016",
+      "reason": "\"Hips and Legs Under Dress/Robe with White Dress, Dark Tan/Reddish Brown Underdress print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "37308",
+      "reason": "LDraw shortcut 37308c01's component 37308 has no Rebrickable part"
+    },
+    {
+      "assembly": "37316",
+      "reason": "LDraw shortcut 37316c01's component 37316 has no Rebrickable part"
+    },
+    {
+      "assembly": "37364c03",
+      "reason": "\"Hips and Black Medium Legs [Complete Assembly]\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
       "assembly": "3829c01",
       "reason": "LDraw shortcut 3829c01's component 3829a has no Rebrickable part"
+    },
+    {
+      "assembly": "38628c01",
+      "reason": "LDraw shortcut 38628p01's component 37779 has no Rebrickable part"
+    },
+    {
+      "assembly": "38630c01",
+      "reason": "LDraw shortcut 38630p01's component 37783 has no Rebrickable part"
+    },
+    {
+      "assembly": "3979c01",
+      "reason": "LDraw shortcut 3890c01's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "3979c02",
+      "reason": "LDraw shortcut 3890c02's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "3980c01",
+      "reason": "LDraw shortcut 3890c03's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "3980c02",
+      "reason": "LDraw shortcut 3890c04's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "3980c03",
+      "reason": "LDraw shortcut 3890c05's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "4180c01",
+      "reason": "LDraw shortcut 4180c02's component 4180a has no Rebrickable part"
+    },
+    {
+      "assembly": "4180c05",
+      "reason": "LDraw shortcut 4180c01's component 4180a has no Rebrickable part"
+    },
+    {
+      "assembly": "41821",
+      "reason": "LDraw shortcut 41815c01-f1's component 41815 has no Rebrickable part"
+    },
+    {
+      "assembly": "42073c02",
+      "reason": "LDraw shortcut 42073c02's component u9420c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4347",
+      "reason": "LDraw shortcut 4347c01's component 4347 has no Rebrickable part"
+    },
+    {
+      "assembly": "4362acx1",
+      "reason": "LDraw shortcut 4362ac01's component 4362a has no Rebrickable part"
+    },
+    {
+      "assembly": "4480c01",
+      "reason": "LDraw shortcut 4480c01's component 4480 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0001",
+      "reason": "LDraw shortcut 4493c04's component 4494c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0002",
+      "reason": "LDraw shortcut 4493c01's component 4494c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0003",
+      "reason": "LDraw shortcut 4493c03's component 4494c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0004",
+      "reason": "LDraw shortcut 4493pw2c00's component 4494pw2c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0005",
+      "reason": "LDraw shortcut 4493pw1c00's component 4494pw1c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0009",
+      "reason": "LDraw shortcut 4493c05's component 4492p05 has no Rebrickable part"
+    },
+    {
+      "assembly": "4493c01pr0011",
+      "reason": "LDraw shortcut 4493c02's component 4494c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4518ac01",
+      "reason": "LDraw shortcut 4518ac01's component 70181c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4518bc02",
+      "reason": "LDraw shortcut 46564's component 70181c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "453ac01",
+      "reason": "LDraw shortcut 453ac01's component 453a has no Rebrickable part"
+    },
+    {
+      "assembly": "453bc01",
+      "reason": "LDraw shortcut 453bc01's component 453b has no Rebrickable part"
+    },
+    {
+      "assembly": "453cc01",
+      "reason": "LDraw shortcut 453cc01's component 453c has no Rebrickable part"
+    },
+    {
+      "assembly": "4613c01",
+      "reason": "LDraw shortcut 4613c01's component 4613 has no Rebrickable part"
+    },
+    {
+      "assembly": "46490",
+      "reason": "LDraw shortcut 46490c01's component 46434 has no Rebrickable part"
+    },
+    {
+      "assembly": "46524",
+      "reason": "LDraw shortcut 46524's component 40930 has no Rebrickable part"
+    },
+    {
+      "assembly": "468c01",
+      "reason": "LDraw shortcut 593c01's component 593 has no Rebrickable part"
+    },
+    {
+      "assembly": "468c03",
+      "reason": "LDraw shortcut u9040c01's component u9000 has no Rebrickable part"
+    },
+    {
+      "assembly": "4692c01",
+      "reason": "LDraw shortcut 4692c01's component 4691 has no Rebrickable part"
+    },
+    {
+      "assembly": "4760c01",
+      "reason": "LDraw shortcut 4760c01's component 4760 has no Rebrickable part"
+    },
+    {
+      "assembly": "4760c01pr0001",
+      "reason": "LDraw shortcut 4760p01c01's component 4760p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "4760c01pr0002",
+      "reason": "LDraw shortcut 4760p03c01's component 4760p03 has no Rebrickable part"
+    },
+    {
+      "assembly": "4760c01pr0003",
+      "reason": "LDraw shortcut 4760p02c01's component 4760p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "4767",
+      "reason": "LDraw shortcut 73666's component 4767a has no Rebrickable part"
+    },
+    {
+      "assembly": "4771",
+      "reason": "LDraw shortcut 73664's component 4771a has no Rebrickable part"
+    },
+    {
+      "assembly": "4774c01",
+      "reason": "LDraw shortcut 4774c01's component 4774 has no Rebrickable part"
     },
     {
       "assembly": "47899c01",
       "reason": "LDraw shortcut 47899c01's component 4343 has no Rebrickable part"
     },
     {
+      "assembly": "47899c03",
+      "reason": "LDraw shortcut 47899c03's component 4343 has no Rebrickable part"
+    },
+    {
+      "assembly": "49743c01",
+      "reason": "LDraw shortcut 49743's component 46530 has no Rebrickable part"
+    },
+    {
+      "assembly": "53787",
+      "reason": "LDraw shortcut 53787's component 54715c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "53792",
+      "reason": "LDraw shortcut 53792's component 54732 has no Rebrickable part"
+    },
+    {
+      "assembly": "54092c01pr0001",
+      "reason": "LDraw shortcut 54092p02c01's component 54092p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "54701c01pr0001",
+      "reason": "LDraw shortcut 54701p01c01's component 54701p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "54869",
+      "reason": "LDraw shortcut u9158's component 54929c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "55963",
+      "reason": "LDraw shortcut 55963's component 54732 has no Rebrickable part"
+    },
+    {
+      "assembly": "55969",
+      "reason": "LDraw shortcut 55969's component 54732 has no Rebrickable part"
+    },
+    {
+      "assembly": "57999",
+      "reason": "LDraw shortcut 55423's component u9241 has no Rebrickable part"
+    },
+    {
+      "assembly": "58119",
+      "reason": "LDraw shortcut 58119's component 919 has no Rebrickable part"
+    },
+    {
+      "assembly": "58120",
+      "reason": "LDraw shortcut 58120c01's component 58120 has no Rebrickable part"
+    },
+    {
+      "assembly": "58121",
+      "reason": "LDraw shortcut 58121c01's component 58121 has no Rebrickable part"
+    },
+    {
+      "assembly": "58122",
+      "reason": "LDraw shortcut 58122's component 59365 has no Rebrickable part"
+    },
+    {
+      "assembly": "58123a",
+      "reason": "LDraw shortcut 58123c01's component 58123 has no Rebrickable part"
+    },
+    {
+      "assembly": "58123b",
+      "reason": "LDraw shortcut 58123p01c01's component 58123p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "586c01",
+      "reason": "LDraw shortcut 586c01's component 586 has no Rebrickable part"
+    },
+    {
+      "assembly": "60169",
+      "reason": "LDraw shortcut 60169's component 60169k01 has no Rebrickable part"
+    },
+    {
+      "assembly": "6035",
+      "reason": "LDraw shortcut 74880's component 6034 has no Rebrickable part"
+    },
+    {
+      "assembly": "604c01",
+      "reason": "LDraw shortcut 604bc01's component 604b has no Rebrickable part"
+    },
+    {
+      "assembly": "60797c01",
+      "reason": "LDraw shortcut 60797c01's component u9086 has no Rebrickable part"
+    },
+    {
+      "assembly": "60797c02",
+      "reason": "LDraw shortcut 60797c02's component u9086 has no Rebrickable part"
+    },
+    {
+      "assembly": "61100c01",
+      "reason": "LDraw shortcut 61100's component 61523 has no Rebrickable part"
+    },
+    {
+      "assembly": "6129c01",
+      "reason": "LDraw shortcut 75174's component 6129 has no Rebrickable part"
+    },
+    {
+      "assembly": "6159",
+      "reason": "LDraw shortcut 6159c01's component 6159a has no Rebrickable part"
+    },
+    {
       "assembly": "6160c01",
       "reason": "LDraw shortcut 6160c01's component 6202 has no Rebrickable part"
+    },
+    {
+      "assembly": "61929c01",
+      "reason": "LDraw shortcut 61929c01's component 61929 has no Rebrickable part"
+    },
+    {
+      "assembly": "64415c01",
+      "reason": "LDraw shortcut 64414's component 64415 has no Rebrickable part"
+    },
+    {
+      "assembly": "64424c01",
+      "reason": "LDraw shortcut 64422's component 64424 has no Rebrickable part"
+    },
+    {
+      "assembly": "64452pr0002",
+      "reason": "LDraw shortcut 64452p02's component 64779p01c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "645cc01",
+      "reason": "LDraw shortcut 645cc01's component 645c has no Rebrickable part"
+    },
+    {
+      "assembly": "646ac01",
+      "reason": "LDraw shortcut 646ac01's component 646a has no Rebrickable part"
+    },
+    {
+      "assembly": "646bc01",
+      "reason": "LDraw shortcut 646bc01's component 646b has no Rebrickable part"
+    },
+    {
+      "assembly": "6551c01",
+      "reason": "LDraw shortcut 75214's component 6551c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "65781",
+      "reason": "LDraw shortcut 65781's component 65418 has no Rebrickable part"
+    },
+    {
+      "assembly": "67718",
+      "reason": "LDraw shortcut 67718's component u9393 has no Rebrickable part"
+    },
+    {
+      "assembly": "69730",
+      "reason": "LDraw shortcut 69730c01's component 69730 has no Rebrickable part"
+    },
+    {
+      "assembly": "70001pr0002",
+      "reason": "LDraw shortcut 74948p01's component 6095 has no Rebrickable part"
+    },
+    {
+      "assembly": "70026",
+      "reason": "LDraw shortcut 70026's component 459b has no Rebrickable part"
+    },
+    {
+      "assembly": "70358",
+      "reason": "LDraw shortcut 2894c01's component 2894 has no Rebrickable part"
+    },
+    {
+      "assembly": "7039",
+      "reason": "LDraw shortcut 7039's component 497a has no Rebrickable part"
+    },
+    {
+      "assembly": "7049bc01",
+      "reason": "LDraw shortcut 7049b's component 3109 has no Rebrickable part"
+    },
+    {
+      "assembly": "72156",
+      "reason": "LDraw shortcut 72156's component 11237 has no Rebrickable part"
     },
     {
       "assembly": "73037",
       "reason": "LDraw shortcut 73037's component 3750c01 has no Rebrickable part"
     },
     {
+      "assembly": "73071",
+      "reason": "LDraw shortcut 73071's component 4141 has no Rebrickable part"
+    },
+    {
+      "assembly": "73129",
+      "reason": "LDraw shortcut 73129's component 4254 has no Rebrickable part"
+    },
+    {
       "assembly": "73194c01",
       "reason": "LDraw shortcut 73194c01's component 4343 has no Rebrickable part"
+    },
+    {
+      "assembly": "73312",
+      "reason": "LDraw shortcut 4486c01's component 4486 has no Rebrickable part"
+    },
+    {
+      "assembly": "73590c01a",
+      "reason": "LDraw shortcut 73590a's component 751 has no Rebrickable part"
+    },
+    {
+      "assembly": "73590c01b",
+      "reason": "LDraw shortcut 73590ap01's component 751 has no Rebrickable part"
     },
     {
       "assembly": "73590c02a",
       "reason": "LDraw shortcut 73590b's component 750 has no Rebrickable part"
     },
     {
+      "assembly": "736c02",
+      "reason": "LDraw shortcut 736c02's component 736c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "74747",
+      "reason": "LDraw shortcut 74747's component 2867a has no Rebrickable part"
+    },
+    {
+      "assembly": "758c01",
+      "reason": "LDraw shortcut 30527c02's component 757 has no Rebrickable part"
+    },
+    {
+      "assembly": "75974",
+      "reason": "LDraw shortcut 75974's component 32031 has no Rebrickable part"
+    },
+    {
       "assembly": "76041c02",
       "reason": "LDraw shortcut 30178c02's component 30178 has no Rebrickable part"
+    },
+    {
+      "assembly": "76110c01",
+      "reason": "LDraw shortcut 76110p01's component 32133 has no Rebrickable part"
+    },
+    {
+      "assembly": "76138",
+      "reason": "LDraw shortcut 76138's component 4254 has no Rebrickable part"
+    },
+    {
+      "assembly": "76244",
+      "reason": "LDraw shortcut 76244's component 32052 has no Rebrickable part"
+    },
+    {
+      "assembly": "76537",
+      "reason": "LDraw shortcut 76537's component 4254 has no Rebrickable part"
+    },
+    {
+      "assembly": "765c15",
+      "reason": "LDraw shortcut 765c03's component 765c02 has no Rebrickable part"
+    },
+    {
+      "assembly": "766c01",
+      "reason": "LDraw shortcut 70423's component 766a has no Rebrickable part"
+    },
+    {
+      "assembly": "792c01",
+      "reason": "LDraw shortcut 792c01's component 792 has no Rebrickable part"
+    },
+    {
+      "assembly": "792c02",
+      "reason": "LDraw shortcut 792c02's component 792 has no Rebrickable part"
+    },
+    {
+      "assembly": "792c03",
+      "reason": "LDraw shortcut 792c03's component 792 has no Rebrickable part"
+    },
+    {
+      "assembly": "7930",
+      "reason": "LDraw shortcut 7930c01's component 7930 has no Rebrickable part"
+    },
+    {
+      "assembly": "84638c06pr0036",
+      "reason": "LDraw shortcut 84638p36's component 973p36 has no Rebrickable part"
+    },
+    {
+      "assembly": "84638c07pr0007",
+      "reason": "LDraw shortcut 84638pa7's component 973pa7 has no Rebrickable part"
+    },
+    {
+      "assembly": "84943",
+      "reason": "LDraw shortcut 2533c01's component 2533 has no Rebrickable part"
+    },
+    {
+      "assembly": "90463",
+      "reason": "LDraw shortcut 90463's component u9382 has no Rebrickable part"
+    },
+    {
+      "assembly": "905c01pr0001",
+      "reason": "LDraw shortcut 905c01's component 905 has no Rebrickable part"
+    },
+    {
+      "assembly": "91968c01",
+      "reason": "LDraw shortcut 91994's component 91968c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0001",
+      "reason": "LDraw shortcut 92456p05's component 92241p05 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0003",
+      "reason": "LDraw shortcut 92456p0c's component 92241p0c has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0004",
+      "reason": "LDraw shortcut 92456p02's component 92241p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0005",
+      "reason": "LDraw shortcut 92456p12's component 92241p12 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0008",
+      "reason": "LDraw shortcut 92456p13's component 92241p13 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0009",
+      "reason": "LDraw shortcut 92456p0f's component 92241p0f has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0011",
+      "reason": "LDraw shortcut 92456p04's component 92241p04 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0015",
+      "reason": "LDraw shortcut 92456p0e's component 92241p0e has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0017",
+      "reason": "LDraw shortcut 92456p0d's component 92241p0d has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0019",
+      "reason": "LDraw shortcut 92456p01's component 92241p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0032",
+      "reason": "LDraw shortcut 92456p0w's component 92241p0w has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0040",
+      "reason": "LDraw shortcut 92456p15's component 92241p15 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0041",
+      "reason": "LDraw shortcut 92456p11's component 92241p11 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0048",
+      "reason": "LDraw shortcut 92456p0b's component 92241p0b has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0062",
+      "reason": "LDraw shortcut 92456p19's component 92241p19 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0075",
+      "reason": "LDraw shortcut 92456p22's component 92241p22 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr0218",
+      "reason": "LDraw shortcut 92456p23's component 92241p23 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr9997",
+      "reason": "LDraw shortcut 92456p0h's component 92241p0h has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c01pr9998",
+      "reason": "LDraw shortcut 92456p0g's component 92241p0g has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0002",
+      "reason": "LDraw shortcut 92456p0a's component 92241p0a has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0010",
+      "reason": "LDraw shortcut 92456p06's component 92241p06 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0018",
+      "reason": "LDraw shortcut 92456p17's component 92241p17 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0021",
+      "reason": "LDraw shortcut 92456p03's component 92241p03 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0060",
+      "reason": "LDraw shortcut 92456p16's component 92241p16 has no Rebrickable part"
+    },
+    {
+      "assembly": "92456c02pr0074",
+      "reason": "LDraw shortcut 92456p20's component 92241p20 has no Rebrickable part"
+    },
+    {
+      "assembly": "92815c01pr0001",
+      "reason": "LDraw shortcut 92815p01's component 92242p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92816c01pr0001",
+      "reason": "LDraw shortcut 92816p01's component 92243p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92817c01pr0001",
+      "reason": "LDraw shortcut 92817p01's component 92249p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92818c01pr0001",
+      "reason": "LDraw shortcut 92818p04's component 92250p04 has no Rebrickable part"
+    },
+    {
+      "assembly": "92818c01pr0002",
+      "reason": "LDraw shortcut 92818p01's component 92250p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92818c01pr0003",
+      "reason": "LDraw shortcut 92818p08's component 92250p08 has no Rebrickable part"
+    },
+    {
+      "assembly": "92818c01pr0006",
+      "reason": "LDraw shortcut 92818p05's component 92250p05 has no Rebrickable part"
+    },
+    {
+      "assembly": "92818c01pr0007",
+      "reason": "LDraw shortcut 92818p02's component 92250p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "92819c01pr0001",
+      "reason": "LDraw shortcut 92819p02's component 92251p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "92819c01pr0002",
+      "reason": "LDraw shortcut 92819p01's component 92251p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92819c01pr0005",
+      "reason": "LDraw shortcut 92819p03's component 92251p03 has no Rebrickable part"
+    },
+    {
+      "assembly": "92819c01pr0006",
+      "reason": "LDraw shortcut 92819p06's component 92251p06 has no Rebrickable part"
+    },
+    {
+      "assembly": "92820c01pr0001",
+      "reason": "LDraw shortcut 92820p02's component 92252p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "92820c01pr0003",
+      "reason": "LDraw shortcut 92820p01's component 92252p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "92820c01pr0004",
+      "reason": "LDraw shortcut 92820p03's component 92252p03 has no Rebrickable part"
+    },
+    {
+      "assembly": "92820c01pr0005",
+      "reason": "LDraw shortcut 92820p06's component 92252p06 has no Rebrickable part"
+    },
+    {
+      "assembly": "95648",
+      "reason": "LDraw shortcut 95648's component 99385c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "95650",
+      "reason": "LDraw shortcut 95650's component 99388 has no Rebrickable part"
+    },
+    {
+      "assembly": "95654",
+      "reason": "LDraw shortcut 95654's component 99376 has no Rebrickable part"
+    },
+    {
+      "assembly": "95658",
+      "reason": "LDraw shortcut 95658's component 99550c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "970c02pr0119",
+      "reason": "\"Hips and Light Nougat Legs with Dark Pink Skirt with Silver Flecks Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0001",
+      "reason": "\"Hips and Black Legs with Insectoids Silver and Copper Circuitry Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0131",
+      "reason": "\"Hips and Black Legs with Knee Pads, Chain and Belt Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0196",
+      "reason": "\"Hips and Black Legs with Blue Rags, Gold Loincloth and Gold Belt with Blue Circle Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0408",
+      "reason": "\"Hips and Black Legs with Yellow Reflective Stripe Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0583",
+      "reason": "\"Hips and Black Legs with Imperial Gunner Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0628",
+      "reason": "\"Hips and Black Legs with Purple and Blue Markings Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0718",
+      "reason": "\"Hips and Black Legs with Sith Robe Print (Darth Vader)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0842",
+      "reason": "\"Hips and Black Legs with Dark Red Panels and Gray and Silver Knee Straps with Buckles Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0853",
+      "reason": "\"Hips and Black Legs with Silver Leg Belt and Dark Azure Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr0941",
+      "reason": "\"Hips and Black Legs with Belt, Gray Vertical Lines, and Gray Knee Lines Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr1669",
+      "reason": "\"Hips and Black Legs with Red/White trim 'Demon'\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr1817",
+      "reason": "\"Hips and Black Legs with Yellow and Blue Apron with Purple Flowers Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr9779",
+      "reason": "\"Hips and Black Legs with Coat Tails, Without Shirt Tails Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c03pr9989",
+      "reason": "\"Hips and Black Legs with Dark Bluish Gray Coattails, Reddish Brown Belt Print (Argus Filch)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c05pr0293",
+      "reason": "LDraw shortcut 73200bp72's component 3815bp72 has no Rebrickable part"
+    },
+    {
+      "assembly": "970c05pr1132",
+      "reason": "\"Hips and Dark Blue Legs with U-Wing/Y-Wing Pilot Pockets and Sand Blue Belts Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c05pr1790",
+      "reason": "\"Hips and Dark Blue Legs with Reddish Brown Belt and Holster Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c07pr0132",
+      "reason": "\"Hips and Dark Brown Legs with Spiked Armor and Skull Belt Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c07pr0334",
+      "reason": "\"Hips and Dark Brown Legs with Leather Armour Print [Uruk-Hai]\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c07pr0335",
+      "reason": "\"Hips and Dark Brown Legs with Scale Mail Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c09pr1757",
+      "reason": "\"Hips and Dark Purple Legs with Coattails, Dark Turquoise and Bright Pink Plaid Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c10pr1581",
+      "reason": "\"Hips and Dark Red Legs with Reddish Brown Long Scarf Ends with Gold and Dark Brown Trim Print (Albus Dumbledore)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c11pat19",
+      "reason": "LDraw shortcut 21019bp0a's component 20460bp0a has no Rebrickable part"
+    },
+    {
+      "assembly": "970c11pr0200",
+      "reason": "\"Hips and Dark Tan Legs with Blue Rags, Gold Loincloth with Hieroglyphs and Gold Belt with Red 'X' Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c11pr1131",
+      "reason": "\"Hips and Dark Tan Legs with Belt, Pockets, Striped Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c11pr1609",
+      "reason": "LDraw shortcut 73200p70's component 3816bp70 has no Rebrickable part"
+    },
+    {
+      "assembly": "970c11pr9999",
+      "reason": "\"Hips and Dark Tan Legs with Indiana Jones Belts and Holster Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr0127",
+      "reason": "\"Hips and Dark Bluish Gray Legs with Space Police 3 Pockets Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr0633",
+      "reason": "\"Hips and Dark Bluish Gray Legs with White Apron Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr0720",
+      "reason": "\"Hips and Dark Bluish Gray Legs with Black Holster and Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr0856",
+      "reason": "\"Hips and Dark Bluish Gray Legs with Black Open Coat and Knee Straps Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr0967",
+      "reason": "\"Hips and Dark Bluish Gray Legs with Dark Brown Belt, Silver Belt Buckle print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr1578",
+      "reason": "\"Hips and Dark Bluish Gray Legs with Light Bluish Gray Robe Ends with Silver Trim Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c12pr1634",
+      "reason": "LDraw shortcut 73200bpy5's component 3815bpy5 has no Rebrickable part"
+    },
+    {
+      "assembly": "970c14pr0197",
+      "reason": "\"Hips and Light Bluish Gray Legs with Dark Blue Mummy Wrapping Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c14pr0436",
+      "reason": "\"Hips and Light Bluish Gray Legs with Dark Red Loincloth, Fur Tail Charm and Claws Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c14pr0696",
+      "reason": "\"Hips and Light Bluish Gray Legs with Light Aqua Belts Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c14pr0705",
+      "reason": "\"Hips and Light Bluish Gray Legs with Large Pockets Print (Imperial Crew)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c19pr0033",
+      "reason": "\"Hips and Reddish Brown Legs with Gunbelt Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c20pr0943",
+      "reason": "\"Hips and Olive Green Legs with White Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c20pr1133",
+      "reason": "\"Hips and Olive Green Legs with Gray Straps with Silver Buckles, Dark Green Panels Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c22pr0019",
+      "reason": "\"Hips and Red Legs with Silver and Black Robot Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c22pr0024",
+      "reason": "\"Hips and Red Legs with Indians Dark Turquoise/White Triangles, Fringe Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c22pr0478",
+      "reason": "\"Hips and Red Legs with B-Wing Pilot Flight Suit Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c23pr1130",
+      "reason": "\"Hips and Medium Nougat Legs with Dark Blue Coat and Tan Bag Print (Cassian Andor)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c24pr0704",
+      "reason": "\"Hips and Sand Blue Legs with Pockets Print (AT-AT Driver)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c24pr0746",
+      "reason": "\"Hips and Sand Blue Legs with SW Boba Fett Armor, Small Dark Red Belt Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c24pr0900",
+      "reason": "LDraw shortcut 73200bp8a's component 3816cp8a has no Rebrickable part"
+    },
+    {
+      "assembly": "970c25pr1758",
+      "reason": "\"Hips and Sand Green Legs with Pleated Skirt Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c26pr0002",
+      "reason": "\"Hips and Tan Legs with White Leggings, Puttees Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c26pr0005",
+      "reason": "\"Hips and Tan Legs with Indians Blue/White Triangles, Fringe Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c26pr0018",
+      "reason": "\"Hips and Tan Legs with Cargo Pockets Front with Buttons Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c26pr0025",
+      "reason": "\"Hips and Tan Legs with Indians Red/White Triangles, Fringe Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c26pr0113",
+      "reason": "LDraw shortcut 73200bps2's component 3815bps2 has no Rebrickable part"
+    },
+    {
+      "assembly": "970c26pr0680",
+      "reason": "\"Hips and Tan Legs with SW Large Pockets Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c27pr0120",
+      "reason": "\"Hips and White Legs with Red Dragon Tail Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c27pr0719",
+      "reason": "\"Hips and White Legs with Black and Gray Markings Print (Stormtrooper)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c27pr0735",
+      "reason": "\"Hips and White Legs with Black and Gray Markings Print (Stormtrooper)\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c27pr1957",
+      "reason": "\"Hips and White Legs with Black Plaid Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c28pr0690",
+      "reason": "\"Hips and Blue Legs with White and Gold Markings Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c34pr0159",
+      "reason": "\"Hips and Orange Legs with Button on Hips, File in Pocket and '245633' Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c34pr0476",
+      "reason": "\"Hips and Orange Legs with Rebel Flight Suit Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c34pr0581",
+      "reason": "\"Hips and Orange Legs with Rebel Pilot Flight Suit with Hose End Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c34pr0605",
+      "reason": "LDraw shortcut 73200bp8h's component 3815bp8i has no Rebrickable part"
+    },
+    {
+      "assembly": "970c34pr0725",
+      "reason": "LDraw shortcut 73200bp8i's component 3815bp8i has no Rebrickable part"
+    },
+    {
+      "assembly": "970c34pr0732",
+      "reason": "\"Hips and Orange Legs with SW Dark Brown and Dark Tan Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c35pr1577",
+      "reason": "\"Hips and Dark Green Legs with Robe with Bright Green / Bright Light Blue Design\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c38pr0282",
+      "reason": "\"Hips and Bright Light Orange Legs with Fire Suit Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c38pr0731",
+      "reason": "\"Hips and Bright Light Orange Legs with SW Dark Brown and Dark Tan Knee Pads Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c38pr1598",
+      "reason": "\"Hips and Bright Light Orange Legs with Pockets, Yellow/Silver Stripes (Firefighter) print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c41pr0942",
+      "reason": "\"Hips and Dark Orange Legs with Pilot Flight Suit Straps and Black Hose Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c75pr1844",
+      "reason": "\"Hips and Pearl Titanium Legs with Long Black Coattails Print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970c75pr9843",
+      "reason": "\"Hips and Pearl Titanium Legs with Blue Coat, Red Belt print\" doesn't fit \"Hips and {Rebrickable colour} Legs\""
+    },
+    {
+      "assembly": "970e02",
+      "reason": "LDraw shortcut 84637bp01's component 2532 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0006",
+      "reason": "LDraw shortcut 76382p6e's component 973p6e has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0018",
+      "reason": "LDraw shortcut 76382p2g's component 973p2g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0031",
+      "reason": "LDraw shortcut 76382p31's component 973p31 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0032",
+      "reason": "LDraw shortcut 76382p32's component 973p32 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0033",
+      "reason": "LDraw shortcut 76382p33's component 973p33 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0034",
+      "reason": "LDraw shortcut 76382p2j's component 973p2j has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0061",
+      "reason": "LDraw shortcut 76382p2c's component 973p2c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0080",
+      "reason": "LDraw shortcut 76382p9j's component 973p9j has no Rebrickable part"
     },
     {
       "assembly": "973c01h01pr0083",
       "reason": "LDraw shortcut 76382p83's component 973p83 has no Rebrickable part"
     },
     {
+      "assembly": "973c01h01pr0128",
+      "reason": "LDraw shortcut 76382p2e's component 973p2e has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr0805",
+      "reason": "LDraw shortcut 76382p8y's component 973p8y has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr1440",
+      "reason": "LDraw shortcut 76382p3g's component 973p3g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr1585",
+      "reason": "LDraw shortcut 76382p96's component 973p96 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr2001",
+      "reason": "LDraw shortcut 76382p5v's component 973p5v has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr2587",
+      "reason": "LDraw shortcut 76382pd14's component 973pd14 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr2588",
+      "reason": "LDraw shortcut 76382p88's component 973p88 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr2923",
+      "reason": "LDraw shortcut 76382p1z's component 973p1z has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr3080",
+      "reason": "LDraw shortcut 76382p98's component 973p98 has no Rebrickable part"
+    },
+    {
       "assembly": "973c01h01pr3433",
       "reason": "LDraw shortcut 76382p9n's component 973p9n has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr3813",
+      "reason": "LDraw shortcut 76382p1x's component 973p1x has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr3814",
+      "reason": "LDraw shortcut 76382p9k's component 973p9k has no Rebrickable part"
+    },
+    {
+      "assembly": "973c01h01pr3815",
+      "reason": "LDraw shortcut 76382puf's component 973puf has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0020",
+      "reason": "LDraw shortcut 76382p76's component 973p76 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0021",
+      "reason": "LDraw shortcut 76382p21's component 973p21 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0022",
+      "reason": "LDraw shortcut 76382p22's component 973p22 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0040",
+      "reason": "LDraw shortcut 76382p40's component 973p40 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0041",
+      "reason": "LDraw shortcut 76382p41's component 973p41 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0049",
+      "reason": "LDraw shortcut 76382p05's component 973p05 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0050",
+      "reason": "LDraw shortcut 76382p50's component 973p50 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0091",
+      "reason": "LDraw shortcut 76382p1f's component 973p1f has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0099",
+      "reason": "LDraw shortcut 76382p78's component 973p78 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0121",
+      "reason": "LDraw shortcut 76382p77's component 973p77 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr0189",
+      "reason": "LDraw shortcut 76382p04's component 973p04 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr1187",
+      "reason": "LDraw shortcut 76382p7v's component 973p7v has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr1188",
+      "reason": "LDraw shortcut 76382p7q's component 973p7q has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr1238",
+      "reason": "LDraw shortcut 76382p8u's component 973p8u has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h01pr4813",
+      "reason": "LDraw shortcut 76382p0n's component 973p0n has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr0006",
+      "reason": "LDraw shortcut 76382p6b's component 973p6b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr0051",
+      "reason": "LDraw shortcut 76382p51's component 973p51 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr0052",
+      "reason": "LDraw shortcut 76382p52's component 973p52 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr0054",
+      "reason": "LDraw shortcut 76382pw5's component 973pw5 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr0236",
+      "reason": "LDraw shortcut 76382ptg's component 973ptg has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr1340",
+      "reason": "LDraw shortcut 76382ps8's component 973ps8 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr1342",
+      "reason": "LDraw shortcut 76382psd's component 973psd has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr1727",
+      "reason": "LDraw shortcut 76382pq2's component 973pq2 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr2590",
+      "reason": "LDraw shortcut 76382pu1's component 973pu1 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h03pr3285",
+      "reason": "LDraw shortcut 76382py0's component 973py0 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h12pr1186",
+      "reason": "LDraw shortcut 76382p7u's component 973p7u has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h12pr3205",
+      "reason": "LDraw shortcut 76382p9p's component 973p9p has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h14pr2694",
+      "reason": "LDraw shortcut 76382p6h's component 973p6h has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h22pr0063",
+      "reason": "LDraw shortcut 76382p63's component 973p63 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h22pr0066",
+      "reason": "LDraw shortcut 76382p66's component 973p66 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c03h27pr0006",
+      "reason": "LDraw shortcut 76382p0010's component 973p6b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c04h01pr3431",
+      "reason": "LDraw shortcut 76382p99's component 973p99 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c04h02pr2819",
+      "reason": "LDraw shortcut 76382px6's component 973px6 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c04h31pr2820",
+      "reason": "LDraw shortcut 76382px7's component 973px7 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c05h01pr1173",
+      "reason": "LDraw shortcut 76382p8x's component 973p8x has no Rebrickable part"
+    },
+    {
+      "assembly": "973c05h01pr1776",
+      "reason": "LDraw shortcut 76382p8l's component 973p8l has no Rebrickable part"
+    },
+    {
+      "assembly": "973c05h01pr4945",
+      "reason": "LDraw shortcut 76382pu8's component 973pu8 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c05h01pr5390",
+      "reason": "LDraw shortcut 76382pu9's component 973pu9 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c05h12pr1947",
+      "reason": "LDraw shortcut 76382p1o's component 973p1o has no Rebrickable part"
+    },
+    {
+      "assembly": "973c06h01pr2598",
+      "reason": "LDraw shortcut 76382p89's component 973p89 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c06h01pr5181",
+      "reason": "LDraw shortcut 76382p0d's component 973p0d has no Rebrickable part"
+    },
+    {
+      "assembly": "973c07h01pr1732",
+      "reason": "LDraw shortcut 76382pq5's component 973pq5 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c07h02pr1370",
+      "reason": "LDraw shortcut 76382pa9's component 973pa9 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c08h03pr0198",
+      "reason": "LDraw shortcut 76382p53's component 973p53 has no Rebrickable part"
     },
     {
       "assembly": "973c10h01pr1633",
@@ -1084,8 +4789,300 @@
       "reason": "LDraw shortcut 76382p9l's component 973p9l has no Rebrickable part"
     },
     {
+      "assembly": "973c10h12pr2057",
+      "reason": "LDraw shortcut 76382pm0's component 973pm0 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h01pr0001",
+      "reason": "LDraw shortcut 76382pc8's component 973pc8 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h01pr1943",
+      "reason": "LDraw shortcut 76382p0g's component 973p0g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h02pr2056",
+      "reason": "LDraw shortcut 76382pm4's component 973pm4 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h05pr4522",
+      "reason": "LDraw shortcut 76382p9t's component 973p9t has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h12pr1726",
+      "reason": "LDraw shortcut 76382pq1's component 973pq1 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c11h19pr2063",
+      "reason": "LDraw shortcut 76382pma's component 973pma has no Rebrickable part"
+    },
+    {
+      "assembly": "973c12h01pr1576",
+      "reason": "LDraw shortcut 76382p9w's component 973p9w has no Rebrickable part"
+    },
+    {
+      "assembly": "973c12h02pr2053",
+      "reason": "LDraw shortcut 76382pm1's component 973pm1 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c12h02pr2069",
+      "reason": "LDraw shortcut 76382pm5's component 973pm5 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c12h03pr2922",
+      "reason": "LDraw shortcut 76382pbi's component 973pbi has no Rebrickable part"
+    },
+    {
+      "assembly": "973c14h03pr1306",
+      "reason": "LDraw shortcut 76382prr's component 973prr has no Rebrickable part"
+    },
+    {
+      "assembly": "973c14h12pr0780",
+      "reason": "LDraw shortcut 76382pq0's component 973pq0 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c14h27pr2234",
+      "reason": "LDraw shortcut 76382paw's component 973paw has no Rebrickable part"
+    },
+    {
+      "assembly": "973c16h01pr0070",
+      "reason": "LDraw shortcut 76382p70's component 973p70 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c16h01pr0107",
+      "reason": "LDraw shortcut 76382pwf's component 973pwf has no Rebrickable part"
+    },
+    {
+      "assembly": "973c17h03pr0029",
+      "reason": "LDraw shortcut 76382p29's component 973p29 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c17h28pr0064",
+      "reason": "LDraw shortcut 76382p64's component 973p64 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c19h02pr2055",
+      "reason": "LDraw shortcut 76382pm3's component 973pm3 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c19h12pr2885",
+      "reason": "LDraw shortcut 76382p9o's component 973p9o has no Rebrickable part"
+    },
+    {
+      "assembly": "973c19h19pr2064",
+      "reason": "LDraw shortcut 76382pmb's component 973pmb has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0001",
+      "reason": "LDraw shortcut 76382p11's component 973p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0012",
+      "reason": "LDraw shortcut 76382p13's component 973p13 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0017",
+      "reason": "LDraw shortcut 76382p17's component 973p17 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0034",
+      "reason": "LDraw shortcut 76382p1i's component 973p1i has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0035",
+      "reason": "LDraw shortcut 76382p1s's component 973p1s has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0036",
+      "reason": "LDraw shortcut 76382p80's component 973p80 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0040",
+      "reason": "LDraw shortcut 76382p0004's component 973p40 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0041",
+      "reason": "LDraw shortcut 76382p0006's component 973p41 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0048",
+      "reason": "LDraw shortcut 76382p48's component 973p48 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0053",
+      "reason": "LDraw shortcut 76382pw7's component 973pw7 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0056",
+      "reason": "LDraw shortcut 76382pw6's component 973pw6 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0206",
+      "reason": "LDraw shortcut 76382p3q's component 973p3q has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr0249",
+      "reason": "LDraw shortcut 76382p1h's component 973p1h has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr1170",
+      "reason": "LDraw shortcut 76382p6j's component 973p6j has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr1356",
+      "reason": "LDraw shortcut 76382p7x's component 973p7x has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr1446",
+      "reason": "LDraw shortcut 76382p9v's component 973p9v has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr1485",
+      "reason": "LDraw shortcut 76382p9u's component 973p9u has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr1783",
+      "reason": "LDraw shortcut 76382p0m's component 973p0m has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr3425",
+      "reason": "LDraw shortcut 76382puj's component 973puj has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr3432",
+      "reason": "LDraw shortcut 76382p97's component 973p97 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h01pr4807",
+      "reason": "LDraw shortcut 76382pua's component 973pua has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h02pr4729",
+      "reason": "LDraw shortcut 76382phd's component 973phd has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h03pr0051",
+      "reason": "LDraw shortcut 76382p08's component 973p08 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h22pr0006",
+      "reason": "LDraw shortcut 76382p6d's component 973p6d has no Rebrickable part"
+    },
+    {
+      "assembly": "973c22h27pr0012",
+      "reason": "LDraw shortcut 76382p12's component 973p12 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c23h02pr5205",
+      "reason": "LDraw shortcut 76382p0040's component 973p93 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c24h01pr2867",
+      "reason": "LDraw shortcut 76382p0050's component 973p9i has no Rebrickable part"
+    },
+    {
+      "assembly": "973c25h02pr2054",
+      "reason": "LDraw shortcut 76382pm2's component 973pm2 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c25h27pr5890",
+      "reason": "LDraw shortcut 76382pud's component 973pud has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0005",
+      "reason": "LDraw shortcut 76382ps6's component 973ps6 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0058",
+      "reason": "LDraw shortcut 76382pr3's component 973pr3 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0103",
+      "reason": "LDraw shortcut 76382pwb's component 973pwb has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0105",
+      "reason": "LDraw shortcut 76382pwe's component 973pwe has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0281",
+      "reason": "LDraw shortcut 76382pax's component 973pax has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr0391",
+      "reason": "LDraw shortcut 76382pa3's component 973pa3 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr1721",
+      "reason": "LDraw shortcut 76382pq3's component 973pq3 has no Rebrickable part"
+    },
+    {
       "assembly": "973c26h01pr4023",
       "reason": "LDraw shortcut 76382p9c's component 973p9c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr4354",
+      "reason": "LDraw shortcut 76382p8c's component 973p8c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h01pr9999",
+      "reason": "LDraw shortcut 76382psa's component 973psa has no Rebrickable part"
+    },
+    {
+      "assembly": "973c26h02pr1331",
+      "reason": "LDraw shortcut 76382pr5's component 973pr5 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0001",
+      "reason": "LDraw shortcut 76382pa1's component 973pa1 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0002",
+      "reason": "LDraw shortcut 76382ps3's component 973ps3 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0006",
+      "reason": "LDraw shortcut 76382p3b's component 973p3b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0007",
+      "reason": "LDraw shortcut 76382p3c's component 973p3c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0009",
+      "reason": "LDraw shortcut 76382p09's component 973p09 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0014",
+      "reason": "LDraw shortcut 76382p14's component 973p14 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0015",
+      "reason": "LDraw shortcut 76382p0b's component 973p0b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0019",
+      "reason": "LDraw shortcut 76382p02's component 973p02 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0021",
+      "reason": "LDraw shortcut 76382p24's component 973p24 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0038",
+      "reason": "LDraw shortcut 76382p38's component 973p38 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0040",
+      "reason": "LDraw shortcut 76382p0h's component 973p0h has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0060",
+      "reason": "LDraw shortcut 76382p60's component 973p60 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0061",
+      "reason": "LDraw shortcut 76382p1d's component 973p1d has no Rebrickable part"
     },
     {
       "assembly": "973c27h01pr0071",
@@ -1096,6 +5093,46 @@
       "reason": "LDraw shortcut 76382p73's component 973p73 has no Rebrickable part"
     },
     {
+      "assembly": "973c27h01pr0111",
+      "reason": "LDraw shortcut 76382p5x's component 973p5x has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0145",
+      "reason": "LDraw shortcut 76382p7k's component 973p7k has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0163",
+      "reason": "LDraw shortcut 76382pwa's component 973pwa has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0168",
+      "reason": "LDraw shortcut 76382p0q's component 973p0q has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0201",
+      "reason": "LDraw shortcut 76382p1b's component 973p1b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0202",
+      "reason": "LDraw shortcut 76382p1a's component 973p1a has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0239",
+      "reason": "LDraw shortcut 76382p2n's component 973p2n has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr0808",
+      "reason": "LDraw shortcut 76382pnb's component 973pnb has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr1192",
+      "reason": "LDraw shortcut 76382p8j's component 973p8j has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr1196",
+      "reason": "LDraw shortcut 76382p8t's component 973p8t has no Rebrickable part"
+    },
+    {
       "assembly": "973c27h01pr1271",
       "reason": "LDraw shortcut 76382p1j's component 973p1j has no Rebrickable part"
     },
@@ -1104,12 +5141,88 @@
       "reason": "LDraw shortcut 76382p7j's component 973p7j has no Rebrickable part"
     },
     {
+      "assembly": "973c27h01pr1724",
+      "reason": "LDraw shortcut 76382pq6's component 973pq6 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr2924",
+      "reason": "LDraw shortcut 76382p9a's component 973p9a has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr3370",
+      "reason": "LDraw shortcut 76382p8w's component 973p8w has no Rebrickable part"
+    },
+    {
       "assembly": "973c27h01pr4199",
       "reason": "LDraw shortcut 76382p9m's component 973p9m has no Rebrickable part"
     },
     {
+      "assembly": "973c27h01pr4200",
+      "reason": "LDraw shortcut 76382pug's component 973pug has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr4203",
+      "reason": "LDraw shortcut 76382puc's component 973puc has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr4559",
+      "reason": "LDraw shortcut 76382p9s's component 973p9s has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h01pr4792",
+      "reason": "LDraw shortcut 76382p0039's component 973pub has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h02pr0510",
+      "reason": "LDraw shortcut 76382prm's component 973prm has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h02pr1332",
+      "reason": "LDraw shortcut 76382psy's component 973psy has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h02pr4734",
+      "reason": "LDraw shortcut 76382phc's component 973phc has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h03pr0002",
+      "reason": "LDraw shortcut 76382pse's component 973pse has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h03pr0008",
+      "reason": "LDraw shortcut 76382p8b's component 973p8b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h03pr0068",
+      "reason": "LDraw shortcut 76382p68's component 973p68 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h27pr0113",
+      "reason": "LDraw shortcut 76382p1q's component 973p1q has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h27pr0176",
+      "reason": "LDraw shortcut 76382p8e's component 973p8e has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h28pr0061",
+      "reason": "LDraw shortcut 76382p61's component 973p61 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c27h28pr0062",
+      "reason": "LDraw shortcut 76382p62's component 973p62 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0001",
+      "reason": "LDraw shortcut 76382p0a's component 973p0a has no Rebrickable part"
+    },
+    {
       "assembly": "973c28h01pr0002",
       "reason": "LDraw shortcut 76382p2b's component 973p2b has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0004",
+      "reason": "LDraw shortcut 76382p4b's component 973p4b has no Rebrickable part"
     },
     {
       "assembly": "973c28h01pr0018",
@@ -1120,16 +5233,344 @@
       "reason": "LDraw shortcut 76382p19's component 973p19 has no Rebrickable part"
     },
     {
+      "assembly": "973c28h01pr0031",
+      "reason": "LDraw shortcut 76382p0p's component 973p0p has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0034",
+      "reason": "LDraw shortcut 76382p34's component 973p34 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0040",
+      "reason": "LDraw shortcut 76382p0003's component 973p40 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0042",
+      "reason": "LDraw shortcut 76382p42's component 973p42 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0049",
+      "reason": "LDraw shortcut 76382p49's component 973p49 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0061",
+      "reason": "LDraw shortcut 76382p4a's component 973p1d has no Rebrickable part"
+    },
+    {
       "assembly": "973c28h01pr0063",
       "reason": "LDraw shortcut 76382p07's component 973p07 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0069",
+      "reason": "LDraw shortcut 76382p06's component 973p06 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0083",
+      "reason": "LDraw shortcut 76382pr7's component 973pr7 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0097",
+      "reason": "LDraw shortcut 76382p85's component 973p85 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0112",
+      "reason": "LDraw shortcut 76382pfe's component 973pfe has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0122",
+      "reason": "LDraw shortcut 76382p5y's component 973p5y has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0138",
+      "reason": "LDraw shortcut 76382p4f's component 973p4f has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0162",
+      "reason": "LDraw shortcut 76382pw9's component 973pw9 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr0204",
+      "reason": "LDraw shortcut 76382p3n's component 973p3n has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr1240",
+      "reason": "LDraw shortcut 76382p8v's component 973p8v has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr1245",
+      "reason": "LDraw shortcut 76382p1u's component 973p1u has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr1363",
+      "reason": "LDraw shortcut 76382pu0's component 973pu0 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr1470",
+      "reason": "LDraw shortcut 76382pun's component 973pun has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr1857",
+      "reason": "LDraw shortcut 76382p7i's component 973p7i has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr2500",
+      "reason": "LDraw shortcut 76382p1y's component 973p1y has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr2538",
+      "reason": "LDraw shortcut 76382p8i's component 973p8i has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h01pr9998",
+      "reason": "LDraw shortcut 76382p01's component 973p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h03pr0008",
+      "reason": "LDraw shortcut 76382p0015's component 973p8a has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h12pr0263",
+      "reason": "LDraw shortcut 76382p0046's component 973p8g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h12pr1160",
+      "reason": "LDraw shortcut 76382p8m's component 973p8m has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h12pr4571",
+      "reason": "LDraw shortcut 76382p9g's component 973p9g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h14pr2726",
+      "reason": "LDraw shortcut 76382p0048's component 973p8i has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h27pr0043",
+      "reason": "LDraw shortcut 76382pw2's component 973pw2 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h28pr0006",
+      "reason": "LDraw shortcut 76382p6c's component 973p6c has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h28pr2650",
+      "reason": "LDraw shortcut 76382p91's component 973p91 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c28h28pr2715",
+      "reason": "LDraw shortcut 76382p6g's component 973p6g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c29h01pr3688",
+      "reason": "LDraw shortcut 76382p1v's component 973p1v has no Rebrickable part"
+    },
+    {
+      "assembly": "973c29h28pr3792",
+      "reason": "LDraw shortcut 76382py4's component 973py4 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h01pr0008",
+      "reason": "LDraw shortcut 76382pa8's component 973pa8 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h01pr0019",
+      "reason": "LDraw shortcut 76382p5z's component 973p5z has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h01pr1479",
+      "reason": "LDraw shortcut 76382p6m's component 973p6m has no Rebrickable part"
     },
     {
       "assembly": "973c31h01pr1617",
       "reason": "LDraw shortcut 76382p94's component 973p94 has no Rebrickable part"
     },
     {
+      "assembly": "973c31h01pr2875",
+      "reason": "LDraw shortcut 76382p1w's component 973p1w has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h03pr0055",
+      "reason": "LDraw shortcut 76382pw8's component 973pw8 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h03pr0069",
+      "reason": "LDraw shortcut 76382p69's component 973p69 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h03pr0081",
+      "reason": "LDraw shortcut 76382p6a's component 973p6a has no Rebrickable part"
+    },
+    {
+      "assembly": "973c31h03pr0082",
+      "reason": "LDraw shortcut 76382p57's component 973p57 has no Rebrickable part"
+    },
+    {
       "assembly": "973c32h01pr1244",
       "reason": "LDraw shortcut 76382p8z's component 973p8z has no Rebrickable part"
+    },
+    {
+      "assembly": "973c32h01pr1918",
+      "reason": "LDraw shortcut 76382p8k's component 973p8k has no Rebrickable part"
+    },
+    {
+      "assembly": "973c32h01pr2557",
+      "reason": "LDraw shortcut 76382p7l's component 973p7l has no Rebrickable part"
+    },
+    {
+      "assembly": "973c32h01pr2998",
+      "reason": "LDraw shortcut 76382p8r's component 973p8r has no Rebrickable part"
+    },
+    {
+      "assembly": "973c32h01pr5248",
+      "reason": "LDraw shortcut 76382p0042's component 973pu2 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c33h01pr3424",
+      "reason": "LDraw shortcut 76382p0k's component 973p0k has no Rebrickable part"
+    },
+    {
+      "assembly": "973c34h01pr1801",
+      "reason": "LDraw shortcut 76382pu7's component 973pu7 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c34h01pr4838",
+      "reason": "LDraw shortcut 76382puk's component 973puk has no Rebrickable part"
+    },
+    {
+      "assembly": "973c34h08pr0010",
+      "reason": "LDraw shortcut 76382p8p's component 973p8p has no Rebrickable part"
+    },
+    {
+      "assembly": "973c34h12pr1182",
+      "reason": "LDraw shortcut 76382p8g's component 973p8g has no Rebrickable part"
+    },
+    {
+      "assembly": "973c34h12pr2913",
+      "reason": "LDraw shortcut 76382pu6's component 973pu6 has no Rebrickable part"
+    },
+    {
+      "assembly": "973c38h01pr5452",
+      "reason": "LDraw shortcut 76382pue's component 973pue has no Rebrickable part"
+    },
+    {
+      "assembly": "973c38h12pr4505",
+      "reason": "LDraw shortcut 76382p9q's component 973p9q has no Rebrickable part"
+    },
+    {
+      "assembly": "973c39h02pr4795",
+      "reason": "LDraw shortcut 76382phe's component 973phe has no Rebrickable part"
+    },
+    {
+      "assembly": "973c56h56pr0160",
+      "reason": "LDraw shortcut 76382psr's component 973psr has no Rebrickable part"
+    },
+    {
+      "assembly": "973f010pr9999",
+      "reason": "LDraw shortcut 76382psm's component 973psm has no Rebrickable part"
+    },
+    {
+      "assembly": "973f017pr1418",
+      "reason": "LDraw shortcut 76382p0027's component 973ps2 has no Rebrickable part"
+    },
+    {
+      "assembly": "973g22c01h01",
+      "reason": "LDraw shortcut 16360p01's component 16000p01 has no Rebrickable part"
+    },
+    {
+      "assembly": "973g27c01h01pr2585",
+      "reason": "LDraw shortcut 16360p87's component 973p87 has no Rebrickable part"
+    },
+    {
+      "assembly": "99455",
+      "reason": "LDraw shortcut 99455's component 99535c01 has no Rebrickable part"
+    },
+    {
+      "assembly": "99499",
+      "reason": "LDraw shortcut 99499c01's component 99499 has no Rebrickable part"
+    },
+    {
+      "assembly": "997c01",
+      "reason": "LDraw shortcut 997c01's component 997 has no Rebrickable part"
+    },
+    {
+      "assembly": "997c02",
+      "reason": "LDraw shortcut 997c02's component 997 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0003c01",
+      "reason": "LDraw shortcut 3890c06's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0003c02",
+      "reason": "LDraw shortcut 3890c07's component 3890 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0004c01",
+      "reason": "LDraw shortcut u9310c08's component u9310 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0004c03",
+      "reason": "LDraw shortcut u9310c05's component u9310 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0005c01",
+      "reason": "LDraw shortcut u9310c01's component u9310 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0005c02",
+      "reason": "LDraw shortcut u9310c02's component u9310 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0005c04",
+      "reason": "LDraw shortcut u9310c04's component u9310 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0031",
+      "reason": "LDraw shortcut u9205c01's component u9205 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0041",
+      "reason": "LDraw shortcut u9204c01's component u9204 has no Rebrickable part"
+    },
+    {
+      "assembly": "fabupn0042",
+      "reason": "LDraw shortcut u9206c01's component u9206 has no Rebrickable part"
+    },
+    {
+      "assembly": "flex08c04",
+      "reason": "LDraw shortcut 342c01's component 342 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0206",
+      "reason": "LDraw shortcut u9308's component u9305 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0206a",
+      "reason": "LDraw shortcut u9307's component u9305 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0259c01",
+      "reason": "LDraw shortcut 581c01's component u9189 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0259c02",
+      "reason": "LDraw shortcut u9482c01's component u9483 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0271",
+      "reason": "LDraw shortcut 990's component u9638 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0284c02",
+      "reason": "LDraw shortcut 579c02's component 580 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0307c01",
+      "reason": "LDraw shortcut 182c01's component 182 has no Rebrickable part"
+    },
+    {
+      "assembly": "upn0384b",
+      "reason": "LDraw shortcut 245c01's component 245 has no Rebrickable part"
     }
   ]
 }
