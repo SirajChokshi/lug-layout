@@ -56,7 +56,8 @@ import type {
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
 import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
-import { buildableAsPlanned, planTally, UNCHECKED_PLAN_RULES } from "./plan-verdict.ts";
+import { notMadeRows, notMadeText } from "./plan-coverage.ts";
+import { buildableAsPlanned, planTally } from "./plan-verdict.ts";
 
 export interface PlanSheetShapes {
   partsOf(segment: PlanRowSegment, source: number): number;
@@ -432,7 +433,7 @@ export class PlanSheetService implements IPlanSheetService {
       buildable: buildableAsPlanned(plans, planId),
       issues: planTally(plans, planId),
       unmeasured: plans.unmeasuredCount(planId),
-      notChecked: UNCHECKED_PLAN_RULES.map((rule) => rule.text),
+      notChecked: notMadeRows(plans.contents(planId)).map(notMadeText),
       unchecked,
       problems,
     };

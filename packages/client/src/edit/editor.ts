@@ -3268,6 +3268,7 @@ function sameHover(a: HoverView | null, b: HoverView | null): boolean {
 }
 
 const NO_LOW_CLEARANCE: ReadonlyMap<number, PlateHeights> = new Map();
+const NO_RAISED_TRACK: ReadonlyMap<number, number> = new Map();
 const NO_PLACEMENT_POSES: ReadonlyArray<PlacementPose> = [];
 const AT_ORIGIN: Pose16 = pose16(ZETA16_ZERO, 0);
 
@@ -5349,6 +5350,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
+      this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
     }
     this.trackWorld.refreshCrossings();
     this.showMarkers();
@@ -5651,6 +5653,8 @@ export class Editor implements IEditor, IEditedWorld {
   private reportClearance(): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
+    const raised = this.trackWorld.raisedTrack();
+    this.plans.setRaisedTrack(raised.laid, raised.carriers);
     if (track.raisedCount() > 0 || track.drawingPlates > 0) this.measureTallestTrain();
     const low = this.trackWorld.measureClearance();
     if (!low) {

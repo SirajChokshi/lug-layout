@@ -254,15 +254,30 @@ export {
 } from "./layers/layer-rows.ts";
 export type { LayerTable } from "@brr/domain";
 export {
-  NOT_YET_ASSIGNED,
   UNCHECKED_PLAN_RULES,
   buildableAsPlanned,
   issueTally,
   issueTallyText,
   planTally,
+  planVerdict,
+  planVerdictReason,
+  planVerdictText,
+  type CoverageScope,
   type IssueTally,
+  type PlanVerdict,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";
+export {
+  notMadeReach,
+  notMadeSummary,
+  planCoverage,
+  type CheckedPlanRuleId,
+  type NotMadeReach,
+  type NotMadeRow,
+  type PlanCoverage,
+  type PlanRuleRow,
+  type RuleCoverage,
+} from "./plan/plan-coverage.ts";
 export { REAL_SET_TITLE, realSetsText } from "./plan/real-elements-text.ts";
 export type {
   IPlanSheetService,
