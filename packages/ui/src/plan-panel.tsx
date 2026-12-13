@@ -71,6 +71,7 @@ import {
 import { downloadBlob } from "./download.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
+import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
@@ -1047,7 +1048,7 @@ function focusItem(from: HTMLElement, item: PlanItem): void {
   attempt();
 }
 
-type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1271,22 +1272,23 @@ function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<
   );
 }
 
-function IssueRows({
+export function IssueRows({
   issues,
-  selected,
+  selection,
   currentRow,
   onShow,
   onMarkEnd,
   onMarkLoop,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
   if (issues.length === 0) return null;
+  const selected = new Set(selection.map(placementKeyText));
   return (
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
@@ -1551,7 +1553,7 @@ function RuleRow({
   seams,
   plan,
   plans,
-  selected,
+  selection,
   currentRow,
   onShow,
   onMarkEnd,
@@ -1561,7 +1563,7 @@ function RuleRow({
   readonly seams: SeamTally;
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd: MarkEnd;
@@ -1586,7 +1588,7 @@ function RuleRow({
       {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
       <IssueRows
         issues={row.issues}
-        selected={selected}
+        selection={selection}
         currentRow={currentRow}
         onShow={onShow}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
@@ -1681,7 +1683,7 @@ function PlanChecks({
     planId,
   );
   const realSets = realSetsText(plans.realSets(planId));
-  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const selected = editor.selectedPlacements();
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
   const hold = useFocusKeptOnCurrentRow(section, currentRow);
@@ -1698,7 +1700,7 @@ function PlanChecks({
     if (issue.loop) plans.markLoopIsolated(planId, issue.loop.pieces, isolated);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues" ref={section}>
+    <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID} ref={section}>
       <h3>
         Plan rules:{" "}
         <span
@@ -1717,7 +1719,7 @@ function PlanChecks({
       {verdict.kind === "waiting" && <NotMadeChecks rows={coverage.notMade} open={true} />}
       <IssueRows
         issues={coverage.unchecked}
-        selected={selected}
+        selection={selected}
         currentRow={currentRow}
         onShow={show}
       />
@@ -1731,7 +1733,7 @@ function PlanChecks({
             plans={plans}
             onMarkEnd={markEnd}
             onMarkLoop={markLoop}
-            selected={selected}
+            selection={selected}
             currentRow={currentRow}
             onShow={show}
           />
@@ -2069,8 +2071,11 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Table under layout
+              Check this layout
             </button>
+            <p className="plan-note">
+              Draws a table under everything you've laid and checks it against the plan rules.
+            </p>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>

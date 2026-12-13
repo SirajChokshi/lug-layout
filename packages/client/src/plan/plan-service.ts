@@ -203,6 +203,7 @@ export interface IPlanService {
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
   sandboxCount(): number;
+  sandboxIssues(): ReadonlyArray<PlanIssue>;
   placementCount(): number;
   placements(): PlanPlacementsView;
   materialize(): PlanStateDump;
@@ -280,6 +281,7 @@ const AISLE_NOUN = "Aisle";
 const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_SANDBOX_ISSUES: ReadonlyArray<PlanIssue> = [];
 const NO_REAL_SETS: ReadonlyArray<PlanRealSet> = [];
 const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
@@ -712,6 +714,10 @@ export class PlanService implements IPlanService {
 
   sandboxCount(): number {
     return this.evaluation.unchecked() ? 0 : this.evaluation.sandboxCount;
+  }
+
+  sandboxIssues(): ReadonlyArray<PlanIssue> {
+    return this.evaluation.unchecked() ? NO_SANDBOX_ISSUES : this.evaluation.sandboxIssues();
   }
 
   placementCount(): number {

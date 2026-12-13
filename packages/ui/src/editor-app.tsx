@@ -73,6 +73,7 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
+import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
@@ -105,6 +106,7 @@ import { SkipLinks } from "./skip-links.tsx";
 
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
+const CHECKS_HEADINGS: ReadonlyArray<string> = ["Checks"];
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -377,6 +379,21 @@ function EditorShell({
     },
     [editor, camera, play],
   );
+  const showPlan = useCallback(
+    (planId: string) => {
+      plans.activatePlan(planId);
+      chooseMode("plan");
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const rules = document.getElementById(PLAN_RULES_ID);
+          const panel = rules?.closest("details");
+          if (panel) panel.open = true;
+          rules?.scrollIntoView({ block: "start" });
+        }),
+      );
+    },
+    [plans, chooseMode],
+  );
   const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
@@ -586,6 +603,25 @@ function EditorShell({
             onEditorAction={runAction}
           />
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          {deferred.status === "loaded" ? (
+            <deferred.panels.LayoutChecks
+              editor={editor}
+              camera={camera}
+              plans={plans}
+              ready={snapshot.status === "ready"}
+              readOnly={snapshot.readOnly}
+              compact={layout !== "wide"}
+              onShowPlan={showPlan}
+            />
+          ) : (
+            <DeferredPanelsFallback
+              headings={CHECKS_HEADINGS}
+              status={deferred.status}
+              onRetry={retryDeferred}
+            />
+          )}
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
