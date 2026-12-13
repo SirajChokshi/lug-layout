@@ -118,6 +118,9 @@ jobs:
       - run: pnpm lint:boundaries
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        name: The core crates and the importer's frozen app code only tighten
+        run: pnpm lint:rust-ratchet --base HEAD^1
       - run: pnpm format:check
       - run: pnpm check:infra
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}

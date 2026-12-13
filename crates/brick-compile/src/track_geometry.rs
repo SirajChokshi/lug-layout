@@ -27,7 +27,7 @@ use crate::track_piece::{
 };
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
-    flat_polygons_of, rail_surfaces_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree,
+    flat_polygons_of, rational_to_f64, top_polygons_of, ExactMatrix, FlatPolygon, PlacementTree,
     PlanPoint, TreeLibrary,
 };
 use brick_ldraw::ldraw::header_of;
@@ -394,7 +394,7 @@ impl<'a, L: Library> Geometry<'a, L> {
             .trees
             .placement_tree(part, true)
             .map_err(|e| e.to_string())?;
-        let flat = rail_surfaces_of(&tree);
+        let flat = top_polygons_of(&tree);
         let ends = end_faces_of(&tree);
         Ok(PartFaces { tree, flat, ends })
     }
@@ -576,7 +576,7 @@ pub fn track_geometry<L: Library, V: Library>(
                     .placement_tree(&part, true)
                     .map_err(|e| e.to_string())?;
                 let ends = end_faces_of(&tree);
-                let flat = rail_surfaces_of(&tree);
+                let flat = top_polygons_of(&tree);
                 let bands: Vec<Value> = ends
                     .iter()
                     .map(|end| {
@@ -1106,7 +1106,7 @@ fn import_part<L: Library>(
             offered: None,
         };
     }
-    let flat = rail_surfaces_of(&tree);
+    let flat = top_polygons_of(&tree);
     let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
     let gate = gate_json(&flat, &faces, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
