@@ -220,6 +220,7 @@ export interface IPlanService {
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
+  setTrains(count: number): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   describeElementsWith(describe: ElementsDescriber | null): void;
   realSetsWith(lookup: RealSetLookup | null): void;
@@ -849,6 +850,12 @@ export class PlanService implements IPlanService {
     const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
     const gapChanged = evaluation.setTrainClearanceGap(gap);
     if (blocksChanged || gapChanged) this.afterChange(false);
+  }
+
+  setTrains(count: number): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    if (evaluation.setTrains(count)) this.afterChange(false);
   }
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {

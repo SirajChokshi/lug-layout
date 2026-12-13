@@ -5615,6 +5615,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? null
         : { kind: "unchecked", reason };
     this.plans.setTrainClearance(blockMap, gap);
+    this.plans.setTrains(this.railYard.trains().length);
     this.update({ trainClearance: { state: kind, trains, blocked, gap: reason, checking } });
   }
 
