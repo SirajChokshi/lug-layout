@@ -189,18 +189,36 @@ class Relations {
   }
 }
 
+const ldrawIdsByCrosswalk = new WeakMap<
+  CrosswalkFile,
+  WeakMap<ReadonlyMap<string, LdrawPartFacts>, ReadonlyMap<string, ReadonlyArray<string>>>
+>();
+
+function ldrawIdsByRebrickable(
+  crosswalk: CrosswalkFile,
+  ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const byParts = ldrawIdsByCrosswalk.get(crosswalk) ?? new WeakMap();
+  ldrawIdsByCrosswalk.set(crosswalk, byParts);
+  const known = byParts.get(ldrawParts);
+  if (known) return known;
+  const ids = new Map<string, string[]>();
+  for (const [id, entry] of Object.entries(crosswalk.parts)) {
+    if (entry.rebrickable === null || !id.startsWith(LDRAW_NAMESPACE)) continue;
+    const title = ldrawParts.get(id.slice(LDRAW_NAMESPACE.length))?.title ?? "";
+    if (title === "" || MOVED_OR_ALIAS.test(title)) continue;
+    ids.set(entry.rebrickable, [...(ids.get(entry.rebrickable) ?? []), id]);
+  }
+  byParts.set(ldrawParts, ids);
+  return ids;
+}
+
 export function ldrawPartOf(
   crosswalk: CrosswalkFile,
   ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
   rebrickable: string,
 ): string | null {
-  const ids = Object.entries(crosswalk.parts)
-    .filter(([id, entry]) => {
-      if (entry.rebrickable !== rebrickable || !id.startsWith(LDRAW_NAMESPACE)) return false;
-      const title = ldrawParts.get(id.slice(LDRAW_NAMESPACE.length))?.title ?? "";
-      return title !== "" && !MOVED_OR_ALIAS.test(title);
-    })
-    .map(([id]) => id);
+  const ids = ldrawIdsByRebrickable(crosswalk, ldrawParts).get(rebrickable) ?? [];
   const [only] = ids;
   return ids.length === 1 && only !== undefined ? only : null;
 }

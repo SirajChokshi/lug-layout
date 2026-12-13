@@ -19,6 +19,7 @@ import {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RealSetInputsFile,
   ModelFile,
   PartShape,
   PartTableFile,
@@ -237,6 +238,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
   private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
+  private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -669,6 +671,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       const { omrSets } = await this.loadIndex(lod);
       if (omrSets === undefined) return null;
       return this.json(OmrSetsFile, `${lod}/${omrSets.file}`);
+    });
+  }
+
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
+    return this.cached(this.realSetInputFiles, lod, async () => {
+      const { realSetInputs } = await this.loadIndex(lod);
+      if (realSetInputs === undefined) return null;
+      return this.json(RealSetInputsFile, `${lod}/${realSetInputs.file}`);
     });
   }
 

@@ -327,6 +327,7 @@ import {
   type CatalogItemView,
   type CheckedStuds,
   type IPlaceableCatalog,
+  type RealSetUnread,
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
 import { pinnedSourceBytes } from "../catalog/pinned-source.ts";
@@ -999,6 +1000,7 @@ export interface ModelImportView {
   readonly replaced?: ReplacedCopiesView;
   readonly noReplace?: NoReplaceView;
   readonly realElements?: RealElementsView;
+  readonly realSetUnread?: RealSetUnread;
   readonly outcome?: ReportedOutcome;
 }
 
@@ -1308,6 +1310,10 @@ const RAY_DIRECTION = 3;
 
 function listedAs(item: CatalogItemView): Pick<ModelImportView, "numbered"> {
   return item.numbered ? { numbered: item.numbered } : {};
+}
+
+function unreadRealSet(unread: RealSetUnread | null): Pick<ModelImportView, "realSetUnread"> {
+  return unread === null ? {} : { realSetUnread: unread };
 }
 
 function footprintsOverlap(a: Float64Array, b: Float64Array): boolean {
@@ -4779,6 +4785,7 @@ export class Editor implements IEditor, IEditedWorld {
           item: outcome.item.id,
           offLattice: this.offLatticeOf(imported, outcome),
           restTie: imported?.restTie ?? null,
+          ...unreadRealSet(outcome.realSetUnread),
         };
         this.recordReport(reported);
         this.registerImportedItem(
@@ -4805,6 +4812,7 @@ export class Editor implements IEditor, IEditedWorld {
           status: "checking",
           item: outcome.item.id,
           restTie: outcome.pending.restTie,
+          ...unreadRealSet(outcome.realSetUnread),
         };
         this.recordReport(checking);
         this.registerImportedItem(
@@ -5974,12 +5982,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
     const view = this.state.modelImport;
-    const noReplace = view?.item === added.item ? view.noReplace : undefined;
+    const ours = view?.item === added.item ? view : undefined;
+    const noReplace = ours?.noReplace;
+    const realSetUnread = ours?.realSetUnread;
     const listed = {
       kind: "added",
       file: file.name,
       item: added.item,
       ...(noReplace === undefined ? {} : { noReplace }),
+      ...(realSetUnread === undefined ? {} : { realSetUnread }),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
     return {
@@ -11322,10 +11333,7 @@ export class Editor implements IEditor, IEditedWorld {
     const known = this.elementCounts.known(placeable);
     if (known) return known;
     const result = this.realElements.checked(placeable);
-    return (
-      result &&
-      this.elementCounts.remember(placeable, result, this.catalog.realSetOf(placeable.group))
-    );
+    return result && this.elementCounts.remember(placeable, result, this.realElements.standIns());
   }
 
   private describeElements(ref: string): RealElementsDescription | null {
@@ -11335,7 +11343,7 @@ export class Editor implements IEditor, IEditedWorld {
     return describeRealElements(
       result,
       (code) => this.realElements.colorName(code),
-      this.catalog.realSetOf(ref),
+      this.realElements.standIns(),
     );
   }
 

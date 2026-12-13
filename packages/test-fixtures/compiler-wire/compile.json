@@ -183,7 +183,7 @@
           "name": "3001.dat",
           "title": "Brick 2 x 4"
         },
-        "record": [15185,7978],
+        "record": [15185,8646],
         "reference": "3001.dat",
         "status": "compiled"
       },
@@ -191,7 +191,7 @@
         "connectors": null,
         "file": "parts/corpus-wide.dat",
         "files": 1,
-        "glb": [23163,4124],
+        "glb": [23831,4124],
         "glyph": null,
         "glyphIssue": "seen from above it spans 20001 × 9 glyph pixels, past the 16383 a side and 16777216 in all a glyph holds",
         "header": {
@@ -201,7 +201,7 @@
           "name": "corpus-wide.dat",
           "title": "Compiler wire corpus corpus-wide.dat"
         },
-        "record": [27287,149],
+        "record": [27955,157],
         "reference": "corpus-wide.dat",
         "status": "compiled"
       },

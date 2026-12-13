@@ -11,6 +11,7 @@ export const SUBJECT = {
   member: "lug:member",
   layoutPiece: "lug:layout-piece",
   catalogItem: "lug:catalog-item",
+  officialSet: "lug:official-set",
   colour: "lug:colour",
   oldPart: "lug:old-part",
   modelSection: "lug:model-section",
@@ -133,6 +134,7 @@ export const REASON = {
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
+  realSetUnread: "lug:real-set-unread",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

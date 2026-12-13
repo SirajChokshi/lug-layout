@@ -396,8 +396,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.copyCleared]: ({ detail }) =>
     detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
+  [REASON.realSetUnread]: ({ subjects, detail }) =>
+    `its Real set check can't read set ${subjects.find(isOfficialSet)?.id ?? SOMETHING}'s inventory (${detail ?? "the inventory wasn't read"}), so it shows no Real set match; the next official set you import tries again`,
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
+
+function isOfficialSet(subject: Subject): boolean {
+  return subject.kind === SUBJECT.officialSet;
+}
 
 function sectionName(subject: Subject | undefined): string {
   return subject?.name ?? subject?.id ?? SOMETHING;
