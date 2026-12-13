@@ -5,11 +5,12 @@ import {
   type IEditor,
   type IEditorCamera,
   type IPlanService,
+  type PlacementKey,
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, type RefObject } from "react";
-import { IssueRows, selectedPlacementKeys, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -74,14 +75,14 @@ function OutsideChecks({
   issues,
   placed,
   anyPlan,
-  selected,
+  selection,
   currentRow,
   onShow,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly placed: number;
   readonly anyPlan: boolean;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
 }) {
@@ -103,7 +104,7 @@ function OutsideChecks({
       <summary className="plan-warnings">
         {title}: {counted(issues.length, "warning", "warnings")}
       </summary>
-      <IssueRows issues={issues} selected={selected} currentRow={currentRow} onShow={onShow} />
+      <IssueRows issues={issues} selection={selection} currentRow={currentRow} onShow={onShow} />
       <p className="plan-note">
         Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
         dead-end siding, which stays a warning.
@@ -134,7 +135,7 @@ export function LayoutChecks({
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
-  const selected = selectedPlacementKeys(editor);
+  const selected = editor.selectedPlacements();
   const currentRow = useRef<HTMLButtonElement>(null);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
@@ -187,7 +188,7 @@ export function LayoutChecks({
         issues={outside}
         placed={placed}
         anyPlan={regions.length > 0}
-        selected={selected}
+        selection={selected}
         currentRow={currentRow}
         onShow={show}
       />

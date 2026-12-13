@@ -1049,10 +1049,6 @@ function focusItem(from: HTMLElement, item: PlanItem): void {
 }
 
 export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
-
-export function selectedPlacementKeys(editor: IEditor): ReadonlySet<string> {
-  return new Set(editor.selectedPlacements().map(placementKeyText));
-}
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1278,20 +1274,21 @@ function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<
 
 export function IssueRows({
   issues,
-  selected,
+  selection,
   currentRow,
   onShow,
   onMarkEnd,
   onMarkLoop,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
   if (issues.length === 0) return null;
+  const selected = new Set(selection.map(placementKeyText));
   return (
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
@@ -1556,7 +1553,7 @@ function RuleRow({
   seams,
   plan,
   plans,
-  selected,
+  selection,
   currentRow,
   onShow,
   onMarkEnd,
@@ -1566,7 +1563,7 @@ function RuleRow({
   readonly seams: SeamTally;
   readonly plan: PlanRegion;
   readonly plans: IPlanService;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd: MarkEnd;
@@ -1591,7 +1588,7 @@ function RuleRow({
       {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
       <IssueRows
         issues={row.issues}
-        selected={selected}
+        selection={selection}
         currentRow={currentRow}
         onShow={onShow}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
@@ -1686,7 +1683,7 @@ function PlanChecks({
     planId,
   );
   const realSets = realSetsText(plans.realSets(planId));
-  const selected = selectedPlacementKeys(editor);
+  const selected = editor.selectedPlacements();
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
   const hold = useFocusKeptOnCurrentRow(section, currentRow);
@@ -1722,7 +1719,7 @@ function PlanChecks({
       {verdict.kind === "waiting" && <NotMadeChecks rows={coverage.notMade} open={true} />}
       <IssueRows
         issues={coverage.unchecked}
-        selected={selected}
+        selection={selected}
         currentRow={currentRow}
         onShow={show}
       />
@@ -1736,7 +1733,7 @@ function PlanChecks({
             plans={plans}
             onMarkEnd={markEnd}
             onMarkLoop={markLoop}
-            selected={selected}
+            selection={selected}
             currentRow={currentRow}
             onShow={show}
           />
