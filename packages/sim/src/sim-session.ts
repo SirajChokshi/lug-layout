@@ -25,7 +25,7 @@ export interface SimTrainLoad {
   readonly placement: TrainPlacement;
 }
 
-export interface SimRailway {
+interface SimRailway {
   readonly topology: BlockTopology;
   readonly autopilotSeed: number | null;
 }
@@ -72,7 +72,7 @@ export interface SimFrameLayout {
   readonly floats: number;
 }
 
-export function simFrameLayout(vehicles: number, trains: number, switches: number): SimFrameLayout {
+function simFrameLayout(vehicles: number, trains: number, switches: number): SimFrameLayout {
   const poseStart = 0;
   const trainEdgeStart = poseStart + vehicles * POSE_FLOATS_PER_VEHICLE;
   const trainOffsetStart = trainEdgeStart + trains;

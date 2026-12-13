@@ -3,6 +3,7 @@ import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
+  FACT_NEVER_PRODUCED,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -10,6 +11,8 @@ import {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FACT_UNVERIFIABLE_ELEMENTS,
+  FACT_EXPLAINED_NEVER_PRODUCED,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -32,7 +35,12 @@ import {
   type PlanIssue,
   type PlanPlacement,
   type PlanRegionContext,
+  sameTrainClearanceGap,
+  trainClearanceGapIssue,
+  type TrainClearanceGap,
+  type TrainBlock,
 } from "./plan-rules.ts";
+import type { ElementsDescriber } from "./real-element-issues.ts";
 import {
   BOX_PLAN_UNREADABLE,
   CARRIED_TRACK_NOT_HELD,
@@ -62,7 +70,12 @@ import {
   trackIssue,
   TrackIssueRows,
 } from "./track-issue-rows.ts";
-import { pointInRoom, unloadedIssuesInRoom, type UnloadedPoint } from "./unloaded-placements.ts";
+import {
+  leftOutIssuesInRoom,
+  pointInRoom,
+  unloadedIssuesInRoom,
+  type UnloadedPoint,
+} from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -160,6 +173,7 @@ class RegionState {
   private cachedAt = -1;
   private rowIssues = new Map<number, RowIssues>();
   private rowIssuesCtx: PlanRegionContext | null = null;
+  private rowIssuesDescribe: ElementsDescriber | null = null;
   private seamsAt = -1;
   private readonly seamIssues: number[] = [];
   private readonly seamRows: number[] = [];
@@ -232,7 +246,10 @@ class RegionState {
     runOf: RunOf,
     rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
     unloaded: ReadonlyArray<UnloadedPoint>,
+    trainGap: TrainClearanceGap | null,
+    leftOut: ReadonlyArray<UnloadedPoint>,
   ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
@@ -240,12 +257,15 @@ class RegionState {
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
-    if (this.rowIssuesCtx !== this.ctx) {
+    if (this.rowIssuesCtx !== this.ctx || this.rowIssuesDescribe !== describe) {
       this.rowIssues = new Map();
       this.rowIssuesCtx = this.ctx;
+      this.rowIssuesDescribe = describe;
     }
     const issues = [...this.ctx.footprintIssues];
+    if (trainGap !== null) issues.push(trainClearanceGapIssue(trainGap));
     unloadedIssuesInRoom(this.ctx.room, unloaded, issues);
+    leftOutIssuesInRoom(this.ctx.room, leftOut, issues);
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
@@ -253,13 +273,13 @@ class RegionState {
     const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
       if (!dependsOnOtherRows(rows, row)) {
-        const entry = this.issuesOfRow(rows, rowWrites, connections, row);
+        const entry = this.issuesOfRow(rows, rowWrites, connections, describe, row);
         kept.set(row, entry);
         for (const rowIssue of entry.issues) issues.push(rowIssue);
         continue;
       }
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
+      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -286,7 +306,7 @@ class RegionState {
       const outline = rows.outline[row] ?? null;
       const at = this.seamIssues[k] ?? 0;
       if (outline === null) return false;
-      const placement = placementOf(rows, row, runOf(row), connections);
+      const placement = placementOf(rows, row, runOf(row), connections, null);
       const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
       if (crossing === null) return false;
       issues[at] = crossing;
@@ -301,13 +321,14 @@ class RegionState {
     rows: PlanRows,
     rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
+    describe: ElementsDescriber | null,
     row: number,
   ): RowIssues {
     const written = rowWrites[row] ?? 0;
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(rows, row, null, connections), issues);
+    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
     return { issues, written };
   }
 }
@@ -333,6 +354,9 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     roadMismatchedCells: facts[at + FACT_ROAD_MISMATCHED] ?? 0,
     unmappedRebrickable: facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0,
+    neverProduced: facts[at + FACT_NEVER_PRODUCED] ?? 0,
+    explainedNeverProduced: facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
+    unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
 }
 
@@ -350,22 +374,35 @@ function lowClearanceOf(rows: PlanRows, row: number): Pick<PlanPlacement, "lowCl
   return { lowClearance: { train: rows.clearanceTrain, needPlates, hasPlates } };
 }
 
+function trainBlockOf(rows: PlanRows, row: number): Pick<PlanPlacement, "trainBlock"> {
+  const block = rows.trainBlock[row] ?? null;
+  return block ? { trainBlock: block } : {};
+}
+
+function sameBlock(a: TrainBlock | null, b: TrainBlock | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.train === b.train && a.piece === b.piece && a.proved === b.proved;
+}
+
 function placementOf(
   rows: PlanRows,
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
   connections: ConnectionCheck | null,
+  describe: ElementsDescriber | null,
 ): PlanPlacement {
   const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
+  const ref = rows.refOf(row);
   return {
     key,
-    ref: rows.refOf(row),
+    ref,
     label: rows.labelOf(row),
     unsupported: rows.unsupported[row] === NOT_HELD,
     carriedTrackUnsupported: rows.unsupported[row] === CARRIED_TRACK_NOT_HELD,
     ...lowClearanceOf(rows, row),
+    ...trainBlockOf(rows, row),
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
     run,
@@ -376,6 +413,7 @@ function placementOf(
         : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
+    realElements: describe === null ? null : describe(ref),
     box: {
       minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
       minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
@@ -449,6 +487,9 @@ export class PlanEvaluation {
   private readonly lowClearanceSources = new Map<number, ReadonlyMap<number, PlateHeights>>();
   private readonly raisedRows = new Set<number>();
   private readonly raisedSources = new Map<number, ReadonlyMap<number, number>>();
+  private readonly trainBlockRows = new Set<number>();
+  private readonly trainBlockSources = new Map<number, ReadonlyMap<number, TrainBlock>>();
+  private trainGap: TrainClearanceGap | null = null;
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -461,7 +502,9 @@ export class PlanEvaluation {
   private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
   private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private describe: ElementsDescriber | null = null;
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
+  private leftOut: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -469,6 +512,12 @@ export class PlanEvaluation {
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.connections = connections;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.describe = describe;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
   }
@@ -497,7 +546,9 @@ export class PlanEvaluation {
     const state = this.state(region);
     return (
       this.unloadedCount(region) +
+      this.leftOutCount(region) +
       state.ctx.footprintIssues.length +
+      (this.trainGap === null ? 0 : 1) +
       state.bomIssueCount() +
       state.rowIssueCount +
       state.trackCount
@@ -537,7 +588,10 @@ export class PlanEvaluation {
       this.runOf,
       this.rowWrites,
       this.connections,
+      this.describe,
       this.unloaded,
+      this.trainGap,
+      this.leftOut,
     );
   }
 
@@ -552,9 +606,27 @@ export class PlanEvaluation {
     return count;
   }
 
+  leftOutCount(region: number): number {
+    const { room } = this.state(region).ctx;
+    const leftOut = this.leftOut;
+    let count = 0;
+    for (let i = 0; i < leftOut.length; i++) {
+      const point = leftOut[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
+  }
+
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
     if (points.length === 0 && this.unloaded.length === 0) return;
     this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.leftOut.length === 0) return;
+    this.leftOut = points;
     for (const state of this.regions) state.issueVersion++;
     this.version++;
   }
@@ -818,6 +890,51 @@ export class PlanEvaluation {
     return true;
   }
 
+  setTrainClearance(segment: number, sources: ReadonlyMap<number, TrainBlock>): boolean {
+    const known = this.trainBlockSources.get(segment);
+    if (known && known.size === sources.size) {
+      let same = true;
+      for (const [source, block] of sources) {
+        if (!sameBlock(known.get(source) ?? null, block)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return false;
+    }
+    this.trainBlockSources.set(segment, new Map(sources));
+    const rows = this.rows;
+    const wanted = new Map<number, TrainBlock>();
+    for (const [source, block] of sources) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, block);
+    }
+    for (const row of this.trainBlockRows) {
+      if (rows.segment[row] === segment && !wanted.has(row)) this.rewriteTrainBlock(row, null);
+    }
+    for (const [row, block] of wanted) {
+      if (!sameBlock(rows.trainBlock[row] ?? null, block)) this.rewriteTrainBlock(row, block);
+    }
+    this.version++;
+    return true;
+  }
+
+  setTrainClearanceGap(gap: TrainClearanceGap | null): boolean {
+    if (sameTrainClearanceGap(this.trainGap, gap)) return false;
+    this.trainGap = gap;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
+    return true;
+  }
+
+  private rewriteTrainBlock(row: number, block: TrainBlock | null): void {
+    if (block) this.trainBlockRows.add(row);
+    else this.trainBlockRows.delete(row);
+    const wasUnreadable = this.beginRewrite(row);
+    this.rows.trainBlock[row] = block;
+    this.endRewrite(row, wasUnreadable);
+  }
+
   private heightsOf(row: number): PlateHeights {
     return {
       needPlates: this.rows.clearanceNeed[row] ?? NO_LOW_CLEARANCE,
@@ -1066,6 +1183,7 @@ export class PlanEvaluation {
     this.unsupportedRows.clear();
     this.lowClearanceRows.clear();
     this.raisedRows.clear();
+    this.trainBlockRows.clear();
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
       state.insideCount = 0;
@@ -1127,6 +1245,11 @@ export class PlanEvaluation {
       this.rows.clearanceHas[row] = low.hasPlates;
       this.lowClearanceRows.add(row);
     }
+    const block = this.trainBlockSources.get(segment)?.get(source);
+    if (block) {
+      this.rows.trainBlock[row] = block;
+      this.trainBlockRows.add(row);
+    }
     this.regionsIn[row] = 0;
     this.flagged[row] = 0;
     for (let r = 0; r < this.regions.length; r++) {
@@ -1153,6 +1276,7 @@ export class PlanEvaluation {
   private removeRow(row: number): void {
     this.noteWritten(row);
     this.lowClearanceRows.delete(row);
+    this.trainBlockRows.delete(row);
     if (this.rows.boxState[row] === BOX_PLAN_UNREADABLE) {
       this.planUnreadableCount--;
       this.rows.remove(row);

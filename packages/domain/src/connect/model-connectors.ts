@@ -9,7 +9,7 @@ import {
   oppositeAxis,
   type ConnectorTable,
 } from "./connector-table.ts";
-import { SIXTEENTHS_PER_LDU, ZETA16_COEFFICIENT_COUNT } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, ZETA16_COEFFICIENT_COUNT, type Pose16 } from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import {
   MATE_PASS_MODEL,
@@ -35,6 +35,26 @@ import {
 } from "./submodel-frames.ts";
 
 export const NO_INSTANCE = -1;
+export const WORLD_TRACK_RUN = -1;
+
+export interface ModelTrackPiece {
+  readonly ends: ReadonlyArray<Pose16>;
+  readonly yPlates: number;
+  readonly run: number;
+  readonly instance: number;
+}
+
+export interface ModelTrackPieces {
+  readonly count: number;
+  readonly runCount: number;
+  readonly endStart: Int32Array;
+  readonly heading: Uint8Array;
+  readonly position: Int32Array;
+  readonly yPlates: Int32Array;
+  readonly run: Int32Array;
+  readonly instance: Int32Array;
+}
+
 export const REGION_MIN_X = 0;
 export const REGION_MIN_Y = 1;
 export const REGION_MIN_Z = 2;
@@ -196,6 +216,48 @@ function exactTrackEnds(ends: ReadonlyArray<TrackEnd>): TrackEnds {
     }
   }
   return { heading, position, yPlates, instance };
+}
+
+function exactTrackPieces(pieces: ReadonlyArray<ModelTrackPiece>): ModelTrackPieces {
+  const endStart = new Int32Array(pieces.length + 1);
+  pieces.forEach((piece, k) => {
+    endStart[k + 1] = (endStart[k] ?? 0) + piece.ends.length;
+  });
+  const ends = endStart[pieces.length] ?? 0;
+  const heading = new Uint8Array(ends);
+  const position = new Int32Array(ends * ZETA16_COEFFICIENT_COUNT);
+  const yPlates = new Int32Array(pieces.length);
+  const run = new Int32Array(pieces.length);
+  const instance = new Int32Array(pieces.length).fill(NO_INSTANCE);
+  let runCount = 0;
+  pieces.forEach((piece, k) => {
+    if (!Number.isInteger(piece.run) || piece.run < WORLD_TRACK_RUN) {
+      throw new RangeError(`track piece ${k} names run ${piece.run}, not a run index`);
+    }
+    if (!Number.isInteger(piece.instance) || piece.instance < NO_INSTANCE) {
+      throw new RangeError(
+        `track piece ${k} names instance ${piece.instance}, not an instance index`,
+      );
+    }
+    yPlates[k] = piece.yPlates;
+    run[k] = piece.run;
+    instance[k] = piece.instance;
+    runCount = Math.max(runCount, piece.run + 1);
+    piece.ends.forEach((end, c) => {
+      const at = (endStart[k] ?? 0) + c;
+      heading[at] = end.heading;
+      for (let n = 0; n < ZETA16_COEFFICIENT_COUNT; n++) {
+        const coefficient = Number(end.position[n] ?? 0n);
+        if (Math.abs(coefficient) >= INT32_LIMIT) {
+          throw new RangeError(
+            `track piece ${k} end ${c} has coefficient ${coefficient}, beyond int32 studs`,
+          );
+        }
+        position[at * ZETA16_COEFFICIENT_COUNT + n] = coefficient;
+      }
+    });
+  });
+  return { count: pieces.length, runCount, endStart, heading, position, yPlates, run, instance };
 }
 
 function doubled<A extends Uint8Array | Uint16Array | Uint32Array | Int32Array | Float64Array>(
@@ -578,6 +640,7 @@ export class ModelConnectors {
     readonly trackYPlates: Int32Array,
     readonly trackInstance: Int32Array,
     readonly instanceStart: Int32Array,
+    readonly trackPieces: ModelTrackPieces,
     readonly transient = false,
   ) {}
 
@@ -719,6 +782,7 @@ export class ModelConnectors {
       this.trackYPlates,
       this.trackInstance,
       instanceStart,
+      this.trackPieces,
       true,
     );
   }
@@ -728,6 +792,7 @@ export class ModelConnectors {
     instances: PartInstances,
     mating: SnapMating,
     trackEnds: ReadonlyArray<TrackEnd> = [],
+    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
     let total = 0;
     let withoutConnectors = 0;
@@ -857,6 +922,7 @@ export class ModelConnectors {
       track.yPlates,
       track.instance,
       instanceStart,
+      exactTrackPieces(trackPieces),
     );
   }
 }

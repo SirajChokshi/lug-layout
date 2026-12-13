@@ -46,6 +46,7 @@ export class AimedBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
@@ -57,6 +58,7 @@ export class AimedBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;

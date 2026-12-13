@@ -7,11 +7,14 @@ import {
   MM_PER_STUD,
   OBSTACLE_KINDS,
   UNSTATED_OBSTACLE_KIND,
+  REAL_SET_TITLE,
   cmText,
-  issueTally,
+  realSetsText,
   issueTallyText,
+  planTally,
   lduFromMm,
   loopKey,
+  lowestFreePlanName,
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
@@ -23,6 +26,9 @@ import {
   planVerdictText,
   roomOriginCentredOn,
   studsText,
+  shortTableTypes,
+  tableNeeds,
+  tableShortText,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -63,8 +69,10 @@ import {
   type RefObject,
 } from "react";
 import { downloadBlob } from "./download.ts";
+import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
@@ -393,11 +401,6 @@ function PlanItems({
   );
 }
 
-function tallyClass({ errors, warnings }: IssueTally): string {
-  if (errors > 0) return "plan-errors";
-  return warnings > 0 ? "plan-warnings" : "plan-ok";
-}
-
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
   return `${active.name} · ${planVerdictText(planVerdict(plans, active.id))}`;
@@ -424,7 +427,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: `Plan ${plans.plans().length + 1}`,
+            name: lowestFreePlanName(plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -1312,6 +1315,34 @@ function IssueRows({
   );
 }
 
+const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
+
+function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return null;
+  const types = plans.tableTypes();
+  if (tableNeeds(region, types).types.length === 0) return null;
+  const short = shortTableTypes(region, types);
+  const counts = { errors: 0, warnings: short.length };
+  return (
+    <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
+      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+      {checkWords(TABLES_OWNED, short.length)}
+      {short.length > 0 && (
+        <ul className="plan-issues">
+          {short.map((need) => (
+            <li key={need.typeId} data-rule="tablesOwned" data-severity="warning">
+              <span className="plan-issue">
+                <SeverityTag severity="warning" /> {tableShortText(need)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 function StaleLoops({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
   const stale = plans.isolatedLoops(plan.id).filter((loop) => loop.stale);
   if (stale.length === 0) return null;
@@ -1639,7 +1670,7 @@ function PlanChecks({
   const planId = plan.id;
   const coverage = planCoverage(plans, planId);
   const { verdict } = coverage;
-  const tally = issueTally(plans.issues(planId));
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const seams = plans.seamTally(planId);
@@ -1649,6 +1680,7 @@ function PlanChecks({
     VERDICT_HOLD_MS,
     planId,
   );
+  const realSets = realSetsText(plans.realSets(planId));
   const selected = new Set(editor.selectedPlacements().map(placementKeyText));
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
@@ -1704,9 +1736,15 @@ function PlanChecks({
             onShow={show}
           />
         ))}
+        <TablesOwned plans={plans} planId={planId} />
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
+          </li>
+        )}
+        {realSets !== null && (
+          <li className="plan-note" data-real-sets={plans.realSets(planId).length}>
+            {REAL_SET_TITLE}: {realSets}
           </li>
         )}
       </ul>
@@ -1761,6 +1799,7 @@ function ActivePlan({
   readonly readOnly: boolean;
   readonly armedType: number | null;
 }) {
+  const printRequest = usePrintRequest();
   return (
     <>
       <PlanEdits readOnly={readOnly}>
@@ -1821,10 +1860,19 @@ function ActivePlan({
             · {plans.unloadedCount(plan.id)} not loaded
           </span>
         )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
+        </button>
+        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
+          Print sheets
         </button>
         <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan
@@ -1874,40 +1922,46 @@ function PlanFiles({
     if (!file) return;
     void file
       .arrayBuffer()
-      .then((buffer) => editor.openPlan(new Uint8Array(buffer)))
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         field.value = "";
       });
   };
   return (
-    <div className="plan-actions" role="group" aria-label="Plan files">
-      {plan && (
+    <>
+      <div className="plan-actions" role="group" aria-label="Plan files">
+        {plan && (
+          <button
+            type="button"
+            data-action="save-plan"
+            disabled={!ready}
+            onClick={() => onSave(plan.id)}
+          >
+            Save plan file
+          </button>
+        )}
         <button
           type="button"
-          data-action="save-plan"
-          disabled={!ready}
-          onClick={() => onSave(plan.id)}
+          data-action="open-plan"
+          disabled={!ready || readOnly}
+          onClick={() => input.current?.click()}
         >
-          Save plan file
+          Open plan file
         </button>
-      )}
-      <button
-        type="button"
-        data-action="open-plan"
-        disabled={!ready || readOnly}
-        onClick={() => input.current?.click()}
-      >
-        Open plan file
-      </button>
-      <input
-        ref={input}
-        className="world-import"
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="Open a .brrplan.zip plan file"
-        onChange={onOpen}
-      />
-    </div>
+        <input
+          ref={input}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Open a .brrplan.zip plan file"
+          onChange={onOpen}
+        />
+      </div>
+      <p className="plan-file-note">
+        A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
+        Trains, notes and table types stay in the world file (Export .brr.zip).
+      </p>
+    </>
   );
 }
 
@@ -1955,6 +2009,12 @@ export function PlanPanel({
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
+  }
+  const printRequests = usePrintRequest().count;
+  const [openedForPrint, setOpenedForPrint] = useState(printRequests);
+  if (printRequests !== openedForPrint) {
+    setOpenedForPrint(printRequests);
+    setOpen(true);
   }
   return (
     <details

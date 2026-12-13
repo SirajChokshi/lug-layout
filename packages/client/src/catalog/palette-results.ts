@@ -2,6 +2,7 @@ import type { BundleSearchHit } from "@brr/schema/catalog-api";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { CatalogSearchStatus, CatalogSearchView } from "./catalog-search.ts";
 import type { LibraryQuery } from "./library-query.ts";
+import type { MatchQuality } from "./search-text.ts";
 import {
   PALETTE_CATEGORIES,
   type PaletteEntry,
@@ -9,6 +10,8 @@ import {
   type PaletteHit,
   type PaletteIndex,
 } from "./palette-index.ts";
+
+const REMOTE_QUALITY: MatchQuality = "prefix";
 
 export interface PaletteResults {
   readonly hits: ReadonlyArray<PaletteHit>;
@@ -63,6 +66,7 @@ function merged(
       entry: located.entry,
       items: [...(existing?.items ?? []), located.item],
       score: existing?.score ?? 0,
+      quality: existing?.quality ?? REMOTE_QUALITY,
     });
   }
   return { hits: [...hits.values()], remoteOnly };

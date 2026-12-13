@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WASM_PARITY_INPUTS, wasmParityInputFiles, wasmParityKey } from "./parity-key.ts";
 
@@ -11,16 +11,20 @@ const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
 const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
 const CARGO_BUILD_COMMAND = "cargo build ";
+const CARGO_PROGRAM = "cargo";
 const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
-  "${{ steps.inputs.outputs.changed == 'true' && (github.event_name != 'pull_request' || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
+  "${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}";
 const REUSE_CONDITION =
-  "${{ github.event_name == 'pull_request' && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
+  "${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}";
 const RECORD_CONDITION =
   "${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
 const CHECK_COMMANDS = ["pnpm ", "cargo "];
 const UNKNOWN_OPTION = "--only-load-modules";
+const OPTIONS_REACHED = "options reached ";
+const ENTRIES_VARIABLE = "WASM_PARITY_ENTRIES";
+const LOADING_TIMEOUT_MS = 30_000;
 const BUILT_OR_PINNED_OUTPUTS = [".cache/", "target/", "packages/engine-wasm/dist/"];
 const UNLISTED_FILE = "README.md";
 const CACHE_PATH_LINE = /^ +(?:path: )?\.cache\//mu;
@@ -43,6 +47,17 @@ registerHooks({
     return nextLoad(url, context);
   },
 });
+`;
+
+const LOAD_EACH_ENTRY = `
+for (const entry of JSON.parse(process.env.${ENTRIES_VARIABLE})) {
+  try {
+    await import(entry);
+  } catch (error) {
+    if (error?.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION") throw error;
+    process.stdout.write("${OPTIONS_REACHED}" + entry + "\\n");
+  }
+}
 `;
 
 function repoPath(path: string): string {
@@ -68,6 +83,98 @@ function gatedCommands(): ReadonlyArray<string> {
     .map(commandOf);
 }
 
+type ExpressionValue = string | boolean;
+type ExpressionContext = Readonly<Record<string, string>>;
+
+function isTruthy(value: ExpressionValue): boolean {
+  return value !== false && value !== "";
+}
+
+function evaluateExpression(expression: string, context: ExpressionContext): ExpressionValue {
+  const body = /^\$\{\{(?<body>.*)\}\}$/su.exec(expression.trim())?.groups?.["body"] ?? expression;
+  const tokens = [
+    ...body.matchAll(/\s*(?<token>'[^']*'|==|!=|&&|\|\||!|\(|\)|,|[A-Za-z_][\w.-]*)/gu),
+  ].map((match) => match.groups?.["token"] ?? "");
+  let position = 0;
+  const peek = (): string | undefined => tokens[position];
+  const take = (expected?: string): string => {
+    const token = tokens[position++];
+    if (token === undefined || (expected !== undefined && token !== expected)) {
+      throw new Error(`unexpected ${token ?? "end"} in ${expression}`);
+    }
+    return token;
+  };
+  const primary = (): ExpressionValue => {
+    const token = take();
+    if (token.startsWith("'")) return token.slice(1, -1);
+    if (token === "(") {
+      const value = or();
+      take(")");
+      return value;
+    }
+    if (peek() === "(") {
+      take("(");
+      const args: ExpressionValue[] = [or()];
+      while (peek() === ",") {
+        take(",");
+        args.push(or());
+      }
+      take(")");
+      if (token !== "startsWith") throw new Error(`unknown function ${token}`);
+      return String(args[0]).toLowerCase().startsWith(String(args[1]).toLowerCase());
+    }
+    return context[token] ?? "";
+  };
+  const unary = (): ExpressionValue => {
+    if (peek() !== "!") return primary();
+    take("!");
+    return !isTruthy(unary());
+  };
+  const comparison = (): ExpressionValue => {
+    const left = unary();
+    const operator = peek();
+    if (operator !== "==" && operator !== "!=") return left;
+    take();
+    const equal = String(left).toLowerCase() === String(unary()).toLowerCase();
+    return operator === "==" ? equal : !equal;
+  };
+  const and = (): ExpressionValue => {
+    let value = comparison();
+    while (peek() === "&&") {
+      take();
+      const right = comparison();
+      value = isTruthy(value) ? right : value;
+    }
+    return value;
+  };
+  const or = (): ExpressionValue => {
+    let value = and();
+    while (peek() === "||") {
+      take();
+      const right = and();
+      value = isTruthy(value) ? value : right;
+    }
+    return value;
+  };
+  const value = or();
+  if (position !== tokens.length) throw new Error(`trailing ${peek()} in ${expression}`);
+  return value;
+}
+
+function workflowEnvExpression(name: string): string {
+  const expression = new RegExp(`^ {2}${name}: (?<expression>.+)$`, "mu").exec(
+    readRepoFile(".github/workflows/ci.yml"),
+  )?.groups?.["expression"];
+  if (expression === undefined) throw new Error(`ci.yml sets no workflow env ${name}`);
+  return expression;
+}
+
+function stepConditionWhere(matches: (step: string) => boolean, label: string): string {
+  const condition = ciSteps().filter(matches).map(conditionOf)[0];
+  if (condition === undefined || condition === null) throw new Error(`no ${label} step with an if`);
+  return condition;
+}
+
 function readRepoFile(path: string): string {
   return readFileSync(join(repoRoot, path), "utf8");
 }
@@ -78,9 +185,9 @@ function trackedFilesUnder(path: string): ReadonlyArray<string> {
 
 function gatedJobSteps(): ReadonlyArray<string> {
   const jobs = readRepoFile(".github/workflows/ci.yml").split(/\n(?= {2}[a-z0-9-]+:\n)/u);
-  const gated = jobs.find((job) => job.includes(`if: ${PARITY_GATE}`));
-  if (gated === undefined) throw new Error("no ci.yml job holds the parity gate");
-  const steps = gated.split(/\n(?= {6}- )/u).slice(1);
+  const gated = jobs.filter((job) => job.includes(`if: ${PARITY_GATE}`));
+  if (gated.length === 0) throw new Error("no ci.yml job holds the parity gate");
+  const steps = gated.flatMap((job) => job.split(/\n(?= {6}- )/u).slice(1));
   const actionSteps = steps.flatMap((step) => {
     const action = /^ +(?:- )?uses: \.\/(?<path>\.github\/actions\/[^\s@]+)$/mu.exec(step)
       ?.groups?.["path"];
@@ -167,17 +274,23 @@ const ENGINE_PACKAGE = "packages/engine-wasm";
 function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
   if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
   const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
-  const crates = String(manifest.scripts.build)
+  const builds = String(manifest.scripts.build)
     .split("&&")
     .map((command) => command.trim())
-    .filter((command) => command.startsWith(CARGO_BUILD_COMMAND))
-    .flatMap((command) =>
-      [...command.matchAll(/ -p (?<crate>\S+)/gu)].map(
-        (match) => match.groups?.["crate"] ?? command,
-      ),
-    );
+    .flatMap((command) => {
+      const program = /^(?<program>\S+) build /u.exec(command)?.groups?.["program"];
+      return program === undefined ? [] : [{ program, command }];
+    });
+  const crates = builds.flatMap(({ command }) =>
+    [...command.matchAll(/ -p (?<crate>\S+)/gu)].map((match) => match.groups?.["crate"] ?? command),
+  );
+  if (crates.length === 0) throw new Error(`${ENGINE_PACKAGE}'s build script runs no cargo build`);
+  const wrappers = builds
+    .filter(({ program }) => program !== CARGO_PROGRAM)
+    .map(({ program }) => repoPath(resolve(repoRoot, ENGINE_PACKAGE, program)));
   return [
     ENGINE_PACKAGE,
+    ...wrappers,
     ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
   ];
 }
@@ -205,24 +318,65 @@ function e2eScript(name: string): ScriptRun {
   return { nodeFlags: words.slice(1, -1), entry: join(repoRoot, E2E_PACKAGE, entry) };
 }
 
-function filesLoadedBy({ nodeFlags, entry }: ScriptRun): { files: string[]; stderr: string } {
+function repoPathsOutsideNodeModules(urls: ReadonlyArray<string>): ReadonlyArray<string> {
+  return urls
+    .map((url) => repoPath(fileURLToPath(url)))
+    .filter((path) => !path.split("/").includes("node_modules"));
+}
+
+interface LoadedFiles {
+  readonly files: ReadonlySet<string>;
+  readonly optionsReached: ReadonlySet<string>;
+  readonly stderr: string;
+}
+
+function filesLoadedBySameFlags(nodeFlags: ReadonlyArray<string>, entries: ReadonlyArray<string>) {
   const run = spawnSync(
     process.execPath,
     [
       "--import",
       `data:text/javascript,${encodeURIComponent(RECORD_LOADED_FILES)}`,
       ...nodeFlags,
-      entry,
+      "--input-type=module",
+      "--eval",
+      LOAD_EACH_ENTRY,
+      "--",
       UNKNOWN_OPTION,
     ],
-    { cwd: join(repoRoot, E2E_PACKAGE), encoding: "utf8" },
+    {
+      cwd: join(repoRoot, E2E_PACKAGE),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [ENTRIES_VARIABLE]: JSON.stringify(entries.map((entry) => pathToFileURL(entry).href)),
+      },
+    },
   );
-  const files = run.stdout
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((url) => repoPath(fileURLToPath(url)))
-    .filter((path) => !path.split("/").includes("node_modules"));
-  return { files, stderr: run.stderr };
+  const lines = run.stdout.split("\n").filter((line) => line !== "");
+  return {
+    files: repoPathsOutsideNodeModules(lines.filter((line) => !line.startsWith(OPTIONS_REACHED))),
+    optionsReached: repoPathsOutsideNodeModules(
+      lines
+        .filter((line) => line.startsWith(OPTIONS_REACHED))
+        .map((line) => line.slice(OPTIONS_REACHED.length)),
+    ),
+    stderr: run.stderr,
+  };
+}
+
+function filesLoadedBy(runs: ReadonlyArray<ScriptRun>): LoadedFiles {
+  const byFlags = Map.groupBy(runs, ({ nodeFlags }) => nodeFlags.join(" "));
+  const loaded = [...byFlags.values()].map((sameFlags) =>
+    filesLoadedBySameFlags(
+      sameFlags[0]?.nodeFlags ?? [],
+      sameFlags.map(({ entry }) => entry),
+    ),
+  );
+  return {
+    files: new Set(loaded.flatMap(({ files }) => files)),
+    optionsReached: new Set(loaded.flatMap(({ optionsReached }) => optionsReached)),
+    stderr: loaded.map(({ stderr }) => stderr).join(""),
+  };
 }
 
 function defaultPathsOf(entry: string): ReadonlyArray<string> {
@@ -305,37 +459,43 @@ describe("the WASM parity key", () => {
     ).toEqual([]);
   });
 
-  it("hashes every repository module and data file each gated CI step loads or reads", () => {
-    const commands = gatedCommands();
-    const scripts = commands
-      .filter((command) => command.startsWith(E2E_FILTER_COMMAND))
-      .map((command) => command.slice(E2E_FILTER_COMMAND.length));
-    expect(scripts.length, "ci.yml gates its parity steps on the key").toBeGreaterThan(0);
-    expect(
-      commands.filter(
-        (command) =>
-          !command.startsWith(E2E_FILTER_COMMAND) &&
-          !command.startsWith(CARGO_BUILD_COMMAND) &&
-          command !== ENGINE_BUILD_COMMAND,
-      ),
-    ).toEqual([]);
+  it(
+    "hashes every repository module and data file each gated CI step loads or reads",
+    () => {
+      const commands = gatedCommands();
+      const scripts = commands
+        .filter((command) => command.startsWith(E2E_FILTER_COMMAND))
+        .map((command) => command.slice(E2E_FILTER_COMMAND.length));
+      expect(scripts.length, "ci.yml gates its parity steps on the key").toBeGreaterThan(0);
+      expect(
+        commands.filter(
+          (command) =>
+            !command.startsWith(E2E_FILTER_COMMAND) &&
+            !command.startsWith(CARGO_BUILD_COMMAND) &&
+            command !== ENGINE_BUILD_COMMAND,
+        ),
+      ).toEqual([]);
 
-    const inputs = new Set(wasmParityInputFiles(repoRoot));
-    for (const script of scripts) {
-      const run = e2eScript(script);
-      const { files, stderr } = filesLoadedBy(run);
-      expect(stderr, `${script} loaded all its modules and reached its options`).toContain(
-        "ERR_PARSE_ARGS_UNKNOWN_OPTION",
-      );
-      expect(files).toContain(repoPath(run.entry));
-      expect(files.filter((file) => !inputs.has(file))).toEqual([]);
-      const read = defaultPathsOf(run.entry);
-      expect(read.length, `${script} reads repository data`).toBeGreaterThan(0);
-      expect(read.filter((file) => !inputs.has(file))).toEqual([]);
-    }
-  });
+      const inputs = new Set(wasmParityInputFiles(repoRoot));
+      const runs = scripts.map(e2eScript);
+      const entries = runs.map(({ entry }) => repoPath(entry));
+      const { files, optionsReached, stderr } = filesLoadedBy(runs);
+      expect(
+        entries.filter((entry) => !optionsReached.has(entry)),
+        `every gated script loaded all its modules and reached its options\n${stderr}`,
+      ).toEqual([]);
+      expect(entries.filter((entry) => !files.has(entry))).toEqual([]);
+      expect([...files].filter((file) => !inputs.has(file))).toEqual([]);
+      for (const [index, run] of runs.entries()) {
+        const read = defaultPathsOf(run.entry);
+        expect(read.length, `${scripts[index]} reads repository data`).toBeGreaterThan(0);
+        expect(read.filter((file) => !inputs.has(file))).toEqual([]);
+      }
+    },
+    LOADING_TIMEOUT_MS,
+  );
 
-  it("hashes every file the gated cargo builds depend on and every file the gated job's .cache restores are keyed on", () => {
+  it("hashes every file the gated cargo builds depend on and every file each gated job's .cache restores are keyed on", () => {
     const cargo = [...cargoBuildInputs(gatedCommands()), ...engineBuildInputs(gatedCommands())];
     const caches = cacheKeyInputs(gatedJobSteps());
     expect(cargo.length, "ci.yml gates cargo builds on the key").toBeGreaterThan(0);
@@ -344,5 +504,80 @@ describe("the WASM parity key", () => {
       "the gated job restores .cache data keyed on pinned files",
     ).toBeGreaterThan(0);
     expect(notHashed([...cargo, ...caches])).toEqual([]);
+  });
+
+  it("reuses main's pass only on a pull request or branch push that finds the marker, runs the sweeps on every other run, and records only on main", () => {
+    const sweeps = stepConditionWhere(
+      (step) => commandOf(step) === `${E2E_FILTER_COMMAND}library-bake-parity`,
+      "parity sweep",
+    );
+    const reuse = stepConditionWhere(
+      (step) => commandOf(step).startsWith("cat .cache/wasm-parity-pass/"),
+      "reuse",
+    );
+    const record = stepConditionWhere(
+      (step) => step.includes("name: Record main's pass of the WASM parity steps"),
+      "record",
+    );
+    const branchPush = workflowEnvExpression("BRANCH_PUSH");
+    const runs = {
+      pullRequest: { event: "pull_request", ref: "refs/pull/1/merge" },
+      branchPush: { event: "push", ref: "refs/heads/topic" },
+      mainPush: { event: "push", ref: "refs/heads/main" },
+      queueTail: { event: "push", ref: "refs/heads/siraj/queue-tail-1" },
+      nightly: { event: "schedule", ref: "refs/heads/main" },
+      dispatch: { event: "workflow_dispatch", ref: "refs/heads/topic" },
+    } as const;
+    const lookups = { hit: "true", miss: "false", skipped: "" } as const;
+    const outcome = (run: keyof typeof runs, lookup: keyof typeof lookups): string => {
+      const { event, ref } = runs[run];
+      const github = { "github.event_name": event, "github.ref": ref };
+      const context = {
+        ...github,
+        "env.BRANCH_PUSH": String(evaluateExpression(branchPush, github)),
+        "steps.inputs.outputs.changed": lookup === "skipped" ? "false" : "true",
+        "steps.wasm-parity-pass.outputs.cache-hit": lookups[lookup],
+      };
+      return [sweeps, reuse, record]
+        .map((condition, index) =>
+          isTruthy(evaluateExpression(condition, context))
+            ? ["sweeps", "reuse", "record"][index]
+            : "",
+        )
+        .filter((step) => step !== "")
+        .join("+");
+    };
+
+    expect({
+      pullRequestHit: outcome("pullRequest", "hit"),
+      pullRequestMiss: outcome("pullRequest", "miss"),
+      pullRequestUnchanged: outcome("pullRequest", "skipped"),
+      branchPushHit: outcome("branchPush", "hit"),
+      branchPushMiss: outcome("branchPush", "miss"),
+      branchPushUnchanged: outcome("branchPush", "skipped"),
+      mainPushHit: outcome("mainPush", "hit"),
+      mainPushMiss: outcome("mainPush", "miss"),
+      queueTailHit: outcome("queueTail", "hit"),
+      queueTailMiss: outcome("queueTail", "miss"),
+      nightlyHit: outcome("nightly", "hit"),
+      nightlyMiss: outcome("nightly", "miss"),
+      dispatchHit: outcome("dispatch", "hit"),
+      dispatchMiss: outcome("dispatch", "miss"),
+    }).toEqual({
+      pullRequestHit: "reuse",
+      pullRequestMiss: "sweeps",
+      pullRequestUnchanged: "",
+      branchPushHit: "reuse",
+      branchPushMiss: "sweeps",
+      branchPushUnchanged: "",
+      mainPushHit: "sweeps",
+      mainPushMiss: "sweeps+record",
+      queueTailHit: "sweeps",
+      queueTailMiss: "sweeps",
+      nightlyHit: "sweeps",
+      nightlyMiss: "sweeps+record",
+      dispatchHit: "sweeps",
+      dispatchMiss: "sweeps",
+    });
   });
 });

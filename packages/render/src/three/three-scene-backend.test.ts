@@ -21,20 +21,23 @@ import {
   Matrix4,
   Mesh,
   MeshStandardNodeMaterial,
-  Object3D,
   OrthographicCamera,
+  PerspectiveCamera,
   SRGBColorSpace,
   UniformNode,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
-  type BufferGeometry,
-  type PerspectiveCamera,
+  BufferGeometry,
   type Camera,
+  type Object3D,
   type DirectionalLight,
   type LineSegments,
   type Node,
   type WebGPURenderer,
+  type BufferAttribute,
+  type Material,
+  type Sphere,
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -43,6 +46,7 @@ import type {
   EdgeMarker,
   FarModelPlacement,
   FrameStats,
+  GhostVerdict,
   GuideSegment,
   LookSettings,
   NeededMeshListener,
@@ -64,7 +68,14 @@ import {
   writePerspectiveView,
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
-import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import {
+  CUE_FITS_SRGB,
+  CUE_OPEN_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -75,9 +86,11 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
+import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
+import type { PlanSelection } from "./plan-selection.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const LOOKED = new Float64Array(VIEW_FLOATS);
@@ -363,12 +376,14 @@ function drawnArrows(backend: ThreeSceneBackend, camera: Camera): InstancedBuffe
     throw new Error("no track-end arrow mesh");
   }
   camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
   mesh.onBeforeRender(
     null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
     backend["scene"],
     camera,
     mesh.geometry,
-    mesh.material,
+    material,
     arrows.group,
   );
   return mesh.geometry;
@@ -536,9 +551,27 @@ it("keeps the ghost it shows, asking for no frame, when sent the same model agai
   expect(listener.take()).toEqual([]);
   expect(backend.needsFrame()).toBe(false);
 
-  backend.setGhost(chunkOf(0));
-  expect(backend["ghost"]).not.toBe(before);
+  backend.setGhost(chunkOf(1));
+  expect(listener.take()).toEqual([
+    hold({ detailed: [1], far: [] }),
+    release({ detailed: [0], far: [] }),
+  ]);
   expect(backend.needsFrame()).toBe(true);
+});
+
+it("has the ghost hold a part it only gains and release one it only loses, and keep its meshes for the same parts in another order", () => {
+  const { backend, listener } = tieredBackend();
+  const twoParts = { detailed: [0, 1], far: [] };
+  const threeParts = { detailed: [0, 1, 4], far: [] };
+
+  backend.setGhost(chunkWith([{ part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(twoParts)]);
+  backend.setGhost(chunkWith([{ part: 4 }, { part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(threeParts), release(twoParts)]);
+  backend.setGhost(chunkWith([{ part: 0 }, { part: 1 }]));
+  expect(listener.take()).toEqual([hold(twoParts), release(threeParts)]);
+  backend.setGhost(chunkWith([{ part: 1 }, { part: 0 }]));
+  expect(listener.take()).toEqual([]);
 });
 
 function drawnEdgeMarkers(backend: ThreeSceneBackend): string[] {
@@ -752,7 +785,7 @@ function markedUp(backend: ThreeSceneBackend): void {
   const box = worldBox(0, 0, 40);
   backend.setGhost(chunkOf(1));
   backend.placeGhost(40, 0, 0, 0);
-  backend.setGhostVerdict({ tone: "refused", hit: box, precise: true });
+  backend.setGhostVerdict({ tone: "refused", hit: box, blockers: [], precise: true });
   backend.setSelectionBoxes([box]);
   backend.setIssueBoxes([worldBox(80, 0, 20)]);
   backend.setMarkers([edgeMarker(0)]);
@@ -802,6 +835,23 @@ it.each<ViewKind>(["3D view", "2D plan"])(
   },
 );
 
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws the hover outline in the %s, and hides it with the other overlays",
+  (view) => {
+    const backend = laidOut(view);
+    const plain = drawnScene(backend);
+    backend.setHoverBoxes([worldBox(0, 0, 40)]);
+    const hovered = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+
+    expect({ drawsMore: hovered.length > plain.length, hidden }).toEqual({
+      drawsMore: true,
+      hidden: plain,
+    });
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -822,10 +872,10 @@ const OPAQUE = 255;
 const TRANSLUCENT = 128;
 const TWO_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200);
 
-function stud(): StudPrimitiveAsset {
+function stud(size = 4): StudPrimitiveAsset {
   return {
     mesh: {
-      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 0, 4, 0),
+      positions: Float32Array.of(0, 0, 0, size, 0, 0, 0, size, 0),
       normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
       indices: Uint32Array.of(0, 1, 2),
     },
@@ -936,9 +986,15 @@ const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
   [0.5, 0, 0, 200, 0, -2, 0, 0, 0, 0, 1, 0],
 ];
 
-function handedChunk(): ChunkInstances {
+const HANDED_REBUILD_SHIFT_LDU = 20;
+
+function handedChunk(shiftX = 0): ChunkInstances {
   const count = HANDED_TRANSFORMS.length;
-  const matrices = Float32Array.from(HANDED_TRANSFORMS.flat());
+  const matrices = Float32Array.from(
+    HANDED_TRANSFORMS.flatMap((transform) =>
+      transform.map((value, i) => (i === TRANSLATION_X ? value + shiftX : value)),
+    ),
+  );
   return {
     originX: 0,
     originZ: 0,
@@ -976,13 +1032,15 @@ function frontFacesOutward(geometry: BufferGeometry, matrix: Matrix4): boolean {
 
 function studMatrixOf(backend: ThreeSceneBackend, mesh: StudMesh, i: number): Matrix4 {
   const bases: StudBasisTable = backend["studBases"];
-  const basis = studBasisIndexOf(mesh.studBasisAndColorIndex.getX(i)) * STUD_BASIS_FLOATS;
+  const drawnBases = mesh.geometry.getAttribute("studBasisAndColorIndex");
+  const drawnTranslations = mesh.geometry.getAttribute("studTranslations");
+  const basis = studBasisIndexOf(drawnBases.getX(i)) * STUD_BASIS_FLOATS;
   const elements = Array.from(bases.columns.subarray(basis, basis + STUD_BASIS_FLOATS));
   return new Matrix4().fromArray([
     ...elements,
-    mesh.studTranslations.getX(i),
-    mesh.studTranslations.getY(i),
-    mesh.studTranslations.getZ(i),
+    drawnTranslations.getX(i),
+    drawnTranslations.getY(i),
+    drawnTranslations.getZ(i),
     1,
   ]);
 }
@@ -1006,7 +1064,7 @@ function inwardInstances(backend: ThreeSceneBackend): string[] {
 }
 
 it.each<ChunkTier>(["near", "mid"])(
-  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks, vehicles and the ghost",
+  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks as built and as rebuilt, vehicles and the ghost",
   (tier) => {
     const backend = edgeBackend();
     backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 20) }]);
@@ -1015,9 +1073,11 @@ it.each<ChunkTier>(["near", "mid"])(
     backend.setGhost(handedChunk());
 
     backend.forceTier(tier);
+    const built = inwardInstances(backend);
+    backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU));
 
     expect(drawnMeshes(backend).length).toBeGreaterThan(0);
-    expect(inwardInstances(backend)).toEqual([]);
+    expect({ built, rebuilt: inwardInstances(backend) }).toEqual({ built: [], rebuilt: [] });
   },
 );
 
@@ -1073,12 +1133,16 @@ it("keeps edge ids when colours are appended, and refuses colours that change wh
       Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
       Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
     ),
+    new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
   expect(() =>
-    backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))),
+    backend.setColors(
+      plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT)),
+      new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+    ),
   ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
@@ -1192,19 +1256,24 @@ function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
   const glowTexture = backend["studLookups"].linearGlowTexture.value;
   const stageShown = backend["ground"]["tableShown"];
   const terms = new Set<string>();
-  ghost?.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      const nodes: Node[] = [];
-      material.emissiveNode?.traverse((node) => nodes.push(node));
-      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
-      const tints = nodes.includes(stageShown);
-      terms.add(
-        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
-      );
-    }
-  });
+  const parts = (ghost?.children ?? []).filter(
+    (child) => child !== backend["ghostOutline"] && child !== backend["ghostFootprint"],
+  );
+  for (const child of parts) {
+    child.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+      for (const material of materials) {
+        const nodes: Node[] = [];
+        material.emissiveNode?.traverse((node) => nodes.push(node));
+        const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+        const tints = nodes.includes(stageShown);
+        terms.add(
+          `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+        );
+      }
+    });
+  }
   return [...terms].toSorted();
 }
 
@@ -1290,7 +1359,7 @@ it("never mixes the past-the-stage amber into a refused ghost, on any of its par
   backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
   backend.placeGhost(160, 0, 0, 0);
   const amberWhen = (tone: "fits" | "warns" | "refused") => {
-    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    backend.setGhostVerdict({ tone, hit: null, precise: false, blockers: [] });
     return ghostStageAmber(backend);
   };
 
@@ -1371,6 +1440,52 @@ it("leaves the past-the-stage amber off each refused piece of a track drag, its 
       "red stud: amber",
     ],
   });
+});
+
+it("leaves the past-the-stage amber off a refused piece's stud by the stud's own mark when the studs don't follow the part order, and keeps it on the rest", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  const studColors = Uint16Array.of(GLOW, CHROME_SILVER, PLASTIC_RED);
+  backend.setGhost(
+    {
+      ...coloured(Uint16Array.of(PLASTIC_RED, GLOW, CHROME_SILVER)),
+      studs: {
+        count: studColors.length,
+        primitiveIndex: new Uint8Array(studColors.length),
+        colorIndex: studColors,
+        matrices: Float32Array.from(Array.from(studColors, () => IDENTITY).flat()),
+      },
+    },
+    null,
+    {
+      sprites: [],
+      parts: Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN, GHOST_PART_WARNED),
+      studs: Uint8Array.of(GHOST_PART_PLAIN, GHOST_PART_WARNED, GHOST_PART_REFUSED),
+    },
+  );
+  backend.placeGhost(160, 0, 0, 0);
+  backend.setGhostVerdict(null);
+
+  expect(
+    ghostInstanceAmber(backend)
+      .map(
+        ({ color, kind, amber }) =>
+          `${COLOR_NAMES.get(color)} ${kind}: ${amber ? "amber" : "no amber"}`,
+      )
+      .toSorted(),
+  ).toEqual([
+    "chrome part: amber",
+    "chrome stud: amber",
+    "glow part: amber",
+    "glow stud: amber",
+    "red part: no amber",
+    "red stud: no amber",
+  ]);
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
@@ -1471,6 +1586,44 @@ it("outlines every selected box with a wide white halo under a narrower selectio
   expect(strokes.flat().some(({ srgb }) => srgb === CUE_OPEN_SRGB.toString(16))).toBe(false);
 });
 
+function instancesOf(mesh: Mesh): number {
+  return mesh.geometry instanceof InstancedBufferGeometry ? mesh.geometry.instanceCount : 0;
+}
+
+it("in the 2D plan, fills and outlines every selected box's own footprint rather than one box around them all", () => {
+  const backend = edgeBackend();
+  const boxes = [worldBox(0, 0, 20), worldBox(100, 0, 20), worldBox(700, 40, 60)];
+  const selection: PlanSelection = backend["planSelection"];
+  selection.show(true);
+  backend.setSelectionBoxes(boxes);
+  const overlay: Object3D = selection.group;
+  const [fill, halo, core] = overlay.children;
+  if (!(fill instanceof Mesh) || !(halo instanceof Mesh) || !(core instanceof Mesh)) {
+    throw new Error("no plan selection meshes");
+  }
+  const rects = fill.geometry.getAttribute("selectionBox");
+  const footprints = boxes.map((_, i) => [
+    rects.getX(i) + overlay.position.x,
+    rects.getY(i) + overlay.position.z,
+    rects.getZ(i) + overlay.position.x,
+    rects.getW(i) + overlay.position.z,
+  ]);
+
+  expect({
+    footprints,
+    haloEdges: instancesOf(halo),
+    coreEdges: instancesOf(core),
+    coreOverHalo: core.renderOrder > halo.renderOrder && halo.renderOrder > fill.renderOrder,
+  }).toEqual({
+    footprints: boxes.map((box) => [box.minX, box.minZ, box.maxX, box.maxZ]),
+    haloEdges: 12,
+    coreEdges: 12,
+    coreOverHalo: true,
+  });
+  backend.setSelectionBoxes([]);
+  expect([fill.visible, halo.visible, core.visible]).toEqual([false, false, false]);
+});
+
 it("keeps every holder under its own container, and the scene's direct children unchanged, through repeated updates", () => {
   const backend = edgeBackend();
   const model = partsAndStudAt(0, 0);
@@ -1489,6 +1642,11 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  const refused = { tone: "refused", hit: null, precise: false } as const;
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(600, 0, 20), worldBox(700, 0, 20)] });
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(700, 0, 20)] });
+  backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
+  backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -1499,7 +1657,9 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["vehicle 0", "vehicle 3"],
       ["ghost"],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1509,7 +1669,9 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       [],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1613,17 +1775,30 @@ describe("the render origin", () => {
   });
 });
 
-function ghostLooks(backend: ThreeSceneBackend): string[] {
+interface GhostLooks {
+  readonly body: ReadonlyArray<string>;
+  readonly hatched: boolean;
+  readonly footprint: string | null;
+}
+
+function ghostLooks(backend: ThreeSceneBackend): GhostLooks {
   const ghost: Object3D | undefined = backend["ghost"];
-  const looks = new Set<string>();
+  const body = new Set<string>();
   ghost?.traverse((object) => {
     if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      looks.add(`${material.color.getHexString()} ${material.emissive.getHexString()}`);
+    for (const material of [object.material].flat()) {
+      if (material instanceof Line2NodeMaterial || !("emissive" in material)) continue;
+      const lit = material as MeshStandardNodeMaterial;
+      body.add(`${lit.color.getHexString()} ${lit.emissive.getHexString()}`);
     }
   });
-  return [...looks];
+  const footprint: Object3D | null = backend["ghostFootprint"];
+  const strokes: { readonly coreSrgb: number } = backend["ghostStrokes"];
+  return {
+    body: [...body],
+    hatched: backend["ghostHatch"].value === 1,
+    footprint: footprint?.visible ? strokes.coreSrgb.toString(16) : null,
+  };
 }
 
 function ghostHitShown(backend: ThreeSceneBackend) {
@@ -1645,53 +1820,75 @@ function ghostBackend(): ThreeSceneBackend {
   return backend;
 }
 
-function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): string[] {
+function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): GhostLooks {
   const backend = ghostBackend();
   steps(backend);
   return ghostLooks(backend);
 }
 
-it("tints the ghost by its verdict, whether the verdict or the ghost came first, and untints it when the verdict clears", () => {
-  const untinted = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
+it("shows the ghost in its own colours with its footprint outlined in the verdict's ink, glows amber without a hatch when placeable with a warning, washes red and hatches it when refused, whichever came first, and clears it all when the verdict clears", () => {
+  const plain = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
   const fits = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
   });
   const mates = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "mates", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "mates", hit: null, blockers: [], precise: false });
+  });
+  const warns = ghostLooksAfter((backend) => {
+    backend.setGhost(chunkOf(0));
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false, blockers: [] });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   });
   const refusedBefore = ghostLooksAfter((backend) => {
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
     backend.setGhost(chunkOf(0));
   });
   const cleared = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
     backend.setGhostVerdict(null);
   });
+  const ownColours = ["ffffff 000000"];
+  const amberGlow = "b87a00";
 
-  expect(refusedBefore).toEqual(refusedAfter);
-  expect(cleared).toEqual(untinted);
-  expect(
-    new Set([untinted, fits, mates, refusedAfter].map((looks) => looks.join())),
-  ).toHaveProperty("size", 4);
+  expect({ plain, fits, mates, warns, refusedAfter, refusedBefore, cleared }).toEqual({
+    plain: { body: ownColours, hatched: false, footprint: null },
+    fits: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    mates: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    warns: {
+      body: [`ffffff ${amberGlow}`],
+      hatched: false,
+      footprint: CUE_WARNS_SRGB.toString(16),
+    },
+    refusedAfter: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    refusedBefore: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    cleared: { body: ownColours, hatched: false, footprint: null },
+  });
 });
 
 it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
   const backend = ghostBackend();
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   backend.setGhost(chunkOf(0));
   const beforePlaced = ghostHitShown(backend);
   backend.placeGhost(320, 0, -140, 0);
   const placed = ghostHitShown(backend);
-  backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+  backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
   const fits = ghostHitShown(backend);
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   backend.setGhost(null);
 
   expect({ beforePlaced, placed, fits, cleared: ghostHitShown(backend) }).toEqual({
@@ -1699,6 +1896,41 @@ it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
     placed: { x: 330, y: 16, z: -130, size: [20, 16, 20] },
     fits: null,
     cleared: null,
+  });
+});
+
+function blockersShown(backend: ThreeSceneBackend) {
+  const shown: ReadonlyArray<{ readonly object: Object3D }> = backend["blockerObjects"];
+  return shown.map(({ object }) => ({
+    y: object.position.y,
+    size: [object.scale.x, object.scale.y, object.scale.z],
+    inScene: object.parent !== null,
+  }));
+}
+
+it("outlines each blocker a refused verdict names, and drops the outlines when the verdict clears", () => {
+  const backend = ghostBackend();
+  const plate = { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 };
+  const piece = { minX: -320, minY: 8, minZ: -40, maxX: 0, maxY: 32, maxZ: 40 };
+  backend.setGhost(chunkOf(0));
+  backend.setGhostVerdict({
+    tone: "refused",
+    hit: HIT_CELL,
+    blockers: [plate, piece],
+    precise: false,
+  });
+  const refused = blockersShown(backend);
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [piece], precise: false });
+  const fewer = blockersShown(backend);
+  backend.setGhostVerdict(null);
+
+  expect({ refused, fewer, cleared: blockersShown(backend) }).toEqual({
+    refused: [
+      { y: 4, size: [640, 8, 640], inScene: true },
+      { y: 20, size: [320, 24, 80], inScene: true },
+    ],
+    fewer: [{ y: 20, size: [320, 24, 80], inScene: true }],
+    cleared: [],
   });
 });
 
@@ -1716,12 +1948,12 @@ it("outlines the ghost's bounds in precise mode only, whatever its tone, and kee
   const backend = ghostBackend();
   backend.setGhost(chunkOf(0));
   const magnetic = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: true });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: true });
   const refused = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: null, hit: null, precise: true });
+  backend.setGhostVerdict({ tone: null, hit: null, blockers: [], precise: true });
   backend.setGhost(chunkOf(0));
   const rebuilt = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+  backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
 
   const outlined = { centre: [10, 10, 0], size: [20, 20, 0] };
   expect({ magnetic, refused, rebuilt, back: ghostOutlineShown(backend) }).toEqual({
@@ -1741,6 +1973,7 @@ interface Rebuild {
   readonly how: string;
   readonly prepare: (backend: ThreeSceneBackend) => void;
   readonly rebuild: (backend: ThreeSceneBackend) => void;
+  readonly fresh: (backend: ThreeSceneBackend) => void;
 }
 
 interface ChunkChange {
@@ -1789,32 +2022,44 @@ function studsAndPartsAt({ voxelized, moved, turned, joined }: ChunkChange): Chu
   };
 }
 
+function placedAs(change: ChunkChange): (backend: ThreeSceneBackend) => void {
+  return (backend) => backend.setChunk(1, studsAndPartsAt(change));
+}
+
 const REBUILDS: ReadonlyArray<Rebuild> = [
   {
     how: "its part meshes arrived",
     prepare: () => undefined,
     rebuild: (backend) =>
       backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
   {
     how: "a far model changed one placeable's flags",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, voxelized: true })),
+    rebuild: placedAs({ ...AS_PLACED, voxelized: true }),
+    fresh: placedAs({ ...AS_PLACED, voxelized: true }),
   },
   {
     how: "a later part and the first stud moved",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, moved: true })),
+    rebuild: placedAs({ ...AS_PLACED, moved: true }),
+    fresh: placedAs({ ...AS_PLACED, moved: true }),
   },
   {
     how: "a far-drawn part joined the group's last run",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, joined: true })),
+    rebuild: placedAs({ ...AS_PLACED, joined: true }),
+    fresh: placedAs({ ...AS_PLACED, joined: true }),
   },
   {
     how: "a stud turned in place",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, turned: true })),
+    rebuild: placedAs({ ...AS_PLACED, turned: true }),
+    fresh: placedAs({ ...AS_PLACED, turned: true }),
   },
   {
     how: "the tier changed after a deferred rebuild",
@@ -1823,6 +2068,10 @@ const REBUILDS: ReadonlyArray<Rebuild> = [
       backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
     },
     rebuild: (backend) => backend.forceTier("mid"),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
 ];
 
@@ -1851,130 +2100,172 @@ function instancedDescendants(backend: ThreeSceneBackend): ReadonlyArray<Instanc
   return found;
 }
 
-function castShadows(backend: ThreeSceneBackend, shadows: boolean): void {
-  backend["look"] = { ...backend["look"], shadows };
+const SPHERE_SLACK_LDU = 1e-6;
+
+function drawnInstanceMatrix(
+  backend: ThreeSceneBackend,
+  mesh: InstancedMesh | StudMesh,
+  i: number,
+): Matrix4 {
+  if (mesh instanceof StudMesh) return studMatrixOf(backend, mesh, i);
+  const matrix = new Matrix4();
+  mesh.getMatrixAt(i, matrix);
+  return matrix;
 }
 
-function sphereBits(mesh: InstancedMesh | StudMesh): ReadonlyArray<number> {
-  const sphere = mesh.boundingSphere;
-  if (!sphere) throw new Error("the mesh has no bounding sphere");
-  return [sphere.center.x, sphere.center.y, sphere.center.z, sphere.radius];
-}
-
-function sameBits(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
-}
-
-function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
+function spheresHoldEveryInstance(backend: ThreeSceneBackend): boolean {
   return instancedDescendants(backend).every((mesh) => {
     if (!mesh.visible) return true;
-    const kept = sphereBits(mesh);
-    mesh.computeBoundingSphere();
-    return sameBits(kept, sphereBits(mesh));
+    const sphere = mesh.boundingSphere;
+    const local = mesh.geometry.boundingSphere;
+    if (!sphere || !local) return false;
+    const count = mesh instanceof StudMesh ? mesh.geometry.instanceCount : mesh.count;
+    return Array.from({ length: count }, (_, i) =>
+      local.clone().applyMatrix4(drawnInstanceMatrix(backend, mesh, i)),
+    ).every(
+      (instance) =>
+        instance.center.distanceTo(sphere.center) + instance.radius <=
+        sphere.radius + SPHERE_SLACK_LDU,
+    );
   });
 }
 
-describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) => {
-  it.each([false, true])(
-    "creates every object of the rebuilt chunk during the rebuild, its meshes in creation order, with shadows %s",
-    (shadows) => {
-      const backend = edgeBackend();
-      castShadows(backend, shadows);
-      backend.forceTier("mid");
-      backend.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(backend);
-      const sentinel = new Object3D();
+function instancesText(
+  attribute: BufferAttribute | InterleavedBufferAttribute | null,
+  count: number,
+): string {
+  if (!attribute) return "none";
+  return Array.from({ length: count * attribute.itemSize }, (_, k) =>
+    attribute.getComponent(Math.floor(k / attribute.itemSize), k % attribute.itemSize),
+  ).join(",");
+}
 
-      rebuild(backend);
+function verticesText(geometry: BufferGeometry): string {
+  const position = geometry.getAttribute("position");
+  return Array.from({ length: position.count }, (_, i) =>
+    [position.getX(i), position.getY(i), position.getZ(i)].join(" "),
+  ).join(",");
+}
 
-      const record = placedRecord(backend);
-      const created: number[] = [];
-      record.group.traverse((object) => created.push(object.id));
-      const meshIds = record.group.children.slice(0, record.meshCount).map((mesh) => mesh.id);
-      expect({
-        allNewer: created.every((id) => id > sentinel.id),
-        meshesInCreationOrder: meshIds.every((id, i) => i === 0 || id > (meshIds[i - 1] ?? 0)),
-      }).toEqual({ allNewer: true, meshesInCreationOrder: true });
+function chunkRowText(row: Object3D): string {
+  const shown = row.visible ? "shown" : "hidden";
+  const looks = `edge ${edgeIdOf(row)}, shadows ${String(row instanceof Mesh && row.castShadow)}/${String(row instanceof Mesh && row.receiveShadow)}`;
+  if (row instanceof StudMesh) {
+    const count = row.geometry.instanceCount;
+    return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.geometry.getAttribute("studTranslations"), count)} bases ${instancesText(row.geometry.getAttribute("studBasisAndColorIndex"), count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  if (row instanceof ColorIndexedMesh) {
+    return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} coloured ${instancesText(row.instanceColor, row.count)} indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  return `${shown} ${row.type}`;
+}
+
+function drawnChunkRows(backend: ThreeSceneBackend): ReadonlyArray<ReadonlyArray<string>> {
+  return (["near", "mid", "far"] as const).map((tier) => {
+    backend.forceTier(tier);
+    return placedRecord(backend).group.children.map(chunkRowText);
+  });
+}
+
+const COARSE_STUD_SIZE = 8;
+
+function coarseStudBackend(): ThreeSceneBackend {
+  const backend = edgeBackend();
+  backend.setFarStuds([stud(COARSE_STUD_SIZE)]);
+  return backend;
+}
+
+const TIERINGS = [
+  { tiering: "tiered", backendOf: coarseStudBackend },
+  { tiering: "untiered", backendOf: untieredBackend },
+] as const;
+
+describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fresh }) => {
+  it.each(TIERINGS)(
+    "draws, row for row in every tier, what a backend that never held the chunk before draws for it, $tiering",
+    ({ backendOf }) => {
+      const rebuilt = backendOf();
+      rebuilt.forceTier("mid");
+      rebuilt.setChunk(1, studsAndPartsAt(AS_PLACED));
+      prepare(rebuilt);
+      rebuild(rebuilt);
+      const built = backendOf();
+      built.forceTier("mid");
+      fresh(built);
+
+      expect(drawnChunkRows(rebuilt)).toEqual(drawnChunkRows(built));
     },
   );
 
-  it.each([false, true])(
-    "gives every instanced mesh and drawn state of the rebuilt chunk the bounding sphere a fresh computation gives, bit for bit, tiered or not, with shadows %s",
-    (shadows) => {
-      const tiered = edgeBackend();
-      castShadows(tiered, shadows);
-      tiered.forceTier("mid");
-      tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(tiered);
-      rebuild(tiered);
-      const untiered = untieredBackend();
-      castShadows(untiered, shadows);
-      untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(untiered);
-      rebuild(untiered);
+  it("gives every instanced mesh and drawn state of the rebuilt chunk a bounding sphere that holds every instance it draws, tiered or not", () => {
+    const tiered = edgeBackend();
+    tiered.forceTier("mid");
+    tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(tiered);
+    rebuild(tiered);
+    const untiered = untieredBackend();
+    untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(untiered);
+    rebuild(untiered);
 
-      const asRebuilt = spheresMatchRecomputation(tiered);
-      const matches = (["near", "mid", "far"] as const).map((tier) => {
-        tiered.forceTier(tier);
-        return spheresMatchRecomputation(tiered);
-      });
+    const asRebuilt = spheresHoldEveryInstance(tiered);
+    const matches = (["near", "mid", "far"] as const).map((tier) => {
+      tiered.forceTier(tier);
+      return spheresHoldEveryInstance(tiered);
+    });
 
-      expect({
-        asRebuilt,
-        tiered: matches,
-        untiered: spheresMatchRecomputation(untiered),
-      }).toEqual({
-        asRebuilt: true,
-        tiered: [true, true, true],
-        untiered: true,
-      });
-    },
-  );
-});
-
-function centred(id: string): PartAsset {
-  return {
-    ...part(id, 20),
-    boundsMin: [-10, -10, 0],
-    boundsMax: [10, 10, 0],
-    mesh: {
-      positions: Float32Array.of(-10, -10, 0, 10, -10, 0, 0, 10, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-  };
-}
-
-function signedZeroChunk(translationX: number): ChunkInstances {
-  return {
-    originX: 0,
-    originZ: 0,
-    count: 1,
-    partIndex: Uint16Array.of(0),
-    colorIndex: Uint16Array.of(0),
-    matrices: Float32Array.of(-1, -0, -0, translationX, 0, 1, 0, 0, 0, 0, 1, 0),
-    studs: NO_STUDS,
-  };
-}
-
-function signedZeroCentreX(backend: ThreeSceneBackend): ReadonlyArray<unknown> {
-  const [mesh] = instancedDescendants(backend);
-  return [Object.is(mesh?.boundingSphere?.center.x, -0), spheresMatchRecomputation(backend)];
-}
-
-it("keeps the sign of a zero in a rebuilt chunk's bounding sphere, whether the sphere is computed or reused", () => {
-  const backend = new ThreeSceneBackend();
-  backend.setPalette(palette([centred("a")]));
-  backend.setChunk(1, signedZeroChunk(0));
-  backend.setChunk(1, signedZeroChunk(-0));
-  const computed = signedZeroCentreX(backend);
-  backend.setChunk(1, signedZeroChunk(-0));
-
-  expect({ computed, reused: signedZeroCentreX(backend) }).toEqual({
-    computed: [true, true],
-    reused: [true, true],
+    expect({
+      asRebuilt,
+      tiered: matches,
+      untiered: spheresHoldEveryInstance(untiered),
+    }).toEqual({
+      asRebuilt: true,
+      tiered: [true, true, true],
+      untiered: true,
+    });
   });
 });
+
+it.each([
+  { drawing: true, settles: "after the frame that draws each rebuild" },
+  { drawing: false, settles: "after each rebuild when nothing draws" },
+])(
+  `keeps the meshes a chunk rebuild drops while the next ${String(KEPT_GENERATIONS)} rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when one more settles without them, settling $settles`,
+  ({ drawing }) => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette(palette([part("a", 20), part("b", 20)]));
+    const rebuild = (chunk: ChunkInstances): void => {
+      backend.setChunk(1, chunk);
+      if (drawing) drawnScene(backend);
+    };
+    rebuild(chunkOf(0));
+    const first = renderablesUnder(placedRecord(backend).group);
+    const watch = new DisposeWatch();
+    watch.watch(first);
+    const droppedThenKept = (): void => {
+      for (let settle = 0; settle <= KEPT_GENERATIONS; settle++) rebuild(chunkOf(1));
+    };
+    droppedThenKept();
+    const disposedWhileKept = watch.disposedAmong(first);
+    rebuild(chunkOf(0));
+    const drawnAgain = renderablesUnder(placedRecord(backend).group);
+    droppedThenKept();
+    const disposedWhileKeptAgain = watch.disposedAmong(first);
+    rebuild(chunkOf(1));
+
+    expect({
+      disposedWhileKept,
+      drawsTheKeptMeshesAgain: drawnAgain.length > 0 && drawnAgain.every((r) => first.includes(r)),
+      disposedWhileKeptAgain,
+      disposedAfterOneMore: watch.disposedAmong(first),
+    }).toEqual({
+      disposedWhileKept: [],
+      drawsTheKeptMeshesAgain: true,
+      disposedWhileKeptAgain: [],
+      disposedAfterOneMore: ["Mesh object"],
+    });
+  },
+);
 
 const SHADOWS_ONLY = {
   plastic: false,
@@ -2218,6 +2509,281 @@ it.each([
   backend.renderFrame(frameStats());
 
   expect(backend.needsFrame()).toBe(false);
+});
+
+const OPAQUE_INDEX = 0;
+const TRANSLUCENT_RED = 36;
+const ROW_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 252, 252, 252, 201, 26, 9, 0, 32, 160);
+const ROW_COLOURS_ALPHA = Uint8Array.of(OPAQUE, TRANSLUCENT, TRANSLUCENT, TRANSLUCENT);
+const ROW_Z_LDU = [0, 40, 80];
+const ROW_COLOR_INDICES = [1, 2, 3];
+const OPAQUE_Z_LDU = -200;
+const EYE_DISTANCE_LDU = 1_000;
+
+function brickWithStud(): PartAsset {
+  return {
+    ...part("brick", 20),
+    studPrimitiveIndex: Uint8Array.of(0),
+    studColors: Uint16Array.of(INHERIT_COLOR),
+    studMatrices: Float32Array.from(IDENTITY),
+  };
+}
+
+function matrixAtZ(z: number): number[] {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z];
+}
+
+interface PlacedAlongZ {
+  readonly z: number;
+  readonly color: number;
+  readonly studColor?: number;
+}
+
+function placedAlong(placed: ReadonlyArray<PlacedAlongZ>): ChunkInstances {
+  const matrices = Float32Array.from(placed.flatMap(({ z }) => matrixAtZ(z)));
+  const colorIndex = Uint16Array.from(placed, ({ color }) => color);
+  return {
+    originX: 0,
+    originZ: 0,
+    count: placed.length,
+    partIndex: new Uint16Array(placed.length),
+    colorIndex,
+    matrices,
+    studs: {
+      count: placed.length,
+      primitiveIndex: new Uint8Array(placed.length),
+      colorIndex: Uint16Array.from(placed, ({ color, studColor }) => studColor ?? color),
+      matrices,
+    },
+  };
+}
+
+function oneOpaqueAndARow(): ChunkInstances {
+  return placedAlong([
+    { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+    ...ROW_Z_LDU.map((z, i) => ({ z, color: ROW_COLOR_INDICES[i] ?? OPAQUE_INDEX })),
+  ]);
+}
+
+function drawnRow(
+  backend: ThreeSceneBackend,
+  mesh: ColorIndexedMesh,
+  eyeZ: number,
+): Array<[number, number]> {
+  const camera = new PerspectiveCamera(40, 4 / 3, 20, 100_000);
+  camera.position.set(0, EYE_DISTANCE_LDU / 4, eyeZ);
+  camera.lookAt(0, 0, ROW_Z_LDU[1] ?? 0);
+  camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    material,
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[5],
+  );
+  const placed = new Matrix4();
+  return Array.from({ length: mesh.count }, (_, i) => [
+    placed.fromArray(mesh.instanceMatrix.array, i * 16).elements[14] ?? 0,
+    mesh.instanceColorIndex.array[i] ?? -1,
+  ]);
+}
+
+it("draws a chunk's transparent parts back to front from either side, each with its own studs and colour index, and keeps an opaque part's studs in the stud stream", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB, ROW_COLOURS_ALPHA),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }],
+    ]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  const studMeshes = children.filter((child) => child instanceof StudMesh);
+  const translucent = children.find(
+    (child): child is ColorIndexedMesh =>
+      child instanceof ColorIndexedMesh &&
+      !Array.isArray(child.material) &&
+      child.material.transparent,
+  );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(
+    studMeshes.map((mesh) => ({
+      studs: mesh.geometry.instanceCount,
+      translucent: mesh.material.transparent,
+    })),
+  ).toEqual([{ studs: 1, translucent: false }]);
+  expect(translucent.geometry.index?.count).toBe(
+    (triangle(20).groups[0]?.indices.length ?? 0) + stud().mesh.indices.length,
+  );
+  expect(drawnRow(backend, translucent, EYE_DISTANCE_LDU)).toEqual([
+    [0, 1],
+    [40, 2],
+    [80, 3],
+  ]);
+  expect(drawnRow(backend, translucent, -EYE_DISTANCE_LDU)).toEqual([
+    [80, 3],
+    [40, 2],
+    [0, 1],
+  ]);
+});
+
+const ROW_SHIFT_LDU = 20;
+
+it("draws a rebuilt chunk's transparent parts back to front from the instances it holds after the rebuild", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB, ROW_COLOURS_ALPHA),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  backend.setChunk(
+    1,
+    placedAlong([
+      { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+      ...ROW_Z_LDU.map((z, i) => ({
+        z: z + ROW_SHIFT_LDU,
+        color: ROW_COLOR_INDICES[i] ?? OPAQUE_INDEX,
+      })),
+    ]),
+  );
+  const translucent = backend["chunks"]
+    .get(1)
+    ?.group.children.find(
+      (child): child is ColorIndexedMesh =>
+        child instanceof ColorIndexedMesh &&
+        !Array.isArray(child.material) &&
+        child.material.transparent,
+    );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(drawnRow(backend, translucent, -EYE_DISTANCE_LDU)).toEqual([
+    [100, 3],
+    [60, 2],
+    [20, 1],
+  ]);
+});
+
+const CHROME_INDEX = 2;
+const CHROME_LOOK_SLOT = 2;
+const CHROME_ROW_Z_LDU = [0, 40];
+const OPAQUE_TRANSLUCENT_CHROME_SRGB = Uint8Array.of(200, 0, 0, 201, 26, 9, 0xce, 0xce, 0xce);
+
+function partMeshes(backend: ThreeSceneBackend): ReadonlyArray<ColorIndexedMesh> {
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  return children.filter((child): child is ColorIndexedMesh => child instanceof ColorIndexedMesh);
+}
+
+function studsInStream(backend: ThreeSceneBackend): number {
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  return children
+    .filter((child) => child instanceof StudMesh)
+    .reduce((studs, mesh) => studs + mesh.geometry.instanceCount, 0);
+}
+
+function materialOf(mesh: ColorIndexedMesh): MeshStandardNodeMaterial {
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
+  return material as MeshStandardNodeMaterial;
+}
+
+it("keeps an opaque chrome part in a later look slot out of the blending path: its studs stay in the stud stream, its body draws without them and it keeps its order", () => {
+  const colors = plasticColors(
+    OPAQUE_TRANSLUCENT_CHROME_SRGB,
+    Uint8Array.of(OPAQUE, TRANSLUCENT, OPAQUE),
+  );
+  colors.finish[CHROME_INDEX] = finishIndexOf("chrome");
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors,
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setChunk(1, placedAlong(CHROME_ROW_Z_LDU.map((z) => ({ z, color: CHROME_INDEX }))));
+  const chrome = partMeshes(backend).find(
+    (mesh) => materialOf(mesh).metalness === FINISH_LOOKS.chrome.metalness,
+  );
+  if (!chrome) throw new Error("the chunk draws no chrome part");
+
+  expect({
+    lookSlot: backend["colorLookSlot"][CHROME_INDEX],
+    studsInStream: studsInStream(backend),
+    bodyIndices: chrome.geometry.index?.count,
+    transparent: materialOf(chrome).transparent,
+    fromFront: drawnRow(backend, chrome, EYE_DISTANCE_LDU),
+    fromBehind: drawnRow(backend, chrome, -EYE_DISTANCE_LDU),
+  }).toEqual({
+    lookSlot: CHROME_LOOK_SLOT,
+    studsInStream: CHROME_ROW_Z_LDU.length,
+    bodyIndices: triangle(20).groups[0]?.indices.length,
+    transparent: false,
+    fromFront: [
+      [0, CHROME_INDEX],
+      [40, CHROME_INDEX],
+    ],
+    fromBehind: [
+      [0, CHROME_INDEX],
+      [40, CHROME_INDEX],
+    ],
+  });
+});
+
+const TRANSLUCENT_RED_INDEX = 1;
+
+function transRedFaceWithTransRedStud(): PartAsset {
+  return {
+    ...part("trans-red-face", 20),
+    mesh: {
+      ...triangle(20),
+      groups: [{ ldrawColor: TRANSLUCENT_RED, indices: Uint32Array.of(0, 1, 2) }],
+    },
+    studPrimitiveIndex: Uint8Array.of(0),
+    studColors: Uint16Array.of(TRANSLUCENT_RED),
+    studMatrices: Float32Array.from(IDENTITY),
+  };
+}
+
+it("draws a part's translucent fixed-colour face back to front with its translucent stud in the same geometry, once, and leaves that stud out of the stud stream", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [transRedFaceWithTransRedStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB.slice(0, 6), Uint8Array.of(OPAQUE, TRANSLUCENT)),
+    ldrawColors: new Map([[TRANSLUCENT_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }]]),
+  });
+  backend.setChunk(
+    1,
+    placedAlong(
+      ROW_Z_LDU.map((z) => ({ z, color: OPAQUE_INDEX, studColor: TRANSLUCENT_RED_INDEX })),
+    ),
+  );
+  const fixed = partMeshes(backend).find((mesh) => materialOf(mesh).transparent);
+  if (!fixed) throw new Error("the chunk draws no translucent fixed-colour geometry");
+
+  expect({
+    studsInStream: studsInStream(backend),
+    fixedIndices: fixed.geometry.index?.count,
+    fromFront: drawnRow(backend, fixed, EYE_DISTANCE_LDU),
+    fromBehind: drawnRow(backend, fixed, -EYE_DISTANCE_LDU),
+  }).toEqual({
+    studsInStream: 0,
+    fixedIndices: (triangle(20).groups[0]?.indices.length ?? 0) + stud().mesh.indices.length,
+    fromFront: [
+      [0, OPAQUE_INDEX],
+      [40, OPAQUE_INDEX],
+      [80, OPAQUE_INDEX],
+    ],
+    fromBehind: [
+      [80, OPAQUE_INDEX],
+      [40, OPAQUE_INDEX],
+      [0, OPAQUE_INDEX],
+    ],
+  });
 });
 
 const RESTING_ROW = [
@@ -2525,4 +3091,360 @@ it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCam
   }
 
   expect(mismatches).toEqual([]);
+});
+
+function writtenAttributes(row: Object3D): ReadonlyArray<BufferAttribute> {
+  if (row instanceof StudMesh) return [row.studTranslations, row.studBasisAndColorIndex];
+  if (row instanceof ColorIndexedMesh) {
+    return [
+      row.instanceMatrix,
+      row.instanceColorIndex,
+      ...(row.instanceColor ? [row.instanceColor] : []),
+    ];
+  }
+  return [];
+}
+
+function ghostRows(backend: ThreeSceneBackend): ReadonlyArray<Object3D> {
+  const ghost: Object3D | undefined = backend["ghost"];
+  return ghost?.children ?? [];
+}
+
+function attributeVersions(backend: ThreeSceneBackend): ReadonlyMap<BufferAttribute, number> {
+  return new Map(
+    ghostRows(backend).flatMap((row) =>
+      writtenAttributes(row).map((attribute) => [attribute, attribute.version] as const),
+    ),
+  );
+}
+
+function sphereText(sphere: Sphere | null): string {
+  return sphere
+    ? `sphere at ${sphere.center.x},${sphere.center.y},${sphere.center.z} radius ${sphere.radius}`
+    : "no sphere";
+}
+
+function materialText(material: Material | ReadonlyArray<Material>): string {
+  return (Array.isArray(material) ? material : [material])
+    .map((one) => `${one.type} opacity ${one.opacity}`)
+    .join(", ");
+}
+
+function uploadText(row: Object3D, before: ReadonlyMap<BufferAttribute, number>): string {
+  const stale = writtenAttributes(row).filter((attribute) => {
+    const version = before.get(attribute);
+    return version !== undefined && attribute.version <= version;
+  });
+  return stale.length === 0 ? "uploaded" : `${stale.length} attributes not uploaded`;
+}
+
+function amberText(row: Object3D, count: number): string {
+  const amber: unknown = row.userData["pieceStageAmber"];
+  return amber instanceof InstancedBufferAttribute
+    ? `amber ${Array.from(amber.array.slice(0, count)).join(",")}`
+    : "no amber";
+}
+
+function drawnGhost(
+  backend: ThreeSceneBackend,
+  before: ReadonlyMap<BufferAttribute, number> = new Map(),
+): string[] {
+  const drawn: string[] = [];
+  for (const row of ghostRows(backend)) {
+    if (!row.visible) continue;
+    if (row instanceof InstancedMesh) {
+      const matrices = Array.from(row.instanceMatrix.array.slice(0, row.count * 16));
+      const colors = row.instanceColor
+        ? Array.from(row.instanceColor.array.slice(0, row.count * 3))
+        : "fixed";
+      drawn.push(
+        `${row.count} parts at ${matrices.join(",")} coloured ${String(colors)}, ${sphereText(row.boundingSphere)}, ${materialText(row.material)}, ${amberText(row, row.count)}, ${uploadText(row, before)}`,
+      );
+    } else if (row instanceof StudMesh) {
+      const count = row.geometry.instanceCount;
+      const translations = Array.from(row.studTranslations.array.slice(0, count * 3));
+      const bases = Array.from(row.studBasisAndColorIndex.array.slice(0, count));
+      drawn.push(
+        `${count} studs at ${translations.join(",")} bases ${bases.join(",")}, ${sphereText(row.boundingSphere)}, ${materialText(row.material)}, ${amberText(row, count)}, ${uploadText(row, before)}`,
+      );
+    }
+  }
+  const ghost: Object3D | undefined = backend["ghost"];
+  const marks: ReadonlyArray<readonly [string, Object3D]> = [
+    ["outline", backend["ghostOutline"]],
+    ["footprint", backend["ghostFootprint"]],
+  ];
+  for (const [name, mark] of marks) {
+    if (mark.visible && ghost && mark.parent === ghost) {
+      drawn.push(`${name} at ${mark.matrix.elements.join(",")}`);
+    }
+  }
+  return drawn;
+}
+
+function rebuiltThrough(
+  backend: ThreeSceneBackend,
+  models: ReadonlyArray<ChunkInstances>,
+): ReadonlyArray<ReadonlyArray<string>> {
+  return models.map((model) => {
+    const before = attributeVersions(backend);
+    backend.setGhost(model);
+    return drawnGhost(backend, before);
+  });
+}
+
+const PART_SPACING_LDU = 40;
+
+function partsAlong(parts: ReadonlyArray<number>): ChunkInstances {
+  return {
+    originX: 0,
+    originZ: 0,
+    count: parts.length,
+    partIndex: Uint16Array.from(parts),
+    colorIndex: new Uint16Array(parts.length),
+    matrices: Float32Array.from(
+      parts.flatMap((_, i) => [1, 0, 0, i * PART_SPACING_LDU, 0, 1, 0, 0, 0, 0, 1, 0]),
+    ),
+    studs: NO_STUDS,
+  };
+}
+
+function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
+  return {
+    originX: 0,
+    originZ: 0,
+    count: 1,
+    partIndex: Uint16Array.of(0),
+    colorIndex: Uint16Array.of(1),
+    matrices: Float32Array.from(IDENTITY),
+    studs: {
+      count: xs.length,
+      primitiveIndex: new Uint8Array(xs.length),
+      colorIndex: Uint16Array.from(xs, (_, i) => i % 2),
+      matrices: Float32Array.from(xs.flatMap((x) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0])),
+    },
+  };
+}
+
+it("draws a ghost rebuilt through models of more and fewer rows under a precise warning exactly as a fresh ghost of each model draws, its rows in the same order and its outline and footprint on its own box", () => {
+  const models = [
+    partsAlong([4]),
+    partsAlong([0, 4]),
+    MIXED,
+    chunkWith([{ part: 1, tilted: true }]),
+    chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
+    chunkWith([{ part: 2, voxelized: true }]),
+  ];
+  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true, blockers: [] };
+  const { backend } = tieredBackend();
+  backend.setGhostVerdict(preciseWarning);
+
+  const rebuilt = rebuiltThrough(backend, models);
+  const fresh = models.map((model) => {
+    const { backend: other } = tieredBackend();
+    other.setGhostVerdict(preciseWarning);
+    other.setGhost(model);
+    return drawnGhost(other);
+  });
+  const boxesOf = (name: string) =>
+    new Set(fresh.map((drawn) => drawn.find((line) => line.startsWith(`${name} at `)))).size;
+
+  expect({
+    rebuilt,
+    outlineBoxes: boxesOf("outline"),
+    footprintBoxes: boxesOf("footprint"),
+  }).toEqual({
+    rebuilt: fresh,
+    outlineBoxes: 4,
+    footprintBoxes: 3,
+  });
+});
+
+it("draws a studded ghost rebuilt through models of more and fewer studs exactly as a fresh ghost of each model draws", () => {
+  const models = [
+    partsAndStudAt(0, 0),
+    studsAlong([0, 20, 40]),
+    studsAlong([60]),
+    partsAndStudAt(0, 0),
+  ];
+  const backend = edgeBackend();
+
+  const rebuilt = rebuiltThrough(backend, models);
+  const fresh = models.map((model) => {
+    const other = edgeBackend();
+    other.setGhost(model);
+    return drawnGhost(other);
+  });
+
+  expect(rebuilt).toEqual(fresh);
+});
+
+it("disposes no geometry that shares a buffer with a chunk's meshes while the ghost outgrows its stud rows", () => {
+  const backend = edgeBackend();
+  backend.forceTier("near");
+  backend.setChunk(MIDDLE_CHUNK_KEY, partsAndStudAt(0, 0));
+  const chunks: Map<number, { readonly group: Object3D }> = backend["chunks"];
+  const chunkGroup = chunks.get(MIDDLE_CHUNK_KEY)?.group;
+  if (!chunkGroup) throw new Error("the chunk wasn't drawn");
+  const chunkBuffers = new Set<unknown>(
+    renderablesUnder(chunkGroup).flatMap(({ geometry }) => [
+      geometry.index,
+      ...Object.values(geometry.attributes),
+    ]),
+  );
+  const disposed: BufferGeometry[] = [];
+  const dispose = vi
+    .spyOn(BufferGeometry.prototype, "dispose")
+    .mockImplementation(function recorded(this: BufferGeometry) {
+      disposed.push(this);
+    });
+
+  for (const model of [
+    partsAndStudAt(0, 0),
+    studsAlong([0, 20, 40]),
+    studsAlong([0, 20, 40, 60, 80, 100, 120]),
+    partsAndStudAt(0, 0),
+  ]) {
+    backend.setGhost(model);
+  }
+  dispose.mockRestore();
+
+  expect(
+    disposed.filter(
+      (geometry) =>
+        chunkBuffers.has(geometry.index) ||
+        Object.values(geometry.attributes).some((attribute) => chunkBuffers.has(attribute)),
+    ),
+  ).toEqual([]);
+});
+
+const TRANS_RED = 36;
+const TRANSLUCENT_ALPHA = 128;
+
+function fixedColourPart(ldrawColor: number): PartAsset {
+  return {
+    ...part("a", 20),
+    mesh: {
+      positions: Float32Array.of(0, 0, 0, 20, 0, 0, 0, 20, 0),
+      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
+      groups: [{ ldrawColor, indices: Uint32Array.of(0, 1, 2) }],
+    },
+  };
+}
+
+function fixedColourBackend(ldrawColor: number): ThreeSceneBackend {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [fixedColourPart(ldrawColor)], studPrimitives: [] },
+    colors: plasticColors(Uint8Array.of(200, 0, 0), Uint8Array.of(OPAQUE)),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANS_RED, { srgb: 0xc80000, alpha: TRANSLUCENT_ALPHA }],
+    ]),
+  });
+  return backend;
+}
+
+it("draws a held ghost whose part turns from an opaque fixed colour to a translucent one exactly as a fresh ghost of the translucent part draws", () => {
+  const model = partsAlong([0, 0]);
+  const backend = fixedColourBackend(RED);
+  backend.setGhost(model);
+  const before = attributeVersions(backend);
+
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: fixedColourPart(TRANS_RED) }]);
+  const fresh = fixedColourBackend(TRANS_RED);
+  fresh.setGhost(model);
+
+  expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
+});
+
+function lookBackend(alpha: number): ThreeSceneBackend {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [part("a", 20)], studPrimitives: [stud()] },
+    colors: plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, alpha)),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setFarStuds([stud()]);
+  return backend;
+}
+
+it("draws a held ghost whose colour changes look in place exactly as a fresh ghost draws", () => {
+  const model: ChunkInstances = {
+    originX: 0,
+    originZ: 0,
+    count: 1,
+    partIndex: Uint16Array.of(0),
+    colorIndex: Uint16Array.of(1),
+    matrices: Float32Array.from(IDENTITY),
+    studs: {
+      count: 1,
+      primitiveIndex: Uint8Array.of(0),
+      colorIndex: Uint16Array.of(1),
+      matrices: Float32Array.from(IDENTITY),
+    },
+  };
+  const backend = lookBackend(TRANSLUCENT);
+  backend.forceTier("near");
+  backend.setGhost(model);
+  const before = attributeVersions(backend);
+  backend.setColors(
+    plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, 64)),
+    new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  );
+  const fresh = lookBackend(64);
+  fresh.forceTier("near");
+  fresh.setGhost(model);
+
+  expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
+});
+
+it("keeps in its row order only the meshes the shown ghost draws, after a ghost of fewer rows and after a palette change", () => {
+  const { backend } = tieredBackend();
+  const rowOrder = (): ReadonlyArray<Object3D | undefined> => backend["ghostRowOrder"];
+  const notShown = (): ReadonlyArray<Object3D> =>
+    rowOrder().filter(
+      (mesh): mesh is Object3D =>
+        mesh !== undefined && !(mesh.visible && mesh.parent === backend["ghost"]),
+    );
+
+  backend.setGhost(MIXED);
+  const shownForMixed = rowOrder().filter((mesh) => mesh !== undefined).length;
+  backend.setGhost(chunkWith([{ part: 1, tilted: true }]));
+  const afterFewerRows = notShown();
+  backend.setPalette(palette(PARTS));
+
+  expect({
+    shownForMixed,
+    afterFewerRows,
+    afterPaletteChange: rowOrder().length,
+  }).toEqual({ shownForMixed: 4, afterFewerRows: [], afterPaletteChange: 0 });
+});
+
+it("draws a ghost rebuilt between two sets of marks exactly as a fresh ghost with each set draws, its stage amber included", () => {
+  const refusedFirst = {
+    sprites: [],
+    parts: Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN),
+    studs: Uint8Array.of(GHOST_PART_REFUSED),
+  };
+  const refusedSecond = {
+    sprites: [],
+    parts: Uint8Array.of(GHOST_PART_PLAIN, GHOST_PART_REFUSED),
+    studs: Uint8Array.of(GHOST_PART_PLAIN),
+  };
+  const markSets = [refusedFirst, refusedSecond, refusedFirst];
+  const backend = edgeBackend();
+
+  const rebuilt = markSets.map((glyphs) => {
+    const before = attributeVersions(backend);
+    backend.setGhost(partsAndStudAt(0, 0), null, glyphs);
+    return drawnGhost(backend, before);
+  });
+  const fresh = markSets.map((glyphs) => {
+    const other = edgeBackend();
+    other.setGhost(partsAndStudAt(0, 0), null, glyphs);
+    return drawnGhost(other);
+  });
+
+  expect(rebuilt).toEqual(fresh);
 });

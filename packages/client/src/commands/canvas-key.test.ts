@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canvasKey, type CanvasKeySource } from "./canvas-key.ts";
+import { canvasKey, heldModelJoin, type CanvasKeySource } from "./canvas-key.ts";
 
 const BARE: CanvasKeySource = {
   mode: "select",
   showJoins: true,
   roads: { joinedCells: 0, flushCells: 0, openCells: 0, mismatchedCells: 0 },
   track: { openEnds: 0, gaps: [], held: null, crossings: [] },
+  hover: null,
 };
 
 function crossing(suggested: number): CanvasKeySource {
@@ -21,9 +22,41 @@ function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "b
   );
 }
 
+function labels(source: CanvasKeySource): string[] {
+  return canvasKey(source, "build").flatMap((group) => group.entries.map((entry) => entry.label));
+}
+
 describe("canvas key", () => {
   it("shows nothing on a table with no open track ends and no edge marks", () => {
     expect(canvasKey(BARE, "build")).toEqual([]);
+  });
+
+  it("names the laid end a held model's own track joins, in words for a model, only while a model is held and joins, and gives the pointer's chip that same entry", () => {
+    const withEnds = {
+      ...BARE,
+      mode: "place" as const,
+      track: { openEnds: 2, gaps: [], held: null, crossings: [] },
+    };
+    const holding = (trackJoins: number) => ({ ...withEnds, hover: { placement: { trackJoins } } });
+
+    expect({
+      joining: cues(holding(1)),
+      joiningLabels: labels(holding(1)),
+      notJoining: cues(holding(0)),
+      nothingHeld: cues({ ...holding(1), mode: "select" }),
+      byThePointer: [
+        holding(1),
+        holding(0),
+        { ...holding(1), mode: "select" as const },
+        { ...holding(1), track: { openEnds: 2, gaps: [], held: {}, crossings: [] } },
+      ].map(heldModelJoin),
+    }).toEqual({
+      joining: ["Track ends: end-open", "Track ends: end-target"],
+      joiningLabels: ["Open end", "The end your model joins"],
+      notJoining: ["Track ends: end-open"],
+      nothingHeld: ["Track ends: end-open"],
+      byThePointer: [{ cue: "end-target", label: "The end your model joins" }, null, null, null],
+    });
   });
 
   it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {

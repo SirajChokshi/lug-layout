@@ -1,5 +1,6 @@
 import { resolveLines, type Crosswalk } from "@brr/domain/catalog-ids";
 import { isCustomPartId, type RealSetMatch } from "@brr/schema/bundle";
+import type { AssemblyComponent } from "./assembly-compositions.ts";
 import type { SetInventory } from "./set-inventory.ts";
 
 export interface ModelLine {
@@ -15,6 +16,8 @@ export interface SetMatchInputs {
   readonly crosswalk: Crosswalk;
   readonly familyOf: (rebrickablePart: string) => string;
   readonly ldrawOf: (rebrickablePart: string) => string | null;
+  readonly categoryOf: (rebrickablePart: string) => number | null;
+  readonly compositionOf: (rebrickablePart: string) => ReadonlyArray<AssemblyComponent> | undefined;
 }
 
 type Unmapped = RealSetMatch["unmapped"][number];
@@ -88,6 +91,34 @@ function byFamily(counts: Counts, familyOf: (part: string) => string): Map<strin
   return grouped;
 }
 
+function matchStages(model: Counts, set: Counts, familyOf: (part: string) => string): number {
+  let matched = 0;
+  for (const entry of model.keys()) matched += cancel(model, set, entry, entry);
+  const setFamilies = byFamily(set, familyOf);
+  for (const [family, entries] of byFamily(model, familyOf)) {
+    for (const from of entries) {
+      for (const to of setFamilies.get(family) ?? []) matched += cancel(model, set, from, to);
+    }
+  }
+  return matched;
+}
+
+function decomposeAssemblies(set: Counts, compositionOf: SetMatchInputs["compositionOf"]): boolean {
+  const assemblies = [...set].flatMap(([entry, quantity]) => {
+    if (quantity <= 0) return [];
+    const [part, color] = split(entry);
+    const components = compositionOf(part);
+    return components === undefined ? [] : [{ entry, color, quantity, components }];
+  });
+  for (const { entry, color, quantity, components } of assemblies) {
+    set.set(entry, 0);
+    for (const component of components) {
+      add(set, key(component.part, component.color ?? color), component.quantity * quantity);
+    }
+  }
+  return assemblies.length > 0;
+}
+
 function remaining(counts: Counts): Array<{ part: string; color: number; quantity: number }> {
   return [...counts]
     .filter(([, quantity]) => quantity > 0)
@@ -112,16 +143,19 @@ export function setMatch(inputs: SetMatchInputs): RealSetMatch {
     };
   }
   const set = inventoryCounts(inputs.inventory);
-  let matched = 0;
-  for (const entry of model.keys()) matched += cancel(model, set, entry, entry);
-  const setFamilies = byFamily(set, inputs.familyOf);
-  for (const [family, entries] of byFamily(model, inputs.familyOf)) {
-    for (const from of entries) {
-      for (const to of setFamilies.get(family) ?? []) matched += cancel(model, set, from, to);
-    }
+  let matched = matchStages(model, set, inputs.familyOf);
+  if (decomposeAssemblies(set, inputs.compositionOf)) {
+    matched += matchStages(model, set, inputs.familyOf);
   }
-  const missing = remaining(model);
-  const surplus = remaining(set).map((line) => ({ ...line, ldraw: inputs.ldrawOf(line.part) }));
+  const missing = remaining(model).map((line) => ({
+    ...line,
+    category: inputs.categoryOf(line.part),
+  }));
+  const surplus = remaining(set).map((line) => ({
+    ...line,
+    category: inputs.categoryOf(line.part),
+    ldraw: inputs.ldrawOf(line.part),
+  }));
   return {
     set: inputs.set,
     inventory: { id: inputs.inventory.id, version: inputs.inventory.version },

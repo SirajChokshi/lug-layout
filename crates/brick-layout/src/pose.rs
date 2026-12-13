@@ -46,7 +46,11 @@ mod tests {
         assert_eq!(pose.place((0, 0, 0)), pose.origin_sixteenths());
         assert_eq!(
             pose.place((STUD_SIXTEENTHS, 0, 0)),
-            Some((40 * 16, 3 * PLATE_LDU * 16, -20 * 16 - STUD_SIXTEENTHS))
+            Some((
+                40 * SIXTEENTHS_PER_LDU,
+                3 * PLATE_LDU * SIXTEENTHS_PER_LDU,
+                -20 * SIXTEENTHS_PER_LDU - STUD_SIXTEENTHS
+            ))
         );
     }
 

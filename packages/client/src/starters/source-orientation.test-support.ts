@@ -114,7 +114,10 @@ function sectionsOf(text: string): {
     if (kind !== undefined) current.kind ??= kind.toLowerCase();
     if (GEOMETRY_LINE.test(line.trim())) current.hasGeometry = true;
   }
-  if (main === null) throw new Error("the model file has no FILE sections");
+  if (main === null) {
+    const whole: Section = { lines: text.split(/\r?\n/u), kind: MODEL_ORG, hasGeometry: false };
+    return { main: "", sections: new Map([["", whole]]) };
+  }
   return { main, sections };
 }
 
@@ -153,6 +156,20 @@ export async function sourceInstances(
       .filter((section) => section.kind === CUSTOM_PART)
       .map((section) => normalized(section.section)),
   );
+  return walkedInstances(main, sections, official, notDrawn);
+}
+
+export function importedInstances(text: string): ReadonlyArray<SourceInstance> {
+  const { main, sections } = sectionsOf(text);
+  return walkedInstances(main, sections, new Map(), new Set());
+}
+
+function walkedInstances(
+  main: string,
+  sections: ReadonlyMap<string, Section>,
+  official: ReadonlyMap<string, string>,
+  notDrawn: ReadonlySet<string>,
+): ReadonlyArray<SourceInstance> {
   const instances: SourceInstance[] = [];
   const walk = (name: string, matrix: Affine): void => {
     for (const line of sections.get(name)?.lines ?? []) {

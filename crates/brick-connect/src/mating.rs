@@ -2,7 +2,10 @@ use crate::faces::{
     FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
     FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
+use crate::model::Gender;
 use brick_math::units::SIXTEENTHS_PER_LDU;
+
+const DIMENSIONS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -19,6 +22,7 @@ struct Reading {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SnapSection {
+    code: u8,
     span: f64,
     size: f64,
     male: Reading,
@@ -107,6 +111,7 @@ impl SnapShape {
                 own
             };
             SnapSection {
+                code: section.code,
                 span: section.length,
                 size: section.size,
                 male,
@@ -130,6 +135,42 @@ impl SnapShape {
 
     pub fn of_face(face: &MatingFace) -> Result<SnapShape, ShapeError> {
         SnapShape::new(face.caps, face.slide, face.group.as_deref(), &face.sections)
+    }
+
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
+    pub fn caps(&self) -> u8 {
+        self.caps
+    }
+
+    pub fn slides(&self) -> bool {
+        self.slide
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn widest_male(&self) -> f64 {
+        self.sections
+            .iter()
+            .fold(0.0, |widest, section| widest.max(section.male.size))
+    }
+
+    pub fn widest_female(&self) -> f64 {
+        self.sections
+            .iter()
+            .fold(0.0, |widest, section| widest.max(section.female.size))
+    }
+
+    pub fn sections(&self) -> impl ExactSizeIterator<Item = FaceSection> + '_ {
+        self.sections.iter().map(|section| FaceSection {
+            code: section.code,
+            size: section.size,
+            length: section.span,
+        })
     }
 
     fn capped(&self, cap: u8) -> bool {
@@ -202,6 +243,60 @@ fn interleaves(male: u8, female: u8) -> bool {
 
 fn radii_agree(male: f64, female: f64) -> bool {
     male == FINGER_RADIUS_UNSTATED || female == FINGER_RADIUS_UNSTATED || male == female
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FacePose {
+    pub sixteenths: [i32; DIMENSIONS],
+    pub direction: u8,
+}
+
+impl FacePose {
+    fn dimension(self) -> Option<usize> {
+        let dimension = usize::from(self.direction >> 1);
+        (dimension < DIMENSIONS).then_some(dimension)
+    }
+
+    fn sign(self) -> i64 {
+        if self.direction & 1 == 0 {
+            1
+        } else {
+            -1
+        }
+    }
+}
+
+pub fn axial_offset(male: FacePose, female: FacePose) -> Option<i64> {
+    let dimension = male.dimension()?;
+    if female.direction != male.direction ^ 1 {
+        return None;
+    }
+    let coaxial = (0..DIMENSIONS)
+        .filter(|&k| k != dimension)
+        .all(|k| male.sixteenths[k] == female.sixteenths[k]);
+    coaxial.then(|| {
+        (i64::from(female.sixteenths[dimension]) - i64::from(male.sixteenths[dimension]))
+            * male.sign()
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedFace<'s> {
+    pub gender: Gender,
+    pub pose: FacePose,
+    pub shape: &'s SnapShape,
+}
+
+pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
+    let (male, female) = match (a.gender, b.gender) {
+        (Gender::Male, Gender::Female) => (a, b),
+        (Gender::Female, Gender::Male) => (b, a),
+        _ => return None,
+    };
+    let offset = axial_offset(male.pose, female.pose)?;
+    let engaged = i32::try_from(offset)
+        .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
+    engaged.then_some(offset)
 }
 
 pub struct Mate<'s> {

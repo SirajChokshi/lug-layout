@@ -37,7 +37,7 @@ L0 math
 | test-fixtures | engine-wasm and Node built-ins. Imported only by tests (as a devDependency) and tools/e2e. |
 | config | Node built-ins and Vitest. Every package's tsconfig extends its presets. Its runtime exports, `vitest-preset` and `allocation`, are imported only by Vitest configs, tests and benches (as a devDependency), never by production code. |
 | apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
-| tools/oxlint-plugin | `@oxlint/plugins` only. Loaded by `.oxlintrc.json`, never imported by code. |
+| tools/oxlint-plugin | `@oxlint/plugins` and Node built-ins (dependency-cruiser `oxlint-plugin-uses-only-node-and-oxlint`). Loaded by `.oxlintrc.json`; its `engine-ratchet-cli.ts` is run by `pnpm lint:engine`. Never imported by code. |
 | tools/wasi-test-runner | Node built-ins only (`@brr/config` as dev tooling). Run by `pnpm test:wasm`, never imported by code. |
 | tools/rust-comment-check, tools/rust-boundary-check | Node built-ins only (`@brr/config` as dev tooling), each importing only its own files (dependency-cruiser `rust-checks-use-only-node-built-ins`). Run by `pnpm lint:rust`, never imported by code. |
 

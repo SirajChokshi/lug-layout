@@ -33,6 +33,9 @@ import { TrackGraph } from "./track-graph.ts";
 import { trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout, type TrackPieceSpec, type TrackRoute } from "./track-layout.ts";
 import { connectorPose, layMoves, trackMove, type TrackPieceDef } from "./track-pose.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -90,12 +93,12 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
   for (const { piece, placement } of arrangement.pieces) {
     layout.place(piece, composePose16(frame, placement), 0);
   }
-  return TrackGraph.of(layout);
+  return TrackGraph.of(layout, kernel);
 }
 
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
-  const graph = TrackGraph.of(run);
+  const graph = TrackGraph.of(run, kernel);
   const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
@@ -192,7 +195,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const layout = doubleTrack(apart);
     const insertion = trackInsertions(
-      TrackGraph.of(layout),
+      TrackGraph.of(layout, kernel),
       layout,
       layout.count,
       RUN / 2,
@@ -214,9 +217,13 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
-      trackInsertions(TrackGraph.of(closer), closer, closer.count, RUN / 2, crossover).filter(
-        reachesBesideLine,
-      ),
+      trackInsertions(
+        TrackGraph.of(closer, kernel),
+        closer,
+        closer.count,
+        RUN / 2,
+        crossover,
+      ).filter(reachesBesideLine),
     ).toEqual([]);
   }
 });
@@ -358,7 +365,7 @@ function shiftedFrom(arrangement: TrackArrangement, first: number, shift: Pose16
 }
 
 function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
   return [RIGHT, LEFT].map((hand) => {
     const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
     for (let through = 0; through < innerPieces; through++) {

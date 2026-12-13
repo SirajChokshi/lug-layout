@@ -15,7 +15,7 @@ export interface CrateSources {
   readonly files: ReadonlyMap<string, string>;
 }
 
-export type ReadThrough =
+type ReadThrough =
   | "build script"
   | "include"
   | "path literal"
@@ -61,7 +61,9 @@ interface Analysis {
 }
 
 const CHAR_LITERAL = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'])'/su;
-const CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/gu;
+const TEST_ATTRIBUTE = /#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]/gu;
+const CFG_OPEN = /#\s*\[\s*cfg\s*\(/gu;
+const CFG_ALL = /^\s*all\s*\((.*)\)\s*$/su;
 const ATTRIBUTE_OPEN = /^#\s*\[/u;
 const PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/gu;
 const HAS_PATH_ATTRIBUTE = /#\s*\[\s*path\s*=/u;
@@ -240,10 +242,49 @@ interface TestItem {
   readonly end: number;
 }
 
-function testItems(code: string): TestItem[] {
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+function topLevelArguments(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i] ?? "";
+    if (OPENERS.has(ch)) depth++;
+    else if (CLOSERS.has(ch)) depth--;
+    else if (ch === "," && depth === 0) {
+      parts.push(list.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return [...parts, list.slice(start).trim()];
+}
+
+function testAttributes(code: string, withAllTest: boolean): Span[] {
+  const found = [...code.matchAll(TEST_ATTRIBUTE)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  if (!withAllTest) return found;
+  for (const match of code.matchAll(CFG_OPEN)) {
+    const open = match.index + match[0].length - 1;
+    const close = matchingClose(code, open);
+    const all = CFG_ALL.exec(code.slice(open + 1, close))?.[1];
+    const end = code.indexOf("]", close);
+    if (end !== -1 && all !== undefined && topLevelArguments(all).includes("test")) {
+      found.push({ start: match.index, end: end + 1 });
+    }
+  }
+  return found.toSorted((a, b) => a.start - b.start);
+}
+
+function testItems(code: string, withAllTest = false): TestItem[] {
   const items: TestItem[] = [];
-  for (const match of code.matchAll(CFG_TEST)) {
-    let at = match.index + match[0].length;
+  for (const match of testAttributes(code, withAllTest)) {
+    let at = match.end;
     for (;;) {
       const next = skipSpace(code, at);
       const attribute = ATTRIBUTE_OPEN.exec(code.slice(next, next + 16));
@@ -253,7 +294,7 @@ function testItems(code: string): TestItem[] {
       }
       at = matchingClose(code, next + attribute[0].length - 1) + 1;
     }
-    items.push({ start: match.index, itemStart: at, end: itemEnd(code, at) });
+    items.push({ start: match.start, itemStart: at, end: itemEnd(code, at) });
   }
   return items;
 }
@@ -551,7 +592,7 @@ function baseRole(
     : "source";
 }
 
-export function crateViolations(crate: CrateSources, cratesRoot: string): BoundaryViolation[] {
+function rolesAndAnalyses(crate: CrateSources, cratesRoot: string) {
   const testOnly = [...crate.files].flatMap(([path, source]) =>
     testOnlyModules(source).flatMap((name) => {
       const directory = childModuleDirectory(path);
@@ -582,7 +623,39 @@ export function crateViolations(crate: CrateSources, cratesRoot: string): Bounda
       }
     }
   }
+  return { roles, analysis };
+}
+
+export function crateViolations(crate: CrateSources, cratesRoot: string): BoundaryViolation[] {
+  const { roles, analysis } = rolesAndAnalyses(crate, cratesRoot);
   return [...crate.files].flatMap(
     ([path, source]) => analysis(path, source, roles.get(path) ?? "source").violations,
   );
+}
+
+export function crateRoles(
+  crate: CrateSources,
+  cratesRoot: string,
+): ReadonlyMap<string, RustFileRole> {
+  return rolesAndAnalyses(crate, cratesRoot).roles;
+}
+
+export interface NonTestCode {
+  readonly code: string;
+  readonly literals: ReadonlyArray<Literal>;
+}
+
+export function nonTestCode(source: string): NonTestCode {
+  const { code, literals } = lex(source);
+  const tests: Blank[] = [];
+  for (const item of testItems(code, true)) {
+    const last = tests.at(-1);
+    if (last === undefined || item.start >= last[1]) tests.push([item.start, item.end, false]);
+  }
+  const inTest = (offset: number): boolean =>
+    tests.some(([start, end]) => offset >= start && offset < end);
+  return {
+    code: blankOut(code, tests),
+    literals: literals.filter((literal) => !inTest(literal.start)),
+  };
 }

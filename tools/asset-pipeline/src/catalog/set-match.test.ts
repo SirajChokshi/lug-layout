@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Crosswalk } from "@brr/domain/catalog-ids";
 import { RealSetMatch } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
+import type { AssemblyComponent } from "./assembly-compositions.ts";
 import { SetInventories } from "./set-inventory.ts";
 import { setMatch, type ModelLine } from "./set-match.ts";
 
@@ -27,6 +28,11 @@ const crosswalk: Crosswalk = {
 
 const families = new Map([["3001pr0011", "3001"]]);
 const ldrawParts = new Map([["3023", "ldraw:3023"]]);
+const PLATES_SPECIAL = 9;
+const categories = new Map([
+  ["4092", PLATES_SPECIAL],
+  ["4025", PLATES_SPECIAL],
+]);
 
 function row(inventory: string, part: string, color: number, quantity: number, spare = false) {
   return {
@@ -75,6 +81,8 @@ function match(set: string, lines: ReadonlyArray<ModelLine>) {
     crosswalk,
     familyOf: (part) => families.get(part) ?? part,
     ldrawOf: (part) => ldrawParts.get(part) ?? null,
+    categoryOf: (part) => categories.get(part) ?? null,
+    compositionOf: () => undefined,
   });
 }
 
@@ -118,8 +126,8 @@ describe("badge L2, matching a model to its set's Rebrickable inventory", () => 
     const result = match("9002-1", [line("ldraw:4092", BLACK, 2), line("ldraw:3815", RED, 1)]);
     expect(result).toMatchObject({
       verdict: "fails",
-      missing: [{ part: "4092", color: BLACK, quantity: 2 }],
-      surplus: [{ part: "4025", color: BLACK, quantity: 2, ldraw: null }],
+      missing: [{ part: "4092", color: BLACK, quantity: 2, category: PLATES_SPECIAL }],
+      surplus: [{ part: "4025", color: BLACK, quantity: 2, category: PLATES_SPECIAL, ldraw: null }],
       unmapped: [{ part: "ldraw:3815", ldrawColor: RED, quantity: 1, reason: "part" }],
     });
     expect(decode(RealSetMatch, result).ok).toBe(true);
@@ -130,5 +138,96 @@ describe("badge L2, matching a model to its set's Rebrickable inventory", () => 
       verdict: "no-inventory",
       inventory: null,
     });
+  });
+});
+
+describe("badge L2, a set's assembly line counted as its component parts", () => {
+  const BLUE = 1;
+  const DARK_BLUISH_GRAY = 72;
+  const hipsAndBlueLegs = "970c28";
+  const myOldMinifig = [
+    line("ldraw:3815", RED, 1),
+    line("ldraw:3816", BLUE, 1),
+    line("ldraw:3817", BLUE, 1),
+    line("ldraw:3022", DARK_BLUISH_GRAY, 1),
+  ];
+  const assemblyCrosswalk: Crosswalk = {
+    parts: new Map([
+      ["ldraw:3815", { rebrickable: "3815", bricklink: null }],
+      ["ldraw:3816", { rebrickable: "3816", bricklink: null }],
+      ["ldraw:3817", { rebrickable: "3817", bricklink: null }],
+      ["ldraw:3022", { rebrickable: "3022", bricklink: null }],
+      ["ldraw:970c28", { rebrickable: hipsAndBlueLegs, bricklink: null }],
+    ]),
+    colors: new Map(
+      [RED, BLUE, DARK_BLUISH_GRAY].map((color) => [
+        color,
+        { rebrickable: color, bricklink: null },
+      ]),
+    ),
+  };
+  const sets = new SetInventories({
+    inventories: [{ id: "10", version: "1", set_num: "9010-1" }],
+    inventoryParts: [row("10", hipsAndBlueLegs, RED, 1), row("10", "3022", DARK_BLUISH_GRAY, 1)],
+    inventoryMinifigs: [],
+    inventorySets: [],
+  });
+  const hipsAndLegs: ReadonlyArray<AssemblyComponent> = [
+    { part: "3815", color: null, quantity: 1 },
+    { part: "3816", color: BLUE, quantity: 1 },
+    { part: "3817", color: BLUE, quantity: 1 },
+  ];
+  const composed = (part: string) => (part === hipsAndBlueLegs ? hipsAndLegs : undefined);
+
+  function matchAssembly(
+    lines: ReadonlyArray<ModelLine>,
+    compositionOf: (part: string) => ReadonlyArray<AssemblyComponent> | undefined,
+  ) {
+    return setMatch({
+      set: "9010-1",
+      inventory: sets.setInventory("9010-1"),
+      lines,
+      crosswalk: assemblyCrosswalk,
+      familyOf: (part) => part,
+      ldrawOf: () => null,
+      categoryOf: () => null,
+      compositionOf,
+    });
+  }
+
+  it("matches a user's own file that places the hips and legs apart (my-old-minifig.ldr) to a set listing them as one assembly, once the assembly's composition is pinned", () => {
+    expect(matchAssembly(myOldMinifig, composed)).toMatchObject({
+      verdict: "exact",
+      matched: 4,
+      missing: [],
+      surplus: [],
+    });
+    expect(matchAssembly(myOldMinifig, () => undefined)).toMatchObject({
+      verdict: "fails",
+      matched: 1,
+      missing: [
+        { part: "3815", color: RED, quantity: 1 },
+        { part: "3816", color: BLUE, quantity: 1 },
+        { part: "3817", color: BLUE, quantity: 1 },
+      ],
+      surplus: [{ part: hipsAndBlueLegs, color: RED, quantity: 1 }],
+    });
+    expect(matchAssembly([line("ldraw:3022", DARK_BLUISH_GRAY, 1)], composed)).toMatchObject({
+      verdict: "buildable",
+      surplus: [
+        { part: "3815", color: RED, quantity: 1 },
+        { part: "3816", color: BLUE, quantity: 1 },
+        { part: "3817", color: BLUE, quantity: 1 },
+      ],
+    });
+  });
+
+  it("matches a model that places the assembly whole before breaking any line into parts", () => {
+    expect(
+      matchAssembly(
+        [line("ldraw:970c28", RED, 1), line("ldraw:3022", DARK_BLUISH_GRAY, 1)],
+        composed,
+      ),
+    ).toMatchObject({ verdict: "exact", matched: 2, missing: [], surplus: [] });
   });
 });

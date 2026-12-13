@@ -143,6 +143,11 @@ const CHECKED_RULES = {
     scope: raisedTrackScope,
     gap: noTrainMeasured,
   },
+  trainClearance: {
+    label: "Trains clear the models",
+    failing: "Trains that don't clear the models",
+    scope: modelScope,
+  },
   seam: {
     label: "Clear of seams",
     failing: "Across table seams",
@@ -157,9 +162,26 @@ const CHECKED_RULES = {
     scope: placementScope,
     gap: notMeasuredYet,
   },
+  realElements: {
+    label: "Real elements",
+    failing: "Part and colour pairs never produced",
+    scope: placementScope,
+    gap: notMeasuredYet,
+  },
+  realElementsUnverifiable: {
+    label: "Real elements checked",
+    failing: "Part and colour pairs that can't be checked",
+    scope: placementScope,
+    gap: notMeasuredYet,
+  },
   unloaded: {
     label: "Every placement loaded",
     failing: "Placements that couldn't be loaded",
+    scope: placementScope,
+  },
+  leftOut: {
+    label: "Every layout piece placed",
+    failing: "Layout pieces left out",
     scope: placementScope,
   },
   trackOpenEnd: { label: "No open track ends", failing: "Open track ends", scope: trackScope },
@@ -169,8 +191,8 @@ const CHECKED_RULES = {
     scope: trackScope,
   },
   trackUnverified: {
-    label: "Track poses verified",
-    failing: "Unverified track poses",
+    label: "Track joins can be checked",
+    failing: "Track whose joins can't be checked",
     scope: trackScope,
   },
   trackUnidentified: {
@@ -179,6 +201,11 @@ const CHECKED_RULES = {
     scope: modelScope,
   },
   trackReversing: { label: "No reversing loops", failing: "Reversing loops", scope: trackScope },
+  trackMixedPower: {
+    label: "No mixed-power loops",
+    failing: "Mixed-power loops",
+    scope: trackScope,
+  },
   trackOffTable: {
     label: "Track on the tables",
     failing: "Track off the tables",

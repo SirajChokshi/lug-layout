@@ -1,4 +1,6 @@
+import type { RealSetMatch } from "@brr/schema/bundle";
 import {
+  lowestFreePlanName,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -34,6 +36,7 @@ import {
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type ElementsDescriber,
   type EndMark,
   type IsolatedLoop,
   type LduRect,
@@ -57,6 +60,8 @@ import {
   type ReachContext,
   type SeamTally,
   type TableJoint,
+  type TrainBlock,
+  type TrainClearanceGap,
   type TableTop,
   type TableType,
   type TrackEndPoint,
@@ -74,6 +79,7 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
   planIdAt,
@@ -111,6 +117,14 @@ export interface PlanView {
 }
 
 export type PlanRowSegment = "model" | "track";
+
+export interface PlanRealSet {
+  readonly key: PlacementKey;
+  readonly label: string;
+  readonly realSet: RealSetMatch;
+}
+
+export type RealSetLookup = (ref: string) => RealSetMatch | null;
 
 export interface PlanPlacementsView {
   first(): number;
@@ -180,7 +194,10 @@ export interface IPlanService {
   contents(planId: string): PlanContents | null;
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
+  leftOutCount(planId: string): number;
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
+  realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
@@ -201,7 +218,10 @@ export interface IPlanService {
     train: string,
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
+  describeElementsWith(describe: ElementsDescriber | null): void;
+  realSetsWith(lookup: RealSetLookup | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
   removePlan(planId: string): void;
@@ -241,6 +261,7 @@ export interface IPlanService {
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
   open(state: PlanState): void;
+  reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
 
@@ -259,6 +280,7 @@ const AISLE_NOUN = "Aisle";
 const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_REAL_SETS: ReadonlyArray<PlanRealSet> = [];
 const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
@@ -431,6 +453,7 @@ export interface PlanRenames {
   readonly dropped: ReadonlyMap<string, PlanRegion>;
   readonly returned: ReadonlyMap<string, PlanRegion>;
   readonly opened: boolean;
+  readonly reloaded: boolean;
 }
 
 export function followedPlanId(planId: string, renames: PlanRenames): string | null {
@@ -444,7 +467,9 @@ const OPENED: PlanRenames = {
   dropped: NO_REGIONS,
   returned: NO_REGIONS,
   opened: true,
+  reloaded: false,
 };
+const RELOADED: PlanRenames = { ...OPENED, reloaded: true };
 
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
@@ -454,12 +479,32 @@ function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion
   return true;
 }
 
+const worded = new WeakMap<ReadonlyArray<PlanIssue>, ReadonlyArray<PlanIssue>>();
+
+function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue> {
+  const known = worded.get(issues);
+  if (known !== undefined) return known;
+  const words = issues.some((issue) => issue.reason !== undefined)
+    ? issues.map((issue) =>
+        issue.reason === undefined ? issue : { ...issue, message: reasonLine(issue.reason) },
+      )
+    : issues;
+  worded.set(issues, words);
+  return words;
+}
+
 @injectable()
 export class PlanService implements IPlanService {
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
+  private realSetOf: RealSetLookup | null = null;
+  private realSetsRead: ReadonlyArray<PlanRealSet> = NO_REAL_SETS;
+  private realSetsReadFor: RealSetLookup | null = null;
+  private realSetsReadIn: ReadonlyArray<PlanRegion> = [];
+  private realSetsReadPlan = "";
+  private realSetsReadAt = -1;
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
@@ -585,9 +630,49 @@ export class PlanService implements IPlanService {
     if (evaluation.version !== before) this.afterChange(false);
   }
 
+  leftOutCount(planId: string): number {
+    return this.evaluation.leftOutCount(this.indexOf(planId));
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setLeftOut(points);
+    if (evaluation.version !== before) this.afterChange(false);
+  }
+
   seamTally(planId: string): SeamTally {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? NO_SEAMS_MET : this.evaluation.seamTally(index);
+  }
+
+  realSets(planId: string): ReadonlyArray<PlanRealSet> {
+    const lookup = this.realSetOf;
+    if (lookup === null || this.evaluation.unchecked()) return NO_REAL_SETS;
+    const index = this.indexOf(planId);
+    const at = this.evaluation.issueVersion(index);
+    if (
+      lookup === this.realSetsReadFor &&
+      this.regions === this.realSetsReadIn &&
+      planId === this.realSetsReadPlan &&
+      at === this.realSetsReadAt
+    ) {
+      return this.realSetsRead;
+    }
+    const rows = this.evaluation.rows;
+    const sets: PlanRealSet[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      if (!this.evaluation.isInside(index, row)) continue;
+      const realSet = lookup(rows.refOf(row));
+      if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
+    }
+    this.realSetsRead = sets;
+    this.realSetsReadFor = lookup;
+    this.realSetsReadIn = this.regions;
+    this.realSetsReadPlan = planId;
+    this.realSetsReadAt = at;
+    return sets;
   }
 
   contains(planId: string, row: number): boolean {
@@ -614,7 +699,7 @@ export class PlanService implements IPlanService {
 
   issues(planId: string): ReadonlyArray<PlanIssue> {
     const index = this.indexOf(planId);
-    if (!this.evaluation.unchecked()) return this.evaluation.issues(index);
+    if (!this.evaluation.unchecked()) return wordedIssues(this.evaluation.issues(index));
     const at = this.evaluation.issueVersion(index);
     const cached = this.uncheckedIssues.get(planId);
     if (cached && cached.at === at) return cached.issues;
@@ -671,7 +756,7 @@ export class PlanService implements IPlanService {
         tables: ctx.tables,
         obstacles: ctx.obstacles,
         inside,
-        issues: evaluation.issues(index),
+        issues: wordedIssues(evaluation.issues(index)),
         seams: evaluation.seamTally(index),
       };
     });
@@ -752,9 +837,29 @@ export class PlanService implements IPlanService {
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
+    const gapChanged = evaluation.setTrainClearanceGap(gap);
+    if (blocksChanged || gapChanged) this.afterChange(false);
+  }
+
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.evaluation.resetChanges();
     this.evaluation.checkConnectionsWith(connections);
+    this.afterChange(false);
+  }
+
+  describeElementsWith(describe: ElementsDescriber | null): void {
+    this.evaluation.resetChanges();
+    this.evaluation.describeElementsWith(describe);
+    this.afterChange(false);
+  }
+
+  realSetsWith(lookup: RealSetLookup | null): void {
+    this.realSetOf = lookup;
+    this.evaluation.resetChanges();
     this.afterChange(false);
   }
 
@@ -890,12 +995,17 @@ export class PlanService implements IPlanService {
     }
     const returned = new Map<string, PlanRegion>();
     for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
-    return { renamed, dropped, returned, opened: false };
+    return { renamed, dropped, returned, opened: false, reloaded: false };
   }
 
   open(state: PlanState): void {
     this.replace(state);
     this.announce(OPENED);
+  }
+
+  reload(state: PlanState): void {
+    this.replace(state);
+    this.announce(RELOADED);
   }
 
   restore(state: PlanState): void {
@@ -1010,7 +1120,7 @@ export class PlanService implements IPlanService {
       this.afterChange(true);
     });
     const dropped = new Map(removed ? [[planId, removed]] : []);
-    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
   }
 
   activatePlan(planId: string | null): void {
@@ -1185,7 +1295,7 @@ export class PlanService implements IPlanService {
     const active = this.active;
     if (active === null) {
       const region = this.newRegion({
-        name: `Plan ${this.regions.length + 1}`,
+        name: lowestFreePlanName(this.regions),
         roomWidthMm: 0,
         roomDepthMm: 0,
         originChunkX: chunkOf(rect.minX),

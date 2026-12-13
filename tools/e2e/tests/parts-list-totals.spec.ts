@@ -5,6 +5,7 @@ import { EditorPage } from "./editor-page.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
+const FLOWER_BED = userFile("my-flower-bed.ldr");
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
 const FX_BRICKS = "thirdparty-fxbricks";
@@ -31,6 +32,18 @@ function quantitiesIn(rows: ReadonlyArray<string>): number {
 
 function row(page: Page, label: string): Locator {
   return page.locator(`.bom dt:text-is("${label}") + dd`);
+}
+
+function cellsOf(rows: Locator): Promise<ReadonlyArray<string>> {
+  return rows.evaluateAll((found) =>
+    found.map((cells) =>
+      [...cells.querySelectorAll("td")]
+        .map((cell) =>
+          (cell instanceof HTMLElement ? cell.innerText : "").replace(/\s+/gu, " ").trim(),
+        )
+        .join(" · "),
+    ),
+  );
 }
 
 async function downloaded(page: Page, button: Locator): Promise<string> {
@@ -181,18 +194,93 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   });
 });
 
-test("the import scene's parts list takes in a user's own booth as soon as it's placed, with no button to press", async ({
+test("the parts list counts each flower assembly in a user's own flower bed as the stem and flowers it's sold as, in its totals, its named lines to buy and every file", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await page.goto("/?scene=import&api=webgl2");
-  const placed = row(page, "Parts placed");
-  await expect(placed).toHaveText("0 in 0 part and colour lines", { timeout: LIST_TIMEOUT_MS });
-  await page.setInputFiles(".import-panel input[type=file]", BOOTH);
-  await expect(page.locator('#import-result[data-modules="1"]')).toHaveCount(1, {
+  const bed = await editor.importModel(FLOWER_BED);
+  expect(bed.status, bed.text).toBe("placeable");
+  await editor.placeAt(bed.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
     timeout: LIST_TIMEOUT_MS,
   });
+  const totals = {
+    placed: await row(page, "Parts placed").innerText(),
+    toGet: await row(page, "Parts to get").innerText(),
+    rebrickable: await row(page, "Rebrickable file").innerText(),
+    bricklink: await row(page, "BrickLink file").innerText(),
+  };
+  const wholeList = page.getByRole("group", { name: "Whole list" });
+  const rebrickableCsv = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "Rebrickable part list (.csv)" }),
+  );
+  const wantedList = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
+  const plainCsv = await downloaded(
+    page,
+    wholeList.getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
+  const owned = test.info().outputPath(OWNED);
+  await writeFile(owned, "Part,Color,Quantity\n3741,2,3\n");
+  const ownVsBuy = page.locator(".own-vs-buy");
+  await ownVsBuy.locator('input[type="file"]').setInputFiles(owned);
+  const summaryLine = ownVsBuy.getByText(/^Own \d/u);
+  await expect(summaryLine).toHaveCount(1, { timeout: LIST_TIMEOUT_MS });
+  const summary = await summaryLine.innerText();
+  const perLine = ownVsBuy.locator(".own-buy-details");
+  await perLine.locator("summary").click();
+  const lines = perLine.locator("tbody tr");
+  const everyLine = await cellsOf(lines);
+  await perLine.getByRole("checkbox", { name: "Only parts to buy" }).check();
+  const linesToBuy = await cellsOf(lines);
+  const toBuyCsv = await downloaded(
+    page,
+    page.getByRole("group", { name: "To buy" }).getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
 
-  await expect(placed).toHaveText("5 in 4 part and colour lines", { timeout: LIST_TIMEOUT_MS });
+  const [toGet = 0, placed = 0, more = 0] = numbers(totals.toGet);
+  const [rbHeld = 0] = numbers(totals.rebrickable);
+  const [blHeld = 0] = numbers(totals.bricklink);
+  const [own = 0, need = 0, buy = 0] = numbers(summary);
+  const offBy = {
+    toGetFromPlaced: toGet - (placed + more),
+    rebrickableRow: toGet - rbHeld,
+    bricklinkRow: toGet - blHeld,
+    rebrickableFile: rbHeld - quantitiesIn(csvRows(rebrickableCsv)),
+    bricklinkFile: blHeld - wantedQuantity(wantedList),
+    plainFile: toGet - quantitiesIn(csvRows(plainCsv)),
+    ownVsBuy: toGet - need,
+    ownPlusBuy: need - (own + buy),
+    toBuyFile: buy - quantitiesIn(csvRows(toBuyCsv)),
+  };
+
+  expect({ totals, summary, everyLine, linesToBuy, offBy }).toEqual({
+    totals: {
+      placed: "4 in 3 part and colour lines",
+      toGet:
+        "13: the 4 placed and 9 more for the 3 assemblies counted as the parts they're sold as",
+      rebrickable: "13 parts in 4 lots",
+      bricklink: "13 parts in 4 lots",
+    },
+    summary: "Own 3 of 13 · buy 10",
+    everyLine: [
+      "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
+      "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
+      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+      "3741a Rebrickable 3741 / 2 · Green · 3 · 3 · 0",
+    ],
+    linesToBuy: [
+      "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
+      "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
+      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+    ],
+    offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
+  });
 });

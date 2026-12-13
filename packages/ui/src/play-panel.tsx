@@ -13,16 +13,11 @@ import {
   type ShellMode,
 } from "@brr/client";
 import { shortcutText } from "./keys.tsx";
+import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
-
-const MODE_NAMES: Readonly<Record<ShellMode, string>> = {
-  build: "Build",
-  plan: "Plan",
-  play: "Play",
-};
 
 const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
   track: "There's no track yet. Lay some in Build, then set a train on it.",
@@ -163,9 +158,6 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
   const max = snapshot.maxSpeedLduPerS;
   const onRails = editorSnapshot.trains.filter((train) => train.onRails).length;
-  const leaveText = running
-    ? `Leave play (${shortcutText("play")})`
-    : `Back to ${MODE_NAMES[returnTo]} (${shortcutText("play")})`;
   return (
     <section
       className="inspector play-panel"
@@ -269,15 +261,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
           </div>
         </div>
       )}
-      <button
-        type="button"
-        className={running ? undefined : "play-primary"}
-        data-action="stop-play"
-        disabled={snapshot.status === "loading"}
-        onClick={onLeave}
-      >
-        {leaveText}
-      </button>
+      <PlayLeaveButton play={snapshot} returnTo={returnTo} onLeave={onLeave} />
       {running && (
         <div className="play-camera" role="group" aria-label="Camera">
           <span>Camera</span>
