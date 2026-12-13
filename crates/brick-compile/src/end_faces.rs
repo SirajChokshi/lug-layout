@@ -7,7 +7,7 @@ use crate::rail_scan::{
     scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
 };
 use brick_ldraw::exact_tree::{
-    apply, compose, exact_identity, plan_point, rail_surfaces_of, rational_to_f64, ExactMatrix,
+    apply, compose, exact_identity, plan_point, rational_to_f64, top_polygons_of, ExactMatrix,
     ExactPoint, FlatPolygon, PlacementTree, PlanPoint, TreeError, TreeLibrary,
 };
 use brick_ldraw::library::Library;
@@ -1199,7 +1199,7 @@ impl FaceEnd {
 }
 
 pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
-    let index = FlatIndex::new(rail_surfaces_of(tree));
+    let index = FlatIndex::new(top_polygons_of(tree));
     let planes = vertical_planes(tree);
     let mut candidates = Vec::new();
     for (at, plane) in planes.iter().enumerate() {

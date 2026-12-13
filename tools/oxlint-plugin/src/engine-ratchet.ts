@@ -156,6 +156,76 @@ export function globRegExp(glob: string): RegExp {
   return new RegExp(`^${pattern}$`);
 }
 
+function isEnabled(setting: unknown): boolean {
+  const level: unknown = Array.isArray(setting) ? setting[0] : setting;
+  return level !== undefined && level !== "off" && level !== 0;
+}
+
+function settingOf(rules: unknown, rule: string): unknown {
+  if (typeof rules !== "object" || rules === null) return undefined;
+  return Object.entries(rules).find(([name]) => name === rule)?.[1];
+}
+
+export function ruleEnabled(config: unknown, rule: string, path: string): boolean {
+  if (typeof config !== "object" || config === null) return false;
+  let enabled = "rules" in config && isEnabled(settingOf(config.rules, rule));
+  const overrides: unknown[] =
+    "overrides" in config && Array.isArray(config.overrides) ? config.overrides : [];
+  for (const override of overrides) {
+    if (typeof override !== "object" || override === null) continue;
+    const setting = "rules" in override ? settingOf(override.rules, rule) : undefined;
+    const files: unknown[] =
+      "files" in override && Array.isArray(override.files) ? override.files : [];
+    const matches = files.some((glob) => typeof glob === "string" && globRegExp(glob).test(path));
+    if (setting !== undefined && matches) enabled = isEnabled(setting);
+  }
+  return enabled;
+}
+
+const PRIMITIVE_WORDS: ReadonlySet<string> = new Set([
+  "geometry",
+  "snap",
+  "snaps",
+  "snapping",
+  "collision",
+  "collisions",
+  "collide",
+  "collides",
+  "clash",
+  "clashes",
+  "support",
+  "supports",
+  "mate",
+  "mates",
+  "mating",
+  "overlap",
+  "overlaps",
+  "intersect",
+  "intersects",
+  "intersection",
+  "intersections",
+  "clearance",
+  "clearances",
+  "contact",
+  "contacts",
+  "obstacle",
+  "obstacles",
+  "seat",
+  "seats",
+  "solid",
+  "solids",
+]);
+const SOURCE_ROOT = "/src/";
+const SCRIPT_EXTENSION = /\.[cm]?[jt]sx?$/;
+const NAME_WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
+
+export function primitiveWord(path: string): string | null {
+  const root = path.indexOf(SOURCE_ROOT);
+  const below = root === -1 ? path : path.slice(root + SOURCE_ROOT.length);
+  const words = below.replace(SCRIPT_EXTENSION, "").match(NAME_WORD) ?? [];
+  return words.map((word) => word.toLowerCase()).find((word) => PRIMITIVE_WORDS.has(word)) ?? null;
+}
+
 export function engineRuleScope(config: unknown): ReadonlyArray<RegExp> {
   if (typeof config !== "object" || config === null || !("overrides" in config)) return [];
   const { overrides } = config;

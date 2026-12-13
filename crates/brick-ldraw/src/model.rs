@@ -223,7 +223,7 @@ pub struct AuthoredRow {
 pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
-    pub excluded_track: Vec<(AuthoredLineKind, usize)>,
+    pub excluded_kept_pose: Vec<(AuthoredLineKind, usize)>,
     pub carried: Vec<Carry>,
 }
 
@@ -238,8 +238,8 @@ pub struct AuthoredColumns {
     pub residual: Vec<Option<RationalText>>,
     pub excluded_line: Vec<usize>,
     pub excluded_line_kind: Vec<&'static str>,
-    pub excluded_track_line: Vec<usize>,
-    pub excluded_track_line_kind: Vec<&'static str>,
+    pub excluded_kept_pose_line: Vec<usize>,
+    pub excluded_kept_pose_line_kind: Vec<&'static str>,
     pub carried_part: Vec<usize>,
     pub carried_via: Vec<usize>,
     pub carried_onto: Vec<usize>,
@@ -318,10 +318,10 @@ impl AuthoredIdentification {
                 columns.excluded_line_kind.push(kind.name());
             }
         }
-        for &(kind, line) in &self.excluded_track {
+        for &(kind, line) in &self.excluded_kept_pose {
             if let Some(line) = line_of(kind, line) {
-                columns.excluded_track_line.push(line);
-                columns.excluded_track_line_kind.push(kind.name());
+                columns.excluded_kept_pose_line.push(line);
+                columns.excluded_kept_pose_line_kind.push(kind.name());
             }
         }
         for carry in &self.carried {
@@ -1066,7 +1066,7 @@ impl WalkOutput<'_> {
             return Ok(*line_matrix);
         }
         if keeps_pose {
-            authored.excluded_track.push((kind, line));
+            authored.excluded_kept_pose.push((kind, line));
             return Ok(*line_matrix);
         }
         let mut identified = *line_matrix;
@@ -1698,7 +1698,7 @@ mod tests {
             vec![706.146652, 40.0, 0.03]
         );
         assert_eq!(
-            authored.excluded_track,
+            authored.excluded_kept_pose,
             vec![
                 (AuthoredLineKind::Instance, 0),
                 (AuthoredLineKind::Instance, 2)
