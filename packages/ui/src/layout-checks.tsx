@@ -1,6 +1,5 @@
 import {
   issueTallyText,
-  placementKeyText,
   planVerdict,
   planVerdictText,
   type IEditor,
@@ -10,7 +9,7 @@ import {
   type PlanVerdict,
 } from "@brr/client";
 import { useRef, useState, type RefObject } from "react";
-import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { IssueRows, selectedPlacementKeys, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -135,7 +134,7 @@ export function LayoutChecks({
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
   const placed = plans.placementCount();
-  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const selected = selectedPlacementKeys(editor);
   const currentRow = useRef<HTMLButtonElement>(null);
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);

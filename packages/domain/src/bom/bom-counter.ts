@@ -85,7 +85,7 @@ export class BomCounter implements PartSink {
   }
 }
 
-export function byPartThenColor(
+function byPartThenColor(
   a: { readonly part: string; readonly ldrawColor: number },
   b: { readonly part: string; readonly ldrawColor: number },
 ): number {

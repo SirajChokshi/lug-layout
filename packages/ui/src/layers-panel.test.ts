@@ -58,6 +58,7 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
     createElement(LayersPanel, {
       layers,
       readOnly: false,
+      opening: false,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,
@@ -107,12 +108,24 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
   });
 });
 
-it("shows every layer control disabled, and says why, in a tab that holds the world read-only", () => {
+it.each([
+  {
+    holding: "in a tab that holds the world read-only",
+    opening: false,
+    note: "This world is open in another tab, so its layers can't change here.",
+  },
+  {
+    holding: "while the world is still opening",
+    opening: true,
+    note: "This world is still opening, so its layers can't change until every model is in.",
+  },
+])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
   const { layers } = services();
   const { container: root } = render(
     createElement(LayersPanel, {
       layers,
       readOnly: true,
+      opening,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,
@@ -128,10 +141,7 @@ it("shows every layer control disabled, and says why, in a tab that holds the wo
         !element.disabled,
     ).length,
     note: root.querySelector(".layers-note")?.textContent,
-  }).toEqual({
-    enabled: 0,
-    note: "This world is open in another tab, so its layers can't change here.",
-  });
+  }).toEqual({ enabled: 0, note });
 });
 
 it("keeps a layer's name when Escape cancels a rename and leaves the field, and renames it when Enter or leaving the field commits, each commit one undo step", () => {
@@ -140,6 +150,7 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
     createElement(LayersPanel, {
       layers,
       readOnly: false,
+      opening: false,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,

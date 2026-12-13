@@ -490,6 +490,7 @@ function trackPiece(number: string, title: string, system: `ldraw:${string}`) {
     status: "certified",
     connectors: [],
     routes: [],
+    size: { straightStuds: null, turnSteps: null, radiusStuds: null },
     partFrame: { xLdu: 0, zLdu: 0, headingHalfSteps: 0 },
   };
 }

@@ -425,7 +425,7 @@ function recordsNear(
   return crossingsOver(near, tracks, rampParts, everyIndex(tracks.length), null);
 }
 
-export class RoadSurfaceCells {
+class RoadSurfaceCells {
   private readonly chunks: RoadChunks;
 
   constructor(roads: ReadonlyArray<RoadPlacement>) {

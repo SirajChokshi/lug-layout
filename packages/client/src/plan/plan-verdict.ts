@@ -1,5 +1,6 @@
 import type { PlanContents, PlanIssue } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
+import { shortTableTypes } from "./table-owned.ts";
 
 export interface CoverageScope {
   readonly count: number;
@@ -42,20 +43,6 @@ function tableScope(contents: PlanContents): CoverageScope {
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
-    id: "clearance",
-    label: "Room for trains beside and above the track",
-    detail:
-      "Nothing checks that a train passes models, platforms, signals or other track beside or above the line.",
-    scope: trackScope,
-  },
-  {
-    id: "mixedTrack",
-    label: "9V and plastic track mixed in one powered loop",
-    detail:
-      "Plastic track joins 9V track exactly, but it carries no power, and nothing warns when a powered loop mixes them.",
-    scope: trackScope,
-  },
-  {
     id: "supportChains",
     label: "Models held up only by their neighbours",
     detail:
@@ -74,12 +61,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     label: "Road that continues across models other than road plates",
     detail:
       "Lanes and curbs are checked between road plates only, not on road inside other models.",
-    scope: modelScope,
-  },
-  {
-    id: "realElements",
-    label: "Every part made in its colour",
-    detail: "Whether each part was ever produced in its colour (badges L1 and L2) isn't checked.",
     scope: modelScope,
   },
   {
@@ -102,13 +83,27 @@ export function issueTally(issues: ReadonlyArray<PlanIssue>): IssueTally {
   return { errors: issues.length - warnings, warnings };
 }
 
+export function tableShortfallCount(
+  plans: Pick<IPlanService, "plans" | "tableTypes">,
+  planId: string,
+): number {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return 0;
+  return shortTableTypes(region, plans.tableTypes()).length;
+}
+
+export function planTally(plans: IPlanService, planId: string): IssueTally {
+  const tally = issueTally(plans.issues(planId));
+  return { ...tally, warnings: tally.warnings + tableShortfallCount(plans, planId) };
+}
+
 export function issueTallyText({ errors, warnings }: IssueTally): string {
   if (warnings === 0) return errors === 0 ? "ok" : counted(errors, "error", "errors");
   const warned = counted(warnings, "warning", "warnings");
   return errors === 0 ? warned : `${counted(errors, "error", "errors")}, ${warned}`;
 }
 
-function blocksBuilding(issue: PlanIssue): boolean {
+export function blocksBuilding(issue: PlanIssue): boolean {
   return issue.severity === "error";
 }
 
@@ -139,7 +134,7 @@ export function planVerdict(plans: IPlanService, planId: string): PlanVerdict {
   const issues = plans.issues(planId);
   if (issues.some((issue) => issue.rule === "unchecked")) return { kind: "unchecked" };
   if (buildableAsPlanned(plans, planId)) return { kind: "buildable" };
-  const tally = issueTally(issues);
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const notMade = UNCHECKED_PLAN_RULES.length;
   if (blockingIssueCount(plans, planId) > 0 || unmeasured > 0) {

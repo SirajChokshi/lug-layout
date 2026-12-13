@@ -48,7 +48,7 @@ export function thirdPartyRoot(cacheRoot: string, source: ThirdPartySource): str
   return join(cacheRoot, source.namespace);
 }
 
-export function thirdPartyLibrary(cacheRoot: string, source: ThirdPartySource): LdrawLibrary {
+function thirdPartyLibrary(cacheRoot: string, source: ThirdPartySource): LdrawLibrary {
   return new LdrawLibrary([thirdPartyRoot(cacheRoot, source)]);
 }
 
@@ -136,7 +136,7 @@ export async function pinThirdPartyFiles(
   return Object.fromEntries(Object.entries(files).toSorted(([a], [b]) => byCodePoints(a, b)));
 }
 
-export async function restoreThirdParty(
+async function restoreThirdParty(
   cacheRoot: string,
   source: ThirdPartySource,
   network: RetryingFetch = NETWORK,
@@ -149,7 +149,7 @@ export async function restoreThirdParty(
   );
 }
 
-export async function verifyThirdParty(
+async function verifyThirdParty(
   cacheRoot: string,
   source: ThirdPartySource,
 ): Promise<ReadonlyArray<string>> {

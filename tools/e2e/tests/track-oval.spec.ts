@@ -145,8 +145,8 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   expect(releasedHint).toContain("Nothing laid");
   expect(releasedHint).toContain("no exact join");
   expect(pressed).toContain("Nothing laid");
-  expect(pressed).toContain("would cross the track laid there");
-  expect(held).toContain("would cross the track laid there");
+  expect(pressed).toMatch(/crosses the Train Track 9V \w+ laid there/u);
+  expect(held).toMatch(/crosses the Train Track 9V \w+ laid there/u);
   expect(held).toContain("refused here");
   expect(await editor.laidTrack()).toHaveLength(laid);
 });

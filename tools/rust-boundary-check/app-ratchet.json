@@ -1,0 +1,40 @@
+{
+  "appLines": {
+    "brick-compile": 14922
+  },
+  "frozen": [
+    "crates/brick-compile/src/bluebrick/document.rs",
+    "crates/brick-compile/src/bluebrick/element.rs",
+    "crates/brick-compile/src/bluebrick/format.rs",
+    "crates/brick-compile/src/bluebrick/groups.rs",
+    "crates/brick-compile/src/bluebrick/layers.rs",
+    "crates/brick-compile/src/bluebrick/mod.rs",
+    "crates/brick-compile/src/bluebrick/node.rs",
+    "crates/brick-compile/src/bluebrick/reader.rs",
+    "crates/brick-compile/src/bluebrick/references.rs",
+    "crates/brick-compile/src/bluebrick/relay.rs",
+    "crates/brick-compile/src/bluebrick/values.rs",
+    "crates/brick-compile/src/closed_sides.rs",
+    "crates/brick-compile/src/end_faces.rs",
+    "crates/brick-compile/src/end_rails.rs",
+    "crates/brick-compile/src/glyph/format.rs",
+    "crates/brick-compile/src/glyph/mod.rs",
+    "crates/brick-compile/src/glyph/outline.rs",
+    "crates/brick-compile/src/glyph/raster.rs",
+    "crates/brick-compile/src/interlock.rs",
+    "crates/brick-compile/src/measured_curve.rs",
+    "crates/brick-compile/src/measured_piece.rs",
+    "crates/brick-compile/src/pier_course.rs",
+    "crates/brick-compile/src/rail_profile.rs",
+    "crates/brick-compile/src/rail_scan.rs",
+    "crates/brick-compile/src/road_cells.rs",
+    "crates/brick-compile/src/rolling.rs",
+    "crates/brick-compile/src/track_ends.rs",
+    "crates/brick-compile/src/track_gate.rs",
+    "crates/brick-compile/src/track_geometry.rs",
+    "crates/brick-compile/src/track_paths.rs",
+    "crates/brick-compile/src/track_piece.rs",
+    "crates/brick-compile/src/vehicle.rs",
+    "crates/brick-compile/src/wheelset.rs"
+  ]
+}

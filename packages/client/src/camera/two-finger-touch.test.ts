@@ -1,5 +1,6 @@
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { afterAll, expect, it } from "vitest";
+import type { CameraSnapshot } from "./editor-camera.ts";
 import { TwoFingerTouch, type PointerPosition, type TwoFingerCamera } from "./two-finger-touch.ts";
 import {
   TWO_FINGER_FROM_NDC_X,
@@ -21,8 +22,18 @@ const SETTLE_MS = 50;
 class TotallingCamera implements TwoFingerCamera {
   pans = 0;
   pinches = 0;
+  orbits = 0;
   panTravel = 0;
   zoom = 1;
+  private readonly state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
+
+  snapshot(): CameraSnapshot {
+    return this.state;
+  }
+
+  orbitRequest(): void {
+    this.orbits++;
+  }
 
   twoFingerMove(move: Float64Array): void {
     this.pans++;
@@ -70,6 +81,7 @@ it("handles two-finger moves without allocating: after warm-up, four million pin
   touch.begin(VIEW, FIRST, 500, 400, SECOND, 700, 420);
 
   pinchBackAndForth(touch, WARM_UP_MOVES);
+  const warmed = { pans: camera.pans, pinches: camera.pinches };
   await settle();
   const started = performance.now();
   pinchBackAndForth(touch, MEASURED_MOVES);
@@ -78,14 +90,18 @@ it("handles two-finger moves without allocating: after warm-up, four million pin
 
   expect({
     collections: collectionsStartedAt.filter((at) => at >= started && at <= finished).length,
-    pans: camera.pans,
-    pinches: camera.pinches,
+    gesture: touch.gesture,
+    pans: camera.pans - warmed.pans,
+    pinches: camera.pinches - warmed.pinches,
+    orbits: camera.orbits,
     panned: camera.panTravel > 0,
     zoomed: camera.zoom !== 1,
   }).toEqual({
     collections: 0,
-    pans: WARM_UP_MOVES + MEASURED_MOVES,
-    pinches: WARM_UP_MOVES + MEASURED_MOVES,
+    gesture: "pinch",
+    pans: MEASURED_MOVES,
+    pinches: MEASURED_MOVES,
+    orbits: 0,
     panned: true,
     zoomed: true,
   });

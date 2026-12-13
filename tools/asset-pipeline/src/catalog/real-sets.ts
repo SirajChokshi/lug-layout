@@ -6,6 +6,11 @@ import type { CrosswalkFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 import { MANIFEST_FILE } from "../publish.ts";
+import {
+  compositionLookup,
+  type AssemblyComponent,
+  type AssemblyCompositionsFile,
+} from "./assembly-compositions.ts";
 import type { CsvRecord } from "./csv.ts";
 import type { LdrawPartFacts } from "./crosswalk.ts";
 import { RelaxedFamilies } from "./element-existence.ts";
@@ -28,9 +33,11 @@ const ModelInstances = v.object({
 export interface RealSetInputs {
   readonly crosswalk: CrosswalkFile;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly partCategories: ReadonlyMap<string, string>;
   readonly relationships: ReadonlyArray<CsvRecord>;
   readonly tables: InventoryTables;
   readonly setOf: ReadonlyMap<string, string>;
+  readonly compositions: AssemblyCompositionsFile;
 }
 
 export interface RealSets {
@@ -39,6 +46,8 @@ export interface RealSets {
   readonly crosswalk: Crosswalk;
   readonly familyOf: (part: string) => string;
   readonly ldrawOf: (part: string) => string | null;
+  readonly categoryOf: (part: string) => number | null;
+  readonly compositionOf: (part: string) => ReadonlyArray<AssemblyComponent> | undefined;
 }
 
 export function realSets(inputs: RealSetInputs): RealSets {
@@ -55,6 +64,11 @@ export function realSets(inputs: RealSetInputs): RealSets {
       }
       return ldrawOf.get(part) ?? null;
     },
+    categoryOf: (part) => {
+      const category = inputs.partCategories.get(part);
+      return category === undefined || category === "" ? null : Number(category);
+    },
+    compositionOf: compositionLookup(inputs.compositions),
   };
 }
 
@@ -94,6 +108,8 @@ export async function attachRealSets(directory: string, sets: RealSets): Promise
         crosswalk: sets.crosswalk,
         familyOf: sets.familyOf,
         ldrawOf: sets.ldrawOf,
+        categoryOf: sets.categoryOf,
+        compositionOf: sets.compositionOf,
       });
       return { ...model, realSet };
     }),
