@@ -1714,7 +1714,8 @@ describe("parts library", () => {
 
     search.setQuery("brick 2 x 4");
     expect(search.snapshot().library?.status).toBe("loading");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [first] = search.snapshot().library?.hits ?? [];
     expect(first?.part).toMatchObject({ id: BRICK_2_X_4, title: "Brick 2 x 4", category: "Brick" });
     expect(first?.colors.map((color) => color.code)).toContain(RED);
@@ -1732,10 +1733,14 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const searched = async (query: string) => {
       search.setQuery(query);
-      await vi.waitFor(() => {
-        expect(search.snapshot().library?.status).toBe("ready");
-        expect(search.snapshot().omrSets?.status).toBe("ready");
-      });
+      await untilNotified(
+        search,
+        () =>
+          search.snapshot().library?.status !== "loading" &&
+          search.snapshot().omrSets?.status !== "loading",
+      );
+      expect(search.snapshot().library?.status).toBe("ready");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
       return {
         first: ranked[0],
@@ -1778,7 +1783,8 @@ describe("parts library", () => {
     const nineVolt = ["Train", "9V"];
     const listed = async (modelledOnly: boolean) => {
       search.setSetFilter({ modelledOnly, theme: nineVolt });
-      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, browsingSets, omrSets } = search.snapshot();
       return {
         browsingSets,
@@ -1796,7 +1802,8 @@ describe("parts library", () => {
     const modelledOnly = await listed(true);
     search.setTab("all");
     search.setQuery("train");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     const otherThemesOnAll = search
       .snapshot()
       .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
@@ -1825,9 +1832,21 @@ describe("parts library", () => {
 
   it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
     const sets = await searchRestoredOn("sets");
-    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    await untilNotified(sets, () => {
+      const view = sets.snapshot().omrSets;
+      return (
+        (view?.themes.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0);
     const parts = await searchRestoredOn("parts");
-    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    await untilNotified(parts, () => {
+      const view = parts.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0);
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
@@ -1835,13 +1854,20 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
 
     search.setTab("parts");
-    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    await untilNotified(search, () => {
+      const view = search.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0);
     const browsed = search.snapshot();
     const shelves = browsed.library?.shelves ?? [];
     const names = shelves.map((shelf) => shelf.group ?? "");
     const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const searched = search.snapshot();
 
     expect({
@@ -1912,7 +1938,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1942,7 +1969,8 @@ describe("parts library", () => {
     const placer = container.get(LIBRARY_PART_PLACER);
     const hotbar = container.get(HOTBAR);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1980,7 +2008,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -2013,7 +2042,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -2037,7 +2067,8 @@ describe("on-demand sets", () => {
     if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
 
     search.setQuery(modelled);
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
     search.setTab("sets");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
@@ -2133,7 +2164,8 @@ describe("on-demand sets", () => {
     });
     const search = container.get(PALETTE_SEARCH);
     search.setQuery("9999-1");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits.map((set) => set.number)).toEqual(["9999-1"]);
 
     expect(await editor.importModelFile({ name: "my-container-and-tank-wagons.ldr", bytes })).toBe(
