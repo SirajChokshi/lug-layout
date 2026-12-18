@@ -1851,11 +1851,20 @@ describe("parts library", () => {
 
   it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
     const sets = await searchRestoredOn("sets");
-    await untilNotified(sets, () => sets.snapshot().omrSets?.status !== "loading");
-    const parts = await searchRestoredOn("parts");
-    await untilNotified(parts, () => parts.snapshot().library?.status !== "loading");
-
+    await untilNotified(sets, () => {
+      const view = sets.snapshot().omrSets;
+      return (
+        (view?.themes.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
     expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0);
+    const parts = await searchRestoredOn("parts");
+    await untilNotified(parts, () => {
+      const view = parts.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
     expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0);
   }, 120_000);
 
@@ -1864,7 +1873,13 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
 
     search.setTab("parts");
-    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    await untilNotified(search, () => {
+      const view = search.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0);
     const browsed = search.snapshot();
     const shelves = browsed.library?.shelves ?? [];
     const names = shelves.map((shelf) => shelf.group ?? "");
