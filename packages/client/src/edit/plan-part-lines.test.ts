@@ -1,4 +1,4 @@
-import { STUD_LDU, zeta16ToStuds } from "@brr/math";
+import { STUD_LDU, planeHypot, zeta16ToStuds } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -81,4 +81,52 @@ it("lays a straight piece's raised deck across its whole plan outline, sleeper e
 
   expect(decks.length).toBeGreaterThan(0);
   expect(decks).toEqual(plans);
+});
+
+const SEGMENT_FLOATS = 4;
+const HALF_WIDTH_SPREAD_LDU = 1;
+
+function distanceToCentre(centre: Float32Array, x: number, z: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let s = 0; s < centre.length; s += SEGMENT_FLOATS) {
+    const ax = centre[s] ?? 0;
+    const az = centre[s + 1] ?? 0;
+    const dx = (centre[s + 2] ?? 0) - ax;
+    const dz = (centre[s + 3] ?? 0) - az;
+    const lengthSquared = dx * dx + dz * dz;
+    const t =
+      lengthSquared === 0
+        ? 0
+        : Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / lengthSquared));
+    nearest = Math.min(nearest, planeHypot(x - ax - t * dx, z - az - t * dz));
+  }
+  return nearest;
+}
+
+it("cases a switch's or crossing's raised deck only along the outside of all its routes, never across its own deck", async () => {
+  const loader = fixtureBundleLoader();
+  const index = await loader.loadIndex("standard");
+  const pieces = index.trackCatalog.pieces;
+  const spreads = [];
+  const tracks = index.catalogParts.filter((entry) => entry.role === "track");
+  for (const shape of await loader.loadPartShapes("standard", tracks)) {
+    const routes = pieces
+      .filter((piece) => piece.part === shape.id)
+      .reduce((count, piece) => count + piece.routes.length, 0);
+    const lines = routes > 1 ? planPartLines(shape, pieces) : null;
+    if (!lines || lines.deckEdges.length === 0) continue;
+    const distances = [];
+    for (let s = 0; s < lines.deckEdges.length; s += SEGMENT_FLOATS) {
+      const x = ((lines.deckEdges[s] ?? 0) + (lines.deckEdges[s + 2] ?? 0)) / 2;
+      const z = ((lines.deckEdges[s + 1] ?? 0) + (lines.deckEdges[s + 3] ?? 0)) / 2;
+      distances.push(distanceToCentre(lines.centre, x, z));
+    }
+    spreads.push({
+      part: shape.id,
+      insideAnotherRoute: Math.max(...distances) - Math.min(...distances) > HALF_WIDTH_SPREAD_LDU,
+    });
+  }
+
+  expect(spreads.length).toBeGreaterThan(0);
+  expect(spreads.filter((entry) => entry.insideAnotherRoute)).toEqual([]);
 });

@@ -1,6 +1,6 @@
 import type { PartShapeAsset } from "@brr/catalog";
 import { placeSegments, pointOnSegment } from "@brr/domain";
-import { STUD_LDU, ZETA16_ORDER, zeta16ToStuds } from "@brr/math";
+import { STUD_LDU, ZETA16_ORDER, planeHypot, zeta16ToStuds } from "@brr/math";
 import type { PlanPartLines, PlanSprite } from "@brr/render";
 import {
   OUTLINE_UNITS_PER_LDU,
@@ -166,25 +166,67 @@ function offset(point: RoutePoint, by: number): readonly [number, number] {
   return [point.x - Math.sin(point.heading) * by, point.z + Math.cos(point.heading) * by];
 }
 
+function distanceToPath(points: ReadonlyArray<RoutePoint>, x: number, z: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let k = 1; k < points.length; k++) {
+    const a = points[k - 1];
+    const b = points[k];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSquared = dx * dx + dz * dz;
+    const t =
+      lengthSquared === 0
+        ? 0
+        : Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / lengthSquared));
+    nearest = Math.min(nearest, planeHypot(x - a.x - t * dx, z - a.z - t * dz));
+  }
+  return nearest;
+}
+
+function pushOuterEdge(
+  paths: ReadonlyArray<RoutePath>,
+  own: number,
+  halfWidth: number,
+  [fromX, fromZ]: readonly [number, number],
+  [toX, toZ]: readonly [number, number],
+  edges: number[],
+): void {
+  const pieces = Math.max(1, Math.ceil(planeHypot(toX - fromX, toZ - fromZ) / STUD_LDU));
+  for (let s = 0; s < pieces; s++) {
+    const x0 = fromX + ((toX - fromX) * s) / pieces;
+    const z0 = fromZ + ((toZ - fromZ) * s) / pieces;
+    const x1 = fromX + ((toX - fromX) * (s + 1)) / pieces;
+    const z1 = fromZ + ((toZ - fromZ) * (s + 1)) / pieces;
+    const midX = (x0 + x1) / 2;
+    const midZ = (z0 + z1) / 2;
+    const inside = paths.some(
+      ({ points }, p) => p !== own && distanceToPath(points, midX, midZ) < halfWidth,
+    );
+    if (!inside) edges.push(x0, z0, x1, z1);
+  }
+}
+
 function deckGeometry(
   paths: ReadonlyArray<RoutePath>,
   halfWidth: number,
 ): { readonly deck: Float32Array; readonly deckEdges: Float32Array } {
   const deck: number[] = [];
   const edges: number[] = [];
-  for (const { points } of paths) {
+  paths.forEach(({ points }, own) => {
     for (let k = 1; k < points.length; k++) {
       const a = points[k - 1];
       const b = points[k];
       if (!a || !b) continue;
-      const [alx, alz] = offset(a, halfWidth);
-      const [arx, arz] = offset(a, -halfWidth);
-      const [blx, blz] = offset(b, halfWidth);
-      const [brx, brz] = offset(b, -halfWidth);
-      deck.push(alx, alz, arx, arz, brx, brz, alx, alz, brx, brz, blx, blz);
-      edges.push(alx, alz, blx, blz, brx, brz, arx, arz);
+      const left = offset(a, halfWidth);
+      const right = offset(a, -halfWidth);
+      const nextLeft = offset(b, halfWidth);
+      const nextRight = offset(b, -halfWidth);
+      deck.push(...left, ...right, ...nextRight, ...left, ...nextRight, ...nextLeft);
+      pushOuterEdge(paths, own, halfWidth, left, nextLeft, edges);
+      pushOuterEdge(paths, own, halfWidth, nextRight, right, edges);
     }
-  }
+  });
   return { deck: Float32Array.from(deck), deckEdges: Float32Array.from(edges) };
 }
 

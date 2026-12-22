@@ -434,6 +434,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly raisedCentrelines = new LineBasicNodeMaterial({
     vertexColors: true,
     transparent: true,
+    depthFunc: AlwaysDepth,
   });
   private readonly lduPerPx = uniform(new Vector2(1, 0));
   private readonly levels = new TrackLevelScale();
