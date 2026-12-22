@@ -7,7 +7,7 @@ export const PLAN_TABLE_RIM_SRGB = 0xf3e6cc;
 export const PLAN_TABLE_RIM_LIGHTEN = 0.55;
 export const PLAN_TABLE_BODY_SHADE = 0.55;
 export const PLAN_TABLE_EDGE_SHADE = 0.35;
-export const PLAN_TABLE_SHADOW_SRGB = 0x1b2230;
+export const PLAN_TABLE_SHADOW_SRGB = 0xbdbdbd;
 
 export const ACCENT_SRGB = 0x1d63c9;
 export const CUE_HOVER_SRGB = 0x7aa8ea;
