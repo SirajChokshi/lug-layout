@@ -1,5 +1,7 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationSession, MIN_WARM_CALLS, type SessionWindow } from "@brr/config/allocation";
 import {
+  RAY_NDC_X,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -8,25 +10,36 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GCProfiler } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
-import {
-  allocatedAcross,
-  youngAllocatedBy,
-  youngBytes,
-} from "../src/edit/young-allocation.test-support.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
-import { EDITOR, PLAN_SERVICE, STARTER_FILES, STARTER_WORLDS } from "../src/tokens.ts";
+import {
+  InThreadModelImporter,
+  starterImporter,
+} from "../src/import/in-thread-importer.test-support.ts";
+import { declareStarterOutsideParts } from "../src/starters/starter-outside-parts.test-support.ts";
+import {
+  EDITOR,
+  HOLE_PINS,
+  MODEL_IMPORTER,
+  PLAN_SERVICE,
+  STARTER_FILES,
+  STARTER_WORLDS,
+  TRACK_WORLD,
+} from "../src/tokens.ts";
+import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
+import { pose16, zeta16 } from "@brr/math";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
-const FIXTURE_STARTER = "station-stop";
+const FIXTURE_STARTER = "train-loop";
 const SHELF_WAITS = 500;
 const SHELF_WAIT_MS = 10;
 const LOAD_WAIT_MS = 10;
@@ -34,6 +47,10 @@ const TRACK_ITEM = "track:ldraw:74746";
 const ROAD_PLATE = "ldraw:44336p04@72";
 const ROAD_TILES = [2, 3, 4, 5];
 const SWITCH_PIECE = /^track-piece:ldraw:7554[12]-/u;
+const CURVE_PIECE = "track-piece:ldraw:74747";
+const CURVE_END_HEADING = 1;
+const SNAP_X = 9600;
+const SNAP_Z = 9600;
 const RAY_HEIGHT_LDU = 10_000;
 const TILE_LDU = 640;
 const RUN_SPACING_LDU = 640;
@@ -47,6 +64,8 @@ const DEGREES = 360;
 const SESSION_DRAGS = 100;
 const SESSION_MOVES_PER_DRAG = 200;
 const SESSION_REPORT_MOVES = 2_000;
+const SESSION_CONFIRM_WINDOWS = 3;
+const SESSION_BUDGET_MS = 600_000;
 const TABLE_EDGE_Z = 6400;
 const TABLE_BACK_Z = 4480;
 const DEEP_TABLE_EDGE_LDU = 120;
@@ -78,6 +97,31 @@ const PLATES_ACROSS = 5;
 const MAGNETIC_VIEW_HALF_WIDTH_LDU = 4000;
 const SETTLE_FRAMES = 1000;
 const WARM_AIMS = 50;
+const USER_ROAD_MODE = "user-road-hover";
+const USER_ROAD_FILE = "my-road-layout.ldr";
+const USER_ROAD_PATH = new URL(
+  `../../../test-fixtures/user-files/${USER_ROAD_FILE}`,
+  import.meta.url,
+);
+const USER_ROAD_X = 9 * 640;
+const USER_ROAD_Z = 3 * 640;
+const USER_ROAD_SWEEP_STUDS = 23;
+const USER_ROAD_SWEEP_ROWS = 7;
+const SWEEP_STUD_LDU = 20;
+const SWEEP_ROW_LDU = 340;
+const IMPORT_WAITS = 6_000;
+const USER_TRACK_MODE = "user-track-hover";
+const USER_TRACK_FILE = "my-twin-line-yard.ldr";
+const USER_TRACK_PATH = new URL(`../../../import/test-data/${USER_TRACK_FILE}`, import.meta.url);
+const FAR_STRAIGHT = "ldraw:74746";
+const FAR_STRAIGHTS = 2;
+const FAR_EAST_STUDS = 16n;
+const FAR_FIRST_ROW_STUDS = -400n;
+const FAR_ROW_STEP_STUDS = -100n;
+const FAR_RUNS: ReadonlyArray<readonly [bigint, bigint]> = [
+  [4_478_554_083n, 3_166_815_962n],
+  [14_398_739_476_117_879n, 10_181_446_324_101_389n],
+];
 const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
@@ -114,9 +158,16 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 class DirectoryStarterFiles implements IStarterFiles {
-  private readonly files = readdirSync(fileURLToPath(startersRoot), { recursive: true })
-    .map(String)
-    .filter((path) => path.endsWith(".json"));
+  private readonly files = readdirSync(fileURLToPath(startersRoot), {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      relative(fileURLToPath(startersRoot), join(entry.parentPath, entry.name))
+        .split(sep)
+        .join("/"),
+    );
 
   paths(): ReadonlyArray<string> {
     return this.files;
@@ -137,6 +188,7 @@ class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -153,9 +205,11 @@ class AimedBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -163,6 +217,7 @@ class AimedBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -170,6 +225,14 @@ class AimedBackend implements ISceneBackend {
   }
   rayThrough(ndcX: number, _ndcY: number, out: Float64Array): void {
     out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
+    out[1] = RAY_HEIGHT_LDU;
+    out[2] = this.aimZ;
+    out[3] = 0;
+    out[4] = -1;
+    out[5] = 0;
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[RAY_NDC_X] ?? 0) * this.viewHalfWidthLdu;
     out[1] = RAY_HEIGHT_LDU;
     out[2] = this.aimZ;
     out[3] = 0;
@@ -209,6 +272,7 @@ function median(values: ReadonlyArray<number>): number {
 
 const mode = process.argv[2] ?? "held";
 const fixture = process.argv.includes("--fixture");
+const far = process.argv.includes("--far");
 const straightRuns = Number(flag("--straight-runs") ?? (fixture ? FIXTURE_RUNS : 0));
 const warmupMoves = Number(flag("--warmup") ?? 400);
 const windowMoves = Number(flag("--window") ?? 200);
@@ -224,17 +288,38 @@ Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback
 });
 const smart = flag("--smart") !== "off";
 const container = new Container();
-container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+container.load(
+  ...mainThreadModules({
+    bundleBaseUrl: "unused",
+    disclaimer: "unused",
+    engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+  }),
+);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
+  const loader = container.get(PART_BUNDLE_LOADER);
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(STARTER_FILES).toConstantValue(new DirectoryStarterFiles());
+  container.rebind(MODEL_IMPORTER).toConstantValue(
+    starterImporter(loader, {
+      read: (partId) => loader.readPartConnectors("standard", partId),
+    }),
+  );
+}
+if (mode === USER_ROAD_MODE || mode === USER_TRACK_MODE) {
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
 }
 const backend = new AimedBackend();
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
 const canvas = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+while (editor.snapshot().engine.layout.state === "loading") {
+  await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+}
+if (editor.snapshot().engine.layout.state !== "loaded") throw new Error("no layout module");
 editor.setSmartTrack(smart);
 async function openStarter(id: string): Promise<void> {
   const starters = container.get(STARTER_WORLDS);
@@ -245,7 +330,40 @@ async function openStarter(id: string): Promise<void> {
   if (!(await starters.open(id))) throw new Error(`the ${id} starter did not open`);
 }
 
-if (fixture) await openStarter(FIXTURE_STARTER);
+if (fixture) {
+  await declareStarterOutsideParts(FIXTURE_STARTER);
+  await openStarter(FIXTURE_STARTER);
+}
+
+async function layFarRuns(): Promise<void> {
+  const { trackCatalog } = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  const world = container.get(TRACK_WORLD);
+  const drawing = world.drawing();
+  const straight = trackCatalog.pieces.findIndex((piece) => piece.part === FAR_STRAIGHT);
+  if (!drawing || straight < 0) throw new Error("the track world has no 9V straight to lay far");
+  FAR_RUNS.forEach(([numerator, denominator], row) => {
+    const origin = zeta16([
+      numerator + FAR_EAST_STUDS,
+      0n,
+      -denominator,
+      0n,
+      FAR_FIRST_ROW_STUDS + BigInt(row) * FAR_ROW_STEP_STUDS,
+      0n,
+      denominator,
+      0n,
+    ]);
+    const run = chainedPoses(
+      { parts: [], trackCatalog },
+      pose16(origin, 0),
+      Array.from({ length: FAR_STRAIGHTS }, () => FAR_STRAIGHT),
+    );
+    for (const [, placement] of run) {
+      world.apply(drawing.arrangementChange(drawing.arrangementOfPiece(straight), placement, 0));
+    }
+  });
+}
+
+if (far) await layFarRuns();
 
 function aimAt(x: number, z: number): void {
   backend.aim(x, z);
@@ -277,6 +395,7 @@ async function hold(item: string): Promise<void> {
   if (editor.snapshot().activeItem !== item) throw new Error(`could not hold ${item}`);
 }
 
+await container.get(HOLE_PINS).start();
 await hold(ROAD_PLATE);
 editor.rotate(0, 1);
 for (const tile of ROAD_TILES) {
@@ -402,12 +521,92 @@ async function modularOverPlates(
   };
 }
 
+async function importedUserRoads(): Promise<string> {
+  const bytes = new Uint8Array(await readFile(USER_ROAD_PATH));
+  if (!(await editor.importModelFile({ name: USER_ROAD_FILE, bytes }))) {
+    throw new Error(`${USER_ROAD_FILE} didn't import`);
+  }
+  for (let wait = 0; wait < IMPORT_WAITS; wait++) {
+    const item = editor.snapshot().modelImport?.item;
+    if (item && editor.snapshot().studChecks === 0) return item;
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  throw new Error(`${USER_ROAD_FILE} didn't settle after import`);
+}
+
+async function importedUserTrack(): Promise<string> {
+  const bytes = new Uint8Array(await readFile(USER_TRACK_PATH));
+  if (!(await editor.importModelFile({ name: USER_TRACK_FILE, bytes }))) {
+    throw new Error(`${USER_TRACK_FILE} didn't import`);
+  }
+  for (let wait = 0; wait < IMPORT_WAITS; wait++) {
+    const item = editor.snapshot().modelImport?.item;
+    if (item && editor.snapshot().studChecks === 0) return item;
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  throw new Error(`${USER_TRACK_FILE} didn't settle after import`);
+}
+
+async function userTrackNearEnds(): Promise<(i: number) => void> {
+  editor.chooseItem(TRACK_ITEM);
+  for (let run = 0; run < NEAR_END_RUNS; run++) {
+    const z = NEAR_ENDS_Z + run * RUN_SPACING_LDU;
+    stroke([
+      [-1280, z],
+      [-640, z],
+      [0, z],
+    ]);
+  }
+  editor.dropTrackEnd();
+  await hold(await importedUserTrack());
+  return (i) => {
+    aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
+    editor.pointerMove(0, 0);
+  };
+}
+
+async function userRoadsBesideTheRoadRow(): Promise<(i: number) => void> {
+  const userRoads = await importedUserRoads();
+  await hold(userRoads);
+  const before = editor.snapshot().placements;
+  aimAt(USER_ROAD_X, USER_ROAD_Z);
+  editor.pointerMove(0, 0);
+  framesUntilSettled();
+  editor.click(0, 0, 1);
+  if (editor.snapshot().placements !== before + 1) {
+    throw new Error(`${USER_ROAD_FILE} was refused: ${editor.snapshot().lastRefusal?.reason}`);
+  }
+  await hold(ROAD_PLATE);
+  return (i) => {
+    const stud = i % USER_ROAD_SWEEP_STUDS;
+    const row = Math.floor(i / USER_ROAD_SWEEP_STUDS) % USER_ROAD_SWEEP_ROWS;
+    aimAt(
+      USER_ROAD_X - 1280 + stud * 7 * SWEEP_STUD_LDU,
+      USER_ROAD_Z - 1280 + row * SWEEP_ROW_LDU + (stud % 3) * SWEEP_STUD_LDU,
+    );
+    editor.pointerMove(0, 0);
+  };
+}
+
 async function moves(): Promise<(i: number) => void> {
   switch (mode) {
     case "held": {
       editor.chooseItem(switchItem());
       return (i) => {
         aimAt(-2560 + (i % 17) * 23.7, -2560 + (i % 11) * 31.3);
+        editor.pointerMove(0, 0);
+      };
+    }
+    case "held-snap": {
+      editor.chooseItem(CURVE_PIECE);
+      aimAt(SNAP_X, SNAP_Z);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 1);
+      const end = editor.dump().trackEnds.find((open) => open.heading === CURVE_END_HEADING);
+      if (!end) throw new Error("the laid curve has no 22.5 degree end");
+      editor.chooseItem(switchItem());
+      return (i) => {
+        aimAt(end.xLdu + ((i % 7) - 3) * 9.7, end.zLdu + ((i % 5) - 2) * 11.3);
         editor.pointerMove(0, 0);
       };
     }
@@ -431,6 +630,16 @@ async function moves(): Promise<(i: number) => void> {
         editor.pointerMove(0, 0);
       };
     }
+    case "road-stationary":
+      editor.chooseItem(ROAD_PLATE);
+      return () => {
+        aimAt(-3200, 3200);
+        editor.pointerMove(0, 0);
+      };
+    case USER_ROAD_MODE:
+      return userRoadsBesideTheRoadRow();
+    case USER_TRACK_MODE:
+      return userTrackNearEnds();
     case "road-hover":
       editor.chooseItem(ROAD_PLATE);
       return (i) => {
@@ -628,24 +837,33 @@ async function moves(): Promise<(i: number) => void> {
 }
 
 interface Windows {
-  readonly bytesPerMove: number[];
+  readonly youngBytesPerMove: number[];
+  readonly oldBytesPerMove: number[];
   readonly collections: number;
 }
 
+function movesThrough(session: { call(): void }, count: number): void {
+  for (let m = 0; m < count; m++) session.call();
+}
+
 function windowBytes(move: (i: number) => void, first: number): Windows {
-  const bytesPerMove: number[] = [];
-  let collections = 0;
   let i = first;
-  const runWindow = (): void => {
-    for (let m = 0; m < windowMoves; m++) move(i++);
+  const session = allocationSession(() => move(i++), {
+    windowCalls: windowMoves,
+    budgetMs: SESSION_BUDGET_MS,
+  });
+  for (let warm = 0; warm < MIN_WARM_CALLS; warm++) movesThrough(session, 1);
+  movesThrough(session, MIN_WARM_CALLS);
+  const windows = Array.from({ length: windowCount }, () => {
+    const stop = session.startAllocationWindow();
+    movesThrough(session, windowMoves);
+    return stop();
+  });
+  return {
+    youngBytesPerMove: windows.map(({ young }) => young / windowMoves),
+    oldBytesPerMove: windows.map(({ old }) => old / windowMoves),
+    collections: windows.reduce((sum, { collections }) => sum + collections, 0),
   };
-  for (let w = 0; w < windowCount; w++) {
-    gc();
-    const young = youngAllocatedBy(runWindow);
-    bytesPerMove.push(Math.round(young.bytes / windowMoves));
-    collections += young.collections;
-  }
-  return { bytesPerMove, collections };
 }
 
 function countTypedArrayBytes(run: () => void): number {
@@ -715,54 +933,69 @@ function measureWindows(move: (i: number) => void): void {
   const typedArrayBytes = countTypedArrayBytes(() => {
     for (let m = 0; m < counted; m++) move(i++);
   });
-  const perMove = windows.bytesPerMove;
+  const perMove = windows.youngBytesPerMove;
   report({
     mode,
     smart,
     fixture,
+    far,
     straightRuns,
     warmupMoves,
     laidPieces,
     windowMoves,
-    bytesPerMove: median(perMove),
-    meanBytesPerMove: Math.round(perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length),
-    harnessBytesPerMove: median(harness.bytesPerMove),
+    youngBytesPerMove: median(perMove),
+    oldBytesPerMove: median(windows.oldBytesPerMove),
+    meanYoungBytesPerMove: perMove.reduce((sum, bytes) => sum + bytes, 0) / perMove.length,
+    harnessYoungBytesPerMove: median(harness.youngBytesPerMove),
+    harnessOldBytesPerMove: median(harness.oldBytesPerMove),
     collectionsInWindows: windows.collections,
     typedArrayBytesPerMove: Math.round(typedArrayBytes / counted),
     framesPerMove,
     ...times,
-    windows: perMove,
+    youngWindows: perMove,
+    oldWindows: windows.oldBytesPerMove,
   });
 }
 
 function measureLongSession(): void {
-  let moved = 0;
-  let windowStart = 0;
-  let profiler: GCProfiler | null = null;
+  const session = allocationSession(
+    () => {
+      const moved = session.calls;
+      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
+      editor.dragMove(0, 0);
+    },
+    {
+      windowCalls: windowMoves,
+      budgetMs: SESSION_BUDGET_MS,
+      confirmCalls: SESSION_CONFIRM_WINDOWS * windowMoves,
+    },
+  );
+  let stopWindow: (() => SessionWindow) | null = null;
   for (let drag = 0; drag < SESSION_DRAGS; drag++) {
     dragFrom(320, 6400);
     for (let m = 0; m < SESSION_MOVES_PER_DRAG; m++) {
-      if (moved % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves) {
-        gc();
-        profiler = new GCProfiler();
-        profiler.start();
-        windowStart = youngBytes();
+      const windowOpens =
+        session.calls % SESSION_REPORT_MOVES === SESSION_REPORT_MOVES - windowMoves;
+      if (windowOpens && session.calls >= MIN_WARM_CALLS) {
+        stopWindow = session.startAllocationWindow();
       }
-      aimAt(320 + (moved % 23) * 97.3, 6400 + (moved % 7) * 41.9);
-      editor.dragMove(0, 0);
-      moved++;
-      if (moved % SESSION_REPORT_MOVES === 0 && profiler) {
-        const windowEnd = youngBytes();
-        const young = allocatedAcross(windowStart, windowEnd, profiler.stop().statistics);
-        profiler = null;
+      session.call();
+      if (session.calls % SESSION_REPORT_MOVES === 0 && stopWindow) {
+        const window = stopWindow();
+        stopWindow = null;
         gc();
         const retainedHeap = process.memoryUsage().heapUsed;
         const solve = editor.snapshot().track?.solve ?? null;
         report({
           mode,
-          moves: moved,
-          bytesPerMove: Math.round(young.bytes / windowMoves),
-          collectionsInWindow: young.collections,
+          moves: session.calls,
+          youngBytesInWindow: window.young,
+          oldBytesInWindow: window.old,
+          youngBytesPerMove: window.young / windowMoves,
+          oldBytesPerMove: window.old / windowMoves,
+          collectionsInWindow: window.collections,
+          heldMoves: window.heldCalls,
+          confirmed: window.confirmed,
           retainedHeap,
           solveSamples: solve?.samples ?? 0,
         });

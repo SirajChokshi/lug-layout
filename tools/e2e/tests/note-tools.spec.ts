@@ -34,12 +34,9 @@ async function noteRows(page: Page): Promise<ReadonlyArray<NoteRow>> {
   return rows.filter((row): row is NoteRow => typeof row === "object" && row !== null);
 }
 
-async function chooseFromToolbar(page: Page, name: string, tip: string): Promise<void> {
-  const button = page.getByRole("toolbar").getByRole("button", { name, exact: true });
-  await button.hover();
-  await expect(button.getByRole("tooltip", { includeHidden: true })).toBeVisible();
-  await expect(button).toHaveAccessibleDescription(tip);
-  await button.click();
+async function chooseAnnotateTool(page: Page, name: string): Promise<void> {
+  await page.getByRole("toolbar").getByRole("button", { name: "Annotate", exact: true }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
 }
 
 async function clickCorners(editor: EditorPage, corners: ReadonlyArray<LatticePoint>) {
@@ -59,7 +56,7 @@ test("zone, label and ruler tools draw notes through the UI in 3D and the 2D pla
   await editor.escape();
   await editor.zoom(400);
 
-  await chooseFromToolbar(page, "Zone", "Zone (Z)");
+  await chooseAnnotateTool(page, "Zones Z");
   await expect(editor.root).toHaveAttribute("data-mode", "zone");
   await editor.dragFrom({ x: -400, z: -200 }, { x: -200, z: -80 });
   await editor.escape();

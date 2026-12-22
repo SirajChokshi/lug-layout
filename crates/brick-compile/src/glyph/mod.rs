@@ -2,13 +2,15 @@ mod format;
 mod outline;
 mod raster;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
-use crate::flatten::{Library, Lod, StudReference, INHERIT_COLOR};
-use crate::mesh::Mesh;
-use crate::technic::TechnicPrimitives;
+use brick_extract::technic::TechnicPrimitives;
+use brick_ldraw::colors::ColourTable;
+use brick_ldraw::flatten::{StudReference, INHERIT_COLOR};
+use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
+use brick_solid::mesh::Mesh;
 
 use self::raster::{rasterize, PlanTriangles};
 
@@ -19,7 +21,7 @@ pub const MAX_SIDE_PIXELS: u32 = 16_383;
 pub const MAX_PIXELS: u64 = 1 << 24;
 pub const MAX_COLORS: usize = 1 << 16;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Glyph {
     pub origin: [i32; 2],
     pub width: u32,
@@ -32,15 +34,7 @@ pub struct Glyph {
 
 impl Glyph {
     pub fn empty() -> Self {
-        Glyph {
-            origin: [0, 0],
-            width: 0,
-            depth: 0,
-            colors: Vec::new(),
-            coverage: Vec::new(),
-            color_index: Vec::new(),
-            outline: Vec::new(),
-        }
+        Glyph::default()
     }
 }
 
@@ -117,7 +111,7 @@ pub struct GlyphInstance<'a> {
 
 pub struct GlyphBaker<'a> {
     studs: &'a StudMeshes,
-    translucent: &'a HashSet<u32>,
+    colours: &'a ColourTable,
 }
 
 fn resolve_color(color: u32, inherited: u32) -> u32 {
@@ -129,8 +123,8 @@ fn resolve_color(color: u32, inherited: u32) -> u32 {
 }
 
 impl<'a> GlyphBaker<'a> {
-    pub fn new(studs: &'a StudMeshes, translucent: &'a HashSet<u32>) -> Self {
-        GlyphBaker { studs, translucent }
+    pub fn new(studs: &'a StudMeshes, colours: &'a ColourTable) -> Self {
+        GlyphBaker { studs, colours }
     }
 
     pub fn part(&self, mesh: &Mesh, studs: &[StudReference]) -> Result<Glyph, GlyphError> {
@@ -143,9 +137,10 @@ impl<'a> GlyphBaker<'a> {
     }
 
     pub fn model(&self, instances: &[GlyphInstance]) -> Result<Glyph, GlyphError> {
-        let mut triangles = PlanTriangles::new(self.translucent);
-        for instance in instances {
-            triangles.add(instance.mesh, instance.matrix, instance.color)?;
+        let mut triangles = PlanTriangles::new(self.colours);
+        for (owner, instance) in (0u64..).zip(instances) {
+            let body = |order| (owner << 40) | (2 * u64::from(order) + 1);
+            triangles.add(instance.mesh, instance.matrix, instance.color, body)?;
             for stud in instance.studs {
                 let mesh =
                     self.studs
@@ -157,6 +152,7 @@ impl<'a> GlyphBaker<'a> {
                     mesh,
                     &instance.matrix.then(&stud.matrix),
                     resolve_color(stud.color, instance.color),
+                    |_| (owner << 40) | (2 * u64::from(stud.file_order)),
                 )?;
             }
         }

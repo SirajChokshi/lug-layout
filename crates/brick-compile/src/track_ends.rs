@@ -1,13 +1,12 @@
 use std::f64::consts::PI;
 
 use crate::end_faces::FaceEnd;
+use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::trig::{cos, sin};
-use brick_math::zeta16::{
-    encode, find_representation, js_round, step_radians, IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
-    ORDER,
-};
+use brick_math::units;
+use brick_math::zeta16::{encode, find_representation, js_round, step_radians, ORDER};
 
-pub const LDU_PER_STUD: f64 = 20.0;
+pub const LDU_PER_STUD: f64 = units::STUD_LDU as f64;
 const HALF_STEPS_PER_TURN: f64 = 32.0;
 
 #[derive(Clone, Debug)]
@@ -86,8 +85,7 @@ pub fn relative_to_entry(ends: &[EndPose]) -> Vec<RelativeEnd> {
             let tolerance_ldu = end.tolerance_ldu.max(entry.tolerance_ldu);
             let field = find_representation(x_studs, z_studs, tolerance_ldu / LDU_PER_STUD);
             let certified = field.as_ref().is_some_and(|field| {
-                field.solution_count == 1
-                    && field.residual * LDU_PER_STUD <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU
+                field.solution_count == 1 && field.residual * LDU_PER_STUD <= IDENTIFY_ACCEPTED_LDU
             });
             RelativeEnd {
                 marker: end.provenance.clone(),

@@ -44,7 +44,7 @@ function square(): Omit<ThumbnailRequest, "kind"> {
       ],
       count: 1,
       mesh: Uint32Array.of(0),
-      color: Uint16Array.of(RED),
+      color: Uint32Array.of(RED),
       matrices: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0),
       box: { min: [-HALF, -HALF, 0], max: [HALF, HALF, 0] },
     },

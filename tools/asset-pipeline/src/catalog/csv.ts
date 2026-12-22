@@ -44,3 +44,26 @@ export async function readGzipCsv(path: string): Promise<CsvRecord[]> {
   if (!header) throw new Error(`${path} is empty`);
   return rows.map((row) => Object.fromEntries(header.map((name, i) => [name, row[i] ?? ""])));
 }
+
+export async function readGzipCsvWhere(
+  path: string,
+  column: string,
+  keep: (value: string) => boolean,
+): Promise<CsvRecord[]> {
+  const lines = gunzipSync(await readFile(path))
+    .toString("utf8")
+    .split("\n");
+  const header = parseCsv(lines[0] ?? "")[0];
+  if (!header) throw new Error(`${path} is empty`);
+  const at = header.indexOf(column);
+  if (at < 0) throw new Error(`${path} has no ${column} column`);
+  const records: CsvRecord[] = [];
+  for (let line = 1; line < lines.length; line++) {
+    const text = lines[line]?.replace(/\r$/u, "") ?? "";
+    if (text === "") continue;
+    const cells = text.includes('"') ? (parseCsv(text)[0] ?? []) : text.split(",");
+    if (!keep(cells[at] ?? "")) continue;
+    records.push(Object.fromEntries(header.map((name, i) => [name, cells[i] ?? ""])));
+  }
+  return records;
+}

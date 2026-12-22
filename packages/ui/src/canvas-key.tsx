@@ -1,8 +1,16 @@
-import { canvasKey, type CanvasCue, type EditorSnapshot, type ShellMode } from "@brr/client";
+import {
+  canvasKey,
+  type CanvasCue,
+  type EditorSnapshot,
+  type IPlanTrackHeights,
+  type ShellMode,
+} from "@brr/client";
+import { TrackHeightKey, useTrackHeightKey } from "./track-height-key.tsx";
 
 interface CanvasKeyProps {
   readonly snapshot: EditorSnapshot;
   readonly shellMode: ShellMode;
+  readonly trackHeights: IPlanTrackHeights;
 }
 
 type GlyphLayer = "ink" | "paint";
@@ -55,11 +63,12 @@ export function CueGlyph({ cue }: { readonly cue: CanvasCue }) {
   );
 }
 
-export function CanvasKey({ snapshot, shellMode }: CanvasKeyProps) {
+export function CanvasKey({ snapshot, shellMode, trackHeights }: CanvasKeyProps) {
   const groups = canvasKey(snapshot, shellMode);
-  if (groups.length === 0) return null;
+  const heights = useTrackHeightKey(trackHeights);
+  if (groups.length === 0 && !heights) return null;
   return (
-    <details className="canvas-key" open>
+    <details className="canvas-key">
       <summary>Key</summary>
       {groups.map((group) => (
         <section key={group.title} className="canvas-key-group" aria-label={group.title}>
@@ -74,6 +83,7 @@ export function CanvasKey({ snapshot, shellMode }: CanvasKeyProps) {
           </ul>
         </section>
       ))}
+      {heights && <TrackHeightKey view={heights} />}
     </details>
   );
 }

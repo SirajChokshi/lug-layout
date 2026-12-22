@@ -1,13 +1,17 @@
-import type {
-  BillOfMaterials,
-  IBomService,
-  IOwnedParts,
-  LeftOutOfFile,
-  OwnedParts,
-  OwnVsBuyReport,
-  StickerFold,
-  TableNeeds,
-  UnknownOwnedPart,
+import {
+  colourLabel,
+  partLabel,
+  type BillOfMaterials,
+  type IBomService,
+  type IOwnedParts,
+  type LeftOutOfFile,
+  type OwnBuyLine,
+  type OwnedParts,
+  type OwnVsBuyReport,
+  type PartNames,
+  type StickerFold,
+  type TableNeeds,
+  type UnknownOwnedPart,
 } from "@brr/client";
 import { useEffect, useState } from "react";
 import { tablesToGetText } from "./bom-tables.tsx";
@@ -130,8 +134,8 @@ function foldDifferenceClause(fold: StickerFold, basis: StickerFold): string {
 }
 
 function plainClause(toBuy: string, plainParts: number, fold: StickerFold): string {
-  if (foldReduction(fold) === 0) return `the plain CSV lists all ${toBuy}`;
-  return `the plain CSV lists them all, with the ${onSheetsText(fold)} one by one, so it counts ${integer.format(plainParts)}`;
+  if (foldReduction(fold) === 0) return `the spreadsheet lists all ${toBuy}`;
+  return `the spreadsheet lists them all, with the ${onSheetsText(fold)} one by one, so it counts ${integer.format(plainParts)}`;
 }
 
 function toBuyText({ buy, inFiles, leftOut, folded, plainParts }: OwnVsBuyReport): string {
@@ -151,14 +155,142 @@ function toBuyText({ buy, inFiles, leftOut, folded, plainParts }: OwnVsBuyReport
   return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; ${plain}.`;
 }
 
+type LineOrder = "buy" | "part" | "colour";
+
+const LINE_ORDERS: ReadonlyArray<{ readonly id: LineOrder; readonly label: string }> = [
+  { id: "buy", label: "Most to buy first" },
+  { id: "part", label: "Part" },
+  { id: "colour", label: "Colour" },
+];
+
+interface NamedLine {
+  readonly line: OwnBuyLine;
+  readonly part: string;
+  readonly colour: string;
+}
+
+function isLineOrder(value: string): value is LineOrder {
+  return LINE_ORDERS.some((order) => order.id === value);
+}
+
+function byPart(a: NamedLine, b: NamedLine): number {
+  return a.part.localeCompare(b.part, "en", { numeric: true });
+}
+
+function byColour(a: NamedLine, b: NamedLine): number {
+  return a.colour.localeCompare(b.colour, "en");
+}
+
+function compareLines(order: LineOrder): (a: NamedLine, b: NamedLine) => number {
+  switch (order) {
+    case "buy":
+      return (a, b) => b.line.buy - a.line.buy || byPart(a, b) || byColour(a, b);
+    case "part":
+      return (a, b) => byPart(a, b) || byColour(a, b);
+    case "colour":
+      return (a, b) => byColour(a, b) || byPart(a, b);
+    default: {
+      const unhandled: never = order;
+      throw new Error(`unhandled line order ${String(unhandled)}`);
+    }
+  }
+}
+
+function rebrickableText(line: OwnBuyLine): string {
+  return line.rebrickable
+    ? `Rebrickable ${line.rebrickable.part} / ${line.rebrickable.color}`
+    : "no Rebrickable id";
+}
+
+function PerLine({
+  lines,
+  names,
+}: {
+  readonly lines: ReadonlyArray<OwnBuyLine>;
+  readonly names: PartNames;
+}) {
+  const [toBuyOnly, setToBuyOnly] = useState(false);
+  const [order, setOrder] = useState<LineOrder>("buy");
+  const named = lines.map((line): NamedLine => ({
+    line,
+    part: partLabel(names, line.part),
+    colour: colourLabel(names, line.ldrawColor),
+  }));
+  const shown = named
+    .filter(({ line }) => !toBuyOnly || line.buy > 0)
+    .toSorted(compareLines(order));
+  return (
+    <details className="own-buy-details">
+      <summary>Per line ({integer.format(lines.length)})</summary>
+      <div className="own-buy-controls">
+        <label>
+          <input
+            type="checkbox"
+            name="to-buy-only"
+            checked={toBuyOnly}
+            onChange={(event) => setToBuyOnly(event.currentTarget.checked)}
+          />
+          Only parts to buy
+        </label>
+        <label>
+          Sort
+          <select
+            name="line-order"
+            value={order}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (isLineOrder(value)) setOrder(value);
+            }}
+          >
+            {LINE_ORDERS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="own-buy-scroll">
+        <table className="own-buy-lines">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Colour</th>
+              <th>Need</th>
+              <th>Own</th>
+              <th>Buy</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(({ line, part, colour }, i) => (
+              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
+                <td>
+                  {part}
+                  <span className="bom-meta">{rebrickableText(line)}</span>
+                </td>
+                <td>{colour}</td>
+                <td>{integer.format(line.quantity)}</td>
+                <td>{integer.format(line.own)}</td>
+                <td>{integer.format(line.buy)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
 function Report({
   report,
   tables,
   stem,
+  names,
 }: {
   readonly report: OwnVsBuyReport;
   readonly tables: TableNeeds | null;
   readonly stem: string;
+  readonly names: PartNames;
 }) {
   const needed = report.own + report.buy;
   return (
@@ -188,37 +320,7 @@ function Report({
           </ul>
         </details>
       )}
-      <details>
-        <summary>Per line ({integer.format(report.lines.length)})</summary>
-        <table className="own-buy-lines">
-          <thead>
-            <tr>
-              <th>LDraw part</th>
-              <th>Colour</th>
-              <th>Rebrickable</th>
-              <th>Need</th>
-              <th>Own</th>
-              <th>Buy</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.lines.map((line, i) => (
-              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
-                <td>{line.part.replace("ldraw:", "")}</td>
-                <td>{line.ldrawColor}</td>
-                <td>
-                  {line.rebrickable
-                    ? `${line.rebrickable.part} / ${line.rebrickable.color}`
-                    : "none"}
-                </td>
-                <td>{integer.format(line.quantity)}</td>
-                <td>{integer.format(line.own)}</td>
-                <td>{integer.format(line.buy)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
+      <PerLine lines={report.lines} names={names} />
       {report.buy > 0 && (
         <PartsListDownloads title="To buy" files={report.shortfall} stem={`${stem}.to-buy`} />
       )}
@@ -268,7 +370,9 @@ export function OwnVsBuy({
       {view.owned && <OwnedSummary owned={view.owned} ownedParts={ownedParts} />}
       {view.problem && <p className="error">{view.problem}</p>}
       {comparison?.error && <p className="error">{comparison.error}</p>}
-      {report && <Report report={report} tables={bom?.tables ?? null} stem={stem} />}
+      {report && bom && (
+        <Report report={report} tables={bom.tables} stem={stem} names={bom.names} />
+      )}
     </div>
   );
 }
