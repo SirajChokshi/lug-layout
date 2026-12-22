@@ -21492,6 +21492,11 @@ it.each(["lands", "fails"] as const)(
       },
       { timeout: 30_000 },
     );
+    const reported = container
+      .get(OUTCOMES)
+      .shown()
+      .filter((shown) => shown.text.tone === "refused")
+      .map((shown) => shown.text.detail);
     backend.aim(660, -140);
     editor.click(0, 0, 0);
     await vi.waitFor(
@@ -21516,11 +21521,13 @@ it.each(["lands", "fails"] as const)(
           !line.startsWith(`${layoutModule?.id} `),
       ).length,
       grip: dropped.some((line) => line.startsWith(`${grip.id} `)),
+      reported: [...new Set(reported)],
     }).toEqual({
       whileHeld: false,
       settled: outcome === "lands",
       pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
       grip: true,
+      reported: outcome === "lands" ? [] : ["the bundle's connectors didn't load"],
     });
   },
   120_000,
