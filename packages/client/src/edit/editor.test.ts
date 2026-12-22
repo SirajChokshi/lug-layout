@@ -877,7 +877,7 @@ it("keeps a click queued while a set loads when another pick begins, and places 
   placerNow(editor, backend)(set, 640, 640);
   const queued = editor.snapshot().queuedPlacement;
 
-  const pick = editor.pickLibraryModel({
+  const libraryPick = editor.pickLibraryModel({
     name: "my-shed.ldr",
     bytes: new TextEncoder().encode(
       [
@@ -894,7 +894,7 @@ it("keeps a click queued while a set loads when another pick begins, and places 
   await settledChoice(editor);
   await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1));
   const placed = editor.snapshot().placements;
-  await pick;
+  await libraryPick;
   await settledChoice(editor);
 
   expect(queued).toMatchObject({ item: set });
