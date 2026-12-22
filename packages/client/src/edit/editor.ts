@@ -6221,7 +6221,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
-    await this.refuseBlueBrickPastReach(file, layout);
+    await this.refuseBlueBrickAhead(file, layout);
     const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     const previous = this.state.world?.id ?? null;
@@ -6237,41 +6237,43 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private async refuseBlueBrickPastReach(
-    file: ModelFileInput,
-    layout: BlueBrickLayout,
-  ): Promise<void> {
-    if (!layout.sites.some((site) => site.beyondReach)) return;
+  private async refuseBlueBrickAhead(file: ModelFileInput, layout: BlueBrickLayout): Promise<void> {
     const siteOf = new Map(layout.sites.map((site) => [brickKey(site.brick), site]));
     const tooFar = (brick: BlueBrickBrickRef): never => {
       throw new Error(blueBrickTooFar(siteOf.get(brickKey(brick))?.drawnAs ?? "a brick"));
     };
     const drawing = this.trackWorld.drawing();
+    let laysTrack = false;
     for (const piece of layout.track.flatMap((component) => component.pieces)) {
       const outcome = layout.mapping[piece.entry]?.outcome;
       const offered =
         outcome?.kind === "part" &&
         (drawing?.brushColor(piece.catalogIndex, outcome.color).offered ?? true);
-      if (offered && siteOf.get(brickKey(piece.brick))?.beyondReach) tooFar(piece.brick);
+      if (!offered) continue;
+      laysTrack = true;
+      if (siteOf.get(brickKey(piece.brick))?.beyondReach) tooFar(piece.brick);
     }
     const targets = new Map<number, Placeable | null>();
     const planning: BlueBrickPartTarget[] = [];
     const placeableOf = new Map<string, Placeable>();
     for (const { brick, entry } of layout.parts) {
       const key = brickKey(brick);
-      if (!siteOf.get(key)?.beyondReach) continue;
+      if (laysTrack && !siteOf.get(key)?.beyondReach) continue;
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickPreflight(layout, entry));
       const placeable = targets.get(entry);
       if (!placeable) continue;
       placeableOf.set(key, placeable);
       planning.push({ brick, plan: framedPlan(placeable) });
     }
-    if (planning.length === 0) return;
-    const placed = await this.catalog.blueBrickParts(file.bytes, planning);
-    for (const placement of placed.placements) {
-      const placeable = placeableOf.get(brickKey(placement.brick));
-      if (placeable && boxPastReach(placeable.box, placement)) tooFar(placement.brick);
+    const placed =
+      planning.length === 0 ? null : await this.catalog.blueBrickParts(file.bytes, planning);
+    for (const placement of placed?.placements ?? []) {
+      const key = brickKey(placement.brick);
+      const placeable = placeableOf.get(key);
+      if (placeable && siteOf.get(key)?.beyondReach && boxPastReach(placeable.box, placement))
+        tooFar(placement.brick);
     }
+    if (!laysTrack && (placed?.placements.length ?? 0) === 0) throw new Error(NOTHING_DRAWN);
   }
 
   private async blueBrickPreflight(

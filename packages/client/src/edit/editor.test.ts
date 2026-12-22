@@ -41349,6 +41349,13 @@ describe("BlueBrick maps", () => {
     const farShedListed = (await leftOutListed(farShed)).map(({ name }) => name).toSorted();
     expect({
       farShedListed,
+      nothingDrawn: await blueBrickRefusal(
+        "club-square-all-lost.bbm",
+        text.replaceAll(
+          /<PartNumber>[^<]*<\/PartNumber>/g,
+          "<PartNumber>my-missing-shed.4</PartNumber>",
+        ),
+      ),
       atHundredMillion: await kept("100000000"),
       crossingReach: await kept("3355442"),
       crossingNegativeReach: await kept("-3355446"),
@@ -41374,6 +41381,7 @@ describe("BlueBrick maps", () => {
       ),
     }).toEqual({
       farShedListed: ["3811.14", "my-missing-shed.4"],
+      nothingDrawn: { ...refused, reason: "nothing in the file is drawn" },
       atHundredMillion: refused,
       crossingReach: refused,
       crossingNegativeReach: refused,
