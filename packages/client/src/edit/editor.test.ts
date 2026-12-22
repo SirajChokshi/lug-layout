@@ -10721,7 +10721,7 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     note: editor.snapshot().selectionNote,
   }).toEqual({
     partial: ["track"],
-    note: "Copied 1: trains on the rails aren't copied yet",
+    note: "Copied 1: a train is copied only with all the track it stands on",
   });
 
   editor.selectAll();
@@ -10731,8 +10731,8 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     clipboard: editor.snapshot().clipboard,
     note: editor.snapshot().selectionNote,
   }).toEqual({
-    clipboard: selected,
-    note: `Copied ${selected}: trains on the rails aren't copied yet`,
+    clipboard: selected + 1,
+    note: `Copied ${selected + 1}`,
   });
 }, 120_000);
 
