@@ -415,7 +415,16 @@ export function OwnVsBuy({
         <label className="own-vs-buy-choice">
           Compare with
           <select
-            value={choice === MINE && view.owned === null ? BUDGET : choice}
+            value={
+              (choice === MINE && view.owned === null) ||
+              (choice !== MINE &&
+                choice !== BUDGET &&
+                !builders.some(
+                  (builder) => String(builder.id) === choice && builder.inventory !== undefined,
+                ))
+                ? BUDGET
+                : choice
+            }
             onChange={(event) => setChoice(event.currentTarget.value)}
           >
             {view.owned !== null && <option value={MINE}>Parts I own</option>}

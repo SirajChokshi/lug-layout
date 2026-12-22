@@ -5103,6 +5103,11 @@ describe("a reopened world whose own models are still importing", () => {
       noorsBom.layout,
     );
     const unloadedLabel = noorsBom.unloaded[0]?.label ?? "";
+    const noorsRoster = container.get(CONTRIBUTOR_ROSTER);
+    const noorsCount = noorsRoster.countInventory(noor.id, noorsBom);
+    const noorsLeftOut = inventoryViews(noorsRoster.contributors())
+      .get(noor.id)
+      ?.leftOut.map((line) => [line.kind, line.quantity]);
     imports.resolve();
     await modelsIn(editor);
     const opened = {
@@ -5125,6 +5130,7 @@ describe("a reopened world whose own models are still importing", () => {
     });
     const brought = noorsSheet.split("<h2>What you bring</h2>")[1]?.split("<h2>")[0] ?? "";
     expect(noorsBom.unloaded.map((line) => line.quantity)).toEqual([1]);
+    expect([noorsCount.leftOut, noorsLeftOut]).toEqual([1, [["unloaded", 1]]]);
     expect(noorsBom.placements).toBe(0);
     expect(brought).toContain(unloadedLabel);
     expect(brought).toContain(UNCOUNTED_WHY_TEXT.notLoaded);

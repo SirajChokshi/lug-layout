@@ -129,6 +129,7 @@ export interface IContributorRoster {
   countInventory(id: number, counted: BillOfMaterials): CountedInventory;
   onEdit(listener: () => void): () => void;
   restore(contributors: ReadonlyArray<Contributor>): void;
+  generation(): number;
 }
 
 function contributorPath(id: number): string {
@@ -155,6 +156,7 @@ export class ContributorRoster implements IContributorRoster {
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<() => void>();
   private roster: ReadonlyArray<Contributor> = [];
+  private worlds = 0;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -255,7 +257,12 @@ export class ContributorRoster implements IContributorRoster {
       if (!decoded.ok) throw new Error("a decoded world's contributors are refused");
     }
     this.roster = contributors;
+    this.worlds++;
     this.changed();
+  }
+
+  generation(): number {
+    return this.worlds;
   }
 
   private edit(next: ReadonlyArray<Contributor>): void {

@@ -227,6 +227,12 @@ function LeftOutLots({
   );
 }
 
+function unchangedSince(roster: IContributorRoster, id: number): () => boolean {
+  const world = roster.generation();
+  const inventory = roster.contributor(id)?.inventory;
+  return () => roster.generation() === world && roster.contributor(id)?.inventory === inventory;
+}
+
 interface BuilderInventoryProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
@@ -263,9 +269,10 @@ function BuilderInventory({
             const input = event.currentTarget;
             const file = input.files?.[0];
             if (!file) return;
+            const unchanged = unchangedSince(roster, builder.id);
             const csv = await file.text();
             input.value = "";
-            keep(roster.setInventory(builder.id, { name: file.name, csv }));
+            if (unchanged()) keep(roster.setInventory(builder.id, { name: file.name, csv }));
           }}
         />
       </label>
@@ -274,11 +281,12 @@ function BuilderInventory({
           type="button"
           disabled={disabled}
           onClick={async () => {
+            const unchanged = unchangedSince(roster, builder.id);
             const counted = await bom.billOfMaterials(editor, {
               kind: "builder",
               builder: builder.id,
             });
-            keep(roster.countInventory(builder.id, counted).issues);
+            if (unchanged()) keep(roster.countInventory(builder.id, counted).issues);
           }}
         >
           Count their parts
