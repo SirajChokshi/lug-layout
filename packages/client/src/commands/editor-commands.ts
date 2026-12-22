@@ -104,12 +104,26 @@ type ShellModeCommandId = `${ShellMode}-mode`;
 
 export type ImportCommandId = "import-model" | "import-layout";
 
+const WORLD_COMMANDS = [
+  "new-world",
+  "open-world",
+  "show-starters",
+  "import-bluebrick",
+  "add-to-world",
+  "import-world",
+  "export-world",
+] as const;
+
+export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
+
+export type FileCommandId = ImportCommandId | WorldCommandId;
+
 export type ShellCommandId =
   | "show-shortcuts"
   | "open-palette"
   | "show-layers"
   | "print-sheets"
-  | ImportCommandId
+  | FileCommandId
   | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
@@ -127,7 +141,7 @@ export type CommandId =
   | ShowcaseCommandId
   | "pick-slot";
 
-export type CommandGroup = "Tools" | "Edit" | "View" | "Play" | "Help";
+export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 
 export interface CommandSpec {
   readonly id: CommandId;
@@ -150,6 +164,7 @@ export interface PointerGesture {
 }
 
 export const COMMAND_GROUPS: ReadonlyArray<CommandGroup> = [
+  "File",
   "Tools",
   "Edit",
   "View",
@@ -251,6 +266,69 @@ const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
+  {
+    id: "new-world",
+    title: "New world…",
+    group: "File",
+    keys: [],
+    keywords: "create start blank empty layout table name",
+  },
+  {
+    id: "open-world",
+    title: "Open a world…",
+    group: "File",
+    keys: [],
+    keywords: "switch load saved worlds list delete recent browse",
+  },
+  {
+    id: "show-starters",
+    title: "Starter worlds…",
+    group: "File",
+    keys: [],
+    keywords: "example sample template welcome begin town station loop",
+  },
+  {
+    id: "import-model",
+    title: "Import a model file…",
+    group: "File",
+    keys: [{ key: "o", mod: true }],
+    keywords: "open upload ldraw ldr mpd studio io file my own moc bring add",
+  },
+  {
+    id: "import-layout",
+    title: "Import an LDraw file as a layout…",
+    group: "File",
+    keys: [],
+    keywords: "open upload ldraw ldr mpd submodels layout file",
+  },
+  {
+    id: "import-bluebrick",
+    title: "Import a BlueBrick map…",
+    group: "File",
+    keys: [],
+    keywords: "bbm bluebrick map plan open layout file",
+  },
+  {
+    id: "add-to-world",
+    title: "Add a world or plan file to this world…",
+    group: "File",
+    keys: [],
+    keywords: "brr zip brrplan member club merge paste combine module",
+  },
+  {
+    id: "import-world",
+    title: "Import a world (.brr.zip)…",
+    group: "File",
+    keys: [],
+    keywords: "brr zip archive restore backup open file",
+  },
+  {
+    id: "export-world",
+    title: "Export the world (.brr.zip)",
+    group: "File",
+    keys: [],
+    keywords: "brr zip archive download backup share save copy file",
+  },
   {
     id: "cancel",
     title: "Cancel",
@@ -758,14 +836,14 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "save-picture",
     title: "Save picture",
-    group: "View",
+    group: "File",
     keys: [],
     keywords: "screenshot photo image png export snapshot share forum camera render",
   },
   {
     id: "save-picture-2x",
     title: "Save picture at 2×",
-    group: "View",
+    group: "File",
     keys: [],
     keywords:
       "screenshot photo image png export snapshot share forum camera render large high resolution double",
@@ -798,20 +876,6 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "k", mod: true }, { key: "/" }],
     keywords: "search palette command quick open",
     whileTyping: true,
-  },
-  {
-    id: "import-model",
-    title: "Import a model file…",
-    group: "Edit",
-    keys: [{ key: "o", mod: true }],
-    keywords: "open upload ldraw ldr mpd studio io file my own moc bring add",
-  },
-  {
-    id: "import-layout",
-    title: "Import an LDraw file as a layout…",
-    group: "Edit",
-    keys: [],
-    keywords: "open upload ldraw ldr mpd submodels layout file",
   },
   {
     id: "show-shortcuts",
@@ -903,6 +967,7 @@ export function commandForKey(
 }
 
 export function shellModeCommand(id: ShellCommandId): ShellMode | null {
+  if (isWorldCommand(id)) return null;
   switch (id) {
     case "build-mode":
       return "build";
@@ -930,6 +995,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-layers",
   "import-model",
   "import-layout",
+  ...WORLD_COMMANDS,
   "build-mode",
   "plan-mode",
   "print-sheets",
@@ -948,6 +1014,42 @@ function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.status !== "ready") return refused(REASON.editorLoading);
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
+}
+
+export function isFileCommand(id: CommandId): id is FileCommandId {
+  return isImportCommand(id) || isWorldCommand(id);
+}
+
+function isWorldCommand(id: CommandId): id is WorldCommandId {
+  return (WORLD_COMMANDS as ReadonlyArray<CommandId>).includes(id);
+}
+
+function worldBlocker(
+  id: WorldCommandId,
+  snapshot: EditorSnapshot,
+  play: PlaySnapshot | undefined,
+): CommandBlock | null {
+  if (snapshot.status !== "ready" || snapshot.world === null) {
+    return refused(REASON.editorLoading);
+  }
+  if (id === "export-world") return null;
+  if (play !== undefined && playing(play.status)) return refused(REASON.playing);
+  switch (id) {
+    case "new-world":
+    case "open-world":
+      return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
+    case "add-to-world":
+      return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
+    case "import-bluebrick":
+      return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
+    case "show-starters":
+    case "import-world":
+      return null;
+    default: {
+      const unhandled: never = id;
+      throw new Error(`unhandled world command ${String(unhandled)}`);
+    }
+  }
 }
 
 export function isPlayCommand(id: CommandId): id is PlayCommandId {
@@ -1336,6 +1438,7 @@ export function commandBlocker(
   if (showcase && !runsDuringShowcase(id)) return refused(REASON.showcasing);
   if (isShowcaseCommand(id)) return showcaseCommandBlocker(id, snapshot, showcase);
   if (isImportCommand(id)) return importBlocker(snapshot);
+  if (isWorldCommand(id)) return worldBlocker(id, snapshot, play);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);

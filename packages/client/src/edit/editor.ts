@@ -120,6 +120,7 @@ import {
   type ModelConnectors,
   type RealElementsDescription,
   ASSEMBLY_ROOT,
+  type ModelAssembly,
   NO_NODE,
   SOLID_BOX_FLOATS,
   type TrainBlock,
@@ -456,7 +457,7 @@ import {
   posedBoxInto,
   writePosedWorldBox,
   type MutableWorldBox,
-  posedSeatsStudAt,
+  posedStudAt,
   writePosedPartBoxes,
   NO_PART_HIT,
   topBoxesOf,
@@ -898,6 +899,8 @@ interface QueuedClick extends QueuedPlacement {
 
 type FarTierStatus = "loading" | "ready" | "unavailable";
 
+type LiftSupport = SupportModel & Pick<PlacedModel, "seatsStudAt">;
+
 interface RampDump {
   readonly part: string;
   readonly x: number;
@@ -1263,6 +1266,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -2589,6 +2593,15 @@ interface WholeFile {
   readonly offset: FileOffset;
 }
 
+function shallowestNamed(assembly: ModelAssembly, name: string): number | undefined {
+  const queue = [ASSEMBLY_ROOT];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    if (next !== ASSEMBLY_ROOT && assembly.nameOf(next) === name) return next;
+    queue.push(...assembly.children(next));
+  }
+  return undefined;
+}
+
 function pieceSpecOf(id: string): PieceSpec {
   return pieceOfRef(id) ?? { keep: WHOLE_FILE_PIECE, without: [] };
 }
@@ -3680,7 +3693,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pierGround = new PierGround({
     touching: (box, out) => this.placed.touching(box, out),
   });
-  private readonly liftSupportModels: SupportModel[] = [];
+  private readonly liftSupportModels: LiftSupport[] = [];
   private readonly liftPlateBoxes = new Map<number, Float64Array>();
   private readonly liftPartBoxes = new Map<number, Float64Array>();
   private readonly kernelRoads = new KernelRoads({ topBoxesOf });
@@ -3947,7 +3960,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
       placeable !== null &&
-      posedSeatsStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu)
+      posedStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu, "seats")
     );
   };
   private readonly probeTakesStud: StudTakeProbe = (x16, z16, y16, maleShape) => {
@@ -6016,6 +6029,35 @@ export class Editor implements IEditor, IEditedWorld {
     return added;
   }
 
+  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const refId = this.catalog.itemRefId(set);
+    if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
+    const file = await this.wholeFileOf(await this.catalog.load(refId));
+    if (typeof file === "string") return { kind: "refused", reason: file };
+    const assembly = this.catalog.assembly(file.whole);
+    const node = shallowestNamed(assembly, submodel);
+    if (node === undefined) {
+      return { kind: "refused", reason: `${file.whole.label} places no ${submodel}` };
+    }
+    const piece = await this.catalog.piece(file.whole, {
+      keep: assembly.tokenOf(node),
+      without: [],
+      seat: "own",
+    });
+    if (piece.kind === "refused") return piece;
+    if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
+    this.listPiece(piece.placeable.id);
+    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    return { kind: "added", item: piece.placeable.id };
+  }
+
+  private listPiece(id: string): void {
+    const view = this.catalog.itemView(id);
+    if (view === undefined || this.state.catalog.some((item) => item.id === id)) return;
+    this.catalogItems = [...this.catalogItems, view];
+    this.update({ catalog: [...this.state.catalog, view] });
+  }
+
   prepareModelFile(file: ModelFileInput): void {
     if (this.state.readOnly) return;
     void this.session.prepareModelFile(file);
@@ -6376,6 +6418,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { ref, color } of placed) {
       const target = this.catalog.resolveRef(ref, color);
       if (target) refIds.add(target.refId);
+      if (this.catalog.itemView(ref)?.listing?.kind === "assembly") this.listPiece(ref);
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
@@ -7804,7 +7847,7 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private seatsAfterLift(held: SupportModel, lifted: LiftedModels): SeatsAfter {
+  private seatsAfterLift(held: LiftSupport, lifted: LiftedModels): SeatsAfter {
     for (let i = 0; i < lifted.size; i++) {
       const plate = lifted.modelAt(i);
       if (!plate) continue;
@@ -7828,7 +7871,7 @@ export class Editor implements IEditor, IEditedWorld {
   private seatAfter(
     parts: Float64Array,
     b: number,
-    held: SupportModel,
+    held: LiftSupport,
     lifted: LiftedModels,
   ): "kept" | "lost" | "pending" {
     const x0 = parts[b] ?? 0;
@@ -9458,12 +9501,13 @@ export class Editor implements IEditor, IEditedWorld {
   private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
     const source = this.catalog.modelSource(placeable);
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
-    const bytes = await pinnedSourceBytes(source);
-    if (typeof bytes === "string") return bytes;
-    const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
-    const copy = setCopyRef(source.sha256, source.model);
-    return this.catalog.wholeFile(copy, placeable.worldColor);
+    if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
+      const bytes = await pinnedSourceBytes(source);
+      if (typeof bytes === "string") return bytes;
+      const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+      if (added.kind === "refused") return added.reason;
+    }
+    return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);
   }
 
   private refusedForChild(verb: string): boolean {

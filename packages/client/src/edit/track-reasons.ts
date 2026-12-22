@@ -5,6 +5,7 @@ export const TRACK_REASON = {
   crossesPiece: "brick-track:crosses-piece",
   crossesRun: "brick-track:crosses-run",
   runsInto: "brick-track:runs-into",
+  noSecondLine: "brick-track:no-second-line",
   onStudlessTop: "brick-track:on-studless-top",
   trainOnPiece: "brick-track:train-on-piece",
   endHigher: "brick-track:end-higher",

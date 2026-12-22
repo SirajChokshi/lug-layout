@@ -18,7 +18,7 @@ test("a world the browser clears while it's open is stored again from the tab, w
   const placed = await editor.poses();
   await editor.escape();
   await editor.saved();
-  const name = await page.locator(".world-glance strong").innerText();
+  const name = await page.locator(".world-title-name").innerText();
 
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("Storage.clearDataForOrigin", {
@@ -31,7 +31,7 @@ test("a world the browser clears while it's open is stored again from the tab, w
   );
   await editor.saved();
   await editor.reload();
-  await expect(page.locator(".world-glance strong")).toHaveText(name);
+  await expect(page.locator(".world-title-name")).toHaveText(name);
   await expect
     .poll(() => editor.poses(), { timeout: 180_000, message: "the world comes back" })
     .toEqual(placed);

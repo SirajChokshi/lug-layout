@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   EditorPage,
+  STUD,
+  TRACK_ITEM,
   chooseShellMode,
   closeDrawers,
   showDrawer,
@@ -9,6 +11,9 @@ import {
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
+const RAISED_RUN_PLATE_XS = [-320, 320];
+const RAISED_RUN_END_LDU = 16 * STUD;
+const RAISED_RUN_PLATES = 4;
 
 const VIEWPORTS = [
   { width: 1024, height: 768, layout: "compact" },
@@ -640,6 +645,50 @@ for (const pointer of POINTERS) {
         });
       }
 
+      test("the open File menu stays on screen without scrolling sideways, each label and key hint stays inside its row, and its last item scrolls into view inside the list", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        await page.locator(".menubar .menu-button", { hasText: "File" }).click();
+        const placement = await page.locator(".menu-list").evaluate((list) => {
+          const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
+          last?.scrollIntoView({ block: "nearest" });
+          const box = list.getBoundingClientRect();
+          const end = last?.getBoundingClientRect();
+          const spilling = [...list.querySelectorAll('[role="menuitem"]')].flatMap((item) => {
+            const row = item.getBoundingClientRect();
+            const label = item.querySelector(".menu-item-label");
+            const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
+              part === null ? [] : [part.getBoundingClientRect()],
+            );
+            const fits = parts.every(
+              (part) =>
+                part.left >= row.left &&
+                part.right <= row.right &&
+                part.top >= row.top &&
+                part.bottom <= row.bottom,
+            );
+            return label !== null && fits ? [] : [item.getAttribute("data-action")];
+          });
+          return {
+            listOnScreen:
+              box.left >= 0 &&
+              box.right <= window.innerWidth &&
+              box.top >= 0 &&
+              box.bottom <= window.innerHeight,
+            noSidewaysScroll: list.scrollWidth <= list.clientWidth,
+            lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+            spilling,
+          };
+        });
+        expect(placement).toEqual({
+          listOnScreen: true,
+          noSidewaysScroll: true,
+          lastInList: true,
+          spilling: [],
+        });
+      });
+
       test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {
@@ -685,6 +734,24 @@ for (const pointer of POINTERS) {
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(key).toBeVisible();
+        await expectOverlaysApart(page, viewport);
+      });
+
+      test("the track height key and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+        page,
+      }) => {
+        const editor = await EditorPage.open(page);
+        for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+        await editor.choose(TRACK_ITEM);
+        for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
+        await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
+        await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+        await page.locator(".canvas-key summary").click();
+        await expect(page.locator(".scale-bar")).toBeVisible();
+        await expect(page.locator(".height-key")).toBeVisible();
+        await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
         await expectOverlaysApart(page, viewport);
       });
 

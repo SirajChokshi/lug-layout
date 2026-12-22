@@ -372,7 +372,7 @@ export class PaletteSearch implements IPaletteSearch {
     const { query, color } = this.filters.current();
     const parsed = LibraryQuery.parse(query);
     const catalog = this.catalog.snapshot();
-    const { index, skipped, unplaceable } = catalog;
+    const { index, skipped, unplaceable, assemblies } = catalog;
     const names: BrushNames = new Map(
       catalog.trackBrushes.map((brush) => [brush.brush, brush.name]),
     );
@@ -393,12 +393,15 @@ export class PaletteSearch implements IPaletteSearch {
     const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
     const libraryView = this.library.view();
+    const assemblyHits = searching ? assemblies.search(parsed) : [];
     const counts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
           [
             option,
-            searching && listsOnDemandSets(option) ? count + onDemandSets.total : count,
+            searching && listsOnDemandSets(option)
+              ? count + onDemandSets.total + assemblyHits.length
+              : count,
           ] as const,
       ),
       ["favorites", index.search(parsed, "all").filter(isFavorite).length],
@@ -441,6 +444,7 @@ export class PaletteSearch implements IPaletteSearch {
         ? browsedUnplaceable.filter(({ model }) => this.themed(model.item))
         : browsedUnplaceable,
       parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
+      assemblies: listsOnDemandSets(tab) && !themedSets ? assemblyHits : [],
       sets: (searching || browsingSets) && listsOnDemandSets(tab) ? onDemandSets.hits : [],
     });
     if (themedSets) {

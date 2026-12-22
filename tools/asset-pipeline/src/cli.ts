@@ -190,6 +190,7 @@ import {
 } from "./publish.ts";
 import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
+import { attachModelAssemblies } from "./catalog/model-assemblies.ts";
 import {
   extractShadowArchive,
   pinnedShadowArchive,
@@ -1451,6 +1452,7 @@ async function buildLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
+  await attachModelAssemblies(out);
   await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);

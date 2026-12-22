@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 
 function openWorldId(page: Page): Promise<string | null> {
-  return page.locator(".world-name").getAttribute("data-world-id");
+  return page.locator(".world-title").getAttribute("data-world-id");
 }
 
 test("reopens the world New world just made after a reload, when the world it left was saved in the same millisecond", async ({
@@ -26,11 +26,7 @@ test("reopens the world New world just made after a reload, when the world it le
   });
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   const left = await openWorldId(page);
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  await menu.getByLabel("New world name").fill("Fresh");
-  await menu.getByRole("button", { name: "New", exact: true }).click();
-  await expect(page.locator(".world-glance strong")).toHaveText("Fresh");
+  await newWorldFromFileMenu(page, "Fresh");
   const fresh = await openWorldId(page);
   await editor.reload();
 

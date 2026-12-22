@@ -852,6 +852,69 @@ it.each<ViewKind>(["3D view", "2D plan"])(
   },
 );
 
+interface DrawnOrder {
+  readonly pass: number;
+  readonly order: number;
+}
+
+function drawnOrders(backend: ThreeSceneBackend): DrawnOrder[] {
+  let drawnFrom: Object3D | undefined;
+  backend["renderer"] = {
+    shadowMap: { enabled: false },
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: (scene: Object3D) => {
+      drawnFrom = scene;
+    },
+  } as unknown as WebGPURenderer;
+  backend.renderFrame(frameStats());
+  const drawn: DrawnOrder[] = [];
+  drawnFrom?.traverseVisible((object) => {
+    if (!("material" in object)) return;
+    const { material } = object as Object3D & { material: { transparent: boolean } };
+    drawn.push({ pass: material.transparent ? 1 : 0, order: object.renderOrder });
+  });
+  return drawn;
+}
+
+function addedOrders(before: DrawnOrder[], after: DrawnOrder[]): DrawnOrder[] {
+  const left = [...before];
+  return after.filter((drawn) => {
+    const at = left.findIndex((was) => was.pass === drawn.pass && was.order === drawn.order);
+    if (at < 0) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+
+function drawnLater(a: DrawnOrder, b: DrawnOrder): boolean {
+  return a.pass !== b.pass ? a.pass > b.pass : a.order > b.order;
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws what blocks a refused ghost over the parts, the plan's drawings and the held ghost in the %s, and clears it when nothing blocks",
+  (view) => {
+    const backend = laidOut(view);
+    backend["stageOverlays"]();
+    backend.setGhost(chunkOf(1));
+    backend.placeGhost(40, 0, 0, 0);
+    const refused = { tone: "refused", hit: null, precise: false } as const;
+    backend.setGhostVerdict({ ...refused, blockers: [] });
+    const under = drawnOrders(backend);
+    backend.setGhostVerdict({ ...refused, blockers: [worldBox(0, 0, 40)] });
+    const blocked = drawnOrders(backend);
+    const blockers = addedOrders(under, blocked);
+    backend.setGhostVerdict({ ...refused, blockers: [] });
+
+    expect({
+      drawn: blockers.length > 0,
+      overEverything: blockers.every((blocker) =>
+        under.every((below) => drawnLater(blocker, below)),
+      ),
+      cleared: drawnOrders(backend).length,
+    }).toEqual({ drawn: true, overEverything: true, cleared: under.length });
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));

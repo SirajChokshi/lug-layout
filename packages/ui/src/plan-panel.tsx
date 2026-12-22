@@ -1961,7 +1961,8 @@ function PlanFiles({
       </div>
       <p className="plan-file-note">
         A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
-        Trains, notes and table types stay in the world file (Export .brr.zip).
+        Trains, notes and table types stay in the world file, which File &gt; Export the world
+        (.brr.zip) saves.
       </p>
     </>
   );
