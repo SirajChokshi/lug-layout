@@ -120,6 +120,10 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }

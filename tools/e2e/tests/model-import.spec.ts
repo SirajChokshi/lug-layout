@@ -1,6 +1,6 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import {
   EditorPage,
   byPosition,
@@ -594,6 +594,35 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   ]);
   expect(layoutOrigins[1]).toEqual(layoutOrigins[0]);
   await page.screenshot({ path: test.info().outputPath("layers-export-placed.png") });
+});
+
+const FRACTION_YARD = new URL(
+  "../../../packages/import/test-data/my-fraction-yard.mpd",
+  import.meta.url,
+);
+const FRACTION_YARD_PIECES = 5;
+
+test("a user's layout pieces authored between whole LDU are all placed and stay placed after the world reopens", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-fraction-yard.mpd");
+  await writeFile(file, await readFile(FRACTION_YARD));
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const held = await editor.importLayout(file);
+  expect(held.status, held.text).toBe("held");
+  expect(held.text).not.toContain("Left out");
+  await editor.zoom(400);
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  await editor.saved();
+  const placed = await editor.poses();
+  expect(placed).toHaveLength(FRACTION_YARD_PIECES);
+
+  await editor.reload();
+  await expect.poll(async () => (await editor.poses()).length).toBe(FRACTION_YARD_PIECES);
+  expect(await editor.poses()).toEqual(placed);
 });
 
 test("track far from an imported layout's centre is identified from its double-precision transforms, and a piece a tenth of an LDU off, which the identification leaves as authored, is not", async ({

@@ -2225,6 +2225,55 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+const FrameOffset = v.pipe(Vec3, v.readonly());
+
+const LayoutFrame = v.strictObject({
+  parts: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  shift: FrameOffset,
+  bottom: Finite,
+});
+
+export const LayoutFramePiece = v.strictObject({
+  name: v.string(),
+  text: v.string(),
+  plain: v.nullable(LayoutFrame),
+  plainOffLattice: v.boolean(),
+  framed: v.nullable(v.strictObject({ frame: LayoutFrame, offset: FrameOffset })),
+});
+export type LayoutFramePiece = v.InferOutput<typeof LayoutFramePiece>;
+
+const LayoutFramePose = v.pipe(
+  v.tuple([
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+    v.pipe(v.number(), v.integer()),
+  ]),
+  v.readonly(),
+);
+const OffGrid = v.pipe(v.tuple([Finite, Finite]), v.readonly());
+
+export const LayoutFrameMember = v.variant("kind", [
+  v.strictObject({ kind: v.literal("plain"), pose: LayoutFramePose }),
+  v.strictObject({
+    kind: v.literal("frame"),
+    offset: FrameOffset,
+    text: v.string(),
+    pose: v.nullable(LayoutFramePose),
+    offGrid: OffGrid,
+  }),
+  v.strictObject({ kind: v.literal("out") }),
+]);
+export type LayoutFrameMember = v.InferOutput<typeof LayoutFrameMember>;
+
+export const CompilerLayoutFrames = v.strictObject({
+  status: v.literal("framed"),
+  layout: v.strictObject({
+    anchor: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    members: v.pipe(v.array(LayoutFrameMember), v.readonly()),
+  }),
+});
+export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2236,6 +2285,10 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
+  v.strictObject({
+    op: v.literal("layoutFrames"),
+    pieces: v.pipe(v.array(LayoutFramePiece), v.readonly()),
+  }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,

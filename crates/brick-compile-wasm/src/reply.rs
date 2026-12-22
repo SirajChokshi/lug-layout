@@ -6,6 +6,7 @@ use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::colour_json::{hex_rgb, material_json};
 use brick_compile::inline::InlineComparison;
+use brick_compile::layout_frames::Layout as LayoutFrames;
 use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
@@ -164,6 +165,8 @@ pub enum Reply {
     BlueBrickRejected { kind: &'static str, message: String },
     #[serde(rename = "relayed")]
     BlueBrickRelayed { relay: Relay },
+    #[serde(rename = "framed")]
+    LayoutFramed { layout: LayoutFrames },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,

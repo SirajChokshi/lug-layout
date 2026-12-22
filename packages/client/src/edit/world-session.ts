@@ -489,6 +489,7 @@ export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
 export interface ModelFileInput {
   readonly name: string;
   readonly bytes: Uint8Array;
+  readonly standsInFor?: string;
 }
 
 export type ModelImportNotice = "announce" | "quiet" | "offer";
@@ -3568,7 +3569,14 @@ export class WorldSession implements IWorldSession {
       known === undefined && this.state.storageError === null
         ? await this.repository.importedFile(sha256)
         : undefined;
-    const candidate = stored ?? { sha256, name: input.name, bytes: input.bytes.slice() };
+    const standsFor =
+      input.standsInFor === undefined ? undefined : this.releaseOffer(input.standsInFor);
+    const candidate = stored ?? {
+      sha256,
+      name: input.name,
+      bytes: input.bytes.slice(),
+      ...(standsFor === undefined ? {} : { number: standsFor }),
+    };
     const file = known ?? this.numberedImport(candidate, await this.storedNumbers([candidate]));
     const chosen = known === undefined ? file : { ...known, name: input.name };
     const placed = await this.editedWorld().addImportedModel(chosen, notice);
@@ -3581,6 +3589,14 @@ export class WorldSession implements IWorldSession {
       }
     }
     return placed;
+  }
+
+  private releaseOffer(item: string): number | undefined {
+    const sha256 = item.startsWith(IMPORT_REF_PREFIX) ? item.slice(IMPORT_REF_PREFIX.length) : null;
+    if (sha256 === null || !this.unstoredOffers.delete(sha256)) return undefined;
+    const replaced = this.importedFiles.get(sha256);
+    this.importedFiles.delete(sha256);
+    return replaced?.number;
   }
 
   keepModelFile(item: string): void {

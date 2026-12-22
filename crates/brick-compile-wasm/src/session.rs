@@ -13,6 +13,7 @@ use brick_compile::file_reasons::{model_reason, seating_reason};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::keep_authored_joints;
+use brick_compile::layout_frames::layout_frames;
 use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
@@ -205,6 +206,9 @@ impl Session {
                     Err(error) => Reply::from(error),
                 })
             }
+            Operation::LayoutFrames { pieces } => Ok(Reply::LayoutFramed {
+                layout: layout_frames(pieces),
+            }),
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),

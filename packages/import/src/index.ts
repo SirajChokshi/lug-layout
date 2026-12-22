@@ -63,6 +63,12 @@ export {
   type ListedFiles,
 } from "./library-listing.ts";
 export {
+  layoutFrames,
+  type LayoutFrameMember,
+  type LayoutFramePiece,
+  type LayoutFrames,
+} from "./layout-frames.ts";
+export {
   layoutParts,
   type AuthoredPlacement,
   type AuthoredTurn,

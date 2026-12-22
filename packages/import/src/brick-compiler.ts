@@ -5,6 +5,8 @@ import {
   type AuthoredIdentification,
   type RecordedIdentification,
   type CompilerCompile,
+  type CompilerLayoutFrames,
+  type LayoutFramePiece,
   type BakeShard,
   COMPILER_PROTOCOL,
   CompilerError,
@@ -609,6 +611,14 @@ export class BrickCompiler {
       decode(CompilerReplies.relayBlueBrick, header),
       "brick-compile relayBlueBrick",
     );
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): CompilerLayoutFrames["layout"] {
+    const { header } = this.call({ op: "layoutFrames", pieces: [...pieces] }, {});
+    return decodedOrThrow(
+      decode(CompilerReplies.layoutFrames, header),
+      "brick-compile layoutFrames",
+    ).layout;
   }
 
   compile(request: CompileRequest, library: LibraryFiles): CompileOutput {

@@ -32,6 +32,8 @@ import type {
   ImportedTrack,
   ImportReport,
   ImportResult,
+  LayoutFramePiece,
+  LayoutFrames,
   LayoutPart,
   LsynthElementLine,
   ModelBake,
@@ -299,6 +301,8 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
+  originFrameOffset(itemId: string): readonly [number, number, number] | null;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
     bytes: Uint8Array,
@@ -1132,6 +1136,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+  }
+
+  layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return this.importer.layoutFrames(pieces);
+  }
+
+  originFrameOffset(itemId: string): readonly [number, number, number] | null {
+    return this.variantOffsets.get(itemId) ?? null;
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

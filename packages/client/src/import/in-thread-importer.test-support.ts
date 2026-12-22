@@ -9,6 +9,7 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  layoutFrames,
   layoutParts,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -18,6 +19,8 @@ import {
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -694,6 +697,10 @@ export class InThreadModelImporter implements IModelImporter {
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(await this.compiler(), fileName, text);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return layoutFrames(await this.compiler(), pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

@@ -231,7 +231,6 @@
       "packages/domain/src/track/track-clearance.ts#outlinesOverlap",
       "packages/domain/src/track/track-runs.ts#trackRuns",
       "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU",
-      "packages/math/src/cyclotomic.ts#IDENTIFICATION_REPRESENTATION_GUARD_LDU",
       "packages/math/src/pose16.ts#composePose16",
       "packages/math/src/pose16.ts#pose16",
       "packages/math/src/pose16.ts#pose16Equals",

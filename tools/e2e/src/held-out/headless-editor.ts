@@ -16,6 +16,7 @@ import {
   blueBrickParts,
   BrickCompiler,
   importStudioFile,
+  layoutFrames,
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
@@ -28,6 +29,8 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
   type StudioSource,
@@ -411,6 +414,10 @@ class InProcessImportPool implements IImportWorkerPool {
     text,
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return layoutFrames(new BrickCompiler(this.bundle.compiler), pieces);
   }
 
   studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {

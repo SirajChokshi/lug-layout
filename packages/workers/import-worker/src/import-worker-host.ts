@@ -1,5 +1,6 @@
 import {
   blueBrickParts,
+  layoutFrames,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -105,9 +106,13 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
+            .then(({ compiler }) =>
+              message.frames === undefined
+                ? { parts: layoutParts(compiler, message.fileName, message.text) }
+                : { parts: [], frames: layoutFrames(compiler, message.frames) },
+            )
             .then(
-              (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (reply) => this.endpoint.reply(id, { kind: "layoutParts", ...reply }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;

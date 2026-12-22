@@ -1119,6 +1119,49 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("relay-bluebrick-rejected", &compiler, &refused);
+
+    let shed = "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+    let frame =
+        |parts: u32, shift: [f64; 3]| json!({ "parts": parts, "shift": shift, "bottom": 0.0 });
+    let layout = compiler.call(
+        &json!({
+            "op": "layoutFrames",
+            "pieces": [
+                {
+                    "name": "base.ldr",
+                    "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n",
+                    "plain": frame(3, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
+                    "name": "shed.ldr",
+                    "text": shed,
+                    "plain": frame(1, [-0.5, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": { "frame": frame(1, [0.0, 8.0, 0.0]), "offset": [0.0, 0.0, 0.0] },
+                },
+                {
+                    "name": "post.ldr",
+                    "text": shed,
+                    "plain": null,
+                    "plainOffLattice": true,
+                    "framed": null,
+                },
+                {
+                    "name": "sign.ldr",
+                    "text": "0 FILE sign.ldr\n",
+                    "plain": null,
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+            ],
+        }),
+        &[],
+        None,
+    );
+    assert_eq!(layout.status(), "framed", "{}", layout.header);
+    corpus.record("layout-frames", &compiler, &layout);
 }
 
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd

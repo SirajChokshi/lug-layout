@@ -4979,6 +4979,10 @@ class HeldImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -8396,7 +8400,7 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
   );
 }
 
-it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
+it("imports an LDraw file's top-level submodels as separate placements held as laid out, and places every one where the file puts it, one between whole plates included", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   const notices = new Set<string>();
   const stopWatching = editor.subscribe(() => {
@@ -8417,20 +8421,16 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
 
   expect(held).toBe(true);
   expect([...notices]).toEqual(["brick-layout.ldr importing", "brick-layout.ldr held"]);
-  expect(notice).toMatchObject({
-    file: "brick-layout.ldr",
-    status: "held",
-    reason:
-      "Left out: tower.ldr (2) · lug-layout test: sits 4 LDU (0.5 plates) above tower.ldr, between whole plates, at y = -4.",
-  });
-  expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
-  expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
+  expect(notice).toMatchObject({ file: "brick-layout.ldr", status: "held", reason: null });
+  expect(editor.snapshot()).toMatchObject({ placements: 4, refusedClicks: 0 });
   expect(placedPartFrames(editor, catalog)).toEqual([
     "1 0 0 0 1 0 0 0 1 at 0 0 0",
     "1 0 0 0 1 0 0 0 1 at 0 24 0",
-    "1 0 0 0 1 0 0 0 1 at 0 48 0",
-    "0 0 -1 0 1 0 1 0 0 at 100 0 -20",
-    "0 0 -1 0 1 0 1 0 0 at 100 24 -20",
+    "1 0 0 0 1 0 0 0 1 at 100 -4 0",
+    "1 0 0 0 1 0 0 0 1 at 100 20 0",
+    "1 0 0 0 1 0 0 0 1 at 100 44 0",
+    "0 0 -1 0 1 0 1 0 0 at 200 -4 -20",
+    "0 0 -1 0 1 0 1 0 0 at 200 20 -20",
   ]);
 }, 240_000);
 
@@ -8491,17 +8491,20 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
 const MY_SEATED_YARD = new URL("../../../import/test-data/my-seated-yard.mpd", import.meta.url);
 const SEATED_YARD_AS_AUTHORED = [
   "1 0 0 0 1 0 0 0 1 at 0 0 0",
-  "1 0 0 0 1 0 0 0 1 at 30 0 -50",
-  "1 0 0 0 1 0 0 0 1 at 50 -24 -50",
-  "1 0 0 0 1 0 0 0 1 at 90 0 -90",
-  "1 0 0 0 1 0 0 0 1 at 100 0 0",
-  "1 0 0 0 1 0 0 0 1 at 220 -24 -20",
-  "1 0 0 0 1 0 0 0 1 at 220 0 -40",
-  "1 0 0 0 1 0 0 0 1 at 220 0 0",
-  "1 0 0 0 1 0 0 0 1 at 220 8 -20",
+  "1 0 0 0 1 0 0 0 1 at 10 24 -10",
+  "1 0 0 0 1 0 0 0 1 at 10 48 -10",
+  "1 0 0 0 1 0 0 0 1 at 100.375 24 145",
+  "1 0 0 0 1 0 0 0 1 at 130.375 24 95",
+  "1 0 0 0 1 0 0 0 1 at 150.375 0 95",
+  "1 0 0 0 1 0 0 0 1 at 190.375 24 55",
+  "1 0 0 0 1 0 0 0 1 at 200.375 24 145",
+  "1 0 0 0 1 0 0 0 1 at 320.375 0 125",
+  "1 0 0 0 1 0 0 0 1 at 320.375 24 105",
+  "1 0 0 0 1 0 0 0 1 at 320.375 24 145",
+  "1 0 0 0 1 0 0 0 1 at 320.375 32 125",
 ];
 
-it("keeps layout pieces that share a seat offset exactly where the file puts them, and leaves out and names one whose seat offset differs, never moving it", async () => {
+it("keeps layout pieces that share a seat offset, and one whose seat offset differs, exactly where the file puts them, and reopens them there", async () => {
   const repository = new MemoryRepository();
   const saving = await startImportingEditor(() => repository);
 
@@ -8516,39 +8519,84 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
   saving.backend.aim(OPEN_TABLE_X, 0);
   saving.editor.pointerMove(0, 0);
   saving.editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3), { timeout: 60_000 });
   const reopened = await startImportingEditor(() => repository);
 
   expect(held).toBe(true);
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.375 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 0.375 LDU in x and 5 LDU in z.",
   });
-  expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
   expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
 }, 240_000);
 
 const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
-const FRACTION_YARD_SHED = "sits 0.5 LDU in x between whole LDU from base.ldr, at x = 140.5, z = 0";
-const FRACTION_YARD_SIGN =
-  "sits 0.4375 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.4375";
-const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
+const FRACTION_YARD_KEPT =
+  "Kept as authored, off the stud grid: shed.ldr by 0.5 LDU in x; sign.ldr by 0.4375 LDU in z; bench.ldr by 10 LDU in x and 10 LDU in z.";
+const FRACTION_YARD_AS_AUTHORED = [
+  "1 0 0 0 1 0 0 0 1 at 0 0 0",
+  "1 0 0 0 1 0 0 0 1 at 10 24 -10",
+  "1 0 0 0 1 0 0 0 1 at 100 24 140.4375",
+  "1 0 0 0 1 0 0 0 1 at 120 24 100.4375",
+  "1 0 0 0 1 0 0 0 1 at 140 0 100.4375",
+  "1 0 0 0 1 0 0 0 1 at 140 0 240.4375",
+  "1 0 0 0 1 0 0 0 1 at 140 24 240.4375",
+  "1 0 0 0 1 0 0 0 1 at 180 24 60.4375",
+  "1 0 0 0 1 0 0 0 1 at 180 24 140.4375",
+  "1 0 0 0 1 0 0 0 1 at 270 0 230.4375",
+  "1 0 0 0 1 0 0 0 1 at 280 24 220.4375",
+  "1 0 0 0 1 0 0 0 1 at 280.5 0 100.4375",
+  "1 0 0 0 1 0 0 0 1 at 280.5 24 100.4375",
+];
 
-function fractionYardPiece(name: string, reason: string) {
-  return { layout: "my-fraction-yard.mpd", name, reason };
+it("keeps layout pieces authored between whole LDU at their exact offsets from the anchor, names them, and reopens them there", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(5), { timeout: 60_000 });
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(notice).toMatchObject({ status: "held", reason: FRACTION_YARD_KEPT });
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 5, refusedClicks: 0 });
+  expect(shownNotice(reopened.editor)).toBe(
+    '"World 1" opened as a world: Kept as authored, off the stud grid: sign.ldr by 0.4375 LDU in z; shed.ldr by 0.5 LDU in x; bench.ldr by 10 LDU in x and 10 LDU in z.',
+  );
+
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
+}, 240_000);
+
+const MY_UNBUILT_YARD = new URL("../../../import/test-data/my-unbuilt-yard.mpd", import.meta.url);
+const UNBUILT_YARD_EMPTY = "it has only comments, no parts";
+const UNBUILT_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
+
+function unbuiltYardPiece(name: string, reason: string) {
+  return { layout: "my-unbuilt-yard.mpd", name, reason };
 }
 
-function fractionYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
+function unbuiltYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
   return [
     "error",
-    `${name} from my-fraction-yard.mpd: ${reason}. It was left out of its layout, so it isn't drawn, checked or counted.`,
+    `${name} from my-unbuilt-yard.mpd: ${reason}. It was left out of its layout, so it isn't drawn, checked or counted.`,
   ];
 }
 
-function fractionYardSpreadsheetRow(name: string, reason: string): string {
-  return `${name},,1,,,,,,"not counted (my-fraction-yard.mpd): ${FRACTION_YARD_NOT_COUNTED}: ${reason}"`;
+function unbuiltYardSpreadsheetRow(name: string, reason: string): string {
+  return `${name},,1,,,,,,"not counted (my-unbuilt-yard.mpd): ${UNBUILT_YARD_NOT_COUNTED}: ${reason}"`;
 }
 
 async function leftOutGaps({
@@ -8573,7 +8621,7 @@ async function leftOutGaps({
     partsList: bom.leftOut,
     spreadsheet: bom.files.plainCsv
       .split("\r\n")
-      .filter((row) => row.startsWith("shed.ldr,") || row.startsWith("sign.ldr,"))
+      .filter((row) => row.startsWith("lamp.ldr,") || row.startsWith("sign.ldr,"))
       .toSorted(),
   };
 }
@@ -8600,8 +8648,8 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   };
 
   await saving.editor.importLayoutFile({
-    name: "my-fraction-yard.mpd",
-    bytes: await readFile(MY_FRACTION_YARD),
+    name: "my-unbuilt-yard.mpd",
+    bytes: await readFile(MY_UNBUILT_YARD),
   });
   const held = saving.editor.snapshot().modelImport?.leftOut;
   await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
@@ -8632,18 +8680,18 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     stored: await storedLeftOut(),
   };
 
-  const shed = fractionYardPiece("shed.ldr", FRACTION_YARD_SHED);
-  const sign = fractionYardPiece("sign.ldr", FRACTION_YARD_SIGN);
+  const sign = unbuiltYardPiece("sign.ldr", UNBUILT_YARD_EMPTY);
+  const lamp = unbuiltYardPiece("lamp.ldr", UNBUILT_YARD_EMPTY);
   const expectedGaps = {
     plan: [
-      fractionYardPlanRow("shed.ldr", FRACTION_YARD_SHED),
-      fractionYardPlanRow("sign.ldr", FRACTION_YARD_SIGN),
-    ],
+      unbuiltYardPlanRow("lamp.ldr", UNBUILT_YARD_EMPTY),
+      unbuiltYardPlanRow("sign.ldr", UNBUILT_YARD_EMPTY),
+    ].toSorted(),
     leftOut: 2,
-    partsList: [shed, sign],
+    partsList: [sign, lamp],
     spreadsheet: [
-      fractionYardSpreadsheetRow("shed.ldr", FRACTION_YARD_SHED),
-      fractionYardSpreadsheetRow("sign.ldr", FRACTION_YARD_SIGN),
+      unbuiltYardSpreadsheetRow("lamp.ldr", UNBUILT_YARD_EMPTY),
+      unbuiltYardSpreadsheetRow("sign.ldr", UNBUILT_YARD_EMPTY),
     ],
   };
   expect({
@@ -8656,12 +8704,12 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     reopenedGaps,
     undone,
   }).toEqual({
-    held: [shed, sign],
-    placements: 3,
-    opened: `"World 1" opened as a world: Kept as authored, off the stud grid: bench.ldr by 10 LDU in x and 10 LDU in z. Left out: shed.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SHED}; sign.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SIGN}.`,
-    openedReport: [shed, sign],
+    held: [sign, lamp],
+    placements: 1,
+    opened: `"World 1" opened as a world: Left out: sign.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}; lamp.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}.`,
+    openedReport: [sign, lamp],
     apart: [
-      [280.5, 100.4375],
+      [-40.5, -500],
       [0, 0],
     ],
     gaps: expectedGaps,
@@ -8935,7 +8983,7 @@ it.each([
   {
     file: "my-mixed-yard.mpd",
     reason:
-      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z. Left out: post.ldr (2) · Screening worker 2: sits 0.5 LDU in x between whole LDU from shed.ldr, at x = 100.5, z = -200.",
+      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z; post.ldr (2) · Screening worker 2 by 4.5 LDU in x and 5 LDU in z.",
   },
   {
     file: "my-turned-yard.mpd",
@@ -8943,8 +8991,7 @@ it.each([
   },
   {
     file: "my-sunken-yard.mpd",
-    reason:
-      "Left out: hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+    reason: null,
   },
   {
     file: "my-unbuilt-yard.mpd",
@@ -8952,7 +8999,7 @@ it.each([
       "Left out: sign.ldr: it has only comments, no parts; lamp.ldr: it has only comments, no parts.",
   },
 ])(
-  "says why $file leaves out a piece its file puts between whole LDU or plates from the anchor or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
+  "keeps $file's pieces authored between whole LDU or plates, and says why a piece off a quarter turn or drawing nothing is left out",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
@@ -9008,7 +9055,7 @@ it("words a left-out piece's turn and height from the layout's anchor, the piece
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
     reason:
-      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: it has only comments, no parts; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: it has only comments, no parts.",
   });
 }, 240_000);
 
@@ -15306,6 +15353,10 @@ class RefusingModelImporter implements IModelImporter {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
 
+  layoutFrames(): Promise<never> {
+    return Promise.reject(new Error("this test imports no layouts"));
+  }
+
   blueBrickLayout(): Promise<BlueBrickLayout> {
     return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
@@ -16892,6 +16943,10 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -16957,6 +17012,10 @@ class FailingStudCheckImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
   }
 
   blueBrickLayout(): Promise<never> {
@@ -17519,6 +17578,10 @@ class CrashingImporter implements IModelImporter {
     return this.inner.layoutParts(fileName, text);
   }
 
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.inner.blueBrickLayout(bytes);
   }
@@ -17945,6 +18008,10 @@ class GatedModelImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  layoutFrames(): Promise<never> {
+    return Promise.reject(new Error("this test imports no layouts"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -19455,6 +19522,10 @@ class BakedRecordImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  layoutFrames(): Promise<never> {
+    return Promise.reject(new Error("this test imports no layouts"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -27426,6 +27497,10 @@ class ImporterBringing implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  layoutFrames(): Promise<never> {
+    return Promise.reject(new Error("this test imports no layouts"));
   }
 
   blueBrickLayout(): Promise<BlueBrickLayout> {
@@ -37925,6 +38000,10 @@ class StudsLandLaterImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
