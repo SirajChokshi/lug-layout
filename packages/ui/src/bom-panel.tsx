@@ -288,11 +288,12 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
 
 function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
   if (lines.length === 0) return null;
-  const one = lines.length === 1;
+  const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const one = pieces === 1;
   return (
-    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+    <details className="bom-unloaded bom-left-out" data-left-out={pieces} open>
       <summary className="plan-errors">
-        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
+        {integer.format(pieces)} {one ? "layout piece" : "layout pieces"} left out
       </summary>
       <p>
         {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
@@ -302,7 +303,7 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
       <ul>
         {lines.map((line) => (
           <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
-            {line.name} from {line.layout}: {line.reason}
+            {integer.format(line.quantity)}× {line.name} from {line.layout}: {line.reason}
           </li>
         ))}
       </ul>

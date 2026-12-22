@@ -8537,7 +8537,7 @@ const FRACTION_YARD_SIGN =
 const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
 
 function fractionYardPiece(name: string, reason: string) {
-  return { layout: "my-fraction-yard.mpd", name, reason };
+  return { layout: "my-fraction-yard.mpd", name, reason, quantity: 1 };
 }
 
 function fractionYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
@@ -41089,6 +41089,14 @@ async function openedBlueBrickMap(map: ModelFileInput) {
   return { ...started, notice: started.editor.snapshot().modelImport };
 }
 
+function leftOutLine(layout: string, name: string, reason: string, quantity = 1) {
+  return { layout, name, reason, quantity };
+}
+
+function byName(a: { readonly name: string }, b: { readonly name: string }): number {
+  return a.name.localeCompare(b.name);
+}
+
 function laidTrackColors(editor: IEditor) {
   return editor.dump().laidTrack.map(({ ref, color }) => ({ ref, color }));
 }
@@ -41190,12 +41198,20 @@ describe("BlueBrick maps", () => {
           ),
       ),
     });
+    const twin = await openedBlueBrickMap({
+      name: "club-square-two-red-straights.bbm",
+      bytes: new TextEncoder().encode(
+        new TextDecoder()
+          .decode(drawn.bytes)
+          .replaceAll("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>"),
+      ),
+    });
     const listed = async (opened: typeof square) =>
-      (
-        await opened.container.get(BOM_SERVICE).billOfMaterials(opened.editor, { kind: "world" })
-      ).leftOut
-        .map(({ layout, name, reason }) => `${layout}: ${name}: ${reason}`)
-        .toSorted();
+      (await opened.container.get(BOM_SERVICE).billOfMaterials(opened.editor, { kind: "world" }))
+        .leftOut;
+    const twinBom = await twin.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(twin.editor, { kind: "world" });
 
     expect({
       laid: laidTrackColors(square.editor),
@@ -41205,8 +41221,13 @@ describe("BlueBrick maps", () => {
       redLaid: laidTrackColors(red.editor),
       redReport: red.notice?.reason,
       squareLeftOut: await listed(square),
-      redLeftOut: await listed(red),
-      gappedLeftOut: await listed(gapped),
+      redLeftOut: (await listed(red)).toSorted(byName),
+      gappedLeftOut: (await listed(gapped)).toSorted(byName),
+      twinLeftOut: twinBom.leftOut.toSorted(byName),
+      twinNotCounted: twinBom.notCounted
+        .filter(({ why }) => why === "leftOut")
+        .map(({ item, quantity }) => ({ item, quantity }))
+        .toSorted((a, b) => a.item.localeCompare(b.item)),
     }).toEqual({
       laid: [
         { ref: "ldraw:74746", color: DARK_GREY },
@@ -41216,16 +41237,24 @@ describe("BlueBrick maps", () => {
       redLaid: [{ ref: "ldraw:74746", color: DARK_GREY }],
       redReport:
         "Left out: 3811.14 (1): colour not offered (Yellow); 2865.4 (1): colour not offered (Red).",
-      squareLeftOut: ["club-square.bbm: 3811.14: colour not offered (Yellow)"],
+      squareLeftOut: [leftOutLine("club-square.bbm", "3811.14", "colour not offered (Yellow)")],
       redLeftOut: [
-        "club-square-red-straight.bbm: 2865.4: colour not offered (Red)",
-        "club-square-red-straight.bbm: 3811.14: colour not offered (Yellow)",
+        leftOutLine("club-square-red-straight.bbm", "2865.4", "colour not offered (Red)"),
+        leftOutLine("club-square-red-straight.bbm", "3811.14", "colour not offered (Yellow)"),
       ],
       gappedLeftOut: [
-        "club-square-gaps.bbm: 2865.4: colour not offered (Red)",
-        "club-square-gaps.bbm: 3811.14: colour not offered (Yellow)",
-        "club-square-gaps.bbm: 3811.2: not at a quarter turn",
-        "club-square-gaps.bbm: my-missing-shed.4: not in the LDraw library",
+        leftOutLine("club-square-gaps.bbm", "2865.4", "colour not offered (Red)"),
+        leftOutLine("club-square-gaps.bbm", "3811.14", "colour not offered (Yellow)"),
+        leftOutLine("club-square-gaps.bbm", "3811.2", "not at a quarter turn"),
+        leftOutLine("club-square-gaps.bbm", "my-missing-shed.4", "not in the LDraw library"),
+      ],
+      twinLeftOut: [
+        leftOutLine("club-square-two-red-straights.bbm", "2865.4", "colour not offered (Red)", 2),
+        leftOutLine("club-square-two-red-straights.bbm", "3811.14", "colour not offered (Yellow)"),
+      ],
+      twinNotCounted: [
+        { item: "2865.4", quantity: 2 },
+        { item: "3811.14", quantity: 1 },
       ],
     });
   }, 240_000);

@@ -256,6 +256,7 @@ import {
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
+  groupedLeftOut,
   lsynthInputs,
   notDrawnItems,
   type LeftOutLine,
@@ -6124,7 +6125,9 @@ export class Editor implements IEditor, IEditedWorld {
         ? layout
         : {
             ...layout,
-            leftOut: omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+            leftOut: groupedLeftOut(
+              omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+            ),
           };
     const [frame] = members;
     if (!frame) {
@@ -11815,9 +11818,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
-    return this.leftOut
-      .filter(({ x, z }) => this.scopeHolds(scope, x, z))
-      .map(({ layout, name, reason }) => ({ layout, name, reason }));
+    return groupedLeftOut(this.leftOut.filter(({ x, z }) => this.scopeHolds(scope, x, z)));
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
@@ -15601,8 +15602,8 @@ export class Editor implements IEditor, IEditedWorld {
       const off = offLatticeText(placeable.label, handle.x, handle.z);
       return off === null ? [] : [off];
     });
-    const leftOut = this.leftOut.map(({ layout, name, reason }) => ({ layout, name, reason }));
-    const omitted = leftOut
+    const leftOut = groupedLeftOut(this.leftOut);
+    const omitted = this.leftOut
       .map((piece) => leftOutText({ ...piece, name: `${piece.name} from ${piece.layout}` }))
       .join("; ");
     const reason = layoutHeldReason(offLattice, omitted);
