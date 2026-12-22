@@ -64,7 +64,6 @@ interface Run {
 }
 
 export class PlanLevelParts {
-  readonly shared = new WeakSet<BufferGeometry>();
   private readonly materials = {
     body: bodyMaterial(false),
     dimmedBody: bodyMaterial(true),
@@ -73,10 +72,6 @@ export class PlanLevelParts {
   };
   private readonly box = new BoxGeometry(1, 1, 1);
   private readonly matrix = new Matrix4();
-
-  constructor() {
-    this.shared.add(this.box);
-  }
 
   meshes(
     pages: Iterable<InstancePage>,
@@ -101,7 +96,6 @@ export class PlanLevelParts {
       if (!run) {
         run = { geometry, colored, dimmed, instances: [], pages: [] };
         runs.set(key, run);
-        this.shared.add(geometry);
       }
       return run;
     };

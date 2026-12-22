@@ -11,6 +11,8 @@ export class RecordingPlanScene implements IPlanSceneBackend {
     this.trackLevels = heightsLdu;
   }
 
+  setLevelGlyph(): void {}
+
   setLevelBand(): void {}
 
   setSprite(id: number, sprite: PlanSprite): void {

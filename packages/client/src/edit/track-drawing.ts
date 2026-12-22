@@ -1618,6 +1618,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndsInNumbers = new Uint8Array(0);
   private readonly scratchBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private ends: Pose16[] = [];
+  private levelHold: LevelHold | null = null;
   private endPlates: number[] = [];
   private endOwners: number[] = [];
   private endJoinable: boolean[] = [];
@@ -2707,6 +2708,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       : END_PICK_FLOOR_LDU;
   }
 
+  holdLevel(holds: LevelHold | null): void {
+    this.levelHold = holds;
+  }
+
   endNear(
     xLdu: number,
     zLdu: number,
@@ -2714,11 +2719,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     aheadReachLdu = this.endReachLdu,
   ): number | null {
     const studs = this.endStuds();
+    const holds = this.levelHold;
     let best = NO_END;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
       if (index === except || !this.endJoinable[index]) continue;
+      if (holds !== null && !holds(this.pieceBottom(this.endOwners[index] ?? 0))) continue;
       const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
@@ -6961,7 +6968,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   heightLabels(): ReadonlyArray<LabelView> {
     this.labelCache ??= this.measuredLabels();
-    return this.labelCache;
+    const holds = this.levelHold;
+    if (holds === null) return this.labelCache;
+    const top = this.verticalRange()[1];
+    return this.labelCache.filter(
+      (label) => !label.id.startsWith("height:") || holds(label.y - top),
+    );
   }
 
   private measuredLabels(): ReadonlyArray<LabelView> {
@@ -6989,6 +7001,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       });
     }
     return [...this.clearanceLabels(), ...labels.values()];
+  }
+
+  clearanceOnLevel(label: LabelView): boolean {
+    return label.id.startsWith("clearance:");
   }
 
   previewLabels(): ReadonlyArray<LabelView> {

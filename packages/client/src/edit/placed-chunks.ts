@@ -89,7 +89,7 @@ export interface PlacedModel {
   rayHit(ray: Float64Array, holds?: LevelHold | null): number;
   onLevel(holds: LevelHold): boolean;
   rayHitPart(ray: Float64Array): number;
-  rayHitRange(ray: Float64Array, out: Float64Array): void;
+  rayHitRange(ray: Float64Array, out: Float64Array, holds?: LevelHold | null): void;
   aimedTop(
     ray: Float64Array,
     ground: Float64Array,
@@ -1122,8 +1122,8 @@ class PlacedEntry implements PlacedModel {
     return this.nearestPartOnRay(ray, firstBoxHit);
   }
 
-  rayHitRange(ray: Float64Array, out: Float64Array): void {
-    this.nearestPartOnRay(ray, out);
+  rayHitRange(ray: Float64Array, out: Float64Array, holds: LevelHold | null = null): void {
+    this.nearestPartOnRay(ray, out, holds);
   }
 
   private nearestPartOnRay(

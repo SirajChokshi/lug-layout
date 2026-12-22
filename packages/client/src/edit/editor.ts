@@ -3294,7 +3294,6 @@ function worldBoxOf(posed: Float64Array): WorldBox {
   return { minX, minY, minZ, maxX, maxY, maxZ };
 }
 const NO_LABELS: ReadonlyArray<LabelView> = [];
-const HEIGHT_LABEL_PREFIX = "height:";
 
 interface ReachBox {
   minX: number;
@@ -4401,16 +4400,6 @@ export class Editor implements IEditor, IEditedWorld {
   private levelVersion = -1;
   private levelOrigins: ReadonlyArray<number> = [];
 
-  private labelsOnLevel(labels: ReadonlyArray<LabelView>): ReadonlyArray<LabelView> {
-    const holds = this.levelHold();
-    if (holds === null) return labels;
-    return labels.filter((label) => {
-      if (!label.id.startsWith(HEIGHT_LABEL_PREFIX)) return true;
-      const plates = Number(label.id.slice(HEIGHT_LABEL_PREFIX.length).split(":")[0]);
-      return holds(plates * PLATE_LDU);
-    });
-  }
-
   private levelHold(): LevelHold | null {
     return this.levels.levels()?.chosen == null ? null : this.holdsLevel;
   }
@@ -4429,6 +4418,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private levelChosen(): void {
     this.hoverStale = true;
+    if (this.levelHold() !== null) {
+      for (const model of this.placed.models()) this.requestMeshes(model.placeable);
+    }
     const kept = this.selection.members.filter((member) => this.selectable(member));
     if (kept.length !== this.selection.members.length) this.select(kept);
     else this.showHoverPick();
@@ -4452,7 +4444,11 @@ export class Editor implements IEditor, IEditedWorld {
       if (!model || layers.isHidden(model.handle.layer)) continue;
       nearest = Math.min(nearest, model.rayHit(ray, holds));
     }
-    if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
+    if (
+      this.railYard.pick(ray, this.trainHit) &&
+      (this.trainHit.handle === null || this.trainOnLevel(this.trainHit.handle))
+    )
+      nearest = Math.min(nearest, this.trainHit.t);
     if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit, holds)) {
       nearest = Math.min(nearest, this.pieceHit.distance);
     }
@@ -4468,7 +4464,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { selection } = state;
     const track = this.trackWorld.drawing();
     const drawn = state.mode === "track" ? track : null;
-    const heights = drawn ? this.labelsOnLevel(drawn.heightLabels()) : NO_LABELS;
+    const heights = drawn ? drawn.heightLabels() : NO_LABELS;
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     const { unloaded } = state;
@@ -7390,16 +7386,18 @@ export class Editor implements IEditor, IEditedWorld {
       pegsAndHolesOnly ? this.isStudShape : undefined,
     );
     this.releaseNearRay(count);
-    return found;
+    const holds = this.levelHold();
+    return found && (holds === null || holds((this.frameSeat[1] ?? 0) * PLATE_LDU));
   }
 
   private measurePartUnderCursor(count: number): void {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
+    const holds = this.levelHold();
     for (let k = 0; k < count; k++) {
       const placed = this.framePlaced[k];
       if (!placed) continue;
-      placed.rayHitRange(this.ray, this.boxHit);
+      placed.rayHitRange(this.ray, this.boxHit, holds);
       const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
       if (boxEntry < entry) {
         entry = boxEntry;
@@ -7411,8 +7409,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private connectorsNearRay(reachLdu: number): number {
     let count = 0;
+    const holds = this.levelHold();
     for (const model of this.placed.models()) {
       if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
+      if (holds !== null && !model.onLevel(holds)) continue;
       const connected = this.connected.get(model.placeable.id);
       const handle = model.handle;
       if (!connected || !handle.live) continue;
@@ -10533,6 +10533,8 @@ export class Editor implements IEditor, IEditedWorld {
     const blocker = this.grouping.withGroups([member]).find((mate) => !this.selectable(mate));
     if (!blocker) return null;
     const layer = this.layers.table().layer(this.memberLayer(blocker) ?? BASE_LAYER_ID);
+    if (layer !== undefined && !layer.locked && layer.visible)
+      return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on another level`;
     const state = layer?.locked ? "locked" : "hidden";
     return `Group "${this.groupTable.group(group)?.name ?? ""}" has parts on ${state} layer "${layer?.name ?? ""}"`;
   }
@@ -10545,7 +10547,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (group !== null && member.kind !== "train" && !this.selectable(member)) blocked.add(group);
     }
     return whole.filter((member) => {
-      if (member.kind === "train") return this.trainView(member.train) !== null;
+      if (member.kind === "train")
+        return this.trainView(member.train) !== null && this.trainOnLevel(member.train);
       const group = this.grouping.outermostOf(member);
       return this.selectable(member) && (group === null || !blocked.has(group));
     });

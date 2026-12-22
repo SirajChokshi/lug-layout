@@ -127,7 +127,7 @@ function LevelFilterMenu({
                 : compact
                   ? chosen.plates === 0
                     ? "Table"
-                    : `${chosen.plates} plates`
+                    : `${chosen.plates} ${chosen.plates === 1 ? "plate" : "plates"}`
                   : chosen.text}
             </span>
             <Icon name="chevron" />

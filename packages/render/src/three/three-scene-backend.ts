@@ -1612,9 +1612,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const known = this.planPartMeshes[part];
     if (known?.of === geometries) return known.mesh;
     const source = geometries.source;
-    const body = geometries.hasBodyRow
-      ? (geometries.studdedBody() ?? geometries.body)
-      : geometries.body;
+    const body = geometries.body;
     const mesh: PlanPartMesh = {
       body: body && hasTriangles(body) ? body : null,
       fixed: geometries.fixed.map((fixed) => fixed.geometry).filter(hasTriangles),
@@ -2181,7 +2179,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       }
     }
     if (changed.size === 0) return;
-    this.plan.meshesChanged();
+    if (detailedChanged.size > 0) this.plan.meshesChanged();
     for (const [key, record] of Array.from(this.chunks)) {
       if (!usesAnyShape(record.page.partRuns, changed)) continue;
       if (
@@ -2402,7 +2400,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.pitch = pitch;
     record.roll = roll;
     this.placeVehicle(record);
-    this.orderVehicle(record);
+    this.showVehicleOnLevel(record);
   }
 
   private placeVehicle(record: VehicleRecord): void {
@@ -4109,10 +4107,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const record of this.vehicles.values()) this.orderVehicle(record);
   }
 
+  private showVehicleOnLevel(record: VehicleRecord): void {
+    record.body.group.visible = !this.vehiclesInPlan || this.plan.levelBand().holds(record.y);
+  }
+
   private orderVehicle(record: VehicleRecord): void {
     const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
-    const band = this.plan.levelBand();
-    record.body.group.visible = !this.vehiclesInPlan || band.holds(record.y);
+    this.showVehicleOnLevel(record);
     record.group.traverse((object) => {
       if (object instanceof Mesh) object.renderOrder = order;
     });

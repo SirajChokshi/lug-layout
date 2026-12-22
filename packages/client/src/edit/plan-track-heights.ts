@@ -117,6 +117,9 @@ export class PlanTrackHeights implements IPlanTrackHeights {
   private state: TrackHeightKeyView | null = null;
   private measuredKey: TrackHeightKeyView | null = null;
   private graph: TrackGraph | null = null;
+  private bandChanged = false;
+  private levelsKey: TrackHeightKeyView | null = null;
+  private levelsModels: ReadonlyArray<number> | null = null;
   private readonly band = new LevelBand();
   private chosen: number | null = null;
   private raised: ReadonlyArray<number> = [];
@@ -143,7 +146,6 @@ export class PlanTrackHeights implements IPlanTrackHeights {
   choose(plates: number | null): void {
     this.chosen = plates !== null && this.rows.some((row) => row.plates === plates) ? plates : null;
     this.refresh();
-    this.chosenListener();
   }
 
   onChosen(listener: () => void): void {
@@ -157,6 +159,12 @@ export class PlanTrackHeights implements IPlanTrackHeights {
   holds(bottomLdu: number): boolean {
     return this.band.holds(bottomLdu);
   }
+
+  private holdTrackEnds(): void {
+    this.tracks.drawing()?.holdLevel(this.band.active ? this.holdsLevel : null);
+  }
+
+  private readonly holdsLevel = (bottomLdu: number): boolean => this.band.holds(bottomLdu);
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -177,15 +185,23 @@ export class PlanTrackHeights implements IPlanTrackHeights {
     const shown = inPlan ? this.measuredKey : null;
     this.measureLevels();
     this.applyBand();
+    this.holdTrackEnds();
     const levelsChanged = this.showLevels(inPlan);
+    if (this.bandChanged) {
+      this.bandChanged = false;
+      this.chosenListener();
+    }
     if (shown === this.state && !levelsChanged) return;
     this.state = shown;
     for (const listener of this.listeners) listener();
   }
 
   private measureLevels(): void {
-    const track = this.measuredKey?.rows.map((row) => row.plates) ?? [];
     const models = this.modelLevels();
+    if (this.measuredKey === this.levelsKey && models === this.levelsModels) return;
+    this.levelsKey = this.measuredKey;
+    this.levelsModels = models;
+    const track = this.measuredKey?.rows.map((row) => row.plates) ?? [];
     let raised = track;
     if (models.some((plates) => !track.includes(plates))) {
       raised = [...new Set([...track, ...models])].toSorted((a, b) => a - b);
@@ -221,14 +237,19 @@ export class PlanTrackHeights implements IPlanTrackHeights {
     const inPlan = this.camera.planLduPerPx() !== null;
     if (chosen === null || !inPlan) {
       if (this.band.set(EVERY_LEVEL_FROM, EVERY_LEVEL_TO)) {
-        this.plan.setLevelBand(EVERY_LEVEL_FROM, EVERY_LEVEL_TO);
+        this.banded(EVERY_LEVEL_FROM, EVERY_LEVEL_TO);
       }
       return;
     }
     const from = chosen === GROUND_PLATES ? EVERY_LEVEL_FROM : chosen * PLATE_LDU;
     const next = this.raised.find((plates) => plates > chosen);
     const to = next === undefined ? EVERY_LEVEL_TO : next * PLATE_LDU;
-    if (this.band.set(from, to)) this.plan.setLevelBand(from, to);
+    if (this.band.set(from, to)) this.banded(from, to);
+  }
+
+  private banded(from: number, to: number): void {
+    this.plan.setLevelBand(from, to);
+    this.bandChanged = true;
   }
 }
 

@@ -95,7 +95,7 @@ import {
   type UnsupportedPiece,
 } from "./track-drawing.ts";
 import { ModelBands } from "./model-bands.ts";
-import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
+import { planLevelGlyph, planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import {
@@ -356,7 +356,10 @@ export class TrackWorld implements ITrackWorld {
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
-    private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    private readonly plan: Pick<
+      IPlanSceneBackend,
+      "setPartLines" | "setPartGlyph" | "setLevelGlyph"
+    >,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
     private readonly network: Pick<
@@ -380,7 +383,12 @@ export class TrackWorld implements ITrackWorld {
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
-      if (lines) this.plan.setPartLines(index, lines);
+      if (!lines) {
+        const level = planLevelGlyph(part);
+        if (level) this.plan.setLevelGlyph(index, level);
+        return;
+      }
+      this.plan.setPartLines(index, lines);
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
     });

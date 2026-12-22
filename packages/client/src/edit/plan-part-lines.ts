@@ -256,7 +256,7 @@ export interface PlanPartGlyph {
   readonly outline: Float32Array;
 }
 
-export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
+export function planLevelGlyph(part: PartShapeAsset): PlanSprite | null {
   if (!part.glyph) return null;
   const decoded = decodePlanGlyph(part.glyph);
   if (!decoded.ok) {
@@ -264,12 +264,22 @@ export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
     throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
   }
   return {
-    sprite: {
-      glyph: decoded.value,
-      inheritedColor: part.producedColor ?? INHERIT_COLOR,
-      shiftX: 0,
-      shiftZ: 0,
-    },
-    outline: part.outline ? outlineSegments(outerRings(part.outline)) : EMPTY,
+    glyph: decoded.value,
+    inheritedColor: part.producedColor ?? INHERIT_COLOR,
+    shiftX: 0,
+    shiftZ: 0,
+  };
+}
+
+export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
+  if (!part.glyph || !part.outline || part.producedColor === undefined) return null;
+  const decoded = decodePlanGlyph(part.glyph);
+  if (!decoded.ok) {
+    const reasons = decoded.issues.map((issue) => issue.message).join("; ");
+    throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
+  }
+  return {
+    sprite: { glyph: decoded.value, inheritedColor: part.producedColor, shiftX: 0, shiftZ: 0 },
+    outline: outlineSegments(outerRings(part.outline)),
   };
 }

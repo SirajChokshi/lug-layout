@@ -414,21 +414,19 @@ function strokeMesh(
   return mesh;
 }
 
-function disposeChildren(group: Group, shared: WeakSet<BufferGeometry> = NO_SHARED): void {
+function disposeChildren(group: Group): void {
   for (const child of group.children) {
-    if (child instanceof InstancedMesh) child.dispose();
-    else if (
-      (child instanceof Mesh || child instanceof LineSegments) &&
-      !shared.has(child.geometry)
-    )
-      child.geometry.dispose();
+    if (child instanceof InstancedMesh) {
+      child.dispose();
+      continue;
+    }
+    if (child instanceof Mesh || child instanceof LineSegments) child.geometry.dispose();
     child.dispose();
   }
   group.clear();
 }
-
-const NO_SHARED = new WeakSet<BufferGeometry>();
 const NO_PARTS: ReadonlyArray<number> = [];
+const NO_OUTLINE = new Float32Array(0);
 const SPAN_FLOATS = 6;
 const STUD_REACH_LDU = 4;
 
@@ -526,6 +524,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     depthFunc: AlwaysDepth,
   });
   private readonly band = new LevelBand();
+  private readonly studDimCache = new Map<InstancePage, Uint8Array | null>();
+  private readonly levelGlyphs = new Map<number, PlanSprite>();
   private readonly levelParts = new PlanLevelParts();
   private readonly dimmedPartGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly lduPerPx = uniform(new Vector2(1, 0));
@@ -691,9 +691,27 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setLevelBand(fromLdu: number, toLdu: number): void {
     if (!this.band.set(fromLdu, toLdu)) return;
+    if (this.band.active) this.loadLevelGlyphs();
     for (const batch of this.batches.values()) this.markDirty(batch);
     this.setMarkers(this.edgeMarkers);
     this.source.levelBandChanged(this.band);
+  }
+
+  setLevelGlyph(partIndex: number, sprite: PlanSprite): void {
+    this.levelGlyphs.set(partIndex, sprite);
+    if (this.band.active) this.uploadLevelGlyph(partIndex, sprite);
+  }
+
+  private loadLevelGlyphs(): void {
+    for (const [part, sprite] of this.levelGlyphs) this.uploadLevelGlyph(part, sprite);
+  }
+
+  private uploadLevelGlyph(part: number, sprite: PlanSprite): void {
+    if (this.partSprites[part] !== undefined) return;
+    this.unpackedParts.push([part, sprite, NO_OUTLINE]);
+    this.partSprites[part] = sprite;
+    this.laidSlots[part] = undefined;
+    for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
   levelBand(): Readonly<LevelBand> {
@@ -872,8 +890,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       const mark = parts[i] ?? GHOST_PART_HIDDEN;
       if (mark === GHOST_PART_HIDDEN) continue;
       const part = model.partIndex[i] ?? 0;
-      const slot = this.partSlots[part];
-      const outline = this.partOutlines[part];
+      const held = !this.levelGlyphs.has(part);
+      const slot = held ? this.partSlots[part] : null;
+      const outline = held ? this.partOutlines[part] : undefined;
       if (!slot || !outline) {
         this.membersComplete = false;
         continue;
@@ -958,7 +977,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private rebuild(batch: PlanBatch): void {
     batch.dirty = false;
-    disposeChildren(batch.group, this.levelParts.shared);
+    this.studDimCache.clear();
+    disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
       this.batches.delete(batch.key);
@@ -1219,7 +1239,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private addDots(batch: PlanBatch, dimmed: boolean): void {
     const columns = this.source.studBases().columns;
     const want = dimmed ? 1 : 0;
-    const dimsOf = new Map<InstancePage, Uint8Array | null>();
+    const dimsOf = this.studDimCache;
     const dimsFor = (page: InstancePage): Uint8Array | null => {
       if (!dimsOf.has(page)) dimsOf.set(page, this.studDims(page));
       return dimsOf.get(page) ?? null;
