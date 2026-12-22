@@ -122,9 +122,7 @@ class KernelClosureJob implements ClearClosureJob {
     skips.clear();
     if (!clearing)
       return this.site.support.supported(frame, this.owner.kernel.closureEnd(this.start, query));
-    const c = this.owner.kernel.closureClearing(query);
-    const clears = this.site.support.clears;
-    return clears?.(c[0] ?? -1, frame, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0, skips) ?? false;
+    return this.owner.kernel.answerClearing(query, frame, skips, this.site.support.clears);
   }
 
   drop(): void {

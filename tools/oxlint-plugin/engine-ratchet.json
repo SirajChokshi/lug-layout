@@ -84,7 +84,7 @@
     "packages/domain/src/track/drawing-kit.ts": 81,
     "packages/domain/src/track/end-gaps.ts": 102,
     "packages/domain/src/track/heading-footprints.ts": 107,
-    "packages/domain/src/track/kernel-clear-closure.ts": 201,
+    "packages/domain/src/track/kernel-clear-closure.ts": 199,
     "packages/domain/src/track/kernel-track-network.ts": 351,
     "packages/domain/src/track/kit-outlines.ts": 212,
     "packages/domain/src/track/mixed-power-loops.ts": 81,
