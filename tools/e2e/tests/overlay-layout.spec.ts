@@ -816,7 +816,7 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
-      test("the track height key and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+      test("the track height key, the Levels menu open and closed, and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
         page,
       }) => {
         const editor = await EditorPage.open(page);
@@ -831,6 +831,26 @@ for (const pointer of POINTERS) {
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(page.locator(".height-key")).toBeVisible();
         await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
+        const levels = page.getByRole("button", { name: "Levels" });
+        await levels.scrollIntoViewIfNeeded();
+        await expect(levels).toBeInViewport({ ratio: 1 });
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
+        await expectOverlaysApart(page, viewport);
+        const menu = page.locator(".toolstrip .menu-list");
+        await levels.click();
+        await expect(levels).toHaveAttribute("aria-expanded", "true");
+        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+        await menu.locator(`[data-action="level-${RAISED_RUN_PLATES}"]`).click();
+        await expect(menu).toHaveCount(0);
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
+        await expect(levels).toContainText(`${RAISED_RUN_PLATES} plates`);
+        await expectOverlaysApart(page, viewport);
+        await levels.click();
+        await expect(levels).toHaveAttribute("aria-expanded", "true");
+        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
         await expectOverlaysApart(page, viewport);
       });
 

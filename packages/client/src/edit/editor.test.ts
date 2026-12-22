@@ -38597,6 +38597,32 @@ it("lets a level filter in the 2D plan pick the track under a user's own viaduct
   heights.choose(MODULE_DECK_PLATES);
   const onDeck = underModule();
   const onDeckAll = selectedTops();
+  editor.click(0, 0, 0);
+  heights.choose(VIADUCT_PLATES);
+  const brick = "my-deck-brick.ldr";
+  await chosen(
+    editor,
+    await importUserFile(
+      editor,
+      brick,
+      userRoadFile(brick, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    ),
+  );
+  editor.setPlacementMode("precise");
+  const heldOver = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return { yPlates: hover?.placement?.pose.yPlates ?? null, refusal: hover?.refusal ?? null };
+  };
+  const overNothing = await heldOver(40 * STUD, 24 * STUD);
+  const before = editor.snapshot().placements;
+  editor.click(0, 0, 0);
+  const placedOverNothing = editor.snapshot().placements - before;
+  heights.choose(MODULE_DECK_PLATES);
+  await frame();
+  const overDeck = await heldOver(0, -MODULE_Z);
+  editor.chooseItem(null);
   heights.choose(null);
   const restored = underModule();
 
@@ -38606,6 +38632,13 @@ it("lets a level filter in the 2D plan pick the track under a user's own viaduct
   expect(onDeck).toEqual(unfiltered);
   expect(onDeckAll.length).toBeGreaterThan(0);
   expect(Math.min(...onDeckAll)).toBeGreaterThan(MODULE_DECK_PLATES);
+  expect(overNothing).toEqual({
+    yPlates: VIADUCT_PLATES,
+    refusal: `Nothing on ${heights.levels()?.rows.find((row) => row.plates === VIADUCT_PLATES)?.text} under the pointer`,
+  });
+  expect(placedOverNothing).toBe(0);
+  expect(overDeck.refusal).toBeNull();
+  expect(overDeck.yPlates).toBeGreaterThan(MODULE_DECK_PLATES);
   expect(restored).toEqual(unfiltered);
 }, 180_000);
 

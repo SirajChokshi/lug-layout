@@ -630,7 +630,7 @@ import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
-import type { IPlanTrackHeights } from "./plan-track-heights.ts";
+import type { IPlanTrackHeights, PlanLevelView } from "./plan-track-heights.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
@@ -3065,6 +3065,16 @@ function heldLayoutOutcome(
   return settleOutcome([held, ...skipped], omitted, "refused");
 }
 
+interface RaisedChoice {
+  readonly view: PlanLevelView;
+  readonly plates: number;
+  readonly refusal: Reason;
+}
+
+function nothingOnLevel(level: string): string {
+  return `Nothing on ${level} under the pointer`;
+}
+
 function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
@@ -4397,6 +4407,9 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly holdsLevel: LevelHold = (bottomLdu) => this.levels.holds(bottomLdu);
+  private readonly levelOwners: number[] = [];
+  private aimedOnLevel = false;
+  private raisedLevel: RaisedChoice | null = null;
   private levelVersion = -1;
   private levelOrigins: ReadonlyArray<number> = [];
 
@@ -7523,6 +7536,7 @@ export class Editor implements IEditor, IEditedWorld {
       refusalHit: (overlap) => this.refusalHit(overlap),
       liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
+      levelRefusal: (placeable, pose) => this.levelSupportRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
       restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
@@ -8107,10 +8121,13 @@ export class Editor implements IEditor, IEditedWorld {
     best[1] = Number.NaN;
     best[2] = Number.NaN;
     const holds = this.levelHold();
+    const chosen = this.levels.levels()?.chosen ?? null;
+    const floor = chosen ?? RESTS_ON_TABLE_Y_PLATES;
+    const floorLdu = floor > RESTS_ON_TABLE_Y_PLATES ? floor * PLATE_LDU : Number.NaN;
     for (const model of this.placed.models()) {
       if (skip.has(model)) continue;
       const exact = this.trackWorld.exactLayerParts(model);
-      if (model.aimedTop(ray, ground, this.surface, exact, holds)) {
+      if (model.aimedTop(ray, ground, this.surface, exact, holds, floorLdu)) {
         keepNearerAim(this.surface, best);
       }
       if (exact.size === 0) continue;
@@ -8123,8 +8140,7 @@ export class Editor implements IEditor, IEditedWorld {
     const onTopFace = best[2] === ON_TOP_FACE;
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
-    const chosen = this.levels.levels()?.chosen ?? null;
-    const floor = chosen ?? RESTS_ON_TABLE_Y_PLATES;
+    this.aimedOnLevel = Number.isFinite(top);
     if (!Number.isFinite(top)) return floor;
     return Math.max(floor, Math.floor(top / PLATE_LDU));
   }
@@ -9896,6 +9912,28 @@ export class Editor implements IEditor, IEditedWorld {
   ): TrackBlock | null {
     const { x, z, yPlates, rot } = pose;
     return this.modelTrackBlock(placeable, x, z, rot, yPlates, skip, exempt);
+  }
+
+  private levelSupportRefusal(placeable: Placeable, pose: LatticePose): Reason | null {
+    const level = this.raisedChoice();
+    if (level === null) return null;
+    if (pose.yPlates >= level.plates) {
+      const volumes = this.connectedOf(placeable).volumes;
+      if (this.search.restingOnInto(volumes, pose, null, this.levelOwners) > 0) return null;
+    }
+    return level.refusal;
+  }
+
+  private raisedChoice(): RaisedChoice | null {
+    const view = this.levels.levels();
+    const chosen = view?.chosen ?? null;
+    if (view === null || chosen === null || chosen <= RESTS_ON_TABLE_Y_PLATES) return null;
+    const known = this.raisedLevel;
+    if (known?.view === view) return known;
+    const row = view.rows.find((each) => each.plates === chosen);
+    const next = { view, plates: chosen, refusal: explained(nothingOnLevel(row?.text ?? "")) };
+    this.raisedLevel = next;
+    return next;
   }
 
   private heldTrackReason(
@@ -13104,7 +13142,7 @@ export class Editor implements IEditor, IEditedWorld {
     const joined = this.placementMode() === "assist" ? this.trackJoined(held, cursor) : null;
     if (joined) this.leaveGroupQuery();
     const subject = joined ? null : this.queriedGroupOf(held);
-    const placement = this.matedFallback(
+    const found = this.matedFallback(
       held,
       joined ??
         (subject
@@ -13112,8 +13150,40 @@ export class Editor implements IEditor, IEditedWorld {
           : this.placeGroup(held, this.shiftedTargets(held, cursor), this.snapsGroupToRoads())),
       cursor,
     );
+    const placement = this.heldOnLevel(held, found);
     this.showHeld(held, placement, cursor);
     return placement;
+  }
+
+  private heldOnLevel(held: HeldGroup, placement: GroupPlacement): GroupPlacement {
+    const level = this.raisedChoice();
+    if (level === null || placement.waits || placement.refusal !== null || this.aimedOnLevel)
+      return placement;
+    if (this.groupRestsOnLevel(held, placement, level.plates)) return placement;
+    const at = placement.modelPoses[0] ?? held.frame;
+    const track = this.trackWorld.drawing();
+    const item = held.models[0]?.placeable.id ?? (track ? trackToolId(track.activeTool) : null);
+    if (item === null) return placement;
+    return { ...placement, refusal: this.refusedFor(item, at, level.refusal) };
+  }
+
+  private groupRestsOnLevel(held: HeldGroup, placement: GroupPlacement, plates: number): boolean {
+    const owners = this.levelOwners;
+    return held.models.some((member, i) => {
+      const pose = placement.modelPoses[i];
+      if (pose === undefined || pose.yPlates < plates) return false;
+      const count = this.search.restingOnInto(
+        this.connectedOf(member.placeable).volumes,
+        pose,
+        null,
+        owners,
+      );
+      for (let k = 0; k < count; k++) {
+        const owner = this.searchModels.get(owners[k] ?? -1);
+        if (owner !== undefined && !held.exempt.has(owner)) return true;
+      }
+      return false;
+    });
   }
 
   private matedFallback(

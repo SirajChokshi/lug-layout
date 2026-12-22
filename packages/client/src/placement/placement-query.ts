@@ -84,6 +84,7 @@ export interface PlacementHost<Group> {
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
+  levelRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
@@ -571,15 +572,20 @@ export class PlacementQuery<Group> {
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
-    const blocked = joining ? null : offeredBlocked;
+    const levelled = joining
+      ? null
+      : hit === null || lifting
+        ? this.host.levelRefusal(placeable, pose)
+        : null;
+    const blocked = joining ? null : (offeredBlocked ?? levelled);
     const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
-      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
-      hit: joining || lifting ? null : hit,
+      accepted: joining !== null || ((lifting || choice.accepted) && blocked === null),
+      hit: joining || lifting || blocked !== null ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -600,7 +606,11 @@ export class PlacementQuery<Group> {
     };
     this.shown = shown;
     this.shownReason =
-      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+      joining || (lifting && blocked === null)
+        ? null
+        : levelled !== null && !shapesWait
+          ? levelled
+          : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 

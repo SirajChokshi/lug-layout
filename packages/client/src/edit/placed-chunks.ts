@@ -96,6 +96,7 @@ export interface PlacedModel {
     out: Float64Array,
     without?: ReadonlySet<number>,
     holds?: LevelHold | null,
+    floorLdu?: number,
   ): boolean;
   worldPartBoxes(): Float64Array;
   meetsInPlan(box: WorldBox): boolean;
@@ -1181,6 +1182,7 @@ class PlacedEntry implements PlacedModel {
     out: Float64Array,
     without: ReadonlySet<number> = NO_INSTANCES,
     holds: LevelHold | null = null,
+    floorLdu = Number.NaN,
   ): boolean {
     const box = this.box;
     const bounds = rayBounds;
@@ -1198,7 +1200,12 @@ class PlacedEntry implements PlacedModel {
     let found = false;
     for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
       if (without.has(instance)) continue;
-      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
+      if (
+        holds !== null &&
+        !holds(this.yLdu + (boxes[b + 1] ?? 0)) &&
+        this.yLdu + this.restTop(boxes[b + 4] ?? 0) !== floorLdu
+      )
+        continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;
