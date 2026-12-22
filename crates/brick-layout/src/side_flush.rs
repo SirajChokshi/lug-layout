@@ -242,18 +242,14 @@ impl SideFlush {
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
                 let next = self.held.get(&(x + sx, z + sz));
-                if outer(*side, footing, next.copied()) {
-                    self.held_faces.push(face(0, s, footing));
-                }
+                exposed(0, s, footing, next.copied(), &mut self.held_faces);
             }
         }
         for (&(owner, x, z), &footing) in &self.placed {
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
                 let next = self.placed.get(&(owner, x + sx, z + sz));
-                if outer(*side, footing, next.copied()) {
-                    self.placed_faces.push(face(owner, s, footing));
-                }
+                exposed(owner, s, footing, next.copied(), &mut self.placed_faces);
             }
         }
         join_runs(&mut self.held_faces);
@@ -337,35 +333,37 @@ fn union(k: Footing, f: Footing) -> Footing {
     )
 }
 
-fn outer(side: Side, footing: Footing, next: Option<Footing>) -> bool {
-    let Some(next) = next else {
-        return true;
-    };
-    let along = side.along();
-    let continues = side.inward(next.plan) <= side.outward(footing.plan)
-        && overlaps(
-            footing.plan[along],
-            footing.plan[along + 2],
-            next.plan[along],
-            next.plan[along + 2],
-        );
-    !continues
-}
-
-fn face(owner: i32, s: usize, footing: Footing) -> Face {
+fn exposed(owner: i32, s: usize, footing: Footing, next: Option<Footing>, faces: &mut Vec<Face>) {
     let side = SIDES[s];
     let along = side.along();
-    Face {
-        owner,
-        side: s,
-        plane: side.outward(footing.plan),
-        from: footing.plan[along],
-        to: footing.plan[along + 2],
-        bottom: footing.bottom,
-        top: footing.top,
-        run_from: 0,
-        run_to: 0,
-        run: 0,
+    let (from, to) = (footing.plan[along], footing.plan[along + 2]);
+    let (cover_from, cover_to) = match next {
+        Some(next)
+            if side.inward(next.plan) <= side.outward(footing.plan)
+                && overlaps(footing.bottom, footing.top, next.bottom, next.top) =>
+        {
+            (next.plan[along].max(from), next.plan[along + 2].min(to))
+        }
+        _ => (to, to),
+    };
+    let open = if cover_from < cover_to {
+        [(from, cover_from), (cover_to, to)]
+    } else {
+        [(from, to), (to, to)]
+    };
+    for (from, to) in open.into_iter().filter(|(from, to)| from < to) {
+        faces.push(Face {
+            owner,
+            side: s,
+            plane: side.outward(footing.plan),
+            from,
+            to,
+            bottom: footing.bottom,
+            top: footing.top,
+            run_from: 0,
+            run_to: 0,
+            run: 0,
+        });
     }
 }
 
@@ -418,6 +416,10 @@ mod tests {
         if let Some((x, z)) = pin_cell {
             all.push((x, z, [0, 120, STUD_SIXTEENTHS, 200], [160, 320]));
         }
+        volumes(&all)
+    }
+
+    fn volumes(all: &[(i32, i32, [i32; 4], [i32; 2])]) -> LocalVolumes {
         let n = all.len();
         LocalVolumes {
             cell_x: all.iter().map(|c| c.0).collect(),
@@ -501,6 +503,19 @@ mod tests {
         l.extend((0..2).flat_map(|x| (2..6).map(move |z| (x, z))));
         let poses = ranked(slab(&rect(4, 4), None), slab(&l, None), (60, 60));
         assert_eq!(poses.first(), Some(&(40, 40)));
+    }
+
+    #[test]
+    fn a_side_partly_covered_by_the_next_cell_keeps_its_open_edge() {
+        let half = STUD_SIXTEENTHS / 2;
+        let full = [0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS];
+        let placed = volumes(&[
+            (0, 0, full, [0, 64]),
+            (1, 0, [0, 0, STUD_SIXTEENTHS, half], [0, 64]),
+        ]);
+        let held = volumes(&[(0, 0, [0, half, STUD_SIXTEENTHS, STUD_SIXTEENTHS], [0, 64])]);
+        let poses = ranked(held, placed, (40, 0));
+        assert_eq!(poses.first(), Some(&(20, 0)));
     }
 
     #[test]
