@@ -877,10 +877,17 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
             ),
-            Some("generated") => (&args.fixtures, BakeOptions::default()),
+            Some("generated") => (
+                &args.fixtures,
+                BakeOptions {
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                    ..BakeOptions::default()
+                },
+            ),
             other => return Err(format!("{file}: unknown model origin {other:?}")),
         };
         let path = root.join(file);

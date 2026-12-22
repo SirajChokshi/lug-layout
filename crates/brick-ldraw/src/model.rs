@@ -3,12 +3,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
+use crate::ldcad_path::{FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild};
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use brick_math::affine::Affine;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
+const NO_FLEXIBLE_DONORS: FlexibleDonors = FlexibleDonors {
+    donors: Vec::new(),
+    fallback_primitives: Vec::new(),
+};
 const EDGE_COLOR: u32 = 24;
 const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
@@ -21,13 +26,14 @@ const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const EXACT_PRINT_DECIMALS: u32 = 2;
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct BakeOptions<'a> {
     pub omr_authoring_identification: bool,
     pub authored_pose_parts: BTreeSet<String>,
     pub kept_authored: BTreeSet<AuthoredCoordinate>,
     pub carried: Vec<Carry>,
     pub recorded: Option<&'a RecordedIdentification>,
+    pub flexible_donors: Option<&'a FlexibleDonors>,
 }
 
 pub type RecordedKey = (AuthoredLineKind, usize, u8);
@@ -522,6 +528,9 @@ struct Section {
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
     frames_by_origin: bool,
+    body: String,
+    path: Option<PathRebuild>,
+    flexible: bool,
 }
 
 impl Section {
@@ -556,6 +565,12 @@ impl Section {
     }
 
     fn is_part(&self) -> bool {
+        if self.path.is_some() {
+            return false;
+        }
+        if self.flexible {
+            return true;
+        }
         let declared = self
             .header
             .ldraw_org
@@ -690,10 +705,101 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 synth: file.synth,
                 lsynth: file.lsynth,
                 frames_by_origin: frames_by_origin(body),
+                body: body.clone(),
+                path: None,
+                flexible: false,
             }
         })
         .collect();
     (names, sections)
+}
+
+fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDonors) {
+    let index: HashMap<String, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.clone(), i))
+        .collect();
+    let generated: Vec<bool> = sections
+        .iter()
+        .map(|section| {
+            crate::ldcad_path::generated_master(&section.body)
+                && (section.has_geometry()
+                    || section.lines.iter().any(|line| match line {
+                        Line::Subfile { reference, .. } => donors.falls_back_to(reference),
+                        _ => false,
+                    }))
+        })
+        .collect();
+    let embedded = |reference: &str| index.contains_key(&ldraw::normalize_reference(reference));
+    let fallback_section = |reference: &str| {
+        index
+            .get(&ldraw::normalize_reference(reference))
+            .is_some_and(|&at| generated[at])
+    };
+    let mut rebuilds = Vec::new();
+    for (at, section) in sections.iter().enumerate() {
+        let source_lines = section.source_lines.clone();
+        let line_index = move |raw: usize| source_lines.partition_point(|&line| line < raw);
+        let Some(path) = LdcadPath::read(&section.body, line_index) else {
+            continue;
+        };
+        let from = path.generated_at.unwrap_or(0);
+        let loose = section.lines[from..]
+            .iter()
+            .any(|line| matches!(line, Line::Triangle { .. } | Line::Quad { .. }));
+        let references = section
+            .lines
+            .iter()
+            .enumerate()
+            .skip(from)
+            .filter_map(|(i, line)| match line {
+                Line::Subfile { reference, .. } => Some((i, reference.as_str())),
+                _ => None,
+            })
+            .collect();
+        let content = PathContent { loose, references };
+        if let Some(mut rebuild) = path.rebuild(&content, donors, &embedded, &fallback_section) {
+            if rebuild.mesh_section.is_some() {
+                let mesh = if loose {
+                    Some(at)
+                } else {
+                    section.lines.iter().find_map(|line| match line {
+                        Line::Subfile { reference, .. } if fallback_section(reference) => {
+                            index.get(&ldraw::normalize_reference(reference)).copied()
+                        }
+                        _ => None,
+                    })
+                };
+                match mesh {
+                    Some(mesh) if sections[mesh].has_geometry() => {
+                        rebuild.mesh_section = Some(mesh);
+                        rebuild.drop_loose = mesh == at;
+                    }
+                    _ => continue,
+                }
+            }
+            rebuilds.push((at, rebuild));
+        }
+    }
+    for (at, rebuild) in rebuilds {
+        if let Some(mesh) = rebuild.mesh_section {
+            sections[mesh].flexible = true;
+        }
+        for piece in &rebuild.pieces {
+            if let Some(&child) = index.get(&ldraw::normalize_reference(&piece.reference)) {
+                if sections[child].has_geometry()
+                    || sections[child]
+                        .lines
+                        .iter()
+                        .any(|line| matches!(line, Line::Subfile { .. }))
+                {
+                    sections[child].flexible = true;
+                }
+            }
+        }
+        sections[at].path = Some(rebuild);
+    }
 }
 
 fn section_index(names: &[String]) -> HashMap<&str, usize> {
@@ -763,10 +869,15 @@ fn bake_identified(
     source: &str,
     options: BakeOptions,
 ) -> Result<(BakedModel, Vec<usize>), ModelError> {
-    let (names, sections) = parsed_sections(source);
+    let (names, mut sections) = parsed_sections(source);
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
+    rebuild_paths(
+        &names,
+        &mut sections,
+        options.flexible_donors.unwrap_or(&NO_FLEXIBLE_DONORS),
+    );
     let draws_nothing = |sections: &[Section]| {
         let damaged: usize = sections.iter().map(|section| section.damaged).sum();
         let foreign: usize = sections.iter().map(|section| section.foreign).sum();
@@ -822,10 +933,21 @@ fn bake_identified(
         session_paints,
         scope: _,
         applied,
-        lsynth,
+        mut lsynth,
         published_walk,
+        flexible_pieces,
+        flexible_paints,
         ..
     } = out;
+    let mut session_paints = session_paints;
+    let mut flexible_paints = flexible_paints.into_iter().peekable();
+    for (index, piece) in flexible_pieces.into_iter().enumerate() {
+        if let Some((_, at)) = flexible_paints.next_if(|(at, _)| *at == index) {
+            session_paints.push((instances.len(), at));
+        }
+        instances.push(piece);
+        lsynth.skip();
+    }
     if instances.is_empty() && loose.is_empty() {
         return Err(draws_nothing(&sections));
     }
@@ -990,6 +1112,8 @@ struct WalkOutput<'a> {
     applied: BTreeSet<RecordedKey>,
     published_walk: Vec<usize>,
     lsynth: LsynthWalk,
+    flexible_pieces: Vec<ModelInstance>,
+    flexible_paints: Vec<(usize, DefinitionAt)>,
 }
 
 impl WalkOutput<'_> {
@@ -1189,6 +1313,40 @@ impl Walk<'_> {
     }
 }
 
+fn place_flexible(
+    model: &Walk,
+    piece: &PathPiece,
+    matrix: &Affine,
+    inherited: Paint,
+    holder: Option<usize>,
+    out: &mut WalkOutput,
+) {
+    let paint = out.paint(model, piece.color, inherited);
+    let reference = ldraw::normalize_reference(&piece.reference);
+    let (part, inline) = match model.index.get(reference.as_str()) {
+        Some(&child) => {
+            let official = official_reference(&model.names[child]);
+            out.inline_parts
+                .insert(model.names[child].clone(), official.clone());
+            (official, Some(model.names[child].clone()))
+        }
+        None => (reference, None),
+    };
+    if let Some(at) = paint.defined_at {
+        *out.colour_uses.entry(at).or_default() += 1;
+        if !model.colour(at).draws_as_direct_colour() {
+            out.flexible_paints.push((out.flexible_pieces.len(), at));
+        }
+    }
+    out.flexible_pieces.push(ModelInstance {
+        part,
+        inline,
+        color: paint.code,
+        matrix: matrix.then(&piece.matrix),
+        submodel: holder,
+    });
+}
+
 fn walk(
     model: &Walk,
     section: usize,
@@ -1202,8 +1360,22 @@ fn walk(
         return Ok(());
     };
     out.reached.insert(section);
-    if current.has_geometry() {
+    let dropped_loose = current.path.as_ref().is_some_and(|path| path.drop_loose);
+    if current.has_geometry() && !dropped_loose {
         *out.loose.entry(section).or_default() += 1;
+    }
+    if let Some(path) = &current.path {
+        for piece in &path.pieces {
+            place_flexible(model, piece, matrix, inherited, holder, out);
+        }
+        if path.mesh_section == Some(section) {
+            let mesh = PathPiece {
+                reference: model.names[section].clone(),
+                color: INHERIT_COLOR,
+                matrix: Affine::IDENTITY,
+            };
+            place_flexible(model, &mesh, matrix, inherited, holder, out);
+        }
     }
     model.open(open, section)?;
     let scope_outside = out.scope.len();
@@ -1211,6 +1383,14 @@ fn walk(
     let mut subfiles = 0;
     let mut synth = SectionSynth::new(&current.synth);
     for (at, line) in current.lines.iter().enumerate() {
+        if current
+            .path
+            .as_ref()
+            .is_some_and(|path| path.dropped_lines.contains(&at))
+        {
+            subfiles += 1;
+            continue;
+        }
         let Line::Subfile {
             color: line_color,
             matrix: line_matrix,
@@ -1348,7 +1528,15 @@ impl PartUses {
 }
 
 pub fn model_part_uses(source: &str) -> Result<Vec<PartUse>, ModelError> {
-    let (names, sections) = parsed_sections(source);
+    model_part_uses_with(source, &NO_FLEXIBLE_DONORS)
+}
+
+pub fn model_part_uses_with(
+    source: &str,
+    donors: &FlexibleDonors,
+) -> Result<Vec<PartUse>, ModelError> {
+    let (names, mut sections) = parsed_sections(source);
+    rebuild_paths(&names, &mut sections, donors);
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
@@ -1383,7 +1571,34 @@ fn walk_uses(
         return Ok(());
     };
     model.open(open, section)?;
-    for (line, &source_line) in current.lines.iter().zip(&current.source_lines) {
+    if let Some(path) = &current.path {
+        if path.mesh_section == Some(section) {
+            out.add(
+                &official_reference(&model.names[section]),
+                color,
+                current.first_line,
+                true,
+            );
+        }
+        for piece in &path.pieces {
+            let reference = ldraw::normalize_reference(&piece.reference);
+            let inherited = piece.color == INHERIT_COLOR;
+            let child_color = if inherited { color } else { piece.color };
+            let part = match model.index.get(reference.as_str()) {
+                Some(&child) => official_reference(&model.names[child]),
+                None => reference,
+            };
+            out.add(&part, child_color, current.first_line, inherited);
+        }
+    }
+    for (at, (line, &source_line)) in current.lines.iter().zip(&current.source_lines).enumerate() {
+        if current
+            .path
+            .as_ref()
+            .is_some_and(|path| path.dropped_lines.contains(&at))
+        {
+            continue;
+        }
         let Line::Subfile {
             color: line_color,
             reference,
@@ -1530,6 +1745,7 @@ mod tests {
         kept_authored: BTreeSet::new(),
         carried: Vec::new(),
         recorded: None,
+        flexible_donors: None,
     };
 
     fn part_line(x: &str, rotation: &str) -> String {

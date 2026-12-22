@@ -1,0 +1,181 @@
+{
+  "donors": [
+    {
+      "donor": "ldcrigid3mmhosecap.dat",
+      "part": "u9053.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 10218-1 and 42057-1: a radius 4 and radius 2 tube of 1 LDU with an end ring, the construction of u9053",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcrigid3mmhoseseg.dat",
+      "part": "77.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 10218-1 and 42057-1: radius 4 tube of 1 LDU, the outer wall of 77",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldctechflexsyshoseseg.dat",
+      "part": "77.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "Fallback mesh of OMR 8203-1 has radii 2 and 4 around the path, as 77",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldctechflexsyscableseg.dat",
+      "part": "343.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "Fallback mesh of OMR 8074-1 has radius 2 around the path, as 343",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcpnuhoseseg.dat",
+      "part": "71533k03.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "Fallback mesh of OMR 6980-1 has radius 5 around the path, as 71533k03",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcpwrfuncwire2seg.dat",
+      "part": "u9028.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 41999-1 matches the two-wire construction of u9028",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcpwrfuncwire4seg.dat",
+      "part": "u9190.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 41999-1 matches the four-wire construction of u9190",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcelecwire2seg.dat",
+      "part": "993.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "OMR 8054-1 caps this path with 994, the twin electric cable end of 993; the fallback wires are wider than 993",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldclqropeseg.dat",
+      "part": "71149k02.dat",
+      "placement": [0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [1, 3],
+      "provenance": "LDCad donor embedded in OMR 41999-1 is a radius 1.5 tube; 71149k02 is a braided string segment about 1.5 LDU in radius along X from 1 to 3",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleenda.dat",
+      "part": "stud3a.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 is stud3a at the identity",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleendb.dat",
+      "part": "4-4cyli.dat",
+      "placement": [4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 4, 0],
+      "donorY": [0, 4],
+      "provenance": "LDCad donor embedded in OMR 42092-1 is 4-4cyli scaled by 4",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleendc.dat",
+      "part": "s\\faxle1.dat",
+      "placement": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 places s\\faxle1 by this matrix",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleendd.dat",
+      "part": "s\\faxle2.dat",
+      "placement": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 places s\\faxle2 by this matrix",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleende.dat",
+      "part": "s\\faxle3.dat",
+      "placement": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 places s\\faxle3 by this matrix",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleendf.dat",
+      "part": "s\\faxle4.dat",
+      "placement": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 places s\\faxle4 by this matrix",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxleendg.dat",
+      "part": "s\\faxle5.dat",
+      "placement": [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0],
+      "donorY": [-4, 0],
+      "provenance": "LDCad donor embedded in OMR 42092-1 places s\\faxle5 by this matrix",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcflexaxlemid.dat",
+      "part": "axlehol8.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 42092-1 is axlehol8 at the identity",
+      "status": "unverified"
+    },
+    {
+      "donor": "axlehol8.dat",
+      "part": "axlehol8.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "axlehol8 spans Y from 0 to 1",
+      "status": "unverified"
+    },
+    {
+      "donor": "u9053.dat",
+      "part": "u9053.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "u9053 spans Y from 0 to 1",
+      "status": "unverified"
+    },
+    {
+      "donor": "77.dat",
+      "part": "77.dat",
+      "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+      "donorY": [0, 1],
+      "provenance": "77 spans Y from 0 to 1",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcrubberbandrndseg.dat",
+      "part": "4-4cyli.dat",
+      "placement": [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 42074-1 is a radius 2 cylinder of 1 LDU; no official rubber band section exists",
+      "status": "unverified"
+    },
+    {
+      "donor": "ldcrubberbandsqseg.dat",
+      "part": "box4o8a.dat",
+      "placement": [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 0],
+      "donorY": [0, 1],
+      "provenance": "LDCad donor embedded in OMR 8851-1 is box4o8a scaled by 2 across; the fallback of 8851 - rubberBandSquare spans 4 LDU each way; no official rubber band section exists",
+      "status": "unverified"
+    }
+  ],
+  "fallbackPrimitives": ["4-4cyli.dat", "box4o8a.dat"]
+}

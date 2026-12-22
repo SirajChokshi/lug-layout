@@ -6,8 +6,10 @@ use brick_compile::bluebrick::relay::RelayQuery;
 use brick_compile::kept_joints::KeptJoints;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::colors::{parse_hex_rgb, ColourTable, ColourValue};
+use brick_ldraw::ldcad_path::{FlexibleDonor, FlexibleDonors};
 use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
 use brick_ldraw::Lod;
+use brick_math::affine::Affine;
 use brick_solid::cover::CoverShard;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,43 @@ pub struct Envelope {
     pub segments: HashMap<String, Range>,
     pub library: Option<LibraryDelta>,
     pub records: Option<RecordDelta>,
+    #[serde(default)]
+    pub flexible_donors: Option<FlexibleDonorsInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlexibleDonorsInput {
+    pub donors: Vec<FlexibleDonorInput>,
+    pub fallback_primitives: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FlexibleDonorInput {
+    pub donor: String,
+    pub part: String,
+    pub placement: [f64; 12],
+    pub donor_y: [f64; 2],
+}
+
+impl FlexibleDonorsInput {
+    pub fn table(&self) -> FlexibleDonors {
+        FlexibleDonors {
+            donors: self
+                .donors
+                .iter()
+                .map(|donor| FlexibleDonor {
+                    donor: donor.donor.clone(),
+                    part: donor.part.clone(),
+                    placement: Affine { m: donor.placement },
+                    donor_from: donor.donor_y[0],
+                    donor_to: donor.donor_y[1],
+                })
+                .collect(),
+            fallback_primitives: self.fallback_primitives.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

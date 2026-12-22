@@ -2301,11 +2301,24 @@ export type CompilerRecordDelta = v.InferOutput<typeof CompilerRecordDelta>;
 
 export const COMPILER_PROTOCOL = COMPILER_WIRE.protocol.version;
 
+export const CompilerFlexibleDonors = v.strictObject({
+  donors: v.array(
+    v.strictObject({
+      donor: v.string(),
+      part: v.string(),
+      placement: v.pipe(v.array(Finite), v.length(MATRIX_FLOATS)),
+      donorY: v.pipe(v.array(Finite), v.length(2)),
+    }),
+  ),
+  fallbackPrimitives: v.array(v.string()),
+});
+
 export const CompilerEnvelope = v.strictObject({
   request: CompilerRequest,
   segments: v.record(v.string(), ByteRange),
   library: v.exactOptional(CompilerLibraryDelta),
   records: v.exactOptional(CompilerRecordDelta),
+  flexibleDonors: v.exactOptional(CompilerFlexibleDonors),
 });
 export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 

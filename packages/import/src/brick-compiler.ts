@@ -33,7 +33,7 @@ import {
 } from "@brr/schema/bundle";
 import type { BlueBrickRead, BlueBrickRelayed, BlueBrickRelayQuery } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
-import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { COMPILER_WIRE, FLEXIBLE_DONORS } from "@brr/schema/compiler-wire";
 import { ReasonError, type Reason } from "@brr/schema/outcome";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { CompilerReactor } from "./compiler-reactor.ts";
@@ -312,6 +312,7 @@ export function bakeIdentity(
   return payload.frame({
     request: bakeHeader(request),
     segments,
+    flexibleDonors: FLEXIBLE_DONORS,
     library: { key: library.key, files: [], absent: [] },
     ...(records === null
       ? {}
@@ -483,6 +484,7 @@ export class BrickCompiler {
       payload.frame({
         request,
         segments: ranges,
+        flexibleDonors: FLEXIBLE_DONORS,
         ...(delta === null ? {} : { library: delta.header }),
         ...(shelved === null ? {} : { records: shelved.header }),
       }),
