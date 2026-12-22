@@ -7644,7 +7644,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (!part || !shape) continue;
       const pose = this.placements.at(index).pose;
       columns.field(
-        items.track(part.piece.id, layout.color(index)),
+        items.laid(catalogIndex, part.piece.id, layout.color(index)),
         pose.position,
         pose.heading,
         layout.yPlates(index),

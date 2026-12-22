@@ -144,7 +144,6 @@ import {
 import { FootprintColumns } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
-  boxRing,
   NO_RINGS,
   TRACK_OUTLINE_UNITS,
   VersionItems,
@@ -6513,15 +6512,21 @@ export class Editor implements IEditor, IEditedWorld {
     standing: RailSeat | null,
   ): void {
     const refs = this.catalog.refs();
-    const vehicles: Array<readonly [string, number, boolean]> = [];
-    for (const member of consistMembers(pose)) {
-      vehicles.push([refs[member.refId] ?? "", member.colorId, member.reversed]);
+    items.beginTrain();
+    items.vehicle(refs[pose.refId] ?? "", pose.colorId, pose.leadReversed);
+    const coupled = pose.coupled;
+    for (let c = 0; c < coupled.length; c++) {
+      const member = coupled[c];
+      if (member) items.vehicle(refs[member.refId] ?? "", member.colorId, member.reversed);
     }
-    const item = items.train(vehicles);
+    const item = items.endTrain();
     const { anchor } = pose;
     const track = anchor.track;
-    const members = this.trainMembers(pose);
-    const seat = standing ?? (members ? this.railYard.seatOnRails(members, anchor) : null);
+    let seat = standing;
+    if (seat === null) {
+      const members = this.trainMembers(pose);
+      if (members) seat = this.railYard.seatOnRails(members, anchor);
+    }
     let count = 0;
     if (seat) {
       for (let v = 0; v < seat.consist.vehicles.length; v++) {
@@ -6544,8 +6549,16 @@ export class Editor implements IEditor, IEditedWorld {
           track.yPlates,
           0,
           1,
-          count > 0 ? NO_RINGS : boxRing(items, item),
+          NO_RINGS,
         );
+        if (count === 0) {
+          columns.localBox(
+            items.box(item, 0),
+            items.box(item, 1),
+            items.box(item, 2),
+            items.box(item, 3),
+          );
+        }
         break;
       case "carried": {
         const { carrier } = track;

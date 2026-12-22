@@ -1426,6 +1426,22 @@ export class FootprintColumns {
     const at = this.header(item, FOOTPRINT_LATTICE, rot, yPlates, 0, 1);
     this.writeLong(at + 2, x);
     this.writeLong(at + FIELD_Z_WORD, z);
+    this.localBox(minX, minZ, maxX, maxZ);
+  }
+
+  private writeLong(at: number, value: number): void {
+    const high = Math.floor(value / LONG_SPAN);
+    this.words[at] = value - high * LONG_SPAN;
+    this.words[at + 1] = high;
+  }
+
+  seat(offsetLdu: number, seat: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 22] = offsetLdu;
+    this.words[at + 23] = seat;
+  }
+
+  localBox(minX: number, minZ: number, maxX: number, maxZ: number): void {
     if (!(minX <= maxX && minZ <= maxZ)) return;
     this.room(1, 8);
     const words = this.words;
@@ -1442,18 +1458,6 @@ export class FootprintColumns {
     floats[f++] = minX;
     floats[f++] = maxZ;
     this.floatCount = f;
-  }
-
-  private writeLong(at: number, value: number): void {
-    const high = Math.floor(value / LONG_SPAN);
-    this.words[at] = value - high * LONG_SPAN;
-    this.words[at + 1] = high;
-  }
-
-  seat(offsetLdu: number, seat: number): void {
-    const at = this.ringsAt - 25;
-    this.words[at + 22] = offsetLdu;
-    this.words[at + 23] = seat;
   }
 
   placed(outlines: Float64Array, stride: number, count: number): void {
