@@ -51,7 +51,7 @@ use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    Lattice, LooseGeometry, LsynthGroup, OriginFrame, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
     colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -380,6 +380,7 @@ impl Session {
                 let Drawn {
                     instances: drawn,
                     framed_by_origin,
+                    origin_frame,
                     file_colours,
                 } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
@@ -419,6 +420,13 @@ impl Session {
                     kept,
                     body,
                 );
+                if let Reply::Baked {
+                    origin_frame: reported,
+                    ..
+                } = &mut reply
+                {
+                    *reported = origin_frame.map(|offset| OriginFrame { offset });
+                }
                 if *omr_authoring_identification {
                     if let Reply::Baked {
                         kept_authored: reported,
@@ -799,6 +807,7 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
 struct Drawn {
     instances: Vec<ModelInstance>,
     framed_by_origin: bool,
+    origin_frame: Option<[f64; 3]>,
     file_colours: Vec<FileColour>,
 }
 
@@ -813,6 +822,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
+        origin_frame: model.origin_frame,
         file_colours: model.file_colours,
         instances: model
             .instances
@@ -1038,6 +1048,7 @@ fn bake_drawn(
             recorded_parts: baker.recorded_parts(),
             resumed_parts,
             lattice: None,
+            origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
             seat_refusals: Vec::new(),
@@ -1125,6 +1136,7 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,

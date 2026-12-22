@@ -165,12 +165,15 @@ export type BakeRequest = VisibilityBakeRequest | PlacementBakeRequest;
 
 export type BakePhases = CompilerBakePhases;
 
+export type OriginFrame = NonNullable<CompilerBaked["originFrame"]>;
+
 export interface BakedModel {
   readonly status: "baked";
   readonly recordedParts: number;
   readonly resumedParts: number;
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
+  readonly originFrame?: OriginFrame | null;
   readonly latticeIssue: string | null;
   readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
@@ -390,6 +393,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             framed: lattice.framed === true,
             seatOffset: lattice.seatOffset ?? UNMOVED,
           },
+    originFrame: header.originFrame ?? null,
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],

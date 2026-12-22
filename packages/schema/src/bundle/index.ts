@@ -2268,6 +2268,7 @@ export const CompilerLayoutFrames = v.strictObject({
   layout: v.strictObject({
     anchor: v.nullable(v.pipe(v.number(), v.integer(), v.minValue(0))),
     members: v.pipe(v.array(LayoutFrameMember), v.readonly()),
+    originFrames: v.pipe(v.array(v.nullable(FrameOffset)), v.readonly()),
   }),
 });
 export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
@@ -2519,6 +2520,17 @@ export const CompilerBaked = v.strictObject({
   recordedParts: Count,
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
+  originFrame: v.exactOptional(
+    v.strictObject({
+      offset: v.pipe(
+        v.tuple([Finite, Finite, Finite]),
+        v.readonly(),
+        v.description(
+          "the x, y and z offset in LDU of the one line a model framed by its origin places, as the compiler read it; zero when the framed file places more than one line",
+        ),
+      ),
+    }),
+  ),
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),

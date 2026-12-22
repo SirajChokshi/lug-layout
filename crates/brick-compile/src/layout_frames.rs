@@ -67,6 +67,7 @@ pub enum Member {
 pub struct Layout {
     pub anchor: Option<usize>,
     pub members: Vec<Member>,
+    pub origin_frames: Vec<Option<Vec3>>,
 }
 
 fn steps() -> Vec3 {
@@ -130,6 +131,23 @@ fn off_grid(moved: Vec3) -> [f64; 2] {
     })
 }
 
+fn signed_phase(moved: Vec3) -> [f64; 2] {
+    let stud = f64::from(STUD_LDU);
+    [X, Z].map(|axis| {
+        let phase = moved[axis].rem_euclid(stud);
+        let signed = if phase > stud / 2.0 {
+            phase - stud
+        } else {
+            phase
+        };
+        if signed.abs() <= IDENTIFY_REPRESENTATION_GUARD_LDU {
+            0.0
+        } else {
+            sixteenth(signed).unwrap_or(signed)
+        }
+    })
+}
+
 fn identified_model(text: &str) -> Option<BakedModel> {
     bake_model_with(
         text,
@@ -141,16 +159,17 @@ fn identified_model(text: &str) -> Option<BakedModel> {
     .ok()
 }
 
-fn content_off_grid(model: &BakedModel, file_shift: Vec3) -> [f64; 2] {
+fn content_off_grid(model: &BakedModel, placed: Vec3, shift: Vec3) -> [f64; 2] {
     let mut phases: Vec<[f64; 2]> = Vec::new();
+    let mut signed: Vec<[f64; 2]> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
     for instance in &model.instances {
-        let at = [
-            file_shift[X] + instance.matrix.m[3],
+        let local = [
+            shift[X] + instance.matrix.m[3],
             0.0,
-            file_shift[Z] + instance.matrix.m[11],
+            shift[Z] + instance.matrix.m[11],
         ];
-        let phase = off_grid(at);
+        let phase = off_grid(sum(placed, local));
         match phases.iter().position(|known| {
             known
                 .iter()
@@ -160,6 +179,7 @@ fn content_off_grid(model: &BakedModel, file_shift: Vec3) -> [f64; 2] {
             Some(index) => counts[index] += 1,
             None => {
                 phases.push(phase);
+                signed.push(signed_phase(local));
                 counts.push(1);
             }
         }
@@ -169,7 +189,7 @@ fn content_off_grid(model: &BakedModel, file_shift: Vec3) -> [f64; 2] {
         .enumerate()
         .max_by_key(|&(index, &count)| (count, std::cmp::Reverse(index)))
         .map(|(index, _)| index);
-    most.map_or([0.0; 2], |index| phases[index])
+    most.map_or([0.0; 2], |index| signed[index])
 }
 
 fn frameable(piece: &Piece) -> bool {
@@ -292,8 +312,8 @@ fn anchor_of(pieces: &[Piece]) -> Option<Anchor> {
 fn plain_member(piece: &Piece, plain: &Frame, pose: [i32; 3]) -> Member {
     let placed = [f64::from(pose[X]), 0.0, f64::from(pose[Z])];
     let off_grid = match identified_model(&piece.text) {
-        Some(model) if model.framed_by_origin => content_off_grid(&model, sum(placed, plain.shift)),
-        _ => off_grid(placed),
+        Some(model) if model.framed_by_origin => content_off_grid(&model, placed, plain.shift),
+        _ => [0.0; 2],
     };
     Member::Plain { pose, off_grid }
 }
@@ -318,12 +338,9 @@ fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
             offset,
             text,
             pose: Some(pose),
-            off_grid: identified_model(&piece.text).map_or_else(
-                || off_grid(delta),
-                |model| {
-                    content_off_grid(&model, sum(delta, sum(framed.frame.shift, framed.offset)))
-                },
-            ),
+            off_grid: identified_model(&piece.text).map_or([0.0; 2], |model| {
+                content_off_grid(&model, delta, sum(framed.frame.shift, framed.offset))
+            }),
         },
         None => Member::Out,
     }
@@ -357,9 +374,18 @@ fn member_of(piece: &Piece, anchor: &Anchor, index: usize) -> Member {
 }
 
 pub fn layout_frames(pieces: &[Piece]) -> Layout {
+    let origin_frames = pieces
+        .iter()
+        .map(|piece| {
+            bake_model(&piece.text)
+                .ok()
+                .and_then(|model| model.origin_frame)
+        })
+        .collect();
     let Some(anchor) = anchor_of(pieces) else {
         return Layout {
             anchor: None,
+            origin_frames,
             members: pieces
                 .iter()
                 .map(|piece| {
@@ -380,6 +406,7 @@ pub fn layout_frames(pieces: &[Piece]) -> Layout {
     Layout {
         anchor: Some(anchor.index),
         members,
+        origin_frames,
     }
 }
 

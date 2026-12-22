@@ -1,4 +1,3 @@
-import { framedByOrigin as textFramedByOrigin } from "../edit/layout-members.ts";
 import {
   BUNDLE_BASE_URL,
   INHERIT_COLOR,
@@ -44,7 +43,7 @@ import type {
   RefusedConnectorRecord,
   StudioReport,
 } from "@brr/import";
-import { STUD_LDU } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
@@ -74,12 +73,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
-import {
-  frameVariantOffsetSixteenths,
-  identificationInFrameVariant,
-  originFramedOffsetLdu,
-  type FrameSource,
-} from "../edit/frame-variant.ts";
+import { identificationInFrameVariant, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
@@ -303,7 +297,6 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
-  framedByOrigin(itemId: string): boolean;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
     bytes: Uint8Array,
@@ -322,6 +315,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
+  originFrame(itemId: string): Vec3 | null;
   assembly(placeable: Placeable): ModelAssembly;
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
@@ -732,7 +726,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
-  private readonly originFramed = new Set<string>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -1106,7 +1099,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       framed: null,
     };
     if (entry.sha256 === sha256) return pinned;
-    const framed = this.framedPinnedFile(entry.sha256, sha256, pinned);
+    const framed = await this.framedPinnedFile(entry.sha256, sha256, pinned);
     if (framed === null) {
       throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
     }
@@ -1117,16 +1110,28 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
   }
 
-  private framedPinnedFile(
+  private async framedPinnedFile(
     pinnedSha256: string,
     sha256: string,
     corrections: RecordedCorrections,
-  ): FramedPinnedFile | null {
+  ): Promise<FramedPinnedFile | null> {
     const pinned = this.importSources.get(pinnedSha256);
     const copy = this.importSources.get(sha256);
     if (!pinned || !copy) return null;
-    const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
-    if (offsetSixteenths === null) return null;
+    const { originFrames } = await this.layoutFrames([
+      {
+        name: corrections.model,
+        text: new TextDecoder().decode(copy.bytes),
+        plain: null,
+        plainOffLattice: false,
+        framed: null,
+      },
+    ]);
+    const offset = originFrames[0] ?? null;
+    if (offset === null) return null;
+    const sixteenths = offset.map((axis) => axis * SIXTEENTHS_PER_LDU);
+    if (!sixteenths.every(Number.isInteger)) return null;
+    const offsetSixteenths = Int32Array.from(sixteenths);
     const framed = { pinned, offsetSixteenths };
     const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
     return sameBytes(wrapped, copy.bytes) ? framed : null;
@@ -1142,10 +1147,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
     return this.importer.layoutFrames(pieces);
-  }
-
-  framedByOrigin(itemId: string): boolean {
-    return this.originFramed.has(itemId);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1339,6 +1340,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return this.completeImport(file, result, await adoption.until(naming), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
+    if (first.bake.originFrame) {
+      this.variantOffsets.set(importRef(file.sha256), [...first.bake.originFrame.offset]);
+    }
     const added = await this.addPlaceable(
       file,
       placedModel(first),
@@ -1402,6 +1406,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       instanceReference: result.instanceReference,
     };
     const { bake } = result;
+    if (bake?.originFrame) {
+      this.variantOffsets.set(importRef(file.sha256), [...bake.originFrame.offset]);
+    }
     if (!bake || bake.lattice === null || bake.cells === null) {
       const { bakeIssue } = result.report;
       if (bakeIssue !== null)
@@ -1490,10 +1497,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
-    const text = STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes);
-    const variantOffset = text === null ? null : originFramedOffsetLdu(text);
-    if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
-    if (text !== null && textFramedByOrigin(text)) this.originFramed.add(id);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
@@ -1773,6 +1776,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null {
     return this.bakes.get(placeable.id) ?? null;
+  }
+
+  originFrame(itemId: string): Vec3 | null {
+    return this.variantOffsets.get(itemId) ?? null;
   }
 
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome> {

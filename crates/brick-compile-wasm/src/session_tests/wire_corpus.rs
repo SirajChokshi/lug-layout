@@ -1148,6 +1148,13 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
                     "framed": null,
                 },
                 {
+                    "name": "lamp.ldr",
+                    "text": "0 FILE brr-frame-lamp.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-lamp.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+                    "plain": frame(1, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
                     "name": "sign.ldr",
                     "text": "0 FILE sign.ldr\n",
                     "plain": null,
@@ -1300,6 +1307,18 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let baked = compiler.served(&baking, &segments, Some(&offered));
     assert_eq!(baked.status(), "baked", "{}", baked.header);
     corpus.record("bake", &compiler, &baked);
+
+    let framed_model = format!(
+        "0 FILE brr-frame-corpus.ldr\n0 corpus.ldr, 0.5 0 0 LDU from its own origin\n0 Name: brr-frame-corpus.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 corpus.ldr\n0 FILE corpus.ldr\n{BAKE_MODEL}"
+    );
+    let framed_faces = ModelFaces::of(inputs, &framed_model);
+    let framed = inputs.compiler().served(
+        &bake_request(inputs, false),
+        &with_faces(&framed_model, &framed_faces),
+        Some(&offered),
+    );
+    assert_eq!(framed.status(), "baked", "{}", framed.header);
+    corpus.record("bake-origin-frame", &compiler, &framed);
 
     let mut visibility = bake_request(inputs, false);
     visibility["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });

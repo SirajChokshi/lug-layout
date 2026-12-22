@@ -184,6 +184,8 @@ pub enum Reply {
         resumed_parts: usize,
         lattice: Option<Lattice>,
         #[serde(skip_serializing_if = "Option::is_none")]
+        origin_frame: Option<OriginFrame>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_reason: Option<Box<Reason>>,
@@ -519,6 +521,12 @@ impl From<&RefusedSeat> for SeatRefusal {
                 .collect(),
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginFrame {
+    pub offset: [f64; 3],
 }
 
 #[derive(Serialize)]

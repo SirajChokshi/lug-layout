@@ -28,7 +28,7 @@
     "packages/client/src/edit/component-support.ts": 56,
     "packages/client/src/edit/crossing-ramps.ts": 466,
     "packages/client/src/edit/field-closures.ts": 140,
-    "packages/client/src/edit/frame-variant.ts": 97,
+    "packages/client/src/edit/frame-variant.ts": 74,
     "packages/client/src/edit/held-sides.ts": 85,
     "packages/client/src/edit/join-targets.ts": 29,
     "packages/client/src/edit/lattice-seats.ts": 64,
@@ -143,9 +143,7 @@
     ],
     "packages/client/src/catalog/placeable-catalog.ts": [
       "packages/client/src/catalog/part-solids.ts#PartSolids",
-      "packages/client/src/edit/frame-variant.ts#frameVariantOffsetSixteenths",
       "packages/client/src/edit/frame-variant.ts#identificationInFrameVariant",
-      "packages/client/src/edit/frame-variant.ts#originFramedOffsetLdu",
       "packages/client/src/edit/placeable.ts#IDENTITY_MATRIX",
       "packages/client/src/edit/placeable.ts#NO_VARIANT_OFFSET",
       "packages/client/src/edit/placeable.ts#modelPlaceable",

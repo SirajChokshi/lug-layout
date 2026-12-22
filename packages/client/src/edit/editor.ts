@@ -488,7 +488,7 @@ import {
   unseatedReason,
   type LeftOutAt,
 } from "./layout-reasons.ts";
-import { frameOf, offGridText, openedOffGrid, wrappersWanted } from "./layout-members.ts";
+import { contentAt, frameOf, keptPhase, wrappersWanted } from "./layout-members.ts";
 import {
   NO_OFF_LATTICE_PARTS,
   offLatticeParts,
@@ -2694,8 +2694,8 @@ function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, num
 
 function offLatticeText(label: string, x: number, z: number): string | null {
   const along = [
-    ...(isStudLatticeLdu(x) ? [] : [`${offStudLatticeLdu(x)} LDU in x`]),
-    ...(isStudLatticeLdu(z) ? [] : [`${offStudLatticeLdu(z)} LDU in z`]),
+    ...(isStudLatticeLdu(x) ? [] : [`${Number(offStudLatticeLdu(x).toFixed(4))} LDU in x`]),
+    ...(isStudLatticeLdu(z) ? [] : [`${Number(offStudLatticeLdu(z).toFixed(4))} LDU in z`]),
   ];
   return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
 }
@@ -2765,12 +2765,24 @@ function layoutMembers(
     }
     const { refId, placeable } = piece;
     const [x, yPlates, z] = pose;
-    const off = offGridText(placeable.label, member);
+    const offGrid = keptPhase(member);
+    const [contentX, contentZ] = offGrid === undefined ? [x, z] : contentAt(offGrid, x, z, 0);
+    const off = offLatticeText(placeable.label, contentX, contentZ);
     if (off !== null) offLattice.push(off);
     members.push({
       model: null,
       placeable,
-      pose: { refId, colorId: placeable.worldColor, x, z, yPlates, rot: 0, layer, group: null },
+      pose: {
+        refId,
+        colorId: placeable.worldColor,
+        x,
+        z,
+        yPlates,
+        rot: 0,
+        layer,
+        group: null,
+        ...(offGrid === undefined ? {} : { offGrid }),
+      },
       component: WHOLE_GROUP_COMPONENT,
     });
   }
@@ -15682,9 +15694,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private reportOpened(worldName: string): void {
     const offLattice = this.placed.models().flatMap(({ placeable, handle }) => {
-      const [x, z] = this.catalog.framedByOrigin(placeable.id)
-        ? openedOffGrid(placeable, handle.x, handle.z, handle.rot)
-        : [handle.x, handle.z];
+      const [x, z] =
+        handle.offGrid === null || handle.offGrid === undefined
+          ? [handle.x, handle.z]
+          : contentAt(handle.offGrid, handle.x, handle.z, handle.rot);
       const off = offLatticeText(placeable.label, x, z);
       return off === null ? [] : [off];
     });

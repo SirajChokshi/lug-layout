@@ -23,7 +23,14 @@ export {
   type RoadMeetingRows,
   type RoadTurns,
 } from "./kernel-roads.ts";
-export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
+export {
+  SLOT_LIVE,
+  World,
+  groupAt,
+  type OffGrid,
+  type PlacementHandle,
+  type PlacementLabels,
+} from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,

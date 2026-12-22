@@ -3,6 +3,7 @@ export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
+  type OriginFrame,
   type BakeOutcome,
   type BakeInputs,
   type BakePhases,
