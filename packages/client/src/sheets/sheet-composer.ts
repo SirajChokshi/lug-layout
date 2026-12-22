@@ -143,7 +143,6 @@ class SheetJob {
 const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
-const NOTES_LEAST_WIDTH_MM = 40;
 const PAGE_FOOTER_LINES = 3;
 const TILE_NAME_ROW_LINES = 2;
 const FOOTER_PAD_MM = 2;
@@ -1027,17 +1026,27 @@ export class SheetComposer implements ISheetComposer {
     drawn: DrawnNotes,
   ): void {
     const { verdict } = job.sheet;
-    const makers: ReadonlyArray<(widthMm: number) => Block | null> = [
-      (widthMm) => job.blocks.problemNotes(verdict, widthMm, this.problemsTitle(job)),
-      (widthMm) => job.blocks.uncheckedNotes(verdict, widthMm),
-      (widthMm) => job.blocks.leftOffNotes(drawn.leftOff, widthMm),
+    const problemsTitle = this.problemsTitle(job);
+    const makers: ReadonlyArray<readonly [(widthMm: number) => Block | null, number]> = [
+      [
+        (widthMm) => job.blocks.problemNotes(verdict, widthMm, problemsTitle),
+        job.blocks.problemNotesLeastWidth(verdict, problemsTitle),
+      ],
+      [
+        (widthMm) => job.blocks.uncheckedNotes(verdict, widthMm),
+        job.blocks.uncheckedNotesLeastWidth(verdict),
+      ],
+      [
+        (widthMm) => job.blocks.leftOffNotes(drawn.leftOff, widthMm),
+        job.blocks.leftOffNotesLeastWidth(drawn.leftOff),
+      ],
     ];
-    for (const make of makers) {
+    for (const [make, leastWidthMm] of makers) {
       if (make(page.content.width) === null) continue;
       let placedHere = false;
       for (let at = 0; at < regions.length && !placedHere; at++) {
         const region = regions[at];
-        if (!region || region.box.width < NOTES_LEAST_WIDTH_MM) continue;
+        if (!region || region.box.width < leastWidthMm) continue;
         const block = make(region.box.width);
         if (block === null || block.height > region.box.height) continue;
         region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
