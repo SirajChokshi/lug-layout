@@ -122,4 +122,13 @@ test("Print sheets is one step away: File opens the print sheet controls for a l
   await expect(
     page.locator(".plan-panel .plan-actions").first().locator('[data-action="print-sheets"]'),
   ).toBeInViewport();
+
+  await page.locator('.view-controls [data-action="toggle-showcase"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-showcase", "on");
+  await page.keyboard.press("Control+K");
+  const find = page.getByRole("dialog", { name: "Find" });
+  await find.locator(".cmdk-input").fill("Print sheets");
+  await find.locator('.cmdk-result[data-result="command:print-sheets"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-showcase", "off");
+  await expect(sheets.getByRole("button", { name: "Download sheet" })).toBeInViewport();
 });
