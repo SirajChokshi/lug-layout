@@ -807,13 +807,17 @@ export class TrainPlay implements ITrainPlay {
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
     const held = data.subarray(layout.switchHeldStart, layout.switchHeldStart + layout.switches);
     const ahead = data.subarray(layout.switchAheadStart, layout.switchAheadStart + layout.switches);
-    const released = this.lockReleased(held);
+    this.releaseFreedSwitch(held);
     const switches = this.switchesChanged(states, held, ahead)
       ? this.switchViews(states, held, ahead)
       : this.state.switches;
     const driven = trains[this.state.driven];
+    const previousLock = this.lockNotice;
+    this.lockNotice = switches[this.refusedSwitch]?.lock?.notice ?? null;
     this.update({
-      ...(released && this.state.notice === this.lockNotice ? { notice: null } : {}),
+      ...(this.state.notice === previousLock && this.lockNotice !== previousLock
+        ? { notice: this.lockNotice }
+        : {}),
       ...(notice === null ? {} : { notice, targetLduPerS: 0 }),
       trains,
       vehicles: driven?.vehicles ?? 0,
@@ -847,11 +851,11 @@ export class TrainPlay implements ITrainPlay {
     return notice;
   }
 
-  private lockReleased(held: ArrayLike<number>): boolean {
+  private releaseFreedSwitch(held: ArrayLike<number>): void {
     const refused = this.refusedSwitch;
-    if (refused === NO_SWITCH || (held[refused] ?? NOT_HELD) !== NOT_HELD) return false;
-    this.refusedSwitch = NO_SWITCH;
-    return true;
+    if (refused !== NO_SWITCH && (held[refused] ?? NOT_HELD) === NOT_HELD) {
+      this.refusedSwitch = NO_SWITCH;
+    }
   }
 
   private switchesChanged(
