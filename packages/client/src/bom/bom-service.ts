@@ -4,10 +4,12 @@ import {
   brickLinkWantedListXml,
   catalogOf,
   ownVsBuy,
+  partsBudgetAfter,
   plainBomCsv,
   rebrickableCsv,
   resolveLines,
   type BomCounter,
+  type BudgetCost,
   type BomLine,
   type CatalogBom,
   type Crosswalk,
@@ -189,9 +191,20 @@ export function notDrawnItems(
   });
 }
 
+export interface ItemParts {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly lsynth: ReadonlyArray<LsynthInput>;
+}
+
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(): number;
+  itemParts(itemId: string): Promise<ItemParts | null>;
+}
+
+export interface LibraryBudget {
+  itemParts(itemId: string): Promise<ReadonlyArray<BomLine> | null>;
+  costOf(lines: ReadonlyArray<BomLine>): BudgetCost | null;
 }
 
 export interface BomFiles {
@@ -266,6 +279,7 @@ export interface OwnVsBuyReport {
 export interface IBomService {
   billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials>;
   ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport>;
+  libraryBudget(source: IBomSource, owned: OwnedParts): Promise<LibraryBudget>;
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
@@ -479,6 +493,26 @@ export class BomService implements IBomService {
       tables: input.tables,
       names: input.names,
       ...catalogViews(resolved, notCounted, crosswalk, disclaimer),
+    };
+  }
+
+  async libraryBudget(source: IBomSource, owned: OwnedParts): Promise<LibraryBudget> {
+    const input = source.bomInput({ kind: "world" });
+    const { crosswalk } = await this.crosswalkOf(input.lod);
+    const { lines } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
+    const unloaded = input.unloaded.map((line) => ({
+      part: line.ref,
+      ldrawColor: line.ldrawColor,
+      quantity: line.quantity,
+    }));
+    const used = resolveLines([...lines, ...unloaded], crosswalk);
+    const budget = partsBudgetAfter(used, crosswalk, owned);
+    return {
+      itemParts: async (itemId) => {
+        const item = await source.itemParts(itemId);
+        return item && withoutLsynthSegments(item.lines, item.lsynth, crosswalk).lines;
+      },
+      costOf: (candidate) => budget.costOf(resolveLines(candidate, crosswalk)),
     };
   }
 

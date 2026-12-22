@@ -706,6 +706,7 @@ export type {
   IBomService,
   IBomSource,
   LeftOutLine,
+  LibraryBudget,
   LsynthInput,
   LsynthLine,
   OwnVsBuyReport,
@@ -719,6 +720,8 @@ export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
+  BomLine,
+  BudgetCost,
   CatalogBom,
   StickerFold,
   OwnedParts,

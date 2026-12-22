@@ -526,7 +526,10 @@ export {
 } from "./bom/export-formats.ts";
 export {
   ownVsBuy,
+  partsBudgetAfter,
   readOwnedPartsCsv,
+  type BudgetCost,
+  type PartsBudget,
   type OwnBuyLine,
   type OwnedParts,
   type UnknownOwnedPart,

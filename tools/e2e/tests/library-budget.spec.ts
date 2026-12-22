@@ -1,0 +1,84 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, NINE_VOLT_TRACK } from "./editor-page.ts";
+
+const GREEN_BASEPLATE = "ldraw:3811@2";
+const BUDGET_CSV = [
+  "Part,Color,Quantity",
+  "3811,2,2",
+  "3001,4,4",
+  "3003,1,2",
+  "3024,15,3",
+  "",
+].join("\n");
+
+function customCottage(): string {
+  return [
+    "0 Custom cottage built for the library budget test",
+    "0 Name: library-budget-cottage.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 4 -280 -24 -280 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 -160 -24 -280 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 15 200 -8 -200 1 0 0 0 1 0 0 0 1 3024.dat",
+    "",
+  ].join("\n");
+}
+
+async function loadBudget(page: Page, file: string): Promise<void> {
+  const partsList = page.locator("details.bom-fold");
+  if ((await partsList.getAttribute("open")) === null) await partsList.locator("> summary").click();
+  await page.locator('.own-vs-buy input[type="file"]').setInputFiles(file);
+  await expect(page.locator(".own-vs-buy")).toHaveAttribute("data-owned", "11");
+}
+
+test("once a parts budget is loaded, library parts, track and an imported custom model show what placing one more still costs from the budget left after the layout, and follow placements and undo", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const model = test.info().outputPath("library-budget-cottage.ldr");
+  await writeFile(model, customCottage());
+  const budget = test.info().outputPath("budget.csv");
+  await writeFile(budget, BUDGET_CSV);
+  const imported = await editor.importModel(model);
+  await editor.escape();
+  const palette = page.locator(".palette");
+  await expect(palette.locator("[data-library-budget]")).toHaveCount(0);
+
+  await loadBudget(page, budget);
+  const baseplate = palette.locator(`[data-library-budget="${GREEN_BASEPLATE}"]`);
+  const cottage = palette.locator(`[data-library-budget="${imported.item}"]`);
+  await expect(baseplate).toHaveText("2 left");
+  await expect(cottage).toHaveText("All owned");
+
+  await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await expect(baseplate).toHaveText("1 left");
+  await expect(cottage).toHaveText("All owned");
+
+  await editor.placeAt(GREEN_BASEPLATE, { x: 640, z: 0 });
+  await editor.escape();
+  await expect(baseplate).toHaveText("1 to buy");
+  await expect(cottage).toHaveText("1 to buy");
+
+  await editor.placeAt(imported.item, { x: 0, z: 640 });
+  await editor.escape();
+  await expect(cottage).toHaveText("1 to buy");
+  await editor.undo();
+  await editor.undo();
+  await expect(baseplate).toHaveText("1 left");
+  await expect(cottage).toHaveText("All owned");
+
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
+  const track = palette.locator(".palette-pieces [data-library-budget]").first();
+  await expect(track).toHaveText("1 to buy");
+
+  await editor.searchPalette("brick 2 x 4");
+  const searched = palette.locator('.library-part[data-library-part="3001"] [data-library-budget]');
+  await expect(searched).toHaveAttribute("data-parts", "1");
+
+  await page.locator(".own-vs-buy").getByRole("button", { name: "Forget" }).click();
+  await expect(palette.locator("[data-library-budget]")).toHaveCount(0);
+});

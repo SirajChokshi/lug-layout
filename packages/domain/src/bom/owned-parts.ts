@@ -194,17 +194,90 @@ function takeSheet(
   return owned ? stickers : 0;
 }
 
-export function ownVsBuy(
-  resolved: ReadonlyArray<ResolvedLine>,
-  crosswalk: Crosswalk,
-  owned: OwnedParts,
-): OwnVsBuy {
+interface Stock {
+  readonly available: Map<string, number>;
+  readonly sheets: Map<string, boolean>;
+}
+
+function ownedStock(owned: OwnedParts): Stock {
   const available = new Map<string, number>();
   for (const owning of owned.parts) {
     const key = ownedKey(owning.part, owning.color);
     available.set(key, (available.get(key) ?? 0) + owning.quantity);
   }
-  const sheets = new Map<string, boolean>();
+  return { available, sheets: new Map<string, boolean>() };
+}
+
+interface BudgetKey {
+  readonly key: string;
+  readonly part: string;
+  readonly color: number;
+  readonly stickerSheet: boolean;
+}
+
+function budgetKeyOf(line: ResolvedLine, crosswalk: Crosswalk): BudgetKey | null {
+  const entry = crosswalk.parts.get(line.part);
+  const part = entry?.rebrickable ?? null;
+  const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
+  if (part === null || color === null) return null;
+  return { key: ownedKey(part, color), part, color, stickerSheet: entry?.stickerSheet === true };
+}
+
+function take(stock: Stock, budget: BudgetKey, wanted: number): number {
+  return budget.stickerSheet
+    ? takeSheet(budget.key, wanted, stock.available, stock.sheets)
+    : takeOwned(budget.key, wanted, stock.available);
+}
+
+export interface BudgetCost {
+  readonly parts: number;
+  readonly toBuy: number;
+  readonly left: number;
+}
+
+export interface PartsBudget {
+  costOf(candidate: ReadonlyArray<ResolvedLine>): BudgetCost | null;
+}
+
+export function partsBudgetAfter(
+  used: ReadonlyArray<ResolvedLine>,
+  crosswalk: Crosswalk,
+  owned: OwnedParts,
+): PartsBudget {
+  const left = ownedStock(owned);
+  for (const line of used) {
+    if (isCustomPartId(line.part)) continue;
+    const budget = budgetKeyOf(line, crosswalk);
+    if (budget) take(left, budget, line.quantity);
+  }
+  return {
+    costOf(candidate) {
+      const stock: Stock = { available: new Map(left.available), sheets: new Map(left.sheets) };
+      let parts = 0;
+      let toBuy = 0;
+      let available = 0;
+      for (const line of candidate) {
+        if (isCustomPartId(line.part)) continue;
+        parts += line.quantity;
+        const budget = budgetKeyOf(line, crosswalk);
+        if (!budget) {
+          toBuy += line.quantity;
+          continue;
+        }
+        if (parts === line.quantity) available = left.available.get(budget.key) ?? 0;
+        toBuy += line.quantity - take(stock, budget, line.quantity);
+      }
+      return parts === 0 ? null : { parts, toBuy, left: available };
+    },
+  };
+}
+
+export function ownVsBuy(
+  resolved: ReadonlyArray<ResolvedLine>,
+  crosswalk: Crosswalk,
+  owned: OwnedParts,
+): OwnVsBuy {
+  const stock = ownedStock(owned);
   let own = 0;
   let unmatched = 0;
   let custom = 0;
@@ -214,19 +287,14 @@ export function ownVsBuy(
       custom += line.quantity;
       continue;
     }
-    const entry = crosswalk.parts.get(line.part);
-    const part = entry?.rebrickable ?? null;
-    const color = catalogColor(crosswalk, entry, line.ldrawColor, "rebrickable");
-    if (part === null || color === null) {
+    const budget = budgetKeyOf(line, crosswalk);
+    if (budget === null) {
       unmatched += line.quantity;
       lines.push({ ...line, rebrickable: null, own: 0, buy: line.quantity });
       continue;
     }
-    const key = ownedKey(part, color);
-    const taken =
-      entry?.stickerSheet === true
-        ? takeSheet(key, line.quantity, available, sheets)
-        : takeOwned(key, line.quantity, available);
+    const { part, color } = budget;
+    const taken = take(stock, budget, line.quantity);
     own += taken;
     lines.push({ ...line, rebrickable: { part, color }, own: taken, buy: line.quantity - taken });
   }

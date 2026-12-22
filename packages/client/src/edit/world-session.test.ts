@@ -309,6 +309,10 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
+  async itemParts(): Promise<null> {
+    return null;
+  }
+
   bomRevision(): number {
     return 0;
   }

@@ -45,6 +45,7 @@ import {
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
+import { BudgetBadge, costLabel, useBudgetCost } from "./library-budget.tsx";
 import {
   LibraryPartRow,
   PartShelves,
@@ -220,10 +221,12 @@ function PaintedRow({
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
+  const cost = useBudgetCost(chosen?.id);
   const name = [
     [entry.size, entry.title].filter((part) => part !== "").join(" "),
     chosen?.color ? colorDisplayName(chosen.color.name) : null,
     colors,
+    cost === null ? null : costLabel(cost),
   ]
     .filter((part) => part !== null)
     .join(", ");
@@ -246,6 +249,7 @@ function PaintedRow({
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
+          <BudgetBadge itemId={chosen?.id} />
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
@@ -348,6 +352,7 @@ function ItemButton({
         </span>
         <span className="catalog-meta">
           {snapshot.pendingItem === item.id ? "loading…" : itemMeta(item)}
+          <BudgetBadge itemId={item.id} />
         </span>
       </button>
       <FavoriteStar entryKey={item.group} title={item.label} />
@@ -487,7 +492,10 @@ function TrackSection({
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">
+                    {sizeText(item.size, "short")}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -514,7 +522,10 @@ function TrackSection({
                   <span className="catalog-name">
                     {item.label} <ThirdPartyBadge item={item} />
                   </span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">
+                    {sizeText(item.size, "short")}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -763,6 +774,7 @@ function ResultRow({
           ))}
           {entry.size !== "" && entry.category !== "track" && <span>{entry.size}</span>}
           <span>{hitItemsText(row)}</span>
+          <BudgetBadge itemId={chosen?.id} />
         </span>
       </button>
       <FavoriteStar entryKey={entry.key} title={entry.title} />

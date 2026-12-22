@@ -261,6 +261,7 @@ import {
   type BomInput,
   type BomScope,
   type IBomSource,
+  type ItemParts,
   type PartNames,
 } from "../bom/bom-service.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
@@ -304,6 +305,7 @@ import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
+  TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
   type ExtensionAttempt,
   type ITrackEditSession,
@@ -3441,6 +3443,8 @@ interface HeldTrackMiss {
   rot: number;
   miss: TrackMissed | null;
 }
+
+const LIBRARY_PART_ITEM = /^(?<part>ldraw:.+)@(?<color>\d+)$/u;
 
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
@@ -11651,6 +11655,43 @@ export class Editor implements IEditor, IEditedWorld {
 
   bomRevision(): number {
     return this.partsRevision;
+  }
+
+  async itemParts(itemId: string): Promise<ItemParts | null> {
+    const colors = this.bundleColors;
+    if (!colors) return null;
+    const counter = new BomCounter(
+      this.catalog.parts().map((part) => part.id),
+      colors.map((color) => color.code),
+    );
+    const refId = this.catalog.itemRefId(itemId);
+    if (refId !== null) {
+      const placeable = await this.catalog.load(refId).catch(() => null);
+      if (!placeable) return null;
+      this.addPlaceableParts(counter, placeable);
+      const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
+      return {
+        lines: counter.lines(),
+        lsynth: lsynthInputs(model, this.catalog.lsynth(placeable), 1, colorNamer(colors)),
+      };
+    }
+    const library = LIBRARY_PART_ITEM.exec(itemId)?.groups;
+    if (library?.["part"] !== undefined && library["color"] !== undefined) {
+      return {
+        lines: [{ part: library["part"], ldrawColor: Number(library["color"]), quantity: 1 }],
+        lsynth: [],
+      };
+    }
+    if (!itemId.startsWith(TRACK_PIECE_PREFIX) && !itemId.startsWith(TRACK_BLUEPRINT_PREFIX)) {
+      return null;
+    }
+    const instances = this.tracks.itemInstances(itemId);
+    if (!instances) return null;
+    const codes = this.catalog.colors();
+    for (let i = 0; i < instances.count; i++) {
+      counter.add(instances.partIndex[i] ?? 0, codes.codeAt(instances.colorIndex[i] ?? 0), 1);
+    }
+    return { lines: counter.lines(), lsynth: [] };
   }
 
   bomInput(scope: BomScope): BomInput {

@@ -71,6 +71,7 @@ import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
+import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
@@ -626,7 +627,15 @@ function EditorShell({
         hidden={!libraryShown}
         drawerOpen={narrow ? shownDrawer === "library" : null}
       >
-        <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        <LibraryBudgetProvider
+          editor={editor}
+          service={bomService}
+          ownedParts={ownedParts}
+          ready={snapshot.status === "ready"}
+          catalog={snapshot.catalog}
+        >
+          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel
