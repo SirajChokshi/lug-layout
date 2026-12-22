@@ -270,7 +270,7 @@ export interface GroundSettings {
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
-  readonly underlay?: GroundUnderlay | null;
+  readonly underlay?: GroundUnderlay;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";

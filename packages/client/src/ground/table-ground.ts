@@ -167,13 +167,14 @@ export class TableGround implements ITableGround {
   private draw(): void {
     const topYLdu = this.topYLdu;
     if (topYLdu === null) return;
-    const settings: GroundSettings = {
+    const ground: GroundSettings = {
       topYLdu,
       floorYLdu: topYLdu - lduFromMm(this.planTableHeightMm() ?? DEFAULT_TABLE_HEIGHT_MM),
       grid: this.state.showGrid,
       table: this.stageRect(),
-      underlay: this.underlay,
     };
+    const settings: GroundSettings =
+      this.underlay === null ? ground : { ...ground, underlay: this.underlay };
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;
     this.backend.setGround(settings);

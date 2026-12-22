@@ -4387,9 +4387,9 @@ describe("floor-plan underlay", () => {
     });
 
     expect(await session.newWorld("Other")).toBe(true);
-    expect({ view: underlay.view(), drawn: backend.ground?.underlay }).toEqual({
+    expect({ view: underlay.view(), drawn: "underlay" in (backend.ground ?? {}) }).toEqual({
       view: null,
-      drawn: null,
+      drawn: false,
     });
     expect(await session.openWorld(id)).toBe(true);
     expect({ name: underlay.view()?.name, record: underlay.view()?.record }).toEqual({
