@@ -17,6 +17,7 @@ export class KernelEditChecks {
   private readonly pending = new Set<number>();
   private generation = NO_GENERATION;
   private answer = new Int32Array(16);
+  private readonly noPartners = new Int32Array(1);
   private count = 0;
   private registrations = 0;
   private words = 0;
@@ -41,16 +42,38 @@ export class KernelEditChecks {
     }
     this.tracked.set(owner, model);
     this.pending.add(owner);
+    this.sync();
   }
 
   untrack(owner: number): void {
-    if (this.tracked.delete(owner)) this.pending.add(owner);
+    if (this.tracked.delete(owner)) {
+      this.pending.add(owner);
+      this.sync();
+    }
+    this.kernel.settleMemory();
   }
 
   clear(): void {
     this.tracked.forEach(this.forget);
     this.tracked.clear();
     this.generation = NO_GENERATION;
+    if (this.pending.size > 0) this.sync();
+    else this.kernel.settleMemory();
+  }
+
+  networkChanged(): void {
+    this.tracked.forEach(this.again);
+    if (this.pending.size > 0) this.sync();
+    else this.kernel.settleMemory();
+  }
+
+  private sync(): void {
+    const answer = this.answer;
+    const count = this.count;
+    this.run("partners", this.noPartners, 1);
+    this.answer = answer;
+    this.count = count;
+    this.kernel.settleMemory();
   }
 
   private readonly forget = (_model: ModelConnectors, owner: number): void => {

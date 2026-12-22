@@ -1604,6 +1604,13 @@ export class LayoutKernel {
     return joins;
   }
 
+  settleMemory(): void {
+    this.memoryWords();
+    this.memoryInts();
+    this.memoryFloats();
+    this.viewMemory();
+  }
+
   private memoryWords(): Uint32Array {
     const { buffer } = this.exports.memory;
     if (this.words.buffer !== buffer) this.words = new Uint32Array(buffer);

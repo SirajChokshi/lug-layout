@@ -230,9 +230,7 @@ export class PlacementSearch implements IPlacementSearch {
   private editChecks: KernelEditChecks | null = null;
   private editPayload = new Int32Array(16);
   private payloadAt = 1;
-  private readonly stageId = (id: number): void => {
-    this.editPayload[this.payloadAt++] = id;
-  };
+  private readonly stageId = (id: number): void => void (this.editPayload[this.payloadAt++] = id);
   private readonly onePartner = new Set<number>();
   private readonly walkScratch: WalkScratch = {
     cursor: new MateReport(),
@@ -263,6 +261,7 @@ export class PlacementSearch implements IPlacementSearch {
   ) {
     trackNetwork.onLaidChange(() => {
       this.edits++;
+      this.editChecks?.networkChanged();
     });
   }
 
