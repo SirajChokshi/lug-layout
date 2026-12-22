@@ -9,12 +9,12 @@ import {
   type CursorPick,
 } from "../edit/cursor-pick.ts";
 
-export interface PointerInput {
+interface PointerInput {
   readonly kind: "pointer";
   readonly aim: CursorPick;
 }
 
-export interface DragInput {
+interface DragInput {
   readonly kind: "drag";
   readonly from: LatticePose;
   readonly dx: number;

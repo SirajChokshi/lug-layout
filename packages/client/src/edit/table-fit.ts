@@ -66,6 +66,18 @@ export class TableFit {
     return true;
   }
 
+  onOneTable(box: WorldBox): boolean {
+    const { regions } = this;
+    if (regions.length === 0) return true;
+    for (const region of regions) {
+      for (const { surface } of region.tables) {
+        if (surface.minX > box.minX || box.maxX > surface.maxX) continue;
+        if (surface.minZ <= box.minZ && box.maxZ <= surface.maxZ) return true;
+      }
+    }
+    return false;
+  }
+
   verdict(box: WorldBox, catalogIndex: number, pose: Pose16): number {
     const { regions } = this;
     const at = this.boxOf(box);

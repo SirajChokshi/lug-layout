@@ -197,7 +197,7 @@ container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 const loader = container.get(PART_BUNDLE_LOADER);
 const backend: ISceneBackend = container.get(SCENE_BACKEND);
 const index = await loader.loadIndex(LOD);
-const shapes = await Promise.all(index.catalogParts.map((part) => loader.loadPartShape(LOD, part)));
+const shapes = await loader.loadPartShapes(LOD, index.catalogParts);
 const palette = new MergedParts(shapes.map(undrawnPart));
 const streamed: { progress: PartMeshProgress } = {
   progress: { detailedPartMeshes: NO_MESHES, farPartMeshes: NO_MESHES, undrawnParts: [] },

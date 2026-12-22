@@ -23,6 +23,7 @@ const PUBLISHED_BEFORE_BRUSHES = {
   trackShapes: [],
   tablePlane: { depthBelowTopLdu: 8 },
   levelCrossing: { systems: [], ramps: [] },
+  pierCourses: { courses: [], stacks: [], caps: [], capStacks: [] },
   compiler: null,
   connectors: { file: "connectors.json" },
   connectivity: { file: "connectivity.json" },

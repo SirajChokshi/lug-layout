@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, NINE_VOLT_TRACK } from "./editor-page.ts";
 
 async function attributes(locator: Locator, name: string): Promise<string[]> {
   return locator.evaluateAll(
@@ -9,7 +9,8 @@ async function attributes(locator: Locator, name: string): Promise<string[]> {
 }
 
 test("every palette item is browsable under exactly one category tab", async ({ page }) => {
-  await EditorPage.open(page);
+  const editor = await EditorPage.open(page);
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
   const palette = page.locator(".palette");
   const tabs = palette.locator('[role="tab"]');
   const sections = palette.locator("details.palette-section");

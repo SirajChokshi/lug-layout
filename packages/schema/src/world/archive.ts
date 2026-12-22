@@ -17,6 +17,7 @@ import {
 } from "./fields.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
+import { decodeWorldManifestV3, decodeWorldShardV3, manifestToV3, shardToV3 } from "./v3.ts";
 import {
   WorldManifestV2,
   WorldShardV2,
@@ -42,6 +43,14 @@ export type WorldArchive = WorldFiles & {
 };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
+const PIECE_TOKEN = /^[a-z][a-z0-9]*$/u;
+const PIECE_SPEC_SEPARATOR = "-";
+const PIECE_SEGMENT_SEPARATOR = ".";
+const OWN_SEAT = "own";
+const COPY_OF = "of";
+const COPIED_SET_NAME = /^[A-Za-z0-9_-]+$/u;
+export const PIECE_REF_PREFIX = "piece:";
+export const WHOLE_FILE_PIECE = "w";
 const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
 const IMPORT_PATH = /^imports\/(?<sha256>[0-9a-f]{64})\/(?<name>[^/]+)$/u;
 const NOT_PART_OF_A_WORLD = "is not part of a world";
@@ -50,7 +59,75 @@ export function importRef(sha256: string): string {
   return `${IMPORT_REF_PREFIX}${sha256}`;
 }
 
+export type PieceSeat = "set" | "own";
+
+export interface PieceSpec {
+  readonly keep: string;
+  readonly without: ReadonlyArray<string>;
+  readonly seat?: PieceSeat;
+}
+
+export interface PieceOfFile extends PieceSpec {
+  readonly sha256: string;
+  readonly seat: PieceSeat;
+  readonly copyOf: string | null;
+}
+
+function pieceSpecText({ keep, without }: PieceSpec): string {
+  const dropped = [...without];
+  dropped.sort();
+  const tokens = [keep, ...dropped];
+  if (!tokens.every((token) => PIECE_TOKEN.test(token))) {
+    throw new RangeError(`${tokens.join(", ")} are not all piece tokens`);
+  }
+  return tokens.join(PIECE_SPEC_SEPARATOR);
+}
+
+export function pieceRef(sha256: string, spec: PieceSpec, copyOf: string | null = null): string {
+  if (!SHA256_HEX.test(sha256)) throw new RangeError(`${sha256} is not a SHA-256`);
+  if (copyOf !== null && !COPIED_SET_NAME.test(copyOf)) {
+    throw new RangeError(`${copyOf} can't name the set a piece is copied from`);
+  }
+  const copy = copyOf === null ? [] : [COPY_OF, copyOf];
+  const seat = spec.seat === "own" ? [OWN_SEAT] : [];
+  const segments = [pieceSpecText(spec), ...copy, ...seat, sha256];
+  return `${PIECE_REF_PREFIX}${segments.join(PIECE_SEGMENT_SEPARATOR)}`;
+}
+
+export function setCopyRef(sha256: string, copyOf: string): string {
+  return pieceRef(sha256, { keep: WHOLE_FILE_PIECE, without: [] }, copyOf);
+}
+
+interface PieceMarkers {
+  readonly copyOf: string | null;
+  readonly seat: PieceSeat;
+}
+
+function pieceMarkers(markers: ReadonlyArray<string>): PieceMarkers | null {
+  const [marker, set] = markers;
+  const copied = marker === COPY_OF;
+  if (copied && (set === undefined || !COPIED_SET_NAME.test(set))) return null;
+  const seats = copied ? markers.slice(2) : markers;
+  if (seats.length > 1 || seats.some((seat) => seat !== OWN_SEAT)) return null;
+  return { copyOf: copied ? (set ?? null) : null, seat: seats.length === 1 ? "own" : "set" };
+}
+
+export function pieceOfRef(ref: string): PieceOfFile | null {
+  if (!ref.startsWith(PIECE_REF_PREFIX)) return null;
+  const [spec = "", ...rest] = ref.slice(PIECE_REF_PREFIX.length).split(PIECE_SEGMENT_SEPARATOR);
+  const sha256 = rest.at(-1) ?? "";
+  const markers = pieceMarkers(rest.slice(0, -1));
+  const [keep = "", ...without] = spec.split(PIECE_SPEC_SEPARATOR);
+  const valid =
+    markers !== null &&
+    SHA256_HEX.test(sha256) &&
+    [keep, ...without].every((token) => PIECE_TOKEN.test(token));
+  return valid ? { sha256, keep, without, ...markers } : null;
+}
+
 export function importedSha256(ref: string): string | null {
+  const piece = pieceOfRef(ref);
+  if (piece !== null) return piece.sha256;
   if (!ref.startsWith(IMPORT_REF_PREFIX)) return null;
   const sha256 = ref.slice(IMPORT_REF_PREFIX.length);
   return SHA256_HEX.test(sha256) ? sha256 : null;
@@ -75,8 +152,9 @@ export interface PlacedRefs {
 export function referencedImports(
   shards: ReadonlyArray<PlacedRefs>,
   consists: ReadonlyArray<ConsistRecordV1>,
+  kept: ReadonlyArray<string> = [],
 ): ReadonlySet<string> {
-  const referenced = new Set<string>();
+  const referenced = new Set<string>(kept);
   const refs = [
     ...shards.flatMap((shard) => shard.placements.map((placement) => placement.ref)),
     ...consists.flatMap((consist) => [
@@ -101,10 +179,10 @@ function bySuperChunk<T extends { readonly superChunk: SuperChunk }>(
 
 export function worldArchiveFiles(archive: Omit<WorldArchive, "imports">): ArchiveText[] {
   return [
-    { name: MANIFEST_FILE, text: canonicalJson(archive.manifest) },
+    { name: MANIFEST_FILE, text: canonicalJson(manifestToV3(archive.manifest)) },
     ...bySuperChunk(archive.shards).map((shard) => ({
       name: shardPath(shard.superChunk),
-      text: canonicalJson(shard),
+      text: canonicalJson(shardToV3(shard)),
     })),
     ...bySuperChunk(archive.notes).map((shard) => ({
       name: noteShardPath(shard.superChunk),
@@ -152,6 +230,8 @@ export const decodeShardV1: ShardDecoder<WorldShardV1> = (value, path) =>
 
 export const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
   decode(WorldShardV2, value, path);
+
+const decodeShardV3: ShardDecoder<WorldShardV2> = decodeWorldShardV3;
 
 function readJsonFile<Shard>(
   files: ReadonlyMap<string, string>,
@@ -212,7 +292,7 @@ export function readShardFiles<Shard extends StoredShard>(
 const decodeNoteShard: ShardDecoder<NoteShardV2> = (value, path) =>
   decode(NoteShardV2, value, path);
 
-export function readNoteShardFiles(
+function readNoteShardFiles(
   files: ReadonlyMap<string, string>,
   entries: ReadonlyArray<NoteShardEntryV2>,
 ): ShardFiles<NoteShardV2> {
@@ -268,10 +348,13 @@ function readWorldFilesV1(
 function readWorldFilesV2(
   files: ReadonlyMap<string, string>,
   value: unknown,
+  decodeManifest: ShardDecoder<WorldManifestV2> = (json, path) =>
+    decode(WorldManifestV2, json, path),
+  decodeShard: ShardDecoder<WorldShardV2> = decodeShardV2,
 ): Decoded<WorldContentsV2> {
-  const manifest = decode(WorldManifestV2, value, MANIFEST_FILE);
+  const manifest = decodeManifest(value, MANIFEST_FILE);
   if (!manifest.ok) return manifest;
-  const read = readShardFiles(files, manifest.value.shards, decodeShardV2);
+  const read = readShardFiles(files, manifest.value.shards, decodeShard);
   const notes = readNoteShardFiles(files, manifest.value.noteShards);
   const index = new WorldDocumentIndex(manifest.value);
   const issues = [
@@ -308,6 +391,8 @@ export function readWorldFiles(
       return readWorldFilesV1(files, json.value);
     case 2:
       return readWorldFilesV2(files, json.value);
+    case 3:
+      return readWorldFilesV2(files, json.value, decodeWorldManifestV3, decodeShardV3);
     default: {
       const unhandled: never = version.value;
       throw new Error(`unhandled world schema version ${String(unhandled)}`);

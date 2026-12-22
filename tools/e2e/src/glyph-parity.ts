@@ -16,7 +16,7 @@ const NO_FACE_PART = 0;
 const NativeOptions = v.strictObject({
   studPrimitives: v.array(v.string()),
   unofficialAllowlist: v.array(v.string()),
-  translucentColors: v.array(v.number()),
+  colors: v.array(v.strictObject({ code: v.number(), rgb: v.string(), alpha: v.number() })),
   tableDepthLdu: v.number(),
 });
 type NativeOptions = v.InferOutput<typeof NativeOptions>;
@@ -81,7 +81,7 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
       faces: bakeFaces(new Uint32Array(drawnCount).fill(NO_FACE_PART), [null]),
       studPrimitives: job.options.studPrimitives,
       unofficialAllowlist: job.options.unofficialAllowlist,
-      translucentColors: job.options.translucentColors,
+      colors: job.options.colors,
       tableDepthLdu: job.options.tableDepthLdu,
       vehicles: null,
       glyph: true,
@@ -142,7 +142,7 @@ async function main(): Promise<void> {
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       wasm: {
         type: "string",
-        default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+        default: "../../packages/engine-wasm/dist/brick-compile.wasm",
       },
       workers: { type: "string", default: String(availableParallelism()) },
     },
