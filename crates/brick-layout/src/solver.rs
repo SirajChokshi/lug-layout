@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 
 use brick_connect::SnapShape;
+
+use crate::stud_rest::{StudSurface, StudWorld};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::axis::Axis;
@@ -394,8 +396,23 @@ pub struct ConnectionSolver {
     candidates: Candidates,
     facts: FxHashMap<PartKey, Vec<ConnectorFact>>,
     stud_tops: FxHashMap<PartKey, StudTops>,
+    surfaces: FxHashMap<PartKey, StudSurface>,
+    held_back_owners: FxHashSet<i32>,
     placed: FxHashMap<i32, (PartKey, LatticePose)>,
     boxes: crate::edit_checks::ConnectorBoxes,
+}
+
+impl StudWorld for ConnectionSolver {
+    fn owners_over(&self, low: [i32; 2], high: [i32; 2], out: &mut Vec<i32>) {
+        self.boxes.over(low, high, out);
+    }
+
+    fn surface_of(&self, owner: i32) -> Option<(&StudSurface, LatticePose)> {
+        if self.held_back_owners.contains(&owner) {
+            return None;
+        }
+        self.stud_surface(owner)
+    }
 }
 
 impl ConnectionSolver {
@@ -419,6 +436,8 @@ impl ConnectionSolver {
             candidates: Candidates::default(),
             facts: FxHashMap::default(),
             stud_tops: FxHashMap::default(),
+            surfaces: FxHashMap::default(),
+            held_back_owners: FxHashSet::default(),
             placed: FxHashMap::default(),
             boxes: crate::edit_checks::ConnectorBoxes::default(),
         }
@@ -448,6 +467,11 @@ impl ConnectionSolver {
 
     pub fn facts(&self, part: PartKey) -> Option<&[ConnectorFact]> {
         self.facts.get(&part).map(Vec::as_slice)
+    }
+
+    pub fn stud_surface(&self, owner: i32) -> Option<(&StudSurface, LatticePose)> {
+        let &(part, pose) = self.placed.get(&owner)?;
+        Some((self.surfaces.get(&part)?, pose))
     }
 
     pub fn placed_stud_tops(&self, owner: i32) -> Option<(&StudTops, LatticePose)> {
@@ -543,6 +567,8 @@ impl ConnectionSolver {
         self.boxes.load(part, connectors);
         self.stud_tops
             .insert(part, StudTops::of(connectors, instance_start));
+        self.surfaces
+            .insert(part, StudSurface::of(connectors, shapes));
         Ok(())
     }
 
@@ -550,6 +576,7 @@ impl ConnectionSolver {
         self.facts.remove(&part);
         self.boxes.unload(part);
         self.stud_tops.remove(&part);
+        self.surfaces.remove(&part);
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => studs.unload(part),
@@ -586,6 +613,7 @@ impl ConnectionSolver {
                 self.changed();
                 self.placed.remove(&placed.owner);
                 self.boxes.remove(placed.owner);
+                self.held_back_owners.remove(&placed.owner);
                 return Ok(Removal::Forgotten);
             }
         }
@@ -602,6 +630,7 @@ impl ConnectionSolver {
     pub fn clear(&mut self) {
         self.placed.clear();
         self.boxes.clear();
+        self.held_back_owners.clear();
         self.withdrawn.clear();
         self.owed = false;
         self.revision = self.revision.wrapping_add(1);
@@ -628,6 +657,7 @@ impl ConnectionSolver {
             for family in &mut self.families {
                 family.place(placed, false)?;
             }
+            self.held_back_owners.insert(placed.owner);
         }
         self.withdrawn.extend_from_slice(placements);
         Ok(Withdrawing::Afresh)
@@ -644,6 +674,7 @@ impl ConnectionSolver {
         self.owed = false;
         self.revision = self.revision.wrapping_add(1);
         let mut withdrawn = std::mem::take(&mut self.withdrawn);
+        self.held_back_owners.clear();
         let restored = withdrawn.iter().try_for_each(|&placed| {
             self.families
                 .iter_mut()
