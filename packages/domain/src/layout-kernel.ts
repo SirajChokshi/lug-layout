@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 23;
+export const LAYOUT_PROTOCOL = 24;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -383,6 +383,7 @@ export interface LayoutExports {
   readonly brr_layout_clearance_count: Call;
   readonly brr_layout_clearance_truncate: Call;
   readonly brr_layout_clearance_add: Call;
+  readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
   readonly brr_layout_track_end_miss: Call;
@@ -526,6 +527,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_clearance_count",
   "brr_layout_clearance_truncate",
   "brr_layout_clearance_add",
+  "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
   "brr_layout_track_end_miss",
@@ -693,6 +695,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_clearance_count: take("brr_layout_clearance_count"),
     brr_layout_clearance_truncate: take("brr_layout_clearance_truncate"),
     brr_layout_clearance_add: take("brr_layout_clearance_add"),
+    brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
@@ -1584,6 +1587,19 @@ export class LayoutKernel {
     const count = this.exports.brr_layout_clearance_add(handle, outlines.length, floats);
     if (count < 0) throw this.failure(count);
     return count;
+  }
+
+  trackStuddedRest(
+    studlessTops: number,
+    outline: Float64Array,
+    studCells: Uint32Array,
+    studs: number,
+  ): boolean {
+    this.floatsView(outline.length).set(outline);
+    this.stageWords(studCells, 2 * studs);
+    const rests = this.exports.brr_layout_track_studded_rest(studlessTops, outline.length, studs);
+    if (rests < 0) throw this.failure(rests);
+    return rests === 1;
   }
 
   trackKitNew(kit: KernelKit): number {

@@ -182,6 +182,20 @@ export class HeldSupport implements SupportModel {
     );
   }
 
+  studTopAt(cellX: number, cellZ: number, baseLdu: number): boolean {
+    return posedSeatsStudAt(
+      this.placeable,
+      this.x,
+      this.z,
+      this.rot,
+      this.yLdu,
+      cellX,
+      cellZ,
+      baseLdu,
+      "tops",
+    );
+  }
+
   flatTopsAt(baseLdu: number, out: number[]): void {
     writeFlatTopsAt(this.placeable, this.x, this.z, this.rot, this.yLdu, baseLdu, out);
   }

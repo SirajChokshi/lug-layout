@@ -20466,9 +20466,11 @@ const GENERATED_PARTNER_FLUSH_Z = -640;
 const GENERATED_SEAM_MATE = { x: STUD_LDU, z: GENERATED_PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
 const GENERATED_SEAM_MATE_JOINTS = 2;
 const MY_MILS_CORNER = "my-mils-corner.ldr";
+const MY_RAISED_DECK = "my-raised-deck.ldr";
 const MILS_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   [MY_MILS_STRAIGHT]: [MILS_DECK_PLATE],
   [MY_MILS_CORNER]: [MILS_DECK_PLATE],
+  [MY_RAISED_DECK]: [MILS_DECK_PLATE],
 };
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
@@ -20492,6 +20494,49 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
       );
   });
 }
+const DECK_TOP_PLATES = 4;
+const CORNER_AT = -1600;
+const DECK_AT = 1600;
+const BARE_TABLE_Z = 1920;
+const CURVE_DRAG: ReadonlyArray<readonly [number, number]> = [
+  [-300, -100],
+  [100, 300],
+];
+
+it("holds level track lying on a raised studded top, curves off the stud grid included: my own MILS corner's R40 curves, and R40 curves I draw at 4 plates across my own raised deck, while the same drag at 4 plates over the bare table isn't held", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -1280, maxX: 2560, maxZ: 2560 });
+  const place = placer(editor, backend);
+  await place(await milsModule(editor, MY_MILS_CORNER), CORNER_AT, 0);
+  await place(await milsModule(editor, MY_RAISED_DECK), DECK_AT, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(DECK_TOP_PLATES);
+  const drag = (x: number, z: number) =>
+    dragTrack(
+      editor,
+      backend,
+      [x + (CURVE_DRAG[0]?.[0] ?? 0), z + (CURVE_DRAG[0]?.[1] ?? 0)],
+      [x + (CURVE_DRAG[1]?.[0] ?? 0), z + (CURVE_DRAG[1]?.[1] ?? 0)],
+    );
+  drag(DECK_AT, 0);
+  editor.dropTrackEnd();
+  drag(0, BARE_TABLE_Z);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const laid = editor.dump().laidTrack.map((piece) => `${piece.ref} at ${piece.yPlates} plates`);
+
+  expect({ laid, unsupported: planVerdict(plans, planId).unsupported }).toEqual({
+    laid: Array.from({ length: 4 }, () => `ldraw:74747 at ${DECK_TOP_PLATES} plates`),
+    unsupported: [3, 4].map(
+      (piece) =>
+        `Train Track 9V Curved #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`,
+    ),
+  });
+}, 240_000);
+
 it("checks headroom over the track a user's module raises on its own piers, counting its raised pieces, while a module whose track lies on its baseplate has nothing to check", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);

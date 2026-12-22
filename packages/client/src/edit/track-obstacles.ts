@@ -20,7 +20,7 @@ export const OBSTACLE_RECT_FLOATS = 4;
 
 export type SupportModel = Pick<
   PlacedModel,
-  "placeable" | "box" | "seatsStudAt" | "flatTopsAt" | "worldPartBoxes"
+  "placeable" | "box" | "studTopAt" | "flatTopsAt" | "worldPartBoxes"
 > &
   Partial<Pick<PlacedModel, "handle">>;
 
@@ -34,8 +34,8 @@ export function supportModelAt(
   return {
     placeable,
     box: posedBox(placeable.box, x, z, yLdu, rot),
-    seatsStudAt: (cellX, cellZ, baseLdu) =>
-      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
+    studTopAt: (cellX, cellZ, baseLdu) =>
+      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, "tops"),
     flatTopsAt: (baseLdu, out) => writeFlatTopsAt(placeable, x, z, rot, yLdu, baseLdu, out),
     worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
   };
@@ -184,7 +184,7 @@ class LayoutSeats implements StudSeats {
       chunkOf(cellZ * STUD_LDU + HALF_STUD_LDU),
     );
     for (const { model, owner } of this.byChunk.get(chunk) ?? NO_SEATING) {
-      if (model.seatsStudAt(cellX, cellZ, this.baseLdu)) return owner;
+      if (model.studTopAt(cellX, cellZ, this.baseLdu)) return owner;
     }
     return NO_SEAT_OWNER;
   }

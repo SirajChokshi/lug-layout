@@ -8,6 +8,7 @@ pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
 pub mod polygon;
+pub mod studded_top;
 pub mod wide;
 
 #[cfg(feature = "layout")]
@@ -23,6 +24,7 @@ pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
     TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
+pub use studded_top::rests_on_studded_top;
 pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]

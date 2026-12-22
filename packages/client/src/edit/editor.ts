@@ -898,6 +898,8 @@ interface QueuedClick extends QueuedPlacement {
 
 type FarTierStatus = "loading" | "ready" | "unavailable";
 
+type LiftSupport = SupportModel & Pick<PlacedModel, "seatsStudAt">;
+
 interface RampDump {
   readonly part: string;
   readonly x: number;
@@ -3680,7 +3682,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pierGround = new PierGround({
     touching: (box, out) => this.placed.touching(box, out),
   });
-  private readonly liftSupportModels: SupportModel[] = [];
+  private readonly liftSupportModels: LiftSupport[] = [];
   private readonly liftPlateBoxes = new Map<number, Float64Array>();
   private readonly liftPartBoxes = new Map<number, Float64Array>();
   private readonly kernelRoads = new KernelRoads({ topBoxesOf });
@@ -7798,7 +7800,7 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private seatsAfterLift(held: SupportModel, lifted: LiftedModels): SeatsAfter {
+  private seatsAfterLift(held: LiftSupport, lifted: LiftedModels): SeatsAfter {
     for (let i = 0; i < lifted.size; i++) {
       const plate = lifted.modelAt(i);
       if (!plate) continue;
@@ -7822,7 +7824,7 @@ export class Editor implements IEditor, IEditedWorld {
   private seatAfter(
     parts: Float64Array,
     b: number,
-    held: SupportModel,
+    held: LiftSupport,
     lifted: LiftedModels,
   ): "kept" | "lost" | "pending" {
     const x0 = parts[b] ?? 0;

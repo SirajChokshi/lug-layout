@@ -1530,6 +1530,11 @@ function framedOutlineInto(
   return placed;
 }
 
+interface StudlessMirror {
+  readonly kernel: LayoutKernel;
+  readonly handle: number;
+}
+
 export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
@@ -1686,6 +1691,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
   private crossingPieceList: ReadonlyArray<PlacedTrackPiece> | null = null;
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
+  private studCells = new Uint32Array(0);
+  private readonly studlessMirrors = new WeakMap<TrackClearance, StudlessMirror>();
+  private readonly studlessReleased = new FinalizationRegistry<StudlessMirror>(
+    ({ kernel, handle }) => kernel.clearanceDrop(handle),
+  );
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
   private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
@@ -3248,7 +3258,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { studlessTops } = band.field.support;
     const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
     if (
-      (top === NO_OBSTACLE && onTable) ||
+      (onTable ? top === NO_OBSTACLE : this.restsOnStuddedTop(placed, box, band)) ||
       support.supported(
         entry.piece,
         piece.partFrame,
@@ -3266,6 +3276,49 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       held: false,
       block: top === NO_OBSTACLE ? null : band.field.describe(studlessTopBlocker(top)),
     };
+  }
+
+  private restsOnStuddedTop(placed: Float64Array, box: Float64Array, band: LayingBand): boolean {
+    const cellX0 = Math.floor((box[0] ?? 0) / STUD_LDU);
+    const cellZ0 = Math.floor((box[1] ?? 0) / STUD_LDU);
+    const cellX1 = Math.floor((box[2] ?? 0) / STUD_LDU);
+    const cellZ1 = Math.floor((box[3] ?? 0) / STUD_LDU);
+    const most = 2 * (cellX1 - cellX0 + 1) * (cellZ1 - cellZ0 + 1);
+    if (this.studCells.length < most) this.studCells = new Uint32Array(most);
+    const cells = this.studCells;
+    let studs = 0;
+    for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
+      for (let cellX = cellX0; cellX <= cellX1; cellX++) {
+        if (!band.seats.has(cellKey(cellX, cellZ))) continue;
+        cells[2 * studs] = cellX;
+        cells[2 * studs + 1] = cellZ;
+        studs++;
+      }
+    }
+    if (studs === 0) return false;
+    const kernel = this.kernel();
+    const tops = this.studlessTopsIn(kernel, band.field.support.studlessTops);
+    return kernel.trackStuddedRest(tops, placed, cells, studs);
+  }
+
+  private studlessTopsIn(kernel: LayoutKernel, tops: TrackClearance): number {
+    const known = this.studlessMirrors.get(tops);
+    if (known?.kernel === kernel && kernel.clearanceCount(known.handle) === tops.count) {
+      return known.handle;
+    }
+    if (known) {
+      this.studlessReleased.unregister(tops);
+      known.kernel.clearanceDrop(known.handle);
+    }
+    const handle = kernel.clearanceNew();
+    kernel.clearanceAdd(
+      handle,
+      Array.from({ length: tops.count }, (_, id) => tops.outlineAt(id)),
+    );
+    const mirror = { kernel, handle };
+    this.studlessMirrors.set(tops, mirror);
+    this.studlessReleased.register(tops, mirror, tops);
+    return handle;
   }
 
   private rampRests(
@@ -6834,6 +6887,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { studlessTops } = band.field.support;
     const { placement, catalogIndex } = piece;
     const world = WORLD_TRACK_FRAME;
+    const outline = this.outlines.get(catalogIndex);
+    if (outline) {
+      const placed = framedOutlineInto(
+        outline,
+        placement,
+        world,
+        this.framedScratchFor(outline.length),
+      );
+      outlineBox(placed, this.collisionBox, 0);
+      if (this.restsOnStuddedTop(placed, this.collisionBox, band)) return true;
+    }
     return support.supported(
       catalogIndex,
       partFrame,
