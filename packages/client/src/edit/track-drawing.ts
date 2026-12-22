@@ -139,6 +139,8 @@ import {
   type RunHeights,
   KernelClearClosure,
   type LayoutKernel,
+  type KernelPlanOutline,
+  type KernelPlanPiece,
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
@@ -1563,6 +1565,11 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
+export interface PlanPieceSource {
+  catalogIndex(index: number): number;
+  pose(index: number): Pose16;
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -1684,6 +1691,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private tallest: TallestTrain | null = null;
   private readonly crossingShapes = new Map<number, CrossingShape>();
   private readonly planEdges = new Map<number, OutlineEdges>();
+  private readonly planOutlines: Array<KernelPlanOutline | undefined> = [];
+  private readonly movedOutlines: KernelPlanOutline[] = [];
+  private readonly movedPieces: KernelPlanPiece[] = [];
   private readonly supportPartList: SupportPart[] = [];
   private crossingOutlines = new Map<string, PlacedOutline>();
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
@@ -7202,6 +7212,59 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private planOutline(piece: number): TrackOutline {
     return this.outlineAt(this.layout.piece(piece), this.layout.pose(piece));
+  }
+
+  private planOutlineOf(catalogIndex: number): KernelPlanOutline {
+    const known = this.planOutlines[catalogIndex];
+    if (known !== undefined) return known;
+    const edges = this.planEdges.get(catalogIndex);
+    const connectors = this.pieces[catalogIndex]?.connectors;
+    if (!edges || !connectors) {
+      throw new Error(`track catalog piece ${catalogIndex} has no plan outline`);
+    }
+    const outline: KernelPlanOutline = {
+      x: edges.x,
+      z: edges.z,
+      from: edges.from,
+      to: edges.to,
+      weight: edges.weight,
+      ends: connectors.map((connector) => connector.pose),
+    };
+    this.planOutlines[catalogIndex] = outline;
+    return outline;
+  }
+
+  movedPlanFindings(
+    count: number,
+    pieces: PlanPieceSource,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): number {
+    if (count === 0 || regions.length === 0) return 0;
+    const outlines = this.movedOutlines;
+    const moved = this.movedPieces;
+    outlines.length = 0;
+    moved.length = count;
+    for (let i = 0; i < count; i++) {
+      const catalogIndex = pieces.catalogIndex(i);
+      const pose = pieces.pose(i);
+      const box = this.pieceBox(catalogIndex, pose);
+      let slot = moved[i];
+      if (slot === undefined) {
+        slot = { outline: i, pose, minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
+        moved[i] = slot;
+      }
+      slot.outline = i;
+      slot.pose = pose;
+      slot.minX = box.minX;
+      slot.minZ = box.minZ;
+      slot.maxX = box.maxX;
+      slot.maxZ = box.maxZ;
+      outlines[i] = this.planOutlineOf(catalogIndex);
+    }
+    const found = this.kernel().trackPlan(outlines, moved, regions);
+    let all = 0;
+    for (let i = 0; i < count; i++) all |= found[i] ?? 0;
+    return all;
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {

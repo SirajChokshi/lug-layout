@@ -2,6 +2,12 @@ import {
   BOX_STRIDE,
   CoverageScratch,
   heldPlanFacts,
+  PLAN_TRACK_CROSSES_PLAN_EDGE,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OUT_OF_REACH,
+  PLAN_TRACK_OVER_OBSTACLE,
+  PLAN_TRACK_OVERHANGS,
   placementIssues,
   type HeldPlanFacts,
   type PlanIssue,
@@ -62,11 +68,13 @@ const SHOWN_NEXT = 2;
 class HintTally {
   readonly overhangMm = new Float64Array(1);
   offTables = false;
+  trackOverhang = false;
   readonly flags = new Map<FlagHint, boolean>(HINT_ORDER.map((kind) => [kind, false]));
 
   clear(): void {
     this.overhangMm[0] = 0;
     this.offTables = false;
+    this.trackOverhang = false;
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
@@ -100,6 +108,21 @@ class HintTally {
     if (facts.planEdge) this.flags.set("planEdge", true);
   }
 
+  addLaid(found: number): void {
+    if ((found & PLAN_TRACK_OFF_TABLES) !== 0) this.offTables = true;
+    else if ((found & PLAN_TRACK_OVERHANGS) !== 0) this.trackOverhang = true;
+    if ((found & PLAN_TRACK_OVER_OBSTACLE) !== 0) this.flags.set("obstacle", true);
+    if ((found & PLAN_TRACK_CROSSES_SEAM) !== 0) this.flags.set("seam", true);
+    if ((found & PLAN_TRACK_OUT_OF_REACH) !== 0) this.flags.set("reach", true);
+    if ((found & PLAN_TRACK_CROSSES_PLAN_EDGE) !== 0) this.flags.set("planEdge", true);
+  }
+
+  private sizeKind(): HeldPlanHint["kind"] | null {
+    if (this.offTables) return "offTables";
+    if ((this.overhangMm[0] ?? 0) > 0) return "overhang";
+    return this.trackOverhang ? "trackOverhang" : null;
+  }
+
   private tallyOverhang(source: OverhangSource): void {
     this.overhangMm[0] = Math.max(this.overhangMm[0] ?? 0, source.overhangShownMm);
   }
@@ -107,9 +130,10 @@ class HintTally {
   matches(hints: ReadonlyArray<HeldPlanHint>, shownMm: Float64Array, slot: number): boolean {
     let index = 0;
     const size = hints[index];
-    if (this.offTables || (this.overhangMm[0] ?? 0) > 0) {
+    const sizeKind = this.sizeKind();
+    if (sizeKind !== null) {
       if (size === undefined) return false;
-      if (this.offTables ? size.kind !== "offTables" : size.kind !== "overhang") return false;
+      if (size.kind !== sizeKind) return false;
       if (size.kind === "overhang" && shownMm[slot] !== this.overhangMm[0]) return false;
       index++;
     }
@@ -125,7 +149,9 @@ class HintTally {
   hints(): ReadonlyArray<HeldPlanHint> {
     const hints: HeldPlanHint[] = [];
     if (this.offTables) hints.push({ kind: "offTables" });
-    else if ((this.overhangMm[0] ?? 0) > 0) {
+    else if ((this.overhangMm[0] ?? 0) === 0 && this.trackOverhang) {
+      hints.push({ kind: "trackOverhang" });
+    } else if ((this.overhangMm[0] ?? 0) > 0) {
       hints.push({ kind: "overhang", mm: this.overhangMm[0] ?? 0 });
     }
     for (const kind of HINT_ORDER) if (this.flags.get(kind) === true) hints.push({ kind });
@@ -200,6 +226,7 @@ export class HeldPlanCheck {
     models: ReadonlyArray<{ readonly placeable: Placeable }>,
     poses: ReadonlyArray<PlanPose | undefined>,
     regions: ReadonlyArray<PlanRegionContext>,
+    laid = 0,
   ): ReadonlyArray<HeldPlanHint> {
     const { pose } = this;
     this.placeable = null;
@@ -216,6 +243,7 @@ export class HeldPlanCheck {
       pose.rot = at.rot;
       this.collect(model.placeable, regions);
     }
+    this.tally.addLaid(laid);
     this.tallyIssues();
     return this.recall();
   }

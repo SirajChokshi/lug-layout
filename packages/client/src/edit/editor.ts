@@ -439,6 +439,7 @@ import {
   type SolidRects,
   type StudTakeProbe,
   type SupportAfter,
+  type PlanPieceSource,
   type TrackBlock,
   type TrackDrawing,
   type TrackPieceHit,
@@ -1788,6 +1789,21 @@ interface PieceMember {
   readonly layer: number;
   readonly group: number | null;
   readonly color: number | null;
+}
+
+class MovedPlanPieces implements PlanPieceSource {
+  pieces: ReadonlyArray<PieceMember> = [];
+  poses: ReadonlyArray<Pose16> = [];
+
+  catalogIndex(index: number): number {
+    return this.pieces[index]?.piece ?? 0;
+  }
+
+  pose(index: number): Pose16 {
+    const pose = this.poses[index] ?? this.pieces[index]?.pose;
+    if (pose === undefined) throw new RangeError(`moved track piece ${index} has no pose`);
+    return pose;
+  }
 }
 
 interface GroupTargets {
@@ -3578,6 +3594,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldGroupPlan = new HeldPlanCheck(this.carriedTrack, (placeable) =>
     this.trackWorld.carriedInstances(placeable),
   );
+  private readonly movedPlanPieces = new MovedPlanPieces();
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
   private history: EditHistory;
@@ -13644,7 +13661,13 @@ export class Editor implements IEditor, IEditedWorld {
   private groupPlanHints(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<HeldPlanHint> {
     if (placement.refusal !== null) return NO_HELD_PLAN_HINTS;
     const regions = this.plans.tableRegions();
-    return this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions);
+    const track = this.trackWorld.drawing();
+    const moved = this.movedPlanPieces;
+    moved.pieces = held.pieces;
+    moved.poses = placement.piecePoses;
+    const count = Math.min(held.pieces.length, placement.piecePoses.length);
+    const laid = track === null ? 0 : track.movedPlanFindings(count, moved, regions);
+    return this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions, laid);
   }
 
   private leftJoins(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<LeftJoinView> {

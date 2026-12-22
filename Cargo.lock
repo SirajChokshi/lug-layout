@@ -232,6 +232,7 @@ dependencies = [
  "brick-plugin",
  "brick-rolling",
  "libm",
+ "num-bigint",
  "rustc-hash",
  "serde_json",
 ]
