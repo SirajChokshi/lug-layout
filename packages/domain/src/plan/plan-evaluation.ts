@@ -99,7 +99,7 @@ export interface PlanContents {
 }
 
 const BOM_SUMS = 2;
-const SANDBOX = regionContext(SANDBOX_REGION);
+const SANDBOX = regionContext(SANDBOX_REGION, NO_COVERAGE_KERNEL);
 const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 function asWarning(issue: PlanIssue): PlanIssue {
@@ -533,7 +533,7 @@ export class PlanEvaluation {
 
   private kernel: CoverageKernel;
 
-  constructor(kernel: CoverageKernel = NO_COVERAGE_KERNEL) {
+  constructor(kernel: CoverageKernel) {
     this.kernel = kernel;
     this.fit();
   }

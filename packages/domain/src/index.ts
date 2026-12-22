@@ -26,6 +26,7 @@ export {
   type RoadTurns,
 } from "./kernel-roads.ts";
 export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
+export { NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
