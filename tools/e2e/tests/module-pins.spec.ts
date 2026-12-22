@@ -100,8 +100,8 @@ async function generatedPair(from: number): Promise<ModulePair> {
   const bundle = await openBundleParts(BUNDLE_ROOT);
   const pools = blockPools(
     await poolCandidates(bundle, pinnedLdrawFetch()),
-    bundle.parts.values(),
     bundle.colors,
+    bundle.producedColors,
   );
   for (let next = from; next < from + GENERATOR_ATTEMPTS; next++) {
     try {

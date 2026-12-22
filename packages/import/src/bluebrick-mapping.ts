@@ -13,7 +13,7 @@ export interface LdrawPartResolver {
   resolve(part: string): Promise<ResolvedPart | null>;
 }
 
-export type BlueBrickPartVia = "ldraw" | "bricklink";
+export type BlueBrickPartVia = "ldraw" | "bricklink" | "alias";
 
 export type BlueBrickOutcome =
   | {
@@ -62,6 +62,7 @@ const COMPONENT_TITLE = "~";
 const INHERITED_COLOR = 16;
 const IDENTITY_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const COLORED_PART = /^(?<number>.+)\.(?<color>\d+)$/u;
+const LDRAW_PREFIX = /^ldraw:/u;
 const SET = /^(?<set>.+)\.set$/iu;
 const TABLE = /^table/iu;
 const NOT_A_FILE_NAME = /[\s/\\]/u;
@@ -157,6 +158,7 @@ export class BlueBrickPartMapper {
     private readonly crosswalk: BricklinkToLdraw,
     private readonly colors: ReadonlySet<number>,
     private readonly omrModels: ReadonlySet<string>,
+    private readonly aliases: Readonly<Record<string, string>> = {},
   ) {}
 
   async map(map: BlueBrickMap): Promise<ReadonlyArray<BlueBrickIdMapping>> {
@@ -191,6 +193,10 @@ export class BlueBrickPartMapper {
   }
 
   private async reading(number: string, resolve: Resolve): Promise<PartReading> {
+    const alias = this.aliases[number];
+    if (alias !== undefined) {
+      return { kind: "part", part: alias.replace(LDRAW_PREFIX, ""), via: "alias", redirects: [] };
+    }
     if (NOT_A_FILE_NAME.test(number)) return { kind: "notInLibrary" };
     const [file = null, ...bricklink] = await Promise.all([
       resolve(number),
