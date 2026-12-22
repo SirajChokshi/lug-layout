@@ -45,6 +45,7 @@ import {
 } from "./render-orders.ts";
 
 const TABLE_TOP_COLOR = 0x2e3b52;
+const PLAN_TABLE_TOP_COLOR = 0xe6e9ee;
 const TABLE_EDGE_COLOR = 0x8a96a8;
 const SKIRT_COLOR = 0x3e485a;
 const TABLE_UNDERSIDE_COLOR = 0x10141c;
@@ -191,7 +192,7 @@ export class DisplayGround {
   private readonly table: Mesh;
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
-  private readonly floorGridShown = uniform(0);
+  private readonly planView = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
@@ -212,7 +213,7 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      linearRgb(FLOOR_COLOR).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -265,7 +266,14 @@ export class DisplayGround {
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
     const side = vec4(cloth.mul(faceShade()), shown);
-    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
+    const top = vec4(
+      mix(
+        gridded(TABLE_TOP_COLOR, this.gridShown),
+        gridded(PLAN_TABLE_TOP_COLOR, this.gridShown),
+        this.planView,
+      ),
+      1,
+    );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -277,8 +285,9 @@ export class DisplayGround {
   }
 
   planTableTop(tableSrgb: number): Node<"vec3"> {
-    const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
-    return gridded(onStage.getHex(), this.gridShown);
+    const stage = (base: number): Node<"vec3"> =>
+      gridded(new Color(base).lerp(new Color(tableSrgb), PLAN_TABLE_TINT).getHex(), this.gridShown);
+    return mix(stage(TABLE_TOP_COLOR), stage(PLAN_TABLE_TOP_COLOR), this.planView);
   }
 
   configure(settings: GroundSettings | null): void {
@@ -348,7 +357,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
     fogRange.y = fogEnd;
-    this.floorGridShown.value = 0;
+    this.planView.value = 0;
     aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
     this.placeFloor();
   }
@@ -360,7 +369,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
     fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
-    this.floorGridShown.value = this.gridShown.value;
+    this.planView.value = 1;
     aim[GROUND_REACH] =
       Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
       ORTHOGRAPHIC_REACH_MARGIN;
