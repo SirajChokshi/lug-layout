@@ -6,6 +6,7 @@ import {
   EditorPage,
   STUD,
   TRACK_ITEM,
+  nearestLattice,
   type LatticePoint,
   type ScreenPoint,
   type TrackEnd,
@@ -14,21 +15,24 @@ import {
 const MODEL_FILE = "my-bend.ldr";
 const STRAIGHT = "ldraw:74746";
 const CURVE = "ldraw:74747";
+const SWITCH = "ldraw:75541-f1";
 const BEND: ReadonlyArray<TrackStep> = [
   [STRAIGHT, 0, 1],
   [CURVE, 0, 1],
   [CURVE, 0, 1],
   [STRAIGHT, 0, 1],
+  [SWITCH, 0, 1],
 ];
-const PLACED_AT: LatticePoint = { x: -320, z: 0 };
-const DRAWN_FROM: LatticePoint = { x: -480, z: 720 };
-const DRAWN_TO: LatticePoint = { x: 320, z: 720 };
+const PLACED_AT: LatticePoint = { x: 0, z: -240 };
+const MODEL_OPEN_ENDS = 3;
+const DETACHED_RUN_LDU = 32 * STUD;
+const WEST = 8;
 const ZOOM_OUT = 300;
 const SAMPLE_REACH_PX = 3;
 const GREEN_MIN = 140;
 const GREEN_LEAD = 50;
 const LEAST_JOIN_PX = 2;
-const ACROSS_LDU = [-STUD, STUD];
+const ACROSS_LDU = [-3 * STUD, 3 * STUD];
 const HEADING_RADIANS = (2 * Math.PI) / 16;
 const STRAIGHT_JOIN_LDU = 16 * STUD;
 const OVERLAY_HIDDEN =
@@ -36,6 +40,15 @@ const OVERLAY_HIDDEN =
 
 interface Join {
   readonly at: TrackEnd;
+}
+
+function ahead(end: TrackEnd, distance: number): LatticePoint {
+  const heading = end.heading * HEADING_RADIANS;
+  return nearestLattice({
+    ...end,
+    xLdu: end.xLdu + Math.cos(heading) * distance,
+    zLdu: end.zLdu + Math.sin(heading) * distance,
+  });
 }
 
 function bend(): string {
@@ -131,7 +144,24 @@ async function marksAt(page: Page, editor: EditorPage, ends: ReadonlyArray<Track
   });
 }
 
-test("in the 2D plan every join of a user's own curving track file and of track drawn beside it is marked across the track, its open ends are not, and 3D draws no join marks", async ({
+async function divergingEnd(editor: EditorPage): Promise<TrackEnd> {
+  const ends = await editor.trackEnds();
+  const routes = await editor.trackRoutes();
+  const toe = routes.find(
+    (route) =>
+      routes.filter((other) => samePoint(other.from, route.from)).length > 1 &&
+      !ends.some((end) => samePoint(end, route.from)),
+  );
+  const legs = toe
+    ? ends.filter((end) => routes.some((r) => samePoint(r.from, toe.from) && samePoint(r.to, end)))
+    : [];
+  const straightLeg = legs.find((end) => (end.heading - (toe?.from.heading ?? 0) + 16) % 16 === 8);
+  const diverging = legs.find((end) => end !== straightLeg);
+  if (!diverging) throw new Error(`no open diverging leg: ${JSON.stringify(ends)}`);
+  return diverging;
+}
+
+test("in the 2D plan every join of a user's own curving track file with a switch, of the track drawn onto its diverging leg, and of the run that leg reaches is marked across the track, its open ends are not, and 3D draws no join marks", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -145,8 +175,27 @@ test("in the 2D plan every join of a user's own curving track file and of track 
   await editor.chooseMode("plan");
   await editor.zoom(ZOOM_OUT);
   await editor.choose(TRACK_ITEM);
-  const drawn = await editor.dragTrack(DRAWN_FROM, DRAWN_TO);
-  expect(drawn.lastCommit).toBe("laid");
+  const modelEnds = await editor.trackEnds();
+  expect(modelEnds).toHaveLength(MODEL_OPEN_ENDS);
+  const west = modelEnds.find((end) => end.heading === WEST);
+  if (!west) throw new Error(`the bend has no west end: ${JSON.stringify(modelEnds)}`);
+  const leg = await divergingEnd(editor);
+
+  const detached = await editor.dragTrack(
+    ahead(west, DETACHED_RUN_LDU),
+    ahead(west, 2 * DETACHED_RUN_LDU),
+  );
+  expect(detached.lastCommit).toBe("laid");
+  const beforeBridge = (await editor.trackEnds()).length;
+  const bridge = await editor.dragTrack(nearestLattice(west), ahead(west, DETACHED_RUN_LDU));
+  expect(bridge.lastCommit).toBe("joined");
+  const afterBridge = await editor.trackEnds();
+  expect(afterBridge).toHaveLength(beforeBridge - 2);
+  expect(afterBridge.some((end) => samePoint(end, west))).toBe(false);
+
+  const siding = await editor.dragTrack(nearestLattice(leg), ahead(leg, DETACHED_RUN_LDU));
+  expect(siding.lastCommit).toBe("laid");
+  expect((await editor.trackEnds()).some((end) => samePoint(end, leg))).toBe(false);
   await editor.escape();
 
   const routes = await editor.trackRoutes();
@@ -165,23 +214,32 @@ test("in the 2D plan every join of a user's own curving track file and of track 
       heading: route.from.heading,
     }));
   const joinEnds = joins.map((join) => join.at);
+  const [targeted, ...untargeted] = open;
+  if (!targeted) throw new Error("the layout has no open end");
+  const targetAt = await editor.screenOfPoint(targeted.xLdu, 0, targeted.zLdu);
+  await page.mouse.move(targetAt.sx, targetAt.sy, { steps: 4 });
   const inPlan = {
+    ontoBend: await marksAt(page, editor, [west, leg]),
     joins: await marksAt(page, editor, joinEnds),
-    open: await marksAt(page, editor, open),
+    open: await marksAt(page, editor, untargeted),
     inside: await marksAt(page, editor, inside),
   };
   await page.locator('.view-controls [data-action="view-orbit"]').click();
   await expect(page.locator(".view-controls")).not.toHaveAttribute("data-view", "plan");
   const in3d = await marksAt(page, editor, joinEnds);
 
-  expect(joins).toHaveLength(BEND.length - 1 + drawn.pieces - 1);
+  expect([west, leg].map((end) => joinEnds.some((join) => samePoint(join, end)))).toEqual([
+    true,
+    true,
+  ]);
   expect(new Set(joinEnds.map((end) => end.heading % 4)).size).toBeGreaterThan(1);
-  expect(open).toHaveLength(4);
+  expect(open).toHaveLength(MODEL_OPEN_ENDS);
   expect(inside.length).toBeGreaterThan(0);
   expect({ inPlan, in3d }).toEqual({
     inPlan: {
+      ontoBend: ["marked", "marked"],
       joins: joinEnds.map(() => "marked"),
-      open: open.map(() => "bare"),
+      open: untargeted.map(() => "bare"),
       inside: inside.map(() => "bare"),
     },
     in3d: joinEnds.map(() => "bare"),
