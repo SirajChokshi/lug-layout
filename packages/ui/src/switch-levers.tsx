@@ -9,8 +9,11 @@ import {
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
   followSwitchHover,
+  hoverLever,
+  pointerSeen,
+  pointerX,
+  pointerY,
   switchPointer,
-  syncSwitchHover,
   usePointedSwitch,
 } from "./pointed-switch.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
@@ -25,6 +28,26 @@ const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
 const PAIRED_RADIUS_PX = 17;
+const STEM_HIT_RADIUS_PX = 4;
+
+interface LayerBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  hitRadius: number;
+}
+
+function measureLayer(layer: SVGSVGElement, box: LayerBox): void {
+  const rect = layer.getBoundingClientRect();
+  box.left = rect.left;
+  box.top = rect.top;
+  box.width = rect.width;
+  box.height = rect.height;
+  const hit = layer.querySelector(".switch-lever-hit");
+  const radius = hit ? Number.parseFloat(getComputedStyle(hit).r) : NaN;
+  box.hitRadius = Number.isFinite(radius) && radius > 0 ? radius : LEVER_HIT_RADIUS_PX;
+}
 
 function placeLevers(
   play: ITrainPlay,
@@ -32,11 +55,17 @@ function placeLevers(
   count: number,
   points: Float64Array,
   placed: Array<PlacedLabel | null>,
+  box: LayerBox,
+  switches: ReadonlyArray<PlaySwitchView>,
 ): void {
   play.projectSwitches(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  const width = box.width;
+  const height = box.height;
   const nodes = layer.children;
+  const hitX = pointerX() - box.left;
+  const hitY = pointerY() - box.top;
+  const seen = pointerSeen();
+  let hovered: number | null = null;
   for (let i = 0; i < count; i++) {
     const node = nodes[i];
     let lever = placed[i] ?? null;
@@ -51,11 +80,21 @@ function placeLevers(
       lever.node.setAttribute("visibility", visible ? "visible" : "hidden");
     }
     if (!visible) continue;
-    lever.translate.setTranslate(
-      (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width,
-      ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height,
-    );
+    const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
+    const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
+    lever.translate.setTranslate(x, y);
+    if (seen && onLever(hitX - x, hitY - y, box.hitRadius)) hovered = switches[i]?.index ?? i;
   }
+  hoverLever(hovered);
+}
+
+function onLever(dx: number, dy: number, hitRadius: number): boolean {
+  const radius = hitRadius * hitRadius;
+  const head = dy + LEVER_RISE_PX;
+  if (dx * dx + head * head <= radius) return true;
+  const along = Math.min(0, Math.max(-LEVER_RISE_PX, dy));
+  const off = dy - along;
+  return dx * dx + off * off <= STEM_HIT_RADIUS_PX * STEM_HIT_RADIUS_PX;
 }
 
 function setText(view: PlaySwitchView): string {
@@ -145,21 +184,32 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
   const pointed = usePointedSwitch();
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? switches.length : 0;
+  const switchesRef = useRef(switches);
+  useEffect(() => {
+    switchesRef.current = switches;
+  }, [switches]);
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
+    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    measureLayer(layer, box);
+    const resized = new ResizeObserver(() => measureLayer(layer, box));
+    resized.observe(layer);
+    const remeasure = (): void => measureLayer(layer, box);
+    window.addEventListener("resize", remeasure);
     let frame = 0;
     const unfollow = followSwitchHover();
     const tick = (): void => {
-      placeLevers(play, layer, count, points, placed);
-      syncSwitchHover();
+      placeLevers(play, layer, count, points, placed, box, switchesRef.current);
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => {
       cancelAnimationFrame(frame);
+      resized.disconnect();
+      window.removeEventListener("resize", remeasure);
       unfollow();
     };
   }, [play, count]);

@@ -14,7 +14,7 @@ import {
 } from "@brr/client";
 import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
-import { switchPointer, usePointedSwitch } from "./pointed-switch.ts";
+import { consoleSwitchPointer, usePointedSwitch } from "./pointed-switch.ts";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
@@ -256,7 +256,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 aria-pressed={view.diverging}
                 title={switchTitle(view)}
                 onClick={() => play.throwSwitch(view.index)}
-                {...switchPointer(view.index)}
+                {...consoleSwitchPointer(view.index)}
               >
                 <span className="play-switch-number">{view.index + 1}</span>
                 <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}

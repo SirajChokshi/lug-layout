@@ -1,51 +1,58 @@
-import { useSyncExternalStore, type FocusEvent, type KeyboardEvent } from "react";
+import {
+  useSyncExternalStore,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 
 type Pointer = "hover" | "focus";
 
 const holders: Record<Pointer, number | null> = { hover: null, focus: null };
 const listeners = new Set<() => void>();
 let current: number | null = null;
+let lead: Pointer = "hover";
+let leverHover: number | null = null;
+let consoleHover: number | null = null;
 
 function update(): void {
-  const next = holders.hover ?? holders.focus;
+  const next =
+    lead === "focus" ? (holders.focus ?? holders.hover) : (holders.hover ?? holders.focus);
   if (next === current) return;
   current = next;
   for (const listener of listeners) listener();
 }
 
-function point(at: Pointer, index: number | null, from: number): void {
-  if (index === null && holders[at] !== from) return;
-  holders[at] = index;
+function settleHover(moved: boolean): void {
+  holders.hover = consoleHover ?? leverHover;
+  if (moved) lead = "hover";
   update();
 }
 
 export function forgetPointedSwitch(): void {
   holders.hover = null;
   holders.focus = null;
+  leverHover = null;
+  consoleHover = null;
+  lead = "hover";
   update();
 }
 
-const SWITCH_CONTROLS = ".switch-lever, .play-switch";
 let hovering = false;
 let hoverX = 0;
 let hoverY = 0;
 
 function trackPointer(event: MouseEvent): void {
+  const moved = !hovering || event.clientX !== hoverX || event.clientY !== hoverY;
   hovering = !("pointerType" in event && event.pointerType === "touch");
   hoverX = event.clientX;
   hoverY = event.clientY;
+  if (moved || event.type === "pointerdown") settleHover(true);
 }
 
 function releasePointer(): void {
   hovering = false;
-}
-
-function switchUnderPointer(): number | null {
-  if (!hovering) return null;
-  const control = document.elementFromPoint(hoverX, hoverY)?.closest(SWITCH_CONTROLS);
-  if (!(control instanceof Element)) return null;
-  const index = Number(control.getAttribute("data-switch"));
-  return Number.isInteger(index) ? index : null;
+  leverHover = null;
+  settleHover(false);
 }
 
 export function followSwitchHover(): () => void {
@@ -56,30 +63,82 @@ export function followSwitchHover(): () => void {
     document.removeEventListener("pointermove", trackPointer, { capture: true });
     document.removeEventListener("pointerdown", trackPointer, { capture: true });
     document.documentElement.removeEventListener("pointerleave", releasePointer);
-    releasePointer();
+    hovering = false;
     forgetPointedSwitch();
   };
 }
 
-export function syncSwitchHover(): void {
-  const next = switchUnderPointer();
-  if (holders.hover === next) return;
-  holders.hover = next;
-  update();
+export function pointerSeen(): boolean {
+  return hovering;
+}
+
+export function pointerX(): number {
+  return hoverX;
+}
+
+export function pointerY(): number {
+  return hoverY;
+}
+
+export function hoverLever(index: number | null): void {
+  if (leverHover === index) return;
+  leverHover = index;
+  settleHover(false);
 }
 
 function followFocus(element: Element, index: number): void {
   if (element === document.activeElement && element.matches(":focus-visible")) {
-    point("focus", index, index);
+    lead = "focus";
+    holders.focus = index;
+    update();
   }
+}
+
+function blurSwitch(index: number): void {
+  if (holders.focus !== index) return;
+  holders.focus = null;
+  if (lead === "focus") lead = "hover";
+  update();
+}
+
+function pressSwitch(index: number): void {
+  if (holders.focus !== index) return;
+  holders.focus = null;
+  update();
 }
 
 export function switchPointer(index: number) {
   return {
-    onPointerDown: () => point("focus", null, index),
+    onPointerEnter: (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      leverHover = index;
+      settleHover(true);
+    },
+    onPointerLeave: () => {
+      if (leverHover !== index) return;
+      leverHover = null;
+      settleHover(false);
+    },
+    onPointerDown: () => pressSwitch(index),
     onFocus: (event: FocusEvent<Element>) => followFocus(event.currentTarget, index),
     onKeyUp: (event: KeyboardEvent<Element>) => followFocus(event.currentTarget, index),
-    onBlur: () => point("focus", null, index),
+    onBlur: () => blurSwitch(index),
+  };
+}
+
+export function consoleSwitchPointer(index: number) {
+  return {
+    ...switchPointer(index),
+    onPointerEnter: (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      consoleHover = index;
+      settleHover(true);
+    },
+    onPointerLeave: () => {
+      if (consoleHover !== index) return;
+      consoleHover = null;
+      settleHover(false);
+    },
   };
 }
 

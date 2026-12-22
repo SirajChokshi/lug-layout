@@ -154,13 +154,43 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await switchButton.click();
   await page.mouse.move(5, 5);
   await expect(switchButton).toHaveAttribute("data-paired", "false");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift");
   await expect(switchButton).toHaveAttribute("data-paired", "true");
   await expect(lever).toHaveAttribute("data-paired", "true");
   await switchButton.blur();
   await expect(lever).toHaveAttribute("data-paired", "false");
-  await switchButton.click();
+  await switchButton.dblclick();
   await expect(lever).toHaveAttribute("aria-pressed", flipped);
   await expect(switchButton).toHaveAttribute("aria-pressed", flipped);
   await expect(panel).toHaveAttribute("data-switches", flipped === "true" ? "d" : "s");
+
+  await chooseShellMode(page, "build");
+  const other = (await editor.trackRoutes())
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted(
+      (a, b) =>
+        Math.hypot(b.x - middle.x, b.z - middle.z) - Math.hypot(a.x - middle.x, a.z - middle.z),
+    )[0];
+  if (!other) throw new Error("the oval has no second straight");
+  await editor.placeAt(RIGHT_SWITCH, other);
+  await editor.escape();
+  await chooseShellMode(page, "play");
+  const levers = page.locator(".switch-lever");
+  const buttons = page.locator(".play-console .play-switch");
+  await expect(buttons).toHaveCount(2);
+  await levers.nth(0).locator(".switch-lever-base").hover();
+  await expect(levers.nth(0)).toHaveAttribute("data-paired", "true");
+  await driving.locator('[data-action="throttle-up"]').focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(buttons.nth(1)).toBeFocused();
+  await expect(buttons.nth(1)).toHaveAttribute("data-paired", "true");
+  await expect(levers.nth(1)).toHaveAttribute("data-paired", "true");
+  await expect(levers.nth(0)).toHaveAttribute("data-paired", "false");
+  await page.mouse.move(6, 6);
+  await expect(levers.nth(1)).toHaveAttribute("data-paired", "true");
+  await levers.nth(0).locator(".switch-lever-base").hover();
+  await expect(levers.nth(0)).toHaveAttribute("data-paired", "true");
+  await expect(levers.nth(1)).toHaveAttribute("data-paired", "false");
 });
