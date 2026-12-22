@@ -3533,6 +3533,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageError: null,
     storageWarnings: [],
     readOnly: false,
+    savedElsewhere: false,
     opening: null,
     unsavedEdits: false,
     storageKept: "unknown",

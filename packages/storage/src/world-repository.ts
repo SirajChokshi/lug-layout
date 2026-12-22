@@ -113,10 +113,49 @@ export class WorldNotStored extends Error {
   }
 }
 
+export class WorldSavedElsewhere extends Error {
+  constructor(readonly worldId: string) {
+    super(`another tab saved world ${worldId} since this tab read it`);
+  }
+}
+
+interface SavedCopy {
+  readonly manifest: string;
+  readonly sheets: string;
+  readonly sheetRecord: unknown;
+}
+
+function savedCopy(manifest: unknown, sheetRecord: unknown): SavedCopy | null {
+  if (typeof manifest !== "string") return null;
+  return {
+    manifest,
+    sheets: sheetRecord === undefined ? "" : JSON.stringify(sheetRecord),
+    sheetRecord,
+  };
+}
+
+function movedSince(base: SavedCopy | undefined, stored: SavedCopy | null): boolean {
+  return (
+    base !== undefined &&
+    stored !== null &&
+    (base.manifest !== stored.manifest || base.sheets !== stored.sheets)
+  );
+}
+
+function sheetRecordIn(transaction: IDBTransaction): Promise<unknown> {
+  if (!transaction.objectStoreNames.contains(SHEET_SET_STORE)) return Promise.resolve(undefined);
+  return requestResult(transaction.objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY));
+}
+
+function withSheetStore(db: IDBDatabase, stores: ReadonlyArray<string>): string[] {
+  return db.objectStoreNames.contains(SHEET_SET_STORE) ? [...stores, SHEET_SET_STORE] : [...stores];
+}
+
 export interface StoredWorldCheck {
   readonly listed: boolean;
   readonly manifest: boolean;
   readonly missingImports: ReadonlyArray<string>;
+  readonly savedElsewhere?: boolean;
 }
 
 export interface IWorldRepository {
@@ -337,6 +376,18 @@ function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[
 @injectable()
 export class IndexedDbWorldRepository implements IWorldRepository {
   private persistenceRequested = false;
+  private readonly bases = new Map<string, SavedCopy>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+
+  private inTurn<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const before = this.queues.get(id) ?? Promise.resolve();
+    const turn = before.then(task, task);
+    this.queues.set(
+      id,
+      turn.catch(() => undefined),
+    );
+    return turn;
+  }
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -371,21 +422,40 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     );
   }
 
-  async sheetSets(id: string): Promise<unknown> {
-    if (!(await this.listed(id))) return undefined;
-    return this.withExistingWorld(id, (db) =>
-      requestResult(
-        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
-      ),
-    );
+  sheetSets(id: string): Promise<unknown> {
+    return this.inTurn(id, async () => {
+      const base = this.bases.get(id);
+      if (base !== undefined) return base.sheetRecord;
+      if (!(await this.listed(id))) return undefined;
+      return this.withExistingWorld(id, (db) =>
+        requestResult(
+          db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
+        ),
+      );
+    });
   }
 
-  async putSheetSets(id: string, sets: unknown): Promise<void> {
-    if (!(await this.listed(id))) return;
-    await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
-      transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
-      await transactionDone(transaction);
+  putSheetSets(id: string, sets: unknown): Promise<void> {
+    return this.inTurn(id, async () => {
+      if (!(await this.listed(id))) return;
+      const written = await this.withExistingWorld(id, async (db) => {
+        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const done = transactionDone(transaction);
+        const sheets = transaction.objectStore(SHEET_SET_STORE);
+        const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
+        const sheetRecord = requestResult(sheets.get(SHEET_SET_KEY));
+        const stored = savedCopy(await manifest, await sheetRecord);
+        if (movedSince(this.bases.get(id), stored)) {
+          done.catch(() => undefined);
+          transaction.abort();
+          throw new WorldSavedElsewhere(id);
+        }
+        sheets.put(sets, SHEET_SET_KEY);
+        await done;
+        const manifestText = stored?.manifest ?? this.bases.get(id)?.manifest;
+        return manifestText === undefined ? null : savedCopy(manifestText, sets);
+      });
+      if (written !== undefined && written !== null) this.bases.set(id, written);
     });
   }
 
@@ -440,14 +510,8 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
     const listed = await this.listed(id);
-    const manifest =
-      (await this.withExistingWorld(
-        id,
-        async (db) =>
-          (await requestResult(
-            db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(MANIFEST_KEY),
-          )) > 0,
-      )) ?? false;
+    const stored = await this.inTurn(id, () => this.storedCopy(id));
+    const manifest = stored.present;
     const wanted = [...new Set(imports)];
     const missingImports =
       wanted.length === 0
@@ -459,7 +523,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
             );
             return wanted.filter((_, i) => counts[i] === 0);
           });
-    return { listed, manifest, missingImports };
+    return {
+      listed,
+      manifest,
+      missingImports,
+      ...(stored.moved ? { savedElsewhere: true } : {}),
+    };
   }
 
   watchStored(id: string, lost: () => void): () => void {
@@ -529,7 +598,8 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    return this.write(crypto.randomUUID(), wholeWorld(header, shards, notes), "fresh");
+    const id = crypto.randomUUID();
+    return this.inTurn(id, () => this.write(id, wholeWorld(header, shards, notes), "fresh"));
   }
 
   async restore(
@@ -538,13 +608,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    const summary = await this.write(id, wholeWorld(header, shards, notes), "fresh");
+    const summary = await this.inTurn(id, () =>
+      this.write(id, wholeWorld(header, shards, notes), "fresh"),
+    );
     await this.untombstone(id).catch(() => undefined);
     return summary;
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    const summary = await this.write(id, change, "stored");
+    const summary = await this.inTurn(id, () => this.write(id, change, "stored"));
     if (changesContent(change)) this.requestPersistenceOnce();
     return summary;
   }
@@ -568,11 +640,18 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         noteShardReferenceIssues(index, value, path),
       );
     }
-    const manifest = await this.withWorldCopy(id, expected, async (db) => {
-      const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE], "readwrite");
+    const base = this.bases.get(id);
+    const written = await this.withWorldCopy(id, expected, async (db) => {
+      const transaction = db.transaction(
+        withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]),
+        "readwrite",
+      );
       const done = transactionDone(transaction);
       const manifests = transaction.objectStore(MANIFEST_STORE);
-      const manifestText = await requestResult(manifests.get(MANIFEST_KEY));
+      const manifestRead = requestResult(manifests.get(MANIFEST_KEY));
+      const sheetRead = sheetRecordIn(transaction);
+      const manifestText = await manifestRead;
+      const sheetRecord = await sheetRead;
       const found: StoredCopy = manifestText === undefined ? "fresh" : "stored";
       if (found !== expected) {
         done.catch(() => undefined);
@@ -580,6 +659,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         throw found === "fresh"
           ? new WorldNotStored(id)
           : new Error(`world ${id} is stored already`);
+      }
+      if (expected === "stored" && movedSince(base, savedCopy(manifestText, sheetRecord))) {
+        done.catch(() => undefined);
+        transaction.abort();
+        throw new WorldSavedElsewhere(id);
       }
       const stored = storedEntries(manifestText);
       const entries = entriesBySuperChunk(stored.shards);
@@ -606,19 +690,24 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       for (const shard of change.putNotes) {
         shards.put(canonicalJson(shard), noteShardKey(shard.superChunk));
       }
-      manifests.put(canonicalJson(manifestToV3(next)), MANIFEST_KEY);
+      const nextText = canonicalJson(manifestToV3(next));
+      manifests.put(nextText, MANIFEST_KEY);
       await done;
-      return next;
+      return { next, copy: savedCopy(nextText, sheetRecord) };
     });
-    return this.writeSummary(id, manifest);
+    if (written.copy !== null) this.bases.set(id, written.copy);
+    return this.writeSummary(id, written.next);
   }
 
-  private async readTexts(
-    id: string,
-  ): Promise<{ manifest: unknown; shards: ReadonlyMap<string, unknown> }> {
+  private async readTexts(id: string): Promise<{
+    manifest: unknown;
+    sheetRecord: unknown;
+    shards: ReadonlyMap<string, unknown>;
+  }> {
     return this.withWorld(id, async (db) => {
-      const transaction = db.transaction([MANIFEST_STORE, SHARD_STORE]);
+      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]));
       const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
+      const sheetRecord = sheetRecordIn(transaction);
       const store = transaction.objectStore(SHARD_STORE);
       const [keys, values] = await Promise.all([
         requestResult(store.getAllKeys()),
@@ -626,7 +715,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       ]);
       const shards = new Map<string, unknown>();
       keys.forEach((key, i) => shards.set(String(key), values[i]));
-      return { manifest: await manifest, shards };
+      return { manifest: await manifest, sheetRecord: await sheetRecord, shards };
     });
   }
 
@@ -637,7 +726,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return entry !== undefined;
   }
 
-  async read(id: string): Promise<Decoded<StoredWorld>> {
+  read(id: string): Promise<Decoded<StoredWorld>> {
+    return this.inTurn(id, () => this.readCopy(id));
+  }
+
+  private async readCopy(id: string): Promise<Decoded<StoredWorld>> {
     if (!(await this.listed(id))) {
       return {
         ok: false,
@@ -678,10 +771,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       }
     }
     if (issues.length > 0) return { ok: false, issues };
+    const copy = savedCopy(texts.manifest, texts.sheetRecord);
+    if (copy !== null) this.bases.set(id, copy);
     return { ok: true, value: { id, manifest: manifest.value, shards, notes } };
   }
 
   async remove(id: string): Promise<void> {
+    this.bases.delete(id);
     await deleteDatabase(this.factory, worldDatabaseName(id));
     await this.withIndex(async (db) => {
       const transaction = db.transaction(WORLD_INDEX_STORE, "readwrite");
@@ -690,7 +786,28 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     });
   }
 
+  private async storedCopy(
+    id: string,
+  ): Promise<{ readonly present: boolean; readonly moved: boolean }> {
+    const found = await this.withExistingWorld(id, async (db) => {
+      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE]));
+      const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
+      const sheetRecord = sheetRecordIn(transaction);
+      const manifestText = await manifest;
+      return {
+        present: manifestText !== undefined,
+        copy: savedCopy(manifestText, await sheetRecord),
+      };
+    });
+    return {
+      present: found?.present ?? false,
+      moved: movedSince(this.bases.get(id), found?.copy ?? null),
+    };
+  }
+
   async tombstone(id: string): Promise<void> {
+    const stored = await this.inTurn(id, () => this.storedCopy(id).catch(() => null));
+    if (stored?.moved === true) throw new WorldSavedElsewhere(id);
     await this.withDeletedWorlds(async (db) => {
       const transaction = db.transaction(DELETED_WORLDS_STORE, "readwrite");
       transaction.objectStore(DELETED_WORLDS_STORE).put({ id });

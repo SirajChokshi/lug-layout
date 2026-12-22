@@ -82,6 +82,7 @@ import {
   WORLD_REPOSITORY,
   WORLD_SAVES,
   WorldNotStored,
+  WorldSavedElsewhere,
   contentSha256,
   type IAssetCache,
   type IPersistenceRequests,
@@ -292,9 +293,14 @@ export function worldReadOnly(view: Pick<WorldSessionView, "readOnly" | "opening
 }
 
 export function readOnlyReason(
-  view: Pick<WorldSessionView, "opening">,
-): typeof REASON.readOnly | typeof REASON.stillOpening {
-  return view.opening === null ? REASON.readOnly : REASON.stillOpening;
+  view: Pick<WorldSessionView, "opening" | "savedElsewhere">,
+): typeof REASON.readOnly | typeof REASON.stillOpening | typeof REASON.savedElsewhere {
+  if (view.opening !== null) return REASON.stillOpening;
+  return view.savedElsewhere ? REASON.savedElsewhere : REASON.readOnly;
+}
+
+function savedElsewhereText(name: string): string {
+  return `Another tab saved a newer copy of "${name}", so this tab stopped saving and left that copy as it is. Export this tab's edits to keep them, or open the newer copy.`;
 }
 
 export interface WorldSessionView {
@@ -307,6 +313,7 @@ export interface WorldSessionView {
   readonly storageError: string | null;
   readonly storageWarnings: ReadonlyArray<string>;
   readonly readOnly: boolean;
+  readonly savedElsewhere: boolean;
   readonly unsavedEdits: boolean;
   readonly openingFile: WorldFileOpeningView | null;
   readonly worldRetry: WorldRetryView | null;
@@ -1045,6 +1052,7 @@ export class WorldSession implements IWorldSession {
     storageError: null,
     storageWarnings: [],
     readOnly: false,
+    savedElsewhere: false,
     unsavedEdits: false,
     openingFile: null,
     worldRetry: null,
@@ -1552,6 +1560,16 @@ export class WorldSession implements IWorldSession {
       this.syncUnsaved();
       landed = restored ? "restored" : "stored";
     } catch (error) {
+      if (error instanceof WorldSavedElsewhere) {
+        this.dirty.restore(change);
+        this.cameraDirty ||= cameraWasDirty;
+        this.consistsDirty ||= consistsWereDirty;
+        this.notesDirty ||= notesWereDirty;
+        this.documentDirty ||= documentWasDirty;
+        this.plansDirty ||= plansWereDirty;
+        await this.meetNewerSave(current);
+        return;
+      }
       this.dirty.restore(change);
       this.cameraDirty ||= cameraWasDirty;
       this.consistsDirty ||= consistsWereDirty;
@@ -1627,7 +1645,7 @@ export class WorldSession implements IWorldSession {
         return false;
       }
       if (this.state.readOnly) {
-        reportRefused(this.outcomes, SAVE, reasonFor(REASON.readOnly), "document");
+        reportRefused(this.outcomes, SAVE, reasonFor(readOnlyReason(this.state)), "document");
         return false;
       }
       const reported = this.savedReports;
@@ -1711,6 +1729,10 @@ export class WorldSession implements IWorldSession {
     let unstoredModels: ReadonlyArray<string> = [];
     try {
       const check = await this.repository.checkStored(id, this.ownModels());
+      if (check.savedElsewhere === true) {
+        await this.meetNewerSave(current);
+        return null;
+      }
       const cleared = !check.listed || !check.manifest;
       if (cleared && (await this.deletedWorld(id))) {
         this.stopWatchingStoredCopy();
@@ -1770,6 +1792,10 @@ export class WorldSession implements IWorldSession {
       this.syncUnsaved();
       return note;
     } catch (error) {
+      if (error instanceof WorldSavedElsewhere) {
+        await this.meetNewerSave(current);
+        return null;
+      }
       this.copyLost = true;
       this.unstoredModels = unstoredModels;
       this.saveFailed = true;
@@ -1841,7 +1867,9 @@ export class WorldSession implements IWorldSession {
             "this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
           );
         }
+        const wasStale = this.state.savedElsewhere;
         await this.loadWorld(id);
+        if (wasStale) this.update({ readOnly: !this.lease?.exclusive });
         await this.refreshWorlds();
         this.reportOpened(
           FILE_ACTIONS["discarding the unsaved edits"],
@@ -2065,9 +2093,30 @@ export class WorldSession implements IWorldSession {
     this.copyLost = false;
     this.openingModels = null;
     this.openedWhenIn = null;
-    this.update({ fileError: null, opening: null, storageWarnings: [] });
+    this.update({ fileError: null, opening: null, storageWarnings: [], savedElsewhere: false });
     this.syncUnsaved();
     this.watchStoredCopy();
+  }
+
+  private async meetNewerSave(current: OpenWorld): Promise<void> {
+    const { id } = current;
+    if (id === null || this.current?.id !== id) return;
+    if (!this.unsavedContent() && !this.sheetSetsUnsaved() && !this.saveFailed) {
+      await this.loadWorld(id, "reloaded").catch(() => {
+        this.holdNewerSave(current);
+      });
+      return;
+    }
+    this.holdNewerSave(current);
+  }
+
+  private holdNewerSave(current: OpenWorld): void {
+    const fileError = savedElsewhereText(current.name);
+    this.lastSaveError = fileError;
+    this.setWorldView(current, { save: "failed" });
+    this.update({ savedElsewhere: true, readOnly: true, fileError });
+    this.syncUnsaved();
+    reportRefused(this.outcomes, SAVE, reasonFor(REASON.savedElsewhere), "document");
   }
 
   private warnWhileOpen(warning: string): void {
@@ -2118,6 +2167,11 @@ export class WorldSession implements IWorldSession {
       if (this.unstoredSheetSets?.worldId === worldId) this.sheetSetsStored(this.unstoredSheetSets);
       return true;
     } catch (error) {
+      const current = this.current;
+      if (error instanceof WorldSavedElsewhere && current?.id === worldId) {
+        this.holdNewerSave(current);
+        return false;
+      }
       if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, error);
       return false;
     } finally {
@@ -2688,6 +2742,11 @@ export class WorldSession implements IWorldSession {
           try {
             await this.forgetWorld(id);
           } catch (error) {
+            const open = this.current;
+            if (error instanceof WorldSavedElsewhere && open?.id === id) {
+              await this.meetNewerSave(open);
+              throw new Error(savedElsewhereText(open.name), { cause: error });
+            }
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
             throw error;
           }
@@ -3502,10 +3561,8 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (!current?.id || current.name === name) return null;
     try {
-      const stored = await this.repository.read(current.id);
-      if (!stored.ok) throw new Error(issueText(stored.issues));
       await this.repository.save(current.id, {
-        header: { ...worldHeader(stored.value.manifest), name },
+        header: { ...this.header(current), name },
         put: [],
         drop: [],
         putNotes: [],
