@@ -27308,6 +27308,45 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   });
 }, 120_000);
 
+it("opens another world with nothing held when a placement click waits with a follow-up click queued behind it", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend } = await startEditor([], gate, [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+
+  placerNow(editor, backend)(BASEPLATE, 640, 640);
+  backend.aim(1280, 640);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(gate.held).toBe(1));
+  const whileWaiting = { pendingItem: editor.snapshot().pendingItem, ...queuedOf(editor) };
+  expect(await editor.newWorld("Other")).toBe(true);
+  const opened = editor.snapshot();
+  gate.open();
+  await settledChoice(editor);
+  const settled = editor.snapshot();
+
+  expect({
+    whileWaiting,
+    opened: { mode: opened.mode, activeItem: opened.activeItem, pendingItem: opened.pendingItem },
+    settled: {
+      mode: settled.mode,
+      activeItem: settled.activeItem,
+      pendingItem: settled.pendingItem,
+      ...queuedOf(editor),
+    },
+    placed: posesOf(editor),
+  }).toEqual({
+    whileWaiting: {
+      pendingItem: BASEPLATE,
+      queuedPlacement: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
+    },
+    opened: { mode: "select", activeItem: null, pendingItem: null },
+    settled: { mode: "select", activeItem: null, pendingItem: null, queuedPlacement: null },
+    placed: [],
+  });
+}, 120_000);
+
 it("lists the held item's parts that have no connector record, and why, and still places it", async () => {
   const { editor, backend } = await startEditor(
     [],
