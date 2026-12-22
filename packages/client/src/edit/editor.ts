@@ -6842,6 +6842,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dropTrackEnd(): boolean {
+    if (this.state.mode === "track" && this.tracks.dragging()) {
+      this.tracks.interruptDrag();
+      this.update(this.tracks.view());
+      this.repaintTrackPreview();
+      return true;
+    }
     if (this.state.mode !== "track" || !this.tracks.dropExtension()) return false;
     this.repaintTrackPreview();
     return true;
@@ -13080,11 +13086,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   cancelGesture(): void {
     this.railDragging = false;
-    if (this.state.mode === "track" && this.tracks.dragging()) {
-      this.tracks.interruptDrag();
-      this.update(this.tracks.view());
-      this.repaintTrackPreview();
-    }
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();

@@ -188,7 +188,10 @@ test("Esc during a track stroke clears the stroke and keeps the track tool, so t
   await expect(editor.root).toHaveAttribute("data-mode", "track");
   expect((await editor.trackCounts()).pieces).toBe(0);
 
-  const next = await editor.dragTrack({ x: -STRAIGHT_RUN_LDU / 2, z: 320 }, { x: STRAIGHT_RUN_LDU / 2, z: 320 });
+  const next = await editor.dragTrack(
+    { x: -STRAIGHT_RUN_LDU / 2, z: 320 },
+    { x: STRAIGHT_RUN_LDU / 2, z: 320 },
+  );
   expect(next.pieces).toBeGreaterThan(0);
   await expect(editor.root).toHaveAttribute("data-mode", "track");
 

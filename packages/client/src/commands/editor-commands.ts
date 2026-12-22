@@ -1690,7 +1690,8 @@ export function runEditorAction(
     case "cancel": {
       const snapshot = editor.snapshot();
       const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
-      if (stroking || !editor.cancelImport()) editor.cancelGesture();
+      if (stroking) editor.dropTrackEnd();
+      else if (!editor.cancelImport()) editor.cancelGesture();
       return;
     }
     case "select-tool": {
