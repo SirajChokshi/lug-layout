@@ -39072,6 +39072,48 @@ it("refuses to move a group where nothing on the chosen level lies under the poi
   expect(aimAt(30 * STUD, 0)).toEqual({ y: MIDDLE_PLATES, onLevel: false });
 }, 180_000);
 
+it("refuses a group moved onto the top of a user's own part on another level, and moves it onto the table", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const tower = await importUserFile(editor, "my-tower.ldr", brickStackFile("my-tower.ldr", 4));
+  await place(brick, 0, 0);
+  await place(brick, 0, 10 * STUD);
+  await place(tower, 20 * STUD, 0);
+  await place(tower, 20 * STUD, 10 * STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(0);
+  boxSelect(editor, backend, [-3 * STUD, -2 * STUD], [3 * STUD, 12 * STUD]);
+  const moveTo = (x: number, z: number) => {
+    backend.aim(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+    return gesture;
+  };
+  const ontoTower = moveTo(20 * STUD, 0);
+  const ontoTable = moveTo(-20 * STUD, 0);
+  const table = heights.levels()?.rows.find((row) => row.plates === 0)?.text;
+
+  expect(ontoTower).toMatchObject({
+    kind: "move",
+    models: 2,
+    refusal: `Nothing on ${table} under the pointer`,
+  });
+  expect(ontoTable).toMatchObject({ kind: "move", models: 2, refusal: null });
+}, 180_000);
+
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
   const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
     LOCOMOTIVE.slice(4),
