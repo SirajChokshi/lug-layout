@@ -1,4 +1,6 @@
 import { allocationWindows } from "@brr/config/allocation";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
 import {
   OUTLINE_BOX_FLOATS,
   TrackClearance,
@@ -10,6 +12,8 @@ import { planeHypot, planeHypotInto } from "@brr/math";
 import { expect, it } from "vitest";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
+
+await layoutKernelForTests();
 
 const WARMUP_WINDOWS = 2;
 const WINDOW_CALLS = 10_000;

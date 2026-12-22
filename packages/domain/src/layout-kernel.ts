@@ -1,4 +1,5 @@
 import { isRot90, type Pose16 } from "@brr/math";
+import { installTrackDrag } from "./kernel-track-drag.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -310,6 +311,8 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
   words[at + NETWORK_POSITION_WORDS] = pose.heading;
 }
 const NO_RUN = 0xffffffff;
+const DRAG_CHANNEL = 0xfffffffe;
+const DRAG_BLOCKER = 3;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
@@ -1355,6 +1358,7 @@ export class LayoutKernel {
       );
     }
     this.plugins = this.listPlugins();
+    installTrackDrag(this);
   }
 
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
@@ -1830,6 +1834,95 @@ export class LayoutKernel {
       default:
         throw this.failure(status);
     }
+  }
+
+  trackDrag(
+    op: number,
+    kit: number,
+    clearance: number,
+    studlessTops: number,
+    startHeading: number,
+    finalHeading: number,
+    startOwner: number,
+    goalOwner: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    this.floatsView(floatCount).set(floats.subarray(0, floatCount));
+    const length = 3 + wordCount;
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = op;
+    memory[at + 2] = floatCount;
+    for (let k = 0; k < wordCount; k++) memory[at + 3 + k] = words[k] ?? 0;
+    const status = this.exports.brr_layout_closure_begin(
+      kit,
+      clearance,
+      studlessTops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      length,
+    );
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  trackDragBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
+    const length = 3 + wordCount;
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = DRAG_BLOCKER;
+    memory[at + 2] = floatCount;
+    for (let k = 0; k < wordCount; k++) memory[at + 3 + k] = words[k] ?? 0;
+    const status = this.exports.brr_layout_closure_begin(
+      0,
+      clearance,
+      joinedIn,
+      heading,
+      0,
+      0,
+      0,
+      length,
+    );
+    if (status < 0) throw this.failure(status);
+    return this.closureBlocker();
+  }
+
+  trackDragStep(handle: number): number {
+    const status = this.exports.brr_layout_closure_advance(handle, 0);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  trackDragAnswer(handle: number, yes: boolean, skips: Int32Array, skipCount: number): void {
+    const at = this.exports.brr_layout_words(1 + skipCount) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    memory[at] = skipCount;
+    for (let k = 0; k < skipCount; k++) memory[at + 1 + k] = skips[k] ?? 0;
+    const status = this.exports.brr_layout_closure_answer(handle, yes ? 1 : 0);
+    if (status < 0) throw this.failure(status);
+  }
+
+  trackOut(): Int32Array {
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    return this.memoryInts().subarray(at);
   }
 
   closureRun(): number[] {

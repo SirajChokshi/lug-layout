@@ -54,21 +54,45 @@ fn names_frames_within(algebraic: &Algebraic, frames: usize) -> bool {
         .all(|&frame| usize::from(frame) < frames)
 }
 
-struct Job {
-    kit: u32,
-    clearance: u32,
-    studless_tops: u32,
-    closure: ClearClosure,
+pub(crate) struct Job {
+    pub(crate) kit: u32,
+    pub(crate) clearance: u32,
+    pub(crate) studless_tops: u32,
+    pub(crate) work: Work,
+}
+
+pub(crate) enum Work {
+    Closure(ClearClosure),
+    Drag(crate::drag::Drag),
 }
 
 #[derive(Default)]
 pub struct Tracks {
-    clearances: Vec<Option<Clearance>>,
-    kits: Vec<Option<KitFrames>>,
-    jobs: Vec<Option<Job>>,
+    pub(crate) clearances: Vec<Option<Clearance>>,
+    pub(crate) kits: Vec<Option<KitFrames>>,
+    pub(crate) jobs: Vec<Option<Job>>,
+    pub(crate) query: crate::drag::QueryScratch,
 }
 
-fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
+pub(crate) fn taken<T>(
+    slots: &mut [Option<T>],
+    first: u32,
+    second: u32,
+) -> Option<(&mut T, &mut T)> {
+    let (a, b) = (first as usize, second as usize);
+    if a == b || a >= slots.len() || b >= slots.len() {
+        return None;
+    }
+    if a < b {
+        let (low, high) = slots.split_at_mut(b);
+        Some((low.get_mut(a)?.as_mut()?, high.first_mut()?.as_mut()?))
+    } else {
+        let (low, high) = slots.split_at_mut(a);
+        Some((high.first_mut()?.as_mut()?, low.get_mut(b)?.as_mut()?))
+    }
+}
+
+pub(crate) fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
     match slots.iter().position(Option::is_none) {
         Some(free) => {
             slots[free] = Some(value);
@@ -81,7 +105,7 @@ fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
     }
 }
 
-fn get<T>(slots: &[Option<T>], handle: u32) -> Option<&T> {
+pub(crate) fn get<T>(slots: &[Option<T>], handle: u32) -> Option<&T> {
     slots.get(handle as usize).and_then(Option::as_ref)
 }
 
@@ -302,6 +326,10 @@ impl State {
         FIT_MISS_FOUND
     }
 
+    pub(crate) fn drag_channel(&self, words: usize) -> bool {
+        crate::drag::opens(self.words.get(..words).unwrap_or(&[]))
+    }
+
     pub fn clearance_new(&mut self) -> i32 {
         slot(&mut self.tracks.clearances, Clearance::default())
     }
@@ -421,6 +449,9 @@ impl State {
     }
 
     pub fn closure_begin(&mut self, begin: Begin) -> i32 {
+        if self.drag_channel(begin.words) {
+            return self.drag_begin(begin);
+        }
         let Some(kit) = get(&self.tracks.kits, begin.kit) else {
             return UNKNOWN_KIT;
         };
@@ -461,13 +492,29 @@ impl State {
             kit: begin.kit,
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
-            closure: ClearClosure::new(ends, algebraic),
+            work: Work::Closure(ClearClosure::new(ends, algebraic)),
         };
         slot(&mut self.tracks.jobs, job)
     }
 
     pub fn closure_drop(&mut self, handle: u32) {
-        if let Some(entry) = self.tracks.jobs.get_mut(handle as usize) {
+        let Tracks {
+            clearances, jobs, ..
+        } = &mut self.tracks;
+        if let Some(entry) = jobs.get_mut(handle as usize) {
+            if let Some(Job {
+                clearance,
+                work: Work::Drag(drag),
+                ..
+            }) = entry
+            {
+                if let Some(held) = clearances
+                    .get_mut(*clearance as usize)
+                    .and_then(Option::as_mut)
+                {
+                    drag.release(held);
+                }
+            }
             *entry = None;
         }
     }
@@ -480,8 +527,15 @@ impl State {
             .and_then(Option::as_mut)
         {
             None => UNKNOWN_CLOSURE,
-            Some(job) => {
-                if job.closure.answer(supported) {
+            Some(Job {
+                work: Work::Drag(_),
+                ..
+            }) => self.drag_answer(handle, supported),
+            Some(Job {
+                work: Work::Closure(closure),
+                ..
+            }) => {
+                if closure.answer(supported) {
                     0
                 } else {
                     NOTHING_ASKED
@@ -495,9 +549,13 @@ impl State {
             clearances,
             kits,
             jobs,
+            ..
         } = &mut self.tracks;
         let Some(job) = jobs.get_mut(handle as usize).and_then(Option::as_mut) else {
             return UNKNOWN_CLOSURE;
+        };
+        let Work::Closure(closure) = &mut job.work else {
+            return self.drag_advance(handle);
         };
         let Some(kit) = get(kits, job.kit) else {
             return UNKNOWN_KIT;
@@ -509,9 +567,7 @@ impl State {
             return UNKNOWN_CLEARANCE;
         };
         let mut left = budget;
-        let step = job
-            .closure
-            .advance(kit, clearance, studless_tops, &mut left);
+        let step = closure.advance(kit, clearance, studless_tops, &mut left);
         self.out.clear();
         match step {
             Step::Pending => CLOSURE_PENDING,

@@ -9,6 +9,7 @@ pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
 pub mod polygon;
+pub mod stroke;
 pub mod studded_top;
 pub mod wide;
 
