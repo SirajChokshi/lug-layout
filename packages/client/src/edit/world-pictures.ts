@@ -182,6 +182,8 @@ export class WorldPictures implements IWorldPictures {
       const thumbnail = await this.catalog.instancesThumbnail(instances, false);
       const url = await this.renderer.renderThumbnail(thumbnail);
       if (pending.cancelled) return null;
+      const kept = storedPicture(await this.repository.picture(id).catch(() => null));
+      if (pending.cancelled || (kept !== null && kept.savedAt > pending.savedAt)) return null;
       await this.repository
         .putPicture(id, { savedAt: pending.savedAt, url })
         .catch(() => undefined);

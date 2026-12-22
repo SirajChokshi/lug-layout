@@ -3711,11 +3711,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.piecesGhost(lifted, ORIGIN_FRAME);
   }
 
-  laidInstances(): ChunkInstances {
-    return this.piecesGhost(
-      Array.from({ length: this.layout.count }, (_, placement) => this.laidPiece(placement)),
-      ORIGIN_FRAME,
-    );
+  laidInstances(visibility: Pick<LayerTable, "isHidden">): ChunkInstances {
+    const shown: TrackPieceAt[] = [];
+    for (let placement = 0; placement < this.layout.count; placement++) {
+      if (!visibility.isHidden(this.layout.layer(placement))) shown.push(this.laidPiece(placement));
+    }
+    return this.piecesGhost(shown, ORIGIN_FRAME);
   }
 
   piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PieceFrame): ChunkInstances {

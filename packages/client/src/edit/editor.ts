@@ -15133,7 +15133,7 @@ export class Editor implements IEditor, IEditedWorld {
           handle.rot,
         ),
       );
-    const laid = this.trackWorld.drawing()?.laidInstances();
+    const laid = this.trackWorld.laidInstances();
     if (laid && laid.count > 0) members.push(ghostMember(laid, 0, 0, 0, 0));
     for (const { instances, x, z } of this.railYard.standingGhosts()) {
       members.push(ghostMember(instances, x, 0, z, 0));

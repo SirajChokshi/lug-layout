@@ -12,7 +12,7 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER, WORLD_SESSION } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import type { IEditor } from "./editor.ts";
+import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeadlessBackend, NO_LOOK } from "./headless-editor.test-support.ts";
 
@@ -386,6 +386,7 @@ it("takes a world's picture scene only when its picture is drawn, not on every s
   expect(await on.editor.newWorld("Garden")).toBe(true);
   const garden = await saved(on, "Garden");
   await on.editor.worldPicture(garden.id);
+  if (!(on.editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const snapshots = vi.spyOn(on.editor, "pictureMembers");
   await place(on, "ldraw:3811@2", 0, 0);
   await saved(on, "Garden");
@@ -394,4 +395,26 @@ it("takes a world's picture scene only when its picture is drawn, not on every s
   expect(snapshots).not.toHaveBeenCalled();
   expect(await on.editor.worldPicture(latest.id)).not.toBeNull();
   expect(snapshots).toHaveBeenCalledTimes(1);
+}, 120_000);
+
+it("draws the picture of the world reopened at startup", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  await place(first, "ldraw:3811@2", 0, 0);
+  const garden = await saved(first, "Garden");
+  await first.editor.worldPicture(garden.id);
+  await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
+
+  const second = await tab(origin);
+  await vi.waitFor(() => expect(second.editor.snapshot().worlds.length).toBeGreaterThan(0), {
+    timeout: 30_000,
+  });
+  const repository = second.container.get(WORLD_REPOSITORY);
+  expect((await repository.list())[0]?.id).toBe(garden.id);
+  await vi.waitFor(
+    async () =>
+      expect(storedPicture(await repository.picture(garden.id))?.savedAt).toBe(garden.savedAt),
+    { timeout: 30_000 },
+  );
 }, 120_000);
