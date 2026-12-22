@@ -102,7 +102,7 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, chunkOfAt } from "@brr/math";
+import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
@@ -150,6 +150,7 @@ import {
   ISSUE_RENDER_ORDER,
   NOTE_FILL_RENDER_ORDER,
   PART_RENDER_ORDER,
+  PLAN_TABLE_BODY_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
@@ -367,8 +368,14 @@ const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
-const PLAN_TABLE_EDGE_LIGHT = new Color(0xffffff);
-const PLAN_TABLE_EDGE_LIGHTEN = 0.35;
+const PLAN_TABLE_RIM_LIGHT = new Color(0xf3e6cc);
+const PLAN_TABLE_RIM_LIGHTEN = 0.55;
+const PLAN_TABLE_BODY_SHADE = 0.55;
+const PLAN_TABLE_EDGE_SHADE = 0.35;
+const PLAN_TABLE_RIM_LDU = 2 * STUD_LDU;
+const PLAN_TABLE_BODY_LDU = 5 * PLATE_LDU;
+const PLAN_TABLE_SHADOW_LDU = 1.5 * STUD_LDU;
+const PLAN_TABLE_SHADOW_OPACITY = 0.45;
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -506,6 +513,103 @@ function planTableTop(
     (table.minZ + table.maxZ) / 2 - anchorZ,
   );
   mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
+  mesh.name = "plan-table-top";
+  return mesh;
+}
+
+function planTableBody(table: WorldBox, anchorX: number, anchorZ: number, color: number): Mesh {
+  const thick = Math.min(PLAN_TABLE_BODY_LDU, table.maxY - table.minY);
+  const geometry = new BoxGeometry(table.maxX - table.minX, thick, table.maxZ - table.minZ);
+  const mesh = new Mesh(
+    geometry,
+    new MeshBasicNodeMaterial({ color, depthTest: false, depthWrite: false }),
+  );
+  mesh.position.set(
+    (table.minX + table.maxX) / 2 - anchorX,
+    table.maxY - thick / 2,
+    (table.minZ + table.maxZ) / 2 - anchorZ,
+  );
+  mesh.renderOrder = PLAN_TABLE_BODY_RENDER_ORDER;
+  mesh.name = "plan-table-body";
+  return mesh;
+}
+
+function planTableShadow(table: WorldBox, anchorX: number, anchorZ: number): Mesh {
+  const grow = PLAN_TABLE_SHADOW_LDU;
+  const geometry = new PlaneGeometry(
+    table.maxX - table.minX + 2 * grow,
+    table.maxZ - table.minZ + 2 * grow,
+  );
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new Mesh(
+    geometry,
+    new MeshBasicNodeMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: PLAN_TABLE_SHADOW_OPACITY,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+  mesh.position.set(
+    (table.minX + table.maxX) / 2 - anchorX + grow / 2,
+    table.maxY,
+    (table.minZ + table.maxZ) / 2 - anchorZ + grow / 2,
+  );
+  mesh.renderOrder = PLAN_TABLE_BODY_RENDER_ORDER;
+  mesh.name = "plan-table-shadow";
+  return mesh;
+}
+
+function planTableRim(table: WorldBox, anchorX: number, anchorZ: number, color: number): Mesh {
+  const minX = table.minX - anchorX;
+  const minZ = table.minZ - anchorZ;
+  const maxX = table.maxX - anchorX;
+  const maxZ = table.maxZ - anchorZ;
+  const rim = Math.min(PLAN_TABLE_RIM_LDU, (maxX - minX) / 4, (maxZ - minZ) / 4);
+  const strips = [
+    minX,
+    minZ,
+    maxX,
+    minZ + rim,
+    minX,
+    maxZ - rim,
+    maxX,
+    maxZ,
+    minX,
+    minZ + rim,
+    minX + rim,
+    maxZ - rim,
+    maxX - rim,
+    minZ + rim,
+    maxX,
+    maxZ - rim,
+  ];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let s = 0; s < strips.length; s += RECT_CORNERS) {
+    const x0 = strips[s] ?? 0;
+    const z0 = strips[s + 1] ?? 0;
+    const x1 = strips[s + 2] ?? 0;
+    const z1 = strips[s + 3] ?? 0;
+    const base = positions.length / 3;
+    positions.push(x0, table.maxY, z0, x1, table.maxY, z0, x1, table.maxY, z1, x0, table.maxY, z1);
+    indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+  const geometry = new LineGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  const mesh = new Mesh(
+    geometry,
+    new MeshBasicNodeMaterial({
+      color,
+      side: DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
+  mesh.name = "plan-table-rim";
   return mesh;
 }
 
@@ -547,7 +651,7 @@ function planTableEdge(
       y,
       minZ,
     ],
-    new Color(srgb).lerp(PLAN_TABLE_EDGE_LIGHT, PLAN_TABLE_EDGE_LIGHTEN).getHex(),
+    new Color(srgb).multiplyScalar(PLAN_TABLE_EDGE_SHADE).getHex(),
   );
   edge.renderOrder = STAGE_EXTENT_RENDER_ORDER;
   return edge;
@@ -3106,6 +3210,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);
     }
+    this.ground.carryPlanTables(overlays.some((overlay) => overlay.tables.length > 0));
   }
 
   private planTableMaterial(srgb: number): MeshBasicNodeMaterial {
@@ -3175,7 +3280,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const srgb = table.srgb ?? TABLE_COLOR;
       const material = tableMaterials.get(srgb) ?? this.planTableMaterial(srgb);
       tableMaterials.set(srgb, material);
-      group.add(planTableTop(table, x, z, material), planTableEdge(table, x, z, srgb));
+      group.add(
+        planTableShadow(table, x, z),
+        planTableBody(table, x, z, new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE).getHex()),
+        planTableTop(table, x, z, material),
+        planTableRim(
+          table,
+          x,
+          z,
+          new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN).getHex(),
+        ),
+        planTableEdge(table, x, z, srgb),
+      );
     }
     const obstacleMaterial = translucent(OBSTACLE_COLOR, OBSTACLE_OPACITY);
     for (const obstacle of overlay.obstacles) group.add(boxMesh(obstacle, x, z, obstacleMaterial));
