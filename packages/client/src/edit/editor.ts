@@ -4084,9 +4084,6 @@ export class Editor implements IEditor, IEditedWorld {
   });
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
-  private tipAimSource = "";
-  private tipAimOnto = -1;
-  private tipAimWanted = UPRIGHT;
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
@@ -7218,7 +7215,7 @@ export class Editor implements IEditor, IEditedWorld {
     const held = this.frameVariants.sourceOf(placeable.id);
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
-    const wanted = this.wantedTip(source, family?.model ?? model);
+    const wanted = this.wantedTip(family?.model ?? model);
     if (wanted === (family?.orientation ?? UPRIGHT)) return false;
     const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
     if (item === null) return false;
@@ -7226,14 +7223,10 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private wantedTip(source: string, model: ModelConnectors): number {
+  private wantedTip(model: ModelConnectors): number {
     const onto = this.aimedSearchId();
-    if (source === this.tipAimSource && onto === this.tipAimOnto) return this.tipAimWanted;
     const tip = onto === -1 ? null : this.holePins.tip(model, onto);
-    this.tipAimSource = source;
-    this.tipAimOnto = onto;
-    this.tipAimWanted = tip === null || keepsUpright(tip) ? UPRIGHT : tip;
-    return this.tipAimWanted;
+    return tip === null || keepsUpright(tip) ? UPRIGHT : tip;
   }
 
   private aimedSearchId(): number {
