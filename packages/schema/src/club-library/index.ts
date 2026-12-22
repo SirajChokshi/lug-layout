@@ -8,7 +8,6 @@ export const ClubEntry = v.strictObject({
   path: v.pipe(v.string(), v.minLength(1)),
   kind: v.picklist(["model", "kit"]),
   sha256: Sha256,
-  earlier: v.array(Sha256),
   updated: v.boolean(),
 });
 export type ClubEntry = v.InferOutput<typeof ClubEntry>;

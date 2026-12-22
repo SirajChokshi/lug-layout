@@ -74,7 +74,7 @@ it("opens a club folder as its members' models, each built with the submodels it
   );
 });
 
-it("marks a member's model updated when its folder is read again with a new version of it or of a submodel it uses, and keeps the earlier version", async () => {
+it("marks a member's model updated when its folder is read again with a new version of it or of a submodel it uses", async () => {
   const club = await openApp(new IDBFactory());
   const first = {
     "Alice/shed.ldr": SHED,
@@ -89,17 +89,12 @@ it("marks a member's model updated when its folder is read again with a new vers
     folder({ ...first, "Alice/roof.ldr": ROOF.replace("1 15", "1 14") }),
   );
   const after = new Map(club.view().items.map((item) => [item.path, item]));
-  expect(after.get("Alice/shed.ldr")).toMatchObject({
-    updated: true,
-    earlier: [before?.sha256],
-  });
-  expect(after.get("Shared/module-base.ldr")).toMatchObject({ updated: false, earlier: [] });
+  expect(after.get("Alice/shed.ldr")?.updated).toBe(true);
+  expect(after.get("Alice/shed.ldr")?.sha256).not.toBe(before?.sha256);
+  expect(after.get("Shared/module-base.ldr")?.updated).toBe(false);
 
   await club.pick("Alice/shed.ldr");
-  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")).toMatchObject({
-    updated: false,
-    earlier: [before?.sha256],
-  });
+  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(false);
 });
 
 it("keeps two submodels of one name from different folders apart inside one model", async () => {

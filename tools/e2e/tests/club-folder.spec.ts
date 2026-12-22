@@ -57,7 +57,7 @@ async function openClubFolder(page: Page, folder: string): Promise<void> {
   await expect(page.locator(".club-library")).toBeVisible();
 }
 
-test("a club folder opens as a Club section of the library, its model built from the submodels beside it is placed, and reading the folder again updates the placed copy", async ({
+test("a club folder opens as a Club section of the library, its model built from the submodels beside it is placed, and reading the folder again marks it updated so the editor's update offer swaps the placed copy", async ({
   page,
 }) => {
   const root = test.info().outputPath("club");
@@ -89,7 +89,13 @@ test("a club folder opens as a Club section of the library, its model built from
   await expect(club.locator('[data-club-path="Bob/signal-cabin.ldr"]')).not.toContainText(
     "Updated",
   );
-  await shed.locator('[data-action="update-club-copies"]').click();
+  await shed.locator("[data-club-item]").click();
+  const offer = page
+    .locator('[data-action="replace-placed-copies"], [data-action="update-placed-copies"]')
+    .filter({ visible: true })
+    .first();
+  await expect(offer).toBeVisible({ timeout: 120_000 });
+  await offer.click();
   await expect
     .poll(async () => (await editor.poses())[0]?.item, { timeout: 120_000 })
     .not.toBe(first);

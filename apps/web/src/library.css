@@ -1267,14 +1267,7 @@
   grid-column: 1 / -1;
 }
 
-.club-row > [data-action="update-club-copies"] {
-  grid-column: 2;
-  justify-self: start;
-  min-height: var(--control-height-sm);
-}
-
-.club-actions > button,
-.club-row > button:not(.palette-kit) {
+.club-actions > button {
   padding: 0 var(--space-3);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);

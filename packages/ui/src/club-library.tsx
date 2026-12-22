@@ -39,25 +39,14 @@ function ClubRow({
   const id = `${IMPORT_PREFIX}${item.sha256}`;
   const catalogued =
     item.kind === "model" ? snapshot.catalog.find((known) => known.id === id) : undefined;
-  const earlier = item.earlier
-    .map((sha) => `${IMPORT_PREFIX}${sha}`)
-    .filter((old) => snapshot.catalog.some((known) => known.id === old));
-  const hold = async (): Promise<string | null> => {
+  const hold = async (): Promise<void> => {
     const picked = await club.pick(item.path);
-    if (picked === null) return null;
-    if (picked.kind === "kit") {
-      await editor.addToWorld({ name: picked.name, bytes: picked.bytes });
-      return null;
-    }
-    const imported = await editor.importModelFiles([
-      { name: picked.name, read: () => Promise.resolve(picked.bytes) },
-    ]);
-    return imported.offered > 0 ? id : null;
-  };
-  const update = async (timeMs: number): Promise<void> => {
-    const fresh = await hold();
-    if (fresh === null) return;
-    for (const old of earlier) editor.replaceCopiesWith(old, fresh, timeMs);
+    if (picked === null) return;
+    if (picked.kind === "kit") await editor.addToWorld({ name: picked.name, bytes: picked.bytes });
+    else
+      await editor.importModelFiles([
+        { name: picked.name, read: () => Promise.resolve(picked.bytes) },
+      ]);
   };
   return (
     <li className="club-row" data-club-path={item.path}>
@@ -74,17 +63,6 @@ function ClubRow({
         <span className="palette-kit-name">{item.name}</span>
         <span className="palette-kit-meta">{metaOf(item, catalogued)}</span>
       </button>
-      {earlier.length > 0 && (
-        <button
-          type="button"
-          data-action="update-club-copies"
-          disabled={snapshot.readOnly}
-          title={`Replace the placed copies of the earlier ${item.name}`}
-          onClick={(event) => void update(event.timeStamp)}
-        >
-          Update copies
-        </button>
-      )}
     </li>
   );
 }

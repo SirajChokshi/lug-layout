@@ -49,7 +49,6 @@ const MODEL = /\.(?:ldr|mpd|io)$/iu;
 const KIT = /\.(?:brr|brrplan)\.zip$/iu;
 const LDRAW = /\.(?:ldr|mpd|dat)$/iu;
 const AUTHOR = /^\s*0\s+Author:\s*(.+?)\s*$/imu;
-const EARLIER_KEPT = 8;
 const EMPTY: ClubLibraryView = { folder: null, items: [], problem: null };
 
 function basenameOf(path: string): string {
@@ -75,19 +74,9 @@ function kindOf(path: string): ClubEntry["kind"] | null {
   return KIT.test(path) ? "kit" : null;
 }
 
-function earlierOf(
-  before: ClubEntry | undefined,
-  sha256: string,
-): Pick<ClubEntry, "earlier" | "updated"> {
-  if (before === undefined) return { earlier: [], updated: false };
-  if (before.sha256 === sha256) return { earlier: before.earlier, updated: before.updated };
-  return {
-    earlier: [before.sha256, ...before.earlier.filter((sha) => sha !== sha256)].slice(
-      0,
-      EARLIER_KEPT,
-    ),
-    updated: true,
-  };
+function changed(before: ClubEntry | undefined, sha256: string): boolean {
+  if (before === undefined) return false;
+  return before.sha256 === sha256 ? before.updated : true;
 }
 
 function itemsOf({ record, bytes }: StoredClubLibrary): ReadonlyArray<ClubItem> {
@@ -178,7 +167,7 @@ export class ClubLibraryService implements IClubLibrary {
           path: file.path,
           kind,
           sha256,
-          ...earlierOf(before.get(file.path), sha256),
+          updated: changed(before.get(file.path), sha256),
         });
       }
       if (entries.length === 0) {
