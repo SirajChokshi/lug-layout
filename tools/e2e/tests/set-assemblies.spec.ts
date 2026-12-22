@@ -13,7 +13,6 @@ const ORIGIN: LatticePoint = { x: 0, z: 0 };
 const PLATFORM_BRICKS = 1;
 const PLATFORM_PLATES = 1;
 const PLATES_PER_BRICK = 3;
-const RELOAD_TIMEOUT_MS = 150_000;
 
 function customPlatform(): string {
   return [
@@ -80,10 +79,10 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
   await expect(yours).not.toContainText("minifig");
   await expect(yours).not.toContainText(STATION);
 
-  await page.reload();
-  await expect(editor.root).toHaveAttribute("data-status", "ready", {
-    timeout: RELOAD_TIMEOUT_MS,
-  });
-  expect((await editor.poses()).find((pose) => pose.item === minifig.item)).toEqual(standing);
+  await editor.saved();
+  await editor.reload();
+  await expect
+    .poll(async () => (await editor.poses()).find((pose) => pose.item === minifig.item))
+    .toEqual(standing);
   await expect(recent).toContainText("2150 - minifig 2");
 });
