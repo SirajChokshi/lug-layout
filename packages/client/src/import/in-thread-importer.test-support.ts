@@ -9,6 +9,7 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  correctedPinnedOmr,
   layoutParts,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -675,6 +676,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      omrErrata: context.omrErrata,
       ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
@@ -693,7 +695,9 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+    const context = await this.loader.importContext("standard");
+    const corrected = await correctedPinnedOmr(text, context.omrErrata);
+    return layoutParts(await this.compiler(), fileName, corrected?.text ?? text);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -718,10 +722,13 @@ export class InThreadModelImporter implements IModelImporter {
   }
 }
 
-export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+export function wholeLibraryImporter(
+  loader: IPartBundleLoader,
+  connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
+): InThreadModelImporter {
   return new InThreadModelImporter(
     loader,
-    NO_CONNECTOR_RECORDS,
+    connectors,
     pinnedMirror,
     bundleFiles,
     pinnedArchive,

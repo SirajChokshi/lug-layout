@@ -163,8 +163,9 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.workers.layoutParts({ fileName, text });
+  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    const context = await this.loader.importContext(BLUEBRICK_LOD);
+    return this.workers.layoutParts({ fileName, text, omrErrata: context.omrErrata });
   }
 
   async studioSource(
@@ -239,6 +240,7 @@ export class WorkerModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      omrErrata: context.omrErrata,
     };
   }
 

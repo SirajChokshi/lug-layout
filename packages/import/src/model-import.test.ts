@@ -8,6 +8,7 @@ import {
   CONNECTOR_SOURCE,
   CONNECTOR_STATUS,
   ModelFile as ModelFileSchema,
+  PinnedOmrErrataFile,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
   SectionVocabularyFile,
@@ -176,17 +177,6 @@ interface BundledModel {
   };
 }
 
-function withBakedErrata(pinned: string, errata: ReadonlyArray<ModelErratum>): string {
-  const lines = pinned.split(/(?<=\n)/u);
-  for (const { line, from, to } of errata) {
-    const original = lines[line - 1] ?? "";
-    const content = original.replace(/\r?\n$/u, "");
-    expect(content, `the pinned line ${line} the bake corrected`).toBe(from);
-    lines[line - 1] = `${to}${original.slice(content.length)}`;
-  }
-  return lines.join("");
-}
-
 async function bundleManifest(): Promise<Manifest> {
   return JSON.parse(await readFile(new URL("manifest.json", bundleRoot), "utf8")) as Manifest;
 }
@@ -286,6 +276,17 @@ async function importWith(
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
+  const errataRef = decodedOrThrow(decode(BundleIndex, manifest), "manifest.json").omrErrata;
+  const omrErrata =
+    errataRef === undefined
+      ? null
+      : decodedOrThrow(
+          decode(
+            PinnedOmrErrataFile,
+            JSON.parse(await readFile(new URL(errataRef.file, bundleRoot), "utf8")),
+          ),
+          errataRef.file,
+        );
   const partTable = JSON.parse(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
@@ -319,6 +320,7 @@ async function importWith(
     track: track
       ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
       : null,
+    omrErrata,
     ...(piece === undefined ? {} : { piece }),
   };
   return engine.importText(job, undefined, customFiles);
@@ -1188,9 +1190,10 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
       const result = await importWith(
         pinnedMirror,
         model.file,
-        withBakedErrata(await readFile(new URL(model.file, root), "utf8"), entry?.errata ?? []),
+        await readFile(new URL(model.file, root), "utf8"),
         { compiler, track: true },
       );
+      expect(result.report.omrErrata ?? []).toEqual(entry?.errata ?? []);
       const record = JSON.parse(
         await readFile(new URL(entry?.file ?? "", bundleRoot), "utf8"),
       ) as ModelFile;

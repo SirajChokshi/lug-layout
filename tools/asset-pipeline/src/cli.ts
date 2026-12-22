@@ -179,6 +179,7 @@ import {
   attachShadowLibrary,
   attachLibraryFiles,
   attachElementExistence,
+  attachOmrErrata,
   attachLibraryParts,
   attachOmrSets,
   attachRealSetInputs,
@@ -304,7 +305,7 @@ async function paletteAndFixtureModels(palette: Palette): Promise<ReadonlyArray<
 async function restoreModels(palette: Palette): Promise<void> {
   const { present, downloaded, pruned } = await restoreFiles(
     palette.omrSource,
-    omrFiles(await paletteAndFixtureModels(palette)),
+    omrFiles(await paletteAndFixtureModels(palette), await readOmrErrata(omrErrataPath)),
     omrRoot,
   );
   process.stdout.write(
@@ -551,7 +552,12 @@ async function verifyCommand(): Promise<void> {
       lock.files,
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
-    ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
+    ...(await verifyOmrErrata(
+      await readOmrErrata(omrErrataPath),
+      palette.models,
+      modelRoots,
+      await readOmrLibrary(),
+    )),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
@@ -1456,6 +1462,7 @@ async function buildLod(
   await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
+  await attachOmrErrata(out, await readOmrErrata(omrErrataPath));
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);

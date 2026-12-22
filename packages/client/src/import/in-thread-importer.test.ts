@@ -13,6 +13,7 @@ import {
   declareOutsideParts,
   InThreadModelImporter,
   servedConnectors,
+  wholeLibraryImporter,
 } from "./in-thread-importer.test-support.ts";
 import { extractLibraryArchive } from "./ldraw-library-archive.test-support.ts";
 
@@ -284,3 +285,70 @@ it("leaves no staging directory behind when the pinned library archive can't be 
 
   expect(left).toEqual([]);
 });
+
+const pinnedOmrRoot = new URL("../../../../.cache/omr/", import.meta.url);
+const PINNED_TRAINS_WITH_ERRATA = [
+  "10001-1",
+  "10002-1",
+  "10016-1",
+  "10133-1",
+  "10183-1_Flatcar-with-container",
+  "10183-1_Modern-urban-electric-locomotive",
+  "10183-1_Tram",
+  "4543-1",
+  "4547-1",
+  "4558-1",
+  "7730-1",
+];
+const LIBRARY_PART_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?\.dat)\s*$/iu;
+const IMPORT_TIMEOUT_MS = 120_000;
+
+async function pinnedOmr(name: string): Promise<string> {
+  return new TextDecoder().decode(await readFile(new URL(`${name}.mpd`, pinnedOmrRoot)));
+}
+
+async function libraryImporterFor(file: string, text: string): Promise<InThreadModelImporter> {
+  const bundled = new Set((await loader.importContext("standard")).partIds);
+  const lines = text.split(/\r?\n/u);
+  const inline = new Set(
+    lines.flatMap((line) =>
+      line.startsWith("0 FILE ") ? [line.slice("0 FILE ".length).trim().toLowerCase()] : [],
+    ),
+  );
+  let inInlinePart = false;
+  const parts = lines.flatMap((line) => {
+    if (line.startsWith("0 FILE ")) inInlinePart = line.trim().toLowerCase().endsWith(".dat");
+    const part = LIBRARY_PART_LINE.exec(line)?.groups?.["file"]?.toLowerCase();
+    if (part === undefined || inInlinePart || inline.has(part)) return [];
+    const id = `ldraw:${part.slice(0, -".dat".length).replaceAll("\\", "/")}`;
+    return bundled.has(id) ? [] : [id];
+  });
+  return wholeLibraryImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+    [...new Set(parts)].map((part) => ({ file, part })),
+  );
+}
+
+it.each(PINNED_TRAINS_WITH_ERRATA)(
+  "reads the pinned %s file with its recorded errata, so its trains run on the rails",
+  async (name) => {
+    const file = `${name}.mpd`;
+    const text = await pinnedOmr(name);
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata?.length ?? 0).toBeGreaterThan(0);
+    expect(result.bake?.vehicleIssue).toBeNull();
+    expect(result.bake?.vehicles.length ?? 0).toBeGreaterThan(0);
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+it(
+  "leaves a builder's own edit of a pinned OMR file as its own file placed it",
+  async () => {
+    const file = "my-club-car.mpd";
+    const edited = `0 My copy of the club car\r\n${await pinnedOmr("10002-1")}`;
+    const result = await (await libraryImporterFor(file, edited)).importText(file, edited);
+    expect(result.report.omrErrata).toBeUndefined();
+    expect(result.bake?.vehicleIssue).not.toBeNull();
+  },
+  IMPORT_TIMEOUT_MS,
+);
