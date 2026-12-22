@@ -1,10 +1,27 @@
-import { expect, type BrowserContext, type Route } from "@playwright/test";
+import { expect, type APIResponse, type BrowserContext, type Route } from "@playwright/test";
 
 const LIBRARY_BAKE_ROUTE = "**/library-bake/**";
 const LIBRARY_BAKE_FILE = /^\/library-bake\/(?<file>.+)$/u;
 const LIBRARY_BAKE_INDEX = /^library-bake\.[0-9a-f]{16}\.json$/u;
 const HTTP_NOT_FOUND = 404;
+const FETCH_RETRIES = 3;
 const BAKE_REQUIRED = (process.env["CI"] ?? "") !== "";
+
+export async function fetchOrAbort(route: Route): Promise<APIResponse | null> {
+  try {
+    return await route.fetch({ maxRetries: FETCH_RETRIES });
+  } catch (error) {
+    const reason = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+    expect
+      .soft(
+        false,
+        `the preview server dropped ${new URL(route.request().url()).pathname} on all ${FETCH_RETRIES + 1} tries (${reason}), so the proxy aborted it`,
+      )
+      .toBe(true);
+    await route.abort("failed");
+    return null;
+  }
+}
 
 export class ServedBake {
   private blocked = false;
@@ -42,7 +59,8 @@ export class ServedBake {
       await route.fulfill({ status: HTTP_NOT_FOUND });
       return;
     }
-    const response = await route.fetch();
+    const response = await fetchOrAbort(route);
+    if (response === null) return;
     const file = LIBRARY_BAKE_FILE.exec(new URL(route.request().url()).pathname)?.groups?.["file"];
     if (file !== undefined) this.saw(file, response.status(), response.ok());
     await route.fulfill({ response });
