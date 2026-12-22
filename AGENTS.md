@@ -55,6 +55,7 @@ tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the 
 tools/rust-comment-check  no-comments check for Rust sources
 tools/rust-boundary-check  check that no crate's build or non-test code reads outside crates/, that kernel crates build only other kernel crates and an allowlist, that the importer builds without the app crates, that only app crates name app concepts and only the native CLI names part numbers, and that the compiler's frozen app code doesn't grow
 tools/wasi-test-runner  runs Rust integration tests compiled for wasm32-wasip1 under node:wasi
+tools/strip-only        checks that every TypeScript module plain node runs can be stripped and linked
 infra/cloudflare        Terraform for the catalog Worker, D1 and R2 (README has plan/apply and token scopes)
 docs/                   architecture.md, verified-facts.md
 ```

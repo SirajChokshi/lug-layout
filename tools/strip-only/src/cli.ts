@@ -6,14 +6,14 @@ import vm from "node:vm";
 
 const SKIPPED_DIRS = new Set(["node_modules", ".git", "target", "dist", ".cache"]);
 const NODE_COMMAND = /\bnode((?:[ \t]+[^\s;&|()]+)+)/gu;
-const SCRIPT_PATH = /^[\w./-]+\.[mc]?tsx?$/u;
+const SCRIPT_PATH = /^[\w./-]+\.m?tsx?$/u;
 const SEPARATE_VALUE_FLAG =
   /^(?:--import|--require|-r|--loader|--experimental-loader|--env-file|--conditions|-C|--watch-path)$/u;
 const TRANSFORMS_TYPES = "--experimental-transform-types";
-const TYPESCRIPT_FILE = /\.[mc]?tsx?$/u;
-const MODULE_FILE = /\.[mc]?[jt]sx?$/u;
+const TYPESCRIPT_FILE = /\.m?tsx?$/u;
+const MODULE_FILE = /\.m?[jt]sx?$/u;
 const LAZY_LOAD =
-  /\b(?:(?:import|require)\(\s*["'`]([^"'`$]+\.[mc]?tsx?)["'`]\s*,?\s*\)|new URL\(\s*["'`]([^"'`$]+\.[mc]?tsx?)["'`]\s*,\s*import\.meta\.url\s*,?\s*\))/gu;
+  /\b(?:(?:import|require)\(\s*["'`]([^"'`$]+\.m?tsx?)["'`]\s*,?\s*\)|new URL\(\s*["'`]([^"'`$]+\.m?tsx?)["'`]\s*,\s*import\.meta\.url\s*,?\s*\))/gu;
 const MISSING_EXPORT = /The requested module '(.*)' does not provide an export named '(.*)'/u;
 
 interface Issue {
@@ -58,8 +58,12 @@ function commandText(file: string): string {
   if (!workflow && !file.endsWith(".sh") && !file.endsWith(".md")) return "";
   return readFileSync(file, "utf8")
     .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#"))
+    .filter((line) => file.endsWith(".md") || !line.trimStart().startsWith("#"))
     .join("\n");
+}
+
+function scriptPath(word: string): string {
+  return word.replace(/^["']|["'`.,:]*$/gu, "");
 }
 
 function nodeScripts(text: string): string[] {
@@ -71,10 +75,17 @@ function nodeScripts(text: string): string[] {
       const word = words[index] ?? "";
       if (word.startsWith("-")) {
         flags.push(word);
-        if (SEPARATE_VALUE_FLAG.test(word)) index++;
+        const next = words[index + 1];
+        if (
+          next !== undefined &&
+          (SEPARATE_VALUE_FLAG.test(word) ||
+            (!word.includes("=") && !next.startsWith("-") && !SCRIPT_PATH.test(scriptPath(next))))
+        ) {
+          index++;
+        }
         continue;
       }
-      const script = word.replace(/^["']|["'`.,:]*$/gu, "");
+      const script = scriptPath(word);
       if (SCRIPT_PATH.test(script) && !flags.includes(TRANSFORMS_TYPES)) scripts.push(script);
       break;
     }
@@ -94,8 +105,11 @@ function stripOnlyEntries(root: string): string[] {
       entries.add(!existsSync(preferred) && existsSync(fallback) ? fallback : preferred);
     }
     if (file.endsWith("/.oxlintrc.json")) {
-      const { jsPlugins } = readJson(file) as { jsPlugins?: ReadonlyArray<string> };
-      for (const plugin of jsPlugins ?? []) {
+      const { jsPlugins } = readJson(file) as {
+        jsPlugins?: ReadonlyArray<string | { readonly specifier: string }>;
+      };
+      for (const entry of jsPlugins ?? []) {
+        const plugin = typeof entry === "string" ? entry : entry.specifier;
         if (SCRIPT_PATH.test(plugin)) entries.add(resolve(dirname(file), plugin));
       }
     }
