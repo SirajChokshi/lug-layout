@@ -8,12 +8,12 @@ use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
+use crate::coaxial::{clusters, level, map_line, seen_from, spindle, Spindle};
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
-use brick_ldraw::authored::is_signed_permutation;
 use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
@@ -21,10 +21,14 @@ use brick_ldraw::model::ModelInstance;
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
-use brick_math::identify::{identified, identifies, sixteenths};
+use brick_math::identify::sixteenths;
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::*;
 use brick_solid::cover::PartSolid;
+use brick_solid::pose::{
+    corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
+};
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -475,86 +479,6 @@ pub struct RunningGear<'a> {
     pub stud_primitives: &'a [String],
 }
 
-fn ldraw_point_to_y_up(p: Vec3) -> Vec3 {
-    Affine::LDRAW_TO_Y_UP.apply(p)
-}
-
-fn origin(matrix: &Affine) -> Vec3 {
-    [matrix.m[3], matrix.m[7], matrix.m[11]]
-}
-
-fn rotate(matrix: &Affine, v: Vec3) -> Vec3 {
-    let m = &matrix.m;
-    [
-        m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
-        m[4] * v[0] + m[5] * v[1] + m[6] * v[2],
-        m[8] * v[0] + m[9] * v[1] + m[10] * v[2],
-    ]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
-fn scale(v: Vec3, s: f64) -> Vec3 {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-
-fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
-    lerp(a, b, 0.5)
-}
-
-fn axis_unit(axis: usize) -> Vec3 {
-    let mut unit = [0.0; 3];
-    unit[axis] = 1.0;
-    unit
-}
-
-fn direction_sign(direction: u8) -> i32 {
-    if direction.is_multiple_of(2) {
-        1
-    } else {
-        -1
-    }
-}
-
-fn direction_unit(direction: u8) -> Option<Vec3> {
-    let axis = usize::from(direction / 2);
-    (axis < 3).then(|| scale(axis_unit(axis), f64::from(direction_sign(direction))))
-}
-
-fn lattice_direction(v: Vec3) -> Option<u8> {
-    (0..3).find_map(|axis| {
-        let alone = (0..3).all(|other| other == axis || v[other] == 0.0);
-        let code = u8::try_from(2 * axis).ok()?;
-        if !alone {
-            None
-        } else if v[axis] == 1.0 {
-            Some(code)
-        } else if v[axis] == -1.0 {
-            Some(code + 1)
-        } else {
-            None
-        }
-    })
-}
-
 struct PlanFrame {
     origin: [f64; 2],
     cos: f64,
@@ -958,6 +882,7 @@ fn horizontal(matrix: &Affine, axis: usize) -> bool {
     rotate(matrix, axis_unit(axis))[1] == 0.0
 }
 
+#[derive(Clone)]
 struct Piece {
     path: String,
     matrix: Affine,
@@ -1155,53 +1080,12 @@ impl<'a, L: Library> Geometry<'a, L> {
     }
 }
 
-fn triangle_bounds(triangles: &[Triangle]) -> Bounds {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for triangle in triangles {
-        for point in triangle.points {
-            let p = ldraw_point_to_y_up(point);
-            for axis in 0..3 {
-                min[axis] = min[axis].min(p[axis]);
-                max[axis] = max[axis].max(p[axis]);
-            }
-        }
-    }
-    [min, max].map(|corner| corner.map(|v| v + 0.0))
-}
-
 pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], GeometryError> {
     let gear = RunningGear {
         rails: &[],
         stud_primitives: &[],
     };
     Geometry::new(library, gear, KnownParts::default()).bounds(part)
-}
-
-fn corners(matrix: &Affine, local: Bounds) -> impl Iterator<Item = Vec3> + '_ {
-    (0..8).map(move |corner| {
-        matrix.apply([
-            local[corner & 1][0],
-            local[(corner >> 1) & 1][1],
-            local[(corner >> 2) & 1][2],
-        ])
-    })
-}
-
-fn enclose(points: impl Iterator<Item = Vec3>) -> Bounds {
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    for p in points {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(p[axis]);
-            max[axis] = max[axis].max(p[axis]);
-        }
-    }
-    [min, max]
-}
-
-fn world_bounds(matrix: &Affine, local: Bounds) -> Bounds {
-    enclose(corners(matrix, local))
 }
 
 fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
@@ -1339,57 +1223,6 @@ fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
 
 fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
     wholly_below(running_surface, under)
-}
-
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
-
-fn inverse(matrix: &Affine) -> Option<Affine> {
-    let m = &matrix.m;
-    let det = matrix.determinant();
-    if det == 0.0 {
-        return None;
-    }
-    let r = [
-        (m[5] * m[10] - m[6] * m[9]) / det,
-        (m[2] * m[9] - m[1] * m[10]) / det,
-        (m[1] * m[6] - m[2] * m[5]) / det,
-        (m[6] * m[8] - m[4] * m[10]) / det,
-        (m[0] * m[10] - m[2] * m[8]) / det,
-        (m[2] * m[4] - m[0] * m[6]) / det,
-        (m[4] * m[9] - m[5] * m[8]) / det,
-        (m[1] * m[8] - m[0] * m[9]) / det,
-        (m[0] * m[5] - m[1] * m[4]) / det,
-    ];
-    let t = [m[3], m[7], m[11]];
-    let moved =
-        [0, 1, 2].map(|row| -(r[row * 3] * t[0] + r[row * 3 + 1] * t[1] + r[row * 3 + 2] * t[2]));
-    Some(Affine {
-        m: [
-            r[0], r[1], r[2], moved[0], r[3], r[4], r[5], moved[1], r[6], r[7], r[8], moved[2],
-        ],
-    })
-}
-
-fn identified_pose(pose: Affine) -> Affine {
-    let mut m = pose.m;
-    let rotation = ROTATION_ENTRIES.map(|entry| {
-        let unit = m[entry].round();
-        if identifies(m[entry] - unit) {
-            unit + 0.0
-        } else {
-            m[entry]
-        }
-    });
-    if is_signed_permutation(rotation) {
-        for (entry, value) in ROTATION_ENTRIES.into_iter().zip(rotation) {
-            m[entry] = value;
-        }
-    }
-    for entry in TRANSLATION_ENTRIES {
-        m[entry] = identified(m[entry]);
-    }
-    Affine { m }
 }
 
 struct PartBoxes<'a> {
@@ -1620,15 +1453,49 @@ fn wheel_sides<'p>(
     })
 }
 
+fn assembled_pieces<L: Library>(
+    geometry: &mut Geometry<L>,
+    instances: &[ModelInstance],
+    assembly: &Assembly,
+) -> Result<Vec<Piece>, VehicleError> {
+    let frame = &instances[assembly.owner].matrix;
+    let mut pieces = Vec::new();
+    for &member in &assembly.members {
+        let Some(relative) = seen_from(frame, &instances[member].matrix) else {
+            continue;
+        };
+        let into_frame = relative.ldraw_to_y_up();
+        for piece in geometry.pieces(&instances[member].part)?.iter() {
+            pieces.push(Piece {
+                path: piece.path.clone(),
+                matrix: into_frame.then(&piece.matrix),
+                triangles: piece
+                    .triangles
+                    .iter()
+                    .map(|triangle| Triangle {
+                        points: triangle.points.map(|p| into_frame.apply(p)),
+                        ..*triangle
+                    })
+                    .collect(),
+            });
+        }
+    }
+    Ok(pieces)
+}
+
 fn measure_axle<L: Library>(
     geometry: &mut Geometry<L>,
     instance: usize,
     placed: &ModelInstance,
     line: &AxleLine,
     rails: &[RailHeadBand],
+    assembled: Option<Vec<Piece>>,
 ) -> Result<Axle, VehicleError> {
     let roundness = geometry.roundness()?;
-    let pieces = geometry.pieces(&placed.part)?;
+    let pieces = match assembled {
+        Some(pieces) => Rc::new(pieces),
+        None => geometry.pieces(&placed.part)?,
+    };
     let sides = wheel_sides(&pieces, line, roundness);
     if sides.iter().any(|side| side.pieces.is_empty()) {
         return Err(VehicleError::UnseparatedWheels {
@@ -2291,8 +2158,31 @@ fn coupler_face(points: &[Vec3], front: bool) -> Vec3 {
 struct Running {
     bounds: Vec<Bounds>,
     lines: Vec<Vec<AxleLine>>,
+    assemblies: Vec<Option<Assembly>>,
     vehicles: Vec<Vec<usize>>,
     standing: Vec<usize>,
+}
+
+struct Assembly {
+    members: Vec<usize>,
+    owner: usize,
+}
+
+impl Assembly {
+    fn holder(&self, members: &[usize], bounds: &[Bounds]) -> usize {
+        let touches = |part: usize| {
+            members
+                .iter()
+                .filter(|&&other| other != part && in_contact(&bounds[part], &bounds[other]))
+                .count()
+        };
+        self.members
+            .iter()
+            .copied()
+            .filter(|part| members.binary_search(part).is_ok())
+            .max_by_key(|&part| (touches(part), part == self.owner))
+            .unwrap_or(self.owner)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2369,10 +2259,12 @@ fn running<L: Library>(
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
+    let assemblies = assemble(geometry, instances, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Running {
             bounds,
             lines,
+            assemblies,
             vehicles: Vec::new(),
             standing: Vec::new(),
         });
@@ -2398,6 +2290,14 @@ fn running<L: Library>(
         inverses: &inverses,
     };
     let mut neighbours = contact_graph(&boxes, &axles);
+    for assembly in
+        (0..assemblies.len()).filter_map(|i| assemblies[i].as_ref().filter(|a| a.owner == i))
+    {
+        for pair in assembly.members.windows(2) {
+            neighbours[pair[0]].push(pair[1]);
+            neighbours[pair[1]].push(pair[0]);
+        }
+    }
     uncouple(
         &mut neighbours,
         &coupler_instances(instances, faces),
@@ -2438,9 +2338,61 @@ fn running<L: Library>(
     Ok(Running {
         bounds,
         lines,
+        assemblies,
         vehicles,
         standing,
     })
+}
+
+fn assemble<L: Library>(
+    geometry: &mut Geometry<L>,
+    instances: &[ModelInstance],
+    lines: &mut [Vec<AxleLine>],
+) -> Result<Vec<Option<Assembly>>, VehicleError> {
+    let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
+    for (i, placed) in instances.iter().enumerate() {
+        if !lines[i].is_empty() {
+            continue;
+        }
+        let surfaces = geometry.rolling(&placed.part)?;
+        if let Some(found) = spindle(i, &surfaces) {
+            if level(&placed.matrix, found.axis) {
+                held.push((found, surfaces));
+            }
+        }
+    }
+    let spindles: Vec<(Spindle, &[RollingSurface])> = held
+        .iter()
+        .map(|(found, surfaces)| (*found, surfaces.as_slice()))
+        .collect();
+    let matrices: Vec<&Affine> = instances.iter().map(|placed| &placed.matrix).collect();
+    let mut assemblies: Vec<Option<Assembly>> = (0..instances.len()).map(|_| None).collect();
+    for cluster in clusters(&spindles, &matrices) {
+        let [line] = axle_lines(&cluster.bands, geometry.gear.rails)[..] else {
+            continue;
+        };
+        for &member in &cluster.members {
+            let Some(mapped) = map_line(
+                &instances[cluster.frame].matrix,
+                &instances[member].matrix,
+                line.axis,
+                line.at,
+            ) else {
+                continue;
+            };
+            lines[member].push(AxleLine {
+                axis: mapped.axis,
+                at: mapped.at,
+                centre: mapped.halves(line.centre),
+                ..line
+            });
+            assemblies[member] = Some(Assembly {
+                members: cluster.members.clone(),
+                owner: cluster.frame,
+            });
+        }
+    }
+    Ok(assemblies)
 }
 
 pub fn measured_members<L: Library>(
@@ -3227,8 +3179,19 @@ fn analyse<L: Library>(
     let rails = geometry.gear.rails;
     let mut axles = Vec::new();
     for &i in members {
+        let (assembled, holder) = match &running.assemblies[i] {
+            Some(assembly) if assembly.owner != i => continue,
+            Some(assembly) => (
+                Some(assembled_pieces(geometry, instances, assembly)?),
+                assembly.holder(members, &running.bounds),
+            ),
+            None => (None, i),
+        };
         for line in &running.lines[i] {
-            axles.push(measure_axle(geometry, i, &instances[i], line, rails)?);
+            axles.push(Axle {
+                instance: holder,
+                ..measure_axle(geometry, i, &instances[i], line, rails, assembled.clone())?
+            });
         }
     }
     let placed: HashMap<usize, Vec<PlacedFace>> = members

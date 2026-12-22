@@ -104,6 +104,11 @@ const FIXED_AXLES_UNDER_BOTH_ENDS: &str = "1 0 -220 -71 0 0 0 1 0 1 0 -1 0 0 302
 1 0 220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
+const MY_SEPARATE_WHEEL_FLATBED: &str =
+    include_str!("../../../packages/import/test-data/my-separate-wheel-flatbed.ldr");
+
+const MY_FLATBED: &str = include_str!("../../../packages/import/test-data/my-flatbed-wagon.ldr");
+
 const MY_ARTICULATED_TRAIN: &str =
     include_str!("../../../packages/import/test-data/my-articulated-turntable-train.ldr");
 
@@ -449,6 +454,115 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
         .iter()
         .all(|contact| contact.rail_top_y > axle_height - flange_radius));
     assert_eq!(plain, Vec::new());
+}
+
+fn running_shape(vehicle: &Vehicle) -> impl PartialEq + std::fmt::Debug {
+    (
+        ends(vehicle),
+        vehicle
+            .bogies
+            .iter()
+            .map(|bogie| (bogie.pivot, bogie.axles.clone()))
+            .collect::<Vec<_>>(),
+        vehicle
+            .wheelsets
+            .iter()
+            .map(|wheelset| wheelset.centre)
+            .collect::<Vec<_>>(),
+        vehicle
+            .rail_contacts
+            .iter()
+            .map(|contact| {
+                (
+                    contact.rail_part.clone(),
+                    (contact.rail_top_y * 1e9).round(),
+                    (contact.spread * 1e9).round(),
+                )
+            })
+            .collect::<Vec<_>>(),
+        [&vehicle.front_coupler, &vehicle.rear_coupler]
+            .map(|coupler| coupler.as_ref().map(|c| (c.face, c.bogie))),
+        vehicle.ends,
+    )
+}
+
+#[test]
+fn a_wagon_whose_axles_and_wheels_are_separate_parts_runs_as_the_same_wagon_on_whole_wheelsets() {
+    let pipeline = Pipeline::new();
+    let separate = pipeline
+        .identified_vehicles(MY_SEPARATE_WHEEL_FLATBED)
+        .expect("the separate-wheel flatbed is read");
+    let whole = pipeline
+        .identified_vehicles(MY_FLATBED)
+        .expect("the flatbed is read");
+    let parts = bake_model(MY_SEPARATE_WHEEL_FLATBED)
+        .expect("the flatbed reads")
+        .instances
+        .len();
+
+    assert_eq!(
+        separate.iter().map(running_shape).collect::<Vec<_>>(),
+        whole.iter().map(running_shape).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        separate.iter().map(instances_of).collect::<Vec<_>>(),
+        vec![(0..parts).collect::<Vec<_>>()]
+    );
+    for (heading, cos, sin) in TURNED_HEADINGS {
+        let file =
+            format!("0 FILE my-separate-wheel-flatbed.ldr\n{MY_SEPARATE_WHEEL_FLATBED}0 NOFILE\n");
+        let turned_wagon = pipeline
+            .vehicles(&turned("my-separate-wheel-flatbed.ldr", &file, cos, sin))
+            .unwrap_or_else(|e| panic!("the flatbed turned to {heading} is read: {e:?}"));
+        assert_eq!(
+            turned_wagon
+                .iter()
+                .map(|vehicle| (ends(vehicle), vehicle.wheelsets.len()))
+                .collect::<Vec<_>>(),
+            vec![([End::Bogie, End::Bogie], 4)],
+            "{heading}"
+        );
+    }
+}
+
+#[test]
+fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axle_does_not() {
+    let loose = [120, -120].iter().fold(
+        "0 A wagon on my own loose axles and wheels\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n"
+            .to_string(),
+        |text, x| {
+            format!(
+                "{text}1 16 {x} -46 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat\n\
+                 1 16 {x} -46 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat\n\
+                 1 16 {x} -46 0 0 0 1 0 1 0 -1 0 0 my-axle.dat\n"
+            )
+        },
+    );
+    let pipeline = with_my_wheelsets(FLANGED_WHEEL);
+    let read = pipeline
+        .vehicles(&loose)
+        .expect("the loose wheels are read");
+    let off_its_axle = loose.replacen(
+        "1 16 120 -46 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat",
+        "1 16 120 -42 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat",
+        1,
+    );
+
+    assert_eq!(
+        read.iter()
+            .map(|vehicle| (ends(vehicle), vehicle.fixed_axles.len()))
+            .collect::<Vec<_>>(),
+        vec![([End::Axle, End::Axle], 2)]
+    );
+    assert!(read[0]
+        .rail_contacts
+        .iter()
+        .all(|contact| contact.rail_top_y > 46.0 - 29.0));
+    assert!(pipeline
+        .vehicles(&off_its_axle)
+        .map_or(true, |vehicles| vehicles
+            .iter()
+            .all(|vehicle| vehicle.wheelsets.len() < 2)));
 }
 
 #[test]
