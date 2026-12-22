@@ -55,7 +55,6 @@ export interface IPlanTrackHeights {
   onChosen(listener: () => void): void;
   modelLevelsFrom(source: () => ReadonlyArray<number>): void;
   holds(bottomLdu: number): boolean;
-  seats(topLdu: number): boolean;
   subscribe(listener: () => void): () => void;
   refresh(): void;
 }
@@ -159,10 +158,6 @@ export class PlanTrackHeights implements IPlanTrackHeights {
 
   holds(bottomLdu: number): boolean {
     return this.band.holds(bottomLdu);
-  }
-
-  seats(topLdu: number): boolean {
-    return topLdu >= this.band.fromLdu && topLdu <= this.band.toLdu;
   }
 
   private holdTrackEnds(): void {

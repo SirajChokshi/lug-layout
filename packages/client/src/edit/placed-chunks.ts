@@ -89,6 +89,14 @@ export interface PlacedModel {
   rayHit(ray: Float64Array, holds?: LevelHold | null): number;
   onLevel(holds: LevelHold): boolean;
   supports(floorLdu: number): boolean;
+  bearsOnLevel(topLdu: number, holds: LevelHold, floorLdu: number): boolean;
+  seatsOnLevel(
+    xLdu: number,
+    yLdu: number,
+    zLdu: number,
+    holds: LevelHold,
+    floorLdu: number,
+  ): boolean;
   rayHitPart(ray: Float64Array, holds?: LevelHold | null): number;
   rayHitRange(
     ray: Float64Array,
@@ -1127,6 +1135,47 @@ class PlacedEntry implements PlacedModel {
 
   rayHitPart(ray: Float64Array, holds: LevelHold | null = null): number {
     return this.nearestPartOnRay(ray, firstBoxHit, holds);
+  }
+
+  bearsOnLevel(topLdu: number, holds: LevelHold, floorLdu: number): boolean {
+    const boxes = this.placeable.partBoxes;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      const bottom = this.yLdu + (boxes[b + 1] ?? 0);
+      const top = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      if (topLdu <= bottom || topLdu > this.yLdu + (boxes[b + 4] ?? 0)) continue;
+      if (holds(bottom) || top === floorLdu) return true;
+    }
+    return boxes.length === 0;
+  }
+
+  seatsOnLevel(
+    xLdu: number,
+    yLdu: number,
+    zLdu: number,
+    holds: LevelHold,
+    floorLdu: number,
+  ): boolean {
+    const boxes = this.placeable.partBoxes;
+    const x = this.localX(xLdu, zLdu);
+    const z = this.localZ(xLdu, zLdu);
+    const y = yLdu - this.yLdu;
+    let owner = -1;
+    let gap = Number.POSITIVE_INFINITY;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (x < (boxes[b] ?? 0) || x > (boxes[b + 3] ?? 0)) continue;
+      if (z < (boxes[b + 2] ?? 0) || z > (boxes[b + 5] ?? 0)) continue;
+      if (y < (boxes[b + 1] ?? 0) || y > (boxes[b + 4] ?? 0)) continue;
+      const off = Math.abs(this.restTop(boxes[b + 4] ?? 0) - y);
+      if (off < gap) {
+        gap = off;
+        owner = b;
+      }
+    }
+    if (owner < 0) return holds(yLdu);
+    return (
+      holds(this.yLdu + (boxes[owner + 1] ?? 0)) ||
+      this.yLdu + this.restTop(boxes[owner + 4] ?? 0) === floorLdu
+    );
   }
 
   supports(floorLdu: number): boolean {

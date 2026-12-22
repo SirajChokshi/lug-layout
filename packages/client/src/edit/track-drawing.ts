@@ -7003,10 +7003,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [...this.clearanceLabels(), ...labels.values()];
   }
 
-  clearanceOnLevel(label: LabelView): boolean {
-    return label.id.startsWith("clearance:");
-  }
-
   previewLabels(): ReadonlyArray<LabelView> {
     const preview = this.previewLaid();
     if (this.previewLabelsComputed && preview === this.previewLabelsSource) {

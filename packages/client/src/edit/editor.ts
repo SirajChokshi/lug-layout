@@ -4413,6 +4413,11 @@ export class Editor implements IEditor, IEditedWorld {
   private levelVersion = -1;
   private levelOrigins: ReadonlyArray<number> = [];
 
+  private raisedFloorLdu(): number {
+    const chosen = this.levels.levels()?.chosen ?? null;
+    return chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
+  }
+
   private levelHold(): LevelHold | null {
     return this.levels.levels()?.chosen == null ? null : this.holdsLevel;
   }
@@ -7402,9 +7407,7 @@ export class Editor implements IEditor, IEditedWorld {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
     const holds = this.levelHold();
-    const chosen = this.levels.levels()?.chosen ?? null;
-    const floorLdu =
-      chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
+    const floorLdu = this.raisedFloorLdu();
     for (let k = 0; k < count; k++) {
       const placed = this.framePlaced[k];
       if (!placed) continue;
@@ -7421,9 +7424,7 @@ export class Editor implements IEditor, IEditedWorld {
   private connectorsNearRay(reachLdu: number): number {
     let count = 0;
     const holds = this.levelHold();
-    const chosen = this.levels.levels()?.chosen ?? null;
-    const floorLdu =
-      chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
+    const floorLdu = this.raisedFloorLdu();
     for (const model of this.placed.models()) {
       if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
       if (holds !== null && !model.onLevel(holds) && !model.supports(floorLdu)) continue;
@@ -7450,7 +7451,19 @@ export class Editor implements IEditor, IEditedWorld {
 
   private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
     const holds = this.levelHold();
-    if (holds !== null && !this.levels.seats(y16 / SIXTEENTHS_PER_LDU)) return false;
+    const target = this.framePlaced[placed];
+    if (
+      holds !== null &&
+      target !== undefined &&
+      !target.seatsOnLevel(
+        x16 / SIXTEENTHS_PER_LDU,
+        y16 / SIXTEENTHS_PER_LDU,
+        z16 / SIXTEENTHS_PER_LDU,
+        holds,
+        this.raisedFloorLdu(),
+      )
+    )
+      return false;
     const depth = sightThrough(this.ray, x16, y16, z16, this.sight);
     if (Number.isNaN(depth)) return true;
     for (let other = 0; other < this.frameCount; other++) {
@@ -8151,7 +8164,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
-    return this.clearedRailAim(this.railYard.aim(train, ray, reversed), train.label);
+    return this.clearedRailAim(
+      this.railYard.aim(train, ray, reversed, this.levelHold()),
+      train.label,
+    );
   }
 
   private clearedRailAim(aim: RailAim, label: string): RailAim {
@@ -9921,9 +9937,20 @@ export class Editor implements IEditor, IEditedWorld {
     if (level === null) return null;
     if (pose.yPlates >= level.plates) {
       const volumes = this.connectedOf(placeable).volumes;
-      if (this.search.restingOnInto(volumes, pose, null, this.levelOwners) > 0) return null;
+      const owners = this.levelOwners;
+      const count = this.search.restingOnInto(volumes, pose, null, owners);
+      const held = this.heldUnderside(placeable, pose);
+      for (let i = 0; i < count; i++) {
+        const owner = this.searchModels.get(owners[i] ?? -1);
+        if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, this.raisedFloorLdu()))
+          return null;
+      }
     }
     return level.refusal;
+  }
+
+  private heldUnderside(placeable: Placeable, pose: LatticePose): number {
+    return pose.yPlates * PLATE_LDU + placeable.box.min[1];
   }
 
   private raisedChoice(): RaisedChoice | null {
@@ -12827,7 +12854,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdTrain(train: ConsistHandle, ndcX: number, ndcY: number): void {
     this.backend.rayThrough(ndcX, ndcY, this.ray);
-    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
+    const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false, this.levelHold()));
     const standing = this.railYard.seatOf(train);
     const turned =
       grabbed !== null &&
@@ -12841,7 +12868,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
     const aim = this.clearedRailAim(
-      this.railYard.aimStanding(held.train, this.ray, held.reversed),
+      this.railYard.aimStanding(held.train, this.ray, held.reversed, this.levelHold()),
       label,
     );
     this.gesture = { ...held, aim };
