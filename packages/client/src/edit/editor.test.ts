@@ -13561,43 +13561,39 @@ const USERS_STREET = [
   "1 15 0 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
 ];
 
-it("checks the road join between a palette road plate and a user's own street with a car on it: the turned street's mismatch is a Roads join row on both, and no check not made yet is about roads", async () => {
+it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and no check not made yet is about roads", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const planId = oneTableRoom(plans);
   const file = "my-street-with-a-car.ldr";
-  await placer(editor, backend)(DUAL_CARRIAGEWAY, 320, 320);
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 320, 320);
   const street = await importUserFile(editor, file, userRoadFile(file, USERS_STREET));
-  await chosen(editor, street);
-  editor.rotate(0, 1);
-  backend.aim(320, 960);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  expect(selectAt(editor, backend, 320, 960)?.item).toBe(street);
+  await place(street, 320, 960);
   const roadsJoin = () =>
     planCoverage(plans, planId).rules.find((rule) => rule.rule === "roadJoin");
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
-  const beforeTurn = { roads: editor.snapshot().roads, coverage: roadsJoin()?.coverage.kind };
+  const matching = { roads: editor.snapshot().roads, coverage: roadsJoin()?.coverage.kind };
 
-  turnOutcome(editor, 1);
+  await place(DUAL_CARRIAGEWAY, 320, 1600);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
-  const afterTurn = roadsJoin();
+  const wider = roadsJoin();
 
   expect({
-    joinedBefore: beforeTurn.roads.joinedCells > 0 && beforeTurn.roads.mismatchedCells === 0,
-    coverageBefore: beforeTurn.coverage,
-    mismatchedAfter: editor.snapshot().roads.mismatchedCells,
-    coverageAfter: afterTurn?.coverage.kind,
-    namedAfter: afterTurn?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
+    joinedMatching: matching.roads.joinedCells > 0 && matching.roads.mismatchedCells === 0,
+    coverageMatching: matching.coverage,
+    mismatchedWider: editor.snapshot().roads.mismatchedCells,
+    coverageWider: wider?.coverage.kind,
+    namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
     roadChecksNotMade: planCoverage(plans, planId)
       .notMade.filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
       .map((row) => row.label),
   }).toEqual({
-    joinedBefore: true,
-    coverageBefore: "ok",
-    mismatchedAfter: 4,
-    coverageAfter: "failing",
-    namedAfter: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    joinedMatching: true,
+    coverageMatching: "ok",
+    mismatchedWider: 4,
+    coverageWider: "failing",
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
     roadChecksNotMade: [],
   });
 }, 120_000);
