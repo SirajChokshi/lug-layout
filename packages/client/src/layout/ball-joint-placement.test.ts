@@ -109,3 +109,20 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
   expect(ballsAt(SEATED)).toEqual({ balls: 1, accepted: true });
   expect(ballsAt(BESIDE)).toEqual({ balls: 0, accepted: true });
 });
+
+it("seats a trailer tongue on a ball joint whose plate is turned off the lattice", async () => {
+  declareOutsideParts("my-angled-ball-hitch.ldr", ["ldraw:14417"]);
+  declareOutsideParts("my-ball-trailer.ldr", ["ldraw:14418"]);
+  const { search, shapes, bodyOf } = await scene();
+  const hitch = await bodyOf("my-angled-ball-hitch.ldr");
+  const trailer = await bodyOf("my-ball-trailer.ldr");
+  search.add(1, hitch, HITCH_AT, "hitch");
+  const report = new MateReport();
+  search.evaluate(trailer.model, SEATED, report);
+  let balls = 0;
+  for (let k = 0; k < report.count; k++) {
+    const shape = report.shape[k] ?? 0;
+    if (shapes.internedCode(shapes.firstSection(shape)) === COMPILER_WIRE.section.sphere) balls++;
+  }
+  expect(balls).toBe(1);
+});

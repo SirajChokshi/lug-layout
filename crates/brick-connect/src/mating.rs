@@ -29,6 +29,16 @@ struct SnapSection {
     female: Reading,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TwinProfile {
+    pub directionless: bool,
+    pub role: Option<u8>,
+    pub span_lead: f64,
+    pub span_reach: f64,
+    pub family: u64,
+    pub axes: [u8; 2],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapShape {
     caps: u8,
@@ -143,6 +153,33 @@ impl SnapShape {
 
     pub fn ball(&self) -> bool {
         matches!(self.sections.as_slice(), [only] if only.code == SPHERE)
+    }
+
+    pub fn twin_profile(&self) -> TwinProfile {
+        let radius = self.widest_male().max(self.widest_female());
+        let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
+        let sections: Vec<FaceSection> = self.sections().collect();
+        if let (Some(male), Some(female)) = (
+            crate::faces::ball_direction(&sections, Gender::Male),
+            crate::faces::ball_direction(&sections, Gender::Female),
+        ) {
+            return TwinProfile {
+                directionless: true,
+                role: Some(ROUND),
+                span_lead: radius * sixteenths,
+                span_reach: 2.0 * radius * sixteenths,
+                family: radius.to_bits(),
+                axes: [male, female],
+            };
+        }
+        TwinProfile {
+            directionless: false,
+            role: None,
+            span_lead: 0.0,
+            span_reach: self.length * sixteenths,
+            family: 0,
+            axes: [0, 0],
+        }
     }
 
     pub fn caps(&self) -> u8 {

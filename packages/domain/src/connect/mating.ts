@@ -8,7 +8,6 @@ import {
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
-  SECTION_SPHERE,
   SECTION_SQUARE,
   type SnapShapes,
 } from "./snap-shapes.ts";
@@ -36,9 +35,6 @@ function containment(
   femaleSize: number,
 ): number {
   const symmetric = hasReading(maleCode);
-  if (maleCode === SECTION_SPHERE || femaleCode === SECTION_SPHERE) {
-    return maleCode === femaleCode && maleSize === femaleSize ? TOUCHING : MISFIT;
-  }
   if (femaleCode === SECTION_AXLE) {
     return maleCode === SECTION_AXLE ? inside(maleSize, femaleSize) : MISFIT;
   }
@@ -65,7 +61,7 @@ function radiiAgree(maleRadius: number, femaleRadius: number): boolean {
 }
 
 function locksRotation(maleCode: number, femaleCode: number): boolean {
-  return maleCode === femaleCode && maleCode !== SECTION_ROUND && maleCode !== SECTION_SPHERE;
+  return maleCode === femaleCode && maleCode !== SECTION_ROUND;
 }
 
 function axisLine(axis: number): number {
@@ -148,14 +144,11 @@ export class SnapMating {
     const widest =
       Math.max(this.widest(maleShape, GENDER_MALE), this.widest(femaleShape, GENDER_FEMALE)) *
       SIXTEENTHS_PER_LDU;
-    const ball = shapes.internedCode(shapes.firstSection(maleShape)) === SECTION_SPHERE;
-    out[SPAN_FROM] = ball ? -widest : Math.max(0, offsetSixteenths);
-    out[SPAN_TO] = ball
-      ? widest
-      : Math.min(
-          shapes.length(maleShape) * SIXTEENTHS_PER_LDU,
-          offsetSixteenths + shapes.length(femaleShape) * SIXTEENTHS_PER_LDU,
-        );
+    const lead = shapes.spanLead(maleShape);
+    out[SPAN_FROM] = Math.max(0, offsetSixteenths) - lead;
+    out[SPAN_TO] =
+      Math.min(shapes.spanReach(maleShape), offsetSixteenths + shapes.spanReach(femaleShape)) -
+      lead;
     out[SPAN_WIDEST] = widest;
   }
 
@@ -194,7 +187,7 @@ export class SnapMating {
 
   private engagedRanges(male: number, female: number): Int32Array {
     const shapes = this.shapes;
-    if (shapes.group(male) !== shapes.group(female)) return NO_OFFSETS;
+    if (shapes.mateGroup(male) !== shapes.mateGroup(female)) return NO_OFFSETS;
     const maleLength = shapes.length(male);
     const femaleLength = shapes.length(female);
     const travel = (maleLength - femaleLength) * SIXTEENTHS_PER_LDU;

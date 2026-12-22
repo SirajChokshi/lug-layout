@@ -211,8 +211,9 @@ pub fn is_ball(connector: &Connector) -> bool {
         Shape::Generic {
             bounding: Bounding::Sphere { .. },
             matching: None | Some(GenericMatch::Size),
+            free_placement,
             ..
-        }
+        } if free_placement || connector.group.is_none()
     )
 }
 

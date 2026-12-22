@@ -2396,13 +2396,13 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_a_genderless_sphere
     );
     let shadow = memory(&[(
         "parts/part.dat",
-        "0 !LDCAD SNAP_GEN [group=pair] [gender=M] [bounding=sph 20] [pos=0 0 8]\n0 !LDCAD SNAP_GEN [group=pair] [gender=F] [bounding=sph 20] [pos=0 0 8] [ori=1 0 0 0 -1 0 0 0 -1]\n0 !LDCAD SNAP_GEN [gender=F] [bounding=sph 8] [pos=0 4 -22]\n",
+        "0 !LDCAD SNAP_GEN [group=pair] [gender=M] [bounding=sph 20] [pos=0 0 8]\n0 !LDCAD SNAP_GEN [group=pair] [gender=F] [bounding=sph 20] [pos=0 0 8] [ori=1 0 0 0 -1 0 0 0 -1]\n0 !LDCAD SNAP_GEN [gender=F] [bounding=sph 8] [pos=0 4 -22]\n0 !LDCAD SNAP_GEN [group=coupler] [gender=M] [bounding=sph 8] [pos=0 40 0]\n",
     )]);
     let extraction = ShadowSnaps::new(&pinned("ldraw"), &shadow).snaps("parts/part.dat");
     let records = PartRecords::of(&extraction);
     assert_eq!(
         records.connectivity.unreadable,
-        vec![Unreadable::Generic; 2]
+        vec![Unreadable::Generic; 3]
     );
     assert_eq!(records.connectivity.faces.len(), 1);
     assert_eq!(records.connectivity.faces[0].origin, [0.0, -4.0, 22.0]);

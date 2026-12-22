@@ -1,4 +1,5 @@
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { TwinProfiles } from "../layout-twin-profiles.ts";
 
 export const SECTION_ROUND = COMPILER_WIRE.section.round;
 export const SECTION_AXLE = COMPILER_WIRE.section.axle;
@@ -16,7 +17,7 @@ const NO_GROUP_TOKEN = 0;
 const INITIAL_SHAPES = 16;
 const INITIAL_SECTIONS = 64;
 
-export class SnapShapes {
+export class SnapShapes extends TwinProfiles {
   private shapes = 0;
   private sections = 0;
   private longestLength = 0;
@@ -30,9 +31,9 @@ export class SnapShapes {
   private codeOf = new Uint8Array(INITIAL_SECTIONS);
   private sizeOf = new Float64Array(INITIAL_SECTIONS);
   private spanOf = new Float64Array(INITIAL_SECTIONS);
-  private maleCodeOf = new Uint8Array(INITIAL_SECTIONS);
+  protected maleCodeOf = new Uint8Array(INITIAL_SECTIONS);
   private maleSizeOf = new Float64Array(INITIAL_SECTIONS);
-  private femaleCodeOf = new Uint8Array(INITIAL_SECTIONS);
+  protected femaleCodeOf = new Uint8Array(INITIAL_SECTIONS);
   private femaleSizeOf = new Float64Array(INITIAL_SECTIONS);
   private readonly ids = new Map<string, number>();
   private readonly groups = new Map<string, number>([[NO_GROUP, NO_GROUP_TOKEN]]);
@@ -66,7 +67,7 @@ export class SnapShapes {
     const shape = this.shapes++;
     this.capsOf[shape] = caps;
     this.slideOf[shape] = slide ? 1 : 0;
-    this.groupOf[shape] = this.groupToken(group);
+    this.groupOf[shape] = this.token(group);
     this.firstOf[shape] = this.sections;
     this.countOf[shape] = n;
     let length = 0;
@@ -82,10 +83,9 @@ export class SnapShapes {
       this.sections++;
     }
     this.readRoles(this.firstOf[shape] ?? 0, n);
-    this.lengthOf[shape] = length;
-    this.longestLength = Math.max(this.longestLength, length);
+    this.longestLength = Math.max(this.longestLength, (this.lengthOf[shape] = length));
     this.ids.set(key, shape);
-    return shape;
+    return this.shaped(shape, this.group(shape), length);
   }
 
   clipped(shape: number, from: number, to: number, closes: number): number {
@@ -193,20 +193,12 @@ export class SnapShapes {
     return this.sizeOf[section] ?? 0;
   }
 
-  maleCode(section: number): number {
-    return this.maleCodeOf[section] ?? 0;
-  }
-
   maleSize(section: number): number {
     return this.maleSizeOf[section] ?? 0;
   }
 
   maleRelaxedSize(section: number): number {
     return this.sizeOf[section] ?? 0;
-  }
-
-  femaleCode(section: number): number {
-    return this.femaleCodeOf[section] ?? 0;
   }
 
   femaleSize(section: number): number {
@@ -240,7 +232,7 @@ export class SnapShapes {
     }
   }
 
-  private groupToken(group: string): number {
+  protected token(group: string) {
     let token = this.groups.get(group);
     if (token === undefined) {
       token = this.groups.size;

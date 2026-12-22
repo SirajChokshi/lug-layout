@@ -14,6 +14,7 @@ pub use faces::{
 };
 pub use mating::{
     axial_offset, engaged_offset, EngagedOffsets, FacePose, Mate, PosedFace, ShapeError, SnapShape,
+    TwinProfile,
 };
 pub use model::{
     column, direction_code, joined_pieces, same_connector, Bounding, Caps, Connector, Gender,

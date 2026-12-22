@@ -21,7 +21,7 @@ import {
 import type { LatticePose } from "./candidate-poses.ts";
 import { PLATE_SIXTEENTHS, turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
-import { CAP_FAR, CAP_ROOT, SECTION_SPHERE, type SnapShapes } from "./snap-shapes.ts";
+import { CAP_FAR, CAP_ROOT, type SnapShapes } from "./snap-shapes.ts";
 import {
   ALL_COORDINATES,
   IdentifiedPoint,
@@ -132,6 +132,7 @@ function axisVector(part: ConnectorTable, connector: number, out: Float64Array):
 }
 
 const direction = new Float64Array(VECTOR_FLOATS);
+let twins: SnapShapes | null = null;
 
 function identifyOrigin(
   transform: Float64Array,
@@ -155,6 +156,10 @@ function identifyConnector(
   connector: number,
   point: IdentifiedPoint,
 ): number {
+  const given =
+    twins?.directionlessAxis(part.shape[connector] ?? 0, part.gender[connector] ?? X) ?? AXIS_FREE;
+  if (given !== AXIS_FREE)
+    return identifyOrigin(transform, part, connector, point) ? given : AXIS_FREE;
   axisVector(part, connector, direction);
   const axis = identifyDirection(
     transform,
@@ -416,13 +421,7 @@ class InternalMates {
     this.size = 0;
   }
 
-  add(connector: number, given: number, origin: Int32Array): void {
-    const shapes = this.mating.shapes;
-    const shape = this.frames.shape[connector] ?? 0;
-    const axis =
-      shapes.internedCode(shapes.firstSection(shape)) === SECTION_SPHERE
-        ? (this.frames.gender[connector] ?? X)
-        : given;
+  add(connector: number, axis: number, origin: Int32Array): void {
     const n = this.size++;
     const dimension = axisDimension(axis);
     const k = n * LINE_KEYS;
@@ -793,6 +792,7 @@ export class ModelConnectors {
     trackEnds: ReadonlyArray<TrackEnd> = [],
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
+    twins = mating.shapes;
     let total = 0;
     let withoutConnectors = 0;
     for (let i = 0; i < instances.count; i++) {

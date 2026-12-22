@@ -354,7 +354,10 @@ impl State {
             group_units,
         };
         match self.shapes.extend(&staged) {
-            Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
+            Ok(()) => {
+                crate::faces::twin_profiles(&self.shapes.all()[held..], &mut self.out);
+                i32::try_from(self.shapes.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
@@ -1341,7 +1344,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 7),
+                Edit::Word(second_code, 8),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (
