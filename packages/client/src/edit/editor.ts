@@ -3711,8 +3711,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftRefill = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly refillTiles = new RefillTiles();
-  private readonly refillPlateCache = new Map<number, RefillPlates>();
-  private readonly refillLoads = new Map<number, "loading" | "settled">();
+  private readonly refillPlateCache = new Map<string, RefillPlates>();
+  private readonly refillLoads = new Map<string, "loading" | "settled">();
   private refillPending = false;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
@@ -7644,30 +7644,44 @@ export class Editor implements IEditor, IEditedWorld {
     const first = lifted.modelAt(0);
     if (!first) return null;
     const { colorId, layer, yPlates } = first.handle;
-    for (let i = 1; i < lifted.size; i++) {
-      const handle = lifted.modelAt(i)?.handle;
-      if (handle?.colorId !== colorId || handle.layer !== layer || handle.yPlates !== yPlates) {
+    const { heightPlates } = first.placeable.cells;
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (
+        model?.placeable.parts.count !== 1 ||
+        model.placeable.cells.heightPlates !== heightPlates ||
+        model.handle.colorId !== colorId ||
+        model.handle.layer !== layer ||
+        model.handle.yPlates !== yPlates
+      ) {
         return null;
       }
     }
     const catalog = this.catalog.placeables();
-    const known = this.refillPlateCache.get(colorId);
+    const key = `${colorId} ${heightPlates}`;
+    const known = this.refillPlateCache.get(key);
     if (known?.catalogSize === catalog.length) return known;
     const placeables: Placeable[] = [];
     const waiting: Placeable[] = [];
     for (const placeable of catalog) {
-      if (placeable?.worldColor !== colorId) continue;
+      if (
+        placeable?.worldColor !== colorId ||
+        placeable.parts.count !== 1 ||
+        placeable.cells.heightPlates !== heightPlates
+      ) {
+        continue;
+      }
       if (this.connectorTables.loaded(placeable)) placeables.push(placeable);
       else waiting.push(placeable);
     }
-    const loads = this.refillLoads.get(colorId);
+    const loads = this.refillLoads.get(key);
     if (waiting.length > 0 && loads !== "settled") {
       this.refillPending = true;
       if (loads === undefined) {
-        this.refillLoads.set(colorId, "loading");
+        this.refillLoads.set(key, "loading");
         void Promise.allSettled(waiting.map((plate) => this.connectorTables.load(plate))).then(
           () => {
-            this.refillLoads.set(colorId, "settled");
+            this.refillLoads.set(key, "settled");
             if (this.active && this.hovering) {
               this.query.leave();
               this.rehover();
@@ -7683,7 +7697,7 @@ export class Editor implements IEditor, IEditedWorld {
       placeables,
       volumes: placeables.map((placeable) => this.volumesOf(placeable)),
     };
-    this.refillPlateCache.set(colorId, plates);
+    this.refillPlateCache.set(key, plates);
     return plates;
   }
 
