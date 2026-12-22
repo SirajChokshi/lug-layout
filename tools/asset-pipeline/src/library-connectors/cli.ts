@@ -18,8 +18,7 @@ import {
   pinnedShadowArchive,
 } from "../section-vocabulary.ts";
 import {
-  checkPinnedIndex,
-  missingPublicationFiles,
+  reusablePublication,
   runPointerCommand,
   runPublicationCommand,
   writeOrCheckPin,
@@ -240,16 +239,7 @@ async function readPin(): Promise<LibraryConnectorsPin> {
 }
 
 async function builtRecordsArePinned(): Promise<string | null> {
-  const pin = await readPin();
-  const checked = await checkPinnedIndex(libraryConnectorsPublication, outRoot, pin);
-  if (checked.kind !== "matches") return null;
-  const missing = await missingPublicationFiles(
-    libraryConnectorsPublication,
-    outRoot,
-    checked.index,
-    pin,
-  );
-  return missing.length === 0 ? pin.index.sha256 : null;
+  return (await reusablePublication(libraryConnectorsPublication, outRoot, await readPin())).sha256;
 }
 
 async function ensureRecords(): Promise<void> {
