@@ -74,11 +74,13 @@ import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
+  WORLD_NAME_MAX_LENGTH,
   type PlanRecordV2,
   type AisleSide,
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { unusedName } from "../edit/numbered-name.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
@@ -1058,7 +1060,11 @@ export class PlanService implements IPlanService {
     const id = planIdAt(this.regions.length);
     const region: PlanRegion = {
       id,
-      name: plan.name,
+      name: unusedName(
+        plan.name,
+        new Set(this.regions.map((existing) => existing.name)),
+        WORLD_NAME_MAX_LENGTH,
+      ),
       originChunkX: plan.originChunkX,
       originChunkZ: plan.originChunkZ,
       footprint: {
