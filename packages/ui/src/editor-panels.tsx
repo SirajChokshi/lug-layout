@@ -31,6 +31,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
+import { commandLabel } from "./command-menus.tsx";
 import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
@@ -55,10 +56,6 @@ export function degrees(rot: number): string {
 export interface PanelProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
-}
-
-function historyLabel(step: string, label: string | null): string {
-  return label === null ? step : `${step} ${label}`;
 }
 
 function ToolButton({
@@ -212,7 +209,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="undo"
-            label={historyLabel("Undo", history.undoTitle ?? history.undoLabel)}
+            label={commandLabel("undo", history)}
             command="undo"
             data-action="undo"
             disabled={!commandEnabled("undo", snapshot, play)}
@@ -220,7 +217,7 @@ export function PlacementToolbar({
           />
           <ToolButton
             icon="redo"
-            label={historyLabel("Redo", history.redoTitle ?? history.redoLabel)}
+            label={commandLabel("redo", history)}
             command="redo"
             data-action="redo"
             disabled={!commandEnabled("redo", snapshot, play)}

@@ -68,12 +68,30 @@ test("Ctrl+Z straight after drawing track lifts the track and keeps the baseplat
   expect(run).toMatchObject({ lastCommit: "laid", pieces: 2, openEnds: 2 });
   expect(laid).toHaveLength(2);
   await expect(undoButton).toContainText("Undo lay 2 track pieces");
+  const editMenu = page.locator(".menubar .menu-button", { hasText: "Edit" });
+  const menuUndo = page.locator('.menu-list [data-action="undo"] .menu-item-label');
+  const menuRedo = page.locator('.menu-list [data-action="redo"] .menu-item-label');
+  await editMenu.click();
+  await expect(menuUndo).toBeVisible();
+  await expect(menuUndo).toHaveText("Undo lay 2 track pieces");
+  await expect(menuRedo).toHaveText("Redo");
+  await page.keyboard.press("Escape");
+  await page.locator('[data-action="open-palette"]').click();
+  await page.getByLabel("Find a part or command").fill("undo");
+  await expect(page.locator('[data-result="command:undo"] .cmdk-result-title')).toHaveText(
+    "Undo lay 2 track pieces",
+  );
+  await page.keyboard.press("Escape");
 
   await editor.undo();
   expect(await editor.poses()).toEqual(placed);
   expect(await editor.laidTrack()).toEqual([]);
   expect(await editor.trackEnds()).toEqual([]);
   await expect(undoButton).toContainText("Undo place");
+  await editMenu.click();
+  await expect(menuUndo).toHaveText(/^Undo place /u);
+  await expect(menuRedo).toHaveText("Redo lay 2 track pieces");
+  await page.keyboard.press("Escape");
 
   await editor.redo();
   expect(await editor.poses()).toEqual(placed);

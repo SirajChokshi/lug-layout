@@ -130,6 +130,7 @@ footer {
   left: 0;
   z-index: var(--layer-overlay);
   min-width: 232px;
+  max-width: min(440px, calc(100dvw - 4 * var(--space-2)));
   max-height: calc(100dvh - var(--menubar-height) - 4 * var(--space-2));
   margin: 0;
   overflow-y: auto;
@@ -161,6 +162,9 @@ footer {
 
 .menu-item-label {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu-list:has([role="menuitemradio"]) .menu-item {
