@@ -26,8 +26,6 @@ export class SolveSamples {
   private readonly sorted = new Float64Array(SOLVE_SAMPLE_CAP).fill(Number.POSITIVE_INFINITY);
   private next = 0;
   private count = 0;
-  private current: TrackSolveStats | null = null;
-  private stale = false;
   private liveView: TrackSolveStats | null = null;
 
   push(ms: number): void {
@@ -37,20 +35,6 @@ export class SolveSamples {
     this.shiftInto(evictedAt, firstAtLeastSlot(this.sorted, this.ring, slot), ms);
     this.next = (slot + 1) % SOLVE_SAMPLE_CAP;
     if (this.count < SOLVE_SAMPLE_CAP) this.count++;
-    this.stale = true;
-  }
-
-  stats(): TrackSolveStats | null {
-    if (this.stale) {
-      this.stale = false;
-      this.current = {
-        samples: this.count,
-        medianMs: this.at(MEDIAN),
-        p95Ms: this.at(P95),
-        maxMs: this.sorted[this.count - 1] ?? 0,
-      };
-    }
-    return this.current;
   }
 
   live(): TrackSolveStats | null {
