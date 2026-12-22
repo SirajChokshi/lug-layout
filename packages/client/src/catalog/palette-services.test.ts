@@ -2076,7 +2076,7 @@ const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> 
 
 async function pinnedSetFile(
   set: string,
-): Promise<{ readonly source: string; readonly bytes: Buffer }> {
+): Promise<{ readonly source: string; readonly bytes: Buffer<ArrayBuffer> }> {
   const palette = decodedOrThrow(
     decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
     "palette",
