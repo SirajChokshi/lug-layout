@@ -5028,6 +5028,24 @@ export class Editor implements IEditor, IEditedWorld {
       riders.set(rider.searchId, rider);
     }
     for (;;) {
+      let refusedOne = false;
+      for (const copy of replaced.slice()) {
+        const pose = replacementPose(copy, fresh, copy.handle.refId);
+        const refusal =
+          pose === null
+            ? null
+            : this.replacementRefusal(
+                copy,
+                fresh,
+                pose,
+                replaced.filter((other) => other !== copy),
+                true,
+              );
+        if (refusal === null) continue;
+        this.keepCopy(copy, refusal, replaced, kept, standing, riders);
+        refusedOne = true;
+      }
+      if (refusedOne) continue;
       const stranding = this.strandedBy(
         replaced,
         this.searchIdsOf(new Set(replaced)),
@@ -5036,28 +5054,33 @@ export class Editor implements IEditor, IEditedWorld {
         riders,
       );
       if (stranding.kind === "none") return;
-      const culprit = this.strandingReplacement(stranding.rider, replaced, trialOf);
+      const { rider } = stranding;
+      const culprit = this.strandingReplacement(rider, replaced, trialOf);
       const strandingCopies =
-        culprit === null
-          ? this.involvedReplacements(stranding.rider, replaced, standing)
-          : [culprit];
-      const reason = riderLost(stranding.rider.placeable.label, fresh);
+        culprit === null ? this.involvedReplacements(rider, replaced, standing) : [culprit];
+      const reason = riderLost(rider.placeable.label, fresh);
       for (const copy of strandingCopies) {
-        const trial = trialOf.get(copy);
-        if (trial !== undefined) {
-          this.search.remove(trial);
-          riders.delete(trial);
-          standing.delete(copy);
-        }
-        replaced.splice(replaced.indexOf(copy), 1);
-        kept.push({
-          label: copy.placeable.label,
-          x: copy.handle.x,
-          z: copy.handle.z,
-          reason,
-        });
+        this.keepCopy(copy, reason, replaced, kept, standing, riders);
       }
     }
+  }
+
+  private keepCopy(
+    copy: PlacedModel,
+    reason: string,
+    replaced: PlacedModel[],
+    kept: KeptCopyView[],
+    standing: Map<PlacedModel, SupportRider>,
+    riders: Map<number, SupportRider>,
+  ): void {
+    const trial = standing.get(copy);
+    if (trial) {
+      this.search.remove(trial.searchId);
+      riders.delete(trial.searchId);
+      standing.delete(copy);
+    }
+    replaced.splice(replaced.indexOf(copy), 1);
+    kept.push({ label: copy.placeable.label, x: copy.handle.x, z: copy.handle.z, reason });
   }
 
   private involvedReplacements(
@@ -5118,8 +5141,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (own) return own;
     const { x, z, yPlates, rot } = rider.pose;
     const box = posedBox(rider.placeable.box, x, z, yPlates * PLATE_LDU, rot);
+    const carriers = this.carriersOf(rider);
     return (
       this.carrierAmong(rider, replaced) ??
+      firstByPlacement(replaced, (copy) => {
+        const trial = trialOf.get(copy);
+        return trial !== undefined && carriers.includes(trial);
+      }) ??
       firstByPlacement(replaced, (copy) => plansTouch(copy.box, box))
     );
   }
@@ -5148,9 +5176,10 @@ export class Editor implements IEditor, IEditedWorld {
     fresh: Placeable,
     pose: TaggedPose,
     alongside: ReadonlyArray<PlacedModel>,
+    onlyOverlap = false,
   ): string | null {
     const layers = this.layers.table();
-    if (layers.isLocked(copy.handle.layer)) {
+    if (!onlyOverlap && layers.isLocked(copy.handle.layer)) {
       return `layer "${layers.layer(copy.handle.layer)?.name ?? copy.handle.layer}" is locked`;
     }
     const exempt = new Set<PlacedModel>([...alongside, copy]);
@@ -5169,7 +5198,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refused = this.groupRefusal(edit, { modelPoses: [pose], piecePoses: [] });
     if (refused === null) return null;
     const { overlapped } = refused;
-    if (overlapped === undefined) return refused.reason;
+    if (overlapped === undefined) return onlyOverlap ? null : refused.reason;
     const { x, z } = overlapped.pose;
     return `the new ${fresh.label} would overlap the ${overlapped.label} at ${studsAt(x, z)}`;
   }
