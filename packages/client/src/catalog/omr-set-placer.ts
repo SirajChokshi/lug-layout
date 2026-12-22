@@ -89,15 +89,15 @@ export class OmrSetPlacer implements IOmrSetPlacer {
       return true;
     }
     this.set({ pending: model.file, refused: null });
-    this.editor.loadingPick(omrModelTitle(set, model));
+    const pick = this.editor.loadingPick(omrModelTitle(set, model));
     const bytes = await pinnedBytes(model).catch((error: unknown) => {
-      this.editor.failLoadingPick(errorText(error));
+      this.editor.failLoadingPick(pick);
       throw error;
     });
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
-    if (!downloaded) this.editor.failLoadingPick(bytes.reason);
-    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }));
+    if (!downloaded) this.editor.failLoadingPick(pick);
+    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, pick));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

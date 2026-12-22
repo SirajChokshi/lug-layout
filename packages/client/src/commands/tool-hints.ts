@@ -844,7 +844,7 @@ function releaseMessage(
 }
 
 function pickCueView(cue: PickCue): HintView {
-  if (cue.failure !== null) {
+  if (cue.failed) {
     return {
       tone: "warn",
       title: pickFailureText(cue),

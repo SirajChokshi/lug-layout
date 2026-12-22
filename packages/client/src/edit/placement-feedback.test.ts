@@ -457,7 +457,7 @@ it.each([
     view: {
       mode: "select",
       hover: null,
-      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failure: null },
+      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failed: false },
     },
     tone: "waiting",
     lines: ["Loading 3470 Plant Tree Oval 4 x 4 x 6 in Green…"],
@@ -468,10 +468,10 @@ it.each([
     view: {
       mode: "select",
       hover: null,
-      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failure: "network down" },
+      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failed: true },
     },
     tone: "refused",
-    lines: ["3470 Plant Tree Oval 4 x 4 x 6 in Green can't be loaded: network down"],
+    lines: ["3470 Plant Tree Oval 4 x 4 x 6 in Green can't be loaded"],
   },
 ] as const)("states $name", (row) => {
   const { placement, tone, lines } = row;

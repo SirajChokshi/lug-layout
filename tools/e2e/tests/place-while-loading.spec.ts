@@ -9,6 +9,10 @@ const TREE_NAME = "3470 Plant Tree Oval 4 x 4 x 6 in Green";
 const LIBRARY_SOURCE = /\/library-bake\/records\/|githubusercontent\.com/u;
 const MODEL_RECORD = /\/standard\/model-[^/]+\.json$/u;
 const SHED = "my-shed.ldr";
+const SHED_SOURCE = /\/library-bake\/records\/(?:3958|3001)\.|\/(?:3958|3001)\.dat/u;
+const SPINDLE = "30055";
+const SPINDLE_ROW = `.palette-ranked [data-library-part="${SPINDLE}"]`;
+const SPINDLE_SOURCE = /\/library-bake\/records\/30055\.|\/30055\.dat/u;
 
 async function heldRequests(
   page: Page,
@@ -85,13 +89,25 @@ test("a library part picked from search says at the cursor that it is loading un
 
   const file = test.info().outputPath(SHED);
   await writeFile(file, shed());
-  const shedRelease = await heldRequests(page, LIBRARY_SOURCE, "pass");
+  await editor.searchPalette(SPINDLE);
+  const spindle = page.locator(`${SPINDLE_ROW} .palette-result-main`);
+  await spindle.waitFor();
+  const spindleRelease = await heldRequests(page, SPINDLE_SOURCE, "pass");
+  await spindle.click();
+  await page.mouse.move(point.sx, point.sy);
+  await expect(chip).toContainText(`Loading ${SPINDLE} `);
+  const shedRelease = await heldRequests(page, SHED_SOURCE, "pass");
   await page.locator("input.model-file-import").setInputFiles(file);
   await page.mouse.move(point.sx + 40, point.sy + 20);
+  await expect(chip).toContainText("Loading my-shed…");
+  spindleRelease();
+  await expect(page.locator(SPINDLE_ROW)).not.toContainText("loading…");
+  await page.waitForTimeout(800);
   await expect(chip).toContainText("Loading my-shed…");
   shedRelease();
   await expect(chip).not.toContainText("Loading");
   await expect(chip).toContainText("Fits");
+  await expect(page.locator(".tool-hud")).toContainText("my-shed");
 });
 
 test("a pick whose load fails says at the cursor that it can't be loaded, until the next click or Escape", async ({

@@ -1263,13 +1263,13 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementMode(mode: PlacementMode): void;
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
-  importModelFile(file: ModelFileInput): Promise<boolean>;
+  importModelFile(file: ModelFileInput, pick?: number): Promise<boolean>;
   importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
-  loadingPick(name: string): void;
-  failLoadingPick(reason: string): void;
+  loadingPick(name: string): number;
+  failLoadingPick(pick: number): void;
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
@@ -2430,6 +2430,7 @@ const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 
 interface ImportBatch {
   cancelled: boolean;
+  pick: number | null;
 }
 
 interface PendingCheck {
@@ -5888,43 +5889,56 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  async importModelFile(file: ModelFileInput): Promise<boolean> {
-    const imported = await this.importModelFiles([
-      { name: file.name, read: () => Promise.resolve(file.bytes) },
-    ]);
+  async importModelFile(file: ModelFileInput, pick?: number): Promise<boolean> {
+    const files = [{ name: file.name, read: () => Promise.resolve(file.bytes) }];
+    const imported = await this.startImport(files, pick ?? null);
     if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
-  async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false };
+  importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
+    return this.startImport(files, null);
+  }
+
+  private startImport(
+    files: ReadonlyArray<ChosenFile>,
+    begun: number | null,
+  ): Promise<ImportedFiles> {
+    const batch: ImportBatch = { cancelled: false, pick: null };
     this.importBatches.add(batch);
     const model = files.findLast((file) => chosenFileKind(file.name) === "model");
-    const pick =
-      model === undefined ? null : (this.holdingPick() ?? this.beginPick(pickName(model.name)));
+    batch.pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
+    return this.importBatch(files, batch);
+  }
+
+  private async importBatch(
+    files: ReadonlyArray<ChosenFile>,
+    batch: ImportBatch,
+  ): Promise<ImportedFiles> {
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
     try {
       const imported = await turn;
-      if (pick !== null && this.holdingPick() === pick) {
-        this.endPick(
-          pick,
-          imported.offered > 0 || batch.cancelled ? null : this.importFailure(model?.name ?? ""),
-        );
+      if (batch.pick !== null) {
+        this.endPick(batch.pick, imported.offered === 0 && !batch.cancelled);
       }
       return imported;
     } catch (error) {
-      if (pick !== null) this.endPick(pick, errorText(error));
+      if (batch.pick !== null) this.endPick(batch.pick, true);
       throw error;
     } finally {
       this.importBatches.delete(batch);
     }
   }
 
-  private importFailure(name: string): string {
-    const { modelImport, fileError } = this.state;
-    if (modelImport?.file === name && modelImport.reason !== null) return modelImport.reason;
-    return fileError ?? "";
+  private ownsPick(batch: ImportBatch): boolean {
+    return batch.pick === null || this.pickSerial === batch.pick;
+  }
+
+  private chooseForBatch(batch: ImportBatch, item: string | null): void {
+    if (!this.ownsPick(batch)) return;
+    this.chooseItem(item);
+    if (batch.pick !== null) batch.pick = this.pickSerial;
   }
 
   private async startBatch(
@@ -5933,10 +5947,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
+      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseForBatch(batch, null);
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
@@ -5990,7 +6004,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
@@ -6023,8 +6037,8 @@ export class Editor implements IEditor, IEditedWorld {
             };
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
-    const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItem(chosen);
+    const chosen = this.state.readOnly || !this.ownsPick(batch) ? null : added.item;
+    if (chosen !== null) this.chooseForBatch(batch, chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -6054,17 +6068,18 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private pickSerial = 0;
+  private kitPick = -1;
 
   private beginPick(name: string): number {
     const serial = ++this.pickSerial;
-    if (!this.state.readOnly) this.update({ pickCue: { name, failure: null } });
+    if (!this.state.readOnly) this.update({ pickCue: { name, failed: false } });
     return serial;
   }
 
-  private endPick(serial: number, failure: string | null): void {
+  private endPick(serial: number, failed: boolean): void {
     const cue = this.state.pickCue;
     if (serial !== this.pickSerial || cue === null) return;
-    this.update({ pickCue: failure === null ? null : { name: cue.name, failure } });
+    this.update({ pickCue: failed ? { name: cue.name, failed: true } : null });
   }
 
   private forgetPick(): void {
@@ -6072,47 +6087,55 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.pickCue !== null) this.update({ pickCue: null });
   }
 
-  loadingPick(name: string): void {
-    this.beginPick(name);
-  }
-
-  failLoadingPick(reason: string): void {
-    this.endPick(this.pickSerial, reason);
-  }
-
-  private holdingPick(): number | null {
-    const cue = this.state.pickCue;
-    return cue !== null && cue.failure === null ? this.pickSerial : null;
-  }
-
-  async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
-    const pick = this.beginPick(pickName(file.name));
-    let added: ModelFileOutcome;
+  private async duringPick<T>(
+    serial: number,
+    load: () => Promise<T>,
+    failed: (result: T) => boolean,
+  ): Promise<T> {
+    let result: T;
     try {
-      added = await this.session.addModelFile(file, "quiet");
+      result = await load();
     } catch (error) {
-      this.endPick(pick, errorText(error));
+      this.endPick(serial, true);
       throw error;
     }
-    if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
-    this.endPick(pick, added.kind === "refused" ? added.reason : null);
-    return added;
+    this.endPick(serial, failed(result));
+    return result;
   }
 
-  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+  loadingPick(name: string): number {
+    return this.beginPick(name);
+  }
+
+  failLoadingPick(pick: number): void {
+    this.endPick(pick, true);
+  }
+
+  pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
+    const libraryPick = this.beginPick(pickName(file.name));
+    return this.duringPick(
+      libraryPick,
+      async () => {
+        const added = await this.session.addModelFile(file, "quiet");
+        if (added.kind === "added" && !this.state.readOnly && this.pickSerial === libraryPick) {
+          this.chooseItem(added.item);
+        }
+        return added;
+      },
+      (added) => added.kind === "refused",
+    );
+  }
+
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
     const pick = this.beginPick(submodel.replaceAll("_", " "));
-    let outcome: ModelFileOutcome;
-    try {
-      outcome = await this.pickSetPieceNow(set, submodel);
-    } catch (error) {
-      this.endPick(pick, errorText(error));
-      throw error;
-    }
-    this.endPick(pick, outcome.kind === "refused" ? outcome.reason : null);
-    return outcome;
+    return this.duringPick(
+      pick,
+      () => this.setPiece(set, submodel, pick),
+      (outcome) => outcome.kind === "refused",
+    );
   }
 
-  private async pickSetPieceNow(set: string, submodel: string): Promise<ModelFileOutcome> {
+  private async setPiece(set: string, submodel: string, pick: number): Promise<ModelFileOutcome> {
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -6130,7 +6153,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    if (!this.state.readOnly && this.pickSerial === pick) this.chooseItem(piece.placeable.id);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -7068,7 +7091,7 @@ export class Editor implements IEditor, IEditedWorld {
             activeItem: null,
             pendingItem: null,
             catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
-            pickCue: { name: this.labelOf(id), failure: errorText(error) },
+            pickCue: { name: this.labelOf(id), failed: true },
           });
           this.settleQueuedClick();
         },
@@ -9338,7 +9361,7 @@ export class Editor implements IEditor, IEditedWorld {
     pick: () => SelectionMember | null,
     eventTimeMs: number,
   ): void {
-    if (this.state.pickCue !== null && this.state.pickCue.failure !== null) this.forgetPick();
+    if (this.state.pickCue?.failed === true) this.forgetPick();
     const mode = this.state.mode;
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
@@ -12561,6 +12584,7 @@ export class Editor implements IEditor, IEditedWorld {
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
     const stored = await this.storedMembers(shards);
+    if (this.kitPick !== this.pickSerial) return stored.ok ? [] : stored.issues;
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
@@ -16193,17 +16217,14 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.saveKit(name, library);
   }
 
-  async placeKit(id: string): Promise<boolean> {
+  placeKit(id: string): Promise<boolean> {
     const kit = this.session.view().kits.find((entry) => entry.id === id);
-    const pick = this.beginPick(kit?.name ?? id);
-    try {
-      const placed = await this.session.placeKit(id);
-      this.endPick(pick, placed ? null : (this.session.view().fileError ?? ""));
-      return placed;
-    } catch (error) {
-      this.endPick(pick, errorText(error));
-      throw error;
-    }
+    this.kitPick = this.beginPick(kit?.name ?? id);
+    return this.duringPick(
+      this.kitPick,
+      () => this.session.placeKit(id),
+      (placed) => !placed,
+    );
   }
 
   addKitFile(bytes: Uint8Array): Promise<boolean> {

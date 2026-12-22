@@ -95,7 +95,7 @@ type HeldGroupGesture = Extract<
 
 export interface PickCue {
   readonly name: string;
-  readonly failure: string | null;
+  readonly failed: boolean;
 }
 
 export interface QueuedPlacementView {
@@ -752,14 +752,12 @@ function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFee
   };
 }
 
-export function pickFailureText({ name, failure }: PickCue): string {
-  return failure === null || failure === ""
-    ? `${name} can't be loaded`
-    : `${name} can't be loaded: ${failure}`;
+export function pickFailureText({ name }: PickCue): string {
+  return `${name} can't be loaded`;
 }
 
 function pickFeedback(view: PlacementView, cue: PickCue): PlacementFeedback {
-  if (cue.failure !== null) {
+  if (cue.failed) {
     return {
       tone: "refused",
       mode: chosenMode(view),
