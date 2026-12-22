@@ -738,9 +738,9 @@ fn point_link(ring: &Ring, at: Vec3, leaving: bool) -> Option<Vec3> {
     let base = atan2(dy, dx);
     let offset = acos((ring.radius / span).clamp(-1.0, 1.0));
     let pick = if leaving {
-        base - ring.turn * offset
-    } else {
         base + ring.turn * offset
+    } else {
+        base - ring.turn * offset
     };
     Some(ring.on(pick))
 }

@@ -1502,6 +1502,23 @@ impl Walk<'_> {
     }
 }
 
+fn path_paint(model: &Walk, section: usize, path: &PathRebuild, placement: Paint) -> Paint {
+    let defined = |code: u32| {
+        model.sections[section]
+            .colours
+            .iter()
+            .any(|definition| definition.colour.code == code)
+    };
+    path.pieces
+        .iter()
+        .map(|piece| piece.color)
+        .find(|&code| code != INHERIT_COLOR && !defined(code))
+        .map_or(placement, |code| Paint {
+            code,
+            defined_at: None,
+        })
+}
+
 fn walk(
     model: &Walk,
     section: usize,
@@ -1517,22 +1534,23 @@ fn walk(
     out.reached.insert(section);
     if let Some(path) = &current.path {
         let official = official_reference(&model.names[section]);
+        let paint = path_paint(model, section, path, inherited);
         out.inline_parts
             .insert(model.names[section].clone(), official.clone());
         out.place(
             model,
-            inherited,
+            paint,
             ModelInstance {
                 part: official.clone(),
                 inline: Some(model.names[section].clone()),
-                color: inherited.code,
+                color: paint.code,
                 matrix: *matrix,
                 submodel: holder,
             },
         );
         out.lsynth.path_element(
             &current.header.title,
-            inherited.code,
+            paint.code,
             &official,
             path.unverified,
             &path.provenance,
@@ -1595,6 +1613,10 @@ fn walk(
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
                 let official = official_reference(&model.names[child]);
+                let paint = match &model.sections[child].path {
+                    Some(path) => path_paint(model, child, path, paint),
+                    None => paint,
+                };
                 out.inline_parts
                     .insert(model.names[child].clone(), official.clone());
                 out.place(

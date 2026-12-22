@@ -198,11 +198,34 @@ const STRAIGHT: &str = "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1
 
 #[test]
 fn a_circle_hands_its_path_to_a_point_along_its_travel() {
-    let points = "0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 0 1 0 -1 0] [cirR=20] [cirDir=xyCW]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=0] [nextCPDist=0]\n";
+    let points = "0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [prevCPDist=10] [nextCPDist=10] [cirR=20] [cirDir=xyCW]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n";
     let sources = path_sources(&path_model(points, ""), &donors());
     let hose = pieces(&sources["my-path.ldr"]);
     assert!(hose.len() > 1);
     assert!(chained(&hose));
+    let radius = |p: [f64; 3]| gap(p, [0.0, 0.0, 0.0]);
+    let mut from = [-20.0, 0.0, 0.0];
+    let mut leaving = None;
+    for piece in &hose {
+        let to = if gap(piece.ends[0], from) < 1e-3 {
+            piece.ends[1]
+        } else {
+            piece.ends[0]
+        };
+        if radius(from) < 20.5 && radius(to) > 20.5 {
+            leaving = Some((from, to));
+            break;
+        }
+        from = to;
+    }
+    let (exit, next) = leaving.expect("a piece leaves the ring");
+    let travel = [exit[1] / 20.0, -exit[0] / 20.0, 0.0];
+    let step = [next[0] - exit[0], next[1] - exit[1], next[2] - exit[2]];
+    let along = step[0] * travel[0] + step[1] * travel[1] + step[2] * travel[2];
+    assert!(
+        along > 0.0,
+        "the piece leaving the ring runs against xyCW travel: exit {exit:?} next {next:?}"
+    );
     let last = hose[hose.len() - 1].ends;
     assert!(gap(last[0], [100.0, 0.0, 0.0]).min(gap(last[1], [100.0, 0.0, 0.0])) < 1e-3);
     let lengths: f64 = hose.iter().map(|p| gap(p.ends[0], p.ends[1])).sum();

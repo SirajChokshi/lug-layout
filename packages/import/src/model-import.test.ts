@@ -2440,6 +2440,32 @@ it(
 );
 
 it(
+  "reports a flexible path's colour that neither the file nor LDConfig defines and draws it under no other code",
+  async () => {
+    const text = [
+      "0 FILE yard.ldr",
+      "0 Yard",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 -40 0 1 0 0 0 1 0 0 0 1 my-hose.ldr",
+      "0 FILE my-hose.ldr",
+      "0 My hose",
+      "0 !LDCAD CONTENT [type=path] [looped=false]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      "0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+      `0 !LDCAD PATH_SKIN [donCol=${COLOR_NOT_IN_LDCONFIG}] [donPart=ldcRigid3mmHoseSeg.dat] [donPlace=deform]`,
+      "",
+    ].join("\n");
+    const imported = await importWith(pinnedMirror, "yard.ldr", text);
+
+    expect(imported.report.unknownColors).toEqual([{ code: COLOR_NOT_IN_LDCONFIG, instances: 1 }]);
+    expect(imported.partIds).toEqual(["ldraw:3001"]);
+    expect(imported.instanceCount).toBe(1);
+    expect(imported.lsynth).toEqual([]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
   "bakes a custom file the same when helpers crash, never answer or ask for files the primary holds, with the primary baking their slices",
   async () => {
     const text = await readFile(customPileFile, "utf8");
