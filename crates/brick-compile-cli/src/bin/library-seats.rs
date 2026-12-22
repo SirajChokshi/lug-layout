@@ -7,7 +7,7 @@ use std::thread;
 use brick_compile::bake::ModelBaker;
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile_cli::{library_parts, read_json, strings, DirectoryLibrary, PART_EXTENSION};
-use brick_connect::{FaceSection, SnapShape};
+use brick_connect::{constants, FaceSection, SnapShape};
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_solid::cover::CoverShard;
@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 
 const PACKAGES: [&str; 2] = ["connectivity", "connectors"];
 const PART_ID_PREFIX: &str = "ldraw:";
-const FEMALE: i64 = 1;
-const AXIS_FREE: i64 = -1;
+const FEMALE: i64 = constants::gender::FEMALE as i64;
+const AXIS_FREE: i64 = constants::free::AXIS;
 const COLOUR: u32 = 4;
 
 struct Args {
