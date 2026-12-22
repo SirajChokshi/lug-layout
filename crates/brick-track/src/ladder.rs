@@ -166,7 +166,11 @@ pub fn yard_ladder(
     let buffer = last_along + STUB_STRAIGHTS * straight_along;
     for stub in stubs {
         let (along, _) = along_line(&main, &stub)?;
-        let count = (buffer - along) / straight_along;
+        let reach = buffer - along;
+        if reach % straight_along != 0 {
+            return None;
+        }
+        let count = reach / straight_along;
         laying.lay_all(&stub, &vec![straight; usize::try_from(count).ok()?])?;
     }
     Some(laying.laid)
@@ -284,5 +288,12 @@ mod tests {
         assert!(yard_ladder(&pieces, turnout, straight, &moves, MIN_SIDINGS - 1).is_none());
         assert!(yard_ladder(&pieces, turnout, straight, &moves, MAX_SIDINGS + 1).is_none());
         assert!(yard_ladder(&pieces, turnout, straight, &moves[..1], 3).is_none());
+    }
+
+    #[test]
+    fn refuses_a_ladder_whose_sidings_cannot_end_in_line_with_whole_straights() {
+        let (mut pieces, turnout, straight, moves) = nine_volt();
+        pieces[0][1] = pose([20, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert!(yard_ladder(&pieces, turnout, straight, &moves, 3).is_none());
     }
 }
