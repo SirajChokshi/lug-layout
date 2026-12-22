@@ -316,7 +316,6 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
-  originFrame(itemId: string): OriginFrame | null;
   assembly(placeable: Placeable): ModelAssembly;
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
@@ -727,7 +726,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
-  private readonly originFrames = new Map<string, OriginFrame>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -1776,15 +1774,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.bakes.get(placeable.id) ?? null;
   }
 
-  originFrame(itemId: string): OriginFrame | null {
-    return this.originFrames.get(itemId) ?? null;
-  }
-
   private keepOriginFrame(sha256: string, frame: OriginFrame | null): void {
-    if (frame === null) return;
-    const id = importRef(sha256);
-    this.originFrames.set(id, frame);
-    if (frame.wrapper === true) this.variantOffsets.set(id, [...frame.offset]);
+    if (frame?.wrapper === true) this.variantOffsets.set(importRef(sha256), [...frame.offset]);
   }
 
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome> {
