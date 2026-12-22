@@ -121,6 +121,7 @@ const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
 const CURVE_STROKE_STUDS = 14;
+const CURVE_APPROACH_STUDS = 44;
 const MIDWAY_STUDS = 48;
 const SEAM_BEFORE_MIDWAY_STUDS = 46;
 const SLOW_STEP_STUDS = 0.5;
@@ -555,6 +556,18 @@ async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Pr
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
   return laidFrom(layout, await usersYardInstances()).length;
+}
+
+async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackDrawing> {
+  const layout = drawing(smart);
+  if (kind === "corner") {
+    layout.setDrawingPlates(await usersMilsCornerLaid(layout));
+    return layout;
+  }
+  const arrangement = layout.blueprint("oval", OVAL_SIZE, 0);
+  if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
+  layout.applyTrack(layout.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+  return layout;
 }
 
 async function usersMilsCornerLaid(layout: TrackDrawing): Promise<number> {
@@ -1736,15 +1749,11 @@ it(
 );
 
 it(
-  "a stroke across track where it curves lays nothing, saying switches and crossings fit only on straight track, rather than a crossing in a straight near the curve, on a generated oval and on a user's own MILS corner module",
+  "a stroke across track where it curves lays the run up to the curve and stops short there, saying switches and crossings fit only on straight track, rather than a crossing in a straight near the curve, on a generated oval and on a user's own MILS corner module",
   async () => {
-    const oval = drawing(true);
-    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
-    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
-    const corner = drawing(true);
-    corner.setDrawingPlates(await usersMilsCornerLaid(corner));
-    for (const layout of [oval, corner]) {
+    for (const kind of ["oval", "corner"] as const) {
+      const layout = await layoutOf(true, kind);
+      const plain = await layoutOf(false, kind);
       const views = allPieces(layout).map((placement) => layout.laidPieceView(placement));
       const landmarks = [...views.filter((other) => other.piece !== CURVE), ...layout.openEnds()];
       const awayFromLandmarks = (view: (typeof views)[number]): number =>
@@ -1757,19 +1766,21 @@ it(
       if (!curve) throw new Error("the layout has no curve");
       const along = zeta16Direction(curve.heading);
       const [x, z] = [curve.xLdu / STUD_LDU, curve.zLdu / STUD_LDU];
-      const before = layout.records();
-      const across = stroke(
-        layout,
-        polyline([
-          [x + along.z * CURVE_STROKE_STUDS, z - along.x * CURVE_STROKE_STUDS],
-          [x + 0.3, z],
-          [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
-        ]),
-      );
+      const drawn = polyline([
+        [x + along.z * CURVE_APPROACH_STUDS, z - along.x * CURVE_APPROACH_STUDS],
+        [x + 0.3, z],
+        [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
+      ]);
+      const across = stroke(layout, drawn);
+      stroke(plain, drawn);
 
-      expect(across.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
-      expect(across.outcome.change).toEqual({ lift: [], lay: [] });
-      expect(layout.records()).toEqual(before);
+      expect(across.view).toMatchObject({ noFit: "curved", closure: null, replaces: 0 });
+      expect(across.view?.blocked).toBeTruthy();
+      expect(across.outcome.change.lift).toEqual([]);
+      expect(across.laid.filter((id) => isCrossing(id) || isTurnout(id))).toEqual([]);
+      expect(across.laid.length).toBeGreaterThan(0);
+      expect(layout.records()).toEqual(plain.records());
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     }
   },
   TIMEOUT_MS,
@@ -2199,7 +2210,7 @@ function randomCorners(random: () => number, center: StudPoint): StudPoint[] {
   ]);
 }
 
-async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
+async function closureLayoutStrokes(smart: boolean): Promise<ReadonlyArray<unknown>> {
   const random = seededRandom(CLOSURE_SEED);
   const recorded: unknown[] = [];
   for (const closureLayout of CLOSURE_LAYOUTS) {
@@ -2215,7 +2226,7 @@ async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
     ];
     for (const points of strokes) {
       const colors = new ColorTable(bundle);
-      const layout = drawingWith(colors, true);
+      const layout = drawingWith(colors, smart);
       await closureLayout.lay(layout);
       recorded.push({
         layout: closureLayout.name,
@@ -2228,10 +2239,10 @@ async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
   return recorded;
 }
 
-function corpusStrokes(): ReadonlyArray<unknown> {
+function corpusStrokes(smart: boolean): ReadonlyArray<unknown> {
   return CORPUS_STROKES.map((corpus) => {
     const colors = new ColorTable(bundle);
-    const layout = drawingWith(colors, true);
+    const layout = drawingWith(colors, smart);
     const lay = CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout);
     if (!lay) throw new Error(`no corpus layout ${corpus.layout}`);
     lay.lay(layout, bundle);
@@ -2283,8 +2294,34 @@ function seededRandom(seed: number): () => number {
   };
 }
 
+interface RecordedStroke {
+  readonly drawn: {
+    readonly outcome: {
+      readonly refusal: string | null;
+      readonly lift: ReadonlyArray<unknown>;
+      readonly lay: ReadonlyArray<unknown>;
+    };
+  };
+}
+
+function recordedOrStoppedShort(
+  recorded: ReadonlyArray<unknown>,
+  observed: ReadonlyArray<unknown>,
+  plain: ReadonlyArray<unknown>,
+): ReadonlyArray<unknown> {
+  return recorded.map((answer, k) => {
+    if (JSON.stringify(observed[k]) === JSON.stringify(answer)) return answer;
+    const before = answer as RecordedStroke;
+    expect(before.drawn.outcome.refusal).toBe("blocked");
+    const plainAnswer = plain[k] as RecordedStroke | undefined;
+    expect(plainAnswer?.drawn.outcome.lay.length ?? 0).toBeGreaterThan(0);
+    expect(plainAnswer?.drawn.outcome.lift).toEqual([]);
+    return plainAnswer;
+  });
+}
+
 it(
-  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did",
+  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did, except that a stroke Smart track refused as blocked now lays the run plain drawing lays up to its block",
   async () => {
     const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
     const recordedAnswers = JSON.parse(recorded) as {
@@ -2292,19 +2329,26 @@ it(
       readonly corpus: ReadonlyArray<unknown>;
       readonly layouts: ReadonlyArray<unknown>;
     };
+    const plain = { corpus: corpusStrokes(false), layouts: await closureLayoutStrokes(false) };
     const observed = {
       blueprints: blueprintAnswers(recordedAnswers.blueprints),
-      corpus: corpusStrokes(),
-      layouts: await closureLayoutStrokes(),
+      corpus: corpusStrokes(true),
+      layouts: await closureLayoutStrokes(true),
+    };
+    const expected = {
+      blueprints: recordedAnswers.blueprints,
+      corpus: recordedOrStoppedShort(recordedAnswers.corpus, observed.corpus, plain.corpus),
+      layouts: recordedOrStoppedShort(recordedAnswers.layouts, observed.layouts, plain.layouts),
     };
     const text = JSON.stringify(observed);
     for (const part of ["blueprints", "corpus", "layouts"] as const) {
-      recordedAnswers[part].forEach((answer, k) => {
+      expected[part].forEach((answer, k) => {
         expect(JSON.stringify(observed[part][k])).toBe(JSON.stringify(answer));
       });
       expect(observed[part]).toHaveLength(recordedAnswers[part].length);
     }
-    expect(text).toBe(recorded);
+    expect(text).toBe(JSON.stringify(expected));
+    expect(expected.corpus).not.toEqual(recordedAnswers.corpus);
   },
   TIMEOUT_MS,
 );
