@@ -302,7 +302,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await dropFiles(page, files, ["dragover"]);
   await expect(page.locator(".file-drop-hint")).toHaveText(
-    "Drop to import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "Drop to import LDraw (.ldr, .mpd), Studio (.io) files or a club folder",
   );
   await dropFiles(page, files, ["drop"]);
   const outcome = page.locator('.toast[data-tone="note"]');

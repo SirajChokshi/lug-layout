@@ -47,6 +47,12 @@ export type {
 } from "./catalog/placeable-catalog.ts";
 export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
+  ClubFolderFile,
+  ClubItem,
+  ClubLibraryView,
+  IClubLibrary,
+} from "./catalog/club-library.ts";
+export type {
   EditorStats,
   FrameLoopView,
   FrameMeasurement,
@@ -365,6 +371,7 @@ export {
   NOTE_EDIT_SESSION,
   RUNNING_GEAR,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   CREDITS,

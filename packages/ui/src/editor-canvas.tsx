@@ -1,5 +1,6 @@
 import type {
   EditorOptions,
+  IClubLibrary,
   IEditor,
   IInputController,
   IPaletteDrag,
@@ -8,7 +9,14 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import { blueBrickFile, carriesFiles, importModelFiles, openBlueBrickFile } from "./model-files.ts";
+import {
+  blueBrickFile,
+  carriesFiles,
+  droppedFolder,
+  importModelFiles,
+  openBlueBrickFile,
+  openDroppedFolder,
+} from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -101,6 +109,7 @@ function showInputState(
 
 interface EditorCanvasProps {
   readonly editor: IEditor;
+  readonly club: IClubLibrary;
   readonly input: IInputController;
   readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
@@ -110,6 +119,7 @@ interface EditorCanvasProps {
 
 export function EditorCanvas({
   editor,
+  club,
   input,
   showcase,
   paletteDrag,
@@ -221,6 +231,11 @@ export function EditorCanvas({
       if (carriesFiles(event)) {
         event.preventDefault();
         showcase.setOn(false);
+        const folder = droppedFolder(event);
+        if (folder !== null) {
+          void openDroppedFolder(club, folder);
+          return;
+        }
         const files = [...(event.dataTransfer?.files ?? [])];
         const map = blueBrickFile(files);
         if (map) {
@@ -270,7 +285,7 @@ export function EditorCanvas({
       canvas.removeEventListener("dragleave", onDragLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, input, showcase, paletteDrag]);
+  }, [editor, club, input, showcase, paletteDrag]);
 
   return (
     <main aria-label="Layout">
@@ -286,7 +301,7 @@ export function EditorCanvas({
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
-          Drop to import LDraw (.ldr, .mpd) or Studio (.io) files
+          Drop to import LDraw (.ldr, .mpd), Studio (.io) files or a club folder
         </p>
       )}
       {children}

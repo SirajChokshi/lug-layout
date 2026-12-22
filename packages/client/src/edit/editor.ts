@@ -706,7 +706,12 @@ import type {
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
-import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
+import {
+  chosenFileKind,
+  withFolderModels,
+  type ChosenFile,
+  type ImportedFiles,
+} from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -5903,7 +5908,7 @@ export class Editor implements IEditor, IEditedWorld {
     batch: ImportBatch,
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
-    for (const file of files) {
+    for (const file of await withFolderModels(files)) {
       started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
     }
     const offered = started.filter((start) => start.offered).length;

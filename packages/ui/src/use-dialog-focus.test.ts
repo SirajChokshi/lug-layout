@@ -3,6 +3,7 @@ import {
   INPUT_CONTROLLER,
   mainThreadModules,
   PALETTE,
+  CLUB_LIBRARY,
   SHOWCASE,
   type EditorOptions,
   type InputShell,
@@ -54,6 +55,7 @@ function Editor() {
       createElement(EditorCanvas, {
         editor,
         input,
+        club: container.get(CLUB_LIBRARY),
         showcase,
         paletteDrag,
         options: CANVAS_OPTIONS,
