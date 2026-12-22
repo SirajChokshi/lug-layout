@@ -8,8 +8,8 @@ export const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 export const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 export const CHUNK_STUDS = 32;
 export const CHUNK_LDU = CHUNK_STUDS * STUD_LDU;
-export const MM_PER_LDU_NUMERATOR = 2;
-export const MM_PER_LDU_DENOMINATOR = 5;
+const MM_PER_LDU_NUMERATOR = 2;
+const MM_PER_LDU_DENOMINATOR = 5;
 export const MM_PER_STUD = (STUD_LDU * MM_PER_LDU_NUMERATOR) / MM_PER_LDU_DENOMINATOR;
 
 export function lduFromMm(mm: number): number {

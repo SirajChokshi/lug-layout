@@ -2,16 +2,24 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const FOLDING_SECTIONS = [".layers-panel", ".minimap"] as const;
+const FOLDING_SECTIONS = [".world-menu", ".select-filter", ".minimap"] as const;
+const FOLDED_HEADING = "details:not([open]), section:has(> details:only-child:not([open]))";
 
 interface CanvasSpan {
   readonly left: number;
   readonly right: number;
 }
 
-async function canvasAtMidHeight(page: Page): Promise<CanvasSpan> {
+interface ColumnAfterClick {
+  readonly left: number;
+  readonly unfolded: ReadonlyArray<string>;
+}
+
+async function canvasBelowFoldedStrip(page: Page): Promise<CanvasSpan> {
   return page.evaluate((): CanvasSpan => {
-    const y = window.innerHeight / 2;
+    const y =
+      (document.querySelector(".library")?.getBoundingClientRect().bottom ?? window.innerHeight) -
+      1;
     const reaching = (selector: string): DOMRect | null => {
       const element = document.querySelector(selector);
       if (!element) return null;
@@ -23,6 +31,17 @@ async function canvasAtMidHeight(page: Page): Promise<CanvasSpan> {
       right: reaching(".side-panel")?.left ?? window.innerWidth,
     };
   });
+}
+
+async function unfoldedInColumn(page: Page): Promise<ReadonlyArray<string>> {
+  return page.evaluate((folded) => {
+    const shown = document.querySelectorAll(
+      ".side-panel .shell-section:not([hidden]) > :not([hidden])",
+    );
+    return [...shown]
+      .filter((element) => !element.matches(folded))
+      .map((element) => element.classList[0] ?? element.tagName);
+  }, FOLDED_HEADING);
 }
 
 async function setSectionOpen(page: Page, selector: string, open: boolean): Promise<void> {
@@ -42,36 +61,37 @@ test.describe("in the compact layout", () => {
     await EditorPage.open(page);
     for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
 
-    expect((await canvasAtMidHeight(page)).right).toBe(COMPACT.width);
+    expect(await unfoldedInColumn(page)).toEqual([]);
+    expect((await canvasBelowFoldedStrip(page)).right).toBe(COMPACT.width);
 
     await setSectionOpen(page, ".minimap", true);
     await expect(page.locator(".minimap canvas")).toBeVisible();
-    expect((await canvasAtMidHeight(page)).right).toBeLessThan(COMPACT.width);
+    expect((await canvasBelowFoldedStrip(page)).right).toBeLessThan(COMPACT.width);
   });
 
   test("the right column folds to its dock button like the library, stays folded after a reload, and opens again from the same button", async ({
     page,
   }) => {
     const editor = await EditorPage.open(page);
-    await setSectionOpen(page, ".layers-panel", true);
-    const open = await canvasAtMidHeight(page);
+    await setSectionOpen(page, ".world-menu", true);
+    const open = await canvasBelowFoldedStrip(page);
     expect(open.right).toBeLessThan(COMPACT.width);
 
     const dock = page.locator('[data-action="toggle-side-panel"]');
     await dock.click();
     await expect(dock).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".minimap")).toBeHidden();
-    expect((await canvasAtMidHeight(page)).right).toBe(COMPACT.width);
+    expect((await canvasBelowFoldedStrip(page)).right).toBe(COMPACT.width);
 
     await editor.reload();
     await startEmpty(page);
     await expect(dock).toHaveAttribute("aria-expanded", "false");
-    expect((await canvasAtMidHeight(page)).right).toBe(COMPACT.width);
+    expect((await canvasBelowFoldedStrip(page)).right).toBe(COMPACT.width);
 
     await dock.click();
     await expect(dock).toHaveAttribute("aria-expanded", "true");
-    await setSectionOpen(page, ".layers-panel", true);
-    expect(await canvasAtMidHeight(page)).toEqual(open);
+    await setSectionOpen(page, ".world-menu", true);
+    expect(await canvasBelowFoldedStrip(page)).toEqual(open);
   });
 
   test("with the right column folded, by its sections or by its dock button, the world's name and save state stay in view in the menubar", async ({
@@ -98,19 +118,28 @@ test.describe("in the compact layout", () => {
     await EditorPage.open(page);
     for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
 
-    const opened = await page.evaluate(clickLayersAndMeasureCanvas);
-    const folded = await page.evaluate(clickLayersAndMeasureCanvas);
+    const opened = await page.evaluate(clickWorldAndMeasureCanvas, FOLDED_HEADING);
+    const folded = await page.evaluate(clickWorldAndMeasureCanvas, FOLDED_HEADING);
 
-    expect(opened).toBeLessThan(COMPACT.width);
-    expect(folded).toBe(COMPACT.width);
+    expect(opened.left).toBeLessThan(COMPACT.width);
+    expect(opened.unfolded).toEqual(["world-menu"]);
+    expect(folded).toEqual({ left: COMPACT.width, unfolded: [] });
   });
 });
 
-function clickLayersAndMeasureCanvas(): number {
-  document.querySelector<HTMLElement>(".side-panel .layers-panel > summary")?.click();
-  const y = window.innerHeight / 2;
+function clickWorldAndMeasureCanvas(folded: string): ColumnAfterClick {
+  document.querySelector<HTMLElement>(".side-panel .world-menu > summary")?.click();
+  const y =
+    (document.querySelector(".library")?.getBoundingClientRect().bottom ?? window.innerHeight) - 1;
   const rect = document.querySelector(".side-panel")?.getBoundingClientRect();
-  return rect && rect.height > 0 && rect.top <= y && rect.bottom >= y
-    ? rect.left
-    : window.innerWidth;
+  const shown = document.querySelectorAll(
+    ".side-panel .shell-section:not([hidden]) > :not([hidden])",
+  );
+  return {
+    left:
+      rect && rect.height > 0 && rect.top <= y && rect.bottom >= y ? rect.left : window.innerWidth,
+    unfolded: [...shown]
+      .filter((element) => !element.matches(folded))
+      .map((element) => element.classList[0] ?? element.tagName),
+  };
 }

@@ -11,7 +11,7 @@ export interface Finding {
   readonly parts: ReadonlyArray<string>;
 }
 
-export type CheckOutcome =
+type CheckOutcome =
   | { readonly kind: "pass" }
   | { readonly kind: "fail"; readonly findings: ReadonlyArray<Finding> }
   | { readonly kind: "policy"; readonly bugClass: string }

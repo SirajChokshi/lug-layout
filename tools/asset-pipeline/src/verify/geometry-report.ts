@@ -1,6 +1,6 @@
 import { TablePlane, type TrackEnd } from "@brr/schema/bundle";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { ZETA16_ORDER } from "@brr/math";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU, ZETA16_ORDER } from "@brr/math";
 import { measureRailProfile } from "../track/rail-profile.ts";
 import type { TrackCatalogReport } from "../track/track-catalog.ts";
 import { libraryPartId } from "../track/track-gate.ts";
@@ -55,6 +55,26 @@ function turningEnd(report: TrackEndReport | undefined): TrackEnd {
   return end;
 }
 
+function tightestCurveLdu(pieces: ReadonlyArray<CatalogPiece>, railPart: string): number | null {
+  const radii = pieces
+    .filter(
+      (piece) =>
+        piece.status === CERTIFIED &&
+        piece.thirdParty === undefined &&
+        piece.connectors.some((connector) => connector.railPart === railPart),
+    )
+    .flatMap((piece) => piece.routes.flatMap((route) => route.segments))
+    .flatMap((segment) => (segment.kind === "arc" ? [segment.radiusLdu] : []));
+  return radii.length === 0 ? null : identifiedLdu(Math.min(...radii));
+}
+
+function identifiedLdu(measured: number): number {
+  const identified = Math.round(measured * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU;
+  return Math.abs(measured - identified) <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU
+    ? identified
+    : measured;
+}
+
 function certified(
   pieces: ReadonlyArray<CatalogPiece>,
   kind: CatalogPiece["kind"],
@@ -107,7 +127,13 @@ export function buildGeometryReport(
     switchThenReverseCurve: switchesWithTheirCurves(catalog.pieces).map(([switchPiece, curve]) =>
       composeSwitchWithCurve(byPiece.get(switchPiece), byPiece.get(curve)),
     ),
-    rails: trackParts.flatMap((part) => measureRailProfile(libraries.official, part) ?? []),
+    rails: trackParts.flatMap((part) => {
+      const profile = measureRailProfile(libraries.official, part);
+      if (profile === null) return [];
+      return [
+        { ...profile, tightestCurveLdu: tightestCurveLdu(catalog.pieces, libraryPartId(part)) },
+      ];
+    }),
     baseplates,
     tablePlane,
     roadStudZones: ROAD_STUD_ZONES.map((part) =>

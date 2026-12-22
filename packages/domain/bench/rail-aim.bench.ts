@@ -106,7 +106,22 @@ function aim(aims: number): number {
     if (!network.nearest((point[0] ?? 0) + off, (point[1] ?? 0) - off, spot)) continue;
     if (!network.seat(spot[SPOT_EDGE] ?? 0, spot[SPOT_OFFSET] ?? 0, lengthLdu, spot)) continue;
     if (!run.standAt(spot[SPOT_EDGE] ?? 0, spot[SPOT_OFFSET] ?? 0, lengthLdu)) continue;
-    poser.writeTrain(run, geometry, geometryAt, 0, VEHICLES, false, null, 0, poses, 0, lengths, 0);
+    poser.writeTrain(
+      run,
+      geometry,
+      geometryAt,
+      0,
+      VEHICLES,
+      false,
+      null,
+      0,
+      poses,
+      0,
+      lengths,
+      0,
+      null,
+      0,
+    );
     seated++;
   }
   return seated;

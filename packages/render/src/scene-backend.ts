@@ -11,7 +11,12 @@ export const LOOK_FEATURES = ["plastic", "gtao", "outlines", "bevel", "shadows",
 
 export type LookFeature = (typeof LOOK_FEATURES)[number];
 
-export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = ["plastic", "outlines", "bevel"];
+export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = [
+  "plastic",
+  "outlines",
+  "bevel",
+  "shadows",
+];
 
 export type LookSettings = Readonly<Record<LookFeature, boolean>>;
 
@@ -29,6 +34,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly shadows: boolean;
   readonly webGpuFailure?: string;
 }
 
@@ -37,7 +43,7 @@ export interface GeometrySet {
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 }
 
-export type PaletteFinish = ColorFinish | "plastic";
+export type PaletteFinish = ColorFinish | "plastic" | "fabric";
 
 export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
   "plastic",
@@ -46,9 +52,10 @@ export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
   "matteMetallic",
   "pearlescent",
   "rubber",
+  "fabric",
 ];
 
-export function finishIndexOf(finish: ColorFinish | undefined): number {
+export function finishIndexOf(finish: PaletteFinish | undefined): number {
   return PALETTE_FINISHES.indexOf(finish ?? "plastic");
 }
 
@@ -163,6 +170,7 @@ export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
 export const GHOST_PART_REFUSED = 2;
 export const GHOST_PART_WARNED = 3;
+export const GHOST_PART_LIFTED = 4;
 
 export interface GhostSprite {
   readonly sprite: number;
@@ -172,8 +180,9 @@ export interface GhostSprite {
 }
 
 export interface GhostGlyphs {
-  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -191,6 +200,7 @@ export interface GhostSideMarks {
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
+  readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
 }
 
@@ -202,6 +212,7 @@ export interface TrackEndMarker {
   readonly zLdu: number;
   readonly headingRadians: number;
   readonly kind: TrackEndKind;
+  readonly widthLdu: number | null;
 }
 
 export const RAY_FLOATS = 6;
@@ -275,6 +286,11 @@ export interface NotePath {
   readonly rgb: number;
 }
 
+export interface EnvelopeShape {
+  readonly y: number;
+  readonly segments: Float64Array;
+}
+
 export interface NoteShapes {
   readonly y: number;
   readonly areas: ReadonlyArray<NoteArea>;
@@ -286,12 +302,18 @@ export const PROJECTED_NDC_Y = 1;
 export const PROJECTED_IN_VIEW = 2;
 export const PROJECTION_FLOATS = 3;
 
-export interface PlanTableOverlay extends WorldBox {
+interface PlanTableOverlay extends WorldBox {
   readonly srgb: number | null;
 }
 
-export interface PlanAisleOverlay extends WorldBox {
+interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
+}
+
+interface PlanReachOverlay {
+  readonly y: number;
+  readonly within: Float64Array;
+  readonly beyond: Float64Array;
 }
 
 export interface PlanOverlay {
@@ -301,6 +323,7 @@ export interface PlanOverlay {
   readonly obstacles: ReadonlyArray<WorldBox>;
   readonly markers: ReadonlyArray<WorldBox>;
   readonly aisles: ReadonlyArray<PlanAisleOverlay>;
+  readonly reach?: PlanReachOverlay;
   readonly active: boolean;
 }
 
@@ -321,7 +344,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colors: PaletteColors): void;
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
@@ -334,13 +357,16 @@ export interface ISceneBackend {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;
+  setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
   setNoteShapes(shapes: NoteShapes): void;
+  setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
   rayThroughNdc(ndc: Float64Array, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;

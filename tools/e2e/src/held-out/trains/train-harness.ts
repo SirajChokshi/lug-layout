@@ -30,7 +30,7 @@ interface RailFacts {
   }>;
 }
 
-export interface TrainOutcome {
+interface TrainOutcome {
   readonly train: GeneratedTrain;
   readonly imported: string;
   readonly failures: ReadonlyArray<string>;

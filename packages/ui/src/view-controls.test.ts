@@ -18,6 +18,7 @@ it("names the toolstrip's button for framing the selection after the command it 
   );
   render(
     createElement(ViewControls, {
+      editor: container.get(EDITOR),
       camera: container.get(EDITOR_CAMERA),
       snapshot: container.get(EDITOR).snapshot(),
       compact: false,

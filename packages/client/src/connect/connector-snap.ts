@@ -28,7 +28,7 @@ import { inject, injectable } from "inversify";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 
-export const TRACK_END_KIND = "track.end";
+const TRACK_END_KIND = "track.end";
 export type SnapLattice = "track" | "quarter-turn";
 
 export interface SnapEnd {
@@ -70,6 +70,7 @@ export interface ConnectorAim {
 
 export interface IConnectorSnap {
   aim(world: SnapWorld, held: HeldConnectors, aim: ConnectorAim): number;
+  synced(world: SnapWorld, held: HeldConnectors): LayoutKernel | null;
   candidates(): Int32Array;
 }
 
@@ -185,10 +186,8 @@ export class ConnectorSnap implements IConnectorSnap {
   ) {}
 
   aim(world: SnapWorld, held: HeldConnectors, aim: ConnectorAim): number {
-    const kernel = this.ready();
+    const kernel = this.synced(world, held);
     if (!kernel) return 0;
-    this.syncWorld(kernel, world);
-    if (!this.syncHeld(kernel, held)) return 0;
     const staged = this.staged;
     staged.xSixteenths = aim.xLdu * SIXTEENTHS_PER_LDU;
     staged.zSixteenths = aim.zLdu * SIXTEENTHS_PER_LDU;
@@ -212,6 +211,29 @@ export class ConnectorSnap implements IConnectorSnap {
     return kernel.snap(staged);
   }
 
+  synced(world: SnapWorld, held: HeldConnectors): LayoutKernel | null {
+    const kernel = this.ready();
+    if (!kernel) return null;
+    if (world !== this.world || world.version !== this.worldVersion) {
+      kernel.clearConnectors();
+      world.forEachPlacedEnds(this.placeEnds);
+      this.world = world;
+      this.worldVersion = world.version;
+    }
+    if (held !== this.held) {
+      const lattice = this.latticeOf(kernel, held.lattice);
+      if (lattice === null) return null;
+      const words = kernel.connectorWords(held.ends.length);
+      for (let e = 0; e < held.ends.length; e++) {
+        const end = held.ends[e];
+        if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
+      }
+      kernel.hold(lattice, held.ends.length);
+      this.held = held;
+    }
+    return kernel;
+  }
+
   candidates(): Int32Array {
     return this.kernel?.candidates() ?? NO_CANDIDATES;
   }
@@ -228,34 +250,16 @@ export class ConnectorSnap implements IConnectorSnap {
     return kernel && this.endKind >= 0 ? kernel : null;
   }
 
-  private syncWorld(kernel: LayoutKernel, world: SnapWorld): void {
-    if (world === this.world && world.version === this.worldVersion) return;
-    kernel.clearConnectors();
-    world.forEachPlacedEnds((placement, ends) => {
-      const words = kernel.connectorWords(ends.length);
-      for (let e = 0; e < ends.length; e++) {
-        const end = ends[e];
-        if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
-      }
-      kernel.place(placement, ends.length);
-    });
-    this.world = world;
-    this.worldVersion = world.version;
-  }
-
-  private syncHeld(kernel: LayoutKernel, held: HeldConnectors): boolean {
-    if (held === this.held) return true;
-    const lattice = this.latticeOf(kernel, held.lattice);
-    if (lattice === null) return false;
-    const words = kernel.connectorWords(held.ends.length);
-    for (let e = 0; e < held.ends.length; e++) {
-      const end = held.ends[e];
+  private readonly placeEnds = (placement: number, ends: ReadonlyArray<SnapEnd>): void => {
+    const kernel = this.kernel;
+    if (!kernel) return;
+    const words = kernel.connectorWords(ends.length);
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e];
       if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
     }
-    kernel.hold(lattice, held.ends.length);
-    this.held = held;
-    return true;
-  }
+    kernel.place(placement, ends.length);
+  };
 
   private latticeOf(kernel: LayoutKernel, name: SnapLattice): number | null {
     const known = this.lattices.get(name);
