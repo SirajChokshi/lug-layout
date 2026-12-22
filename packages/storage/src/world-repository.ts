@@ -379,6 +379,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   private persistenceRequested = false;
   private readonly bases = new Map<string, SavedCopy>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly deleting = new Set<string>();
 
   private inTurn<T>(id: string, task: () => Promise<T>): Promise<T> {
     const before = this.queues.get(id) ?? Promise.resolve();
@@ -439,6 +440,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   putSheetSets(id: string, sets: unknown): Promise<void> {
     return this.inTurn(id, async () => {
       if (!(await this.listed(id))) return;
+      const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       const written = await this.withExistingWorld(id, async (db) => {
         const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
         const done = transactionDone(transaction);
@@ -447,11 +449,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         const sheetRecord = requestResult(sheets.get(SHEET_SET_KEY));
         const removing = requestResult(transaction.objectStore(MANIFEST_STORE).get(REMOVING_KEY));
         const stored = savedCopy(await manifest, await sheetRecord);
-        if ((await removing) !== undefined || movedSince(this.bases.get(id), stored)) {
+        const leftRemoval = (await removing) !== undefined;
+        if ((leftRemoval && deleting) || movedSince(this.bases.get(id), stored)) {
           done.catch(() => undefined);
           transaction.abort();
           throw new WorldSavedElsewhere(id);
         }
+        if (leftRemoval) transaction.objectStore(MANIFEST_STORE).delete(REMOVING_KEY);
         sheets.put(sets, SHEET_SET_KEY);
         await done;
         const manifestText = stored?.manifest ?? this.bases.get(id)?.manifest;
@@ -643,6 +647,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       );
     }
     const base = this.bases.get(id);
+    const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
     const written = await this.withWorldCopy(id, expected, async (db) => {
       const transaction = db.transaction(
         withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]),
@@ -656,17 +661,18 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       const manifestText = await manifestRead;
       const sheetRecord = await sheetRead;
       if ((await removingRead) !== undefined) {
-        done.catch(() => undefined);
-        transaction.abort();
-        throw new WorldSavedElsewhere(id);
+        if (deleting) {
+          done.catch(() => undefined);
+          transaction.abort();
+          throw new WorldSavedElsewhere(id);
+        }
+        manifests.delete(REMOVING_KEY);
       }
       const found: StoredCopy = manifestText === undefined ? "fresh" : "stored";
       if (found !== expected) {
         done.catch(() => undefined);
         transaction.abort();
-        throw found === "fresh"
-          ? new WorldNotStored(id)
-          : new Error(`world ${id} is stored already`);
+        throw found === "fresh" ? new WorldNotStored(id) : new WorldSavedElsewhere(id);
       }
       if (expected === "stored" && movedSince(base, savedCopy(manifestText, sheetRecord))) {
         done.catch(() => undefined);
@@ -738,7 +744,21 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return this.inTurn(id, () => this.readCopy(id));
   }
 
+  private async settleLeftRemoval(id: string): Promise<void> {
+    const removing = await this.withExistingWorld(id, (db) =>
+      requestResult(db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(REMOVING_KEY)),
+    ).catch(() => 0);
+    if (!removing) return;
+    const tombstoned = await this.tombstoned(id).catch(() => false);
+    if (tombstoned) {
+      await this.removeNow(id).catch(() => undefined);
+    } else {
+      await this.writeRemoving(id, false).catch(() => undefined);
+    }
+  }
+
   private async readCopy(id: string): Promise<Decoded<StoredWorld>> {
+    await this.settleLeftRemoval(id);
     if (!(await this.listed(id))) {
       return {
         ok: false,
@@ -786,6 +806,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     await this.markRemoving(id, true);
+    await this.removeNow(id);
+  }
+
+  private async removeNow(id: string): Promise<void> {
     try {
       await deleteDatabase(this.factory, worldDatabaseName(id));
       await this.withIndex(async (db) => {
@@ -794,32 +818,40 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         await transactionDone(transaction);
       });
     } catch (error) {
-      await this.markRemoving(id, false).catch(() => undefined);
+      await this.writeRemoving(id, false).catch(() => undefined);
+      this.deleting.delete(id);
       throw error;
     }
+    this.deleting.delete(id);
     this.bases.delete(id);
   }
 
   private markRemoving(id: string, removing: boolean): Promise<void> {
     return this.inTurn(id, async () => {
-      await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE]), "readwrite");
-        const done = transactionDone(transaction);
-        const manifests = transaction.objectStore(MANIFEST_STORE);
-        const manifest = requestResult(manifests.get(MANIFEST_KEY));
-        const sheetRecord = sheetRecordIn(transaction);
-        const stored = savedCopy(await manifest, await sheetRecord);
-        if (!removing) {
-          manifests.delete(REMOVING_KEY);
-        } else if (movedSince(this.bases.get(id), stored)) {
-          done.catch(() => undefined);
-          transaction.abort();
-          throw new WorldSavedElsewhere(id);
-        } else if (stored !== null) {
-          manifests.put(true, REMOVING_KEY);
-        }
-        await done;
-      });
+      await this.writeRemoving(id, removing);
+      if (removing) this.deleting.add(id);
+      else this.deleting.delete(id);
+    });
+  }
+
+  private async writeRemoving(id: string, removing: boolean): Promise<void> {
+    await this.withExistingWorld(id, async (db) => {
+      const transaction = db.transaction(withSheetStore(db, [MANIFEST_STORE]), "readwrite");
+      const done = transactionDone(transaction);
+      const manifests = transaction.objectStore(MANIFEST_STORE);
+      const manifest = requestResult(manifests.get(MANIFEST_KEY));
+      const sheetRecord = sheetRecordIn(transaction);
+      const stored = savedCopy(await manifest, await sheetRecord);
+      if (!removing) {
+        manifests.delete(REMOVING_KEY);
+      } else if (movedSince(this.bases.get(id), stored)) {
+        done.catch(() => undefined);
+        transaction.abort();
+        throw new WorldSavedElsewhere(id);
+      } else if (stored !== null) {
+        manifests.put(true, REMOVING_KEY);
+      }
+      await done;
     });
   }
 
@@ -843,9 +875,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async tombstone(id: string): Promise<void> {
-    await this.markRemoving(id, true).catch((error: unknown) => {
-      if (error instanceof WorldSavedElsewhere) throw error;
-    });
+    await this.markRemoving(id, true);
     try {
       await this.writeTombstone(id);
     } catch (error) {
