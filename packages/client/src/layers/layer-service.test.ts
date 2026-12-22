@@ -81,16 +81,13 @@ describe("LayerService", () => {
     const { layers } = layerService();
     const track = created(layers.create("Track", "parts"));
 
-    expect(layers.activeLayerRefusal()).toBeNull();
+    const subjects = [{ kind: "lug:layer", id: String(track), name: "Track" }];
+    expect(layers.activeLayerReason()).toBeNull();
     layers.setVisible(track, false);
-    expect(layers.activeLayerRefusal()).toBe(
-      'Layer "Track" is hidden, so nothing can be added to it.',
-    );
+    expect(layers.activeLayerReason()).toEqual({ code: "lug:layer-hidden", subjects });
     layers.setLocked(track, true);
-    expect(layers.activeLayerRefusal()).toBe(
-      'Layer "Track" is locked, so nothing can be added to it.',
-    );
+    expect(layers.activeLayerReason()).toEqual({ code: "lug:layer-locked", subjects });
     expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
-    expect(layers.activeLayerRefusal()).toBeNull();
+    expect(layers.activeLayerReason()).toBeNull();
   });
 });

@@ -107,14 +107,14 @@ export class GlyphAtlas {
   private readonly scratchColor = new Color();
   private paletteRgba = new Float32Array(0);
 
-  add(sprite: PlanSprite, colorOf: LdrawColorOf): AtlasSlot | null {
+  add(sprite: PlanSprite, colorOf: LdrawColorOf, inherited?: LdrawColor): AtlasSlot | null {
     const { glyph } = sprite;
     if (glyph.width === 0) return null;
     const step = Math.ceil(Math.max(glyph.width, glyph.depth) / ROOM_TEXELS);
     const width = Math.ceil(glyph.width / step);
     const depth = Math.ceil(glyph.depth / step);
     const [page, texelX, texelY] = this.reserve(width, depth);
-    this.resolvePalette(sprite, colorOf);
+    this.resolvePalette(sprite, colorOf, inherited);
     this.write(sprite, step, page, texelX, texelY, width, depth);
     const pixelLdu = STUD_LDU / glyph.pixelsPerStud;
     const minX = glyph.originX * pixelLdu + sprite.shiftX;
@@ -147,14 +147,19 @@ export class GlyphAtlas {
     return [page, at[0], at[1]];
   }
 
-  private resolvePalette(sprite: PlanSprite, colorOf: LdrawColorOf): void {
+  private resolvePalette(
+    sprite: PlanSprite,
+    colorOf: LdrawColorOf,
+    inherited: LdrawColor | undefined,
+  ): void {
     const { colors } = sprite.glyph;
     if (this.paletteRgba.length < colors.length * CHANNELS) {
       this.paletteRgba = new Float32Array(colors.length * CHANNELS);
     }
     for (let k = 0; k < colors.length; k++) {
       const code = colors[k] ?? 0;
-      const color = colorOf(code === INHERIT_COLOR ? sprite.inheritedColor : code);
+      const color =
+        code !== INHERIT_COLOR ? colorOf(code) : (inherited ?? colorOf(sprite.inheritedColor));
       this.scratchColor.setHex(color.srgb, SRGBColorSpace);
       this.paletteRgba[k * CHANNELS] = this.scratchColor.r;
       this.paletteRgba[k * CHANNELS + 1] = this.scratchColor.g;

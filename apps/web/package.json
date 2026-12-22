@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@brr/client": "workspace:*",
+    "@brr/engine-wasm": "workspace:*",
     "@brr/import-worker": "workspace:*",
     "@brr/schema": "workspace:*",
     "@brr/sim-worker": "workspace:*",

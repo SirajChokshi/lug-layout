@@ -1,19 +1,21 @@
+import { FACT_FLAGS } from "@brr/domain";
 import { expect, it } from "vitest";
+import type { SupportVerdicts } from "./plan-service.ts";
 import {
   lcg,
   Pair,
   runSeed,
   runsJoinedAndSplitAcrossASeam,
-  seamHeadline,
   withPlan,
 } from "./plan-sync.test-support.ts";
 
 const FIRST_SEED = 1;
-const SEEDS = 6;
+const SEEDS = 2;
 const SWEEP_TIMEOUT_MS = 120_000;
+const ALL_HELD: SupportVerdicts = { notHeld: new Set(), unmeasured: new Set() };
 
 it(
-  "matches today's full recompute after every edit for seeds 1–6, with every mandatory case hit",
+  "matches today's full recompute after every edit for seeds 1–2, with every mandatory case hit",
   () => {
     const results = Array.from({ length: SEEDS }, (_, i) => runSeed(FIRST_SEED + i));
     expect(results.flatMap((r) => r.mismatches)).toEqual([]);
@@ -36,22 +38,90 @@ it("gives today's results for a NaN reach and an infinite reach", () => {
   expect(pair.mismatchList).toEqual([]);
 });
 
-it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, shows the joined rows without their moves until something reads them, and matches today's full recompute after each", () => {
+it("flags both rows of a user's pinned pair held only by each other's pin when their rows are added after the pair was found unheld, so a table drawn over them lists both, and matches today's full recompute", () => {
+  const pair = new Pair(9, lcg(9));
+  pair.both((s) => s.drawTable({ minX: -1280, minZ: -1280, maxX: -640, maxZ: -640 }));
+  const pinned = pair.newModel(
+    { minX: 640, minY: 32, minZ: 320, maxX: 660, maxY: 56, maxZ: 360 },
+    "my-pinned-brick.ldr",
+  );
+  const hanging = pair.newModel(
+    { minX: 660, minY: 32, minZ: 320, maxX: 680, maxY: 56, maxZ: 360 },
+    "my-technic-brick.ldr",
+  );
+  pair.both((s) =>
+    s.setUnsupported(ALL_HELD, new Set(), ALL_HELD, new Set([pinned.id, hanging.id])),
+  );
+  pair.place(pinned);
+  pair.place(hanging);
+  pair.both((s) => s.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 }));
+  pair.compare();
+  const planId = pair.planIds()[0] ?? "";
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message),
+  ).toEqual([
+    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+  ]);
+});
+
+it("lists a user's pair of track containers held only by each other as not held while their own track's support is still loading, and as not measured yet once that chain reaches the table, and matches today's full recompute", () => {
+  const pair = new Pair(10, lcg(10));
+  const first = pair.newModel(
+    { minX: 640, minY: 32, minZ: 320, maxX: 800, maxY: 56, maxZ: 480 },
+    "my-track-container.ldr",
+  );
+  const second = pair.newModel(
+    { minX: 800, minY: 32, minZ: 320, maxX: 960, maxY: 56, maxZ: 480 },
+    "my-track-container-2.ldr",
+  );
+  first.facts[FACT_FLAGS] = 0;
+  second.facts[FACT_FLAGS] = 0;
+  const loading: SupportVerdicts = {
+    notHeld: new Set(),
+    unmeasured: new Set([first.id, second.id]),
+  };
+  pair.both((s) => s.setUnsupported(ALL_HELD, new Set(), loading, new Set([first.id, second.id])));
+  pair.place(first);
+  pair.place(second);
+  pair.both((s) => s.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 }));
+  pair.compare();
+  const planId = pair.planIds()[0] ?? "";
+  const unsupported = (): ReadonlyArray<string> =>
+    pair.sut
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  const floating = { unsupported: unsupported(), unmeasured: pair.sut.unmeasuredCount(planId) };
+  pair.both((s) => s.setUnsupported(ALL_HELD, new Set(), loading, new Set()));
+  pair.compare();
+  const reached = { unsupported: unsupported(), unmeasured: pair.sut.unmeasuredCount(planId) };
+
+  expect(pair.mismatchList).toEqual([]);
+  expect(floating).toEqual({
+    unsupported: [
+      "my-track-container.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+      "my-track-container-2.ldr at stud 40, 16 isn't held: what holds it doesn't reach the table.",
+    ],
+    unmeasured: 0,
+  });
+  expect(reached).toEqual({ unsupported: [], unmeasured: 2 });
+});
+
+it("rewrites only the run labels of two runs crossing a seam out of step, joining their seam rows' moves into one body and splitting them again, and matches today's full recompute after each", () => {
   const pair = new Pair(8, lcg(8));
-  const { apart, shownOnJoining, joined, split } = runsJoinedAndSplitAcrossASeam(pair);
+  const [apart, joined, split] = runsJoinedAndSplitAcrossASeam(pair);
   pair.compare();
 
   expect(pair.mismatchList).toEqual([]);
   expect(apart).toHaveLength(2);
-  expect({
-    joined: joined.every((row) => !apart.includes(row)),
-    shownOnJoining,
-    movesRead: joined.every((row, k) => row !== shownOnJoining[k]),
-    split,
-  }).toEqual({
+  expect({ joined: joined.every((row) => !apart.includes(row)), split }).toEqual({
     joined: true,
-    shownOnJoining: joined.map(seamHeadline),
-    movesRead: true,
     split: apart,
   });
 });

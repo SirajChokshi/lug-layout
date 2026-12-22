@@ -1,7 +1,17 @@
 import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
-import { phraseScore, searchWords, spaced, textScore, type MatchScores } from "./search-text.ts";
+import {
+  phraseScore,
+  scoredQuality,
+  searchWords,
+  spaced,
+  textScore,
+  weaker,
+  withStems,
+  type MatchQuality,
+  type MatchScores,
+} from "./search-text.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -21,9 +31,39 @@ export interface OmrSetView {
   readonly models: ReadonlyArray<OmrModelView>;
 }
 
+export interface OmrSetHit extends OmrSetView {
+  readonly quality: MatchQuality;
+}
+
 export interface OmrSetMatches {
-  readonly hits: ReadonlyArray<OmrSetView>;
+  readonly hits: ReadonlyArray<OmrSetHit>;
   readonly total: number;
+  readonly withoutModel: number;
+}
+
+export interface OmrSetFilter {
+  readonly modelledOnly: boolean;
+  readonly theme: ReadonlyArray<string>;
+}
+
+export interface OmrThemeChoice {
+  readonly theme: ReadonlyArray<string>;
+  readonly sets: number;
+  readonly modelled: number;
+}
+
+export const ANY_OMR_SET: OmrSetFilter = { modelledOnly: false, theme: [] };
+
+function inTheme(set: Pick<OmrSetView, "theme">, theme: ReadonlyArray<string>): boolean {
+  return theme.every((name, depth) => set.theme[depth] === name);
+}
+
+function byNewestModelledFirst(a: OmrSetView, b: OmrSetView): number {
+  return (
+    Number(b.models.length > 0) - Number(a.models.length > 0) ||
+    b.year - a.year ||
+    a.name.localeCompare(b.name, THEME_LOCALE)
+  );
 }
 
 export interface PinnedOmrModel {
@@ -34,15 +74,23 @@ export interface PinnedOmrModel {
 interface Ranked {
   readonly set: number;
   readonly score: number;
+  readonly quality: MatchQuality;
   readonly models: ReadonlyArray<OmrModelView>;
 }
 
+interface Scored {
+  readonly score: number;
+  readonly quality: MatchQuality;
+}
+
 export const OMR_SETS_LOD: BundleLod = "standard";
+const THEME_LOCALE = "en";
 
 const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
 const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
+const NAMED_AND_FILED = 3;
 
 function modelView(file: OmrSetsFile, index: number): OmrModelView {
   const modelFile = file.models.file[index] ?? "";
@@ -88,6 +136,8 @@ export class OmrSetIndex {
   private readonly numberText: ReadonlyArray<string>;
   private readonly nameText: ReadonlyArray<string>;
   private readonly tagText: ReadonlyArray<string>;
+  private readonly nameStems: ReadonlyArray<string>;
+  private readonly tagStems: ReadonlyArray<string>;
   private readonly nameWords: Uint16Array;
   readonly modelled: number;
 
@@ -101,26 +151,31 @@ export class OmrSetIndex {
     const numberText: string[] = [];
     const nameText: string[] = [];
     const tagText: string[] = [];
+    const nameStems: string[] = [];
+    const tagStems: string[] = [];
     this.nameWords = new Uint16Array(count);
     for (let i = 0; i < count; i++) {
       const set = setView(file, i, models[i] ?? []);
       const ownName = searchWords(set.name);
       sets.push(set);
       numberText.push(spaced(searchWords(set.number)));
+      const tags = [
+        String(set.year),
+        ...set.theme.flatMap(searchWords),
+        ...set.models.flatMap((model) => searchWords(model.variant ?? "")),
+      ];
       nameText.push(spaced(ownName));
-      tagText.push(
-        spaced([
-          String(set.year),
-          ...set.theme.flatMap(searchWords),
-          ...set.models.flatMap((model) => searchWords(model.variant ?? "")),
-        ]),
-      );
+      tagText.push(spaced(tags));
+      nameStems.push(spaced(withStems(ownName)));
+      tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
     }
     this.sets = sets;
     this.numberText = numberText;
     this.nameText = nameText;
     this.tagText = tagText;
+    this.nameStems = nameStems;
+    this.tagStems = tagStems;
     this.modelled = models.filter((own) => own.length > 0).length;
   }
 
@@ -128,15 +183,69 @@ export class OmrSetIndex {
     return this.sets.length;
   }
 
-  search(query: LibraryQuery, limit: number, inCatalog: ReadonlySet<string>): OmrSetMatches {
-    if (!query.includesAnything) return { hits: [], total: 0 };
+  themes(within: ReadonlyArray<string>): ReadonlyArray<OmrThemeChoice> {
+    const depth = within.length;
+    const choices = new Map<string, { sets: number; modelled: number }>();
+    for (const set of this.sets) {
+      const name = set.theme[depth];
+      if (name === undefined || !inTheme(set, within)) continue;
+      const choice = choices.get(name) ?? { sets: 0, modelled: 0 };
+      choice.sets++;
+      if (set.models.length > 0) choice.modelled++;
+      choices.set(name, choice);
+    }
+    return [...choices]
+      .map(([name, counts]) => ({ theme: [...within, name], ...counts }))
+      .toSorted((a, b) => (a.theme.at(-1) ?? "").localeCompare(b.theme.at(-1) ?? "", THEME_LOCALE));
+  }
+
+  browse(filter: OmrSetFilter, limit: number, inCatalog: ReadonlySet<string>): OmrSetMatches {
+    const found: OmrSetHit[] = [];
+    let withoutModel = 0;
+    for (const set of this.sets) {
+      if (!inTheme(set, filter.theme)) continue;
+      const models = this.offered(set.models, inCatalog);
+      if (models === null) continue;
+      if (models.length === 0 && filter.modelledOnly) {
+        withoutModel++;
+        continue;
+      }
+      found.push({ ...set, models, quality: "exact" });
+    }
+    found.sort(byNewestModelledFirst);
+    return { hits: found.slice(0, limit), total: found.length, withoutModel };
+  }
+
+  private offered(
+    own: ReadonlyArray<OmrModelView>,
+    inCatalog: ReadonlySet<string>,
+  ): ReadonlyArray<OmrModelView> | null {
+    if (own.length === 0) return own;
+    const models = own.filter((model) => !inCatalog.has(model.item));
+    return models.length === 0 ? null : models;
+  }
+
+  search(
+    query: LibraryQuery,
+    limit: number,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter = ANY_OMR_SET,
+  ): OmrSetMatches {
+    if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     const ranked: Ranked[] = [];
+    let withoutModel = 0;
     for (let i = 0; i < this.sets.length; i++) {
-      const own = this.sets[i]?.models ?? [];
-      const models = own.length === 0 ? own : own.filter((model) => !inCatalog.has(model.item));
-      if (own.length > 0 && models.length === 0) continue;
-      const score = this.score(i, query.terms);
-      if (score > 0) ranked.push({ set: i, score, models });
+      const set = this.sets[i];
+      if (set === undefined || !inTheme(set, filter.theme)) continue;
+      const models = this.offered(set.models, inCatalog);
+      if (models === null) continue;
+      const scored = this.score(i, query.terms);
+      if (scored === null) continue;
+      if (models.length === 0 && filter.modelledOnly) {
+        withoutModel++;
+        continue;
+      }
+      ranked.push({ set: i, ...scored, models });
     }
     ranked.sort(
       (a, b) =>
@@ -146,11 +255,12 @@ export class OmrSetIndex {
         a.set - b.set,
     );
     return {
-      hits: ranked.slice(0, limit).flatMap(({ set, models }) => {
+      hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
         const view = this.sets[set];
-        return view ? [{ ...view, models }] : [];
+        return view ? [{ ...view, models, quality }] : [];
       }),
       total: ranked.length,
+      withoutModel,
     };
   }
 
@@ -159,12 +269,14 @@ export class OmrSetIndex {
     const name = this.nameText[index] ?? "";
     const tags = this.tagText[index] ?? "";
     switch (term.kind) {
-      case "word":
-        return Math.max(
+      case "word": {
+        const own = Math.max(
           textScore(numbers, term.word, NUMBER),
-          textScore(name, term.word, NAME_WORD),
-          textScore(tags, term.word, TAG),
+          textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
         );
+        const tag = textScore(this.tagStems[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
+      }
       case "number":
         return textScore(numbers, term.number, NUMBER);
       case "phrase":
@@ -179,13 +291,17 @@ export class OmrSetIndex {
     }
   }
 
-  private score(index: number, terms: ReadonlyArray<QueryTerm>): number {
+  private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
+    let quality: MatchQuality = "exact";
     for (const term of terms) {
       const own = this.termScore(index, term);
-      if (term.negated ? own > 0 : own === 0) return 0;
+      if (term.negated ? own > 0 : own === 0) return null;
+      if (term.negated) continue;
       score += own;
+      const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
+      quality = weaker(quality, scoredQuality(own / words, TAG.exact, TAG.prefix));
     }
-    return score;
+    return score > 0 ? { score, quality } : null;
   }
 }

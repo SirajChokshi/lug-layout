@@ -5,12 +5,25 @@ import type { LocalBox } from "./local-box.ts";
 import { posedBox } from "./placed-chunks.ts";
 import { areaText, type LabelView } from "./size-labels.ts";
 
-export const DEFAULT_FILL_GRID_STUDS = GUIDE_GRID_STUDS;
+export const OWN_SIZE_FILL_STUDS = 1;
+export const DEFAULT_FILL_GRID_STUDS = OWN_SIZE_FILL_STUDS;
 const FILL_GRID_STUDS: ReadonlyArray<number> = [
-  DEFAULT_FILL_GRID_STUDS,
+  OWN_SIZE_FILL_STUDS,
+  GUIDE_GRID_STUDS,
   CHUNK_STUDS / 2,
   CHUNK_STUDS,
 ];
+
+export function fillGridText(studs: number): string {
+  return studs === OWN_SIZE_FILL_STUDS ? "own size" : `${studs}-stud grid`;
+}
+
+export interface FillFootprint {
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly width: number;
+  readonly depth: number;
+}
 export const MAX_FILL_TILES = 1024;
 
 export function nextFillGrid(studs: number): number {
@@ -67,29 +80,37 @@ function latticeCeil(ldu: number): number {
   return Math.ceil(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
-function gridRound(ldu: number, gridLdu: number): number {
-  return Math.round(ldu / gridLdu) * gridLdu + 0;
-}
-
 function pitchOf(reach: number, gridLdu: number): number {
   return Math.max(1, Math.ceil(reach / gridLdu)) * gridLdu;
 }
 
-function tileFrame(box: LocalBox, rot: number, gridLdu: number): TileFrame {
-  const turned = posedBox(box, 0, 0, 0, rot);
-  const offsetX = latticeCeil(-turned.minX);
-  const offsetZ = latticeCeil(-turned.minZ);
+function footprintBox({ cellX0, cellZ0, width, depth }: FillFootprint): LocalBox {
   return {
-    pitchX: pitchOf(offsetX + turned.maxX, gridLdu),
-    pitchZ: pitchOf(offsetZ + turned.maxZ, gridLdu),
-    offsetX,
-    offsetZ,
+    min: [cellX0 * STUD_LDU, 0, cellZ0 * STUD_LDU],
+    max: [(cellX0 + width) * STUD_LDU, 0, (cellZ0 + depth) * STUD_LDU],
   };
 }
 
-function span(anchor: number, end: number, pitch: number): readonly [number, number] {
-  const count = Math.max(1, Math.ceil(Math.abs(end - anchor) / pitch));
-  return [end < anchor ? anchor - count * pitch : anchor, count];
+function tileFrame(footprint: FillFootprint, rot: number, gridLdu: number): TileFrame {
+  const turned = posedBox(footprintBox(footprint), 0, 0, 0, rot);
+  return {
+    pitchX: pitchOf(turned.maxX - turned.minX, gridLdu),
+    pitchZ: pitchOf(turned.maxZ - turned.minZ, gridLdu),
+    offsetX: -turned.minX + 0,
+    offsetZ: -turned.minZ + 0,
+  };
+}
+
+function span(
+  firstCorner: number,
+  pitch: number,
+  end: number,
+  forward: boolean,
+): readonly [number, number] {
+  if (forward) return [firstCorner, Math.max(1, Math.ceil((end - firstCorner) / pitch))];
+  const far = firstCorner + pitch;
+  const count = Math.max(1, Math.ceil((far - end) / pitch));
+  return [far - count * pitch, count];
 }
 
 function sameGrid(a: TileGrid | undefined, b: TileGrid): boolean {
@@ -113,6 +134,12 @@ function segment(
   return { kind, ax, ay: y, az, bx, by: y, bz };
 }
 
+export interface FillAnchor {
+  readonly x: number;
+  readonly z: number;
+  readonly copyYPlates: number | null;
+}
+
 export class FillTool {
   private readonly tileX = new Int32Array(MAX_FILL_TILES);
   private readonly tileZ = new Int32Array(MAX_FILL_TILES);
@@ -130,6 +157,7 @@ export class FillTool {
   private endZ = 0;
   private anchorX = 0;
   private anchorZ = 0;
+  private anchorCopyYPlates: number | null = null;
   private dragging = false;
   private moved = false;
   private dropped = false;
@@ -164,6 +192,10 @@ export class FillTool {
     return this.alreadyThereTiles;
   }
 
+  get copyYPlates(): number | null {
+    return this.anchorCopyYPlates;
+  }
+
   get overLimit(): boolean {
     return this.wantedTiles > MAX_FILL_TILES;
   }
@@ -176,21 +208,29 @@ export class FillTool {
     return this.tileZ[tile] ?? 0;
   }
 
-  begin(box: LocalBox, rot: number, gridLdu: number, x: number, z: number): void {
+  begin(
+    footprint: FillFootprint,
+    rot: number,
+    gridLdu: number,
+    anchor: FillAnchor,
+    x: number,
+    z: number,
+  ): void {
     this.pressX = x;
     this.pressZ = z;
     this.endX = x;
     this.endZ = z;
+    this.anchorX = anchor.x;
+    this.anchorZ = anchor.z;
+    this.anchorCopyYPlates = anchor.copyYPlates;
     this.dragging = true;
     this.moved = false;
     this.dropped = false;
-    this.reframe(box, rot, gridLdu);
+    this.reframe(footprint, rot, gridLdu);
   }
 
-  reframe(box: LocalBox, rot: number, gridLdu: number): boolean {
-    this.frame = tileFrame(box, rot, gridLdu);
-    this.anchorX = gridRound(this.pressX, gridLdu);
-    this.anchorZ = gridRound(this.pressZ, gridLdu);
+  reframe(footprint: FillFootprint, rot: number, gridLdu: number): boolean {
+    this.frame = tileFrame(footprint, rot, gridLdu);
     this.clear();
     return this.relayout();
   }
@@ -219,9 +259,15 @@ export class FillTool {
     this.clear();
   }
 
-  layTables(box: LocalBox, rot: number, gridLdu: number, tables: ReadonlyArray<LduRect>): void {
-    const frame = tileFrame(box, rot, gridLdu);
+  layTables(
+    footprint: FillFootprint,
+    rot: number,
+    gridLdu: number,
+    tables: ReadonlyArray<LduRect>,
+  ): void {
+    const frame = tileFrame(footprint, rot, gridLdu);
     this.frame = frame;
+    this.anchorCopyYPlates = null;
     this.dragging = false;
     this.moved = false;
     this.dropped = false;
@@ -346,8 +392,18 @@ export class FillTool {
   private relayout(): boolean {
     const frame = this.frame;
     if (!this.moved || !frame) return false;
-    const [cornerX, columns] = span(this.anchorX, this.endX, frame.pitchX);
-    const [cornerZ, rows] = span(this.anchorZ, this.endZ, frame.pitchZ);
+    const [cornerX, columns] = span(
+      this.anchorX - frame.offsetX,
+      frame.pitchX,
+      this.endX,
+      this.endX >= this.pressX,
+    );
+    const [cornerZ, rows] = span(
+      this.anchorZ - frame.offsetZ,
+      frame.pitchZ,
+      this.endZ,
+      this.endZ >= this.pressZ,
+    );
     const grid = { cornerX, cornerZ, columns, rows };
     if (sameGrid(this.grids[0], grid)) return false;
     this.clear();

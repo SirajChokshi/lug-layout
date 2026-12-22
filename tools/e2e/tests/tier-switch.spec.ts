@@ -16,6 +16,7 @@ test("a set whose far meshes streamed in at the near tier is rebuilt with them w
   const switched = await editor.steadyTriangles();
   await editor.undo();
   await editor.redo();
+  await editor.escape();
   await editor.waitForFarTierAndMeshesSettled();
   const rebuiltAtMid = await editor.steadyTriangles();
 

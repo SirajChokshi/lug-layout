@@ -1,22 +1,21 @@
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
-import {
-  RoadNetwork,
-  type RoadEdgeSegment,
-  type RoadJoinReport,
-  type RoadPlacement,
-  type RoadSurface,
-} from "@brr/domain";
+import type { RoadEdgeSegment, RoadJoinReport, RoadPlacement, RoadSurface } from "@brr/domain";
 import type { PlacedModel } from "./placed-chunks.ts";
-import {
-  NearbyRoadNetwork,
-  RoadIndex,
-  cellExtent,
-  placedRoadsOf,
-  type CellExtent,
-  type PlacedRoads,
-} from "./road-snap.ts";
+import { PlacedRoads, type RoadWorldOf } from "../layout/kernel-roads.ts";
 
 const CARRY_LDU = 64 * STUD_LDU;
+
+const NO_REPORT: RoadJoinReport = {
+  placements: 0,
+  joinedCells: 0,
+  openCells: 0,
+  flushCells: 0,
+  mismatchedCells: 0,
+  placementCells: new Int32Array(0),
+  overlaps: [],
+  segments: [],
+  endedSegments: new Uint8Array(0),
+};
 
 export function roadPlacementOf(
   id: number,
@@ -57,13 +56,16 @@ function keptThenAdded(
 }
 
 export class LiveRoads {
-  private readonly network = new RoadNetwork([]);
+  private besideRoads: ReadonlySet<PlacedModel> = new Set();
   private readonly placementOf = new Map<number, RoadPlacement>();
-  private readonly extentOf = new WeakMap<RoadPlacement, CellExtent>();
   private roadModels: ReadonlyArray<PlacedModel> = [];
   private livePlacements: ReadonlyArray<RoadPlacement> = [];
-  private live: PlacedRoads = placedRoadsOf(this.network, []);
-  private latest: RoadJoinReport = this.network.report();
+  private live: PlacedRoads;
+  private latest: RoadJoinReport = NO_REPORT;
+
+  constructor(private readonly worldOf: RoadWorldOf) {
+    this.live = PlacedRoads.live(worldOf);
+  }
 
   get models(): ReadonlyArray<PlacedModel> {
     return this.roadModels;
@@ -82,6 +84,7 @@ export class LiveRoads {
   }
 
   refresh(roadModels: ReadonlyArray<PlacedModel>): void {
+    const world = this.worldOf();
     const byId = new Map(roadModels.map((model) => [model.id, model]));
     const removed = new Set<number>();
     for (const model of this.roadModels) {
@@ -95,57 +98,56 @@ export class LiveRoads {
     }
     const keptCount = keptThenAdded(this.roadModels, roadModels, removed);
     if (keptCount <= 0) {
-      this.network.clear();
-      for (const model of roadModels) this.network.add(this.placementFor(model));
+      world.clear();
+      for (const model of roadModels) world.add(this.placementFor(model));
     } else {
-      for (const id of removed) this.network.remove(id);
+      for (const id of removed) world.remove(id);
       for (let i = keptCount; i < roadModels.length; i++) {
         const model = roadModels[i];
-        if (model) this.network.add(this.placementFor(model));
+        if (model) world.add(this.placementFor(model));
       }
     }
     this.roadModels = roadModels;
     this.livePlacements = roadModels.map((model) => this.placementFor(model));
-    this.live = placedRoadsOf(
-      this.network,
-      this.livePlacements,
-      this.livePlacements.map((placement) => this.extentFor(placement)),
+    this.live = PlacedRoads.live(this.worldOf);
+    this.latest = world.report();
+  }
+
+  noteSurroundings(models: ReadonlyArray<PlacedModel>): boolean {
+    const now = new Set<PlacedModel>();
+    for (const model of models) if (model.placeable.road === null) now.add(model);
+    let touched = false;
+    for (const model of now) {
+      if (this.besideRoads.has(model)) continue;
+      this.touchAround(model);
+      touched = true;
+    }
+    for (const model of this.besideRoads) {
+      if (now.has(model)) continue;
+      this.touchAround(model);
+      touched = true;
+    }
+    this.besideRoads = now;
+    return touched;
+  }
+
+  retally(): void {
+    this.latest = this.worldOf().report();
+  }
+
+  private touchAround({ box }: PlacedModel): void {
+    this.worldOf().touch(
+      Math.floor(box.minX / STUD_LDU),
+      Math.floor(box.minZ / STUD_LDU),
+      Math.ceil(box.maxX / STUD_LDU) - 1,
+      Math.ceil(box.maxZ / STUD_LDU) - 1,
     );
-    this.latest = this.network.report();
   }
 
   excluding(exempt: ReadonlySet<PlacedModel>): PlacedRoads {
     if (!this.roadModels.some((model) => exempt.has(model))) return this.live;
-    const placements: RoadPlacement[] = [];
-    const extents: CellExtent[] = [];
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minZ = Number.POSITIVE_INFINITY;
-    let maxZ = Number.NEGATIVE_INFINITY;
-    let largestSide = 0;
-    for (const model of this.roadModels) {
-      const placement = this.placementFor(model);
-      const extent = this.extentFor(placement);
-      if (!exempt.has(model)) {
-        placements.push(placement);
-        extents.push(extent);
-        continue;
-      }
-      minX = Math.min(minX, placement.x);
-      maxX = Math.max(maxX, placement.x);
-      minZ = Math.min(minZ, placement.z);
-      maxZ = Math.max(maxZ, placement.z);
-      largestSide = Math.max(largestSide, extent.maxX - extent.minX, extent.maxZ - extent.minZ);
-    }
-    const originSpan = Math.max(maxX - minX, maxZ - minZ);
-    const index = RoadIndex.of(extents);
-    const margin = originSpan + largestSide + CARRY_LDU;
-    return {
-      network: new NearbyRoadNetwork(placements, extents, index, margin),
-      placements,
-      extents,
-      index,
-    };
+    const ids = this.roadModels.filter((model) => exempt.has(model)).map((model) => model.id);
+    return PlacedRoads.excluding(this.worldOf(), ids, ids.length, CARRY_LDU);
   }
 
   modelOf(id: number): PlacedModel | undefined {
@@ -186,14 +188,5 @@ export class LiveRoads {
       this.placementOf.set(model.id, placement);
     }
     return placement;
-  }
-
-  private extentFor(placement: RoadPlacement): CellExtent {
-    let extent = this.extentOf.get(placement);
-    if (!extent) {
-      extent = cellExtent(placement);
-      this.extentOf.set(placement, extent);
-    }
-    return extent;
   }
 }

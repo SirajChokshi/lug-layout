@@ -19,6 +19,8 @@
   },
   "devDependencies": {
     "@brr/config": "workspace:*",
+    "@brr/engine-wasm": "workspace:*",
+    "@brr/test-fixtures": "workspace:*",
     "@types/node": "22.20.5",
     "fake-indexeddb": "6.2.8",
     "typescript": "7.0.2",

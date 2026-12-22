@@ -1,0 +1,166 @@
+{
+  "reply": {
+    "authoredIdentification": {
+      "carried": {"onto":[1],"part":[2],"via":[2]},
+      "excludedRotated": {"line":[10],"lineKind":["instance"]},
+      "excludedTrack": {"line":[11],"lineKind":["instance"]},
+      "rows": {
+        "axis": [2],
+        "grid": ["whole"],
+        "identified": [{"denominator":"1","numerator":"-20"}],
+        "line": [0],
+        "lineKind": ["placement"],
+        "printed": ["-20.25"],
+        "residual": [{"denominator":"4","numerator":"1"}]
+      },
+      "ruleVersion": 6
+    },
+    "blobs": {
+      "instanceColor": [52,52],
+      "instanceLsynth": [1504,52],
+      "instancePart": [0,52],
+      "instanceSubmodel": [1352,52],
+      "instanceTransform": [104,1248],
+      "submodelMatrix": [1408,96],
+      "submodelParent": [1404,4]
+    },
+    "fileColors": [
+      {
+        "alpha": 255,
+        "code": 500,
+        "drawnAs": 35692704,
+        "edge": "#333333",
+        "instances": 1,
+        "name": "Corpus_Teal",
+        "section": "corpus.mpd",
+        "value": "#20A0A0"
+      },
+      {
+        "alpha": 255,
+        "code": 501,
+        "drawnAs": 167772160,
+        "edge": "#333333",
+        "finish": "chrome",
+        "instances": 1,
+        "name": "Corpus_Chrome",
+        "section": "corpus.mpd",
+        "value": "#E0E0E0"
+      },
+      {
+        "alpha": 128,
+        "code": 502,
+        "drawnAs": 134217728,
+        "edge": "#9A2A66",
+        "instances": 1,
+        "luminance": 5,
+        "material": {"fraction":0.17,"kind":"glitter","rgb":"#923978","size":1.0,"vfraction":0.2},
+        "name": "Corpus_Glitter",
+        "section": "corpus.mpd",
+        "value": "#DF6695"
+      },
+      {
+        "alpha": 255,
+        "code": 503,
+        "drawnAs": 167772161,
+        "edge": "#595959",
+        "instances": 1,
+        "material": {
+          "alpha": 200.0,
+          "fraction": 0.3,
+          "kind": "glitter",
+          "luminance": 3.0,
+          "maxSize": 2.0,
+          "minSize": 1.0,
+          "rgb": "#FFFFFF",
+          "vfraction": 0.1
+        },
+        "name": "Corpus_Sparkle",
+        "section": "corpus.mpd",
+        "value": "#1E1E1E"
+      },
+      {
+        "alpha": 255,
+        "code": 504,
+        "drawnAs": 167772162,
+        "edge": "#595959",
+        "instances": 1,
+        "material": {
+          "alpha": 255.0,
+          "fraction": 0.4,
+          "kind": "speckle",
+          "luminance": 2.0,
+          "rgb": "#595959",
+          "size": 1.0
+        },
+        "name": "Corpus_Speckle",
+        "section": "corpus.mpd",
+        "value": "#3F3F3F"
+      },
+      {
+        "alpha": 255,
+        "code": 505,
+        "drawnAs": 167772163,
+        "edge": "#333333",
+        "instances": 1,
+        "material": {"fraction":0.2,"kind":"speckle","maxSize":3.0,"minSize":1.0,"rgb":"#A0A0A0"},
+        "name": "Corpus_Granite",
+        "section": "corpus.mpd",
+        "value": "#6D6E5C"
+      },
+      {
+        "alpha": 255,
+        "code": 506,
+        "drawnAs": 167772164,
+        "edge": "#333333",
+        "instances": 1,
+        "material": {"fabric":"VELVET","kind":"fabric"},
+        "name": "Corpus_Velvet",
+        "section": "corpus.mpd",
+        "value": "#6C0B4A"
+      },
+      {
+        "alpha": 255,
+        "code": 507,
+        "drawnAs": 44081344,
+        "edge": "#333333",
+        "instances": 1,
+        "name": "Corpus_Shimmer",
+        "section": "corpus.mpd",
+        "unreadMaterial": "SHIMMER FRACTION 0.5",
+        "value": "#A0A0C0"
+      }
+    ],
+    "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
+    "instances": 13,
+    "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
+    "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
+    "parts": ["3001.dat","3024.dat","74746.dat"],
+    "sections": [
+      {
+        "author": "Brick Railroad",
+        "ldrawOrg": null,
+        "license": null,
+        "name": "corpus.mpd",
+        "title": "Compiler wire corpus model"
+      },
+      {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus submodel"}
+    ],
+    "status": "read",
+    "submodelNames": ["corpus-sub.ldr"]
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "authoredPoseParts": ["74746"],
+      "keptAuthored": {
+        "axis": [2],
+        "carried": {"onto":[1],"part":[2],"via":[2]},
+        "line": [1],
+        "lineKind": ["placement"]
+      },
+      "omrAuthoringIdentification": true,
+      "op": "readModel"
+    },
+    "segments": {"source":[0,1829]}
+  }
+}

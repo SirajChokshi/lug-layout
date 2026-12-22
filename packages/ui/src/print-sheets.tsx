@@ -1,4 +1,7 @@
 import {
+  EACH_TABLE_AREA,
+  ROOM_AREA,
+  TABLES_AREA,
   MAX_OVERLAP_MM,
   MAX_PIXELS_PER_STUD,
   MIN_OVERLAP_MM,
@@ -15,7 +18,9 @@ import {
   type OrientationChoice,
   type PaperId,
   type PlanRegion,
+  type SheetArea,
   type SheetContent,
+  type SheetDownload,
   type SheetFile,
   type SheetFormat,
   type SheetLayerId,
@@ -26,8 +31,9 @@ import {
   type SheetSet,
   type SheetSetPatch,
 } from "@brr/client";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { downloadBlob } from "./download.ts";
+import { usePrintRequest } from "./print-request.ts";
 
 type SheetMode = SheetLayout["kind"];
 
@@ -64,6 +70,7 @@ const LAYER_LABELS: Readonly<Record<SheetLayerId, string>> = {
   models: "Models",
   track: "Track",
   ramps: "Suggested ramps",
+  notes: "Zones, labels and rulers",
   dimensions: "Dimensions",
   numbers: "Placement numbers",
   "table-numbers": "Table numbers",
@@ -93,9 +100,32 @@ function pixelsPerStudOf(value: string): PixelsPerStudChoice {
   return value === "" ? "auto" : Number(value);
 }
 
+interface AreaOption {
+  readonly id: string;
+  readonly label: string;
+  readonly area: SheetArea;
+}
+
+function areaId(area: SheetArea): string {
+  return area.kind === "table" ? `table:${area.tableId}` : area.kind;
+}
+
+function areaOptions(plan: PlanRegion): ReadonlyArray<AreaOption> {
+  const tables = plan.footprint.tables.map((table) => ({
+    area: { kind: "table", tableId: table.id } as const,
+    label: `Table ${table.number} only`,
+  }));
+  return [
+    { area: TABLES_AREA, label: "The tables" },
+    { area: EACH_TABLE_AREA, label: "Each table" },
+    { area: ROOM_AREA, label: "The room" },
+    ...tables,
+  ].map((option) => ({ ...option, id: areaId(option.area) }));
+}
+
 function requestOf(set: SheetSet): SheetRequest {
   return {
-    selection: { name: set.name, content: set.content, layers: set.layers },
+    selection: { name: set.name, content: set.content, area: set.area, layers: set.layers },
     layout: set.layout,
     format: set.format,
   };
@@ -116,6 +146,19 @@ function useSheetSetsVersion(sheetSets: ISheetSets): number {
   );
 }
 
+function useRevealOnRequest(section: RefObject<HTMLElement | null>): void {
+  const { count } = usePrintRequest();
+  const seen = useRef(count);
+  useEffect(() => {
+    if (count === seen.current) return;
+    seen.current = count;
+    const element = section.current;
+    if (!element) return;
+    element.scrollIntoView({ block: "start" });
+    element.querySelector<HTMLElement>("select, button")?.focus({ preventScroll: true });
+  }, [count, section]);
+}
+
 export function PrintSheets({
   editor,
   sheets,
@@ -128,23 +171,52 @@ export function PrintSheets({
   readonly plan: PlanRegion;
 }) {
   useSheetSetsVersion(sheetSets);
+  const section = useRef<HTMLElement>(null);
+  useRevealOnRequest(section);
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReadonlyArray<string>>([]);
+  const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
+  if (sheetSets.loading()) {
+    return (
+      <section ref={section} className="print-sheets" aria-label="Print sheets">
+        <h3>Print sheets</h3>
+        <p className="plan-meta">Loading this world's sheets…</p>
+      </section>
+    );
+  }
+  const reloading = sheetSets.reloading();
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
-  const add = (): void => setChosenId(sheetSets.add(plan.id).id);
+  const show = (id: string | null): void => {
+    setSaved([]);
+    setRefused([]);
+    setChosenId(id);
+  };
+  const add = (): void => {
+    if (!reloading) show(sheetSets.add(plan.id).id);
+  };
   if (!chosen) {
     return (
-      <section className="print-sheets" aria-label="Print sheets">
+      <section
+        ref={section}
+        className="print-sheets"
+        aria-label="Print sheets"
+        aria-busy={reloading}
+      >
         <h3>Print sheets</h3>
         <p className="plan-meta">This plan has no sheets.</p>
-        <button type="button" data-action="add-sheet" onClick={add}>
+        <button type="button" data-action="add-sheet" disabled={reloading} onClick={add}>
           Add sheet
         </button>
       </section>
     );
   }
-  const update = (patch: SheetSetPatch): void => sheetSets.update(plan.id, chosen.id, patch);
+  const update = (patch: SheetSetPatch): void => {
+    if (reloading) return;
+    setSaved([]);
+    sheetSets.update(plan.id, chosen.id, patch);
+  };
+  const areas = areaOptions(plan);
   const { choices } = chosen;
   const mode = chosen.layout.kind;
   const choose = (patch: Partial<SheetLayoutChoices>): void =>
@@ -154,21 +226,28 @@ export function PrintSheets({
   const tiled = mode === "tiled";
   const image = mode === "image";
   const allValid = sets.every((set) => sheetLayoutProblems(set.layout).length === 0);
-  const save = (file: SheetFile, format: SheetFormat): void => {
+  const save = (outcome: SheetDownload, format: SheetFormat): void => {
+    if (!outcome.ok) {
+      setRefused(outcome.refused);
+      setSaved([]);
+      return;
+    }
+    const { file } = outcome;
+    setRefused([]);
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
     setSaved(savedLines(file, format));
   };
+  const clearOutcome = (): void => {
+    setRefused([]);
+    setSaved([]);
+  };
   return (
-    <section className="print-sheets" aria-label="Print sheets">
+    <section ref={section} className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
       <h3>Print sheets</h3>
       <div className="plan-grid">
         <label className="mm-field">
           Sheet
-          <select
-            name="sheet-set"
-            value={chosen.id}
-            onChange={(event) => setChosenId(event.target.value)}
-          >
+          <select name="sheet-set" value={chosen.id} onChange={(event) => show(event.target.value)}>
             {sets.map((set) => (
               <option key={set.id} value={set.id}>
                 {set.name || "Untitled"}
@@ -181,6 +260,7 @@ export function PrintSheets({
           <input
             name="sheet-name"
             value={chosen.name}
+            disabled={reloading}
             onChange={(event) => update({ name: event.target.value })}
           />
         </label>
@@ -189,6 +269,7 @@ export function PrintSheets({
           <select
             name="sheet-content"
             value={chosen.content}
+            disabled={reloading}
             onChange={(event) => {
               if (isContent(event.target.value)) update({ content: event.target.value });
             }}
@@ -201,10 +282,32 @@ export function PrintSheets({
           </select>
         </label>
         <label className="mm-field">
+          Area
+          <select
+            name="sheet-area"
+            value={areaId(chosen.area)}
+            disabled={reloading}
+            onChange={(event) => {
+              const area = areas.find((option) => option.id === event.target.value)?.area;
+              if (area) update({ area });
+            }}
+          >
+            {areas.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+            {areas.some((option) => option.id === areaId(chosen.area)) ? null : (
+              <option value={areaId(chosen.area)}>A removed table</option>
+            )}
+          </select>
+        </label>
+        <label className="mm-field">
           Layout
           <select
             name="sheet-layout"
             value={mode}
+            disabled={reloading}
             onChange={(event) => {
               const next = event.target.value;
               if (!isMode(next)) return;
@@ -226,7 +329,7 @@ export function PrintSheets({
           <select
             name="sheet-paper"
             value={choices.paper}
-            disabled={!onPaper}
+            disabled={reloading || !onPaper}
             onChange={(event) => {
               if (isPaper(event.target.value)) choose({ paper: event.target.value });
             }}
@@ -243,7 +346,7 @@ export function PrintSheets({
           <select
             name="sheet-orientation"
             value={choices.orientation}
-            disabled={!onPaper}
+            disabled={reloading || !onPaper}
             onChange={(event) => {
               if (isOrientation(event.target.value)) choose({ orientation: event.target.value });
             }}
@@ -260,7 +363,7 @@ export function PrintSheets({
           <select
             name="sheet-scale"
             value={choices.denominator}
-            disabled={!tiled}
+            disabled={reloading || !tiled}
             onChange={(event) => choose({ denominator: Number(event.target.value) })}
           >
             {TILED_SCALE_DENOMINATORS.map((option) => (
@@ -279,7 +382,7 @@ export function PrintSheets({
             max={MAX_OVERLAP_MM}
             step={1}
             value={choices.overlapMm}
-            disabled={!tiled}
+            disabled={reloading || !tiled}
             onChange={(event) => choose({ overlapMm: Number(event.target.value) })}
           />
         </label>
@@ -293,7 +396,7 @@ export function PrintSheets({
             step={1}
             value={choices.pixelsPerStud === "auto" ? "" : choices.pixelsPerStud}
             placeholder="Auto"
-            disabled={!image}
+            disabled={reloading || !image}
             onChange={(event) => choose({ pixelsPerStud: pixelsPerStudOf(event.target.value) })}
           />
         </label>
@@ -302,6 +405,7 @@ export function PrintSheets({
           <select
             name="sheet-format"
             value={chosen.format}
+            disabled={reloading}
             onChange={(event) => {
               if (isFormat(event.target.value)) update({ format: event.target.value });
             }}
@@ -322,6 +426,7 @@ export function PrintSheets({
               type="checkbox"
               name={`sheet-layer-${layer}`}
               checked={chosen.layers.includes(layer)}
+              disabled={reloading}
               onChange={(event) =>
                 update({
                   layers: event.target.checked
@@ -345,11 +450,12 @@ export function PrintSheets({
           data-action="download-sheets"
           disabled={problems.length > 0}
           title="With title block, legend and key"
-          onClick={() =>
+          onClick={() => {
+            clearOutcome();
             void sheets
               .download(editor, plan.id, requestOf(chosen))
-              .then((file) => save(file, chosen.format))
-          }
+              .then((outcome) => save(outcome, chosen.format));
+          }}
         >
           Download sheet
         </button>
@@ -358,35 +464,45 @@ export function PrintSheets({
           data-action="download-all-sheets"
           disabled={!allValid}
           title="Every sheet in one file"
-          onClick={() =>
+          onClick={() => {
+            clearOutcome();
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
-              .then((file) => save(file, chosen.format))
-          }
+              .then((outcome) => save(outcome, chosen.format));
+          }}
         >
           Download all sheets
         </button>
       </div>
       <div className="plan-actions">
-        <button type="button" data-action="add-sheet" onClick={add}>
+        <button type="button" data-action="add-sheet" disabled={reloading} onClick={add}>
           Add sheet
         </button>
         <button
           type="button"
           data-action="remove-sheet"
+          disabled={reloading}
           onClick={() => {
+            if (reloading) return;
             sheetSets.remove(plan.id, chosen.id);
-            setChosenId(null);
+            show(null);
           }}
         >
           Delete sheet
         </button>
       </div>
-      {saved.map((line) => (
-        <p key={line} className="plan-meta">
-          {line}
-        </p>
-      ))}
+      <div role="status">
+        {refused.map((line) => (
+          <p key={line} className="plan-errors" data-sheet-refused="">
+            {line}
+          </p>
+        ))}
+        {saved.map((line) => (
+          <p key={line} className="plan-meta">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }

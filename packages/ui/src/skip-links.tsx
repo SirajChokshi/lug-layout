@@ -19,12 +19,18 @@ function SkipLink({ target, label }: { readonly target: string; readonly label: 
   );
 }
 
-export function SkipLinks({ libraryShown }: { readonly libraryShown: boolean }) {
+export function SkipLinks({
+  libraryShown,
+  sidePanelShown,
+}: {
+  readonly libraryShown: boolean;
+  readonly sidePanelShown: boolean;
+}) {
   return (
     <nav className="skip-links" aria-label="Skip links">
       <SkipLink target={LAYOUT_ID} label="Skip to the layout" />
       {libraryShown && <SkipLink target={LIBRARY_ID} label="Skip to the library" />}
-      <SkipLink target={SIDE_PANEL_ID} label="Skip to the side panel" />
+      {sidePanelShown && <SkipLink target={SIDE_PANEL_ID} label="Skip to the side panel" />}
     </nav>
   );
 }

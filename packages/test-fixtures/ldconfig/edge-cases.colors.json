@@ -1,0 +1,94 @@
+[
+  { "code": 900, "name": "Plain", "rgb": "#1B2A34", "alpha": 255, "edge": "#808080" },
+  {
+    "code": 901,
+    "name": "Chrome_With_Luminance",
+    "rgb": "#E0E0E0",
+    "alpha": 255,
+    "edge": "#A4A4A4",
+    "finish": "chrome",
+    "luminance": 20
+  },
+  { "code": 902, "name": "Translucent", "rgb": "#C91A09", "alpha": 128, "edge": "#880000" },
+  { "code": 903, "name": "Edge_By_Code", "rgb": "#00852B", "alpha": 255, "edge": "#1B2A34" },
+  {
+    "code": 904,
+    "name": "Glitter_Alpha_In_Material_Only",
+    "rgb": "#DF6695",
+    "alpha": 255,
+    "edge": "#9A2A66",
+    "material": {
+      "kind": "glitter",
+      "rgb": "#923978",
+      "alpha": 200.0,
+      "fraction": 0.17,
+      "vfraction": 0.2,
+      "size": 1.0
+    }
+  },
+  {
+    "code": 905,
+    "name": "Speckle",
+    "rgb": "#000000",
+    "alpha": 255,
+    "edge": "#898788",
+    "material": {
+      "kind": "speckle",
+      "rgb": "#898788",
+      "fraction": 0.4,
+      "minSize": 1.0,
+      "maxSize": 3.0
+    }
+  },
+  {
+    "code": 906,
+    "name": "Canvas",
+    "rgb": "#1B2A34",
+    "alpha": 255,
+    "edge": "#808080",
+    "material": { "kind": "fabric", "fabric": "CANVAS" }
+  },
+  {
+    "code": 907,
+    "name": "Rubber",
+    "rgb": "#1B2A34",
+    "alpha": 255,
+    "edge": "#808080",
+    "finish": "rubber"
+  },
+  {
+    "code": 908,
+    "name": "Pearlescent",
+    "rgb": "#A5A9B4",
+    "alpha": 255,
+    "edge": "#333333",
+    "finish": "pearlescent"
+  },
+  {
+    "code": 909,
+    "name": "Matte_Metallic",
+    "rgb": "#A5A9B4",
+    "alpha": 255,
+    "edge": "#333333",
+    "finish": "matteMetallic"
+  },
+  {
+    "code": 910,
+    "name": "Metal",
+    "rgb": "#D0D0D0",
+    "alpha": 255,
+    "edge": "#6E6E6E",
+    "finish": "metal"
+  },
+  { "code": 911, "name": "Code_After_Value", "rgb": "#112233", "alpha": 255, "edge": "#000000" },
+  { "code": 914, "name": "Duplicate_First", "rgb": "#111111", "alpha": 255, "edge": "#000000" },
+  { "code": 914, "name": "Duplicate_Second", "rgb": "#222222", "alpha": 255, "edge": "#000000" },
+  {
+    "code": 915,
+    "name": "Edge_By_Duplicate_Code",
+    "rgb": "#333333",
+    "alpha": 255,
+    "edge": "#222222"
+  },
+  { "code": 916, "name": "Tab_Separated", "rgb": "#445566", "alpha": 255, "edge": "#000000" }
+]

@@ -3,6 +3,7 @@ import {
   LibraryBakeBucket,
   LibraryBakeIndex,
   LibraryBakePart,
+  contentDigestOf,
   libraryBakeBucket,
   type LibraryBakePin,
 } from "@brr/schema/bundle";
@@ -24,6 +25,7 @@ import {
   publicationIndexKey,
   pruneUnreferenced,
   uploadPublication,
+  verifyServedPointer,
 } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
 import type { ObjectStore, PrunableStore, StoredObject } from "../r2.ts";
@@ -486,10 +488,10 @@ class MemoryStore implements PrunableStore {
   }
 }
 
-it("the library-bake prune keeps the index a live bundle manifest names beyond its own current and previous, and refuses while a named index is missing", async () => {
+it("the library-bake prune keeps the index the bundle the replaced app pins names beyond its own current and previous, and refuses while a named index is missing", async () => {
   const store = new MemoryStore();
   const pins: LibraryBakePin[] = [];
-  for (const version of ["fallback", "first", "second", "third"]) {
+  for (const version of ["replaced", "first", "second", "third"]) {
     const inputs = await build([
       [{ id: "ldraw:3001", record: `3001 ${version}` }, { id: "ldraw:3040b" }],
     ]);
@@ -497,16 +499,12 @@ it("the library-bake prune keeps the index a live bundle manifest names beyond i
     await uploadPublication(libraryBakePublication, store, inputs.out, pin);
     pins.push(pin);
   }
-  const [fallbackPin, firstPin, secondPin, thirdPin] = pins;
-  if (!fallbackPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
-  const root = await mkdtemp(join(tmpdir(), "library-bake-live-"));
-  roots.push(root);
-  const fallbackPath = join(root, "bundle-fallback.json");
+  const [replacedPin, firstPin, secondPin, thirdPin] = pins;
+  if (!replacedPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
   const manifests = {
-    fallback: "manifest.0000000000000001.json",
+    replaced: "manifest.0000000000000001.json",
     current: "manifest.0000000000000002.json",
   };
-  await writeFile(fallbackPath, JSON.stringify({ manifest_file: manifests.fallback }));
   const nameIndex = async (manifest: string, index: LibraryBakePin["index"]) => {
     for (const lod of ["standard", "low", "far"]) {
       await store.put(
@@ -515,20 +513,23 @@ it("the library-bake prune keeps the index a live bundle manifest names beyond i
       );
     }
   };
-  await nameIndex(manifests.fallback, fallbackPin.index);
+  await nameIndex(manifests.replaced, replacedPin.index);
   await nameIndex(manifests.current, thirdPin.index);
-  const bundle = partBundlePointer(fallbackPath);
-  await store.put(bundle.key, bundle.encode({ current: manifests.current, previous: null }));
+  const bundle = partBundlePointer();
+  await store.put(
+    bundle.key,
+    bundle.encode({ current: manifests.current, previous: manifests.replaced }),
+  );
   const read = (key: string) => store.get(key);
   const adapter = {
     ...libraryBakePointer,
-    retained: () => liveBundleLibraryBakeIndexes(read, fallbackPath),
+    retained: () => liveBundleLibraryBakeIndexes(read),
   };
   for (const pin of [firstPin, secondPin, thirdPin]) await movePointer(adapter, store, pin.index);
   const firstOnly = async () => {
     const { indexes, files } = await adapter.references(firstPin.index, read);
     const kept = new Set<string>();
-    for (const pin of [fallbackPin, secondPin, thirdPin]) {
+    for (const pin of [replacedPin, secondPin, thirdPin]) {
       const live = await adapter.references(pin.index, read);
       for (const key of [...live.indexes, ...live.files.map((file) => file.key)]) kept.add(key);
     }
@@ -540,13 +541,73 @@ it("the library-bake prune keeps the index a live bundle manifest names beyond i
   const outcome = await pruneUnreferenced(adapter, store, false);
 
   expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(doomed.toSorted());
-  expect((await adapter.references(fallbackPin.index, read)).indexes.length).toBeGreaterThan(0);
+  expect((await adapter.references(replacedPin.index, read)).indexes.length).toBeGreaterThan(0);
   expect((await pruneUnreferenced(adapter, store, false)).deleted).toBe(0);
 
-  await nameIndex(manifests.fallback, firstPin.index);
+  await nameIndex(manifests.replaced, firstPin.index);
   const before = [...store.objects.keys()].toSorted();
   await expect(pruneUnreferenced(adapter, store, false)).rejects.toThrow("is not stored");
   expect([...store.objects.keys()].toSorted()).toEqual(before);
+});
+
+it("the library-bake pointer verifies the previous index an earlier release wrote, and prune keeps every file it names, in index and part fields this release doesn't know too", async () => {
+  const store = new MemoryStore();
+  const read = (key: string) => store.get(key);
+  const stored = async (name: string, text: string): Promise<string> => {
+    const addressed = contentAddressedName(name, sha256(text));
+    await store.put(`library-bake/${addressed}`, new TextEncoder().encode(text));
+    return addressed;
+  };
+  const bakes: { readonly out: string; readonly pin: LibraryBakePin }[] = [];
+  for (const version of ["earlier", "current"]) {
+    const inputs = await build([[{ id: "ldraw:3001", record: `3001 ${version}` }]]);
+    const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    bakes.push({ out: inputs.out, pin });
+  }
+  const [earlier, current] = bakes;
+  if (earlier === undefined || current === undefined) throw new Error("two bakes");
+  const written = await readIndex(earlier.out);
+  const bucketAt = libraryBakeBucket("ldraw:3001");
+  const bucketFile = written.buckets[bucketAt];
+  const bucketDigest = bucketFile === undefined ? null : contentDigestOf(bucketFile);
+  if (bucketFile === undefined || bucketDigest === null) throw new Error("the part's bucket");
+  const bucket = decodedOrThrow(
+    decode(LibraryBakeBucket, JSON.parse(await readFile(join(earlier.out, bucketFile), "utf8"))),
+    bucketFile,
+  );
+  const part = bucket.parts["ldraw:3001"];
+  if (part === undefined) throw new Error("the part");
+  const retiredIndexFile = await stored("retired/table.json", "named only by an index field");
+  const retiredPartFile = await stored("retired/3001.bin", "named only by a part field");
+  const olderBucket = await stored(
+    bucketFile.replace(`.${bucketDigest}`, ""),
+    JSON.stringify({
+      ...bucket,
+      parts: { ...bucket.parts, "ldraw:3001": { ...part, retiredFile: retiredPartFile } },
+    }),
+  );
+  const olderText = JSON.stringify({
+    ...written,
+    options: { ...written.options, retiredTable: retiredIndexFile },
+    buckets: written.buckets.with(bucketAt, olderBucket),
+  });
+  const olderIndex = await stored(LIBRARY_BAKE_INDEX, olderText);
+  await store.put(
+    libraryBakePointer.key,
+    libraryBakePointer.encode({
+      current: current.pin.index,
+      previous: { file: LIBRARY_BAKE_INDEX, sha256: sha256(olderText) },
+    }),
+  );
+  const named = [olderIndex, olderBucket, retiredIndexFile, retiredPartFile].map(
+    (file) => `library-bake/${file}`,
+  );
+
+  expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
+  await pruneUnreferenced(libraryBakePointer, store, false);
+  expect(named.filter((key) => !store.objects.has(key))).toEqual([]);
+  expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
 });
 
 it("the library-bake index's fields, its buckets' and its parts' are exactly these, so a field naming a file the content-addressed listing can't reach can't land unseen", () => {

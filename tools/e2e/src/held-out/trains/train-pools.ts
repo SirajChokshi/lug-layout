@@ -60,17 +60,17 @@ export interface PinPart {
   readonly span: PinSpan;
 }
 
-export interface RollingRun {
+interface RollingRun {
   readonly from: number;
   readonly to: number;
   readonly radius: number;
 }
 
-export interface RollingAxis extends AxisLine {
+interface RollingAxis extends AxisLine {
   readonly runs: ReadonlyArray<RollingRun>;
 }
 
-export interface Constituent {
+interface Constituent {
   readonly reference: string;
   readonly inheritsColour: boolean;
   readonly color: number;
@@ -78,7 +78,7 @@ export interface Constituent {
   readonly position: Vec3;
 }
 
-export interface PivotPin {
+interface PivotPin {
   readonly at: readonly [number, number];
   readonly collar: number;
   readonly height: number;

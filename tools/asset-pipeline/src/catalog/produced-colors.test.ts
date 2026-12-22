@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import { producedColors } from "./produced-colors.ts";
 
-const LDCONFIG = [
-  "0 !COLOUR Green CODE 2 VALUE #00852B EDGE #333333",
-  "0 !COLOUR Dark_Bluish_Grey CODE 72 VALUE #646464 EDGE #333333",
-  "0 !COLOUR Yellowish_Green CODE 326 VALUE #E2F99A EDGE #333333",
-].join("\n");
+const LDRAW_COLORS = [
+  { code: 2, name: "Green" },
+  { code: 72, name: "Dark_Bluish_Grey" },
+  { code: 326, name: "Yellowish_Green" },
+];
 
 const COLORS_CSV = [
   "id,name,rgb,is_trans,num_parts,num_sets,y1,y2",
@@ -28,7 +28,7 @@ it("keeps only colours whose Rebrickable id and name match an LDConfig colour, a
   const report = producedColors({
     elementsCsv: ELEMENTS_CSV,
     colorsCsv: COLORS_CSV,
-    ldconfig: LDCONFIG,
+    ldrawColors: LDRAW_COLORS,
     parts: [
       { id: "69958", datText: "0 Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs\n" },
       {

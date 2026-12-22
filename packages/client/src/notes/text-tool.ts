@@ -13,7 +13,7 @@ import {
 } from "./note-tool.ts";
 import { textContains, textCorners } from "./text-frame.ts";
 
-export const NEW_LABEL_TEXT = "Label";
+const NEW_LABEL_TEXT = "Label";
 
 interface TextMove {
   readonly entry: NoteEntry;

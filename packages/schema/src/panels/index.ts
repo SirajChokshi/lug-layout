@@ -6,5 +6,6 @@ export const PanelLayout = v.strictObject({
   version: v.literal(PANEL_LAYOUT_VERSION),
   library: v.boolean(),
   stats: v.boolean(),
+  side: v.exactOptional(v.boolean()),
 });
 export type PanelLayout = v.InferOutput<typeof PanelLayout>;

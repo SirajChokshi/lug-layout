@@ -9,8 +9,10 @@ const ROW_LDU = 400;
 const STUD_LDU = 20;
 const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements.`;
 
+const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
+
 function toward(first: string, second: string): string {
-  return `Move ${first} toward "Table 1" or ${second} toward "Table 2".`;
+  return `Move ${first} toward "Table 1" or ${second} toward "Table 2". ${ONE_TOP}`;
 }
 const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
 
@@ -199,7 +201,7 @@ test("a wall standing in the cell a user's run's end joiner reaches into keeps i
     `trackSeam: Track carried by my-run-and-wall.ldr at stud 2, 0 stands across the seam ${ACROSS_THE_SEAM} ${toward("1 stud", "15 studs")}`,
   ]);
   expect(outlineRows(twoWallRows)).toEqual([
-    `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM}`,
+    `seam: my-run-and-walls.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "Table 1" or 33 studs toward "Table 2". ${ONE_TOP}`,
   ]);
 });
 
@@ -224,6 +226,6 @@ test("a user's Studio module whose baseplate ends exactly on the seam stands on 
 
   expect(outlineRows(onTheSeam)).toEqual([]);
   expect(outlineRows(straddling).filter((row) => row.startsWith("seam: "))).toEqual([
-    `seam: my-signal-box-module.io at stud ${SEAM_LDU / 2 / STUD_LDU}, 0 stands across the seam ${ACROSS_THE_SEAM}`,
+    `seam: my-signal-box-module.io at stud ${SEAM_LDU / 2 / STUD_LDU}, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 8 studs toward "Table 1" or 24 toward "Table 2". ${ONE_TOP}`,
   ]);
 });

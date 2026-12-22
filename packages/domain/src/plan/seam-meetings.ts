@@ -70,6 +70,7 @@ export function meetingStretches(
       }
     }
   }
+  if (pieces.length === 0) return;
   const sorted = sortedPieces(pieces);
   for (let p = 0; p < sorted.length; p += PIECE_FLOATS) {
     const axis = sorted[p] ?? ALONG_X;

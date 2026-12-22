@@ -9,6 +9,7 @@ import {
   CrosswalkFile,
   decodePlanGlyph,
   ElementExistenceFile,
+  encodeCatalogPack,
   FarMeshGltfDocument,
   GltfDocument,
   type HashedFileRef,
@@ -20,6 +21,7 @@ import {
   LibraryPartsFile,
   ModelFile,
   OmrSetsFile,
+  RealSetInputsFile,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -28,25 +30,28 @@ import {
   SectionVocabularyFile,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
+import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
+import { constants as zlib, gzipSync } from "node:zlib";
 import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
-import { THUMBNAIL_PX } from "./thumbnails/rasterizer.ts";
 
 export const MANIFEST_FILE = "manifest.json";
-export const CROSSWALK_FILE = "crosswalk.json";
-export const LIBRARY_PARTS_FILE = "library-parts.json";
-export const OMR_SETS_FILE = "omr-sets.json";
+const CROSSWALK_FILE = "crosswalk.json";
+const LIBRARY_PARTS_FILE = "library-parts.json";
+const OMR_SETS_FILE = "omr-sets.json";
+const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
-export const LIBRARY_FILES_FILE = "library-files.json";
-export const ELEMENT_EXISTENCE_FILE = "element-existence.json";
+const LIBRARY_FILES_FILE = "library-files.json";
+const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
+const CATALOG_PACK_FILE = "catalog-pack.bin";
 const GLB_MAGIC = 0x46546c67;
 const GLB_JSON_LENGTH_OFFSET = 12;
 const GLB_JSON_OFFSET = 20;
@@ -199,7 +204,7 @@ export async function attachCrosswalk(directory: string, crosswalk: unknown): Pr
 
 async function attachSearchFile(
   directory: string,
-  entry: "libraryParts" | "omrSets",
+  entry: "libraryParts" | "omrSets" | "realSetInputs",
   file: string,
   contents: unknown,
 ): Promise<void> {
@@ -216,6 +221,10 @@ export function attachLibraryParts(directory: string, libraryParts: unknown): Pr
 
 export function attachOmrSets(directory: string, omrSets: unknown): Promise<void> {
   return attachSearchFile(directory, "omrSets", OMR_SETS_FILE, omrSets);
+}
+
+export function attachRealSetInputs(directory: string, realSetInputs: unknown): Promise<void> {
+  return attachSearchFile(directory, "realSetInputs", REAL_SET_INPUTS_FILE, realSetInputs);
 }
 
 export async function attachElementExistence(
@@ -265,7 +274,7 @@ async function stampedJson(path: string, sectionVocabulary: string): Promise<unk
   return { ...raw, sectionVocabulary };
 }
 
-export async function stampSectionVocabulary(
+async function stampSectionVocabulary(
   directory: string,
   indexFile: string,
   sectionVocabulary: string,
@@ -427,7 +436,8 @@ export async function publishBundle(
       );
     }
   }
-  if (manifest.compiler !== null) await publish(manifest.compiler.file);
+  const compilerFile = manifest.compiler?.file;
+  if (compilerFile !== undefined) await publish(compilerFile);
   const listingRef = manifest.compiler?.libraryFiles;
   if (listingRef !== undefined) {
     const bytes = await readFile(join(directory, listingRef.file));
@@ -478,6 +488,7 @@ export async function publishBundle(
   const searchFiles = [
     [LibraryPartsFile, manifest.libraryParts],
     [OmrSetsFile, manifest.omrSets],
+    [RealSetInputsFile, manifest.realSetInputs],
   ] as const;
   for (const [schema, ref] of searchFiles) {
     if (ref === undefined) continue;
@@ -487,6 +498,19 @@ export async function publishBundle(
     await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
   }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
+  const catalogContents = await Promise.all(
+    manifest.catalogParts
+      .flatMap(({ shape, glyph }) => (glyph === undefined ? [shape] : [shape, glyph]))
+      .map(async ({ file }) => {
+        const name = publishedName(renamed, file);
+        return [name, await readFile(join(directory, name))] as const;
+      }),
+  );
+  await writeFile(
+    join(directory, CATALOG_PACK_FILE),
+    gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
+  );
+  await publish(CATALOG_PACK_FILE);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [
     ["connectors", manifest.connectors.file],
     ["connectivity", manifest.connectivity.file],
@@ -538,7 +562,8 @@ export async function publishBundle(
     connectivity: { file: requiredPack(packs, "connectivity") },
     connectors: { file: requiredPack(packs, "connectors") },
   };
-  const body = { ...addressed, connectorPacks, inputs };
+  const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
+  const body = { ...addressed, connectorPacks, catalogPack, inputs };
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);

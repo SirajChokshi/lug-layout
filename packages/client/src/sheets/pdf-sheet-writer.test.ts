@@ -188,9 +188,12 @@ const SHEET: PlanSheet = {
   placements: [
     {
       number: 1,
+      name: "my-cottage.ldr at 1000, 1000",
       label: "my-cottage.ldr at 1000, 1000",
       parts: 13,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: [
         [
           [1000, 1000],
@@ -199,9 +202,10 @@ const SHEET: PlanSheet = {
           [1000, 1160],
         ],
       ],
-      flagged: false,
+      issue: null,
     },
   ],
+  notes: [],
   partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
   verdict: {
     buildable: true,
@@ -209,7 +213,9 @@ const SHEET: PlanSheet = {
     unmeasured: 0,
     notChecked: [],
     unchecked: null,
+    problems: [],
   },
+  tableShortfalls: [],
   disclaimer: "Not affiliated with any brick maker.",
 };
 
@@ -306,7 +312,7 @@ describe("PdfSheetWriter", () => {
     ]);
   });
 
-  it("names the standard Courier fonts in WinAnsi and keeps the full title in the document information", async () => {
+  it("names the standard Courier fonts in WinAnsi, keeps the full title in the document information for viewers to show as the window title, and states the language", async () => {
     const pdf = parse(
       (await writer.write({ title: "Attic ⟨east⟩", pages: [page([])] }, "attic")).bytes,
     );
@@ -316,6 +322,9 @@ describe("PdfSheetWriter", () => {
       "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>",
     ]);
     expect(pdf.text).toContain("/Title <FEFF00410074007400690063002027E8006500610073007427E9>");
+    expect([...pdf.objects.values()].find((body) => body.includes("/Type /Catalog"))).toMatch(
+      /\/Lang \(en\) \/ViewerPreferences << \/DisplayDocTitle true >>/u,
+    );
   });
 
   it("writes the same bytes for the same sheets and a different file identifier for different sheets", async () => {

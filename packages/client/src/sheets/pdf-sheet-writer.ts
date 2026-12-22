@@ -12,13 +12,20 @@ import {
 } from "./draw-list.ts";
 import { PdfFile, pdfLiteral, pdfNumber, pdfTextString } from "./pdf/pdf-file.ts";
 import { winAnsi } from "./pdf/win-ansi.ts";
-import type { ISheetWriter, SheetDocument, SheetFile, SheetPage } from "./sheet-document.ts";
+import {
+  SHEET_LANGUAGE,
+  type ISheetWriter,
+  type SheetDocument,
+  type SheetFile,
+  type SheetPage,
+} from "./sheet-document.ts";
 import { HALO_MM, PAPER } from "./sheet-paints.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 
 const POINTS_PER_INCH = 72;
 const MM_PER_INCH = 25.4;
 const POINTS_PER_MM = POINTS_PER_INCH / MM_PER_INCH;
+const PDF_MAX_PAGE_UNITS = 14_400;
 const SCALE_DECIMALS = 10;
 const COLOR_DECIMALS = 4;
 const BYTE = 255;
@@ -227,11 +234,29 @@ class PdfPageContent {
   }
 }
 
+function wholeMm(mm: number): string {
+  return Math.round(mm).toLocaleString("en-US");
+}
+
+export function pdfPageProblems(
+  pages: ReadonlyArray<SheetPage>,
+  sheetName: string | null,
+): ReadonlyArray<string> {
+  return pages.flatMap(({ size }) => {
+    if (Math.max(size.widthMm, size.heightMm) * POINTS_PER_MM <= PDF_MAX_PAGE_UNITS) return [];
+    const measured = `${wholeMm(size.widthMm)} × ${wholeMm(size.heightMm)} mm`;
+    const which = sheetName === null ? measured : `${sheetName}, ${measured}`;
+    return [`Too big for one PDF page (${which}): use Tiled at 1:1, or SVG.`];
+  });
+}
+
 @injectable()
 export class PdfSheetWriter implements ISheetWriter {
   constructor(@inject(SHEET_TYPEFACE) private readonly typeface: ISheetTypeface) {}
 
   async write(document: SheetDocument, baseName: string): Promise<SheetFile> {
+    const tooLarge = pdfPageProblems(document.pages, document.title);
+    if (tooLarge.length > 0) throw new Error(tooLarge.join(" "));
     const file = new PdfFile();
     const catalog = file.reserve();
     const pageTree = file.reserve();
@@ -265,7 +290,10 @@ export class PdfSheetWriter implements ISheetWriter {
       pageTree,
       `<< /Type /Pages /Kids [${pages.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`,
     );
-    file.set(catalog, `<< /Type /Catalog /Pages ${pageTree} 0 R >>`);
+    file.set(
+      catalog,
+      `<< /Type /Catalog /Pages ${pageTree} 0 R /Lang (${SHEET_LANGUAGE}) /ViewerPreferences << /DisplayDocTitle true >> >>`,
+    );
     const info = file.add(
       `<< /Title ${pdfTextString(document.title)} /Producer ${pdfTextString(PRODUCER)} >>`,
     );
