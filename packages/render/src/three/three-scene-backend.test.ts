@@ -1633,7 +1633,7 @@ it("shades the stage only beside a plan table, never under the table or a table 
   backend.setPlanOverlays([overlay]);
   const shadow = planMeshes(backend).find((mesh) => {
     const material = mesh.material;
-    return !Array.isArray(material) && material.transparent;
+    return !Array.isArray(material) && material.depthTest && !material.depthWrite;
   });
   const shadowMaterial = shadow && !Array.isArray(shadow.material) ? shadow.material : null;
   const position = shadow?.geometry.getAttribute("position");
@@ -1656,8 +1656,9 @@ it("shades the stage only beside a plan table, never under the table or a table 
     shaded: corners > 0,
     depthTest: shadowMaterial?.depthTest ?? null,
     depthWrite: shadowMaterial?.depthWrite ?? null,
+    transparent: shadowMaterial?.transparent ?? null,
     inside,
-  }).toEqual({ shaded: true, depthTest: true, depthWrite: false, inside: [] });
+  }).toEqual({ shaded: true, depthTest: true, depthWrite: false, transparent: false, inside: [] });
 });
 
 const FAR_MODEL: FarModelPlacement = {

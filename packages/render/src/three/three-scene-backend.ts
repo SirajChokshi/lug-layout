@@ -111,7 +111,7 @@ import {
   PLAN_TABLE_RIM_LIGHTEN,
   PLAN_TABLE_RIM_SRGB,
   PLAN_TABLE_SHADOW_LDU,
-  PLAN_TABLE_SHADOW_OPACITY,
+  PLAN_TABLE_SHADOW_SRGB,
 } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
@@ -3239,9 +3239,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       group.add(
         shadows.mesh(
           new MeshBasicNodeMaterial({
-            color: 0x000000,
-            transparent: true,
-            opacity: PLAN_TABLE_SHADOW_OPACITY,
+            color: PLAN_TABLE_SHADOW_SRGB,
             depthTest: true,
             depthWrite: false,
           }),
