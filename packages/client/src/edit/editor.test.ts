@@ -8612,8 +8612,7 @@ it("saves the compiler's off-grid offset with a layout piece and names that offs
   const shedRefs = new Set(
     saving.catalog
       .placeables()
-      .filter((placeable) => placeable.label === "shed.ldr")
-      .map((placeable) => placeable.id),
+      .flatMap((placeable) => (placeable?.label === "shed.ldr" ? [placeable.id] : [])),
   );
   const storedShed = placements.find((placement) => shedRefs.has(placement.ref));
   const reopened = await startImportingEditor(() => repository);
