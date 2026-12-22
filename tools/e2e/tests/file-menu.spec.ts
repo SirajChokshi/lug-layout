@@ -100,3 +100,26 @@ test.describe("on a phone", () => {
     await expect(note).toBeHidden();
   });
 });
+
+test("Print sheets is one step away: File opens the print sheet controls for a layout with no plan yet, and Plan mode shows them at the top of the Plan section", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(400);
+  await editor.placeAt("ldraw:3811@2", { x: 0, z: 0 });
+  await editor.escape();
+  await expect(page.locator(".plan-panel")).toHaveAttribute("data-active-plan", "");
+
+  await chooseFromFileMenu(page, "print-sheets");
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  await expect(page.locator(".plan-panel")).not.toHaveAttribute("data-active-plan", "");
+  await expect(sheets.getByRole("button", { name: "Download sheet" })).toBeInViewport();
+  await expect(sheets.locator('select[name="sheet-layout"]')).toHaveValue("fit");
+
+  await editor.chooseMode("build");
+  await editor.chooseMode("plan");
+  await page.locator(".plan-panel > summary").scrollIntoViewIfNeeded();
+  await expect(
+    page.locator(".plan-panel .plan-actions").first().locator('[data-action="print-sheets"]'),
+  ).toBeInViewport();
+});

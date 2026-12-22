@@ -466,7 +466,11 @@ function EditorShell({
       }
       setOverlay(null);
       chooseMode(next);
-      if (id === "print-sheets") requestPrint();
+      if (id === "print-sheets") {
+        panels.setOpen("side", true);
+        if (narrow) setDrawer("side");
+        requestPrint();
+      }
     },
     [
       chooseMode,
