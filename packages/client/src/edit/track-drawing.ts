@@ -1082,6 +1082,7 @@ export interface PieceSnap {
   readonly replaces: ReadonlySet<number>;
   readonly ends: InsertionEnds | null;
   readonly offJointStuds: number | null;
+  readonly lineUnmet: boolean;
   readonly newOpenEnds: number;
   readonly shortfall: HeldShortfall | null;
   readonly hangs: number;
@@ -1688,6 +1689,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
   private crossingPieceList: ReadonlyArray<PlacedTrackPiece> | null = null;
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
+  private studCells = new Uint32Array(0);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
   private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
@@ -3254,7 +3256,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { studlessTops } = band.field.support;
     const top = studlessTops.blocker(placed, box, 0, 0, 0, NO_OBSTACLE, NO_OBSTACLE);
     if (
-      (top === NO_OBSTACLE && onTable) ||
+      (onTable ? top === NO_OBSTACLE : this.restsOnStuddedTop(placed, box, band)) ||
       support.supported(
         entry.piece,
         piece.partFrame,
@@ -3272,6 +3274,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       held: false,
       block: top === NO_OBSTACLE ? null : band.field.describe(studlessTopBlocker(top)),
     };
+  }
+
+  private restsOnStuddedTop(placed: Float64Array, box: Float64Array, band: LayingBand): boolean {
+    const cellX0 = Math.floor((box[0] ?? 0) / STUD_LDU);
+    const cellZ0 = Math.floor((box[1] ?? 0) / STUD_LDU);
+    const cellX1 = Math.floor((box[2] ?? 0) / STUD_LDU);
+    const cellZ1 = Math.floor((box[3] ?? 0) / STUD_LDU);
+    const most = 2 * (cellX1 - cellX0 + 1) * (cellZ1 - cellZ0 + 1);
+    if (this.studCells.length < most) this.studCells = new Uint32Array(most);
+    const cells = this.studCells;
+    let studs = 0;
+    for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
+      for (let cellX = cellX0; cellX <= cellX1; cellX++) {
+        const key = cellKey(cellX, cellZ);
+        if (!(band.seats.hasTop?.(key) ?? band.seats.has(key))) continue;
+        cells[2 * studs] = cellX;
+        cells[2 * studs + 1] = cellZ;
+        studs++;
+      }
+    }
+    if (studs === 0) return false;
+    const tops = this.kernelClosures().mirrored(band.field.support.studlessTops);
+    return this.kernel().trackStuddedRest(tops, placed, cells, studs);
   }
 
   private rampRests(
@@ -5784,6 +5809,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces: NO_PLACEMENTS,
       ends: null,
       offJointStuds: null,
+      lineUnmet: false,
       newOpenEnds: Math.max(connectors.length - joins, 0),
       shortfall,
       hangs: this.hangingPieces(arrangement, placement, yPlates),
@@ -5820,6 +5846,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
     const connector = normalizeConnector(choice, arrangement.ends.length || 1);
+    const newOpenEnds = this.newOpenEndsOf(arrangement, chosen);
     const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
       const off = insertion.offJointStuds;
       return off !== null && (nearest === null || off < nearest) ? off : nearest;
@@ -5834,7 +5861,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces,
       ends,
       offJointStuds,
-      newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
+      lineUnmet:
+        !pick.blocked &&
+        chosen.otherRuns === 0 &&
+        offJointStuds === null &&
+        newOpenEnds === arrangement.ends.length - ENDS_PER_RUN &&
+        this.crossesLines(arrangement),
+      newOpenEnds,
       shortfall:
         pick.blocked && offJointStuds === null
           ? this.shortfallNear(arrangement, xLdu, zLdu, chosen)
@@ -5862,8 +5895,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
     const straightStuds = Math.round(straight.studs);
     if (straightStuds < Math.round(span.firstLine)) return { kind: "short", straightStuds };
-    const eachLineThrough = arrangement.ends.length === ENDS_PER_RUN * span.lines;
-    if (span.lines > 1 && eachLineThrough && (chosen === null || chosen.otherRuns === 0)) {
+    if (this.crossesLines(arrangement) && (chosen === null || chosen.otherRuns === 0)) {
       return BESIDE_SHORTFALL;
     }
     return null;
@@ -5890,6 +5922,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (bare < support.antiStudCount(catalogIndex)) resting++;
     }
     return resting > 0 ? hanging : 0;
+  }
+
+  private crossesLines(arrangement: TrackArrangement): boolean {
+    const lines = this.spanOf(arrangement)?.lines ?? 0;
+    return lines > 1 && arrangement.ends.length === ENDS_PER_RUN * lines;
   }
 
   private spanOf(arrangement: TrackArrangement): ArrangementSpan | null {
@@ -6867,6 +6904,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { studlessTops } = band.field.support;
     const { placement, catalogIndex } = piece;
     const world = WORLD_TRACK_FRAME;
+    const outline = this.outlines.get(catalogIndex);
+    if (outline) {
+      const placed = framedOutlineInto(
+        outline,
+        placement,
+        world,
+        this.framedScratchFor(outline.length),
+      );
+      outlineBox(placed, this.collisionBox, 0);
+      if (this.restsOnStuddedTop(placed, this.collisionBox, band)) return true;
+    }
     return support.supported(
       catalogIndex,
       partFrame,

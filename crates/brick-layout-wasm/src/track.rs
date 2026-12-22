@@ -1,7 +1,9 @@
 use brick_math::zeta16::Pose16;
+use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, yard_ladder, Algebraic, ClearClosure, Clearance, ClosureEnds, EndAt,
-    EndMiss, Frame, KitFrames, Outcome, PieceMove, Step, Turnout, HEADINGS,
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
+    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
+    HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -358,6 +360,45 @@ impl State {
         clearance.count() as i32
     }
 
+    pub fn track_studded_rest(&self, studless_tops: u32, floats: usize, studs: usize) -> i32 {
+        let (Some(outline), Some(cells)) = (
+            self.floats.get(..floats),
+            studs
+                .checked_mul(POINT_FLOATS)
+                .and_then(|words| self.words.get(..words)),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        if !floats.is_multiple_of(POINT_FLOATS) || floats < MIN_POLYGON_POINTS * POINT_FLOATS {
+            return ODD_OUTLINE;
+        }
+        let Some(tops) = get(&self.tracks.clearances, studless_tops) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let cells: Vec<[i32; 2]> = cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, z]| [x.cast_signed(), z.cast_signed()])
+            .collect();
+        let mut normals = Vec::new();
+        edge_normals(outline, &mut normals);
+        let bounds = outline_box(outline);
+        let piece = Placed {
+            outline: Polygon {
+                points: outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 0.0,
+            z: 0.0,
+        };
+        match rests_on_studded_top(piece, &cells, tops) {
+            Ok(rests) => i32::from(rests),
+            Err(_) => CELL_OUT_OF_RANGE,
+        }
+    }
+
     pub fn track_kit_new(&mut self, frames: usize, floats: usize) -> i32 {
         let lengths = frames
             .checked_mul(HEADINGS)
@@ -531,6 +572,16 @@ pub extern "C" fn brr_layout_clearance_truncate(handle: u32, count: usize) -> i3
 #[no_mangle]
 pub extern "C" fn brr_layout_clearance_add(handle: u32, outlines: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.clearance_add(handle, outlines, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_studded_rest(
+    studless_tops: u32,
+    floats: usize,
+    studs: usize,
+) -> i32 {
+    STATE.with_borrow(|state| state.track_studded_rest(studless_tops, floats, studs))
 }
 
 #[allow(unsafe_code)]

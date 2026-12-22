@@ -2,7 +2,6 @@ import {
   modelImportText,
   modelImportWarns,
   replaceOfferText,
-  type EditorSnapshot,
   type IEditor,
   type IOutcomes,
   type LeftOutLine,
@@ -14,12 +13,13 @@ import {
 import { useState } from "react";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
+import type { ShellSnapshot } from "./use-editor.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 interface WorldMenuProps {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly outcomes: IOutcomes;
 }
 

@@ -1,7 +1,7 @@
 import {
   commandEnabled,
   commandSpec,
-  type EditorSnapshot,
+  type IEditor,
   type IInputController,
   type PlaySnapshot,
   type RunnableCommandId,
@@ -23,13 +23,13 @@ const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
 function CommandMenu({
   label,
   groups,
-  snapshot,
+  editor,
   play,
   input,
 }: {
   readonly label: string;
   readonly groups: ReadonlyArray<ReadonlyArray<RunnableCommandId>>;
-  readonly snapshot: EditorSnapshot;
+  readonly editor: IEditor;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }) {
@@ -42,7 +42,7 @@ function CommandMenu({
           label: commandSpec(id).title,
           shortcut: shortcutText(id),
           separatorBefore: group > 0 && index === 0,
-          disabled: !commandEnabled(id, snapshot, play),
+          disabled: !commandEnabled(id, editor.snapshot(), play),
           onSelect: () => input.run(id, performance.now()),
         })),
       )}
@@ -51,7 +51,7 @@ function CommandMenu({
 }
 
 interface MenuProps {
-  readonly snapshot: EditorSnapshot;
+  readonly editor: IEditor;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }

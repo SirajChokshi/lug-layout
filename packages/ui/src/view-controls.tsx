@@ -1,12 +1,12 @@
 import {
   commandSpec,
   type CameraSnapshot,
-  type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
   type ScrollChoice,
   type ShowcaseCommandId,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -98,7 +98,7 @@ function zoomItem(
 interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly compact: boolean;
   readonly showcaseOn: boolean;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;

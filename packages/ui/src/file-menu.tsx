@@ -2,7 +2,6 @@ import {
   commandEnabled,
   commandSpec,
   newWorldName,
-  type EditorSnapshot,
   type FileCommandId,
   type IEditor,
   type IStarterWorlds,
@@ -27,6 +26,7 @@ import { Menu, type MenuItem } from "./menu.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
+import type { ShellSnapshot } from "./use-editor.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -85,7 +85,7 @@ function useStoredWorldCheck(editor: IEditor): void {
 
 export function useFileCommands(
   editor: IEditor,
-  snapshot: EditorSnapshot,
+  snapshot: ShellSnapshot,
   starters: IStarterWorlds,
   picker: ModelFilePicker,
 ): FileCommands {
@@ -205,12 +205,12 @@ export function useFileCommands(
 }
 
 export function FileMenu({
-  snapshot,
+  editor,
   play,
   onFileCommand,
   onShowcaseCommand,
 }: {
-  readonly snapshot: EditorSnapshot;
+  readonly editor: IEditor;
   readonly play: PlaySnapshot;
   readonly onFileCommand: (id: FileCommandId) => void;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
@@ -224,7 +224,7 @@ export function FileMenu({
     label: commandSpec(id).title,
     ...(shortcutText(id) === "" ? {} : { shortcut: shortcutText(id) }),
     separatorBefore,
-    disabled: !commandEnabled(id, snapshot, play),
+    disabled: !commandEnabled(id, editor.snapshot(), play),
     onSelect: run,
   });
   const file = (id: FileCommandId, separatorBefore = false): MenuItem =>
@@ -301,7 +301,7 @@ function WorldsDialog({
   onClose,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly focus: WorldsFocus;
   readonly onClose: () => void;
 }) {

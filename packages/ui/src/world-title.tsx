@@ -1,8 +1,9 @@
-import type { EditorSnapshot, IEditor, IShowcase, WorldFileView } from "@brr/client";
+import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
 import { useId, useRef } from "react";
 import { exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { pictureStatusText, useShowcaseSnapshot } from "./showcase-bar.tsx";
+import type { ShellSnapshot } from "./use-editor.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -17,7 +18,7 @@ function contentsText(world: WorldFileView): string {
     : placements;
 }
 
-function mayBeCleared(snapshot: EditorSnapshot): boolean {
+function mayBeCleared(snapshot: ShellSnapshot): boolean {
   return (
     snapshot.status === "ready" &&
     snapshot.storageError === null &&
@@ -92,7 +93,7 @@ export function WorldTitle({
   narrow,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly showcase: IShowcase;
   readonly narrow: boolean;
 }) {

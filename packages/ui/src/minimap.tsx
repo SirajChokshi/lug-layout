@@ -3,7 +3,6 @@ import {
   NO_ROW,
   overviewOf,
   type CatalogItemView,
-  type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
   type IPlanService,
@@ -12,6 +11,7 @@ import {
   type PlanPlacementsView,
   type TrackRouteView,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
@@ -252,7 +252,7 @@ interface MinimapProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }
 
 export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {

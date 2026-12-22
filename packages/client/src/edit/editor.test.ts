@@ -4,6 +4,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
+  INHERIT_COLOR,
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
@@ -20461,9 +20462,11 @@ const GENERATED_PARTNER_FLUSH_Z = -640;
 const GENERATED_SEAM_MATE = { x: STUD_LDU, z: GENERATED_PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
 const GENERATED_SEAM_MATE_JOINTS = 2;
 const MY_MILS_CORNER = "my-mils-corner.ldr";
+const MY_RAISED_DECK = "my-raised-deck.ldr";
 const MILS_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   [MY_MILS_STRAIGHT]: [MILS_DECK_PLATE],
   [MY_MILS_CORNER]: [MILS_DECK_PLATE],
+  [MY_RAISED_DECK]: [MILS_DECK_PLATE],
 };
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
@@ -20487,6 +20490,49 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
       );
   });
 }
+const DECK_TOP_PLATES = 4;
+const CORNER_AT = -1600;
+const DECK_AT = 1600;
+const BARE_TABLE_Z = 1920;
+const CURVE_DRAG: ReadonlyArray<readonly [number, number]> = [
+  [-300, -100],
+  [100, 300],
+];
+
+it("holds level track lying on a raised studded top, curves off the stud grid included: my own MILS corner's R40 curves, and R40 curves I draw at 4 plates across my own raised deck, while the same drag at 4 plates over the bare table isn't held", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -1280, maxX: 2560, maxZ: 2560 });
+  const place = placer(editor, backend);
+  await place(await milsModule(editor, MY_MILS_CORNER), CORNER_AT, 0);
+  await place(await milsModule(editor, MY_RAISED_DECK), DECK_AT, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(DECK_TOP_PLATES);
+  const drag = (x: number, z: number) =>
+    dragTrack(
+      editor,
+      backend,
+      [x + (CURVE_DRAG[0]?.[0] ?? 0), z + (CURVE_DRAG[0]?.[1] ?? 0)],
+      [x + (CURVE_DRAG[1]?.[0] ?? 0), z + (CURVE_DRAG[1]?.[1] ?? 0)],
+    );
+  drag(DECK_AT, 0);
+  editor.dropTrackEnd();
+  drag(0, BARE_TABLE_Z);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const laid = editor.dump().laidTrack.map((piece) => `${piece.ref} at ${piece.yPlates} plates`);
+
+  expect({ laid, unsupported: planVerdict(plans, planId).unsupported }).toEqual({
+    laid: Array.from({ length: 4 }, () => `ldraw:74747 at ${DECK_TOP_PLATES} plates`),
+    unsupported: [3, 4].map(
+      (piece) =>
+        `Train Track 9V Curved #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`,
+    ),
+  });
+}, 240_000);
+
 it("checks headroom over the track a user's module raises on its own piers, counting its raised pieces, while a module whose track lies on its baseplate has nothing to check", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -31964,24 +32010,26 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
 
 const SHORT_RUN_STRAIGHTS = 2;
 
-it("says how many ends a crossover held on a run drawn off a user's own double-track file would leave open where no pose reaches the other run, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
+it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, offers one whose far switch meets the other line's open end, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
   const lone = await runsOffDoubleTrack(0, 0);
   lone.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const alone = heldDetail(lone.editor, lone.backend, lone.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
   const endsBefore = laidState(lone.editor).ends;
   lone.editor.click(0, 0, 0);
   const aloneLaid = laidState(lone.editor);
+  const meeting = heldDetail(lone.editor, lone.backend, lone.onNearRun(0));
   const short = await runsOffDoubleTrack(0, SHORT_RUN_STRAIGHTS);
   short.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const shortBefore = laidState(short.editor);
   const offset = heldDetail(short.editor, short.backend, short.onNearRun(0));
   short.editor.click(0, 0, 0);
 
-  expect({ alone, opened: aloneLaid.ends - endsBefore, undo: aloneLaid.undo }).toEqual({
-    alone: "replaces 2 pieces · 2 ends open",
-    opened: 2,
-    undo: "lay 4 pieces in place of 2",
+  expect({ alone, opened: aloneLaid.ends - endsBefore }).toEqual({
+    alone:
+      "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
+    opened: 0,
   });
+  expect(meeting).toBe("replaces 2 pieces · 1 end open");
   expect({ offset, laid: laidState(short.editor) }).toEqual({
     offset: "replaces 4 pieces",
     laid: { laid: shortBefore.laid, ends: shortBefore.ends, undo: "lay 4 pieces in place of 4" },
@@ -32810,7 +32858,7 @@ const OVAL_LONGER_STEPS = 4;
 const OUTER_HALF_LDU = 2 * STUD_LDU;
 const HANGS_OFF = /pieces? would hang off the edge of what's under (it|them)$/u;
 
-it("offers a siding or crossover held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off; over open ground nothing is said", async () => {
+it("offers a siding held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off, while a crossover held there is refused for want of a second line; over open ground nothing is said", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const yardFile = baseplateTable(
@@ -32856,11 +32904,11 @@ it("offers a siding or crossover held over an oval near the edge of a user's own
   const turnedOnYard = onYard();
   const turnedUndo = editor.snapshot().history.undoLabel;
   editor.undo(0);
+  const ovalLaid = editor.snapshot().history.undoLabel;
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const crossover = heldDetail(editor, backend, outerHalf);
   editor.click(0, 0, 0);
-  const crossoverOnYard = onYard();
-  editor.undo(0);
+  const crossoverLaid = editor.snapshot().history.undoLabel;
   editor.undo(0);
   const away = 2 * YARD_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU;
   layOval([0, away]);
@@ -32877,9 +32925,10 @@ it("offers a siding or crossover held over an oval near the edge of a user's own
     turnedOnYard: false,
     turnedUndo: "lay 6 pieces in place of 6",
   });
-  expect({ crossover, crossoverOnYard }).toEqual({
-    crossover: "replaces 2 pieces · 2 ends open",
-    crossoverOnYard: true,
+  expect({ crossover, crossoverLaid }).toEqual({
+    crossover:
+      "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
+    crossoverLaid: ovalLaid,
   });
   expect(onGround).toBe("replaces 6 pieces");
 }, 120_000);
@@ -45276,3 +45325,105 @@ async function withFarTrack(
     })),
   );
 }
+
+const WHITE = 15;
+const ONLY_PLACED_MODEL = 0;
+const HEX = 16;
+
+function buildersFile(lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode([...lines, ""].join("\n"));
+}
+
+async function planAndSceneColours(name: string, bytes: Uint8Array) {
+  const plan = new RecordingPlanScene();
+  const { editor, backend, frame, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+    },
+  );
+  const item = await importUserFile(editor, name, bytes);
+  await chosen(editor, item);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plan.placements.size).toBeGreaterThan(0), { timeout: 60_000 });
+  const colors = catalog.colors();
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  const scene = new Set<number>();
+  for (let i = 0; i < (placeable?.parts.count ?? 0); i++) {
+    scene.add(colors.codeAt(placeable?.parts.colorIndex[i] ?? 0));
+  }
+  const drawn = new Set<number>();
+  for (const sprite of plan.sprites.values()) {
+    for (const code of sprite.glyph.colors) {
+      drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
+    }
+  }
+  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL);
+  const srgbOf = (code: number) =>
+    Number.parseInt(colors.bundleColor(code)?.rgb.slice(1) ?? "", HEX);
+  return {
+    plan: [...drawn].toSorted(),
+    scene: [...scene].toSorted(),
+    sheet: [...new Set(sheet.map((patch) => patch.srgb))].toSorted(),
+    sceneSrgb: [...scene].map(srgbOf).toSorted(),
+  };
+}
+
+it("my own plate file whose one baseplate inherits its colour (1 16 ... 3811.dat) is drawn in the 2D plan in LDraw's main colour, as the 3D view draws it, not in black", async () => {
+  const colours = await planAndSceneColours(
+    "my-main-colour-plate.ldr",
+    buildersFile([
+      "0 my-main-colour-plate.ldr",
+      "0 Name: my-main-colour-plate.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ]),
+  );
+
+  expect(colours).toEqual({
+    plan: [INHERIT_COLOR],
+    scene: [INHERIT_COLOR],
+    sheet: colours.sceneSrgb,
+    sceneSrgb: colours.sceneSrgb,
+  });
+}, 120_000);
+
+it("my own model using one subfile, a baseplate and a brick left at the inherited colour, once as a white instance and once left inheriting, is drawn white and in LDraw's main colour in the 2D plan, as the 3D view draws it", async () => {
+  const colours = await planAndSceneColours(
+    "my-white-cover.mpd",
+    buildersFile([
+      "0 FILE my-white-cover.ldr",
+      "0 my-white-cover.ldr",
+      "0 Name: my-white-cover.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 15 0 0 0 1 0 0 0 1 0 0 0 1 cover.ldr",
+      "1 16 640 0 0 1 0 0 0 1 0 0 0 1 cover.ldr",
+      "0 NOFILE",
+      "0 FILE cover.ldr",
+      "0 cover.ldr",
+      "0 Name: cover.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 NOFILE",
+    ]),
+  );
+
+  expect(colours).toEqual({
+    plan: [WHITE, INHERIT_COLOR],
+    scene: [WHITE, INHERIT_COLOR],
+    sheet: colours.sceneSrgb,
+    sceneSrgb: colours.sceneSrgb,
+  });
+}, 120_000);
