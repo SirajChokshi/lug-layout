@@ -2545,7 +2545,7 @@ describe("a world the user deleted", () => {
       open: tab.session.view().world?.id,
     }).toEqual({
       deleted: false,
-      told: "Show was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      told: "Show was deleted.",
       listed: [open],
       opened: false,
       toldOnOpen:

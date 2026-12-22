@@ -206,8 +206,10 @@ function deletedHereText(name: string): string {
 }
 
 class WorldDeleted extends Error {
-  constructor(name: string, here: boolean) {
-    super(here ? deletedHereText(name) : deletedWorldText(name));
+  constructor(name: string, here: boolean, unopened = false) {
+    super(
+      unopened ? `${name} was deleted.` : here ? deletedHereText(name) : deletedWorldText(name),
+    );
   }
 }
 
@@ -2057,7 +2059,12 @@ export class WorldSession implements IWorldSession {
   }
 
   private async deletedForGood(id: string): Promise<boolean> {
-    return (await this.deletedWorld(id)) && !(await this.ownCopyStored(id).catch(() => true));
+    if (await this.ownCopyStored(id).catch(() => true)) return false;
+    if (!(await this.repository.tombstoned(id).catch(() => this.deletedWorlds.has(id)))) {
+      return false;
+    }
+    this.deletedWorlds.add(id);
+    return true;
   }
 
   private unlistWorld(id: string): void {
@@ -2791,11 +2798,10 @@ export class WorldSession implements IWorldSession {
         this.deletedWorlds.delete(id);
         this.deletedHere.delete(id);
       } else if (await this.deletedForGood(id)) {
-        const name =
-          this.state.worlds.find((world) => world.id === id)?.name ??
-          (this.current?.id === id ? this.current.name : "That world");
+        const listed = this.state.worlds.find((world) => world.id === id)?.name;
         this.unlistWorld(id);
-        throw this.deletedWorldError(id, name);
+        if (this.current?.id === id) throw this.deletedWorldError(id, this.current.name);
+        throw new WorldDeleted(listed ?? "That world", true, true);
       }
       throw error;
     }
