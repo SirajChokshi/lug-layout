@@ -24,6 +24,7 @@ const UNKNOWN_EVENT_TIME_MS = 0;
 const SETTLED_MS = 5_000;
 const FRAME_MS = 16;
 const ONE_ZOOM_STEP = Math.exp(-0.35);
+const RAISED_TARGET_LDU = 240;
 
 function editorCamera() {
   const container = new Container();
@@ -233,10 +234,13 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
   const lowAgain = settled();
   camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 0, maxZ: 640 });
   const focused = settled();
+  camera.placeView({ ...lowAgain, targetY: RAISED_TARGET_LDU });
   camera.setMode("plan");
   const plan = settled();
+  const rememberedAbove = camera.captureView().orbitTargetY;
   camera.fitAll();
   const fittedPlan = settled();
+  const remembered = camera.captureView().orbitTargetY;
   camera.setMode("orbit");
   const backIn3d = settled();
 
@@ -246,7 +250,9 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
     headingKept: fitted.yaw === low.yaw,
     keptHigh: keptHigh.pitch === high.pitch,
     focusKeptLow: focused.pitch === lowAgain.pitch,
+    rememberedAbove,
     planStaysFlat: fittedPlan.pitch === plan.pitch,
+    remembered,
     backIn3d: backIn3d.pitch,
   }).toEqual({
     lowIsBelowReadable: true,
@@ -254,7 +260,9 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
     headingKept: true,
     keptHigh: true,
     focusKeptLow: true,
+    rememberedAbove: RAISED_TARGET_LDU,
     planStaysFlat: true,
+    remembered: 0,
     backIn3d: opening,
   });
 });
