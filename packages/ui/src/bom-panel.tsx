@@ -398,7 +398,14 @@ export function BomPanel({
     (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
-  const [builder, setBuilder] = useState<number | null | undefined>(undefined);
+  const world = source.bomWorld();
+  const [chosenBuilder, setChosenBuilder] = useState<{
+    readonly world: number;
+    readonly builder: number | null;
+  } | null>(null);
+  const builder = chosenBuilder?.world === world ? chosenBuilder.builder : undefined;
+  const setBuilder = (next: number | null | undefined): void =>
+    setChosenBuilder(next === undefined ? null : { world, builder: next });
   const byBuilder = scopeKind === "builders";
   const overview = byBuilder && builder === undefined;
   const member = byBuilder && builder !== undefined ? memberName(builders, builder) : null;

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
@@ -360,4 +360,19 @@ test("the parts list splits a user's own models by builder, and each builder get
   await expect(sheet.locator(".member-sheet h1")).toHaveText("Grace");
   await expect(sheet.locator(".member-sheet")).toContainText("my-sign.ldr");
   await expect(sheet.locator(".member-sheet")).not.toContainText("my-booth-with-extras.mpd");
+  await sheet.close();
+
+  await editor.chooseMode("build");
+  await newWorldFromFileMenu(page, "Second show");
+  await page.getByRole("button", { name: /Start with an empty table/u }).click();
+  for (const name of ["Linus", "Mae"]) {
+    await page.locator(`.builders-panel input[aria-label="New builder's name"]`).fill(name);
+    await page.getByRole("button", { name: "Add builder" }).click();
+  }
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: LIST_TIMEOUT_MS,
+  });
+  await expect(page.getByRole("button", { name: "Open member sheet" })).toHaveCount(0);
+  await expect(page.locator(".member-head")).toHaveCount(0);
 });

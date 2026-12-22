@@ -60,7 +60,10 @@ function table(
 }
 
 function bringRows(bom: BillOfMaterials): ReadonlyArray<string> {
-  return (bom.shopping?.asSets ?? []).flatMap((group) =>
+  const unloaded = bom.unloaded.map((line) =>
+    row(String(line.quantity), line.label, UNCOUNTED_WHY_TEXT.notLoaded),
+  );
+  const loaded = (bom.shopping?.asSets ?? []).flatMap((group) =>
     group.lines.map((line) => {
       const meta = [
         group.section === "models" ? null : SHOPPING_SECTION_LABEL[group.section],
@@ -69,6 +72,7 @@ function bringRows(bom: BillOfMaterials): ReadonlyArray<string> {
       return row(String(line.quantity), line.label, meta.length === 0 ? null : meta.join(", "));
     }),
   );
+  return [...loaded, ...unloaded];
 }
 
 function namedRows(bom: BillOfMaterials): ReadonlyArray<string> {

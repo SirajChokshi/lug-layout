@@ -9597,6 +9597,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       names: NO_PART_NAMES,
     }),
     bomRevision: () => 0,
+    bomWorld: () => 0,
   };
 
   const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
@@ -42522,6 +42523,9 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision()).toBeGreaterThan(revisionBefore);
     expect(regrouped.placements).toBe(2);
+    const generation = editor.bomWorld();
+    expect(await editor.newWorld("Second")).toBe(true);
+    expect(editor.bomWorld()).not.toBe(generation);
   });
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {

@@ -201,6 +201,7 @@ export function notDrawnItems(
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(): number;
+  bomWorld(): number;
 }
 
 export interface BomFiles {

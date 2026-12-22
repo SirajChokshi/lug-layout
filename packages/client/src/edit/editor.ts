@@ -3588,6 +3588,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private worldsForgotten = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -5370,6 +5371,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private forgetLayout(): void {
     this.partsRevision++;
+    this.worldsForgotten++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
@@ -11660,6 +11662,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   bomRevision(): number {
     return this.partsRevision;
+  }
+
+  bomWorld(): number {
+    return this.worldsForgotten;
   }
 
   bomInput(scope: BomScope): BomInput {
