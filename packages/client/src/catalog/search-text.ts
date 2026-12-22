@@ -66,9 +66,14 @@ export function phraseScore(
   return textScore(text, words.join(SPACE), scores) * words.length;
 }
 
-export type MatchQuality = "exact" | "prefix" | "fuzzy";
+export type MatchQuality = "filed" | "exact" | "prefix" | "fuzzy";
 
-const QUALITY_RANK: Readonly<Record<MatchQuality, number>> = { exact: 2, prefix: 1, fuzzy: 0 };
+const QUALITY_RANK: Readonly<Record<MatchQuality, number>> = {
+  filed: 3,
+  exact: 2,
+  prefix: 1,
+  fuzzy: 0,
+};
 
 export function qualityRank(quality: MatchQuality): number {
   return QUALITY_RANK[quality];
