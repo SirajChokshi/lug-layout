@@ -15,6 +15,8 @@ export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
   LIVE_ROAD_VIEW,
+  NO_REFILL,
+  RefillTiles,
   type LiftVerdict,
   type RoadCellVolumes,
   type RoadFitCounts,
