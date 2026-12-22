@@ -335,9 +335,9 @@ test("a model file dropped on the library or the side panel is imported and held
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const wall = info.outputPath("my-garden-wall.ldr");
-  await mkdir(info.outputPath("My models"), { recursive: true });
+  await mkdir(info.outputPath("My maps.bbm"), { recursive: true });
   await writeFile(wall, smallWall("my-garden-wall.ldr", 2));
-  await writeFile(join(info.outputPath("My models"), "my-shed.ldr"), smallWall("shed", 1));
+  await writeFile(join(info.outputPath("My maps.bbm"), "my-shed.ldr"), smallWall("shed", 1));
 
   await dropFromDesktop(page, page.locator(".library"), wall);
   const added = page.locator('.toast[data-tone="note"]');
@@ -345,9 +345,9 @@ test("a model file dropped on the library or the side panel is imported and held
   await expect(page.locator(".tool-hud")).toContainText("Placing my-garden-wall.ldr");
   expect(await editor.poses()).toEqual([]);
 
-  await dropFromDesktop(page, page.locator("canvas.scene"), info.outputPath("My models"));
+  await dropFromDesktop(page, page.locator("canvas.scene"), info.outputPath("My maps.bbm"));
   await expect(page.locator(".toast").last()).toContainText(
-    "Import My models: folders can't be imported",
+    "Import My maps.bbm: folders can't be imported",
     { timeout: 60_000 },
   );
 

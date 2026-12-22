@@ -1,9 +1,8 @@
-import type { ChosenFile, IEditor, ImportedFiles } from "@brr/client";
+import { BLUEBRICK_MAP_FILE, type ChosenFile, type IEditor, type ImportedFiles } from "@brr/client";
 
 export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 
 export const BLUEBRICK_FILE_ACCEPT = ".bbm";
-const BLUEBRICK_FILE = /\.bbm$/iu;
 
 function chosenFile(file: File, folder: boolean): ChosenFile {
   return {
@@ -32,7 +31,7 @@ export function droppedFiles(
 }
 
 export function blueBrickFile(files: Iterable<File>): File | null {
-  return [...files].find((file) => BLUEBRICK_FILE.test(file.name)) ?? null;
+  return [...files].find((file) => BLUEBRICK_MAP_FILE.test(file.name)) ?? null;
 }
 
 export async function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {

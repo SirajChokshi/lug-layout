@@ -706,7 +706,12 @@ import type {
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
-import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
+import {
+  BLUEBRICK_MAP_FILE,
+  chosenFileKind,
+  type ChosenFile,
+  type ImportedFiles,
+} from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -2425,7 +2430,6 @@ class MemberHit {
 const NOTHING_DRAWN = "nothing in the file is drawn";
 const FOLDER_DROPPED =
   "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
-const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 
 interface ImportBatch {
   cancelled: boolean;
@@ -6229,7 +6233,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
-    const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
+    const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");

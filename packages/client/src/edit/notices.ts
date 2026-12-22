@@ -5,6 +5,7 @@ import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import { BLUEBRICK_MAP_FILE } from "./chosen-files.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
@@ -52,8 +53,6 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
-const BLUEBRICK_MAP = /\.bbm$/iu;
-
 function addedText({ file, numbered }: ModelImportView): string {
   return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
 }
@@ -79,7 +78,7 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
-      return BLUEBRICK_MAP.test(view.file)
+      return BLUEBRICK_MAP_FILE.test(view.file)
         ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
         : `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
