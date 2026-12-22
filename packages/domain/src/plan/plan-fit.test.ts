@@ -549,6 +549,61 @@ describe("an evicted cover set", () => {
   });
 });
 
+describe("batched coverage of a model that carries track", () => {
+  it("judges the model's footing, not its bounding box", () => {
+    const plan: PlanRegion = {
+      id: "p",
+      name: "room",
+      originChunkX: 0,
+      originChunkZ: 0,
+      footprint: {
+        roomWidthMm: 2000,
+        roomDepthMm: 2000,
+        rooms: [],
+        tables: [
+          {
+            id: "t",
+            number: 1,
+            name: "t",
+            rect: { x: 0, z: 0, width: 1000, depth: 1000 },
+            heightMm: 750,
+          },
+        ],
+        obstacles: [],
+        aisles: [],
+      },
+      maxOverhangMm: 0,
+      maxReachMm: 700,
+    };
+    const ctx = regionContext(plan, ON_KERNEL);
+    const surface = ctx.coverage.surfaces[0];
+    if (surface === undefined) throw new Error("the plan has no table");
+    const rows = new PlanRows();
+    const row = rows.add(MODEL_SEGMENT, 0, 0);
+    const anchorX = surface.maxX - 20;
+    const anchorZ = (surface.minZ + surface.maxZ) / 2;
+    rows.box.set(
+      boxRow([anchorX - 40, anchorZ - 20, anchorX + 40, anchorZ + 20]),
+      row * BOX_STRIDE,
+    );
+    rows.labelA[row] = anchorX;
+    rows.labelB[row] = anchorZ;
+    rows.shape[row] = rows.shapes.intern({
+      footing: Float64Array.of(-30, -10, 10, 10),
+      occupancy: Float64Array.of(-40, -20, 40, 20),
+    });
+    rows.carried[row] = { outlines: [], bodyBox: null };
+    const plain = placementIssueCount(ctx, rows, row, new CoverageScratch());
+    const scratch = new CoverageScratch();
+    scratch.prefetch(ctx, rows);
+    try {
+      expect(placementIssueCount(ctx, rows, row, scratch)).toBe(plain);
+    } finally {
+      scratch.dropPrefetch();
+    }
+  });
+});
+
 describe("placementIssueCount", () => {
   it(
     "counts exactly the issues placementIssues emits, for random regions and boxes",

@@ -787,8 +787,9 @@ export class PlanEvaluation {
       this.removeRow(row);
     }
     const batched = delta.writeCount > 1 && this.regions.length > 0;
-    if (batched) this.scratch.prefetchDelta(this.regions, this.rows, delta);
+    if (!batched) this.scratch.dropPrefetch();
     try {
+      if (batched) this.scratch.prefetchDelta(this.regions, this.rows, delta);
       for (let e = 0; e < delta.writeCount; e++) {
         if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
       }
@@ -1472,8 +1473,8 @@ export class PlanEvaluation {
   private evaluateRegion(state: RegionState): void {
     const rows = this.rows;
     const box = rows.box;
-    this.scratch.prefetch(state.ctx, rows);
     try {
+      this.scratch.prefetch(state.ctx, rows);
       for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
         if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
         const at = row * BOX_STRIDE;
