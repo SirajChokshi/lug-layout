@@ -2015,6 +2015,7 @@ type ModelStranding =
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
 const NO_STAGED_RIDERS: ReadonlyMap<number, SupportRider> = new Map();
+const NO_ANCHORS: ReadonlyArray<number> = [];
 
 interface PinOffers {
   readonly counts: ReadonlyArray<HoverBridgeCount>;
@@ -5031,6 +5032,8 @@ export class Editor implements IEditor, IEditedWorld {
       let refusedOne = false;
       for (const copy of replaced.slice()) {
         const pose = replacementPose(copy, fresh, copy.handle.refId);
+        const own = standing.get(copy);
+        if (own) this.search.remove(own.searchId);
         const refusal =
           pose === null
             ? null
@@ -5041,18 +5044,38 @@ export class Editor implements IEditor, IEditedWorld {
                 replaced.filter((other) => other !== copy),
                 true,
               );
+        if (own) {
+          this.search.add(
+            own.searchId,
+            this.connectedOf(own.placeable),
+            own.pose,
+            own.placeable.id,
+          );
+        }
         if (refusal === null) continue;
         this.keepCopy(copy, refusal, replaced, kept, standing, riders);
         refusedOne = true;
       }
       if (refusedOne) continue;
-      const stranding = this.strandedBy(
-        replaced,
-        this.searchIdsOf(new Set(replaced)),
-        NO_LAID_SUPPORTS,
-        NOTHING_STAGED.placed,
-        riders,
-      );
+      const anchors = [...standing.values()].map((trial) => {
+        const id = this.nextSearchId++;
+        this.search.add(id, this.connectedOf(trial.placeable), trial.pose, trial.placeable.id);
+        return id;
+      });
+      const swapping = new Set([...this.searchIdsOf(new Set(replaced)), ...anchors]);
+      let stranding: ModelStranding;
+      try {
+        stranding = this.strandedBy(
+          replaced,
+          swapping,
+          NO_LAID_SUPPORTS,
+          NOTHING_STAGED.placed,
+          riders,
+          anchors,
+        );
+      } finally {
+        for (const id of anchors) this.search.remove(id);
+      }
       if (stranding.kind === "none") return;
       const { rider } = stranding;
       const culprit = this.strandingReplacement(rider, replaced, trialOf);
@@ -15558,8 +15581,10 @@ export class Editor implements IEditor, IEditedWorld {
     laid: ReadonlyArray<LaidSupport> = NO_LAID_SUPPORTS,
     staged: ReadonlyArray<PlacedPiece> = NOTHING_STAGED.placed,
     standing: ReadonlyMap<number, SupportRider> = NO_STAGED_RIDERS,
+    anchors: ReadonlyArray<number> = NO_ANCHORS,
   ): ModelStranding {
     const ids = this.searchIdsInto(removed, this.strandIds);
+    for (const anchor of anchors) this.strandIds.add(anchor);
     for (const { owner } of laid) this.strandIds.add(owner);
     if (ids.size === 0) return NOT_STRANDED;
     const riders = this.stagedRiders(staged, standing);
