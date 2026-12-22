@@ -242,10 +242,10 @@ fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_p
             vec![[0.0, 0.0, -18.0]],
         ),
         (
-            "open into the gap before a wall off the 1/16-LDU grid",
+            "closed off the 1/16-LDU grid",
             drawn.clone() + wall_off_the_grid,
-            split(Caps::None, vec![round(8.0, 2.0), round(6.0, 6.0)]),
             Vec::new(),
+            vec![[0.0, 0.0, -18.0], [0.0, 0.0, 18.0]],
         ),
     ];
     for (name, part, holes, refused) in cases {
@@ -319,16 +319,7 @@ fn a_counterbore_cylinder_clipped_to_a_sliver_still_returns_promptly() {
             refused_mouths(&extraction.issues),
         )
     });
-    assert_eq!(
-        holes,
-        vec![(
-            [0.0, 0.0, -18.0],
-            Source::Inferred,
-            Status::Unverified,
-            Caps::None,
-            vec![round(8.0, 2.0), round(6.0, 6.0)],
-        )]
-    );
+    assert!(holes.is_empty());
     assert_eq!(refused, [[0.0, 0.0, -18.0]]);
 }
 

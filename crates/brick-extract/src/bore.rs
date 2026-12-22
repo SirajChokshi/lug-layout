@@ -5,12 +5,10 @@ use crate::technic::is_circular_primitive;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
-use brick_math::trig::{cos, sin};
-use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::trig::{atan2, cos, sin};
 
 const DIRECTIONS: usize = 64;
 const ARMS: usize = 4;
-const POLYGON_DIVISOR: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoreAxis {
@@ -181,8 +179,15 @@ pub(crate) struct HoleMouth {
 
 enum Slab {
     Clear { shape: BoreShape },
+    Unidentified { radius: f64 },
     Blocked,
     Open,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum InteriorMiss {
+    Refused,
+    Unidentified { size: f64, length: f64 },
 }
 
 struct InteriorMesh<'m> {
@@ -190,6 +195,7 @@ struct InteriorMesh<'m> {
     walls: Vec<Option<f64>>,
     near: Vec<usize>,
     axis: BoreAxis,
+    tessellations: Vec<Tessellation>,
 }
 
 impl<'m> InteriorMesh<'m> {
@@ -210,10 +216,11 @@ impl<'m> InteriorMesh<'m> {
                     .iter()
                     .flat_map(|t| t.points)
             };
-            let (low, high) = points()
-                .map(|p| dot(sub(p, axis.point), axis.direction))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
-                    (l.min(d), h.max(d))
+            let (low, high) = triangles[span.triangles.clone()]
+                .iter()
+                .map(|t| depth_span(t, &axis))
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), (a, b)| {
+                    (l.min(a), h.max(b))
                 });
             let (inner, outer) = points()
                 .map(|p| radial(p, &axis))
@@ -231,11 +238,7 @@ impl<'m> InteriorMesh<'m> {
             .iter()
             .enumerate()
             .filter(|(index, triangle)| {
-                let depths = triangle
-                    .points
-                    .map(|p| dot(sub(p, axis.point), axis.direction));
-                let low = depths.iter().copied().fold(f64::INFINITY, f64::min);
-                let high = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let (low, high) = depth_span(triangle, &axis);
                 high >= axis.from - IDENTIFY_LDU
                     && low <= axis.to + IDENTIFY_LDU
                     && (walls[*index].is_some_and(|r| r <= reach)
@@ -248,6 +251,7 @@ impl<'m> InteriorMesh<'m> {
             walls,
             near,
             axis,
+            tessellations: tessellations(triangles, spans, &axis),
         }
     }
 
@@ -277,9 +281,7 @@ impl<'m> InteriorMesh<'m> {
                     .filter_map(|&i| {
                         hit(centre, ray, &self.triangles[i]).map(|d| match self.walls[i] {
                             Some(w) => w,
-                            None if d < bore && chorded(&self.triangles[i], &self.axis, bore) => {
-                                bore
-                            }
+                            None if d < bore && self.chorded(&self.triangles[i], bore) => bore,
                             None => d,
                         })
                     })
@@ -291,11 +293,7 @@ impl<'m> InteriorMesh<'m> {
     fn crosses_axis(&self, from: f64, to: f64) -> bool {
         self.near.iter().any(|&i| {
             let triangle = &self.triangles[i];
-            let depths = triangle
-                .points
-                .map(|p| dot(sub(p, self.axis.point), self.axis.direction));
-            let low = depths.iter().copied().fold(f64::INFINITY, f64::min);
-            let high = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let (low, high) = depth_span(triangle, &self.axis);
             high > from + IDENTIFY_LDU
                 && low < to - IDENTIFY_LDU
                 && triangle_near_axis(triangle, &self.axis, IDENTIFY_LDU)
@@ -312,7 +310,7 @@ impl<'m> InteriorMesh<'m> {
                     return None;
                 }
                 let triangle = &self.triangles[i];
-                entrance_depth(triangle, &self.axis, inside, from, to)
+                entrance_depth(triangle, &self.axis, inside, from, to, &self.tessellations)
             })
             .min_by(f64::total_cmp)
     }
@@ -336,15 +334,65 @@ impl<'m> InteriorMesh<'m> {
             return Slab::Blocked;
         }
         let reach = mouth.counterbore_radius + IDENTIFY_LDU;
-        if !enclosed(&rays, reach) {
+        if !enclosed(&rays, reach, self.segment_angle()) {
             return Slab::Open;
         }
-        let radius = sixteenth(narrowest)
-            .filter(|&r| r >= mouth.bore_radius)
-            .unwrap_or(mouth.bore_radius);
-        Slab::Clear {
-            shape: BoreShape::Round { radius },
+        match sixteenth(narrowest).filter(|&r| r >= mouth.bore_radius) {
+            Some(radius) => Slab::Clear {
+                shape: BoreShape::Round { radius },
+            },
+            None => Slab::Unidentified { radius: narrowest },
         }
+    }
+
+    fn segment_angle(&self) -> f64 {
+        self.tessellations
+            .iter()
+            .map(|t| t.widest_segment(&self.axis))
+            .fold(0.0, f64::max)
+    }
+
+    fn chorded(&self, triangle: &Triangle, radius: f64) -> bool {
+        let p = triangle.points;
+        (0..3)
+            .filter(|&k| {
+                chord_of_bore(
+                    p[k],
+                    p[(k + 1) % 3],
+                    &self.axis,
+                    radius,
+                    &self.tessellations,
+                )
+            })
+            .count()
+            >= 2
+    }
+
+    fn intrudes_across(&self, from: f64, to: f64, radius: f64) -> bool {
+        let inside = radius - IDENTIFY_LDU;
+        self.near.iter().any(|&i| {
+            if self.walls[i].is_some_and(|w| w >= inside) {
+                return false;
+            }
+            let triangle = &self.triangles[i];
+            let (low, high) = depth_span(triangle, &self.axis);
+            if high < from - IDENTIFY_LDU || low > to + IDENTIFY_LDU {
+                return false;
+            }
+            let polygon = clipped_to(
+                &clipped_to(&triangle.points, &self.axis, from, true),
+                &self.axis,
+                to,
+                false,
+            );
+            polygon.iter().any(|&p| radial(p, &self.axis) < inside)
+                || (0..polygon.len()).any(|k| {
+                    let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                    !chord_of_bore(u, v, &self.axis, inside, &self.tessellations)
+                        && !edge_inside(u, v, &self.axis, inside).is_empty()
+                })
+                || covers_axis(&polygon, &self.axis)
+        })
     }
 
     fn faces_in(&self, from: f64, to: f64, radius: f64) -> bool {
@@ -369,13 +417,7 @@ impl<'m> InteriorMesh<'m> {
             }
             let [a, b, d] = triangle.points;
             let normal = cross(sub(b, a), sub(d, a));
-            let out = sub(c, self.axis.point);
-            let off = sub(
-                out,
-                self.axis
-                    .direction
-                    .map(|x| x * dot(out, self.axis.direction)),
-            );
+            let off = radial_vector(c, &self.axis);
             let facing = dot(normal, off);
             if facing > 0.0 {
                 return false;
@@ -384,6 +426,109 @@ impl<'m> InteriorMesh<'m> {
         }
         inward
     }
+}
+
+fn radial_vector(p: Vec3, axis: &BoreAxis) -> Vec3 {
+    let d = sub(p, axis.point);
+    sub(d, axis.direction.map(|x| x * dot(d, axis.direction)))
+}
+
+fn depth_span(triangle: &Triangle, axis: &BoreAxis) -> (f64, f64) {
+    triangle
+        .points
+        .map(|p| dot(sub(p, axis.point), axis.direction))
+        .into_iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), d| {
+            (low.min(d), high.max(d))
+        })
+}
+
+fn same_direction(a: Vec3, b: Vec3) -> bool {
+    let c = cross(a, b);
+    c == [0.0, 0.0, 0.0] && dot(a, b) > 0.0
+}
+
+struct Tessellation {
+    directions: Vec<Vec3>,
+    drawn: Vec<bool>,
+}
+
+impl Tessellation {
+    fn within_one_segment(&self, a: Vec3, b: Vec3, axis: &BoreAxis) -> bool {
+        let side = |u: Vec3, v: Vec3| dot(cross(u, v), axis.direction);
+        let n = self.directions.len();
+        (0..n).filter(|&k| self.drawn[k]).any(|k| {
+            let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
+            let inside =
+                |d: Vec3| side(low, d) >= 0.0 && side(d, high) >= 0.0 && side(low, high) >= 0.0;
+            inside(a) && inside(b)
+        })
+    }
+
+    fn widest_segment(&self, axis: &BoreAxis) -> f64 {
+        let (e1, e2) = across(axis.direction);
+        let bearing = |d: Vec3| atan2(dot(d, e2), dot(d, e1));
+        let n = self.directions.len();
+        (0..n)
+            .filter(|&k| self.drawn[k])
+            .map(|k| {
+                let gap = bearing(self.directions[(k + 1) % n]) - bearing(self.directions[k]);
+                if gap < 0.0 {
+                    gap + 2.0 * PI
+                } else {
+                    gap
+                }
+            })
+            .fold(0.0, f64::max)
+    }
+}
+
+fn tessellations(
+    triangles: &[Triangle],
+    spans: &[ReferenceSpan],
+    axis: &BoreAxis,
+) -> Vec<Tessellation> {
+    let (e1, e2) = across(axis.direction);
+    spans
+        .iter()
+        .filter(|s| is_circular_primitive(&s.reference))
+        .filter(|s| coaxial_radius(s, axis.point, axis.direction).is_some())
+        .filter_map(|span| {
+            let mut directions: Vec<Vec3> = Vec::new();
+            for point in triangles[span.triangles.clone()]
+                .iter()
+                .flat_map(|t| t.points)
+            {
+                let d = radial_vector(point, axis);
+                if d != [0.0, 0.0, 0.0] && !directions.iter().any(|&k| same_direction(k, d)) {
+                    directions.push(d);
+                }
+            }
+            directions.sort_by(|&a, &b| {
+                atan2(dot(a, e2), dot(a, e1)).total_cmp(&atan2(dot(b, e2), dot(b, e1)))
+            });
+            let n = directions.len();
+            let mut drawn = vec![false; n];
+            for triangle in &triangles[span.triangles.clone()] {
+                for k in 0..3 {
+                    let a = radial_vector(triangle.points[k], axis);
+                    let b = radial_vector(triangle.points[(k + 1) % 3], axis);
+                    if a == [0.0, 0.0, 0.0] || b == [0.0, 0.0, 0.0] || same_direction(a, b) {
+                        continue;
+                    }
+                    let find = |d: Vec3| directions.iter().position(|&e| same_direction(e, d));
+                    if let (Some(i), Some(j)) = (find(a), find(b)) {
+                        if (i + 1) % n == j {
+                            drawn[i] = true;
+                        } else if (j + 1) % n == i {
+                            drawn[j] = true;
+                        }
+                    }
+                }
+            }
+            (n >= 3 && drawn.iter().any(|&d| d)).then_some(Tessellation { directions, drawn })
+        })
+        .collect()
 }
 
 fn triangle_near_axis(triangle: &Triangle, axis: &BoreAxis, reach: f64) -> bool {
@@ -420,12 +565,34 @@ fn triangle_near_axis(triangle: &Triangle, axis: &BoreAxis, reach: f64) -> bool 
     })
 }
 
+fn covers_axis(polygon: &[Vec3], axis: &BoreAxis) -> bool {
+    let (e1, e2) = across(axis.direction);
+    let flat: Vec<[f64; 2]> = polygon
+        .iter()
+        .map(|&q| {
+            let d = sub(q, axis.point);
+            [dot(d, e1), dot(d, e2)]
+        })
+        .collect();
+    if flat.len() < 3 {
+        return false;
+    }
+    let s: Vec<f64> = (0..flat.len())
+        .map(|k| {
+            let (u, v) = (flat[k], flat[(k + 1) % flat.len()]);
+            u[0] * v[1] - u[1] * v[0]
+        })
+        .collect();
+    s.iter().any(|&v| v != 0.0) && (s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0))
+}
+
 fn entrance_depth(
     triangle: &Triangle,
     axis: &BoreAxis,
     inside: f64,
     from: f64,
     to: f64,
+    tessellations: &[Tessellation],
 ) -> Option<f64> {
     let polygon = clipped_to(
         &clipped_to(&triangle.points, axis, from + IDENTIFY_LDU, true),
@@ -442,7 +609,7 @@ fn entrance_depth(
         if radial(u, axis) < inside {
             candidates.push(depth_of(u, axis));
         }
-        if chord_of_bore(u, v, axis, inside) {
+        if chord_of_bore(u, v, axis, inside, tessellations) {
             continue;
         }
         for t in edge_inside(u, v, axis, inside) {
@@ -479,33 +646,25 @@ fn clipped_to(polygon: &[Vec3], axis: &BoreAxis, bound: f64, keep_above: bool) -
     out
 }
 
-fn chord_of_bore(u: Vec3, v: Vec3, axis: &BoreAxis, inside: f64) -> bool {
-    let (ru, rv) = (radial(u, axis), radial(v, axis));
-    if ru < inside || rv < inside {
+fn chord_of_bore(
+    u: Vec3,
+    v: Vec3,
+    axis: &BoreAxis,
+    inside: f64,
+    tessellations: &[Tessellation],
+) -> bool {
+    if radial(u, axis) < inside || radial(v, axis) < inside {
         return false;
     }
-    let radial_of = |p: Vec3| {
-        let d = sub(p, axis.point);
-        sub(d, axis.direction.map(|x| x * dot(d, axis.direction)))
-    };
-    dot(radial_of(u), radial_of(v)) / (ru * rv) >= cos(PI / POLYGON_DIVISOR) - IDENTIFY_LDU
-}
-
-fn chorded(triangle: &Triangle, axis: &BoreAxis, radius: f64) -> bool {
-    let p = triangle.points;
-    (0..3)
-        .filter(|&k| chord_of_bore(p[k], p[(k + 1) % 3], axis, radius))
-        .count()
-        >= 2
+    let (a, b) = (radial_vector(u, axis), radial_vector(v, axis));
+    tessellations
+        .iter()
+        .any(|t| t.within_one_segment(a, b, axis))
 }
 
 fn edge_inside(u: Vec3, v: Vec3, axis: &BoreAxis, inside: f64) -> Vec<f64> {
-    let radial_of = |p: Vec3| {
-        let d = sub(p, axis.point);
-        sub(d, axis.direction.map(|x| x * dot(d, axis.direction)))
-    };
-    let a = radial_of(u);
-    let b = sub(radial_of(v), a);
+    let a = radial_vector(u, axis);
+    let b = sub(radial_vector(v, axis), a);
     let qa = dot(b, b);
     let qb = 2.0 * dot(a, b);
     let qc = dot(a, a) - inside * inside;
@@ -523,7 +682,7 @@ fn edge_inside(u: Vec3, v: Vec3, axis: &BoreAxis, inside: f64) -> Vec<f64> {
         .collect()
 }
 
-fn enclosed(rays: &[Option<f64>], reach: f64) -> bool {
+fn enclosed(rays: &[Option<f64>], reach: f64, segment_angle: f64) -> bool {
     let open: Vec<bool> = rays.iter().map(|r| r.is_none_or(|d| d > reach)).collect();
     let n = open.len();
     if open.iter().all(|&o| o) {
@@ -540,27 +699,28 @@ fn enclosed(rays: &[Option<f64>], reach: f64) -> bool {
             run = 0;
         }
     }
-    longest <= n / 16
-}
-
-fn depth_down(depth: f64) -> f64 {
-    sixteenth(depth).unwrap_or_else(|| {
-        let per = f64::from(SIXTEENTHS_PER_LDU);
-        (depth * per).floor() / per
-    })
+    longest as f64 * (2.0 * PI / n as f64) <= segment_angle
 }
 
 pub(crate) fn measured_interior(
     triangles: &[Triangle],
     spans: &[ReferenceSpan],
     mouth: &HoleMouth,
-) -> Option<Interior> {
+) -> Result<Interior, InteriorMiss> {
     let mesh = &InteriorMesh::of(triangles, spans, mouth);
     let counterbore = mouth.counterbore_length;
-    if !mesh.faces_in(0.0, counterbore, mouth.counterbore_radius)
-        || !matches!(mesh.slab(0.0, counterbore, mouth), Slab::Clear { .. })
-    {
-        return None;
+    if !mesh.faces_in(0.0, counterbore, mouth.counterbore_radius) {
+        return Err(InteriorMiss::Refused);
+    }
+    match mesh.slab(0.0, counterbore, mouth) {
+        Slab::Clear { .. } => {}
+        Slab::Unidentified { radius } => {
+            return Err(InteriorMiss::Unidentified {
+                size: radius,
+                length: counterbore,
+            });
+        }
+        Slab::Blocked | Slab::Open => return Err(InteriorMiss::Refused),
     }
     let mut depths = mesh.depths();
     depths.extend([counterbore, mouth.far]);
@@ -588,14 +748,31 @@ pub(crate) fn measured_interior(
             continue;
         }
         match mesh.slab(from, to, mouth) {
-            Slab::Clear { shape } => push(&mut sections, shape, to - from),
+            Slab::Clear { shape } => {
+                push(&mut sections, shape, to - from);
+                if to < mouth.far - IDENTIFY_LDU && mesh.intrudes_across(to, to, mouth.bore_radius)
+                {
+                    sixteenth(to).ok_or(InteriorMiss::Refused)?;
+                    end = InteriorEnd::Blind;
+                    break;
+                }
+            }
+            Slab::Unidentified { radius } => {
+                return Err(InteriorMiss::Unidentified {
+                    size: radius,
+                    length: to - from,
+                });
+            }
             Slab::Open => {
+                if mesh.intrudes_across(from, mouth.far, mouth.bore_radius) {
+                    return Err(InteriorMiss::Refused);
+                }
                 end = InteriorEnd::Open;
                 break;
             }
             Slab::Blocked => {
                 let at = mesh.enters(from, to, mouth.bore_radius).unwrap_or(from);
-                let at = depth_down(at.clamp(from, to)).max(from);
+                let at = sixteenth(at.clamp(from, to)).ok_or(InteriorMiss::Refused)?;
                 push(
                     &mut sections,
                     BoreShape::Round {
@@ -610,11 +787,13 @@ pub(crate) fn measured_interior(
     }
     let mut out = Vec::with_capacity(sections.len());
     for section in sections {
-        let length = match sixteenth(section.length) {
-            Some(length) => length,
-            None if end != InteriorEnd::Through => depth_down(section.length),
-            None => return None,
-        };
+        let length = sixteenth(section.length).ok_or(InteriorMiss::Unidentified {
+            size: match section.shape {
+                BoreShape::Round { radius } => radius,
+                BoreShape::Axle { tip } => tip,
+            },
+            length: section.length,
+        })?;
         out.push(BoreSection {
             shape: section.shape,
             length,
@@ -625,7 +804,11 @@ pub(crate) fn measured_interior(
             && (matches!(s.shape, BoreShape::Round { radius } if identifies(radius - mouth.bore_radius))
                 || matches!(s.shape, BoreShape::Axle { .. }))
     });
-    bored.then_some(Interior { sections: out, end })
+    if bored {
+        Ok(Interior { sections: out, end })
+    } else {
+        Err(InteriorMiss::Refused)
+    }
 }
 
 pub fn bore_sections(

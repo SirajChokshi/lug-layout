@@ -19,7 +19,9 @@ use brick_math::exact::{Decimal, Exact, ExactAffine};
 use brick_math::trig::{cos, sin};
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
-use super::bore::{measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd};
+use super::bore::{
+    measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd, InteriorMiss,
+};
 use super::meta::{parse_metas, Meta};
 use super::primitive::{HolePair, InnerEnd, SplitHole};
 use super::profile::Profile;
@@ -503,18 +505,20 @@ fn bore_section(section: BoreSection) -> Section {
     }
 }
 
-fn interior_of(mesh: &Flattened, hole: &SplitHole) -> Option<Interior> {
-    aligned_axis(hole.into_gap)?;
+fn interior_of(mesh: &Flattened, hole: &SplitHole) -> Result<Interior, InteriorMiss> {
+    if aligned_axis(hole.into_gap).is_none() {
+        return Err(InteriorMiss::Refused);
+    }
     measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole))
 }
 
-fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Option<Connector> {
+fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Result<Connector, InteriorMiss> {
     let interior = interior_of(mesh, hole)?;
     let caps = match interior.end {
         InteriorEnd::Blind => Caps::One,
         InteriorEnd::Open | InteriorEnd::Through => Caps::None,
     };
-    Some(hole.measured(
+    Ok(hole.measured(
         interior.sections.into_iter().map(bore_section).collect(),
         caps,
     ))
@@ -522,8 +526,12 @@ fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Option<Connector> {
 
 fn measured_through(mesh: &Flattened, ends: &[SplitHole; 2]) -> Option<Connector> {
     let [a, b] = ends;
-    let front = interior_of(mesh, a).filter(|i| i.end == InteriorEnd::Through)?;
-    interior_of(mesh, b).filter(|i| i.end == InteriorEnd::Through)?;
+    let front = interior_of(mesh, a)
+        .ok()
+        .filter(|i| i.end == InteriorEnd::Through)?;
+    interior_of(mesh, b)
+        .ok()
+        .filter(|i| i.end == InteriorEnd::Through)?;
     let between = front
         .sections
         .iter()
@@ -789,20 +797,43 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     continue;
                 }
             }
+            let measured: [Option<Result<Connector, InteriorMiss>>; 2] = [0, 1].map(|k| {
+                read[k].is_none().then(|| {
+                    mesh.map_or(Err(InteriorMiss::Refused), |mesh| {
+                        measured_end(mesh, &pair.ends[k])
+                    })
+                })
+            });
+            let pair_refused = !pair.split && measured.iter().flatten().any(Result::is_err);
             for (k, hole) in pair.ends.into_iter().enumerate() {
-                let connector = match read[k] {
-                    Some(end) => Some(hole.clone().with_inner_end(end)),
-                    None => mesh.and_then(|mesh| measured_end(mesh, &hole)),
+                let connector = match (read[k], &measured[k]) {
+                    (Some(end), _) => Ok(hole.clone().with_inner_end(end)),
+                    (None, Some(Ok(_))) if pair_refused => Err(InteriorMiss::Refused),
+                    (None, Some(Ok(connector))) => Ok(connector.clone()),
+                    (None, Some(Err(miss))) => Err(*miss),
+                    (None, None) => Err(InteriorMiss::Refused),
                 };
                 match connector {
-                    Some(connector) => self.identified(connector, &mut inference),
-                    None if pair.split || k == 0 => {
+                    Ok(connector) => self.identified(connector, &mut inference),
+                    Err(InteriorMiss::Unidentified { size, length }) => {
+                        inference.issues.push(Issue::Uninferred {
+                            origin: hole.mouth,
+                            reason: Uninferred::UnidentifiedSize { size, length },
+                        });
+                        if pair.split || k == 0 {
+                            inference.issues.push(Issue::UndrawnHoleInterior {
+                                primitive: hole.primitive,
+                                origin: hole.mouth,
+                            });
+                        }
+                    }
+                    Err(InteriorMiss::Refused) if pair.split || k == 0 => {
                         inference.issues.push(Issue::UndrawnHoleInterior {
                             primitive: hole.primitive,
                             origin: hole.mouth,
                         })
                     }
-                    None => {}
+                    Err(InteriorMiss::Refused) => {}
                 }
             }
         }
