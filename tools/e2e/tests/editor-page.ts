@@ -336,11 +336,38 @@ export async function chooseFromFileMenu(page: Page, action: string): Promise<vo
   await page.locator(`.menu-list [data-action="${action}"]`).click();
 }
 
+const workingViews = new WeakMap<Page, () => Promise<void>>();
+
 export async function newWorldFromFileMenu(page: Page, name: string): Promise<void> {
   await chooseFromFileMenu(page, "new-world");
   await page.locator(".worlds-dialog").getByLabel("New world").fill(name);
   await page.locator(".worlds-dialog .world-new button[type=submit]").click();
   await expect(page.locator(".world-title-name")).toHaveText(name);
+  const setWorkingView = workingViews.get(page);
+  if (!setWorkingView) return;
+  const dialog = page.locator(".worlds-dialog");
+  const dialogWasOpen = await dialog.isVisible();
+  if (dialogWasOpen) await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator(".overlay:visible").evaluateAll((elements) => {
+    for (const element of elements) {
+      const overlay = element as HTMLElement;
+      overlay.dataset.harnessDisplay = overlay.style.display;
+      overlay.style.display = "none";
+    }
+  });
+  await setWorkingView();
+  await page.locator(".overlay[data-harness-display]").evaluateAll((elements) => {
+    for (const element of elements) {
+      const overlay = element as HTMLElement;
+      overlay.style.display = overlay.dataset.harnessDisplay ?? "";
+      delete overlay.dataset.harnessDisplay;
+    }
+  });
+  if (dialogWasOpen) {
+    await chooseFromFileMenu(page, "new-world");
+    await expect(dialog).toBeVisible();
+  }
 }
 
 export async function openWorldSection(page: Page): Promise<Locator> {
@@ -409,6 +436,7 @@ export class EditorPage {
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
   private mappedView = "";
+  private workingView = "";
   private mappedPlane = "";
 
   private constructor(
@@ -424,6 +452,7 @@ export class EditorPage {
     const editor = await EditorPage.load(page, query, api);
     await startEmpty(page);
     await editor.setWorkingView();
+    workingViews.set(page, () => editor.setWorkingView());
     return editor;
   }
 
@@ -447,7 +476,8 @@ export class EditorPage {
     ) {
       await drawer.click();
     }
-    await this.viewAtRest();
+    this.workingView = await this.viewAtRest();
+    this.map = null;
   }
 
   static async openStarter(
@@ -499,8 +529,12 @@ export class EditorPage {
   }
 
   async reload(): Promise<void> {
+    const atWorkingView =
+      workingViews.has(this.page) && (await this.viewAtRest()) === this.workingView;
     await this.page.reload();
     await this.reopened();
+    if (atWorkingView && (await this.viewAtRest()) !== this.workingView)
+      await this.setWorkingView();
   }
 
   async reopened(): Promise<void> {

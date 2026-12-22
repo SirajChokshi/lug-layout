@@ -80,6 +80,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
+  keptView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -535,6 +536,10 @@ export class EditorCamera implements IEditorCamera {
     return this.view.savedView();
   }
 
+  keptView(): SavedViewV1 {
+    return this.stillOpening() ? this.view.placeholderView() : this.view.savedView();
+  }
+
   matchesView(view: SavedViewV1): boolean {
     return this.view.matchesView(view);
   }
@@ -558,15 +563,21 @@ export class EditorCamera implements IEditorCamera {
     this.view.apply(this.backend);
   }
 
+  private stillOpening(): boolean {
+    const opening = this.opening;
+    return (
+      opening !== null &&
+      this.view.matchesView(opening) &&
+      this.state.mode === "orbit" &&
+      this.plans.placements().first() === NO_ROW &&
+      this.plans.plans().length === 0
+    );
+  }
+
   private keepOpening(viewportMoved: boolean): void {
     const opening = this.opening;
     if (opening === null) return;
-    if (
-      !this.view.matchesView(opening) ||
-      this.state.mode !== "orbit" ||
-      this.plans.placements().first() !== NO_ROW ||
-      this.plans.plans().length > 0
-    ) {
+    if (!this.stillOpening()) {
       this.opening = null;
       return;
     }

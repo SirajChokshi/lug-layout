@@ -196,8 +196,8 @@ function GoTo({ editor }: { readonly editor: IEditor }) {
   const [distance, setDistance] = useState("");
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    editor.goTo(Number(x), Number(z));
     if (distance !== "") editor.setViewDistance(Number(distance));
+    editor.goTo(Number(x), Number(z));
   };
   return (
     <form className="go-to" onSubmit={onSubmit}>

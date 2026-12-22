@@ -111,8 +111,20 @@ describe("the wheel over the display table", () => {
       const corners = [stage.minX, stage.maxX].flatMap((x) =>
         [stage.minZ, stage.maxZ].map((z) => onScreen(ndcOf(x, TABLE_TOP_Y, z))),
       );
+      const kept = camera.keptView();
+      const reopened = services(
+        viewport.heightPx > viewport.widthPx ? WIDE_LAYOUT : { widthPx: 393, heightPx: 852 },
+      );
+      reopened.ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      reopened.camera.restoreView(kept);
+      const reopenedCorners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(reopened.ndcOf(x, TABLE_TOP_Y, z))),
+      );
       expect(stage.maxX).toBeGreaterThan(reach);
-      expect(corners).toEqual([true, true, true, true]);
+      expect({ corners, reopenedCorners }).toEqual({
+        corners: [true, true, true, true],
+        reopenedCorners: [true, true, true, true],
+      });
     },
   );
 

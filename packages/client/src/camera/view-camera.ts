@@ -479,6 +479,18 @@ export class ViewCamera {
     );
   }
 
+  placeholderView(): SavedViewV1 {
+    const placeholder = this.placeholder;
+    return {
+      targetX: placeholder.targetX,
+      targetY: placeholder.targetY,
+      targetZ: placeholder.targetZ,
+      distance: placeholder.distance,
+      yaw: placeholder.yaw,
+      pitch: placeholder.pitch,
+    };
+  }
+
   isPlaceholderView(view: SavedViewV1): boolean {
     const placeholder = this.placeholder;
     return (
