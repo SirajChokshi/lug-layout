@@ -255,16 +255,17 @@ impl TilingCover {
     fn cover_components(&mut self, region: usize, width: usize, budget: &mut usize) {
         let depth = self.open.len() / width;
         seal_uncoverable(&mut self.open, width, &self.sizes, &mut self.bare);
-        let mut seen = vec![false; self.open.len()];
+        let mut seen = vec![0usize; self.open.len()];
         let mut stack = Vec::new();
         for start in 0..self.open.len() {
-            if !self.open[start] || seen[start] {
+            if !self.open[start] || seen[start] != 0 {
                 continue;
             }
+            let component = start + 1;
             let (mut c0, mut c1, mut r0, mut r1) = (width, 0, depth, 0);
             stack.clear();
             stack.push(start);
-            seen[start] = true;
+            seen[start] = component;
             while let Some(cell) = stack.pop() {
                 let (c, r) = (cell % width, cell / width);
                 c0 = c0.min(c);
@@ -272,8 +273,8 @@ impl TilingCover {
                 r0 = r0.min(r);
                 r1 = r1.max(r);
                 let mut push = |next: usize| {
-                    if self.open[next] && !seen[next] {
-                        seen[next] = true;
+                    if self.open[next] && seen[next] == 0 {
+                        seen[next] = component;
                         stack.push(next);
                     }
                 };
@@ -296,7 +297,7 @@ impl TilingCover {
             for r in 0..h {
                 for c in 0..w {
                     let at = (r0 + r) * width + c0 + c;
-                    cells[r * w + c] = self.open[at] && seen[at];
+                    cells[r * w + c] = self.open[at] && seen[at] == component;
                 }
             }
             let cells_open = cells.iter().filter(|&&o| o).count();
@@ -597,6 +598,38 @@ mod tests {
                 .sum();
             assert_eq!(area, (wide * deep) as usize);
         }
+    }
+
+    #[test]
+    fn covers_separate_open_areas_that_share_a_bounding_box_once_each() {
+        let at = |a: i32, b: i32, c: i32, d: i32| super::BoxLdu {
+            min_x: a * 20,
+            min_z: b * 20,
+            max_x: c * 20,
+            max_z: d * 20,
+        };
+        let plates = vec![super::TilingPlate {
+            size: SIXTEEN,
+            preference: 0,
+        }];
+        let mut cover = super::TilingCover::default();
+        cover.cover(
+            &[at(0, 0, 48, 48)],
+            &[at(16, 0, 32, 48), at(0, 16, 16, 32)],
+            &plates,
+            SIXTEEN,
+            1024,
+        );
+        let mut hits = std::collections::HashSet::new();
+        for tile in &cover.tiles {
+            for z in tile.z..tile.z + 16 {
+                for x in tile.x..tile.x + 16 {
+                    assert!(hits.insert((x, z)), "({x}, {z}) covered twice");
+                }
+            }
+        }
+        assert_eq!(cover.bare, 0);
+        assert_eq!(cover.tiles.len(), 5);
     }
 
     #[test]
