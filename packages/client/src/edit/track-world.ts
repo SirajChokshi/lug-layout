@@ -338,6 +338,7 @@ export class TrackWorld implements ITrackWorld {
   private trackOwnerOf: (model: PlacedModel) => number | undefined = () => undefined;
   private settleTrackOwners: () => void = () => undefined;
   private visibility: LayerVisibility = LayerTable.base;
+  private hiddenHeld: Uint8Array = new Uint8Array(0);
   private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
   private withdrawn = new Int32Array(WITHDRAWN_CAPACITY);
   private withdrawnFrom = 0;
@@ -375,6 +376,7 @@ export class TrackWorld implements ITrackWorld {
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
+    this.showTrackLabelLayers(this.track);
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
@@ -482,6 +484,7 @@ export class TrackWorld implements ITrackWorld {
     for (const [model, [first, end]] of this.heldRanges) {
       if (this.visibility.isHidden(model.handle.layer)) hiddenHeld.fill(1, first, end);
     }
+    this.hiddenHeld = hiddenHeld;
     track.showLabelLayers(this.visibility, hiddenHeld);
   }
 
@@ -533,7 +536,15 @@ export class TrackWorld implements ITrackWorld {
     const unchanged =
       carrying.length === this.heldTrackModels.length &&
       carrying.every((model, i) => model === this.heldTrackModels[i]);
-    if (unchanged) return false;
+    if (unchanged) {
+      for (const [model, [first]] of this.heldRanges) {
+        if (this.visibility.isHidden(model.handle.layer) !== (this.hiddenHeld[first] === 1)) {
+          this.showTrackLabelLayers(drawing);
+          break;
+        }
+      }
+      return false;
+    }
     this.heldTrackModels = carrying;
     this.heldRanges.clear();
     this.exactLayers.clear();
