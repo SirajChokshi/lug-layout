@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { describe, expect, it } from "vitest";
 import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS } from "@brr/schema/world";
@@ -16,6 +17,8 @@ import {
 } from "./plan-rules.ts";
 import { MODEL_SEGMENT, PlanRows } from "./plan-rows.ts";
 
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 const CLASS_FLOOR = 500;
 const WITNESS_FAMILY = 50;
 const CERTIFIED_MAGNITUDE = 2 ** 1021;
@@ -91,7 +94,7 @@ function frameOf(fit: FitCase): ExactFrame {
 
 function decide(fit: FitCase, scratch: CoverageScratch): number {
   return uncoveredPieces(
-    coverageContext(fit.surfaces.map(rect), fit.reach),
+    coverageContext(fit.surfaces.map(rect), fit.reach, ON_KERNEL),
     boxRow(fit.box),
     0,
     scratch,
@@ -528,6 +531,24 @@ function placementBox(next: () => number, plan: PlanRegion): Rect {
   return [x, z, x + width, z + int(800)];
 }
 
+describe("an evicted cover set", () => {
+  it("is loaded again instead of reading as fitting", () => {
+    const kernel = freshLayoutKernel();
+    const coverage = coverageContext([{ minX: 0, minZ: 0, maxX: 100, maxZ: 100 }], 0, { kernel });
+    const scratch = new CoverageScratch();
+    const inside = Float64Array.of(10, 0, 10, 30, 24, 30);
+    const outside = Float64Array.of(200, 0, 200, 240, 24, 240);
+    expect(uncoveredPieces(coverage, inside, 0, scratch)).toBe(0);
+    for (let id = 1000; id < 1012; id++) {
+      const at = kernel.coverStage(4);
+      kernel.coverFloats().set([0, 0, 1, 1], at);
+      kernel.cover(0, id, 1, 0, false);
+    }
+    expect(uncoveredPieces(coverage, outside, 0, scratch)).toBe(1);
+    expect(uncoveredPieces(coverage, inside, 0, scratch)).toBe(0);
+  });
+});
+
 describe("placementIssueCount", () => {
   it(
     "counts exactly the issues placementIssues emits, for random regions and boxes",
@@ -537,7 +558,7 @@ describe("placementIssueCount", () => {
       let flagged = 0;
       for (let r = 0; r < 300; r++) {
         const plan = region(next);
-        const ctx = regionContext(plan);
+        const ctx = regionContext(plan, ON_KERNEL);
         for (let b = 0; b < 40; b++) {
           const box = placementBox(next, plan);
           const rows = new PlanRows();

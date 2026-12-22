@@ -13,6 +13,7 @@ import {
   type HeldItemView,
   type IPlanService,
 } from "@brr/client";
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement, useState, type ReactNode } from "react";
@@ -28,6 +29,8 @@ function field(label: string): HTMLInputElement {
   return input;
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function clientContainer(): Container {
   const container = new Container();
   container.load(
@@ -37,6 +40,7 @@ function clientContainer(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return container;
 }
 

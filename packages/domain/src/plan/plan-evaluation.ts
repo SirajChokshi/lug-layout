@@ -1,3 +1,4 @@
+import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
@@ -530,7 +531,10 @@ export class PlanEvaluation {
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
   private leftOut: ReadonlyArray<UnloadedPoint> = [];
 
-  constructor() {
+  private kernel: CoverageKernel;
+
+  constructor(kernel: CoverageKernel = NO_COVERAGE_KERNEL) {
+    this.kernel = kernel;
     this.fit();
   }
 
@@ -782,11 +786,17 @@ export class PlanEvaluation {
       if (row === NO_ROW) throw new Error("plan delta removes a row that isn't there");
       this.removeRow(row);
     }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
-    }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+    const batched = delta.writeCount > 1 && this.regions.length > 0;
+    if (batched) this.scratch.prefetchDelta(this.regions, this.rows, delta);
+    try {
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
+      }
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+      }
+    } finally {
+      if (batched) this.scratch.dropPrefetch();
     }
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
@@ -1057,7 +1067,7 @@ export class PlanEvaluation {
   }
 
   addRegion(region: PlanRegion): void {
-    const state = new RegionState(regionContext(region), this.capacity);
+    const state = new RegionState(regionContext(region, this.kernel), this.capacity);
     this.regions.push(state);
     if (this.before.length < this.regions.length)
       this.before = new Uint32Array(this.before.length * 2);
@@ -1072,7 +1082,7 @@ export class PlanEvaluation {
     const state = this.state(index);
     this.withdrawRegion(state);
     this.withdrawTrack(state);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     this.evaluateRegion(state);
     this.evaluateTrack(state);
     this.rebuildLists(state);
@@ -1082,7 +1092,7 @@ export class PlanEvaluation {
 
   renameRegion(index: number, region: PlanRegion): void {
     const state = this.state(index);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     state.issueVersion++;
     this.version++;
   }
@@ -1291,6 +1301,7 @@ export class PlanEvaluation {
     const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     const held = this.unsupportedOf(segment, source);
     if (held !== HELD) {
       this.rows.unsupported[row] = held;
@@ -1364,6 +1375,7 @@ export class PlanEvaluation {
     if (row === NO_ROW) throw new Error("plan delta updates a row that isn't there");
     const wasUnreadable = this.beginRewrite(row);
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     this.endRewrite(row, wasUnreadable);
   }
 

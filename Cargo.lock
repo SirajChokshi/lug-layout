@@ -101,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "brick-math",
  "num-bigint",
+ "num-traits",
  "serde_json",
 ]
 

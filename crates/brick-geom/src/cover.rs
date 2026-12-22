@@ -1,4 +1,5 @@
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
+use num_traits::ToPrimitive;
 
 const CERTIFIED_MAGNITUDE: f64 = f64::from_bits((1021u64 + 1023) << 52);
 const EXPONENT_MASK: u64 = 0x7ff;
@@ -7,9 +8,6 @@ const SUBNORMAL_EXPONENT: i32 = -1074;
 const FRACTION_MASK: u64 = 0xf_ffff_ffff_ffff;
 const HIDDEN_BIT: u64 = 0x10_0000_0000_0000;
 const SAFE_BITS: u64 = 60;
-const LDU_PER_TENTH_MM_NUMERATOR: i64 = 4;
-const MM2_PER_LDU2_NUMERATOR: i64 = 4;
-const MM2_PER_LDU2_DENOMINATOR: i64 = 25;
 
 pub const UNDECIDED: i32 = -1;
 
@@ -65,28 +63,6 @@ fn grow(cover: Rect, by: f64) -> Option<Rect> {
     })
 }
 
-fn at_least(a: f64, b: f64) -> bool {
-    a >= b
-}
-
-fn below(a: f64, b: f64) -> bool {
-    a < b
-}
-
-fn js_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        return f64::NAN;
-    }
-    if a == 0.0 && b == 0.0 {
-        return if a.is_sign_negative() { b } else { a };
-    }
-    if a > b {
-        a
-    } else {
-        b
-    }
-}
-
 fn subtract(from: &[Rect], into: &mut Vec<Rect>, cut: Rect) {
     into.clear();
     for &piece in from {
@@ -135,139 +111,14 @@ fn subtract(from: &[Rect], into: &mut Vec<Rect>, cut: Rect) {
     }
 }
 
-#[derive(Debug, Clone)]
-enum Int {
-    Small(i128),
-    Big(BigInt),
+fn as_f64(value: &BigInt) -> f64 {
+    ToPrimitive::to_f64(value).unwrap_or(f64::NAN)
 }
 
-impl Ord for Int {
-    fn cmp(&self, other: &Int) -> std::cmp::Ordering {
-        match (self, other) {
-            (Int::Small(a), Int::Small(b)) => a.cmp(b),
-            (a, b) => a.big().cmp(&b.big()),
-        }
-    }
-}
-
-impl PartialOrd for Int {
-    fn partial_cmp(&self, other: &Int) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for Int {
-    fn eq(&self, other: &Int) -> bool {
-        self.cmp(other).is_eq()
-    }
-}
-
-impl Eq for Int {}
-
-impl Int {
-    fn of(value: i128) -> Int {
-        Int::Small(value)
-    }
-
-    fn big(&self) -> BigInt {
-        match self {
-            Int::Small(value) => BigInt::from(*value),
-            Int::Big(value) => value.clone(),
-        }
-    }
-
-    fn settle(value: BigInt) -> Int {
-        i128::try_from(&value).map_or(Int::Big(value), Int::Small)
-    }
-
-    fn add(&self, other: &Int) -> Int {
-        if let (Int::Small(a), Int::Small(b)) = (self, other) {
-            if let Some(sum) = a.checked_add(*b) {
-                return Int::Small(sum);
-            }
-        }
-        Int::settle(self.big() + other.big())
-    }
-
-    fn sub(&self, other: &Int) -> Int {
-        if let (Int::Small(a), Int::Small(b)) = (self, other) {
-            if let Some(difference) = a.checked_sub(*b) {
-                return Int::Small(difference);
-            }
-        }
-        Int::settle(self.big() - other.big())
-    }
-
-    fn mul(&self, other: &Int) -> Int {
-        if let (Int::Small(a), Int::Small(b)) = (self, other) {
-            if let Some(product) = a.checked_mul(*b) {
-                return Int::Small(product);
-            }
-        }
-        Int::settle(self.big() * other.big())
-    }
-
-    fn div(&self, other: &Int) -> Int {
-        if let (Int::Small(a), Int::Small(b)) = (self, other) {
-            if let Some(quotient) = a.checked_div(*b) {
-                return Int::Small(quotient);
-            }
-        }
-        Int::settle(self.big() / other.big())
-    }
-
-    fn shl(&self, bits: u32) -> Int {
-        if let Int::Small(value) = self {
-            let room = 127 - value.unsigned_abs().max(1).ilog2();
-            if bits < room {
-                return Int::Small(value << bits);
-            }
-        }
-        Int::settle(self.big() << bits)
-    }
-
-    fn shr(&self, bits: u32) -> Int {
-        match self {
-            Int::Small(value) => Int::Small(if bits >= 127 {
-                if *value < 0 {
-                    -1
-                } else {
-                    0
-                }
-            } else {
-                value >> bits
-            }),
-            Int::Big(value) => Int::settle(value >> bits),
-        }
-    }
-
-    fn is_positive(&self) -> bool {
-        *self > Int::Small(0)
-    }
-
-    fn bit_length(&self) -> u64 {
-        match self {
-            Int::Small(0) => 1,
-            Int::Small(value) => u64::from(value.unsigned_abs().ilog2()) + 1,
-            Int::Big(value) => value.bits(),
-        }
-    }
-
-    fn to_f64(&self) -> f64 {
-        match self {
-            Int::Small(value) => i64::try_from(*value).map_or_else(
-                |_| value.to_string().parse().unwrap_or(f64::NAN),
-                |small| small as f64,
-            ),
-            Int::Big(value) => value.to_string().parse().unwrap_or(f64::NAN),
-        }
-    }
-}
-
-fn ceil_div(numerator: &Int, denominator: &Int) -> Int {
-    let quotient = numerator.div(denominator);
-    if quotient.mul(denominator) < *numerator {
-        quotient.add(&Int::of(1))
+fn ceil_div(numerator: &BigInt, denominator: &BigInt) -> BigInt {
+    let quotient = numerator / denominator;
+    if &quotient * denominator < *numerator {
+        quotient + 1
     } else {
         quotient
     }
@@ -310,10 +161,10 @@ fn odd_mantissa(value: f64) -> i64 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ExactRect {
-    min_x: Int,
-    min_z: Int,
-    max_x: Int,
-    max_z: Int,
+    min_x: BigInt,
+    min_z: BigInt,
+    max_x: BigInt,
+    max_z: BigInt,
 }
 
 impl ExactRect {
@@ -324,12 +175,12 @@ impl ExactRect {
             && other.min_z < self.max_z
     }
 
-    fn grown(&self, by: &Int) -> ExactRect {
+    fn grown(&self, by: &BigInt) -> ExactRect {
         ExactRect {
-            min_x: self.min_x.sub(by),
-            min_z: self.min_z.sub(by),
-            max_x: self.max_x.add(by),
-            max_z: self.max_z.add(by),
+            min_x: &self.min_x - by,
+            min_z: &self.min_z - by,
+            max_x: &self.max_x + by,
+            max_z: &self.max_z + by,
         }
     }
 }
@@ -349,9 +200,9 @@ impl Frame {
         }
     }
 
-    fn of(&self, value: f64) -> Int {
+    fn of(&self, value: f64) -> BigInt {
         let exponent = dyadic_exponent(value) + self.shift as i32;
-        Int::of(i128::from(odd_mantissa(value))).shl(u32::try_from(exponent).unwrap_or(0))
+        BigInt::from(odd_mantissa(value)) << u32::try_from(exponent).unwrap_or(0)
     }
 
     fn rect(&self, rect: Rect) -> ExactRect {
@@ -363,29 +214,29 @@ impl Frame {
         }
     }
 
-    fn unscaled(&self, value: &Int, shift: u32) -> f64 {
-        let drop = value.bit_length().saturating_sub(SAFE_BITS) as u32;
-        value.shr(drop).to_f64() * pow2(drop as i32 - shift as i32)
+    fn unscaled(&self, value: &BigInt, shift: u32) -> f64 {
+        let drop = value.bits().max(1).saturating_sub(SAFE_BITS) as u32;
+        as_f64(&(value >> drop)) * pow2(drop as i32 - shift as i32)
     }
 
-    fn to_ldu(&self, value: &Int) -> f64 {
+    fn to_ldu(&self, value: &BigInt) -> f64 {
         self.unscaled(value, self.shift)
     }
 
-    fn to_mm2(&self, value: &Int) -> f64 {
-        (self.unscaled(value, 2 * self.shift) * MM2_PER_LDU2_NUMERATOR as f64)
-            / MM2_PER_LDU2_DENOMINATOR as f64
+    fn scaled_area(&self, value: &BigInt, units: UnitScale) -> f64 {
+        (self.unscaled(value, 2 * self.shift) * units.area_numerator as f64)
+            / units.area_denominator as f64
     }
 
-    fn ceil_tenths_of_mm(&self, value: &Int) -> f64 {
-        let numerator = value.mul(&Int::of(i128::from(LDU_PER_TENTH_MM_NUMERATOR)));
-        ceil_div(&numerator, &Int::of(1).shl(self.shift)).to_f64() / 10.0
+    fn ceil_length(&self, value: &BigInt, units: UnitScale) -> f64 {
+        let numerator = value * units.length_numerator;
+        as_f64(&ceil_div(&numerator, &(BigInt::from(1) << self.shift))) / units.length_divisor
     }
 
-    fn ceil_mm2(&self, value: &Int) -> f64 {
-        let numerator = value.mul(&Int::of(i128::from(MM2_PER_LDU2_NUMERATOR)));
-        let denominator = Int::of(i128::from(MM2_PER_LDU2_DENOMINATOR)).shl(2 * self.shift);
-        ceil_div(&numerator, &denominator).to_f64()
+    fn ceil_area(&self, value: &BigInt, units: UnitScale) -> f64 {
+        let numerator = value * units.area_numerator;
+        let denominator = BigInt::from(units.area_denominator) << (2 * self.shift);
+        as_f64(&ceil_div(&numerator, &denominator))
     }
 }
 
@@ -448,17 +299,17 @@ fn exact_uncovered(subject: &ExactRect, covers: &[ExactRect]) -> Vec<ExactRect> 
     remaining
 }
 
-fn exact_covered_within(subject: &ExactRect, covers: &[ExactRect], grow: &Int) -> bool {
+fn exact_covered_within(subject: &ExactRect, covers: &[ExactRect], grow: &BigInt) -> bool {
     let grown: Vec<ExactRect> = covers.iter().map(|cover| cover.grown(grow)).collect();
     exact_uncovered(subject, &grown).is_empty()
 }
 
-fn exact_reach(subject: &ExactRect, covers: &[ExactRect]) -> Int {
-    let zero = Int::of(0);
-    let two = Int::of(2);
+fn exact_reach(subject: &ExactRect, covers: &[ExactRect]) -> BigInt {
+    let zero = BigInt::from(0);
+    let two = BigInt::from(2);
     let mut candidates = vec![zero.clone()];
-    let mut add = |value: Int| {
-        if value.is_positive() && !candidates.contains(&value) {
+    let mut add = |value: BigInt| {
+        if value.sign() == Sign::Plus && !candidates.contains(&value) {
             candidates.push(value);
         }
     };
@@ -467,16 +318,16 @@ fn exact_reach(subject: &ExactRect, covers: &[ExactRect]) -> Int {
             (&subject.min_x, &subject.max_x, &cover.min_x, &cover.max_x),
             (&subject.min_z, &subject.max_z, &cover.min_z, &cover.max_z),
         ] {
-            add(cover_low.sub(low));
-            add(high.sub(cover_high));
-            add(cover_low.sub(high));
-            add(low.sub(cover_high));
+            add(cover_low - low);
+            add(high - cover_high);
+            add(cover_low - high);
+            add(low - cover_high);
         }
         for other in &covers[i + 1..] {
-            add(other.min_x.sub(&cover.max_x).div(&two));
-            add(cover.min_x.sub(&other.max_x).div(&two));
-            add(other.min_z.sub(&cover.max_z).div(&two));
-            add(cover.min_z.sub(&other.max_z).div(&two));
+            add((&other.min_x - &cover.max_x) / &two);
+            add((&cover.min_x - &other.max_x) / &two);
+            add((&other.min_z - &cover.max_z) / &two);
+            add((&cover.min_z - &other.max_z) / &two);
         }
     }
     let covering = candidates
@@ -487,20 +338,16 @@ fn exact_reach(subject: &ExactRect, covers: &[ExactRect]) -> Int {
     covering.unwrap_or_else(|| candidates.into_iter().max().unwrap_or(zero))
 }
 
-fn exact_nearest(subject: &ExactRect, covers: &[ExactRect]) -> Int {
-    let zero = Int::of(0);
+fn exact_nearest(subject: &ExactRect, covers: &[ExactRect]) -> BigInt {
+    let zero = BigInt::from(0);
     covers
         .iter()
         .map(|cover| {
-            let gap_x = cover
-                .min_x
-                .sub(&subject.max_x)
-                .max(subject.min_x.sub(&cover.max_x))
+            let gap_x = (&cover.min_x - &subject.max_x)
+                .max(&subject.min_x - &cover.max_x)
                 .max(zero.clone());
-            let gap_z = cover
-                .min_z
-                .sub(&subject.max_z)
-                .max(subject.min_z.sub(&cover.max_z))
+            let gap_z = (&cover.min_z - &subject.max_z)
+                .max(&subject.min_z - &cover.max_z)
                 .max(zero.clone());
             gap_x.max(gap_z)
         })
@@ -508,14 +355,9 @@ fn exact_nearest(subject: &ExactRect, covers: &[ExactRect]) -> Int {
         .unwrap_or(zero)
 }
 
-fn exact_area(pieces: &[ExactRect]) -> Int {
-    pieces.iter().fold(Int::of(0), |sum, piece| {
-        sum.add(
-            &piece
-                .max_x
-                .sub(&piece.min_x)
-                .mul(&piece.max_z.sub(&piece.min_z)),
-        )
+fn exact_area(pieces: &[ExactRect]) -> BigInt {
+    pieces.iter().fold(BigInt::from(0), |sum, piece| {
+        sum + (&piece.max_x - &piece.min_x) * (&piece.max_z - &piece.min_z)
     })
 }
 
@@ -545,6 +387,14 @@ pub enum Held {
 }
 
 pub const OVERHANG_FLOATS: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnitScale {
+    pub length_numerator: i64,
+    pub length_divisor: f64,
+    pub area_numerator: i64,
+    pub area_denominator: i64,
+}
 
 #[derive(Debug, Default)]
 pub struct Cover {
@@ -596,6 +446,12 @@ impl Cover {
             return UNDECIDED;
         }
         self.pieces.clear();
+        if subject.min_x < subject.max_x
+            && subject.min_z < subject.max_z
+            && self.grown.iter().any(|&cover| subject.inside(cover))
+        {
+            return 0;
+        }
         self.pieces.push(subject);
         for &cut in &self.grown {
             if self.pieces.is_empty() {
@@ -615,10 +471,14 @@ impl Cover {
     pub fn overhangs(&mut self, subjects: &[Rect], by: f64) -> bool {
         subjects
             .iter()
-            .any(|&subject| match self.uncovered(subject, by) {
-                UNDECIDED => !self.fits_exactly(subject, by),
-                pieces => pieces != 0,
-            })
+            .any(|&subject| self.overhangs_one(subject, by))
+    }
+
+    pub fn overhangs_one(&mut self, subject: Rect, by: f64) -> bool {
+        match self.uncovered(subject, by) {
+            UNDECIDED => !self.fits_exactly(subject, by),
+            pieces => pieces != 0,
+        }
     }
 
     fn overlaps_any(&self, subject: Rect) -> bool {
@@ -627,7 +487,13 @@ impl Cover {
 
     fn difference(&mut self, a: f64, less: f64, halved: bool) -> bool {
         let q = -less;
-        if !at_least(CERTIFIED_MAGNITUDE, a.abs()) || !at_least(CERTIFIED_MAGNITUDE, q.abs()) {
+        if a.abs()
+            .partial_cmp(&CERTIFIED_MAGNITUDE)
+            .is_none_or(|o| o.is_gt())
+            || q.abs()
+                .partial_cmp(&CERTIFIED_MAGNITUDE)
+                .is_none_or(|o| o.is_gt())
+        {
             return false;
         }
         let s = a + q;
@@ -677,8 +543,8 @@ impl Cover {
         let mut largest = 0.0;
         let mut decided = true;
         for &candidate in &candidates {
-            largest = js_max(largest, candidate);
-            if !below(candidate, covering) {
+            largest = f64::max(largest, candidate);
+            if candidate.partial_cmp(&covering) != Some(std::cmp::Ordering::Less) {
                 continue;
             }
             match self.uncovered(subject, candidate) {
@@ -699,7 +565,7 @@ impl Cover {
     }
 
     pub fn held(&mut self, subjects: &[Rect], by: f64, footing: bool) -> Held {
-        if !at_least(by, 0.0) {
+        if by.partial_cmp(&0.0).is_none_or(|o| o.is_lt()) {
             return Held::Unsettled;
         }
         let mut uncovered = false;
@@ -728,7 +594,7 @@ impl Cover {
             let Some(found) = self.certified_reach(subject) else {
                 return Held::Unsettled;
             };
-            reach = js_max(reach, found);
+            reach = f64::max(reach, found);
             if !footing {
                 break;
             }
@@ -741,6 +607,7 @@ impl Cover {
         subjects: &[Rect],
         by: f64,
         grow_allowed: bool,
+        units: UnitScale,
     ) -> Option<[f64; OVERHANG_FLOATS]> {
         if subjects.is_empty() {
             return None;
@@ -766,25 +633,62 @@ impl Cover {
             .iter()
             .map(|subject| exact_reach(subject, &cover_exact))
             .max()
-            .unwrap_or(Int::of(0));
+            .unwrap_or(BigInt::from(0));
         let nearest = subject_exact
             .iter()
             .map(|subject| exact_nearest(subject, &cover_exact))
             .min()
-            .unwrap_or(Int::of(0));
-        let off_area = subject_exact.iter().fold(Int::of(0), |sum, subject| {
-            sum.add(&exact_area(&exact_uncovered(subject, &cover_exact)))
+            .unwrap_or(BigInt::from(0));
+        let off_area = subject_exact.iter().fold(BigInt::from(0), |sum, subject| {
+            sum + exact_area(&exact_uncovered(subject, &cover_exact))
         });
         let entirely_off = !subject_exact
             .iter()
             .any(|subject| cover_exact.iter().any(|cover| cover.overlaps(subject)));
         Some([
             frame.to_ldu(&reach),
-            frame.ceil_tenths_of_mm(&reach),
+            frame.ceil_length(&reach, units),
             frame.to_ldu(&nearest),
-            frame.ceil_mm2(&off_area),
+            frame.ceil_area(&off_area, units),
             if entirely_off { 1.0 } else { 0.0 },
-            frame.to_mm2(&off_area),
+            frame.scaled_area(&off_area, units),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(min_x: f64, min_z: f64, max_x: f64, max_z: f64) -> Rect {
+        Rect {
+            min_x,
+            min_z,
+            max_x,
+            max_z,
+        }
+    }
+
+    #[test]
+    fn two_butted_covers_cover_a_box_across_their_seam() {
+        let mut cover = Cover::new(vec![
+            rect(0.0, 0.0, 100.0, 100.0),
+            rect(100.0, 0.0, 200.0, 100.0),
+        ]);
+        assert_eq!(cover.uncovered(rect(50.0, 10.0, 150.0, 90.0), 0.0), 0);
+        assert_eq!(cover.uncovered(rect(50.0, 10.0, 230.0, 90.0), 0.0), 1);
+        assert_eq!(cover.pieces(), &[rect(200.0, 10.0, 230.0, 90.0)]);
+    }
+
+    #[test]
+    fn an_unrepresentable_growth_still_decides_exactly() {
+        let edge = 2f64.powi(54);
+        let mut cover = Cover::new(vec![rect(edge, 0.0, edge + 64.0, 64.0)]);
+        assert_eq!(
+            cover.uncovered(rect(edge, 0.0, edge + 32.0, 32.0), 0.5),
+            UNDECIDED
+        );
+        assert!(!cover.overhangs(&[rect(edge, 0.0, edge + 32.0, 32.0)], 0.5));
+        assert!(cover.overhangs(&[rect(edge - 8.0, 0.0, edge + 32.0, 32.0)], 0.5));
     }
 }

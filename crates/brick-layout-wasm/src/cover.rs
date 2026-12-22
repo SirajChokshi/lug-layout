@@ -1,7 +1,14 @@
 use crate::lattice::BAD_STAGING;
 use crate::state::State;
 use crate::STATE;
-use brick_geom::cover::{Cover, Held, Rect, UNDECIDED};
+use brick_geom::cover::{Cover, Held, Rect, UnitScale, UNDECIDED};
+
+const PLAN_UNITS: UnitScale = UnitScale {
+    length_numerator: 4,
+    length_divisor: 10.0,
+    area_numerator: 4,
+    area_denominator: 25,
+};
 
 const KEEP_SETS: usize = 8;
 const RECT_FLOATS: usize = 4;
@@ -15,6 +22,8 @@ pub const COVER_HELD_FOOTING: u32 = 5;
 pub const COVER_REPORT: u32 = 6;
 pub const COVER_REPORT_UNGROWN: u32 = 7;
 pub const COVER_EACH: u32 = 8;
+pub const COVER_BOXES: u32 = 9;
+const BOX_FLOATS: usize = 6;
 
 pub const COVER_UNKNOWN_SET: i32 = -160;
 const HELD_KEPT: i32 = 0;
@@ -27,6 +36,7 @@ pub struct Covers {
     sets: Vec<(u32, Cover)>,
     next_slot: usize,
     subjects: Vec<Rect>,
+    pieces: Vec<f64>,
 }
 
 fn rects(floats: &[f64], count: usize, into: &mut Vec<Rect>) -> bool {
@@ -49,14 +59,11 @@ fn rects(floats: &[f64], count: usize, into: &mut Vec<Rect>) -> bool {
     true
 }
 
-fn write(floats: &mut Vec<f64>, values: impl IntoIterator<Item = f64>) {
-    for (at, value) in values.into_iter().enumerate() {
-        if at == floats.len() {
-            floats.push(value);
-        } else {
-            floats[at] = value;
-        }
+fn write(floats: &mut Vec<f64>, values: &[f64]) {
+    if floats.len() < values.len() {
+        floats.resize(values.len(), 0.0);
     }
+    floats[..values.len()].copy_from_slice(values);
 }
 
 impl State {
@@ -79,7 +86,61 @@ impl State {
             }
             return 0;
         }
-        if !rects(&self.floats, count, &mut covers.subjects) {
+        if op == COVER_EACH || op == COVER_BOXES {
+            let stride = if op == COVER_BOXES {
+                BOX_FLOATS
+            } else {
+                RECT_FLOATS
+            };
+            let Some(length) = count.checked_mul(stride) else {
+                return BAD_STAGING;
+            };
+            if self.floats.len() < length {
+                return BAD_STAGING;
+            }
+            let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
+                return COVER_UNKNOWN_SET;
+            };
+            let cover = &mut covers.sets[at].1;
+            let (z_min, x_max, z_max) = if op == COVER_BOXES {
+                (2, 3, 5)
+            } else {
+                (1, 2, 3)
+            };
+            let mut packed = 0u64;
+            for at in 0..count {
+                let from = at * stride;
+                let subject = Rect {
+                    min_x: self.floats[from],
+                    min_z: self.floats[from + z_min],
+                    max_x: self.floats[from + x_max],
+                    max_z: self.floats[from + z_max],
+                };
+                packed |= u64::from(u8::from(cover.overhangs_one(subject, by))) << ((at % 8) * 8);
+                if at % 8 == 7 || at + 1 == count {
+                    self.floats[at / 8] = f64::from_bits(packed);
+                    packed = 0;
+                }
+            }
+            return 0;
+        }
+        if op == COVER_OVERHANGS && count == 1 {
+            let Some(staged) = self.floats.get(..RECT_FLOATS) else {
+                return BAD_STAGING;
+            };
+            let subject = Rect {
+                min_x: staged[0],
+                min_z: staged[1],
+                max_x: staged[2],
+                max_z: staged[3],
+            };
+            let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
+                return COVER_UNKNOWN_SET;
+            };
+            return i32::from(covers.sets[at].1.overhangs_one(subject, by));
+        }
+        let staged = rects(&self.floats, count, &mut covers.subjects);
+        if !staged {
             return BAD_STAGING;
         }
         let Some(at) = covers.sets.iter().position(|(id, _)| *id == set) else {
@@ -92,10 +153,11 @@ impl State {
                 Some(&subject) => {
                     let pieces = cover.uncovered(subject, by);
                     if pieces != UNDECIDED {
-                        write(
-                            &mut self.floats,
-                            cover.pieces().iter().flat_map(|p| p.values()),
-                        );
+                        covers.pieces.clear();
+                        covers
+                            .pieces
+                            .extend(cover.pieces().iter().flat_map(|p| p.values()));
+                        write(&mut self.floats, &covers.pieces);
                     }
                     pieces
                 }
@@ -112,28 +174,19 @@ impl State {
                     Held::Unsettled => HELD_UNSETTLED,
                     Held::Off => HELD_OFF,
                     Held::Over(reach) => {
-                        write(&mut self.floats, [reach]);
+                        write(&mut self.floats, &[reach]);
                         HELD_OVER
                     }
                 }
             }
             COVER_REPORT | COVER_REPORT_UNGROWN => {
-                match cover.overhang(&subjects, by, op == COVER_REPORT) {
+                match cover.overhang(&subjects, by, op == COVER_REPORT, PLAN_UNITS) {
                     Some(report) => {
-                        write(&mut self.floats, report);
+                        write(&mut self.floats, &report);
                         1
                     }
                     None => 0,
                 }
-            }
-            COVER_EACH => {
-                if self.floats.len() < subjects.len() {
-                    self.floats.resize(subjects.len(), 0.0);
-                }
-                for (at, &subject) in subjects.iter().enumerate() {
-                    self.floats[at] = f64::from(u8::from(cover.overhangs(&[subject], by)));
-                }
-                0
             }
             _ => BAD_STAGING,
         };

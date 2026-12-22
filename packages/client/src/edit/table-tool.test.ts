@@ -3,9 +3,12 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import { lengthText } from "./size-labels.ts";
 import { TableTool, tableCursor, type TablePress } from "./table-tool.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDE = 48 * STUD_LDU;
 const DEEP = 32 * STUD_LDU;
@@ -18,6 +21,7 @@ function table(left: number, top: number): LduRect {
 function labelled(rects: ReadonlyArray<LduRect>) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   for (const rect of rects) plans.drawTable(rect);
   const labels = new TableTool(plans, 0).labels();
@@ -82,6 +86,7 @@ const LEG_CURSOR_Z = 7890;
 it("stamps a club table turned under the end of a row flush with the row's outer edge and against its front, when the pointer leaves both edges just past half a guide cell but the grid lands within one", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const added = plans.addTableType(CLUB_TABLE);
   if (!added.ok) throw new Error("the club table type was refused");
@@ -119,6 +124,7 @@ it("stamps a club table turned under the end of a row flush with the row's outer
 it("resizes a table only from an edge or corner on or inside it, says which a press would do, draws a second table from just outside the first one's corner flush beside it, and flips a table whose edge is dragged past the opposite edge", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable(table(0, 0));
   const tool = new TableTool(plans, 0);
@@ -171,6 +177,7 @@ it("resizes a table only from an edge or corner on or inside it, says which a pr
 it("draws aisles while armed: one behind the tables flush to their back edge, a second at its own place in front, a press inside an aisle moves it and a drag on its edge resizes it with no aisle added, and the tables underneath neither move nor resize", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable(table(0, 0));
   plans.drawTable(table(WIDE, 0));
@@ -236,6 +243,7 @@ it("draws aisles while armed: one behind the tables flush to their back edge, a 
 it("at the corner two tables share, picks the table the pointer is inside and names it, stops either table's corner drag flush at the other instead of growing over it, and stops a table drawn across them flush at their edge", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable(table(0, 0));
   plans.drawTable(table(0, DEEP));
@@ -296,6 +304,7 @@ it("at the corner two tables share, picks the table the pointer is inside and na
 it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   plans.drawTable(table(0, 0));
   plans.drawTable(table(WIDE, DEEP));
@@ -340,6 +349,7 @@ it("never lets a resize deepen an overlap a whole-table move left: the edges gro
 it("holds a corner drag's edge that would push deeper into a table it already overlaps even when the other edge gives back the same overlap area, and still moves the other edge", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const SIDE = 48 * STUD_LDU;
   const DEPTH = 8 * STUD_LDU;
@@ -374,6 +384,7 @@ const PRESSES: ReadonlyArray<TablePress> = [
 it("picks each table handle's cursor from the direction its drag takes on screen, so a camera turned a quarter turn swaps the edge cursors and the corner cursors", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const camera = container.get(EDITOR_CAMERA);
   const cursors = () => PRESSES.map((press) => tableCursor(press, camera));
   const northUp = cursors();

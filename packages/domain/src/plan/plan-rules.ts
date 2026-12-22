@@ -1,14 +1,21 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
 import type { Reason } from "@brr/schema/outcome";
 import { ExactFrame, exactGrown, exactUncovered } from "./exact-rect.ts";
+import type { PlanDelta } from "./plan-delta.ts";
 import {
   HELD_OFF,
   HELD_OVER,
+  NO_COVERAGE_KERNEL,
+  type CoverageKernel,
   HELD_UNSETTLED,
+  coverBoxes,
   coverEach,
   coverFitsExactly,
   coverFloats,
+  coverBytes,
+  stagedByteAt,
   coverHeld,
+  prefetchDeltaFits,
   coverOverhangs,
   coverPieces,
   coverReport,
@@ -245,9 +252,12 @@ function itemIssue(item: PlanItemRef, message: string): PlanIssue {
   return { ...issue("footprint", [], message), item };
 }
 
-function footprintIssues(region: PlanRegion): PlanIssue[] {
+function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[] {
   const { footprint } = region;
-  const floor = floorRects(region);
+  const floor =
+    footprint.tables.length > 0 || footprint.aisles.length > 0
+      ? coverSetOf(floorRects(region), kernel)
+      : NO_FLOOR;
   const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
   if (
@@ -387,11 +397,11 @@ function offTableIssue(
 ): PlanIssue | null {
   const rects = standing.rects;
   const at = stageSubjects(coverage, rects.length);
-  const floats = coverFloats();
+  const floats = coverFloats(coverage);
   for (let r = 0; r < rects.length; r++) writeRect(floats, at + r * 4, rects[r]);
   if (!coverReport(coverage, rects.length, lduFromMm(limitMm), limitMm >= 0)) return null;
-  const report = coverFloats();
-  const from = stagedAt();
+  const report = coverFloats(coverage);
+  const from = stagedAt(coverage);
   const reach = report[from] ?? Number.NaN;
   const nearest = report[from + 2] ?? Number.NaN;
   const entirelyOffTables = report[from + 4] === 1;
@@ -416,15 +426,10 @@ function offTableIssue(
   );
 }
 
-const coverSets = new WeakMap<ReadonlyArray<LduRect>, CoverSet>();
+const NO_FLOOR: CoverSet = { surfaceEdges: new Float64Array(0), kernel: NO_COVERAGE_KERNEL };
 
-function coverSetOf(surfaces: ReadonlyArray<LduRect>): CoverSet {
-  const known = coverSets.get(surfaces);
-  if (known !== undefined) return known;
-  const surfaceEdges = Float64Array.from(surfaces.flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]));
-  const made = { surfaceEdges };
-  coverSets.set(surfaces, made);
-  return made;
+function coverSetOf(surfaces: ReadonlyArray<LduRect>, kernel: CoverageKernel): CoverSet {
+  return { surfaceEdges: rectEdges(surfaces), kernel };
 }
 
 function writeRect(floats: Float64Array, at: number, rect: LduRect | undefined): void {
@@ -434,10 +439,9 @@ function writeRect(floats: Float64Array, at: number, rect: LduRect | undefined):
   floats[at + 3] = rect?.maxZ ?? Number.NaN;
 }
 
-function fitsExactly(box: LduRect, surfaces: ReadonlyArray<LduRect>, reachLdu: number): boolean {
-  const covers = coverSetOf(surfaces);
+function fitsExactly(box: LduRect, covers: CoverSet, reachLdu: number): boolean {
   const at = stageSubjects(covers, 1);
-  writeRect(coverFloats(), at, box);
+  writeRect(coverFloats(covers), at, box);
   return coverFitsExactly(covers, reachLdu);
 }
 
@@ -473,6 +477,7 @@ export interface CoverageContext {
   readonly surfaces: ReadonlyArray<LduRect>;
   readonly surfacesFinite: boolean;
   readonly reachLdu: number;
+  readonly kernel: CoverageKernel;
 }
 
 interface StandingObstacle {
@@ -511,6 +516,25 @@ export class CoverageScratch {
   fitCoverage: CoverageContext | null = null;
   fitBoxes: Float64Array | null = null;
   fitRows = new Uint32Array(0);
+  deltaFits = new Uint8Array(0);
+  readonly deltaCoverages: CoverageContext[] = [];
+  deltaRegions = 0;
+  deltaCount = 0;
+  deltaEntry = -1;
+  deltaOutlines = false;
+  outlineAhead = FIT_UNKNOWN;
+
+  deltaEntryOf(row: number, entry: number, box: Float64Array): void {
+    if (this.deltaRegions === 0) return;
+    this.deltaEntry = entry;
+    this.fitBoxes = box;
+    if (this.fits.length <= row) {
+      const grown = new Uint8Array(row * 2 + 1);
+      grown.set(this.fits);
+      this.fits = grown;
+    }
+    this.fits[row] = this.deltaFits[entry] ?? FIT_UNKNOWN;
+  }
   pieces = new Float64Array(INITIAL_PIECE_FLOATS);
   occupancy = new Float64Array(INITIAL_PIECE_FLOATS);
   footing = new Float64Array(INITIAL_PIECE_FLOATS);
@@ -521,8 +545,35 @@ export class CoverageScratch {
     prefetchRowFits(ctx, rows, this);
   }
 
+  prefetchDelta(
+    regions: ReadonlyArray<{ readonly ctx: PlanRegionContext }>,
+    rows: PlanRows,
+    delta: PlanDelta,
+  ): void {
+    this.dropPrefetch();
+    const count = delta.writeCount;
+    if (count < 2) return;
+    let batched = 0;
+    for (let r = 0; r < regions.length; r++) {
+      const ctx = regions[r]?.ctx;
+      if (ctx === undefined) continue;
+      if (prefetchDeltaFits(ctx.coverage, ctx.room, delta, this, batched * count)) {
+        this.deltaCoverages[batched++] = ctx.coverage;
+      }
+    }
+    this.deltaRegions = batched;
+    this.deltaCount = count;
+    this.fitBoxes = batched > 0 ? rows.box : null;
+    this.fitCoverage = batched > 0 ? (this.deltaCoverages[0] ?? null) : null;
+  }
+
   dropPrefetch(): void {
-    prefetching = null;
+    this.deltaOutlines = false;
+    this.outlineAhead = FIT_UNKNOWN;
+    this.fitCoverage = null;
+    this.fitBoxes = null;
+    this.deltaRegions = 0;
+    this.deltaEntry = -1;
   }
 }
 
@@ -533,12 +584,14 @@ function rectEdges(rects: ReadonlyArray<LduRect>): Float64Array {
 export function coverageContext(
   surfaces: ReadonlyArray<LduRect>,
   reachLdu: number,
+  kernel: CoverageKernel = NO_COVERAGE_KERNEL,
 ): CoverageContext {
   return {
     surfaceEdges: rectEdges(surfaces),
     surfaces,
     surfacesFinite: surfaces.every(isFiniteRect),
     reachLdu,
+    kernel,
   };
 }
 
@@ -560,7 +613,10 @@ function obstaclesCuttingStanding(
   );
 }
 
-export function regionContext(region: PlanRegion): PlanRegionContext {
+export function regionContext(
+  region: PlanRegion,
+  kernel: CoverageKernel = NO_COVERAGE_KERNEL,
+): PlanRegionContext {
   const room = roomRect(region);
   const tables = tableTops(region);
   const obstacles = region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect));
@@ -571,20 +627,24 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
   const blocking = blockers.map((blocker) => blocker.rect);
   const crewAisles = crewAisleRects(region);
   const surfaces = tables.map((table) => table.surface);
-  const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm));
+  const coverage = coverageContext(surfaces, lduFromMm(region.maxOverhangMm), kernel);
   const measurable = coverage.surfacesFinite && surfaces.length > 0;
   const standing = crewAisles.length > 0 ? crewAisles : surfaces;
   const walls = region.footprint.rooms.length > 0 ? floorRects(region) : null;
   const open = crewAisles.length > 0 ? null : { walls, closed: publicAisleRects(region) };
   const limitLdu = lduFromMm(region.maxReachMm);
   const reachable = measurable && reachLimitValid(region);
+  let found: ReadonlyArray<PlanIssue> | null = null;
   return {
     region,
     room,
     tables,
     obstacles,
     obstacleEdges: rectEdges(blocking),
-    footprintIssues: footprintIssues(region),
+    get footprintIssues() {
+      found ??= footprintIssues(region, kernel);
+      return found;
+    },
     coverage,
     seams: coverage.surfacesFinite
       ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)))
@@ -600,7 +660,7 @@ export function regionContext(region: PlanRegion): PlanRegionContext {
 
 function stageBox(coverage: CoverSet, box: Float64Array, offset: number): void {
   const at = stageSubjects(coverage, 1);
-  const floats = coverFloats();
+  const floats = coverFloats(coverage);
   floats[at] = box[offset + BOX_MIN_X] ?? Number.NaN;
   floats[at + 1] = box[offset + BOX_MIN_Z] ?? Number.NaN;
   floats[at + 2] = box[offset + BOX_MAX_X] ?? Number.NaN;
@@ -609,7 +669,7 @@ function stageBox(coverage: CoverSet, box: Float64Array, offset: number): void {
 
 function stageRects(coverage: CoverSet, rects: Float64Array, count: number): void {
   const at = stageSubjects(coverage, count);
-  const floats = coverFloats();
+  const floats = coverFloats(coverage);
   for (let i = 0; i < count * RECT_STRIDE; i++) floats[at + i] = rects[i] ?? Number.NaN;
 }
 
@@ -624,8 +684,8 @@ export function uncoveredPieces(
   if (count <= 0) return count;
   scratch.pieces = growTo(scratch.pieces, count * RECT_STRIDE);
   const pieces = scratch.pieces;
-  const floats = coverFloats();
-  const at = stagedAt();
+  const floats = coverFloats(coverage);
+  const at = stagedAt(coverage);
   for (let i = 0; i < count * RECT_STRIDE; i++) pieces[i] = floats[at + i] ?? Number.NaN;
   return count;
 }
@@ -660,89 +720,90 @@ function fitArm(coverage: CoverageContext, box: Float64Array, offset: number): n
   return finite ? FIT_MEASURED : FIT_NOT_FINITE;
 }
 
-let prefetching: CoverageScratch | null = null;
-
 function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: CoverageScratch): void {
-  prefetching = null;
+  scratch.dropPrefetch();
   const box = rows.box;
   const capacity = box.length / BOX_STRIDE;
+  if (capacity === 0 || !ctx.coverage.surfacesFinite || ctx.coverage.surfaces.length === 0) return;
   if (scratch.fits.length < capacity) scratch.fits = new Uint8Array(capacity);
-  else scratch.fits.fill(FIT_UNKNOWN);
-  if (scratch.fitRows.length < 2 * capacity + 2)
-    scratch.fitRows = new Uint32Array(2 * capacity + 2);
+  if (scratch.fitRows.length < capacity) scratch.fitRows = new Uint32Array(capacity);
   const fits = scratch.fits;
-  const listed = scratch.fitRows;
-  let listedCount = 0;
-  let count = 0;
-  for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-    if ((rows.outline[row] ?? null) !== null || (rows.carried[row] ?? null) !== null) continue;
-    const offset = row * BOX_STRIDE;
-    if (!placementInside(ctx, box, offset) || fitArm(ctx.coverage, box, offset) !== FIT_MEASURED) {
-      continue;
-    }
-    const shape = rows.shapeOf(row);
-    const footings = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
-    listed[listedCount++] = row;
-    listed[listedCount++] = Math.max(1, footings);
-    count += Math.max(1, footings);
-  }
-  if (count === 0) return;
-  const at = stageSubjects(ctx.coverage, count);
-  const floats = coverFloats();
-  let into = at;
-  for (let k = 0; k < listedCount; k += 2) {
-    const row = listed[k] ?? 0;
-    const shape = rows.shapeOf(row);
-    const footings = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
-    if (shape !== null && footings > 0) {
-      const anchorX = rows.labelA[row] ?? Number.NaN;
-      const anchorZ = rows.labelB[row] ?? Number.NaN;
-      for (let i = 0; i < footings * RECT_FLOATS; i += RECT_FLOATS) {
-        floats[into] = (shape.footing[i] ?? Number.NaN) + anchorX;
-        floats[into + 1] = (shape.footing[i + 1] ?? Number.NaN) + anchorZ;
-        floats[into + 2] = (shape.footing[i + 2] ?? Number.NaN) + anchorX;
-        floats[into + 3] = (shape.footing[i + 3] ?? Number.NaN) + anchorZ;
-        into += RECT_STRIDE;
-      }
-      continue;
-    }
-    const offset = row * BOX_STRIDE;
-    floats[into] = box[offset + BOX_MIN_X] ?? Number.NaN;
-    floats[into + 1] = box[offset + BOX_MIN_Z] ?? Number.NaN;
-    floats[into + 2] = box[offset + BOX_MAX_X] ?? Number.NaN;
-    floats[into + 3] = box[offset + BOX_MAX_Z] ?? Number.NaN;
-    into += RECT_STRIDE;
-  }
-  coverEach(ctx.coverage, count, ctx.coverage.reachLdu);
-  const answers = coverFloats();
-  let from = stagedAt();
-  for (let k = 0; k < listedCount; k += 2) {
-    const span = listed[k + 1] ?? 1;
-    let answer = FIT_COVERED;
-    for (let i = 0; i < span; i++) if (answers[from + i] === 1) answer = FIT_OVERHANGS;
-    from += span;
-    fits[listed[k] ?? 0] = answer;
+  coverBoxes(ctx.coverage, box, capacity, ctx.coverage.reachLdu);
+  let answers = coverBytes(ctx.coverage);
+  let from = stagedByteAt(ctx.coverage);
+  for (let row = 0; row < capacity; row++) {
+    fits[row] = answers[from + row] === 1 ? FIT_OVERHANGS : FIT_COVERED;
   }
   scratch.fitCoverage = ctx.coverage;
   scratch.fitBoxes = box;
-  prefetching = scratch;
+  const listed = scratch.fitRows;
+  let listedCount = 0;
+  let count = 0;
+  if (rows.shapes.empty) return;
+  for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+    if ((rows.outline[row] ?? null) !== null || (rows.carried[row] ?? null) !== null) continue;
+    const shape = rows.shapeOf(row);
+    if (shape === null || shape.footing.length === 0) continue;
+    listed[listedCount++] = row;
+    count += shape.footing.length / RECT_FLOATS;
+  }
+  if (count === 0) return;
+  let into = stageSubjects(ctx.coverage, count);
+  const floats = coverFloats(ctx.coverage);
+  for (let k = 0; k < listedCount; k++) {
+    const row = listed[k] ?? 0;
+    const footing = rows.shapeOf(row)?.footing;
+    if (footing === undefined) continue;
+    const anchorX = rows.labelA[row] ?? Number.NaN;
+    const anchorZ = rows.labelB[row] ?? Number.NaN;
+    for (let i = 0; i < footing.length; i += RECT_FLOATS) {
+      floats[into++] = (footing[i] ?? Number.NaN) + anchorX;
+      floats[into++] = (footing[i + 1] ?? Number.NaN) + anchorZ;
+      floats[into++] = (footing[i + 2] ?? Number.NaN) + anchorX;
+      floats[into++] = (footing[i + 3] ?? Number.NaN) + anchorZ;
+    }
+  }
+  coverEach(ctx.coverage, count, ctx.coverage.reachLdu);
+  answers = coverBytes(ctx.coverage);
+  from = stagedByteAt(ctx.coverage);
+  for (let k = 0; k < listedCount; k++) {
+    const row = listed[k] ?? 0;
+    const span = (rows.shapeOf(row)?.footing.length ?? 0) / RECT_FLOATS;
+    fits[row] = FIT_COVERED;
+    for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[row] = FIT_OVERHANGS;
+    from += span;
+  }
 }
 
-function prefetchedFit(coverage: CoverageContext, box: Float64Array, row: number): number {
-  const ahead = prefetching;
-  if (ahead === null || ahead.fitBoxes !== box || ahead.fitCoverage !== coverage) {
-    return FIT_UNKNOWN;
+function prefetchedFit(
+  ahead: CoverageScratch | null,
+  coverage: CoverageContext,
+  box: Float64Array,
+  row: number,
+): number {
+  if (ahead === null || ahead.fitBoxes !== box) return FIT_UNKNOWN;
+  if (ahead.fitCoverage === coverage) return ahead.fits[row] ?? FIT_UNKNOWN;
+  if (ahead.deltaEntry < 0) return FIT_UNKNOWN;
+  const coverages = ahead.deltaCoverages;
+  for (let r = 1; r < ahead.deltaRegions; r++) {
+    if (coverages[r] === coverage) {
+      return ahead.deltaFits[r * ahead.deltaCount + ahead.deltaEntry] ?? FIT_UNKNOWN;
+    }
   }
-  return ahead.fits[row] ?? FIT_UNKNOWN;
+  return FIT_UNKNOWN;
 }
 
 function measuredFitIssueCount(
   coverage: CoverageContext,
   box: Float64Array,
   offset: number,
+  scratch: CoverageScratch,
 ): number {
-  const known = prefetchedFit(coverage, box, offset / BOX_STRIDE);
-  if (known !== FIT_UNKNOWN) return known === FIT_OVERHANGS ? 1 : 0;
+  const known =
+    scratch.fitBoxes === box && scratch.fitCoverage === coverage
+      ? (scratch.fits[offset / BOX_STRIDE] ?? FIT_UNKNOWN)
+      : prefetchedFit(scratch, coverage, box, offset / BOX_STRIDE);
+  if (known !== FIT_UNKNOWN) return known - FIT_COVERED;
   stageBox(coverage, box, offset);
   return coverOverhangs(coverage, 1, coverage.reachLdu) ? 1 : 0;
 }
@@ -887,6 +948,7 @@ function outlineOffTable(
   outlineBox[BOX_MIN_Z] = outline.minZ;
   outlineBox[BOX_MAX_X] = outline.maxX;
   outlineBox[BOX_MAX_Z] = outline.maxZ;
+  if (scratch.outlineAhead === FIT_COVERED) return false;
   const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
   if (pieces === 0) return false;
   clipTabs(coverage, outline);
@@ -1087,14 +1149,19 @@ function recordHeldOverhang(reachSlot: Float64Array, out: HeldPlanFacts): boolea
   return true;
 }
 
-function heldAnswer(status: number, reachSlot: Float64Array, out: HeldPlanFacts): boolean {
+function heldAnswer(
+  coverage: CoverSet,
+  status: number,
+  reachSlot: Float64Array,
+  out: HeldPlanFacts,
+): boolean {
   if (status === HELD_UNSETTLED) return false;
   if (status === HELD_OFF) {
     out.offTables = true;
     return true;
   }
   if (status !== HELD_OVER) return true;
-  reachSlot[0] = coverFloats()[stagedAt()] ?? Number.NaN;
+  reachSlot[0] = coverFloats(coverage)[stagedAt(coverage)] ?? Number.NaN;
   return recordHeldOverhang(reachSlot, out);
 }
 
@@ -1106,7 +1173,12 @@ function heldOffTable(
   out: HeldPlanFacts,
 ): boolean {
   stageBox(coverage, box, offset);
-  return heldAnswer(coverHeld(coverage, 1, coverage.reachLdu, false), scratch.overhang, out);
+  return heldAnswer(
+    coverage,
+    coverHeld(coverage, 1, coverage.reachLdu, false),
+    scratch.overhang,
+    out,
+  );
 }
 
 function heldFootingOffTable(
@@ -1116,7 +1188,12 @@ function heldFootingOffTable(
   out: HeldPlanFacts,
 ): boolean {
   stageRects(coverage, rects, count);
-  return heldAnswer(coverHeld(coverage, count, coverage.reachLdu, true), footingReach, out);
+  return heldAnswer(
+    coverage,
+    coverHeld(coverage, count, coverage.reachLdu, true),
+    footingReach,
+    out,
+  );
 }
 
 export function heldPlanFacts(
@@ -1211,10 +1288,14 @@ export function placementIssueCount(
   const footingCount = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
   if (arm !== FIT_MEASURED) count++;
   else if (outline !== null) {
-    if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
+    if (scratch.deltaOutlines) {
+      scratch.outlineAhead = prefetchedFit(scratch, ctx.coverage, box, row);
+      if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
+      scratch.outlineAhead = FIT_UNKNOWN;
+    } else if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
   } else {
     if (shape !== null && footingCount > 0) {
-      const ahead = prefetchedFit(ctx.coverage, box, row);
+      const ahead = prefetchedFit(scratch, ctx.coverage, box, row);
       if (ahead !== FIT_UNKNOWN) count += ahead === FIT_OVERHANGS ? 1 : 0;
       else {
         scratch.footing = placedRects(
@@ -1227,9 +1308,9 @@ export function placementIssueCount(
         count += rectsFitIssueCount(ctx.coverage, scratch.footing, footingCount);
       }
     } else if (carried === null) {
-      count += measuredFitIssueCount(ctx.coverage, box, offset);
+      count += measuredFitIssueCount(ctx.coverage, box, offset, scratch);
     } else if (carried.bodyBox !== null) {
-      count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0);
+      count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
     }
     if (carried !== null && anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
   }
@@ -1309,6 +1390,7 @@ function coverageMovedBack(coverage: CoverageContext, axis: number, move: number
         : { ...table, minX: table.minX - move, maxX: table.maxX - move },
     ),
     coverage.reachLdu,
+    coverage.kernel,
   );
 }
 
@@ -2039,8 +2121,9 @@ export function checkPlan(
   region: PlanRegion,
   placements: ReadonlyArray<PlanPlacement>,
   trainGap: TrainClearanceGap | null = null,
+  kernel: CoverageKernel = NO_COVERAGE_KERNEL,
 ): PlanCheck {
-  const ctx = regionContext(region);
+  const ctx = regionContext(region, kernel);
   const issues = [...ctx.footprintIssues];
   if (trainGap !== null) issues.push(trainClearanceGapIssue(trainGap));
   const inside: PlanPlacement[] = [];

@@ -1,5 +1,4 @@
 import { isRot90, type Pose16 } from "@brr/math";
-import { bindCoverage } from "./kernel-cover.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -12,7 +11,7 @@ import {
 
 export const LAYOUT_PROTOCOL = 26;
 const UNDECIDED_COVER = -1;
-const UNKNOWN_COVER_SET = -160;
+export const UNKNOWN_COVER_SET = -160;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -1339,6 +1338,8 @@ export class LayoutKernel {
   private readonly radiusBits = new Float64Array(1);
   private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
+  private coverBase = 0;
+  private coverByteView = new Uint8Array(0);
   private rowBuffer: ArrayBuffer | null = null;
   private rowAt = -1;
   private rowView = new Int32Array(0);
@@ -1361,7 +1362,6 @@ export class LayoutKernel {
       );
     }
     this.plugins = this.listPlugins();
-    bindCoverage(this);
   }
 
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
@@ -2895,16 +2895,31 @@ export class LayoutKernel {
   }
 
   coverStage(length: number): number {
-    return this.stageFloats(length);
+    this.coverBase = this.stageFloats(length);
+    return this.coverBase;
   }
 
   coverFloats(): Float64Array {
     return this.floatView;
   }
 
-  cover(op: number, set: number, count: number, by: number): number {
+  coverBytes(): Uint8Array {
+    if (this.coverByteView.buffer !== this.floatView.buffer) {
+      this.coverByteView = new Uint8Array(this.floatView.buffer);
+    }
+    return this.coverByteView;
+  }
+
+  coverAt(): number {
+    return this.coverBase;
+  }
+
+  cover(op: number, set: number, count: number, by: number, regrow: boolean): number {
     const status = this.exports.brr_layout_cover(op, set, count, by);
-    this.stageFloats(0);
+    if (regrow) this.coverBase = this.stageFloats(0);
+    else if (this.floatView.buffer !== this.exports.memory.buffer)
+      this.coverBase = this.stageFloats(0);
+    else this.viewMemory();
     if (status < UNDECIDED_COVER && status !== UNKNOWN_COVER_SET) throw this.failure(status);
     return status;
   }

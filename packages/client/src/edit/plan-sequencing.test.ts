@@ -114,7 +114,7 @@ class Sequence {
   readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
   readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   readonly plansBackend = new RecordingBackend();
-  readonly plans = withRegions(new PlanService(this.plansBackend));
+  readonly plans = withRegions(new PlanService(this.plansBackend, { kernel }));
   readonly delta = new PlanDelta();
   readonly refs: PlacementRef[] = [];
   readonly mismatches: unknown[] = [];
@@ -261,7 +261,7 @@ class Sequence {
 
   check(step: number): void {
     const rebuiltBackend = new RecordingBackend();
-    const rebuilt = withRegions(new PlanService(rebuiltBackend));
+    const rebuilt = withRegions(new PlanService(rebuiltBackend, { kernel }));
     const delta = new PlanDelta();
     writeFullRebuild(delta, this.placed.models(), this.drawing);
     rebuilt.apply(delta);

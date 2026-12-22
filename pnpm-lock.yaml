@@ -437,12 +437,6 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../config
-      '@brr/engine-wasm':
-        specifier: workspace:*
-        version: link:../engine-wasm
-      '@brr/test-fixtures':
-        specifier: workspace:*
-        version: link:../test-fixtures
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2

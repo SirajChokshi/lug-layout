@@ -19,6 +19,7 @@ import {
   type PieceBox,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { planCoverage } from "./plan-coverage.ts";
@@ -80,9 +81,12 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   return { plans: container.get(PLAN_SERVICE), backend };
@@ -165,6 +169,7 @@ function carrier(id: number, x: number, minY: number) {
 it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -212,6 +217,7 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
 it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const drawn = [0, 1, 2].map((i) => {
@@ -559,6 +565,7 @@ function tableRectAt(x: number) {
 it("a table drawn in a reopened plan file whose tables skip a number takes a name no table there has", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));
@@ -582,6 +589,7 @@ it("a table drawn in a reopened plan file whose tables skip a number takes a nam
 it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));

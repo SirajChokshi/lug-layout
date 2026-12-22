@@ -59,6 +59,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -131,6 +132,8 @@ import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -420,6 +423,7 @@ function handDrawnOval(layout: TrackDrawing, at: StudPoint): ReadonlyArray<Drawn
 
 beforeAll(async () => {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new PlanOnlyBackend());
   const bundle = await container
