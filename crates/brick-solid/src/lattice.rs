@@ -341,12 +341,10 @@ fn lowest_y(instance: &LatticeInstance) -> f64 {
 }
 
 fn every_part_at_underside_faces_down(instances: &[LatticeInstance], underside: i64) -> bool {
-    let mut at_underside = instances
+    instances
         .iter()
         .filter(|instance| sixteenths(lowest_y(instance)) == Some(underside))
-        .peekable();
-    at_underside.peek().is_some()
-        && at_underside.all(|instance| instance_faces_down_at(instance, underside))
+        .all(|instance| instance_faces_down_at(instance, underside))
 }
 
 fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
