@@ -8889,10 +8889,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forgetPendingTurnsAway(): void {
-    const turnedHere =
-      nearestStud(this.hitX) === this.pendingTurnsAtX &&
-      nearestStud(this.hitZ) === this.pendingTurnsAtZ;
-    if (turnedHere) return;
+    if (this.pendingTurns === HELD_TURN && !this.snapTurnTaken) return;
+    const atX = nearestStud(this.hitX);
+    const atZ = nearestStud(this.hitZ);
+    if (atX === this.pendingTurnsAtX && atZ === this.pendingTurnsAtZ) return;
     this.snapTurnTaken = false;
     this.pendingTurns = HELD_TURN;
   }
