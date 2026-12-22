@@ -2511,6 +2511,8 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+| `packages/test-fixtures/compiler-wire/write-layout-error.json` |
+| `packages/test-fixtures/compiler-wire/write-layout.json` |
 
 ## Excuse cases
 
