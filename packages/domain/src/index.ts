@@ -15,6 +15,8 @@ export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
   LIVE_ROAD_VIEW,
+  NO_REFILL,
+  RefillTiles,
   type LiftVerdict,
   type RoadCellVolumes,
   type RoadFitCounts,
@@ -87,6 +89,7 @@ export {
   type AssemblySubmodels,
   type AssemblyVehicle,
 } from "./assembly/model-assembly.ts";
+export { directAssemblies, type DirectAssembly } from "./assembly/direct-assemblies.ts";
 export {
   GroupTable,
   groupingChange,
@@ -622,6 +625,9 @@ export {
   ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
+  SUPPORT_HELD,
+  SUPPORT_HELD_BY_UNHELD,
+  SUPPORT_NOT_HELD,
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
@@ -687,6 +693,7 @@ export {
   type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
+  KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,

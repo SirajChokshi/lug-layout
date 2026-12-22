@@ -174,7 +174,7 @@ export interface IPlacementSearch {
   ): boolean;
   revision(): number;
   has(placement: number): boolean;
-  holdingMates(placement: number): number;
+  holdingMates(placement: number, holders?: Set<number>): number;
   matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
@@ -634,7 +634,10 @@ export class PlacementSearch implements IPlacementSearch {
       if (!placed) continue;
       if (strandedPlaced !== undefined && !this.strandsBefore(placed, strandedPlaced)) continue;
       if (restsOnTable(other)) continue;
-      if (restsOnRemoved > 0 && this.restsLoose(other, placed)) continue;
+      if (restsOnRemoved > 0) {
+        this.rests.rests(placed.volumes, placed.pose, other, this.rest);
+        if (this.rest.verdict === REST_RESTS) continue;
+      }
       stranded = other;
       strandedPlaced = placed;
     }
@@ -664,11 +667,6 @@ export class PlacementSearch implements IPlacementSearch {
       if (removed.has(owners[o] ?? NO_PLACEMENT)) return true;
     }
     return false;
-  }
-
-  private restsLoose(placement: number, placed: Placed): boolean {
-    this.rests.rests(placed.volumes, placed.pose, placement, this.rest);
-    return this.rest.verdict === REST_RESTS;
   }
 
   private matesOutside(removed: ReadonlySet<number>): boolean {
@@ -739,14 +737,16 @@ export class PlacementSearch implements IPlacementSearch {
     return this.placed.has(placement);
   }
 
-  holdingMates(placement: number): number {
+  holdingMates(placement: number, holders?: Set<number>): number {
     const { model, pose } = this.placedAt(placement);
     const report = this.report;
     this.solver.evaluate(model, this.whole(pose), report);
     let holding = 0;
     for (let k = 0; k < report.count; k++) {
-      if (report.family[k] === TRACK_FAMILY) continue;
-      if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
+      const axis = model.axis[report.connector[k] ?? 0];
+      if (report.family[k] === TRACK_FAMILY || axis === AXIS_POS_Y) continue;
+      holders?.add(report.partner[k] ?? NO_PARTNER);
+      holding++;
     }
     return holding;
   }

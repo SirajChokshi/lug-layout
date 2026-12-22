@@ -178,6 +178,12 @@ export class KernelClearClosure implements ResumableClearClosure {
     return this.mirrors.complete(solid) && this.mirrors.complete(tops);
   }
 
+  mirrored(clearance: TrackClearance): number {
+    const target = this.mirrors.target(clearance);
+    this.mirrors.copy(target, Number.POSITIVE_INFINITY);
+    return target.handle;
+  }
+
   begin(
     kit: DrawingKit,
     start: Pose16,
@@ -221,13 +227,7 @@ export class KernelClearClosure implements ResumableClearClosure {
   private kitHandle(outlines: KitOutlines): number {
     const known = this.kits.get(outlines);
     if (known !== undefined) return known;
-    const handle = this.kernel.trackKitNew({
-      frames: outlines.frames,
-      maxStepLdu: outlines.maxStepLdu,
-      minLengthLdu: outlines.minLengthLdu,
-      basisX: BASIS_X,
-      basisZ: BASIS_Z,
-    });
+    const handle = this.kernel.trackKitNew({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z });
     this.kits.set(outlines, handle);
     this.releasedKits.register(outlines, handle);
     return handle;

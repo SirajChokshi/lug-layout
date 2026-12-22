@@ -135,6 +135,7 @@ for (const layout of LAYOUTS) {
     await page.route(APP_SCRIPT, () => undefined);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator(".startup-shell")).toBeVisible();
+    await expect(page.locator(".startup-shell")).toHaveCSS("display", "grid");
     const shell = await regionBoxes(page, SHELL);
 
     await page.unroute(APP_SCRIPT);

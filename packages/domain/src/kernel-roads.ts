@@ -4,6 +4,7 @@ import {
   ROAD_FIT_WORDS,
   ROAD_FOOTPRINT_WORDS,
   ROAD_MEETING_WORDS,
+  ROAD_REFILL_TILE_WORDS,
   ROAD_REPORT_HEADER_WORDS,
   ROAD_SEGMENT_WORDS,
   ROAD_SNAP_WORDS,
@@ -85,6 +86,25 @@ export class RoadSnaps {
   }
 }
 
+export const NO_REFILL = -1;
+
+export class RefillTiles {
+  count = 0;
+  plate = new Int32Array(FIRST_SNAPS);
+  x = new Int32Array(FIRST_SNAPS);
+  z = new Int32Array(FIRST_SNAPS);
+  rot = new Int32Array(FIRST_SNAPS);
+
+  reserve(count: number): void {
+    if (this.x.length >= count) return;
+    const length = Math.max(count, 2 * this.x.length);
+    this.plate = grownInts(this.plate, length);
+    this.x = grownInts(this.x, length);
+    this.z = grownInts(this.z, length);
+    this.rot = grownInts(this.rot, length);
+  }
+}
+
 export interface RoadHeight {
   readonly fixedYLdu: number | null;
   readonly tablePlates: number;
@@ -158,6 +178,7 @@ export class KernelRoadWorld {
   private readonly roads: KernelRoads;
   private readonly cellKeys = new WeakMap<RoadCellVolumes, number>();
   private nextKey = FIRST_KEY;
+  private readonly refillKeys: number[] = [];
   private readonly dropCells: FinalizationRegistry<number>;
 
   constructor(private readonly kernel: LayoutKernel) {
@@ -459,6 +480,46 @@ export class KernelRoadWorld {
     const words = this.kernel.outSignedWords();
     const at = this.kernel.outAt();
     for (let v = 0; v < count; v++) out[v] = words[at + v] ?? 0;
+  }
+
+  refill(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    lifted: Uint32Array,
+    liftedCount: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    steps: Int32Array,
+    stepCount: number,
+    into: RefillTiles,
+  ): number {
+    const keys = this.refillKeys;
+    keys.length = plates.length;
+    for (let p = 0; p < plates.length; p++) keys[p] = this.cellsKey(plates[p] ?? held);
+    const count = this.kernel.roadsRefill(
+      this.handle,
+      this.cellsKey(held),
+      pose,
+      lifted,
+      liftedCount,
+      keys,
+      steps,
+      stepCount,
+    );
+    into.count = 0;
+    if (count === 0) return NO_REFILL;
+    const words = this.kernel.outSignedWords();
+    const at = this.kernel.outAt();
+    const tiles = (count - 1) / ROAD_REFILL_TILE_WORDS;
+    into.reserve(tiles);
+    for (let t = 0; t < tiles; t++) {
+      const w = at + 1 + t * ROAD_REFILL_TILE_WORDS;
+      into.plate[t] = words[w] ?? 0;
+      into.x[t] = words[w + 1] ?? 0;
+      into.z[t] = words[w + 2] ?? 0;
+      into.rot[t] = words[w + 3] ?? 0;
+    }
+    into.count = tiles;
+    return words[at] ?? NO_REFILL;
   }
 
   footprint(

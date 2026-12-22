@@ -903,6 +903,51 @@ fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stu
     }
 }
 
+const MY_FLOWER_BED: &str = "0 My flower bed: a bare flower stem and two with flowers, one turned
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3741a.dat
+1 2 40 0 0 1 0 0 0 1 0 0 0 1 3741ac01.dat
+1 2 80 0 20 0 0 1 0 1 0 -1 0 0 3741ac01.dat
+";
+const STEM_UNDERSIDE_Y: f64 = -12.0;
+const MY_BASEPLATE_WITH_A_STEM_BESIDE_IT: &str =
+    "0 My baseplate with a flower stem on the table beside it
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 2 410 -8 10 1 0 0 0 1 0 0 0 1 3741a.dat
+";
+const BASEPLATE_TOP_Y: f64 = 0.0;
+
+#[test]
+fn flower_stems_whose_studs_sit_a_plate_and_a_half_up_rest_on_the_anti_studs_under_them_not_on_the_table_plane(
+) {
+    let bench = Bench::new();
+    for (model, text) in [
+        ("3741a.dat", one("3741a.dat")),
+        ("3741ac01.dat", one("3741ac01.dat")),
+        ("my flower bed", MY_FLOWER_BED.to_string()),
+    ] {
+        let StandingCells { cells, stands_on } = bench.standing_cells(&text);
+        assert_eq!(cells.bottom_y, STEM_UNDERSIDE_Y, "{model}");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
+        assert_eq!(
+            footing, stands_on,
+            "{model}: each stem stands on its anti-stud"
+        );
+    }
+    let beside = bench
+        .standing_cells(MY_BASEPLATE_WITH_A_STEM_BESIDE_IT)
+        .cells;
+    assert_eq!(
+        beside.bottom_y, BASEPLATE_TOP_Y,
+        "a baseplate at the underside still rests on the table plane with a stem beside it"
+    );
+}
+
 #[test]
 fn a_whole_minifig_seats_on_its_own_connectors_the_same_way_wherever_its_file_puts_its_origin() {
     let figure = section(

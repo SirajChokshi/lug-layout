@@ -61,6 +61,7 @@ async function startedLoop(): Promise<StartedLoop> {
     { frame: nothing, resize: nothing },
     { pollCamera: nothing },
     { refresh: nothing },
+    { refresh: nothing },
   );
   let publications = 0;
   loop.subscribeStats(() => {

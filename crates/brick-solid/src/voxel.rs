@@ -397,6 +397,7 @@ mod tests {
             framed: false,
             seat_offset: [0.0, 0.0],
             base_studs: None,
+            seats_at_underside: false,
         };
         let grid = voxelize(&[part], &lattice, &HashSet::new()).expect("voxelizes");
         assert_eq!(grid.origin, [30, 0, -30]);

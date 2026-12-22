@@ -1,3 +1,4 @@
+import type { Reason } from "@brr/schema/outcome";
 import { expect, it } from "vitest";
 import type { FillView } from "./fill-tool.ts";
 import {
@@ -15,6 +16,7 @@ import type {
   HoverRefusalHit,
   PlacedModelView,
   PlacementHover,
+  SeamShortfall,
 } from "./placement-hover.ts";
 
 const TECHNIC_HOLE: ConnectorKindView = {
@@ -518,6 +520,70 @@ it("marks the ghost precise when the hover was searched in precise mode, settled
     { tone: null, hit: null, blockers: [], precise: true },
     { tone: "fits", hit: null, blockers: [], precise: false },
   ]);
+});
+
+function graded(view: PlacementView) {
+  const { tone, lines, ghost } = read(view);
+  return { tone, lines, ghost: ghost?.tone };
+}
+
+const END_SHORT: Reason = {
+  code: "brick-track:end-short",
+  subjects: [{ kind: "lug:track-piece", id: "1", name: "Train Track 6 Studs Wide Straight" }],
+  count: 1,
+};
+
+function shortfall(fields: Partial<SeamShortfall>): SeamShortfall {
+  return {
+    partner: PINNED,
+    pinsMet: 0,
+    pinPlaces: 0,
+    endsMissed: 0,
+    missAlongLdu: 0,
+    missAsideLdu: 0,
+    missPlates: 0,
+    ...fields,
+  };
+}
+
+it("grades a held model whose pins meet only some of a neighbour's pin places, or whose track misses a neighbour's or the laid track, as needing a look on the chip and the ghost, and says how many pins meet along which model and how far the track misses", () => {
+  const partly = hover({
+    mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 1, [PINNED])],
+    seam: [shortfall({ pinsMet: 1, pinPlaces: 2 })],
+  });
+  const aside = hover({
+    trackEnds: 2,
+    trackJoins: 0,
+    seam: [shortfall({ endsMissed: 1, missAsideLdu: 20, missPlates: 1 })],
+  });
+  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: END_SHORT });
+
+  expect({ partly: graded(partly), aside: graded(aside), short: graded(short) }).toEqual({
+    partly: {
+      tone: "warns",
+      lines: [
+        "1 pin hole lines up flush with custom-modular-pinned, 1 pin goes in",
+        "Pins meet at 1 of 2 places along custom-modular-pinned",
+      ],
+      ghost: "warns",
+    },
+    aside: {
+      tone: "warns",
+      lines: [
+        "track joins at 0 of 2 ends",
+        "its track misses custom-modular-pinned's track by 1 stud aside and 1 plate lower",
+      ],
+      ghost: "warns",
+    },
+    short: {
+      tone: "warns",
+      lines: [
+        "track joins at 0 of 2 ends",
+        "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
+      ],
+      ghost: "warns",
+    },
+  });
 });
 
 function read(view: PlacementView) {

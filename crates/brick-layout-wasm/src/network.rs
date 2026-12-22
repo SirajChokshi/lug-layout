@@ -25,7 +25,7 @@ const AMONG_OWNER: u32 = 0;
 
 pub struct Network {
     pub(crate) index: TrackNetwork,
-    held: Option<HeldTrack>,
+    pub(crate) held: Option<HeldTrack>,
     held_ends: Vec<HeldEnd>,
     poses: Vec<LatticePose>,
     mates: Vec<Mate>,
@@ -77,7 +77,7 @@ pub(crate) fn position_of(words: &[u32]) -> Option<Position> {
     Some(zeta_of(words)?.map(i128::from))
 }
 
-fn pose_of(words: &[u32]) -> Option<Pose16> {
+pub(crate) fn pose_of(words: &[u32]) -> Option<Pose16> {
     let heading = *words.get(POSITION_WORDS)?;
     Some(Pose16::new(zeta_of(words)?, i64::from(signed(heading))))
 }

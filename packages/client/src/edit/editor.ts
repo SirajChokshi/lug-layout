@@ -120,6 +120,7 @@ import {
   type ModelConnectors,
   type RealElementsDescription,
   ASSEMBLY_ROOT,
+  type ModelAssembly,
   NO_NODE,
   SOLID_BOX_FLOATS,
   type TrainBlock,
@@ -128,6 +129,7 @@ import {
   type TrainClearanceGap,
   type PartInstances,
   type TrackEndFinder,
+  type ConnectionSolver,
   rulerSpan,
   type TrackEnd,
   type UnloadedPoint,
@@ -139,6 +141,8 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
+  NO_REFILL,
+  RefillTiles,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -267,6 +271,7 @@ import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import { inheritedColorOf } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
 import { ldrawColorOf, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
@@ -284,6 +289,7 @@ import {
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
   TRACK_END_FINDER,
+  CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -360,6 +366,7 @@ import {
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { withStreetMarks } from "./held-streets.ts";
+import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -372,6 +379,7 @@ import {
   type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
+  type SeamShortfall,
   type PlacementMode,
   type TrackMissed,
 } from "./placement-hover.ts";
@@ -458,7 +466,7 @@ import {
   posedBoxInto,
   writePosedWorldBox,
   type MutableWorldBox,
-  posedSeatsStudAt,
+  posedStudAt,
   writePosedPartBoxes,
   NO_PART_HIT,
   topBoxesOf,
@@ -900,6 +908,8 @@ interface QueuedClick extends QueuedPlacement {
 
 type FarTierStatus = "loading" | "ready" | "unavailable";
 
+type LiftSupport = SupportModel & Pick<PlacedModel, "seatsStudAt">;
+
 interface RampDump {
   readonly part: string;
   readonly x: number;
@@ -1267,6 +1277,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
@@ -1805,6 +1816,7 @@ interface GroupPlacement extends GroupTargets {
   readonly refusal: RefusedClick | null;
   readonly waits: boolean;
   readonly lifts?: ReadonlyArray<PlacedModel>;
+  readonly refill?: ReadonlyArray<PlacementRequest>;
 }
 
 interface QueuedGroupCommit {
@@ -2280,6 +2292,28 @@ class LiftOffered implements LiftOffer {
   pose: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   lifts: ReadonlyArray<PlacedModelView> = [];
   withheld: Reason | null = null;
+  refills = 0;
+  waits = false;
+}
+
+interface RefillPlates {
+  readonly catalogSize: number;
+  readonly placeables: ReadonlyArray<Placeable>;
+  readonly volumes: ReadonlyArray<FrozenVolumes>;
+}
+
+interface LiftedClick {
+  readonly lifted: ReadonlyArray<PlacedModel>;
+  readonly refill: ReadonlyArray<PlacementRequest>;
+}
+
+const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
+const THINNEST_PLATES = 1;
+
+function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
+  if (a.size !== b.size) return false;
+  for (let i = 0; i < a.size; i++) if (!b.hasOwner(a.ownerAt(i))) return false;
+  return true;
 }
 
 interface OwnerSource {
@@ -2591,6 +2625,15 @@ interface PiecesOut {
 interface WholeFile {
   readonly whole: Placeable;
   readonly offset: FileOffset;
+}
+
+function shallowestNamed(assembly: ModelAssembly, name: string): number | undefined {
+  const queue = [ASSEMBLY_ROOT];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    if (next !== ASSEMBLY_ROOT && assembly.nameOf(next) === name) return next;
+    queue.push(...assembly.children(next));
+  }
+  return undefined;
 }
 
 function pieceSpecOf(id: string): PieceSpec {
@@ -3686,11 +3729,17 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pierGround = new PierGround({
     touching: (box, out) => this.placed.touching(box, out),
   });
-  private readonly liftSupportModels: SupportModel[] = [];
+  private readonly liftSupportModels: LiftSupport[] = [];
   private readonly liftPlateBoxes = new Map<number, Float64Array>();
   private readonly liftPartBoxes = new Map<number, Float64Array>();
   private readonly kernelRoads = new KernelRoads({ topBoxesOf });
   private readonly liftCover = new LiftVerdicts(this.kernelRoads.worldOf);
+  private readonly liftRefill = new LiftVerdicts(this.kernelRoads.worldOf);
+  private readonly refillTiles = new RefillTiles();
+  private readonly refillPlateCache = new WeakMap<Placeable, RefillPlates>();
+  private readonly refillLoads = new WeakMap<Placeable, "loading" | "settled">();
+  private refillPending = false;
+  private refillAwaited = false;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
   private liftNearbyCount = 0;
@@ -3953,7 +4002,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
       placeable !== null &&
-      posedSeatsStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu)
+      posedStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu, "seats")
     );
   };
   private readonly probeTakesStud: StudTakeProbe = (x16, z16, y16, maleShape) => {
@@ -4042,6 +4091,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private readonly heldSeam: HeldSeam;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
   private readonly carriedAim: ConnectorAim = {
     xLdu: 0,
@@ -4173,7 +4223,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
+    @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
   ) {
+    this.heldSeam = new HeldSeam(solver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -4195,6 +4247,7 @@ export class Editor implements IEditor, IEditedWorld {
       RESTS_ON_TABLE_Y_PLATES,
       this.planTrack,
       this.trackBridges,
+      () => this.layoutKernel.kernel,
     );
     this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
     plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
@@ -5862,7 +5915,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pushUnsupported(): void {
     const unsupported = this.trackWorld.unsupported();
-    this.plans.setUnsupported(unsupported.laid, this.facts.unsupported, unsupported.carriers);
+    this.plans.setUnsupported(
+      unsupported.laid,
+      this.facts.unsupported,
+      unsupported.carriers,
+      this.facts.heldByUnheld,
+    );
   }
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
@@ -6015,6 +6073,35 @@ export class Editor implements IEditor, IEditedWorld {
     const added = await this.session.addModelFile(file, "quiet");
     if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
     return added;
+  }
+
+  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const refId = this.catalog.itemRefId(set);
+    if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
+    const file = await this.wholeFileOf(await this.catalog.load(refId));
+    if (typeof file === "string") return { kind: "refused", reason: file };
+    const assembly = this.catalog.assembly(file.whole);
+    const node = shallowestNamed(assembly, submodel);
+    if (node === undefined) {
+      return { kind: "refused", reason: `${file.whole.label} places no ${submodel}` };
+    }
+    const piece = await this.catalog.piece(file.whole, {
+      keep: assembly.tokenOf(node),
+      without: [],
+      seat: "own",
+    });
+    if (piece.kind === "refused") return piece;
+    if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
+    this.listPiece(piece.placeable.id);
+    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    return { kind: "added", item: piece.placeable.id };
+  }
+
+  private listPiece(id: string): void {
+    const view = this.catalog.itemView(id);
+    if (view === undefined || this.state.catalog.some((item) => item.id === id)) return;
+    this.catalogItems = [...this.catalogItems, view];
+    this.update({ catalog: [...this.state.catalog, view] });
   }
 
   prepareModelFile(file: ModelFileInput): void {
@@ -6377,6 +6464,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { ref, color } of placed) {
       const target = this.catalog.resolveRef(ref, color);
       if (target) refIds.add(target.refId);
+      if (this.catalog.itemView(ref)?.listing?.kind === "assembly") this.listPiece(ref);
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
@@ -7442,6 +7530,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
+      seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -7529,10 +7618,13 @@ export class Editor implements IEditor, IEditedWorld {
     const tops = partTopsLdu(placeable);
     const baseTopLdu = tops[BASE_TOP] ?? 0;
     const topLdu = tops[HIGHEST_TOP] ?? 0;
-    if (window.cells === 0 || topLdu <= baseTopLdu) {
+    if (topLdu <= baseTopLdu) {
       return this.offerOf(pose, this.liftUnder(placeable, connected, pose, this.cursorLift));
     }
-    const across = 2 * window.cells + 1;
+    if (window.cells === 0) {
+      const lift = this.liftUnder(placeable, connected, pose, this.cursorLift);
+      return this.refilledOffer(placeable, connected, pose, lift, window, 0);
+    }
     const steps = this.measureLiftCover(placeable, connected, pose, window, baseTopLdu);
     let cursorLift: LiftUnder | undefined;
     if (this.mayLiftCleanly(CURSOR_LIFT_STEP)) {
@@ -7542,31 +7634,220 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     for (let s = 0; s < steps; s++) {
-      const step = this.liftSteps[s] ?? 0;
-      const dz = (step % across) - window.cells;
-      const dx = (Math.floor(step / across) % across) - window.cells;
       if (!this.mayLiftCleanly(s + 1)) continue;
-      const at = this.liftStepPose;
-      at.x = pose.x + dx * STUD_LDU;
-      at.z = pose.z + dz * STUD_LDU;
-      at.yPlates = pose.yPlates;
-      at.rot = pose.rot;
+      const at = this.liftStepAt(pose, s, window);
       const clean = this.liftUnder(placeable, connected, at, this.stepLift);
       if (clean.kind === "lifts" && this.liftCovered(clean.lifted, s + 1)) {
         return this.offerOf(at, clean);
       }
     }
-    return this.offerOf(
+    return this.refilledOffer(
+      placeable,
+      connected,
       pose,
-      cursorLift === undefined
-        ? this.liftUnder(placeable, connected, pose, this.cursorLift)
-        : cursorLift,
+      cursorLift ?? this.liftUnder(placeable, connected, pose, this.cursorLift),
+      window,
+      steps,
     );
   }
 
-  private offerOf(pose: LatticePose, lift: LiftUnder): LiftOffer {
+  private refilledOffer(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    lift: LiftUnder,
+    window: PlacementWindow,
+    steps: number,
+  ): LiftOffer {
+    if (lift.kind !== "lifts") return this.offerOf(pose, lift);
+    const refill = this.liftRefill;
+    refill.begin();
+    refill.step(0, 0);
+    for (let s = 0; s < steps; s++) {
+      const at = this.liftStepAt(pose, s, window);
+      refill.step((at.x - pose.x) / STUD_LDU, (at.z - pose.z) / STUD_LDU);
+    }
+    this.refillPending = false;
+    const found = this.refillUnder(connected, pose, lift.lifted);
+    if (found > 0) {
+      const at = this.liftStepAt(pose, found - 1, window);
+      const moved = this.liftUnder(placeable, connected, at, this.stepLift);
+      if (moved.kind === "lifts" && sameLifted(moved.lifted, lift.lifted)) {
+        const shifted = this.offerOf(at, moved);
+        shifted.refills = this.refillTiles.count;
+        return shifted;
+      }
+    }
+    const offer = this.offerOf(pose, lift);
+    offer.waits = found === NO_REFILL && this.refillPending;
+    if (found === 0) offer.refills = this.refillTiles.count;
+    return offer;
+  }
+
+  private liftStepAt(pose: LatticePose, s: number, window: PlacementWindow): LatticePose {
+    const across = 2 * window.cells + 1;
+    const step = this.liftSteps[s] ?? 0;
+    const at = this.liftStepPose;
+    at.x = pose.x + ((Math.floor(step / across) % across) - window.cells) * STUD_LDU;
+    at.z = pose.z + ((step % across) - window.cells) * STUD_LDU;
+    at.yPlates = pose.yPlates;
+    at.rot = pose.rot;
+    return at;
+  }
+
+  private refillUnder(connected: Connected, pose: LatticePose, lifted: LiftedModels): number {
+    const plates = this.refillPlatesUnder(lifted);
+    if (plates === null) return NO_REFILL;
+    const refill = this.liftRefill;
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (!model) return NO_REFILL;
+      const { x, z, rot } = model.handle;
+      refill.footprint(this.volumesOf(model.placeable), x, z, rot);
+    }
+    return refill.refill(
+      connected.volumes,
+      pose.x,
+      pose.z,
+      pose.rot,
+      plates.volumes,
+      this.refillTiles,
+    );
+  }
+
+  private refillPlatesUnder(lifted: LiftedModels): RefillPlates | null {
+    const first = lifted.modelAt(0);
+    if (!first) return null;
+    const { layer, yPlates } = first.handle;
+    const { heightPlates } = first.placeable.cells;
+    const colour = this.plateColourOf(first.placeable);
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (
+        model?.placeable.parts.count !== 1 ||
+        model.placeable.cells.heightPlates !== heightPlates ||
+        this.plateColourOf(model.placeable) !== colour ||
+        model.handle.layer !== layer ||
+        model.handle.yPlates !== yPlates
+      ) {
+        return null;
+      }
+    }
+    const plates = this.refillPlatesOf(first.placeable);
+    if (plates === null) {
+      this.refillPending = true;
+      this.refillAwaited = true;
+    }
+    return plates;
+  }
+
+  private prepareRefill(placeable: Placeable): void {
+    if (placeable.parts.count === 1 && placeable.cells.heightPlates <= THINNEST_PLATES) {
+      this.refillPlatesOf(placeable);
+    }
+  }
+
+  private refillPlatesOf(plate: Placeable): RefillPlates | null {
+    const catalog = this.catalog.placeables();
+    const known = this.refillPlateCache.get(plate);
+    if (known?.catalogSize === catalog.length) return known;
+    return this.gatherRefillPlates(plate, catalog);
+  }
+
+  private gatherRefillPlates(
+    plate: Placeable,
+    catalog: ReadonlyArray<Placeable | null>,
+  ): RefillPlates | null {
+    const colour = this.plateColourOf(plate);
+    const { heightPlates } = plate.cells;
+    const placeables: Placeable[] = [];
+    const starting: Placeable[] = [];
+    let loading = false;
+    for (const placeable of catalog) {
+      if (
+        placeable?.parts.count !== 1 ||
+        placeable.cells.heightPlates !== heightPlates ||
+        this.plateColourOf(placeable) !== colour
+      ) {
+        continue;
+      }
+      if (this.connectorTables.loaded(placeable)) {
+        placeables.push(placeable);
+        continue;
+      }
+      const load = this.refillLoads.get(placeable);
+      if (load === undefined) starting.push(placeable);
+      loading ||= load !== "settled";
+    }
+    if (starting.length > 0) this.loadRefillPlates(starting);
+    if (loading) return null;
+    const plates = {
+      catalogSize: catalog.length,
+      placeables,
+      volumes: placeables.map((placeable) => this.volumesOf(placeable)),
+    };
+    this.refillPlateCache.set(plate, plates);
+    return plates;
+  }
+
+  private loadRefillPlates(plates: ReadonlyArray<Placeable>): void {
+    for (const plate of plates) this.refillLoads.set(plate, "loading");
+    void Promise.allSettled(plates.map((plate) => this.connectorTables.load(plate))).then(() => {
+      for (const plate of plates) this.refillLoads.set(plate, "settled");
+      this.refillLoaded();
+    });
+  }
+
+  private plateColourOf(placeable: Placeable): number {
+    return this.catalog.colors().codeAt(placeable.parts.colorIndex[0] ?? 0);
+  }
+
+  private refillLoaded(): void {
+    if (!this.refillAwaited) return;
+    this.refillAwaited = false;
+    const gesture = this.gesture;
+    if (gesture?.kind === "move" || gesture?.kind === "paste") {
+      this.query.leave();
+      this.proposeHeld(gesture);
+    } else if (this.active && this.hovering) {
+      this.query.leave();
+      this.rehover();
+    }
+    this.replayShapesWaits();
+  }
+
+  private refillRequests(lifted: LiftedModels): ReadonlyArray<PlacementRequest> {
+    const first = lifted.modelAt(0);
+    const plates = this.refillPlatesUnder(lifted);
+    if (!first || !plates) return NO_REFILL_REQUESTS;
+    const tiles = this.refillTiles;
+    const requests: PlacementRequest[] = [];
+    for (let t = 0; t < tiles.count; t++) {
+      const plate = plates.placeables[tiles.plate[t] ?? -1];
+      const refId = plate ? this.catalog.itemRefId(plate.id) : null;
+      if (!plate || refId === null) return NO_REFILL_REQUESTS;
+      requests.push({
+        placement: null,
+        to: {
+          refId,
+          colorId: plate.worldColor,
+          x: tiles.x[t] ?? 0,
+          z: tiles.z[t] ?? 0,
+          yPlates: first.handle.yPlates,
+          rot: tiles.rot[t] ?? 0,
+          layer: first.handle.layer,
+          group: null,
+        },
+      });
+    }
+    return requests;
+  }
+
+  private offerOf(pose: LatticePose, lift: LiftUnder): LiftOffered {
     const offer = this.liftOffered;
     offer.pose = pose;
+    offer.refills = 0;
+    offer.waits = false;
     switch (lift.kind) {
       case "lifts":
         offer.lifts = this.liftViews.of(lift.lifted, lift.lifted.size, this.viewOfPlaced);
@@ -7815,7 +8096,7 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private seatsAfterLift(held: SupportModel, lifted: LiftedModels): SeatsAfter {
+  private seatsAfterLift(held: LiftSupport, lifted: LiftedModels): SeatsAfter {
     for (let i = 0; i < lifted.size; i++) {
       const plate = lifted.modelAt(i);
       if (!plate) continue;
@@ -7839,7 +8120,7 @@ export class Editor implements IEditor, IEditedWorld {
   private seatAfter(
     parts: Float64Array,
     b: number,
-    held: SupportModel,
+    held: LiftSupport,
     lifted: LiftedModels,
   ): "kept" | "lost" | "pending" {
     const x0 = parts[b] ?? 0;
@@ -8225,6 +8506,31 @@ export class Editor implements IEditor, IEditedWorld {
   private placedConnectorsOf(owner: number): ModelConnectors | null {
     const model = this.searchModels.get(owner);
     return model ? this.connectedOf(model.placeable).model : null;
+  }
+
+  private seamShortfalls(
+    model: ModelConnectors,
+    pose: LatticePose,
+    except: number | null,
+  ): ReadonlyArray<SeamShortfall> {
+    const seam = this.heldSeam.read(model, pose, except);
+    const shortfalls: SeamShortfall[] = [];
+    for (let row = 0; row < seam.count; row++) {
+      const pinsMet = seam.met[row] ?? 0;
+      const pinPlaces = seam.places[row] ?? 0;
+      const endsMissed = seam.endsMissed[row] ?? 0;
+      if (pinsMet >= pinPlaces && endsMissed === 0) continue;
+      shortfalls.push({
+        partner: this.placedViewOf(seam.owner[row] ?? 0),
+        pinsMet,
+        pinPlaces,
+        endsMissed,
+        missAlongLdu: seam.missAlongLdu[row] ?? 0,
+        missAsideLdu: seam.missAsideLdu[row] ?? 0,
+        missPlates: seam.missPlates[row] ?? 0,
+      });
+    }
+    return shortfalls;
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {
@@ -9490,12 +9796,13 @@ export class Editor implements IEditor, IEditedWorld {
   private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
     const source = this.catalog.modelSource(placeable);
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
-    const bytes = await pinnedSourceBytes(source);
-    if (typeof bytes === "string") return bytes;
-    const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
-    const copy = setCopyRef(source.sha256, source.model);
-    return this.catalog.wholeFile(copy, placeable.worldColor);
+    if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
+      const bytes = await pinnedSourceBytes(source);
+      if (typeof bytes === "string") return bytes;
+      const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+      if (added.kind === "refused") return added.reason;
+    }
+    return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);
   }
 
   private refusedForChild(verb: string): boolean {
@@ -10227,17 +10534,34 @@ export class Editor implements IEditor, IEditedWorld {
 
   private liftedFor(
     placeable: Placeable,
-    { pose, lifts }: PlacementHover,
-  ): ReadonlyArray<PlacedModel> | null {
-    if (lifts.length === 0) return NO_LIFTED;
-    const lift = this.liftUnder(placeable, this.connectedOf(placeable), pose, this.stepLift);
-    return lift.kind === "lifts" ? [...lift.lifted.values()] : null;
+    { pose, lifts, refills }: PlacementHover,
+  ): LiftedClick | null {
+    if (lifts.length === 0) return { lifted: NO_LIFTED, refill: NO_REFILL_REQUESTS };
+    const connected = this.connectedOf(placeable);
+    const lift = this.liftUnder(placeable, connected, pose, this.stepLift);
+    if (lift.kind !== "lifts") return null;
+    const lifted = [...lift.lifted.values()];
+    if (refills === undefined) return { lifted, refill: NO_REFILL_REQUESTS };
+    return { lifted, refill: this.refillAt(connected, pose, lift.lifted) ?? NO_REFILL_REQUESTS };
+  }
+
+  private refillAt(
+    connected: Connected,
+    pose: LatticePose,
+    lifted: LiftedModels,
+  ): ReadonlyArray<PlacementRequest> | null {
+    this.liftRefill.begin();
+    this.liftRefill.step(0, 0);
+    this.refillPending = false;
+    const found = this.refillUnder(connected, pose, lifted);
+    if (found === 0) return this.refillRequests(lifted);
+    return found === NO_REFILL && this.refillPending ? null : NO_REFILL_REQUESTS;
   }
 
   private placeAt(
     placeable: Placeable,
     pose: LatticePose,
-    lifted: ReadonlyArray<PlacedModel>,
+    { lifted, refill }: LiftedClick,
     eventTimeMs: number,
     seated: ReadonlyArray<PlacementPose>,
   ): void {
@@ -10256,7 +10580,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
-    const requests = [...lifts, { placement: null, to }, ...pinned];
+    const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
     this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
   }
 
@@ -10514,6 +10838,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!placeable || this.seenEarlier(added, i, placeable)) continue;
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
       if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
         this.studChecks.add(placeable);
         studCheckAdded = true;
@@ -11605,7 +11930,7 @@ export class Editor implements IEditor, IEditedWorld {
       coloursOf: (id) => {
         const { placeable, handle, box } = modelOf(id);
         return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
-          ldrawColorOf(colours, code === INHERIT_COLOR ? placeable.worldColor : code),
+          ldrawColorOf(colours, code === INHERIT_COLOR ? inheritedColorOf(placeable) : code),
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
@@ -13233,7 +13558,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private withGroupLift(
-    held: HeldGroup,
+    held: GroupEdit,
     targets: GroupTargets,
     placed: GroupPlacement,
   ): GroupPlacement {
@@ -13257,24 +13582,32 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private liftedGroup(held: HeldGroup, targets: GroupTargets): GroupLift {
+  private liftedGroup(held: GroupEdit, targets: GroupTargets): GroupLift {
     const withheld = this.heldSearchIds(held.exempt);
     const lifted = this.groupLifted;
     lifted.clear();
+    let refill = NO_REFILL_REQUESTS;
+    let waits = false;
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets.modelPoses[index];
       if (!member || !target || !this.connectorTables.loaded(member.placeable))
         return NO_GROUP_LIFT;
+      const connected = this.connectedOf(member.placeable);
       const lift = this.liftUnder(
         member.placeable,
-        this.connectedOf(member.placeable),
+        connected,
         target,
         this.groupLiftUnder,
         withheld,
       );
       if (lift.kind === "withheld") return lift;
       if (lift.kind !== "lifts") continue;
+      if (held.models.length === 1 && held.pieces.length === 0) {
+        const laid = this.refillAt(connected, target, lift.lifted);
+        waits = laid === null;
+        refill = laid ?? NO_REFILL_REQUESTS;
+      }
       for (let i = 0; i < lift.lifted.size; i++) {
         const model = lift.lifted.modelAt(i);
         if (model) lifted.add(model);
@@ -13291,7 +13624,10 @@ export class Editor implements IEditor, IEditedWorld {
     const edit = { ...held, exempt, placedRoads: this.roadsWithout(exempt) };
     const refusal = this.groupRefusal(edit, targets);
     return refusal === null
-      ? { kind: "lifted", placement: { ...targets, refusal, waits: false, lifts: [...lifted] } }
+      ? {
+          kind: "lifted",
+          placement: { ...targets, refusal, waits, lifts: [...lifted], refill },
+        }
       : NO_GROUP_LIFT;
   }
 
@@ -13389,6 +13725,8 @@ export class Editor implements IEditor, IEditedWorld {
       pose: { x: target.x, z: target.z, yPlates: target.yPlates, rot: target.rot },
       refusal: placement.refusal?.reason ?? null,
       lifts: (placement.lifts ?? []).map(modelView),
+      refills: placement.refill?.length ?? 0,
+      waits: placement.waits,
       group: placement,
     };
   }
@@ -14238,7 +14576,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.queuedGroup = null;
     if (!this.state.readOnly && !this.gesture) {
       const { kind, edit, targets, eventTimeMs, refused, pivot, kitName } = queued;
-      const placement = this.placeGroup(edit, targets, false);
+      const placement = this.withGroupLift(edit, targets, this.placeGroup(edit, targets, false));
       this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName);
     }
     this.settleQueuedClick();
@@ -14687,6 +15025,10 @@ export class Editor implements IEditor, IEditedWorld {
     } else {
       this.dropQueuedGroup();
     }
+    if (placement.waits && !placement.refusal) {
+      this.showSelection();
+      return;
+    }
     if (placement.refusal) {
       this.showSelection();
       if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
@@ -14717,7 +15059,7 @@ export class Editor implements IEditor, IEditedWorld {
       const tagged = this.asNewPlacement(to, group);
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
-    const requests = [...lifts, ...moves];
+    const requests = [...lifts, ...moves, ...(placement.refill ?? NO_REFILL_REQUESTS)];
     const change = this.trackChange(
       edit.pieces,
       placement.piecePoses,
@@ -15759,6 +16101,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const placeable of new Set(added.map((model) => model.placeable))) {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
     }
     const placed = new Set(placements);
     const trainsIn = new Set(consists);

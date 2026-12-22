@@ -99,7 +99,7 @@ test("the library search controls a list that's on the page, while browsing and 
   expect(await controlled()).toBe(1);
 });
 
-test("the Scroll select, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
+test("the Zoom menu button, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -115,14 +115,14 @@ test("the Scroll select, Play's Throttle and its camera buttons show the keyboar
   await editor.placeAt(LOCOMOTIVE, { x: 0, z: 0 });
   await editor.escape();
   await editor.startPlay();
-  const scroll = page.locator(".view-scroll select");
+  const zoom = page.getByRole("button", { name: "Zoom", exact: true });
   const throttle = page.locator(".play-throttle input");
   const cameraButton = page.locator('.play-camera [data-camera="free"]');
 
-  await page.locator('button[title^="Zoom in"]').focus();
+  await page.locator('[data-action="toggle-showcase"]').focus();
   await page.keyboard.press("Tab");
-  await expect(scroll).toBeFocused();
-  const scrollRing = await ringOf(scroll);
+  await expect(zoom).toBeFocused();
+  const zoomRing = await ringOf(zoom);
   await page.locator(".play-drive button").first().focus();
   await page.keyboard.press("Shift+Tab");
   await expect(throttle).toBeFocused();
@@ -132,8 +132,8 @@ test("the Scroll select, Play's Throttle and its camera buttons show the keyboar
   await expect(cameraButton).toBeFocused();
   const cameraRing = await ringOf(cameraButton);
 
-  expect({ scrollRing, throttleRing, cameraRing }).toEqual({
-    scrollRing: FOCUS_RING,
+  expect({ zoomRing, throttleRing, cameraRing }).toEqual({
+    zoomRing: FOCUS_RING,
     throttleRing: FOCUS_RING,
     cameraRing: FOCUS_RING,
   });

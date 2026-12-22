@@ -105,6 +105,7 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB } from "../design-tokens.ts";
+import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -163,7 +164,7 @@ import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.t
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
 import { HATCHED, SOLID } from "./hatch.ts";
-import { PlanSelection } from "./plan-selection.ts";
+import { PLAN_BLOCKER_STYLE, PLAN_SELECTION_STYLE, PlanSelection } from "./plan-selection.ts";
 import {
   CUE_FITS_SRGB,
   CUE_REFUSED_SRGB,
@@ -361,6 +362,7 @@ const SELECTION_STROKE: StrokeStyle = {
   haloPx: 5,
   corePx: 2.5,
 };
+const BLOCKER_STROKE: StrokeStyle = { ...SELECTION_STROKE, coreSrgb: CUE_REFUSED_SRGB };
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -377,7 +379,6 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
-const BLOCKER_COLOR = 0xe0202a;
 const NO_BLOCKER_BOXES: ReadonlyArray<WorldBox> = [];
 
 function sameWorldBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
@@ -995,6 +996,16 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
 
 type DrawnState = Exclude<ShownState, "hidden">;
 
+const sphereScratch = new Float64Array(SPHERE_DOUBLES);
+
+function sphereValues(sphere: Sphere): Float64Array {
+  sphereScratch[0] = sphere.center.x;
+  sphereScratch[1] = sphere.center.y;
+  sphereScratch[2] = sphere.center.z;
+  sphereScratch[3] = sphere.radius;
+  return sphereScratch;
+}
+
 class SwapColumns {
   readonly nearGeometry: Array<BufferGeometry | null> = [];
   readonly nearMaterial: Array<Material | null> = [];
@@ -1044,6 +1055,12 @@ class SwapColumns {
       this.shellGeometry[row] = geometry;
       this.shellMaterial[row] = material;
     }
+  }
+
+  holdSpheres(row: number, group: ChunkGroup): void {
+    const at = row * MESH_SPHERE_DOUBLES;
+    if (this.nearGeometry[row]) group.holdSphere(this.boundingSpheres, at);
+    if (this.shellGeometry[row]) group.holdSphere(this.boundingSpheres, at + SPHERE_DOUBLES);
   }
 
   show(row: number, mesh: Mesh, sphere: Sphere | null, tier: ChunkTier, studs: boolean): void {
@@ -1132,7 +1149,7 @@ class ChunkRecord {
   minZ = 0;
   maxZ = 0;
   swaps: SwapColumns | undefined = undefined;
-  readonly group = new Group();
+  readonly group = new ChunkGroup();
   readonly rows = new PooledMeshRows();
   readonly meshes: Array<ColorIndexedMesh | StudMesh> = [];
   readonly swapColumns = new SwapColumns();
@@ -1188,6 +1205,21 @@ class ChunkRecord {
 
   dispose(): void {
     for (let row = 0; row < this.meshCount; row++) this.meshes[row]?.dispose();
+  }
+
+  boxRows(): void {
+    const group = this.group;
+    group.rowBox.makeEmpty();
+    for (let row = 0; row < this.meshCount; row++) {
+      const mesh = this.meshes[row];
+      const sphere = mesh?.boundingSphere;
+      if (!mesh?.frustumCulled || (!this.swaps && !sphere)) {
+        group.rowBox.makeEmpty();
+        return;
+      }
+      if (this.swaps) this.swaps.holdSpheres(row, group);
+      else if (sphere) group.holdSphere(sphereValues(sphere), 0);
+    }
   }
 
   retireRows(retired: RetiredRows): void {
@@ -1455,7 +1487,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     depthTest: false,
   });
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
-  private readonly planSelection = new PlanSelection();
+  private readonly planSelection = new PlanSelection(PLAN_SELECTION_STYLE);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -1485,11 +1517,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private issueObjects: Anchored[] = [];
   private blockerObjects: Anchored[] = [];
   private shownBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
-  private readonly blockerEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly blockerMaterial = new LineBasicNodeMaterial({
-    color: BLOCKER_COLOR,
-    depthTest: false,
-  });
+  private readonly blockerStrokes = new BoxStrokes(BLOCKER_STROKE, ISSUE_RENDER_ORDER);
+  private readonly blockerStroke = (): Group => this.blockerStrokes.box();
+  private readonly planBlockers = new PlanSelection(PLAN_BLOCKER_STYLE);
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
@@ -1522,6 +1552,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private farModelList: FarModelNode[] = [];
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
+  private paletteSrgb: Uint8Array = new Uint8Array(0);
+  private paletteAlpha: Uint8Array = new Uint8Array(0);
   private slotLooks: MaterialLook[] = [OPAQUE_PLASTIC];
   private blendingLooks = new Uint8Array(1);
   private colorLookSlot = new Uint8Array(0);
@@ -1556,6 +1588,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
     ldrawColor: (code) => this.ldrawColor(code),
+    paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
     changed: () => {
@@ -1582,8 +1615,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
     this.selectionStrokes.setPixelRatio(config.pixelRatio);
+    this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
+    renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
     this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
@@ -1904,6 +1939,20 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return color;
   }
 
+  private paletteColor(index: number): LdrawColor {
+    const at = index * COLOR_CHANNELS;
+    this.scratchColor.setRGB(
+      (this.paletteSrgb[at] ?? 0) / 255,
+      (this.paletteSrgb[at + 1] ?? 0) / 255,
+      (this.paletteSrgb[at + 2] ?? 0) / 255,
+      SRGBColorSpace,
+    );
+    return {
+      srgb: this.scratchColor.getHex(SRGBColorSpace),
+      alpha: this.paletteAlpha[index] ?? OPAQUE_ALPHA,
+    };
+  }
+
   private readonly linearColor = (code: number, out: Float32Array): void => {
     this.scratchColor.setHex(this.ldrawColor(code).srgb, SRGBColorSpace);
     out[0] = this.scratchColor.r;
@@ -1988,6 +2037,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private installColors(colors: PaletteColors): void {
     const colorCount = colors.srgb.length / COLOR_CHANNELS;
+    this.paletteSrgb = colors.srgb;
+    this.paletteAlpha = colors.alpha;
     this.linearColors = grainMixed(
       linearFromSrgb(colors.srgb, this.scratchColor),
       linearFromSrgb(colors.grainSrgb, this.scratchColor),
@@ -2859,14 +2910,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
     if (sameWorldBoxes(blockers, this.shownBlockers)) return;
     this.shownBlockers = blockers;
-    this.blockerObjects = this.outlineBoxes(
+    this.blockerObjects = this.fitBoxes(
       this.blockerGroup,
       this.blockerObjects,
       blockers,
-      this.blockerEdges,
-      this.blockerMaterial,
-      ISSUE_RENDER_ORDER,
+      this.blockerStroke,
     );
+    this.planBlockers.set(blockers);
   }
 
   private outlineGhost(ghost: Group, page: InstancePage): void {
@@ -3349,6 +3399,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.showRows();
     if (!swaps) writeNearEdgeIds(record);
     writePageExtent(record, page, this.partBounds);
+    record.boxRows();
     record.group.updateMatrixWorld(true);
   }
 
@@ -3709,6 +3760,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
     for (const anchored of this.hoverObjects) this.positionAnchored(anchored);
     this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
+    this.planBlockers.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -3987,6 +4039,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostHit,
       this.edgeMarkers.group,
       this.planSelection.group,
+      this.planBlockers.group,
       this.trackEndArrows.group,
       this.guides.lines,
       this.noteShapes.fills,
@@ -4002,13 +4055,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.edgeMarkers.group.visible = !flat;
     this.envelope.show(flat);
     this.selectionGroup.visible = !flat;
+    this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);
+    this.planBlockers.show(flat);
     this.plan.root.visible = flat;
     for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);
       this.planSelection.setScale(this.planScale);
+      this.planBlockers.setScale(this.planScale);
     }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     this.showVehiclesFor(flat);

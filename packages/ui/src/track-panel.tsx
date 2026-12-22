@@ -12,7 +12,6 @@ import {
   studsText,
   noFitText,
   type CrossingView,
-  type EditorSnapshot,
   type IEditor,
   type LoopClosureView,
   type TrackBlock,
@@ -26,6 +25,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useId } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
@@ -230,7 +230,7 @@ function commitText(track: TrackView): string {
   }
 }
 
-export function TrackPanel({ snapshot }: { readonly snapshot: EditorSnapshot }) {
+export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
   const { track } = snapshot;
   if (!track || (snapshot.mode !== "track" && track.pieces === 0)) return null;
   const rows: Array<readonly [string, string]> = [
@@ -428,7 +428,7 @@ function TrackBrushRow({
   snapshot,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }) {
   const noteId = useId();
   const drawable = snapshot.trackBrushes.filter((choice) => choice.tool !== null);
@@ -480,7 +480,7 @@ function TrackHeightRows({
   height,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly height: TrackHeightView;
 }) {
   const { drawingPlates, rampPlates } = height;
@@ -666,7 +666,7 @@ export function TrackToolSection({
   snapshot,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }) {
   if (snapshot.mode !== "track") return null;
   const { track } = snapshot;

@@ -14,7 +14,7 @@ use brick_layout::{LayoutPlugin, PartKey, PluginRefusal, RecordFace};
 use brick_plugin::{Described, Descriptor, PluginId};
 
 pub use fit::RoadFit;
-pub use lift::{LiftCover, LiftVerdict};
+pub use lift::{LiftCover, LiftVerdict, RefillTile};
 pub use meeting::{RoadMeeting, Surroundings, NAMED_PARTNERS, UNNAMED_PARTNER};
 pub use network::{CellStatus, RoadNetwork, RoadReport, Segment, Side};
 pub use placed::{CellExtent, RoadPlacement};
