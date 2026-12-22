@@ -320,13 +320,33 @@ fn has_upright_stud(instances: &[LatticeInstance]) -> bool {
     })
 }
 
-fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
-    instances.iter().any(|instance| {
-        instance.receptors.iter().any(|receptor| {
-            downward(instance.matrix.rotate(receptor.axis))
-                && sixteenths(instance.matrix.apply(receptor.origin)[1]) == Some(underside)
-        })
+fn instance_faces_down_at(instance: &LatticeInstance, underside: i64) -> bool {
+    instance.receptors.iter().any(|receptor| {
+        downward(instance.matrix.rotate(receptor.axis))
+            && sixteenths(instance.matrix.apply(receptor.origin)[1]) == Some(underside)
     })
+}
+
+fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
+    instances
+        .iter()
+        .any(|instance| instance_faces_down_at(instance, underside))
+}
+
+fn lowest_y(instance: &LatticeInstance) -> f64 {
+    corners(instance.bounds_min, instance.bounds_max)
+        .iter()
+        .map(|&corner| instance.matrix.apply(corner)[1])
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn every_part_at_underside_faces_down(instances: &[LatticeInstance], underside: i64) -> bool {
+    let mut at_underside = instances
+        .iter()
+        .filter(|instance| sixteenths(lowest_y(instance)) == Some(underside))
+        .peekable();
+    at_underside.peek().is_some()
+        && at_underside.all(|instance| instance_faces_down_at(instance, underside))
 }
 
 fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
@@ -442,7 +462,8 @@ pub fn model_lattice_by(
         );
     }
     let underside = sixteenths(aabb_min[1]);
-    let seats_at_underside = underside.is_some_and(|underside| faces_down_at(instances, underside));
+    let seats_at_underside =
+        underside.is_some_and(|underside| every_part_at_underside_faces_down(instances, underside));
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
         phase_layer_y: layer_y + 0.0,
@@ -461,7 +482,7 @@ pub fn model_lattice_by(
             Some(receptors) if !collides(receptors.phase.phase, receptors.floor_y) => {
                 Ok(lattice(receptors.floor_y, receptors.phase))
             }
-            None if !seats_at_underside => {
+            None if !underside.is_some_and(|underside| faces_down_at(instances, underside)) => {
                 framed_by_origin(instances).ok_or(LatticeError::NoIntegerPhase)
             }
             _ => Err(LatticeError::NoIntegerPhase),

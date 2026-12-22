@@ -909,6 +909,12 @@ const MY_FLOWER_BED: &str = "0 My flower bed: a bare flower stem and two with fl
 1 2 80 0 20 0 0 1 0 1 0 -1 0 0 3741ac01.dat
 ";
 const STEM_UNDERSIDE_Y: f64 = -12.0;
+const MY_BASEPLATE_WITH_A_STEM_BESIDE_IT: &str =
+    "0 My baseplate with a flower stem on the table beside it
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 2 410 -8 10 1 0 0 0 1 0 0 0 1 3741a.dat
+";
+const BASEPLATE_TOP_Y: f64 = 0.0;
 
 #[test]
 fn flower_stems_whose_studs_sit_a_plate_and_a_half_up_rest_on_the_anti_studs_under_them_not_on_the_table_plane(
@@ -933,6 +939,13 @@ fn flower_stems_whose_studs_sit_a_plate_and_a_half_up_rest_on_the_anti_studs_und
             "{model}: each stem stands on its anti-stud"
         );
     }
+    let beside = bench
+        .standing_cells(MY_BASEPLATE_WITH_A_STEM_BESIDE_IT)
+        .cells;
+    assert_eq!(
+        beside.bottom_y, BASEPLATE_TOP_Y,
+        "a baseplate at the underside still rests on the table plane with a stem beside it"
+    );
 }
 
 #[test]
