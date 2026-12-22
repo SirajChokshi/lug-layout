@@ -9,7 +9,6 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
-  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
@@ -45,15 +44,12 @@ interface BomPanelProps {
   readonly ownedParts: IOwnedParts;
   readonly roster: IContributorRoster;
   readonly source: IBomSource;
-  readonly roster: IContributorRoster;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
   readonly thumbnails: IPaletteThumbnails | null;
   readonly defaultOpen?: boolean;
 }
-
-type PanelScopeKind = Exclude<BomScope["kind"], "builder">;
 
 const REGION_FIELDS = ["minX", "minZ", "maxX", "maxZ"] as const;
 type RegionField = (typeof REGION_FIELDS)[number];
@@ -387,7 +383,6 @@ export function BomPanel({
   ownedParts,
   roster,
   source,
-  roster,
   region,
   selectionLabel,
   plans,

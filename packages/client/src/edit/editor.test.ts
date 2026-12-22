@@ -43626,8 +43626,9 @@ describe("names and owners", () => {
     const counted = await container
       .get(BOM_SERVICE)
       .billOfMaterials(editor, { kind: "builder", builder: ada.value });
+    const adasCount = roster.countInventory(ada.value, counted);
     const refusals = [
-      roster.setInventory(ada.value, { name: "Ada's parts", csv: counted.files.rebrickableCsv }),
+      adasCount.issues,
       roster.setInventory(grace.value, {
         name: "grace.csv",
         csv: "Part,Color,Quantity\n3001,4,3\n",
@@ -43638,6 +43639,8 @@ describe("names and owners", () => {
     roster.setInventory(ada.value, null);
     expect(await editor.importWorld(exported)).toBe(true);
     const inventories = roster.contributors().map((builder) => builder.inventory?.name ?? "none");
+    const views = inventoryViews(roster.contributors());
+    const leftOut = views.get(ada.value)?.leftOut.map((line) => [line.kind, line.quantity]);
     const grace3001 = [...inventoryViews(roster.contributors()).values()]
       .find((view) => view.name === "grace.csv")
       ?.owned.parts.find((part) => part.part === "3001" && part.color === 4)?.quantity;
@@ -43646,12 +43649,16 @@ describe("names and owners", () => {
       refusals,
       countedPlacements: counted.placements,
       inventories,
+      leftOut: [adasCount.leftOut, leftOut],
+      stable: inventoryViews(roster.contributors()).get(ada.value) === views.get(ada.value),
       grace3001,
       budget: eventBudget(roster.contributors())?.total,
     }).toEqual({
       refusals: [0, 0, 1],
       countedPlacements: 1,
       inventories: ["Ada's parts", "grace.csv"],
+      leftOut: [1, [["custom", 1]]],
+      stable: true,
       grace3001: 3,
       budget: counted.rebrickable.lines.reduce((sum, line) => sum + line.quantity, 0) + 3,
     });

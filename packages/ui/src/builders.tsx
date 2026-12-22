@@ -182,6 +182,50 @@ function InventoryLots({
   );
 }
 
+const LEFT_OUT_KINDS = {
+  custom: "Custom",
+  unmatched: "No Rebrickable id",
+  "third-party": "Third-party",
+} as const;
+
+function LeftOutLots({
+  view,
+  builder,
+}: {
+  readonly view: InventoryView;
+  readonly builder: string;
+}) {
+  const parts = view.leftOut.reduce((sum, line) => sum + line.quantity, 0);
+  return (
+    <>
+      <p role="status">
+        {`${parts} ${parts === 1 ? "part" : "parts"} of ${builder}'s ${parts === 1 ? "has" : "have"} no Rebrickable id (their own, third-party or unmatched parts) and ${parts === 1 ? "isn't" : "aren't"} in the inventory.`}
+      </p>
+      <table
+        className="builder-inventory-lots"
+        aria-label={`Parts ${builder} brings without a Rebrickable id`}
+      >
+        <thead>
+          <tr>
+            <th>Part</th>
+            <th>Kind</th>
+            <th>Brings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.leftOut.map((line) => (
+            <tr key={`${line.kind} ${line.part} ${line.color}`}>
+              <td>{line.part}</td>
+              <td>{LEFT_OUT_KINDS[line.kind]}</td>
+              <td>{line.quantity}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 interface BuilderInventoryProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
@@ -233,12 +277,7 @@ function BuilderInventory({
               kind: "builder",
               builder: builder.id,
             });
-            keep(
-              roster.setInventory(builder.id, {
-                name: `${builder.name}'s parts`,
-                csv: counted.files.rebrickableCsv,
-              }),
-            );
+            keep(roster.countInventory(builder.id, counted).issues);
           }}
         >
           Count their parts
@@ -264,6 +303,7 @@ function BuilderInventory({
         </>
       )}
       {view && view.owned.parts.length > 0 && <InventoryLots view={view} builder={builder.name} />}
+      {view && view.leftOut.length > 0 && <LeftOutLots view={view} builder={builder.name} />}
       {view && view.owned.rejected.length > 0 && (
         <p role="status">
           {`${view.owned.rejected.length} ${view.owned.rejected.length === 1 ? "row" : "rows"} of ${view.name} couldn't be read.`}

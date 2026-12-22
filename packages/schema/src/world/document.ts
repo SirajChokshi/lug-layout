@@ -191,10 +191,25 @@ export const GroupTableV2 = v.pipe(
 
 export const INVENTORY_CSV_MAX_LENGTH = 1_000_000;
 
+export const InventoryLeftOutV2 = v.strictObject(
+  {
+    part: nonBlankText(LABEL_MAX_LENGTH),
+    color: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+    quantity: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    kind: v.picklist(["custom", "unmatched", "third-party"]),
+  },
+  strictMessage,
+);
+export type InventoryLeftOutV2 = v.InferOutput<typeof InventoryLeftOutV2>;
+
 export const ContributorInventoryV2 = v.strictObject(
   {
     name: nonBlankText(LABEL_MAX_LENGTH),
-    csv: v.pipe(v.string(), v.maxLength(INVENTORY_CSV_MAX_LENGTH, "holds too many rows")),
+    csv: v.pipe(
+      v.string(),
+      v.maxLength(INVENTORY_CSV_MAX_LENGTH, "is longer than 1,000,000 characters"),
+    ),
+    leftOut: v.exactOptional(v.array(InventoryLeftOutV2)),
   },
   strictMessage,
 );
