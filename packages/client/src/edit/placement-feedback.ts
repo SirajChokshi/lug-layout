@@ -19,6 +19,7 @@ import {
   type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
+  type SeamShortfall,
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
@@ -49,6 +50,7 @@ type PlacementLineKind =
   | "lifts"
   | "track"
   | "track-miss"
+  | "seam"
   | "turn"
   | "rails"
   | "plan"
@@ -413,6 +415,22 @@ function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): Place
   return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
 }
 
+const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
+
+function seamLines({ seam }: PlacementHover): PlacementLine[] {
+  const lines: PlacementLine[] = [];
+  for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
+    if (pinsMet >= pinPlaces) continue;
+    const along = partner ? ` along ${partner.label || partner.item}` : "";
+    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} places${along}`));
+  }
+  return lines;
+}
+
+function seamShort(placement: PlacementHover | null): boolean {
+  return placement?.accepted === true && (placement.seam ?? NO_SEAM).length > 0;
+}
+
 function jointsText(joints: number): string {
   return `Mates at ${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
@@ -562,7 +580,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     }
     const move = magnetMove(placement);
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
-    lines.push(...kindLines, ...pinLines);
+    lines.push(...kindLines, ...pinLines, ...seamLines(placement));
     lines.push(...trackLines(placement));
     if (mates.length + pinned === 0 && placement.lifts.length === 0) {
       const loose = looseText(placement);
@@ -627,7 +645,11 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
 
 function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
   const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
-  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
+  return (
+    planWarns ||
+    seamShort(hover.placement) ||
+    roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+  );
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];

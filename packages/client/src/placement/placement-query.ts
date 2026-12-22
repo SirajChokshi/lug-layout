@@ -25,6 +25,7 @@ import {
   type PlacementHover,
   type PlacementMode,
   type TrackMissed,
+  type SeamShortfall,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
@@ -89,6 +90,7 @@ export interface PlacementHost<Group> {
   unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
   trackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null;
+  seam(connected: Connected, pose: LatticePose): ReadonlyArray<SeamShortfall>;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -572,6 +574,7 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
+    const seam = this.host.seam(connected, pose);
     const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
@@ -597,6 +600,7 @@ export class PlacementQuery<Group> {
       trackEnds: track.trackEnds,
       trackJoins: track.trackJoins,
       ...(track.trackJoins < track.trackEnds ? this.host.trackMiss(placeable, pose) : null),
+      ...(seam.length > 0 ? { seam } : null),
     };
     this.shown = shown;
     this.shownReason =

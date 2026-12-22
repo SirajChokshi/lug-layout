@@ -517,6 +517,34 @@ it("marks the ghost precise when the hover was searched in precise mode, settled
   ]);
 });
 
+function graded(view: PlacementView) {
+  const { tone, lines, ghost } = read(view);
+  return { tone, lines, ghost: ghost?.tone };
+}
+
+it("grades a held model whose pins meet only some of a neighbour's pin places, or whose track misses a neighbour's, as needing a look on the chip and the ghost, and says how many pins meet along which model", () => {
+  const partly = hover({
+    mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 1, [PINNED])],
+    seam: [{ partner: PINNED, pinsMet: 1, pinPlaces: 2, endsMissed: 0 }],
+  });
+  const missed = hover({
+    trackEnds: 2,
+    trackJoins: 0,
+    seam: [{ partner: PINNED, pinsMet: 0, pinPlaces: 0, endsMissed: 2 }],
+  });
+  expect({ partly: graded(partly), missed: graded(missed) }).toEqual({
+    partly: {
+      tone: "warns",
+      lines: [
+        "1 pin hole lines up flush with custom-modular-pinned, 1 pin goes in",
+        "Pins meet at 1 of 2 places along custom-modular-pinned",
+      ],
+      ghost: "warns",
+    },
+    missed: { tone: "warns", lines: ["track joins at 0 of 2 ends"], ghost: "warns" },
+  });
+});
+
 function read(view: PlacementView) {
   return {
     tone: placementFeedback(view)?.tone,
