@@ -100,6 +100,7 @@ export interface ITrainPlay {
   start(): Promise<void>;
   stop(): void;
   drive(signedSpeedLduPerS: number): void;
+  toggleRun(): void;
   chooseDriven(train: number): void;
   throwSwitch(index: number): void;
   rerail(): void;
@@ -198,6 +199,7 @@ interface RunningTrain {
   readonly halfWidths: Float64Array;
   readonly heights: Float64Array;
   targetLduPerS: number;
+  resumeLduPerS: number;
   blockedBy: number;
 }
 
@@ -432,6 +434,7 @@ export class TrainPlay implements ITrainPlay {
         firstVehicle: first,
         lengthLdu: vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
         targetLduPerS: 0,
+        resumeLduPerS: MAX_SPEED_LDU_PER_S / 2,
         blockedBy: NOT_BLOCKED,
       };
     });
@@ -500,8 +503,15 @@ export class TrainPlay implements ITrainPlay {
     const max = this.state.maxSpeedLduPerS;
     const target = Math.min(Math.max(signedSpeedLduPerS, -max), max);
     train.targetLduPerS = target;
+    if (target !== 0) train.resumeLduPerS = target;
     this.update({ targetLduPerS: target, notice: null });
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
+  }
+
+  toggleRun(): void {
+    const train = this.running[this.state.driven];
+    if (this.state.status !== "running" || !train) return;
+    this.drive(this.state.targetLduPerS !== 0 ? 0 : train.resumeLduPerS);
   }
 
   throwSwitch(index: number): void {
