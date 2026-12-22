@@ -43367,6 +43367,7 @@ describe("names and owners", () => {
     editor.labelSelection({ owner: ada.value }, 0);
     const assigned = owners();
     const holdings = editor.builderHoldings().get(ada.value);
+    const laidAtFirst = editor.dump().laidTrack.length;
     editor.setColourByBuilder(true);
     const coloured = {
       allDrawn: [...drawnSwatches()],
@@ -43409,6 +43410,104 @@ describe("names and owners", () => {
     await reopenedHere(editor);
     const reopened = owners();
 
+    const grace = roster.add("Grace");
+    if (!grace.ok) throw new Error("Grace wasn't added");
+    await place(cottage, 200, 0);
+    selectAt(editor, backend, 0, 0);
+    toggleAt(editor, backend, [200, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ owner: grace.value }, 0);
+    const groupOwners = (editor.dump().groups ?? []).map((group) => group.owner ?? "none");
+    const groupedOwners = owners();
+    editor.selectBuilder(grace.value);
+    const gracesLabels = editor.snapshot().selection?.labels;
+    const inherited = {
+      selected: editor.snapshot().selection?.members.length ?? 0,
+      owner: gracesLabels?.owner,
+      fromGroup: gracesLabels?.fromGroup ?? false,
+    };
+    editor.selectBuilder(ada.value);
+    const adasLabels = editor.snapshot().selection?.labels;
+    const own = {
+      selected: editor.snapshot().selection?.members.length ?? 0,
+      owner: adasLabels?.owner,
+      fromGroup: adasLabels?.fromGroup ?? false,
+    };
+    layerService.setVisible(0, false);
+    editor.selectBuilder(ada.value);
+    const hiddenSkipped = editor.snapshot().selection?.members.length ?? 0;
+    layerService.setVisible(0, true);
+    layerService.setLocked(0, true);
+    editor.selectBuilder(ada.value);
+    const lockedSkipped = editor.snapshot().selection?.members.length ?? 0;
+    layerService.setLocked(0, false);
+
+    const source = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    });
+    const sourceRoster = source.container.get(CONTRIBUTOR_ROSTER);
+    sourceRoster.add("Lin");
+    sourceRoster.add("Mo");
+    const noor = sourceRoster.add("Noor");
+    if (!noor.ok) throw new Error("Noor wasn't added");
+    const sourceCottage = await importUserFile(
+      source.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const sourcePlace = placer(source.editor, source.backend);
+    await sourcePlace(BASEPLATE, 4000, 4000);
+    await sourcePlace(sourceCottage, 4000, 4000);
+    source.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(
+      source.editor,
+      source.backend,
+      [4000 - 24 * STUD, 4000 + 40 * STUD],
+      [4000 + 24 * STUD, 4000 + 40 * STUD],
+    );
+    source.editor.chooseItem(null);
+    selectAt(source.editor, source.backend, 4000, 4000);
+    source.editor.labelSelection({ owner: noor.value }, 0);
+    boxSelect(
+      source.editor,
+      source.backend,
+      [4000 - 30 * STUD, 4000 + 30 * STUD],
+      [4000 + 30 * STUD, 4000 + 50 * STUD],
+    );
+    source.editor.labelSelection({ owner: noor.value }, 0);
+    const kit = await source.editor.exportWorld();
+    const kitArchive = await source.container.get(WORLD_REPOSITORY).readArchive(kit.bytes);
+    const kitOwners = kitArchive.ok
+      ? [
+          ...new Set(
+            kitArchive.value.shards.flatMap((shard) =>
+              [...shard.placements, ...shard.track].map((record) => record.owner ?? "none"),
+            ),
+          ),
+        ].toSorted()
+      : [];
+    const before = editor.dump();
+    expect(await editor.addToWorld({ name: kit.fileName, bytes: kit.bytes })).toBe(true);
+    clickGround(editor, backend, 4000, 4000);
+    editor.chooseItem(null);
+    const after = editor.dump();
+    const placedKit = {
+      models: after.placements.refId
+        .flatMap((ref, i) =>
+          (after.placements.x[i] ?? 0) >= 3000
+            ? [`${after.refs[ref] ?? ref} ${after.placements.owner[i] ?? "none"}`]
+            : [],
+        )
+        .toSorted(),
+      track: [
+        ...new Set(
+          after.laidTrack.slice(before.laidTrack.length).map((piece) => piece.owner ?? "none"),
+        ),
+      ],
+    };
+
     expect({
       mixed: mixed?.target,
       trackOnly: trackOnly?.target,
@@ -43420,6 +43519,13 @@ describe("names and owners", () => {
       layered,
       unlayered,
       reopened,
+      groupOwners,
+      groupedOwners,
+      inherited,
+      own,
+      skipped: [hiddenSkipped, lockedSkipped],
+      kitOwners,
+      placedKit,
     }).toEqual({
       mixed: "models",
       trackOnly: "models",
@@ -43427,7 +43533,7 @@ describe("names and owners", () => {
         models: [`${BASEPLATE} none`, `${cottage} ${ada.value}`].toSorted(),
         track: [ada.value],
       },
-      holdings: { models: 1, track: editor.dump().laidTrack.length },
+      holdings: { models: 1, track: laidAtFirst },
       coloured: { allDrawn: [true, false], plan: [false, true], mode: true },
       plain: [false],
       locked: [
@@ -43441,6 +43547,19 @@ describe("names and owners", () => {
       },
       unlayered: { layers: [0], named: false },
       reopened: assigned,
+      groupOwners: [grace.value],
+      groupedOwners: {
+        models: [`${BASEPLATE} none`, `${cottage} ${ada.value}`, `${cottage} none`].toSorted(),
+        track: [ada.value],
+      },
+      inherited: { selected: 1, owner: grace.value, fromGroup: true },
+      own: { selected: 1 + before.laidTrack.length, owner: ada.value, fromGroup: false },
+      skipped: [0, 0],
+      kitOwners: [noor.value, "none"].toSorted(),
+      placedKit: {
+        models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
+        track: ["none"],
+      },
     });
   }, 240_000);
 });

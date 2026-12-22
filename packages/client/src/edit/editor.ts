@@ -13251,7 +13251,12 @@ export class Editor implements IEditor, IEditedWorld {
   ): SelectionLabels | null {
     if (members.some((member) => member.kind === "train")) return null;
     const [groupId, otherGroup] = grouping.groupIds;
-    if (groupId !== undefined && otherGroup === undefined && grouping.loose === 0) {
+    if (
+      groupId !== undefined &&
+      otherGroup === undefined &&
+      grouping.loose === 0 &&
+      this.grouping.whollySelected(members).has(groupId)
+    ) {
       const group = this.groupTable.group(groupId);
       if (!group) return null;
       return {

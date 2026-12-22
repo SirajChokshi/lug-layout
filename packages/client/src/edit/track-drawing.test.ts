@@ -4381,7 +4381,7 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });
 
-it("gives replaced track the owner all the lifted pieces share, and no owner when they don't share one", async () => {
+it("gives replaced track the owner and group all the lifted pieces share, and neither when they don't share one", async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
@@ -4389,14 +4389,18 @@ it("gives replaced track the owner all the lifted pieces share, and no owner whe
   const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
   layPiece(yard, straight, studPose(0, 0, 0));
   layPiece(yard, straight, studPose(16, 0, 0));
-  const own = (owners: ReadonlyArray<number | undefined>) => {
+  const own = (
+    owners: ReadonlyArray<number | undefined>,
+    groups: ReadonlyArray<number | null> = [null, null],
+  ) => {
     const lift = owners.map((_, at) => yard.laidPiece(at));
     yard.applyTrack({
       lift,
       lay: lift.map((at, i) => {
         const { owner: _owner, ...rest } = at;
         const owner = owners[i];
-        return owner === undefined ? rest : { ...rest, owner };
+        const tagged = { ...rest, group: groups[i] ?? null };
+        return owner === undefined ? tagged : { ...tagged, owner };
       }),
     });
   };
@@ -4407,12 +4411,18 @@ it("gives replaced track the owner all the lifted pieces share, and no owner whe
       ends: [],
     };
     yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
-    return Array.from({ length: yard.pieceCount }, (_, at) => yard.laidPiece(at).owner ?? "none");
+    return Array.from({ length: yard.pieceCount }, (_, at) => {
+      const laid = yard.laidPiece(at);
+      return `${laid.owner ?? "none"} in ${laid.group ?? "no group"}`;
+    });
   };
-  own([7, 7]);
+  own([7, 7], [2, 2]);
   const shared = replace();
-  own([7, 3]);
+  own([7, 3], [2, 5]);
   const split = replace();
 
-  expect({ shared, split }).toEqual({ shared: [7, 7], split: ["none", "none"] });
+  expect({ shared, split }).toEqual({
+    shared: ["7 in 2", "7 in 2"],
+    split: ["none in no group", "none in no group"],
+  });
 });
