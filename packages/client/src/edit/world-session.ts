@@ -1113,6 +1113,7 @@ export class WorldSession implements IWorldSession {
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
   private renamingOnly = false;
+  private pictureHeld = false;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
@@ -2245,7 +2246,6 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
-    this.keepOpenPicture(id, true);
     if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
       this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
       this.consistsDirty = true;
@@ -2259,6 +2259,7 @@ export class WorldSession implements IWorldSession {
     held: NextLease | null = null,
   ): Promise<void> {
     const started = performance.now();
+    this.pictureHeld = false;
     const stored = await this.repository.read(id);
     if (!stored.ok) throw new Error(`world ${id} can't be read: ${issueText(stored.issues)}`);
     const { manifest, shards, notes } = stored.value;
@@ -2270,6 +2271,7 @@ export class WorldSession implements IWorldSession {
       await this.ensureImports(contents, fileOf, kept);
       await this.loadShards(id, stored.value, contents, started, opening, held);
       this.keptModels = kept;
+      this.keepOpenPicture(id, true);
       return;
     }
     const kept = new Set<string>(contents.models);
@@ -2301,10 +2303,13 @@ export class WorldSession implements IWorldSession {
       if (refusal !== undefined) throw new Error(refusal);
     }
     const shown = inTime ? contents : withoutRulersOn(contents, opened.waiting());
+    const complete = inTime && keptWaiting.length === 0;
+    this.pictureHeld = !complete;
     await this.loadShards(id, stored.value, shown, started, opening, held);
     this.keptModels = kept;
-    if (inTime && keptWaiting.length === 0) {
+    if (complete) {
       await this.storeNumbers(await importing, manifest.name);
+      this.keepOpenPicture(id, true);
       return;
     }
     this.openingModels = opened;
@@ -2338,6 +2343,8 @@ export class WorldSession implements IWorldSession {
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
     this.openingModels = null;
+    this.pictureHeld = false;
+    this.keepOpenPicture(this.current?.id ?? null, false);
     this.update({
       opening: null,
       ...(opened.refusals.length > 0
@@ -2765,10 +2772,10 @@ export class WorldSession implements IWorldSession {
   }
 
   private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
-    if (id === null) return;
+    if (id === null || this.pictureHeld) return;
     const members = (): ReadonlyArray<GhostMember> => this.editedWorld().pictureMembers();
     const capture = (): void => {
-      if (this.current?.id !== id || this.openingModels !== null) return;
+      if (this.current?.id !== id || this.openingModels !== null || this.pictureHeld) return;
       const entry = this.state.worlds.find((world) => world.id === id);
       if (!entry) return;
       if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);

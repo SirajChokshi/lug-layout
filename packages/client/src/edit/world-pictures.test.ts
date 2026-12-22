@@ -340,3 +340,43 @@ it("refuses a new world name that another tab has already given to another world
   expect(names.filter((name) => name === "Harbour")).toHaveLength(1);
   expect(names).toContain("Garden");
 }, 120_000);
+
+it("draws a world's picture only once its late imports have arrived, so the picture holds every model", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, "ldraw:3811@2", 0, 0);
+  await place(first, cottage, 400, 0);
+  const garden = await saved(first, "Garden");
+  const whole = await first.editor.worldPicture(garden.id);
+  const wholeCount = first.renderer.counts.get(whole ?? "");
+  expect(wholeCount).toBeGreaterThan(0);
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+  await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
+
+  const second = await tab(origin);
+  const repository = second.container.get(WORLD_REPOSITORY);
+  const importedFile = repository.importedFile.bind(repository);
+  const late = Promise.withResolvers<void>();
+  const gate = vi.spyOn(repository, "importedFile").mockImplementation(async (sha256) => {
+    await late.promise;
+    return importedFile(sha256);
+  });
+  const opening = second.editor.openWorld(garden.id);
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  expect(await second.editor.worldPicture(garden.id)).toBeNull();
+  late.resolve();
+  expect(await opening).toBe(true);
+  await vi.waitFor(() => expect(second.editor.dump().placements.refId.length).toBe(2), {
+    timeout: 30_000,
+  });
+  gate.mockRestore();
+  await vi.waitFor(
+    async () => {
+      const url = await second.editor.worldPicture(garden.id);
+      expect(second.renderer.counts.get(url ?? "")).toBe(wholeCount);
+    },
+    { timeout: 30_000 },
+  );
+}, 120_000);
