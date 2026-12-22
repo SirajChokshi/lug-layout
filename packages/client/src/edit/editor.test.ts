@@ -41078,6 +41078,21 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
 }
 
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
+async function blueBrickRefusal(name: string, edited: string) {
+  const { editor } = await startImportingEditor();
+  const before = editor.snapshot().world?.name;
+  const worlds = editor.snapshot().worlds.length;
+  const opened = await editor.openBlueBrickFile({ name, bytes: new TextEncoder().encode(edited) });
+  const { modelImport } = editor.snapshot();
+  return {
+    opened,
+    status: modelImport?.status,
+    reason: modelImport?.reason,
+    world: editor.snapshot().world?.name === before,
+    worlds: editor.snapshot().worlds.length - worlds,
+  };
+}
+
 async function openedBlueBrickSquare() {
   return openedBlueBrickMap(await blueBrickMap("club-square.bbm"));
 }
@@ -41293,6 +41308,44 @@ describe("BlueBrick maps", () => {
         { item: "2865.4", quantity: 2 },
         { item: "3811.14", quantity: 1 },
       ],
+    });
+  }, 240_000);
+
+  it("refuse a map that draws a brick too far out for the world to hold, placed or left out, and keep the open world as it was", async () => {
+    const drawn = await blueBrickMap("club-square.bbm");
+    const text = new TextDecoder().decode(drawn.bytes);
+    const beyond = `1${"0".repeat(400)}`;
+    const refused = {
+      opened: false,
+      status: "refused",
+      reason: 'brick 1 on layer "Town" is drawn too far out to place',
+      world: true,
+      worlds: 0,
+    };
+
+    const straight = "<PartNumber>2865.8</PartNumber>\n          <Orientation>0</Orientation>";
+    expect({
+      leftOut: await blueBrickRefusal(
+        "club-square-lost-shed.bbm",
+        text
+          .replace("<X>36</X>", `<X>${beyond}</X>`)
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>"),
+      ),
+      placed: await blueBrickRefusal(
+        "club-square-far-brick.bbm",
+        text.replace("<X>36</X>", `<X>-${"9".repeat(309)}</X>`),
+      ),
+      turned: await blueBrickRefusal(
+        "club-square-spun-track.bbm",
+        text.replace(
+          straight,
+          `<PartNumber>2865.8</PartNumber>\n          <Orientation>${beyond}</Orientation>`,
+        ),
+      ),
+    }).toEqual({
+      leftOut: refused,
+      placed: refused,
+      turned: { ...refused, reason: 'brick 1 on layer "Track" is drawn too far out to place' },
     });
   }, 240_000);
 

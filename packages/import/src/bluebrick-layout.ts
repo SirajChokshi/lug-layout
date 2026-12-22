@@ -15,7 +15,13 @@ import {
   MirrorPartResolver,
   type BlueBrickIdMapping,
 } from "./bluebrick-mapping.ts";
-import { blueBrickCentre, blueBrickNotes, type BlueBrickNotes } from "./bluebrick-notes.ts";
+import {
+  blueBrickAreaInRange,
+  blueBrickCentre,
+  blueBrickDecimalInRange,
+  blueBrickNotes,
+  type BlueBrickNotes,
+} from "./bluebrick-notes.ts";
 import type { BrickCompiler } from "./brick-compiler.ts";
 import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
@@ -156,6 +162,15 @@ function sortedBricks(
   map.layers.forEach((layer, layerIndex) => {
     if (layer.kind !== "brick") return;
     layer.bricks.forEach((brick, brickIndex) => {
+      if (
+        !blueBrickAreaInRange(brick.area) ||
+        !blueBrickDecimalInRange(brick.orientation) ||
+        !blueBrickDecimalInRange(brick.altitude)
+      ) {
+        throw new Error(
+          `brick ${brickIndex + 1} on layer "${layer.name}" is drawn too far out to place`,
+        );
+      }
       const entry = entries.get(brick.part);
       const outcome = entry === undefined ? undefined : mapping[entry]?.outcome;
       if (entry === undefined || outcome === undefined) return;
