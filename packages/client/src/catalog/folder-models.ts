@@ -44,11 +44,15 @@ const FILE_META = /^\s*0\s+FILE\s+(.+?)\s*$/iu;
 const NOFILE_META = /^\s*0\s+NOFILE\s*$/iu;
 const SUBFILE = /^(\s*1\s+(?:\S+\s+){13})(\S.*?)\s*$/u;
 const CLUB_NAMESPACE = "brr-club/";
-const latin1Decoder = new TextDecoder("latin1");
 const utf8Strict = new TextDecoder("utf-8", { fatal: true });
+const CHUNK = 8192;
 
 function latin1(bytes: Uint8Array): string {
-  return latin1Decoder.decode(bytes);
+  const chunks: string[] = [];
+  for (let at = 0; at < bytes.length; at += CHUNK) {
+    chunks.push(String.fromCharCode(...bytes.subarray(at, at + CHUNK)));
+  }
+  return chunks.join("");
 }
 
 function latin1Bytes(text: string): Uint8Array {
@@ -65,15 +69,15 @@ const utf8 = new TextEncoder();
 const BOM = "\u00ef\u00bb\u00bf";
 
 function folderKey(path: string, form: "NFC" | "NFD" = "NFC"): string {
-  return latin1(utf8.encode(path.normalize(form))).toLowerCase();
+  return latin1(utf8.encode(path.toLowerCase().normalize(form)));
 }
 
 function referenceKey(reference: string): string {
-  const raw = normalized(reference);
+  const raw = reference.trim().replaceAll("\\", "/");
   try {
-    return latin1(utf8.encode(utf8Strict.decode(latin1Bytes(raw)).normalize("NFC")));
+    return latin1(utf8.encode(utf8Strict.decode(latin1Bytes(raw)).toLowerCase().normalize("NFC")));
   } catch {
-    return raw;
+    return raw.toLowerCase();
   }
 }
 
@@ -175,6 +179,17 @@ export function folderIndex(files: ReadonlyArray<FolderFile>, flat: boolean): Fo
   };
 }
 
+const DRAWN = /^\s*[1-5](\s|$)/u;
+
+function mainSection(file: DiskFile): number {
+  const [preamble, next] = file.sections;
+  return preamble?.name === null &&
+    next !== undefined &&
+    !preamble.lines.some((line) => DRAWN.test(withoutBom(line)))
+    ? 1
+    : 0;
+}
+
 function ownSection(file: DiskFile, reference: string): number | null {
   return file.named.size === 0 ? null : (file.named.get(normalized(reference)) ?? null);
 }
@@ -257,7 +272,7 @@ class Assembly {
     if (found === null || found.path === file.path) return null;
     const sibling = this.read(found);
     if (sibling !== this.root) this.linked.add(sibling.path);
-    return this.embed(sibling, ownSection(sibling, reference) ?? 0, reference);
+    return this.embed(sibling, ownSection(sibling, reference) ?? mainSection(sibling), reference);
   }
 
   private claim(file: DiskFile, section: number, wanted: string): void {

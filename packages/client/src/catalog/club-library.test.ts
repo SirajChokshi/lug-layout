@@ -110,10 +110,13 @@ it("marks a member's model updated when its folder is read again with a new vers
   expect(after.get("Alice/shed.ldr")?.sha256).not.toBe(before?.sha256);
   expect(after.get("Shared/module-base.ldr")?.updated).toBe(false);
 
-  await club.pick("Alice/shed.ldr");
-  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
-  await club.seen("Alice/shed.ldr");
-  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(false);
+  const picked = await club.pick("Alice/shed.ldr");
+  const updated = () => club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated;
+  expect(updated()).toBe(true);
+  await club.seen("Alice/shed.ldr", before?.sha256 ?? "");
+  expect(updated()).toBe(true);
+  await club.seen("Alice/shed.ldr", picked?.sha256 ?? "");
+  expect(updated()).toBe(false);
 });
 
 it("keeps two submodels of one name from different folders apart inside one model", async () => {
@@ -163,12 +166,108 @@ it("links submodels whose names aren't plain ASCII or that start with a byte-ord
       ["Paris/Caf\u00e9.ldr".normalize("NFD")]: cafe,
       "Paris/terrace.ldr": `\uFEFF${ROOF}`,
       "Paris/Caf\u00e9 annexe.ldr": ldraw("annexe.ldr", "Alice Moreno", [
-        "1 15 0 0 0 1 0 0 0 1 0 0 0 1 Caf\u00e9.ldr",
+        "1 15 0 0 0 1 0 0 0 1 0 0 0 1 CAF\u00c9.ldr",
       ]),
     }),
   );
   const annexe = decode((await club.pick("Paris/Caf\u00e9 annexe.ldr"))?.bytes ?? new Uint8Array());
-  expect(annexe).toContain("0 FILE Caf\u00e9.ldr");
+  expect(annexe).toContain("0 FILE CAF\u00c9.ldr");
   expect(annexe).toContain("0 FILE terrace.ldr");
   expect(annexe).not.toContain("\uFEFF");
+});
+
+it("keeps every byte of the folder files a model is built from", async () => {
+  const club = await openApp(new IDBFactory());
+  const legacy = new Uint8Array([
+    ...encode("0 roof.ldr\n0 Author: Caf"),
+    0x80,
+    0x9f,
+    ...encode("\n1 15 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat\n"),
+  ]);
+  const station = ldraw("station.ldr", "Bob Baker \u2014 yard", [
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 \u2014 depot.ldr",
+    "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr",
+  ]);
+  await club.open("Club Library", [
+    ...folder({
+      "Bob/station.ldr": station,
+      "Bob/\u2014 depot.ldr": ldraw("depot.ldr", "Bob Baker \u2014 yard", [
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      ]),
+    }),
+    { path: "Bob/roof.ldr", read: () => Promise.resolve(legacy) },
+  ]);
+  const bytes = (await club.pick("Bob/station.ldr"))?.bytes ?? new Uint8Array();
+  const joined = Array.from(bytes);
+  const contains = (part: Uint8Array): boolean =>
+    joined.some((_, at) => part.every((byte, offset) => joined[at + offset] === byte));
+  expect(decode(bytes).startsWith(station)).toBe(true);
+  expect(contains(legacy)).toBe(true);
+  expect(contains(encode("0 FILE \u2014 depot.ldr\n0 depot.ldr\n"))).toBe(true);
+});
+
+it("builds a model with the main model of a folder MPD that has notes before its first section", async () => {
+  const club = await openApp(new IDBFactory());
+  const depot = [
+    "Members' notes for the spring show",
+    "0 FILE main.ldr",
+    "0 Author: Bob Baker",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  await club.open(
+    "Club Library",
+    folder({
+      "Bob/station.ldr": ldraw("station.ldr", "Bob Baker", [
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 depot.mpd",
+      ]),
+      "Bob/depot.mpd": depot,
+    }),
+  );
+  const text = decode((await club.pick("Bob/station.ldr"))?.bytes ?? new Uint8Array());
+  expect(text).toContain(
+    "0 FILE depot.mpd\n0 Author: Bob Baker\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  );
+});
+
+it("keeps an entry Updated when the version that was imported is no longer the one stored", async () => {
+  const club = await openApp(new IDBFactory());
+  const first = { "Alice/shed.ldr": SHED, "Alice/roof.ldr": ROOF, "Shared/module-base.ldr": BASE };
+  await club.open("Club Library", folder(first));
+  await club.open(
+    "Club Library",
+    folder({ ...first, "Alice/roof.ldr": ROOF.replace("1 15", "1 14") }),
+  );
+  const imported = await club.pick("Alice/shed.ldr");
+  await club.open(
+    "Club Library",
+    folder({ ...first, "Alice/roof.ldr": ROOF.replace("1 15", "1 1") }),
+  );
+  await club.seen("Alice/shed.ldr", imported?.sha256 ?? "");
+  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
+});
+
+it("leaves the folder another tab opened since this tab loaded", async () => {
+  const browser = new IDBFactory();
+  const stale = await openApp(browser);
+  await stale.open("Club Library", folder({ "Bob/cabin.ldr": BASE }));
+  const imported = await stale.pick("Bob/cabin.ldr");
+  const other = await openApp(browser);
+  await other.open("Other Club", folder({ "shed.ldr": SHED, "roof.ldr": ROOF }));
+  await stale.seen("Bob/cabin.ldr", imported?.sha256 ?? "");
+  const reopened = await openApp(browser);
+  expect(reopened.view().folder).toBe("Other Club");
+  expect(await reopened.pick("shed.ldr")).not.toBeNull();
+});
+
+it("imports club entries that share a file name under names of their own", async () => {
+  const club = await openApp(new IDBFactory());
+  await club.open(
+    "Club Library",
+    folder({ "Alice/module.ldr": ROOF, "Bob/module.ldr": BASE, "Bob/cabin.ldr": BASE }),
+  );
+  expect((await club.pick("Alice/module.ldr"))?.name).toBe("Alice - module.ldr");
+  expect((await club.pick("Bob/module.ldr"))?.name).toBe("Bob - module.ldr");
+  expect((await club.pick("Bob/cabin.ldr"))?.name).toBe("cabin.ldr");
 });

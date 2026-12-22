@@ -50,7 +50,7 @@ function ClubRow({
               { name: picked.name, read: () => Promise.resolve(picked.bytes) },
             ])
           ).offered > 0;
-    if (placed && item.updated) await club.seen(item.path).catch(() => undefined);
+    if (placed && item.updated) await club.seen(item.path, picked.sha256).catch(() => undefined);
   };
   return (
     <li className="club-row" data-club-path={item.path}>
@@ -116,11 +116,17 @@ export function ClubLibrary({
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
-        <button type="button" data-action="open-club-folder" onClick={onOpen}>
+        <button
+          type="button"
+          data-action="open-club-folder"
+          disabled={snapshot.readOnly}
+          onClick={onOpen}
+        >
           Choose folder…
         </button>
         <button
           type="button"
+          disabled={snapshot.readOnly}
           aria-label={`Close ${view.folder}`}
           title="Close the club library"
           onClick={() => void club.close()}

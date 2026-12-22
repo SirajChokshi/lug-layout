@@ -119,3 +119,58 @@ test("a club folder opens as a Club section of the library, its model built from
     "This browser can't open a folder; drop the folder on the canvas, or choose the model files with Import a model file…",
   );
 });
+
+test("a read-only tab can't replace or close the club folder by dropping it or by its Club section", async ({
+  page,
+}) => {
+  const root = test.info().outputPath("club");
+  const owner = await EditorPage.open(page);
+  await owner.serveLdrawLibrary();
+  await openClubFolder(page, await clubFolder(root, 15));
+
+  const readerTab = await page.context().newPage();
+  await EditorPage.open(readerTab);
+  await expect(readerTab.getByText("Read-only: open in another tab")).toHaveCount(1);
+  const club = readerTab.locator(".club-library");
+  await expect(club).toBeVisible();
+  await expect(club.locator('[data-action="open-club-folder"]')).toBeDisabled();
+  await expect(club.locator('button[aria-label="Close Club Library"]')).toBeDisabled();
+
+  await readerTab
+    .locator("canvas")
+    .first()
+    .evaluate((canvas, text) => {
+      const file = new File([text], "signal-cabin.ldr");
+      const entry = {
+        name: "Other Club",
+        isDirectory: true,
+        isFile: false,
+        createReader: () => {
+          let sent = false;
+          return {
+            readEntries: (done: (entries: unknown[]) => void) => {
+              if (sent) return done([]);
+              sent = true;
+              done([
+                {
+                  name: file.name,
+                  isDirectory: false,
+                  isFile: true,
+                  file: (ready: (value: File) => void) => ready(file),
+                },
+              ]);
+            },
+          };
+        },
+      };
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      DataTransferItem.prototype.webkitGetAsEntry = () => entry as unknown as FileSystemEntry;
+      canvas.dispatchEvent(
+        new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
+      );
+    }, CABIN);
+  await expect(readerTab.locator(".club-problem")).toContainText("read-only");
+  await expect(club.locator(".club-folder")).toHaveText("Club Library");
+  await expect(club.locator(".club-row")).toHaveCount(4);
+});

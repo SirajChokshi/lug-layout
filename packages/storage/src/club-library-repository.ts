@@ -14,7 +14,11 @@ export interface IClubLibraryRepository {
   read(): Promise<Decoded<ClubLibraryRecord | null>>;
   bytes(sha256: string): Promise<Uint8Array | null>;
   write(record: ClubLibraryRecord, bytes: ReadonlyMap<string, Uint8Array>): Promise<void>;
-  update(record: ClubLibraryRecord): Promise<void>;
+  markSeen(
+    folder: string,
+    path: string,
+    sha256: string,
+  ): Promise<Decoded<ClubLibraryRecord | null>>;
   clear(): Promise<void>;
 }
 
@@ -71,11 +75,32 @@ export class IndexedDbClubLibraryRepository implements IClubLibraryRepository {
     this.storage?.persist().catch(() => false);
   }
 
-  update(record: ClubLibraryRecord): Promise<void> {
+  markSeen(
+    folder: string,
+    path: string,
+    sha256: string,
+  ): Promise<Decoded<ClubLibraryRecord | null>> {
     return this.withClub(async (db) => {
       const transaction = db.transaction(CLUB_INDEX, "readwrite");
-      transaction.objectStore(CLUB_INDEX).put(record, CLUB_KEY);
+      const index = transaction.objectStore(CLUB_INDEX);
+      const stored: unknown = await requestResult(index.get(CLUB_KEY));
+      const current: Decoded<ClubLibraryRecord | null> =
+        stored === undefined
+          ? { ok: true, value: null }
+          : decode(ClubLibraryRecord, stored, "saved club library");
+      if (current.ok && current.value !== null && current.value.folder === folder) {
+        const seen: ClubLibraryRecord = {
+          ...current.value,
+          entries: current.value.entries.map((entry) =>
+            entry.path === path && entry.sha256 === sha256 ? { ...entry, updated: false } : entry,
+          ),
+        };
+        index.put(seen, CLUB_KEY);
+        await transactionDone(transaction);
+        return { ok: true, value: seen };
+      }
       await transactionDone(transaction);
+      return current;
     });
   }
 

@@ -41,6 +41,10 @@ export function useModelFilePicker(
     const input = event.currentTarget;
     const files = [...(input.files ?? [])];
     input.value = "";
+    if (editor.snapshot().readOnly) {
+      club.refuse("This world is read-only, so the club folder wasn't opened");
+      return;
+    }
     void openClubFiles(club, files);
   };
 

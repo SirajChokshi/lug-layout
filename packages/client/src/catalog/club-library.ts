@@ -26,6 +26,7 @@ export interface ClubLibraryView {
 
 export interface ClubPick {
   readonly name: string;
+  readonly sha256: string;
   readonly bytes: Uint8Array;
   readonly kind: ClubEntry["kind"];
 }
@@ -37,7 +38,7 @@ export interface IClubLibrary {
   open(folder: string, files: ReadonlyArray<ClubFolderFile>): Promise<void>;
   pick(path: string): Promise<ClubPick | null>;
   close(): Promise<void>;
-  seen(path: string): Promise<void>;
+  seen(path: string, sha256: string): Promise<void>;
   refuse(problem: string): void;
 }
 
@@ -73,6 +74,15 @@ function kindOf(path: string): ClubEntry["kind"] | null {
 function changed(before: ClubEntry | undefined, sha256: string): boolean {
   if (before === undefined) return false;
   return before.sha256 === sha256 ? before.updated : true;
+}
+
+function importName(record: ClubLibraryRecord, path: string): string {
+  const name = basenameOf(path);
+  const shared = record.entries.some(
+    (other) => other.path !== path && basenameOf(other.path).toLowerCase() === name.toLowerCase(),
+  );
+  const folder = directoryOf(path);
+  return shared && folder !== "" ? `${folder.replaceAll("/", " - ")} - ${name}` : name;
 }
 
 function itemsOf(record: ClubLibraryRecord): ReadonlyArray<ClubItem> {
@@ -184,23 +194,22 @@ export class ClubLibraryService implements IClubLibrary {
       this.publish(record, `${entry.path} is no longer stored; read ${record.folder} again`);
       return null;
     }
-    if (entry.updated) {
-    }
-    return { name: basenameOf(path), bytes, kind: entry.kind };
+    return { name: importName(record, path), sha256: entry.sha256, bytes, kind: entry.kind };
   }
 
-  seen(path: string): Promise<void> {
+  seen(path: string, sha256: string): Promise<void> {
     return this.serially(async () => {
       const record = this.stored;
       if (record === null) return;
-      const seen: ClubLibraryRecord = {
-        ...record,
-        entries: record.entries.map((other) =>
-          other.path === path ? { ...other, updated: false } : other,
-        ),
-      };
-      await this.repository.update(seen);
-      this.publish(seen, null);
+      const seen = await this.repository.markSeen(record.folder, path, sha256);
+      if (!seen.ok) {
+        this.publish(
+          this.stored,
+          `the saved club library can't be read: ${issueText(seen.issues)}`,
+        );
+        return;
+      }
+      this.publish(seen.value, null);
     });
   }
 

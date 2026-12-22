@@ -233,6 +233,10 @@ export function EditorCanvas({
         showcase.setOn(false);
         const folder = droppedFolder(event);
         if (folder !== null) {
+          if (editor.snapshot().readOnly) {
+            club.refuse("This world is read-only, so the club folder wasn't opened");
+            return;
+          }
           void openDroppedFolder(club, folder);
           if (folder.loose.length > 0) void importModelFiles(editor, folder.loose);
           return;
