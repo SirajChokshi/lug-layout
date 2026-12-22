@@ -74,9 +74,9 @@ export function nodeProjectsWithAllocation(
   globalSetup: ReadonlyArray<string> = [],
   setupFiles: ReadonlyArray<string> = [],
 ) {
+  const checks = CHECKED_PROJECTS.has(name) ? [GENERATED_INPUTS_CHECK] : [];
   return defineConfig({
     test: {
-      globalSetup: CHECKED_PROJECTS.has(name) ? [GENERATED_INPUTS_CHECK] : [],
       projects: [
         {
           test: {
@@ -84,7 +84,7 @@ export function nodeProjectsWithAllocation(
             name,
             exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
             execArgv: [...execArgv],
-            globalSetup: [...globalSetup],
+            globalSetup: [...checks, ...globalSetup],
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,
           },
@@ -97,6 +97,7 @@ export function nodeProjectsWithAllocation(
             fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
+            globalSetup: checks,
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,
           },

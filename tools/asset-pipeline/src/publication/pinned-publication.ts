@@ -1,4 +1,4 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { access, appendFile, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -107,6 +107,15 @@ async function publicationFiles<TPin>(
     );
   }
   const { index } = checked;
+  return { index, files: await publicationFileList(publication, root, index, pin) };
+}
+
+async function publicationFileList<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  index: Uint8Array,
+  pin: TPin,
+): Promise<ReadonlyArray<string>> {
   const files: string[] = [];
   const seen = new Set<string>([publication.indexFile]);
   const descend = async (listing: IndexListing): Promise<void> => {
@@ -119,7 +128,35 @@ async function publicationFiles<TPin>(
     }
   };
   await descend(publication.list(publication.indexFile, index, pin));
-  return { index, files };
+  return files;
+}
+
+export async function missingPublicationFiles<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  index: Uint8Array,
+  pin: TPin,
+): Promise<ReadonlyArray<string>> {
+  const missing: string[] = [];
+  const seen = new Set<string>([publication.indexFile]);
+  const isPresent = (file: string) =>
+    access(join(root, file)).then(
+      () => true,
+      () => false,
+    );
+  const descend = async (listing: IndexListing): Promise<void> => {
+    const present = await Promise.all(listing.leaves.map(isPresent));
+    missing.push(...listing.leaves.filter((_, at) => !present[at]));
+    for (const { file } of listing.indexes) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const nested = await readFile(join(root, file)).catch(() => null);
+      if (nested === null) missing.push(file);
+      else await descend(publication.list(file, nested, pin));
+    }
+  };
+  await descend(publication.list(publication.indexFile, index, pin));
+  return missing;
 }
 
 async function putIfAbsent<TPin>(

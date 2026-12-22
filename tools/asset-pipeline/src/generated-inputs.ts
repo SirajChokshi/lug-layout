@@ -18,6 +18,7 @@ import { readFixtureModels, readPalette } from "./palette.ts";
 import {
   checkPinnedIndex,
   decodeJsonFile,
+  missingPublicationFiles,
   type Publication,
 } from "./publication/pinned-publication.ts";
 import { SHADOW_LIBRARY_OUT, SHADOW_LIBRARY_PIN } from "./shadow-library/assemble.ts";
@@ -30,6 +31,7 @@ import {
 } from "./third-party/third-party-sources.ts";
 
 type GeneratedInput =
+  | "engine"
   | "bundle"
   | "ldraw"
   | "library-connectors"
@@ -41,17 +43,30 @@ const REPO_ROOT = join(TOOL_ROOT, "..", "..");
 const CACHE = join(REPO_ROOT, ".cache");
 const PIPELINE = "pnpm --filter @brr/asset-pipeline";
 
+const ENGINE_MODULES = ["brick-compile.wasm", "brick-layout.wasm"];
+const ENGINE_DIRECTORY = "packages/engine-wasm/dist";
+
 const READS: Readonly<Record<string, ReadonlyArray<GeneratedInput>>> = {
-  "packages/domain": ["bundle"],
-  "packages/client": ["bundle", "ldraw", "library-connectors"],
-  "packages/import": ["bundle", "ldraw", "shadow-library"],
+  "packages/domain": ["engine", "bundle"],
+  "packages/client": ["engine", "bundle", "ldraw", "library-connectors"],
+  "packages/import": ["engine", "bundle", "ldraw", "shadow-library"],
   "packages/workers/import-worker": [
+    "engine",
     "bundle",
     "ldraw",
     "shadow-library",
     "library-connectors-extractor",
   ],
 };
+
+function engineProblem(): string | null {
+  const missing = ENGINE_MODULES.filter(
+    (module) => !existsSync(join(REPO_ROOT, ENGINE_DIRECTORY, module)),
+  );
+  return missing.length === 0
+    ? null
+    : `${missing.map((module) => `${ENGINE_DIRECTORY}/${module}`).join(" and ")} ${missing.length === 1 ? "isn't" : "aren't"} built. Run: pnpm --filter @brr/engine-wasm build`;
+}
 
 async function bundleProblem(): Promise<string | null> {
   const bundleRoot = join(TOOL_ROOT, "dist", "bundle");
@@ -121,14 +136,20 @@ async function pinnedProblem<TPin>(
   pin: (bytes: Uint8Array) => TPin,
   rebuild: string,
 ): Promise<string | null> {
-  const checked = await checkPinnedIndex(
-    publication,
-    join(REPO_ROOT, out),
-    pin(await readFile(join(REPO_ROOT, pinPath))),
-  );
+  const decoded = pin(await readFile(join(REPO_ROOT, pinPath)));
+  const checked = await checkPinnedIndex(publication, join(REPO_ROOT, out), decoded);
   switch (checked.kind) {
-    case "matches":
-      return null;
+    case "matches": {
+      const [missing, ...more] = await missingPublicationFiles(
+        publication,
+        join(REPO_ROOT, out),
+        checked.index,
+        decoded,
+      );
+      if (missing === undefined) return null;
+      const others = more.length > 0 ? ` and ${more.length} more` : "";
+      return `${out} is missing ${missing}${others} that its index lists. Rebuild it with: ${rebuild}`;
+    }
     case "missing":
       return `${out} hasn't been built. Run: ${rebuild}`;
     case "differs":
@@ -155,6 +176,8 @@ async function shadowLibraryProblem(): Promise<string | null> {
 
 function inputProblem(input: GeneratedInput): Promise<string | null> | string | null {
   switch (input) {
+    case "engine":
+      return engineProblem();
     case "bundle":
       return bundleProblem();
     case "ldraw":
@@ -187,7 +210,14 @@ export async function generatedInputProblems(
   return problems.filter((problem) => problem !== null);
 }
 
-export async function setup(project: {
+let checked: Promise<void> | null = null;
+
+export function setup(project: { readonly globalConfig: { readonly root: string } }) {
+  checked ??= checkOnce(project);
+  return checked;
+}
+
+async function checkOnce(project: {
   readonly globalConfig: { readonly root: string };
 }): Promise<void> {
   const packageDirectory = relative(REPO_ROOT, project.globalConfig.root).replaceAll("\\", "/");
