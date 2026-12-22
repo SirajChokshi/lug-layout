@@ -101,6 +101,7 @@ export type TableCursor =
   | "nesw-resize";
 
 const HANDLE_SHARE_OF_SIDE = 4;
+const SETTLE_PASSES = 8;
 const STRAIGHT_ANGLE_DEGREES = 180;
 const RESIZE_CURSORS: ReadonlyArray<TableCursor> = [
   "ew-resize",
@@ -1059,8 +1060,18 @@ export class TableTool {
       .map((top) => ({ number: top.number, rect: top.surface }));
     const others = outsiders.map((outsider) => outsider.rect);
     const around = boundsOf(corner.tables.map((table) => table.rect));
-    const wantedX = snappedEdge(corner.x + x - drag.startX, neighbourEdges(around, "x", others));
-    const wantedZ = snappedEdge(corner.z + z - drag.startZ, neighbourEdges(around, "z", others));
+    const fixedBeside = (axis: Axis): LduRect[] => [
+      ...others,
+      ...corner.tables.flatMap((table) => (seamOf(table, axis) === null ? [table.rect] : [])),
+    ];
+    const wantedX = snappedEdge(
+      corner.x + x - drag.startX,
+      neighbourEdges(around, "x", fixedBeside("x")),
+    );
+    const wantedZ = snappedEdge(
+      corner.z + z - drag.startZ,
+      neighbourEdges(around, "z", fixedBeside("z")),
+    );
     const roomX = seamRoom(corner.tables, "x", corner.x, wantedX);
     const roomZ = seamRoom(corner.tables, "z", corner.z, wantedZ);
     let toX = roomX.to;
@@ -1068,14 +1079,18 @@ export class TableTool {
     let at = roomX.at ?? roomZ.at;
     const placed = (tx: number, tz: number): SeamTable[] =>
       corner.tables.map((table) => withSeam(withSeam(table, "x", tx), "z", tz));
-    for (let pass = 0; pass < 2; pass++) {
-      const blockX = seamBlock(placed(corner.x, toZ), outsiders, "x", corner.x, toX);
+    for (let pass = 0; pass < SETTLE_PASSES; pass++) {
+      const blockX = seamBlock(placed(corner.x, toZ), outsiders, "x", corner.x, roomX.to);
+      const blockZ = seamBlock(placed(blockX.to, corner.z), outsiders, "z", corner.z, roomZ.to);
+      const settled = blockX.to === toX && blockZ.to === toZ;
       toX = blockX.to;
-      const blockZ = seamBlock(placed(toX, corner.z), outsiders, "z", corner.z, toZ);
       toZ = blockZ.to;
-      at = blockX.at ?? blockZ.at ?? at;
+      at = blockX.at ?? blockZ.at ?? roomX.at ?? roomZ.at;
+      if (settled) return { tables: placed(toX, toZ), at };
     }
-    return { tables: placed(toX, toZ), at };
+    const heldX = seamBlock(placed(corner.x, toZ), outsiders, "x", corner.x, toX);
+    const heldZ = seamBlock(placed(heldX.to, corner.z), outsiders, "z", corner.z, toZ);
+    return { tables: placed(heldX.to, heldZ.to), at: heldX.at ?? heldZ.at ?? at };
   }
 
   private blockers(draggedId: string | null): ReadonlyArray<Blocker> {
