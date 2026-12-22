@@ -1820,6 +1820,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private modelMeets: ModelMeets | null = null;
   private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
   private readonly blockSkips = new ObstacleSkips();
+  private readonly extraSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
   private readonly heldSkips = new ObstacleSkips();
@@ -4291,7 +4292,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ): number {
     const cleared = this.heldSkips;
     cleared.clear();
+    const first = field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped, skipped.length);
+    if (!field.isTrack(first) || !joined.has(first)) return first;
+    if (!this.heldClearOf(field.placementOf(first) ?? NO_OBSTACLE, meets)) return first;
     cleared.pushAll(skipped);
+    cleared.push(first);
     for (;;) {
       const hit = field.clearance.blockerExcept(
         rect,
@@ -4684,10 +4689,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     skipping: ArrayLike<number>,
   ): number {
     const skips = this.blockSkips;
-    skips.clear();
-    skips.pushAll(skipping);
     const x = xStuds * STUD_LDU;
     const z = zStuds * STUD_LDU;
+    const first = field.clearance.blockerExcept(
+      outline,
+      box,
+      x,
+      z,
+      joined,
+      skipping,
+      skipping.length,
+    );
+    const extra = this.extraSkips;
+    extra.clear();
+    if (!this.clearsModel(field, first, part, xStuds, zStuds, heading, yPlates, extra))
+      return first;
+    skips.clear();
+    skips.pushAll(skipping);
+    skips.pushAll(extra.ids.subarray(0, extra.length));
     for (;;) {
       const blocker = field.clearance.blockerExcept(
         outline,

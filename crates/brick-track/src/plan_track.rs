@@ -933,6 +933,44 @@ impl ReachArea {
         })
     }
 
+    fn float_out_of_reach(&self, tables: &[Rect], bounds: &Rect) -> bool {
+        let r = self.limit_ldu;
+        if self.float_strips.is_none() || r.partial_cmp(&0.0) != Some(Ordering::Greater) {
+            return false;
+        }
+        let size =
+            bounds.min_x.abs() + bounds.min_z.abs() + bounds.max_x.abs() + bounds.max_z.abs();
+        if (size + r).partial_cmp(&1.0e12) != Some(Ordering::Less) {
+            return false;
+        }
+        let r2 = r * r * (1.0 + HULL_SLACK);
+        let pad = f64::EPSILON * 8.0 * (size + r + 1.0);
+        let beyond = |x: f64, z: f64| {
+            self.centres.iter().all(|&(cx, cz)| {
+                let dx = ((x - cx).abs() - pad).max(0.0);
+                let dz = ((z - cz).abs() - pad).max(0.0);
+                (dx * dx + dz * dz) * (1.0 - HULL_SLACK) > r2
+            })
+        };
+        let mut cover = self.cover.borrow_mut();
+        if cover.uncovered(cover_rect(*bounds), 0.0) == UNDECIDED {
+            return false;
+        }
+        cover.pieces().iter().any(|left| {
+            tables.iter().any(|table| {
+                let clip = Rect {
+                    min_x: left.min_x.max(table.min_x),
+                    min_z: left.min_z.max(table.min_z),
+                    max_x: left.max_x.min(table.max_x),
+                    max_z: left.max_z.min(table.max_z),
+                };
+                let x = clip.min_x + (clip.max_x - clip.min_x) * 0.5;
+                let z = clip.min_z + (clip.max_z - clip.min_z) * 0.5;
+                clip.min_x < x && x < clip.max_x && clip.min_z < z && z < clip.max_z && beyond(x, z)
+            })
+        })
+    }
+
     fn near_disk(&self, bounds: &Rect) -> bool {
         let r = self.limit_ldu;
         if r.partial_cmp(&0.0) != Some(Ordering::Greater) {
@@ -1590,7 +1628,13 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
             found |= CROSSES_SEAM;
         }
     }
-    if !prepared.in_reach(&piece.bounds) && prepared.out_of_reach(&piece.bounds) {
+    if !prepared.in_reach(&piece.bounds)
+        && (prepared
+            .reach
+            .as_ref()
+            .is_some_and(|reach| reach.float_out_of_reach(&region.tables, &piece.bounds))
+            || prepared.out_of_reach(&piece.bounds))
+    {
         found |= OUT_OF_REACH;
     }
     found

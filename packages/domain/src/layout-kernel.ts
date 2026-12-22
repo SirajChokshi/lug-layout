@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 26;
+export const LAYOUT_PROTOCOL = 40;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -160;
 export const SUPPORT_HELD = 0;
