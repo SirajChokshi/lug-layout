@@ -668,7 +668,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
-import { layoutLdrawInput } from "./layout-ldraw.ts";
+import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
@@ -16103,6 +16103,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async writeLdrawLayout(): Promise<ExportedWorld> {
+    const source = snapshotLayoutLdrawSource({
+      models: this.placed.models(),
+      track: this.trackWorld.laidPoses(),
+      layers: this.layers.table(),
+      trains: this.consists.consists().length,
+      unloaded: this.unresolved.length + this.unresolvedTrack.length,
+    });
     const [header, catalog] = await Promise.all([
       this.session.ldrawExportHeader(),
       this.catalog.ldrawCatalog(),
@@ -16110,13 +16117,7 @@ export class Editor implements IEditor, IEditedWorld {
     const stem = exportFileStem(header.worldName);
     const input = await layoutLdrawInput(
       header,
-      {
-        models: this.placed.models(),
-        track: this.trackWorld.laidPoses(),
-        layers: this.layers.table(),
-        trains: this.consists.consists().length,
-        unloaded: this.unresolved.length + this.unresolvedTrack.length,
-      },
+      source,
       catalog,
       this.catalog.parts(),
       this.catalog.colors(),

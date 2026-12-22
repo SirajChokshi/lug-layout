@@ -1249,5 +1249,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 20
+  "protocol": 19
 }

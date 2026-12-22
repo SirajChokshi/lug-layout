@@ -82,6 +82,47 @@ function trackPose(laid: LaidTrackPose): LayoutPoseInput {
   };
 }
 
+export function snapshotLayoutLdrawSource(source: LayoutLdrawSource): LayoutLdrawSource {
+  return {
+    models: source.models.map((model) => {
+      const { handle } = model;
+      const placement = {
+        chunkKey: handle.chunkKey,
+        slot: handle.slot,
+        generation: handle.generation,
+        live: handle.live,
+        refId: handle.refId,
+        colorId: handle.colorId,
+        x: handle.x,
+        z: handle.z,
+        yPlates: handle.yPlates,
+        rot: handle.rot,
+        layer: handle.layer,
+        group: handle.group,
+        owner: handle.owner,
+        name: handle.name,
+      };
+      return { ...model, handle: placement };
+    }),
+    track: source.track.map((laid) => ({
+      ...laid,
+      pose: copiedPose(laid.pose),
+      frame: [laid.frame[0], laid.frame[1]],
+      shear:
+        laid.shear === null
+          ? null
+          : { ...laid.shear, low: copiedPose(laid.shear.low), high: copiedPose(laid.shear.high) },
+    })),
+    layers: source.layers,
+    trains: source.trains,
+    unloaded: source.unloaded,
+  };
+}
+
+function copiedPose(pose: Pose16): Pose16 {
+  return { position: [...pose.position], heading: pose.heading };
+}
+
 export async function layoutLdrawInput(
   header: LdrawExportHeader,
   source: LayoutLdrawSource,
@@ -90,6 +131,7 @@ export async function layoutLdrawInput(
   colors: ColorTable,
   stem: string,
 ): Promise<LayoutFileInput> {
+  const snapshot = snapshotLayoutLdrawSource(source);
   const groups = new Map<number, LayoutPlacementInput[]>();
   const group = (layer: number): LayoutPlacementInput[] => {
     const known = groups.get(layer);
@@ -106,7 +148,7 @@ export async function layoutLdrawInput(
   };
 
   const files = new Map<number, Awaited<ReturnType<LdrawCatalog["modelFile"]>>>();
-  for (const { handle, placeable } of source.models) {
+  for (const { handle, placeable } of snapshot.models) {
     let file = files.get(handle.refId);
     if (file === undefined) {
       file = await catalog.modelFile(handle.refId);
@@ -176,7 +218,7 @@ export async function layoutLdrawInput(
     });
   }
 
-  for (const laid of source.track) {
+  for (const laid of snapshot.track) {
     group(laid.layer).push({
       color: laid.color,
       target: { kind: "part", path: libraryPath(laid.partId) },
@@ -184,13 +226,13 @@ export async function layoutLdrawInput(
     });
   }
 
-  const ordered = source.layers.layers.filter((layer) => groups.has(layer.id));
+  const ordered = snapshot.layers.layers.filter((layer) => groups.has(layer.id));
   const listed = new Set(ordered.map((layer) => layer.id));
   const unlisted = [...groups.keys()].filter((layer) => !listed.has(layer));
   return {
     name: `${stem}.ldr`,
     title: header.worldName,
-    notes: notesOf(header, source, thirdParty.size),
+    notes: notesOf(header, snapshot, thirdParty.size),
     groups: [
       ...ordered.map((layer) => ({
         name: `${layer.name}.ldr`,
