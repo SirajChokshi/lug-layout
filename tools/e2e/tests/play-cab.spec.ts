@@ -119,10 +119,9 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   const before = await lever.getAttribute("aria-pressed");
   const flipped = before === "true" ? "false" : "true";
   await expect(switchButton).toHaveAttribute("aria-pressed", before ?? "");
-  await expect(async () => {
-    await switchButton.click();
-    await expect(lever).toHaveAttribute("aria-pressed", flipped, { timeout: 500 });
-  }).toPass();
+  await expect(lever).toHaveAttribute("data-locked", "false");
+  await switchButton.click();
+  await expect(lever).toHaveAttribute("aria-pressed", flipped);
   await expect(switchButton).toHaveAttribute("aria-pressed", flipped);
   await expect(panel).toHaveAttribute("data-switches", flipped === "true" ? "d" : "s");
 });
