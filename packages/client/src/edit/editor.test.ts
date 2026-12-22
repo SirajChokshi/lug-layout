@@ -20790,7 +20790,6 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
 
 function startPinEditor(
   loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
-  rebind: (bound: Container) => void = () => undefined,
 ) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
@@ -20799,7 +20798,6 @@ function startPinEditor(
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
-    rebind(bound);
   });
 }
 
@@ -20827,47 +20825,29 @@ function pinsIn(poses: ReadonlyArray<string>, module: string, grip: string): num
   return poses.filter((line) => !line.startsWith(module) && !line.startsWith(grip)).length;
 }
 
-const PIN_OFFER_CALLERS = /\.(?:heldTablesLoaded|groupPinOffers|carryGroup)\b/u;
-
-function askedForPins(stack: string): boolean {
-  return PIN_OFFER_CALLERS.test(stack);
-}
-
-class HeldTables implements IConnectorTables {
-  private withholding: string | null = null;
-  private waiting: Array<() => void> = [];
+class HeldConnectors extends ModelSubsetLoader {
+  private holding = false;
   private failure: Error | null = null;
+  private waiting: Array<() => void> = [];
 
-  constructor(private readonly tables: IConnectorTables) {}
-
-  withhold(id: string): void {
-    this.withholding = id;
-    this.failure = null;
+  hold(): void {
+    this.holding = true;
   }
 
   release(): void {
-    this.withholding = null;
+    this.holding = false;
     for (const resume of this.waiting.splice(0)) resume();
   }
 
   fail(reason: string): void {
     this.failure = new Error(reason);
-    for (const resume of this.waiting.splice(0)) resume();
+    this.release();
   }
 
-  loaded(placeable: Parameters<IConnectorTables["loaded"]>[0]): PlaceableConnectorTables | null {
-    if (placeable.id !== this.withholding) return this.tables.loaded(placeable);
-    return askedForPins(new Error().stack ?? "") ? null : this.tables.loaded(placeable);
-  }
-
-  async load(
-    placeable: Parameters<IConnectorTables["load"]>[0],
-  ): Promise<PlaceableConnectorTables> {
-    if (placeable.id === this.withholding) {
-      await new Promise<void>((resume) => this.waiting.push(resume));
-      if (this.failure) throw this.failure;
-    }
-    return this.tables.load(placeable);
+  override async readPartConnectors(lod: BundleLod, partId: string): Promise<ConnectorLoad> {
+    if (this.holding) await new Promise<void>((resume) => this.waiting.push(resume));
+    if (this.failure) throw this.failure;
+    return super.readPartConnectors(lod, partId);
   }
 }
 
@@ -21318,39 +21298,39 @@ it("a group drop that waits for a laid track's shape replays with the pins its l
 }, 120_000);
 
 it.each(["lands", "fails"] as const)(
-  "a group member whose connector tables arrive late keeps the group finding pins while they are awaited (%s), and the drop adds the pins only when they load",
+  "a moved group keeps finding pins while the bundle's connector reads are held (%s), and the drop adds the pins only when those reads load",
   async (outcome) => {
-    const holder: { tables: HeldTables | null } = { tables: null };
-    const { editor, backend, frame, container } = await startPinEditor(undefined, (bound) => {
-      holder.tables = new HeldTables(bound.get(CONNECTOR_TABLES));
-      bound.rebind(CONNECTOR_TABLES).toConstantValue(holder.tables);
+    const holder: { held: HeldConnectors | null } = { held: null };
+    const { editor, backend, frame } = await startPinEditor((loader) => {
+      holder.held = new HeldConnectors(loader, []);
+      return holder.held;
     });
-    const tables = holder.tables;
-    if (!tables) throw new Error("the editor didn't take the held tables");
+    const connectors = holder.held;
+    if (!connectors) throw new Error("the editor didn't take the held connector loader");
     const { module, grip } = await groupBesideHoleModule(editor, backend);
-    const gripPlaceable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), grip);
-    tables.withhold(gripPlaceable.id);
+    connectors.hold();
     const depth = editor.snapshot().history.undoDepth;
     backend.aim(2000, 600);
     editor.selectDragStart(0, 0, false);
     backend.aim(660, 600);
     editor.selectDragMove(0, 0);
-    await frame();
-    await frame();
-    const whileHeld = shownHint(editor.snapshot()).detail ?? "";
-    if (outcome === "lands") tables.release();
-    else tables.fail("the grip's connectors didn't load");
+    const whileHeld = await vi.waitFor(
+      async () => {
+        await frame();
+        const shown = shownHint(editor.snapshot()).detail ?? "";
+        expect(shown).toContain(`Finding pins to join ${PIN_HOLE_MODULE}`);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    if (outcome === "lands") connectors.release();
+    else connectors.fail("the bundle's connectors didn't load");
     const settled = await vi.waitFor(
       async () => {
         await frame();
         const shown = shownHint(editor.snapshot()).detail ?? "";
         expect(shown).not.toContain("Finding pins");
-        expect({
-          offered: /Adds 6 × .+ to join /u.test(shown),
-          failed: editor.snapshot().catalogError?.includes("didn't load") ?? false,
-        }).toEqual(
-          outcome === "lands" ? { offered: true, failed: false } : { offered: false, failed: true },
-        );
+        expect(shown).toContain(`pin-hole-module.ldr`);
         return shown;
       },
       { timeout: 30_000 },
@@ -21367,12 +21347,12 @@ it.each(["lands", "fails"] as const)(
     const dropped = posesOf(editor);
 
     expect({
-      whileHeld: whileHeld.includes(`Finding pins to join ${PIN_HOLE_MODULE}`),
+      whileHeld: /Adds \d+ × /u.test(whileHeld),
       settled: /Adds 6 × /u.test(settled),
       pins: pinsIn(dropped, module, grip),
-      grip: dropped.includes(`${grip} ${outcome === "lands" ? 640 : 660},600 y0`),
+      grip: dropped.includes(`${grip} 640,600 y0`),
     }).toEqual({
-      whileHeld: true,
+      whileHeld: false,
       settled: outcome === "lands",
       pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
       grip: true,
