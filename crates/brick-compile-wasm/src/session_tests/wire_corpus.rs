@@ -1121,8 +1121,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("relay-bluebrick-rejected", &compiler, &refused);
 
     let shed = "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
-    let frame =
-        |parts: u32, shift: [f64; 3]| json!({ "parts": parts, "shift": shift, "bottom": 0.0 });
+    let frame = |parts: u32, shift: [f64; 3]| json!({ "parts": parts, "shift": shift });
     let layout = compiler.call(
         &json!({
             "op": "layoutFrames",

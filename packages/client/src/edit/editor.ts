@@ -15682,10 +15682,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private reportOpened(worldName: string): void {
     const offLattice = this.placed.models().flatMap(({ placeable, handle }) => {
-      const [x, z] =
-        this.catalog.originFrameOffset(placeable.id) === null
-          ? [handle.x, handle.z]
-          : openedOffGrid(placeable, handle.x, handle.z, handle.rot);
+      const [x, z] = this.catalog.framedByOrigin(placeable.id)
+        ? openedOffGrid(placeable, handle.x, handle.z, handle.rot)
+        : [handle.x, handle.z];
       const off = offLatticeText(placeable.label, x, z);
       return off === null ? [] : [off];
     });

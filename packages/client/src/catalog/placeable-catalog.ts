@@ -1,3 +1,4 @@
+import { framedByOrigin as textFramedByOrigin } from "../edit/layout-members.ts";
 import {
   BUNDLE_BASE_URL,
   INHERIT_COLOR,
@@ -302,7 +303,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
-  originFrameOffset(itemId: string): readonly [number, number, number] | null;
+  framedByOrigin(itemId: string): boolean;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
     bytes: Uint8Array,
@@ -731,6 +732,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
+  private readonly originFramed = new Set<string>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -1142,8 +1144,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importer.layoutFrames(pieces);
   }
 
-  originFrameOffset(itemId: string): readonly [number, number, number] | null {
-    return this.variantOffsets.get(itemId) ?? null;
+  framedByOrigin(itemId: string): boolean {
+    return this.originFramed.has(itemId);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1488,10 +1490,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
-    const variantOffset = STUDIO_FILE.test(file.name)
-      ? null
-      : originFramedOffsetLdu(new TextDecoder().decode(file.bytes));
+    const text = STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes);
+    const variantOffset = text === null ? null : originFramedOffsetLdu(text);
     if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
+    if (text !== null && textFramedByOrigin(text)) this.originFramed.add(id);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };

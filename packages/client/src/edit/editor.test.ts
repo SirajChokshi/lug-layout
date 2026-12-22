@@ -8632,6 +8632,57 @@ it("keeps a user's loose layout parts that are turned and tipped between studs w
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(placed);
 }, 240_000);
 
+const MY_CUSTOM_YARD = [
+  "0 My custom yard: loose parts between whole LDU, one of them a custom part appended to the file",
+  "0 Name: my-custom-yard.ldr",
+  "0 Author: lug-layout test",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
+  "1 16 200.5 -3 40.4375 1 0 0 0 1 0 0 0 1 mycustom.dat",
+  "1 16 260.5 -3 40.4375 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE base.ldr",
+  "0 Base",
+  "0 Name: base.ldr",
+  "0 Author: lug-layout test",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE mycustom.dat",
+  "0 Custom wedge",
+  "0 Name: mycustom.dat",
+  "0 Author: lug-layout test",
+  "3 16 0 0 0 20 0 0 0 0 20",
+  "",
+].join("\n");
+
+it("keeps a layout file's own parts, with a custom part appended after them, at their exact sub-LDU poses, and reopens them there", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-custom-yard.ldr",
+    bytes: new TextEncoder().encode(MY_CUSTOM_YARD),
+  });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const placed = placedPartFrames(saving.editor, saving.catalog);
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(notice?.leftOut).toBeUndefined();
+  expect(placed.map((frame) => frame.replace(/^.* at /, ""))).toEqual([
+    "0 0 0",
+    "20 -24 0",
+    "220.5 -21 -40.4375",
+    "280.5 -21 -40.4375",
+  ]);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(placed);
+}, 240_000);
+
 const MY_UNBUILT_YARD = new URL("../../../import/test-data/my-unbuilt-yard.mpd", import.meta.url);
 const UNBUILT_YARD_EMPTY = "it has only comments, no parts";
 const UNBUILT_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
@@ -9039,7 +9090,7 @@ it.each([
   },
   {
     file: "my-turned-yard.mpd",
-    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+    reason: "Kept as authored, off the stud grid: shed.ldr by 5.8579 LDU in x and 5.8579 LDU in z.",
   },
   {
     file: "my-sunken-yard.mpd",
@@ -9051,7 +9102,7 @@ it.each([
       "Left out: sign.ldr: it has only comments, no parts; lamp.ldr: it has only comments, no parts.",
   },
 ])(
-  "keeps $file's pieces authored between whole LDU or plates, and says why a piece off a quarter turn or drawing nothing is left out",
+  "keeps $file's pieces authored between whole LDU or plates or off a quarter turn, and says why a piece drawing nothing is left out",
   async ({ file, reason }) => {
     const { editor } = await startImportingEditor();
 
@@ -9095,7 +9146,7 @@ const MY_LAMP_FIRST_YARD = [
   "",
 ].join("\n");
 
-it("words a left-out piece's turn and height from the layout's anchor, the piece with the most parts, not from the file's first piece, and keeps the reason of one that draws nothing", async () => {
+it("keeps a layout piece turned 45° from the anchor where the file puts it, and names the piece that draws nothing as left out", async () => {
   const { editor } = await startImportingEditor();
 
   const held = await editor.importLayoutFile({
@@ -9107,7 +9158,7 @@ it("words a left-out piece's turn and height from the layout's anchor, the piece
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
     reason:
-      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: it has only comments, no parts.",
+      "Kept as authored, off the stud grid: shed.ldr by 5.8579 LDU in x and 5.8579 LDU in z. Left out: sign.ldr: it has only comments, no parts.",
   });
 }, 240_000);
 

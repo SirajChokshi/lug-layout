@@ -521,7 +521,6 @@
     "layoutFrames request.library: object",
     "layoutFrames request.request.op: string",
     "layoutFrames request.request.pieces: array",
-    "layoutFrames request.request.pieces[].framed.frame.bottom: number",
     "layoutFrames request.request.pieces[].framed.frame.parts: number",
     "layoutFrames request.request.pieces[].framed.frame.shift: array",
     "layoutFrames request.request.pieces[].framed.frame.shift[]: number",
@@ -531,7 +530,6 @@
     "layoutFrames request.request.pieces[].framed: null",
     "layoutFrames request.request.pieces[].framed: object",
     "layoutFrames request.request.pieces[].name: string",
-    "layoutFrames request.request.pieces[].plain.bottom: number",
     "layoutFrames request.request.pieces[].plain.parts: number",
     "layoutFrames request.request.pieces[].plain.shift: array",
     "layoutFrames request.request.pieces[].plain.shift[]: number",
@@ -1263,5 +1261,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 19
+  "protocol": 20
 }

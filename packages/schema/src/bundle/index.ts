@@ -2226,11 +2226,11 @@ export const RidesHead = v.pipe(
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
 const FrameOffset = v.pipe(Vec3, v.readonly());
+const OffGrid = v.pipe(v.tuple([Finite, Finite]), v.readonly());
 
 const LayoutFrame = v.strictObject({
   parts: v.pipe(v.number(), v.integer(), v.minValue(0)),
   shift: FrameOffset,
-  bottom: Finite,
 });
 
 export const LayoutFramePiece = v.strictObject({
@@ -2250,10 +2250,8 @@ const LayoutFramePose = v.pipe(
   ]),
   v.readonly(),
 );
-const OffGrid = v.pipe(v.tuple([Finite, Finite]), v.readonly());
-
 export const LayoutFrameMember = v.variant("kind", [
-  v.strictObject({ kind: v.literal("plain"), pose: LayoutFramePose }),
+  v.strictObject({ kind: v.literal("plain"), pose: LayoutFramePose, offGrid: OffGrid }),
   v.strictObject({
     kind: v.literal("frame"),
     offset: FrameOffset,

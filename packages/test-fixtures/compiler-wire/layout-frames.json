@@ -3,7 +3,7 @@
     "layout": {
       "anchor": 0,
       "members": [
-        {"kind":"plain","pose":[0,0,0]},
+        {"kind":"plain","offGrid":[0.0,0.0],"pose":[0,0,0]},
         {
           "kind": "frame",
           "offGrid": [0.5,0.0],
@@ -31,14 +31,14 @@
         {
           "framed": null,
           "name": "base.ldr",
-          "plain": {"bottom":0.0,"parts":3,"shift":[0.0,8.0,0.0]},
+          "plain": {"parts":3,"shift":[0.0,8.0,0.0]},
           "plainOffLattice": false,
           "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n"
         },
         {
-          "framed": {"frame":{"bottom":0.0,"parts":1,"shift":[0.0,8.0,0.0]},"offset":[0.0,0.0,0.0]},
+          "framed": {"frame":{"parts":1,"shift":[0.0,8.0,0.0]},"offset":[0.0,0.0,0.0]},
           "name": "shed.ldr",
-          "plain": {"bottom":0.0,"parts":1,"shift":[-0.5,8.0,0.0]},
+          "plain": {"parts":1,"shift":[-0.5,8.0,0.0]},
           "plainOffLattice": false,
           "text": "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
         },

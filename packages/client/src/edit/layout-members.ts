@@ -1,14 +1,26 @@
 import type { LayoutFrameMember, LayoutFramePiece, LayoutFrames } from "@brr/import";
-import { isStudLatticeLdu, offStudLatticeLdu, STUD_LDU } from "@brr/math";
+import { STUD_LDU } from "@brr/math";
 import type { Placeable } from "./placeable.ts";
 
 const SHOWN_DECIMALS = 4;
+const FILE_META = /^[ \t]*0[ \t]+FILE(?:[ \t]|$)/iu;
+const DRAWN_LINE = /^[ \t]*[1-4](?:[ \t]|$)/u;
+const ORIGIN_META = /^[ \t]*0[ \t]+!BRR[ \t]+FRAME[ \t]+ORIGIN[ \t]*$/iu;
+
+export function framedByOrigin(text: string): boolean {
+  const lines = text.split(/\r?\n/u);
+  const first = lines.findIndex((line) => FILE_META.test(line));
+  const start =
+    first >= 0 && !lines.slice(0, first).some((line) => DRAWN_LINE.test(line)) ? first + 1 : 0;
+  const rest = lines.slice(start);
+  const end = rest.findIndex((line) => FILE_META.test(line));
+  return (end < 0 ? rest : rest.slice(0, end)).some((line) => ORIGIN_META.test(line));
+}
 
 export function frameOf({
   frameShift,
   seatOffset,
   parts,
-  box,
 }: Placeable): NonNullable<LayoutFramePiece["plain"]> {
   return {
     parts: parts.count,
@@ -17,7 +29,6 @@ export function frameOf({
       frameShift[1] + seatOffset[1],
       frameShift[2] + seatOffset[2],
     ],
-    bottom: box.min[1],
   };
 }
 
@@ -64,14 +75,7 @@ function shown(value: number): number {
 
 export function offGridText(label: string, member: LayoutFrameMember): string | null {
   switch (member.kind) {
-    case "plain": {
-      const [x, , z] = member.pose;
-      const along = [
-        ...(isStudLatticeLdu(x) ? [] : [`${offStudLatticeLdu(x)} LDU in x`]),
-        ...(isStudLatticeLdu(z) ? [] : [`${offStudLatticeLdu(z)} LDU in z`]),
-      ];
-      return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
-    }
+    case "plain":
     case "frame": {
       const [x, z] = member.offGrid;
       const along = [

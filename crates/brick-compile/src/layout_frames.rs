@@ -1,4 +1,4 @@
-use brick_ldraw::model::bake_model;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel};
 use brick_math::identify::{sixteenth, IDENTIFY_ACCEPTED_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,6 @@ type Vec3 = [f64; 3];
 pub struct Frame {
     pub parts: u32,
     pub shift: Vec3,
-    pub bottom: f64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -52,6 +51,7 @@ pub struct Piece {
 pub enum Member {
     Plain {
         pose: [i32; 3],
+        off_grid: [f64; 2],
     },
     Frame {
         offset: Vec3,
@@ -130,11 +130,18 @@ fn off_grid(moved: Vec3) -> [f64; 2] {
     })
 }
 
-fn content_off_grid(piece: &Piece, placed: Vec3, framed: &Framed) -> [f64; 2] {
-    let Ok(model) = bake_model(&piece.text) else {
-        return off_grid(placed);
-    };
-    let file_shift = sum(placed, sum(framed.frame.shift, framed.offset));
+fn identified_model(text: &str) -> Option<BakedModel> {
+    bake_model_with(
+        text,
+        BakeOptions {
+            omr_authoring_identification: true,
+            ..BakeOptions::default()
+        },
+    )
+    .ok()
+}
+
+fn content_off_grid(model: &BakedModel, file_shift: Vec3) -> [f64; 2] {
     let mut phases: Vec<[f64; 2]> = Vec::new();
     let mut counts: Vec<usize> = Vec::new();
     for instance in &model.instances {
@@ -182,6 +189,16 @@ fn file_name(line: &str) -> Option<&str> {
     })
 }
 
+fn draws(line: &str) -> bool {
+    matches!(line.split_whitespace().next(), Some("1" | "2" | "3" | "4"))
+}
+
+fn preamble_draws(text: &str) -> bool {
+    text.lines()
+        .take_while(|line| file_name(line).is_none())
+        .any(draws)
+}
+
 fn digest(text: &str) -> u64 {
     text.bytes().fold(FNV_OFFSET, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
@@ -210,7 +227,8 @@ pub fn origin_frame(name: &str, text: &str, offset: Vec3) -> String {
     let placement = [printed(x), printed(-y), printed(-z)].join(" ");
     let body = text.strip_suffix('\n').unwrap_or(text);
     let first_file = body.lines().find_map(file_name);
-    let inner = first_file.map_or_else(|| format!("brr-frame-{tag}.ldr"), str::to_owned);
+    let wrapped_file = first_file.filter(|_| !preamble_draws(body));
+    let inner = wrapped_file.map_or_else(|| format!("brr-frame-{tag}.ldr"), str::to_owned);
     let mut lines = vec![
         format!("0 FILE {wrapper}"),
         format!("0 {name}, {shown} LDU from its own origin"),
@@ -221,7 +239,7 @@ pub fn origin_frame(name: &str, text: &str, offset: Vec3) -> String {
     if let Some(author) = author_line(text) {
         lines.push(author.trim().to_owned());
     }
-    if first_file.is_none() {
+    if wrapped_file.is_none() {
         lines.push(format!("0 FILE {inner}"));
     }
     lines.push(body.to_owned());
@@ -271,6 +289,15 @@ fn anchor_of(pieces: &[Piece]) -> Option<Anchor> {
     best.map(|(anchor, _)| anchor)
 }
 
+fn plain_member(piece: &Piece, plain: &Frame, pose: [i32; 3]) -> Member {
+    let placed = [f64::from(pose[X]), 0.0, f64::from(pose[Z])];
+    let off_grid = match identified_model(&piece.text) {
+        Some(model) if model.framed_by_origin => content_off_grid(&model, sum(placed, plain.shift)),
+        _ => off_grid(placed),
+    };
+    Member::Plain { pose, off_grid }
+}
+
 fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
     let text = origin_frame(&piece.name, &piece.text, offset);
     let measured = piece
@@ -291,7 +318,12 @@ fn frame_member(piece: &Piece, offset: Vec3, anchor: Vec3) -> Member {
             offset,
             text,
             pose: Some(pose),
-            off_grid: content_off_grid(piece, delta, framed),
+            off_grid: identified_model(&piece.text).map_or_else(
+                || off_grid(delta),
+                |model| {
+                    content_off_grid(&model, sum(delta, sum(framed.frame.shift, framed.offset)))
+                },
+            ),
         },
         None => Member::Out,
     }
@@ -308,7 +340,7 @@ fn member_of(piece: &Piece, anchor: &Anchor, index: usize) -> Member {
     if let Some(plain) = &piece.plain {
         let delta = difference(anchor.shift, plain.shift);
         if let Some(pose) = storable(delta) {
-            return Member::Plain { pose };
+            return plain_member(piece, plain, pose);
         }
     }
     if !frameable(piece) {
@@ -340,51 +372,14 @@ pub fn layout_frames(pieces: &[Piece]) -> Layout {
                 .collect(),
         };
     };
-    let mut members: Vec<Member> = pieces
+    let members: Vec<Member> = pieces
         .iter()
         .enumerate()
         .map(|(index, piece)| member_of(piece, &anchor, index))
         .collect();
-    settle_on_table(pieces, &mut members);
     Layout {
         anchor: Some(anchor.index),
         members,
-    }
-}
-
-fn bottom_of(piece: &Piece, member: &Member) -> Option<(f64, i32)> {
-    match member {
-        Member::Plain { pose } => piece.plain.as_ref().map(|frame| (frame.bottom, pose[Y])),
-        Member::Frame {
-            pose: Some(pose), ..
-        } => piece
-            .framed
-            .as_ref()
-            .map(|framed| (framed.frame.bottom, pose[Y])),
-        Member::Frame { pose: None, .. } | Member::Out => None,
-    }
-}
-
-fn settle_on_table(pieces: &[Piece], members: &mut [Member]) {
-    let plate = f64::from(PLATE_LDU);
-    let lowest = pieces
-        .iter()
-        .zip(members.iter())
-        .filter_map(|(piece, member)| bottom_of(piece, member))
-        .map(|(bottom, y)| y + ((bottom + IDENTIFY_ACCEPTED_LDU) / plate).floor() as i32)
-        .min();
-    let Some(lowest) = lowest else {
-        return;
-    };
-    let lift = -lowest;
-    for member in members {
-        match member {
-            Member::Plain { pose }
-            | Member::Frame {
-                pose: Some(pose), ..
-            } => pose[Y] += lift,
-            Member::Frame { pose: None, .. } | Member::Out => {}
-        }
     }
 }
 
@@ -398,18 +393,10 @@ mod tests {
         Piece {
             name: "shed.ldr".to_owned(),
             text: format!("0 FILE shed.ldr\n{BRICK}"),
-            plain: plain.map(|shift| Frame {
-                parts: 1,
-                shift,
-                bottom: 0.0,
-            }),
+            plain: plain.map(|shift| Frame { parts: 1, shift }),
             plain_off_lattice: false,
             framed: framed.map(|(shift, offset)| Framed {
-                frame: Frame {
-                    parts: 1,
-                    shift,
-                    bottom: 0.0,
-                },
+                frame: Frame { parts: 1, shift },
                 offset,
             }),
         }
@@ -425,7 +412,13 @@ mod tests {
         );
         let layout = layout_frames(&[anchor, shed]);
         assert_eq!(layout.anchor, Some(0));
-        assert_eq!(layout.members[0], Member::Plain { pose: [0, 0, 0] });
+        assert_eq!(
+            layout.members[0],
+            Member::Plain {
+                pose: [0, 0, 0],
+                off_grid: [0.0, 0.0],
+            }
+        );
         let Member::Frame { offset, pose, .. } = &layout.members[1] else {
             panic!("the half-LDU shed is framed");
         };
@@ -476,6 +469,35 @@ mod tests {
         assert_eq!(
             [loose, turned, empty, refused].each_ref().map(frameable),
             [true, true, false, false]
+        );
+    }
+
+    #[test]
+    fn an_origin_frame_wraps_the_model_before_an_appended_custom_part() {
+        let source = "0 Shed\n1 4 30 0 0 1 0 0 0 1 0 0 0 1 mycustom.dat\n0 FILE mycustom.dat\n0 Custom\n3 16 0 0 0 10 0 0 0 0 10\n";
+        let text = origin_frame("shed.ldr", source, [0.5, 0.0, 0.0]);
+        let model = bake_model(&text).expect("bakes");
+        let placed: Vec<[f64; 3]> = model
+            .instances
+            .iter()
+            .map(|instance| {
+                [
+                    instance.matrix.m[3],
+                    instance.matrix.m[7],
+                    instance.matrix.m[11],
+                ]
+            })
+            .collect();
+        assert!(model.framed_by_origin);
+        assert_eq!(placed, [[30.5, 0.0, 0.0]]);
+        let preamble = origin_frame(
+            "shed.ldr",
+            &format!("0 !LDRAW_ORG Unofficial_Model\n0 FILE shed.ldr\n{BRICK}"),
+            [0.5, 0.0, 0.0],
+        );
+        assert_eq!(
+            preamble.lines().nth(4),
+            Some("1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 shed.ldr")
         );
     }
 
