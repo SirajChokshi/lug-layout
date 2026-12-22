@@ -4457,11 +4457,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!model || layers.isHidden(model.handle.layer)) continue;
       nearest = Math.min(nearest, model.rayHit(ray, holds));
     }
-    if (
-      this.railYard.pick(ray, this.trainHit) &&
-      (this.trainHit.handle === null || this.trainOnLevel(this.trainHit.handle))
-    )
-      nearest = Math.min(nearest, this.trainHit.t);
+    if (this.railYard.pick(ray, this.trainHit, holds)) nearest = Math.min(nearest, this.trainHit.t);
     if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit, holds)) {
       nearest = Math.min(nearest, this.pieceHit.distance);
     }
@@ -7399,18 +7395,20 @@ export class Editor implements IEditor, IEditedWorld {
       pegsAndHolesOnly ? this.isStudShape : undefined,
     );
     this.releaseNearRay(count);
-    const holds = this.levelHold();
-    return found && (holds === null || holds((this.frameSeat[1] ?? 0) * PLATE_LDU));
+    return found;
   }
 
   private measurePartUnderCursor(count: number): void {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
     const holds = this.levelHold();
+    const chosen = this.levels.levels()?.chosen ?? null;
+    const floorLdu =
+      chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
     for (let k = 0; k < count; k++) {
       const placed = this.framePlaced[k];
       if (!placed) continue;
-      placed.rayHitRange(this.ray, this.boxHit, holds);
+      placed.rayHitRange(this.ray, this.boxHit, holds, floorLdu);
       const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
       if (boxEntry < entry) {
         entry = boxEntry;
@@ -7423,9 +7421,12 @@ export class Editor implements IEditor, IEditedWorld {
   private connectorsNearRay(reachLdu: number): number {
     let count = 0;
     const holds = this.levelHold();
+    const chosen = this.levels.levels()?.chosen ?? null;
+    const floorLdu =
+      chosen !== null && chosen > RESTS_ON_TABLE_Y_PLATES ? chosen * PLATE_LDU : Number.NaN;
     for (const model of this.placed.models()) {
       if (!rayNearBox(this.ray, model.box, reachLdu)) continue;
-      if (holds !== null && !model.onLevel(holds)) continue;
+      if (holds !== null && !model.onLevel(holds) && !model.supports(floorLdu)) continue;
       const connected = this.connected.get(model.placeable.id);
       const handle = model.handle;
       if (!connected || !handle.live) continue;
@@ -7448,11 +7449,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
+    const holds = this.levelHold();
+    if (holds !== null && !this.levels.seats(y16 / SIXTEENTHS_PER_LDU)) return false;
     const depth = sightThrough(this.ray, x16, y16, z16, this.sight);
     if (Number.isNaN(depth)) return true;
     for (let other = 0; other < this.frameCount; other++) {
       if (other === placed) continue;
-      if ((this.framePlaced[other]?.rayHit(this.sight) ?? Number.POSITIVE_INFINITY) < depth) {
+      if (
+        (this.framePlaced[other]?.rayHit(this.sight, holds) ?? Number.POSITIVE_INFINITY) < depth
+      ) {
         return false;
       }
     }
@@ -9396,7 +9401,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (picked.kind !== "model" || picked.model.handle.group !== null) return picked;
     const { model } = picked;
     const assembly = this.catalog.assembly(model.placeable);
-    const part = model.rayHitPart(this.ray);
+    const part = model.rayHitPart(this.ray, this.levelHold());
     if (part === NO_PART_HIT || assembly.children(ASSEMBLY_ROOT).length === 0) return picked;
     const current = this.selection.child;
     if (current?.model === model && assembly.holds(current.node, part)) {
@@ -9800,10 +9805,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     const trainHit = this.trainHit;
-    const train =
-      filterTakes(filter, "train", null) &&
-      this.railYard.pick(ray, trainHit) &&
-      (trainHit.handle === null || this.trainOnLevel(trainHit.handle));
+    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit, holds);
     const pieceHit = this.pieceHit;
     const drawing = this.trackWorld.drawing();
     const track =
@@ -10489,6 +10491,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.session.documentEdited();
   }
 
+  private childOnLevel(model: PlacedModel, node: number): boolean {
+    const holds = this.levelHold();
+    if (holds === null) return true;
+    const boxes = model.worldPartBoxes();
+    for (const instance of this.catalog.assembly(model.placeable).instances(node)) {
+      if (holds(boxes[instance * BOX_FLOATS + 1] ?? 0)) return true;
+    }
+    return false;
+  }
+
   private selectableModel(model: PlacedModel): boolean {
     const table = this.layers.table();
     const layer = model.handle.layer;
@@ -10510,8 +10522,9 @@ export class Editor implements IEditor, IEditedWorld {
   private selectable(member: SelectionMember): boolean {
     switch (member.kind) {
       case "model":
-      case "child":
         return this.selectableModel(member.model);
+      case "child":
+        return this.selectableModel(member.model) && this.childOnLevel(member.model, member.node);
       case "track":
         return this.selectablePiece(member.placement);
       case "train":

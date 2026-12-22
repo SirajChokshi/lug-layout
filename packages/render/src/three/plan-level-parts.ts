@@ -26,7 +26,7 @@ const AXIS = 3;
 function bodyMaterial(dimmed: boolean): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
-    transparent: dimmed,
+    transparent: true,
     depthWrite: !dimmed,
     opacity: dimmed ? DIMMED_LEVEL_OPACITY : 1,
   });
@@ -37,7 +37,7 @@ function fixedMaterial(dimmed: boolean): MeshBasicNodeMaterial {
   return new MeshBasicNodeMaterial({
     side: DoubleSide,
     vertexColors: true,
-    transparent: dimmed,
+    transparent: true,
     depthWrite: !dimmed,
     opacity: dimmed ? DIMMED_LEVEL_OPACITY : 1,
   });
@@ -58,7 +58,7 @@ export function lowestCorner(e: Float32Array, m: number, mesh: PlanPartMesh): nu
 interface Run {
   readonly geometry: BufferGeometry;
   readonly colored: boolean;
-  readonly dimmed: boolean;
+  readonly paint: number;
   readonly instances: number[];
   readonly pages: InstancePage[];
 }
@@ -79,9 +79,8 @@ export class PlanLevelParts {
     originZ: number,
     meshOf: (part: number) => PlanPartMesh | null,
     wanted: (page: InstancePage, n: number) => boolean,
-    dimmedOf: (page: InstancePage, n: number, mesh: PlanPartMesh) => boolean,
-    solidOrder: number,
-    dimmedOrder: number,
+    paintOf: (page: InstancePage, n: number) => number,
+    orders: ReadonlyArray<number>,
   ): InstancedMesh[] {
     const runs = new Map<string, Run>();
     const runOf = (
@@ -89,12 +88,12 @@ export class PlanLevelParts {
       slot: number,
       geometry: BufferGeometry,
       colored: boolean,
-      dimmed: boolean,
+      paint: number,
     ) => {
-      const key = `${part}:${slot}:${dimmed ? 1 : 0}`;
+      const key = `${part}:${slot}:${paint}`;
       let run = runs.get(key);
       if (!run) {
-        run = { geometry, colored, dimmed, instances: [], pages: [] };
+        run = { geometry, colored, paint, instances: [], pages: [] };
         runs.set(key, run);
       }
       return run;
@@ -105,27 +104,27 @@ export class PlanLevelParts {
         const part = page.shape[n] ?? 0;
         const mesh = meshOf(part);
         if (!mesh) continue;
-        const dimmed = dimmedOf(page, n, mesh);
+        const paint = paintOf(page, n);
         const take = (run: Run) => {
           run.instances.push(n);
           run.pages.push(page);
         };
         if (mesh.body === null && mesh.fixed.length === 0) {
-          take(runOf(part, -1, this.box, false, dimmed));
+          take(runOf(part, -1, this.box, false, paint));
           continue;
         }
-        if (mesh.body) take(runOf(part, 0, mesh.body, false, dimmed));
-        mesh.fixed.forEach((geometry, f) => take(runOf(part, f + 1, geometry, true, dimmed)));
+        if (mesh.body) take(runOf(part, 0, mesh.body, false, paint));
+        mesh.fixed.forEach((geometry, f) => take(runOf(part, f + 1, geometry, true, paint)));
       }
     }
     const out: InstancedMesh[] = [];
     for (const run of runs.values()) {
       const count = run.instances.length;
       const material = run.colored
-        ? run.dimmed
+        ? run.paint !== 0
           ? this.materials.dimmedFixed
           : this.materials.fixed
-        : run.dimmed
+        : run.paint !== 0
           ? this.materials.dimmedBody
           : this.materials.body;
       const instanced = new InstancedMesh(run.geometry, material, count);
@@ -165,7 +164,7 @@ export class PlanLevelParts {
       if (colors) instanced.instanceColor = new InstancedBufferAttribute(colors, COLOR_CHANNELS);
       instanced.matrixAutoUpdate = false;
       instanced.frustumCulled = false;
-      instanced.renderOrder = run.dimmed ? dimmedOrder : solidOrder;
+      instanced.renderOrder = orders[run.paint] ?? 0;
       out.push(instanced);
     }
     return out;

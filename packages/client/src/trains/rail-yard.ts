@@ -185,7 +185,7 @@ export interface IRailYard {
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
   clear(): void;
-  pick(ray: Float64Array, out: RailPick): boolean;
+  pick(ray: Float64Array, out: RailPick, holds?: ((bottomLdu: number) => boolean) | null): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   standingFootprints(): ReadonlyArray<VehicleFootprint>;
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
@@ -745,7 +745,11 @@ export class RailYard implements IRailYard {
     this.registerGear();
   }
 
-  pick(ray: Float64Array, out: RailPick): boolean {
+  pick(
+    ray: Float64Array,
+    out: RailPick,
+    holds: ((bottomLdu: number) => boolean) | null = null,
+  ): boolean {
     let best: ConsistHandle | null = null;
     let bestT = Number.POSITIVE_INFINITY;
     let bestMember = 0;
@@ -753,6 +757,7 @@ export class RailYard implements IRailYard {
       const parked = this.parked[i];
       const seat = parked?.seat;
       if (!parked || !seat) continue;
+      if (holds !== null && !holds(seat.solids.bounds[1] ?? 0)) continue;
       const t = this.partsHit(seat.solids, ray);
       if (t < bestT) {
         best = parked.handle;

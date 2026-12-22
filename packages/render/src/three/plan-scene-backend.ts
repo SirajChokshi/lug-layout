@@ -111,6 +111,29 @@ export interface PlanSceneSource {
 }
 
 const DIMMED_RENDER_ORDER = 1.54;
+const LOWER_DIMMED_RENDER_ORDER = -0.25;
+
+const ACTIVE_LEVEL = 0;
+const LOWER_LEVEL = 1;
+const UPPER_LEVEL = 2;
+type LevelPaint = typeof ACTIVE_LEVEL | typeof LOWER_LEVEL | typeof UPPER_LEVEL;
+const LEVEL_PAINTS: ReadonlyArray<LevelPaint> = [ACTIVE_LEVEL, LOWER_LEVEL, UPPER_LEVEL];
+const ONLY_ACTIVE_LEVEL: ReadonlyArray<LevelPaint> = [ACTIVE_LEVEL];
+
+function dimmedOrder(paint: LevelPaint, activeOrder: number): number {
+  switch (paint) {
+    case ACTIVE_LEVEL:
+      return activeOrder;
+    case LOWER_LEVEL:
+      return LOWER_DIMMED_RENDER_ORDER;
+    case UPPER_LEVEL:
+      return DIMMED_RENDER_ORDER;
+    default: {
+      const unhandled: never = paint;
+      throw new Error(`unhandled level paint ${String(unhandled)}`);
+    }
+  }
+}
 
 const BATCH_CHUNKS = 8;
 const BATCH_LDU = BATCH_CHUNKS * CHUNK_LDU;
@@ -986,11 +1009,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     if (this.band.active) this.addLevelParts(batch);
     else this.addSprites(batch);
-    this.addPartGlyphs(batch, false);
-    if (this.band.active) this.addPartGlyphs(batch, true);
-    this.addDots(batch, false);
-    if (this.band.active) this.addDots(batch, true);
-    this.addLines(batch);
+    for (const paint of this.paints()) {
+      this.addPartGlyphs(batch, paint);
+      this.addDots(batch, paint);
+      this.addLevelLines(batch, paint);
+    }
     batch.group.updateMatrixWorld(true);
   }
 
@@ -1070,14 +1093,23 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
   }
 
-  private dimmedPart(page: InstancePage, n: number): boolean {
-    if (!this.band.active) return false;
+  private paintOf(bottomLdu: number): LevelPaint {
+    if (this.band.holds(bottomLdu)) return ACTIVE_LEVEL;
+    return bottomLdu < this.band.fromLdu ? LOWER_LEVEL : UPPER_LEVEL;
+  }
+
+  private partPaint(page: InstancePage, n: number): LevelPaint {
+    if (!this.band.active) return ACTIVE_LEVEL;
     const part = page.shape[n] ?? 0;
     const mesh = this.source.partMesh(part);
-    if (mesh) return !this.band.holds(lowestCorner(page.matrices, n * MATRIX4_FLOATS, mesh));
+    if (mesh) return this.paintOf(lowestCorner(page.matrices, n * MATRIX4_FLOATS, mesh));
     const lines = this.partLines[part];
-    if (!lines) return false;
-    return !this.band.holds(bottomAt(page, n, lines.bottomY, 0, 0));
+    if (!lines) return ACTIVE_LEVEL;
+    return this.paintOf(bottomAt(page, n, lines.bottomY, 0, 0));
+  }
+
+  private paints(): ReadonlyArray<LevelPaint> {
+    return this.band.active ? LEVEL_PAINTS : ONLY_ACTIVE_LEVEL;
   }
 
   private addLevelParts(batch: PlanBatch): void {
@@ -1087,18 +1119,18 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       batch.originZ,
       (part) => this.source.partMesh(part),
       (page, n) => this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0) === null,
-      (page, n) => this.dimmedPart(page, n),
-      SPRITE_RENDER_ORDER,
-      DIMMED_RENDER_ORDER,
+      (page, n) => this.partPaint(page, n),
+      [SPRITE_RENDER_ORDER, LOWER_DIMMED_RENDER_ORDER, DIMMED_RENDER_ORDER],
     );
     for (const mesh of meshes) batch.group.add(mesh);
   }
 
-  private addPartGlyphs(batch: PlanBatch, dimmed: boolean): void {
+  private addPartGlyphs(batch: PlanBatch, paint: LevelPaint): void {
+    const dimmed = paint !== ACTIVE_LEVEL;
     const perPage: number[] = [];
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
-        if (this.dimmedPart(page, n) !== dimmed) continue;
+        if (this.partPaint(page, n) !== paint) continue;
         const slot = this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
         if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
       }
@@ -1122,7 +1154,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const e = page.matrices;
         for (let n = 0; n < page.partCount; n++) {
           const part = page.shape[n] ?? 0;
-          if (this.dimmedPart(page, n) !== dimmed) continue;
+          if (this.partPaint(page, n) !== paint) continue;
           const slot = this.laidGlyphSlot(part, page.colorIndex[n] ?? 0);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
@@ -1164,7 +1196,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         partRect: rect,
       });
       bounds.sphereOf(geometry);
-      this.addMesh(batch, geometry, material, dimmed ? DIMMED_RENDER_ORDER : SPRITE_RENDER_ORDER);
+      this.addMesh(batch, geometry, material, dimmedOrder(paint, SPRITE_RENDER_ORDER));
     }
   }
 
@@ -1230,15 +1262,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           owner = n;
         }
       }
-      const dimmed = owner < 0 ? !this.band.holds(y) : this.dimmedPart(page, owner);
-      dims[k] = dimmed ? 1 : 0;
+      dims[k] = owner < 0 ? this.paintOf(y) : this.partPaint(page, owner);
     }
     return dims;
   }
 
-  private addDots(batch: PlanBatch, dimmed: boolean): void {
+  private addDots(batch: PlanBatch, paint: LevelPaint): void {
     const columns = this.source.studBases().columns;
-    const want = dimmed ? 1 : 0;
+    const want = paint;
     const dimsOf = this.studDimCache;
     const dimsFor = (page: InstancePage): Uint8Array | null => {
       if (!dimsOf.has(page)) dimsOf.set(page, this.studDims(page));
@@ -1290,8 +1321,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     const geometry = instancedQuad(count, { dotCentre: centre, dotColor: color });
     bounds.sphereOf(geometry);
-    if (dimmed) this.addMesh(batch, geometry, this.dimmedDots, DIMMED_RENDER_ORDER);
-    else this.addMesh(batch, geometry, this.dots, DOT_RENDER_ORDER);
+    this.addMesh(
+      batch,
+      geometry,
+      paint === ACTIVE_LEVEL ? this.dots : this.dimmedDots,
+      dimmedOrder(paint, DOT_RENDER_ORDER),
+    );
   }
 
   private addMesh(
@@ -1307,12 +1342,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     batch.group.add(mesh);
   }
 
-  private addLines(batch: PlanBatch): void {
-    this.addLevelLines(batch, false);
-    if (this.band.active) this.addLevelLines(batch, true);
-  }
-
-  private addLevelLines(batch: PlanBatch, dimmed: boolean): void {
+  private addLevelLines(batch: PlanBatch, paint: LevelPaint): void {
+    const dimmed = paint !== ACTIVE_LEVEL;
     let outlineFloats = 0;
     let centreFloats = 0;
     let raisedCentreFloats = 0;
@@ -1325,7 +1356,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++, instance++) {
         const lines = this.partLines[page.shape[n] ?? 0];
-        if (!lines || this.dimmedPart(page, n) !== dimmed) continue;
+        if (!lines || this.partPaint(page, n) !== paint) continue;
         outlineFloats += placedFloats(lines.outline);
         if (!raisedPart(page, n, lines)) {
           centreFloats += placedFloats(lines.centre);
@@ -1355,7 +1386,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++, instance++) {
         const lines = this.partLines[page.shape[n] ?? 0];
-        if (!lines || this.dimmedPart(page, n) !== dimmed) continue;
+        if (!lines || this.partPaint(page, n) !== paint) continue;
         outlineAt = placeSegments(page, n, lines.topY, lines.outline, batch, outline, outlineAt);
         if (raised[instance] !== 1) {
           centreAt = placeSegments(page, n, lines.topY, lines.centre, batch, centre, centreAt);
@@ -1376,7 +1407,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         edgeAt = this.placeEdges(page, n, lines, batch, edgeFrom, edgeTo, edgeInk, edgeAt);
       }
     }
-    this.addDeck(batch, deck, deckColors, dimmed);
+    this.addDeck(batch, deck, deckColors, paint);
     if (edges > 0) {
       const geometry = instancedQuad(edges, {
         deckFrom: edgeFrom,
@@ -1385,33 +1416,31 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       });
       batch.group.add(
         dimmed
-          ? strokeMesh(geometry, this.dimmedDeckHalo, DIMMED_RENDER_ORDER)
+          ? strokeMesh(
+              geometry,
+              this.dimmedDeckHalo,
+              dimmedOrder(paint, PLAN_DECK_HALO_RENDER_ORDER),
+            )
           : strokeMesh(geometry, this.deckHalo, PLAN_DECK_HALO_RENDER_ORDER),
         dimmed
-          ? strokeMesh(geometry, this.dimmedDeckInk, DIMMED_RENDER_ORDER)
+          ? strokeMesh(geometry, this.dimmedDeckInk, dimmedOrder(paint, PLAN_DECK_INK_RENDER_ORDER))
           : strokeMesh(geometry, this.deckInk, PLAN_DECK_INK_RENDER_ORDER),
       );
     }
-    this.addLineSegments(
-      batch,
-      outline,
-      dimmed ? this.dimmedOutlines : this.outlines,
-      null,
-      dimmed,
-    );
+    this.addLineSegments(batch, outline, dimmed ? this.dimmedOutlines : this.outlines, null, paint);
     this.addLineSegments(
       batch,
       centre,
       dimmed ? this.dimmedCentrelines : this.centrelines,
       null,
-      dimmed,
+      paint,
     );
     this.addLineSegments(
       batch,
       raisedCentre,
       dimmed ? this.dimmedRaisedCentrelines : this.raisedCentrelines,
       raisedCentreColors,
-      dimmed,
+      paint,
     );
   }
 
@@ -1487,13 +1516,20 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     batch: PlanBatch,
     positions: Float32Array,
     colors: Float32Array,
-    dimmed: boolean,
+    paint: LevelPaint,
   ): void {
     if (positions.length === 0) return;
+    const dimmed = paint !== ACTIVE_LEVEL;
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
     geometry.setAttribute("color", new BufferAttribute(colors, RGB));
-    if (dimmed) this.addMesh(batch, geometry, this.dimmedDeckFill, DIMMED_RENDER_ORDER);
+    if (dimmed)
+      this.addMesh(
+        batch,
+        geometry,
+        this.dimmedDeckFill,
+        dimmedOrder(paint, PLAN_DECK_FILL_RENDER_ORDER),
+      );
     else this.addMesh(batch, geometry, this.deckFill, PLAN_DECK_FILL_RENDER_ORDER);
   }
 
@@ -1502,7 +1538,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     positions: Float32Array,
     material: LineBasicNodeMaterial,
     colors: Float32Array | null,
-    dimmed: boolean,
+    paint: LevelPaint,
   ): void {
     if (positions.length === 0) return;
     const geometry = new LineGeometry();
@@ -1510,7 +1546,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     if (colors) geometry.setAttribute("color", new BufferAttribute(colors, RGB));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
-    lines.renderOrder = dimmed ? DIMMED_RENDER_ORDER : PLAN_TRACK_LINE_RENDER_ORDER;
+    lines.renderOrder = dimmedOrder(paint, PLAN_TRACK_LINE_RENDER_ORDER);
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }

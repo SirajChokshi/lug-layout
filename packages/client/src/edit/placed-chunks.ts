@@ -88,8 +88,14 @@ export interface PlacedModel {
   meetings: Float64Array;
   rayHit(ray: Float64Array, holds?: LevelHold | null): number;
   onLevel(holds: LevelHold): boolean;
-  rayHitPart(ray: Float64Array): number;
-  rayHitRange(ray: Float64Array, out: Float64Array, holds?: LevelHold | null): void;
+  supports(floorLdu: number): boolean;
+  rayHitPart(ray: Float64Array, holds?: LevelHold | null): number;
+  rayHitRange(
+    ray: Float64Array,
+    out: Float64Array,
+    holds?: LevelHold | null,
+    floorLdu?: number,
+  ): void;
   aimedTop(
     ray: Float64Array,
     ground: Float64Array,
@@ -1119,18 +1125,32 @@ class PlacedEntry implements PlacedModel {
     return false;
   }
 
-  rayHitPart(ray: Float64Array): number {
-    return this.nearestPartOnRay(ray, firstBoxHit);
+  rayHitPart(ray: Float64Array, holds: LevelHold | null = null): number {
+    return this.nearestPartOnRay(ray, firstBoxHit, holds);
   }
 
-  rayHitRange(ray: Float64Array, out: Float64Array, holds: LevelHold | null = null): void {
-    this.nearestPartOnRay(ray, out, holds);
+  supports(floorLdu: number): boolean {
+    const boxes = this.placeable.partBoxes;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (this.yLdu + this.restTop(boxes[b + 4] ?? 0) === floorLdu) return true;
+    }
+    return false;
+  }
+
+  rayHitRange(
+    ray: Float64Array,
+    out: Float64Array,
+    holds: LevelHold | null = null,
+    floorLdu = Number.NaN,
+  ): void {
+    this.nearestPartOnRay(ray, out, holds, floorLdu);
   }
 
   private nearestPartOnRay(
     ray: Float64Array,
     out: Float64Array,
     holds: LevelHold | null = null,
+    floorLdu = Number.NaN,
   ): number {
     out[0] = Number.POSITIVE_INFINITY;
     out[1] = Number.POSITIVE_INFINITY;
@@ -1146,7 +1166,12 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
-      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
+      if (
+        holds !== null &&
+        !holds(this.yLdu + (boxes[b + 1] ?? 0)) &&
+        this.yLdu + this.restTop(boxes[b + 4] ?? 0) !== floorLdu
+      )
+        continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;

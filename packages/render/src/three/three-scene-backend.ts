@@ -2430,6 +2430,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     after.z = before.z;
     after.yaw = before.yaw;
     this.placeVehicle(after);
+    this.showVehicleOnLevel(after);
   }
 
   private removeVehicle(vehicle: number): void {
