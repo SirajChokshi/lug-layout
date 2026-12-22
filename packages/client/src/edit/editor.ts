@@ -15995,6 +15995,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replaceWorld({ world, handles }: RestoredWorld): void {
     this.tracks.setPiering(false);
+    if (this.state.mode !== "track") this.chooseItem(null);
     this.cancelGesture();
     this.showFrameRefusal(null);
     this.select([]);
