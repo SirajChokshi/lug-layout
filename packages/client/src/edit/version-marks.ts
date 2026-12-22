@@ -1,24 +1,192 @@
-import type { KernelChanges, KernelFootprint } from "@brr/domain";
+import {
+  FOOTPRINT_SEGMENT_FLOATS,
+  SLOT_LIVE,
+  type FootprintColumns,
+  type KernelChanges,
+  type World,
+} from "@brr/domain";
 import type { GuideKind, GuideSegment } from "@brr/render";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
-import {
-  BASE_LAYER_ID,
-  decodeTrackPosition,
-  type PlacementRecordV2,
-  type TrackRecordV2,
-} from "@brr/schema/world";
+import { decodeTrackPosition, type PlacementRecordV2, type TrackRecordV2 } from "@brr/schema/world";
 
-export interface VersionRecords {
-  readonly placements: ReadonlyArray<PlacementRecordV2>;
-  readonly track: ReadonlyArray<TrackRecordV2>;
+type Outline = ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+type ModelBox = readonly [number, number, number, number];
+type TrackPiece = { readonly piece: string; readonly outline: Outline };
+
+export interface FootprintItems {
+  track(piece: string, color: number | null): number;
 }
 
-export interface VersionShapes {
-  modelBox(record: PlacementRecordV2): readonly [number, number, number, number] | null;
-  trackPiece(ref: string): {
-    readonly piece: string;
-    readonly outline: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
-  } | null;
+export interface FootprintShapes extends FootprintItems {
+  model(ref: string, color: number): number;
+  box(item: number, corner: number): number;
+  trackOutline(item: number): Outline;
+}
+
+const CHANGE_KINDS: ReadonlyArray<GuideKind> = ["added", "removed", "moved"];
+const COLOR_SPAN = 0x10000;
+const BOX_FLOATS = 4;
+const EMPTY: Outline = [];
+
+export const TRACK_OUTLINE_UNITS = OUTLINE_UNITS_PER_LDU;
+
+export class VersionItems implements FootprintShapes {
+  private readonly modelRefs = new Map<string, number>();
+  private readonly trackRefs = new Map<string, number>();
+  private readonly modelItems = new Map<number, number>();
+  private readonly trackItems = new Map<number, number>();
+  private boxes = new Float64Array(BOX_FLOATS * 16);
+  private readonly outlines: Outline[] = [];
+  private count = 0;
+
+  constructor(
+    private readonly modelBox: (ref: string, color: number) => ModelBox | null,
+    private readonly piece: (ref: string) => TrackPiece | null,
+  ) {}
+
+  private next(): number {
+    const item = this.count++;
+    if (BOX_FLOATS * this.count > this.boxes.length) {
+      const grown = new Float64Array(this.boxes.length * 2);
+      grown.set(this.boxes);
+      this.boxes = grown;
+    }
+    this.outlines.push(EMPTY);
+    return item;
+  }
+
+  model(ref: string, color: number): number {
+    let index = this.modelRefs.get(ref);
+    if (index === undefined) {
+      index = this.modelRefs.size;
+      this.modelRefs.set(ref, index);
+    }
+    const key = index * COLOR_SPAN + color;
+    const known = this.modelItems.get(key);
+    const item = known ?? this.next();
+    const at = BOX_FLOATS * item;
+    if (known !== undefined && (this.boxes[at] ?? 0) <= (this.boxes[at + 2] ?? 0)) return item;
+    const box = this.modelBox(ref, color);
+    this.boxes[at] = box?.[0] ?? 0;
+    this.boxes[at + 1] = box?.[1] ?? 0;
+    this.boxes[at + 2] = box?.[2] ?? -1;
+    this.boxes[at + 3] = box?.[3] ?? -1;
+    this.modelItems.set(key, item);
+    return item;
+  }
+
+  track(ref: string, color: number | null): number {
+    let index = this.trackRefs.get(ref);
+    if (index === undefined) {
+      const piece = this.piece(ref);
+      const canonical = piece?.piece ?? ref;
+      index = this.trackRefs.get(canonical);
+      if (index === undefined) {
+        index = this.trackRefs.size;
+        this.trackRefs.set(canonical, index);
+      }
+      this.trackRefs.set(ref, index);
+    }
+    const key = index * COLOR_SPAN + ((color ?? -1) + 1);
+    const known = this.trackItems.get(key);
+    if (known !== undefined) return known;
+    const item = this.next();
+    this.outlines[item] = this.piece(ref)?.outline ?? EMPTY;
+    this.trackItems.set(key, item);
+    return item;
+  }
+
+  box(item: number, corner: number): number {
+    return this.boxes[BOX_FLOATS * item + corner] ?? 0;
+  }
+
+  trackOutline(item: number): Outline {
+    return this.outlines[item] ?? EMPTY;
+  }
+}
+
+function writeModel(
+  columns: FootprintColumns,
+  shapes: FootprintShapes,
+  item: number,
+  x: number,
+  z: number,
+  yPlates: number,
+  rot: number,
+): void {
+  columns.lattice(
+    item,
+    x,
+    z,
+    yPlates,
+    rot,
+    shapes.box(item, 0),
+    shapes.box(item, 1),
+    shapes.box(item, 2),
+    shapes.box(item, 3),
+  );
+}
+
+export function writeRecordFootprints(
+  columns: FootprintColumns,
+  shapes: FootprintShapes,
+  placements: ReadonlyArray<PlacementRecordV2>,
+  track: ReadonlyArray<TrackRecordV2>,
+): void {
+  for (let i = 0; i < placements.length; i++) {
+    const record = placements[i];
+    if (!record) continue;
+    writeModel(
+      columns,
+      shapes,
+      shapes.model(record.ref, record.color),
+      record.x,
+      record.z,
+      record.yPlates,
+      record.rot,
+    );
+  }
+  for (let i = 0; i < track.length; i++) {
+    const record = track[i];
+    if (!record) continue;
+    const item = shapes.track(record.ref, record.color ?? null);
+    columns.field(
+      item,
+      decodeTrackPosition(record.position),
+      record.heading,
+      record.yPlates,
+      record.rise ?? 0,
+      OUTLINE_UNITS_PER_LDU,
+      shapes.trackOutline(item),
+    );
+  }
+}
+
+export function writeWorldFootprints(
+  columns: FootprintColumns,
+  shapes: FootprintShapes,
+  world: World,
+  refs: ReadonlyArray<string>,
+): void {
+  const chunks = world.chunks();
+  for (let c = 0; c < chunks.length; c++) {
+    const chunk = chunks[c];
+    if (!chunk || chunk.liveCount === 0) continue;
+    for (let slot = 0; slot < chunk.count; slot++) {
+      if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+      const ref = refs[chunk.refId[slot] ?? 0];
+      if (ref === undefined) continue;
+      writeModel(
+        columns,
+        shapes,
+        shapes.model(ref, chunk.colorId[slot] ?? 0),
+        chunk.x[slot] ?? 0,
+        chunk.z[slot] ?? 0,
+        chunk.yPlates[slot] ?? 0,
+        chunk.rot[slot] ?? 0,
+      );
+    }
+  }
 }
 
 export interface VersionMarks {
@@ -28,77 +196,10 @@ export interface VersionMarks {
   readonly guides: ReadonlyArray<GuideSegment>;
 }
 
-const CHANGE_KINDS: ReadonlyArray<GuideKind> = ["added", "removed", "moved"];
-const SEGMENT_FLOATS = 7;
-
-class Numbering {
-  private readonly ids = new Map<string, number>();
-
-  of(key: string): number {
-    let id = this.ids.get(key);
-    if (id === undefined) {
-      id = this.ids.size;
-      this.ids.set(key, id);
-    }
-    return id;
-  }
-}
-
-export function versionFootprints(
-  records: VersionRecords,
-  shapes: VersionShapes,
-  numbering: { item(key: string): number; layer(key: number): number },
-): KernelFootprint[] {
-  const models = records.placements.map((record): KernelFootprint => {
-    const box = shapes.modelBox(record);
-    return {
-      item: numbering.item(`model ${record.ref} ${record.color}`),
-      frame: "lattice",
-      position: [record.x, 0, 0, 0, record.z, 0, 0, 0],
-      turn: record.rot,
-      yPlates: record.yPlates,
-      risePlates: 0,
-      tag: numbering.layer(record.layer ?? BASE_LAYER_ID),
-      unitsPerLdu: 1,
-      rings:
-        box === null
-          ? []
-          : [
-              [
-                [box[0], box[1]],
-                [box[2], box[1]],
-                [box[2], box[3]],
-                [box[0], box[3]],
-              ],
-            ],
-    };
-  });
-  const track = records.track.map((record): KernelFootprint => {
-    const piece = shapes.trackPiece(record.ref);
-    return {
-      item: numbering.item(`track ${piece?.piece ?? record.ref} ${record.color ?? ""}`),
-      frame: "field",
-      position: decodeTrackPosition(record.position),
-      turn: record.heading,
-      yPlates: record.yPlates,
-      risePlates: record.rise ?? 0,
-      tag: numbering.layer(record.layer ?? BASE_LAYER_ID),
-      unitsPerLdu: OUTLINE_UNITS_PER_LDU,
-      rings: piece?.outline ?? [],
-    };
-  });
-  return [...models, ...track];
-}
-
-export function versionNumbering(): { item(key: string): number; layer(key: number): number } {
-  const items = new Numbering();
-  const layers = new Numbering();
-  return { item: (key) => items.of(key), layer: (key) => layers.of(String(key)) };
-}
-
 export function versionMarks({ added, removed, moved, segments }: KernelChanges): VersionMarks {
   const guides: GuideSegment[] = [];
-  for (let at = 0; at + SEGMENT_FLOATS <= segments.length; at += SEGMENT_FLOATS) {
+  const stride = FOOTPRINT_SEGMENT_FLOATS;
+  for (let at = 0; at + stride <= segments.length; at += stride) {
     const kind = CHANGE_KINDS[segments[at] ?? -1];
     if (kind === undefined) throw new Error("the layout module marked an unknown change");
     guides.push({

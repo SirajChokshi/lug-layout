@@ -1,4 +1,5 @@
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
+import type { FootprintItems } from "./version-marks.ts";
 import {
   OUTLINE_UNITS_PER_LDU,
   type CompilerVehicles,
@@ -148,6 +149,7 @@ import {
   type GraphMembers,
   type TrackNetworkIndex,
   type KernelEndMiss,
+  type FootprintColumns,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
 import {
@@ -1603,6 +1605,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private pieceBoxes = new Float64Array(0);
   private pieceCentres = new Float64Array(0);
   private pieceKeys = new Float64Array(0);
+  private readonly footprintPosition: bigint[] = [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
   private pieceOutlines: ReadonlyArray<Float64Array> = [];
   private pieceOutlineBoxes = new Float64Array(0);
   private failedEnds = new Uint8Array(0);
@@ -7624,6 +7627,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const part = this.pieceByRef(ref);
     const shape = part && this.crossingShapes.get(part.catalogIndex);
     return part && shape ? { piece: part.piece.id, outline: shape.planOutline } : null;
+  }
+
+  writeLaidFootprints(columns: FootprintColumns, items: FootprintItems, unitsPerLdu: number): void {
+    const layout = this.layout;
+    const position = this.footprintPosition;
+    for (let index = 0; index < layout.count; index++) {
+      const catalogIndex = layout.piece(index);
+      const part = this.byCatalogIndex.get(catalogIndex);
+      const shape = this.crossingShapes.get(catalogIndex);
+      if (!part || !shape) continue;
+      const heading = layout.copyPosition(index, position);
+      columns.field(
+        items.track(part.piece.id, layout.color(index)),
+        position,
+        heading,
+        layout.yPlates(index),
+        layout.rise(index),
+        unitsPerLdu,
+        shape.planOutline,
+      );
+    }
   }
 
   laysPiece(ref: string): boolean {

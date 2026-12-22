@@ -6,6 +6,7 @@ import {
   LineSegments,
 } from "three/webgpu";
 import type { GuideKind, GuideSegment } from "../scene-backend.ts";
+import { VERSION_ADDED_SRGB, VERSION_MOVED_SRGB, VERSION_REMOVED_SRGB } from "../design-tokens.ts";
 import { GUIDE_RENDER_ORDER } from "./render-orders.ts";
 
 const GUIDE_KINDS: ReadonlyArray<GuideKind> = [
@@ -22,9 +23,9 @@ const GUIDE_COLORS: Readonly<Record<GuideKind, number>> = {
   axis: 0x16222c,
   draft: 0x2f74e8,
   refused: 0xd32f2f,
-  added: 0x00a8cc,
-  removed: 0xd93025,
-  moved: 0xe37400,
+  added: VERSION_ADDED_SRGB,
+  removed: VERSION_REMOVED_SRGB,
+  moved: VERSION_MOVED_SRGB,
 };
 const FLOATS_PER_VERTEX = 3;
 const VERTICES_PER_SEGMENT = 2;

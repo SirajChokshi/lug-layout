@@ -463,6 +463,7 @@ export interface IWorldFiles {
   discardUnsavedEdits(): Promise<boolean>;
   saveVersion(name: string): Promise<boolean>;
   compareWithVersion(version: number | null): Promise<boolean>;
+  removeVersion(version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
   retryWorldImport(): Promise<boolean>;
@@ -634,6 +635,7 @@ const FILE_ACTIONS = {
   },
   "saving the version": { name: "Save the version", done: "Saved version" },
   "comparing versions": { name: "Compare versions", done: "Compared" },
+  "deleting the version": { name: "Delete the version", done: "Deleted version" },
   "opening the starter": { name: "Open the starter world", done: "Opened starter world" },
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
 
@@ -1122,6 +1124,7 @@ export class WorldSession implements IWorldSession {
   private readonly refusedFiles = new Map<string, LibraryImport>();
   private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
+  private comparedVersion: number | null = null;
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
@@ -2093,6 +2096,7 @@ export class WorldSession implements IWorldSession {
     this.openingModels = null;
     this.openedWhenIn = null;
     this.update({ fileError: null, opening: null, storageWarnings: [], versions: [] });
+    this.comparedVersion = null;
     void this.editedWorld().compareWith(null);
     if (current.id !== null) void this.listVersions(current.id);
     this.syncUnsaved();
@@ -2821,11 +2825,33 @@ export class WorldSession implements IWorldSession {
     });
   }
 
+  removeVersion(version: number): Promise<boolean> {
+    return this.fileAction(
+      "deleting the version",
+      async () => {
+        const id = this.current?.id ?? null;
+        if (id === null || this.state.storageError !== null) {
+          throw new Error("storage is unavailable");
+        }
+        if (worldReadOnly(this.state)) throw new Error("this world is read-only here");
+        await this.repository.removeVersion(id, version);
+        if (this.comparedVersion === version) {
+          this.comparedVersion = null;
+          await this.editedWorld().compareWith(null);
+        }
+        await this.listVersions(id);
+      },
+      true,
+      false,
+    );
+  }
+
   compareWithVersion(version: number | null): Promise<boolean> {
     return this.fileAction(
       "comparing versions",
       async () => {
         if (version === null) {
+          this.comparedVersion = null;
           await this.editedWorld().compareWith(null);
           return;
         }
@@ -2846,6 +2872,7 @@ export class WorldSession implements IWorldSession {
           name: entry.name,
           stored: stored.value,
         });
+        this.comparedVersion = entry.version;
       },
       true,
     );

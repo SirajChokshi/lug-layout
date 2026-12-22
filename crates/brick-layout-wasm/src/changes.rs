@@ -8,7 +8,7 @@ use crate::STATE;
 pub const BAD_CHANGES_STAGING: i32 = -200;
 const LATTICE: u32 = 0;
 const FIELD: u32 = 1;
-const ITEM_WORDS: usize = 2 + 2 * COEFFICIENTS + 6;
+const ITEM_WORDS: usize = 2 + 2 * COEFFICIENTS + 5;
 const SEGMENT_FLOATS: usize = 7;
 
 struct Words<'a> {
@@ -58,7 +58,6 @@ fn footprint(words: &mut Words<'_>, floats: &mut Floats<'_>) -> Option<Footprint
     let turn = words.signed()?;
     let y_plates = words.signed()?;
     let rise_plates = words.signed()?;
-    let tag = words.next()?;
     let units_per_ldu = words.next()?;
     if units_per_ldu == 0 {
         return None;
@@ -72,12 +71,11 @@ fn footprint(words: &mut Words<'_>, floats: &mut Floats<'_>) -> Option<Footprint
                 i32::try_from(z).ok()?,
                 turn,
                 y_plates,
-                tag,
             );
             footing.rise_plates = rise_plates;
             footing
         }
-        FIELD => Footing::in_field(position, i64::from(turn), y_plates, rise_plates, tag)?,
+        FIELD => Footing::in_field(position, i64::from(turn), y_plates, rise_plates)?,
         _ => return None,
     };
     let ring_count = words.next()? as usize;
@@ -110,46 +108,46 @@ fn kind(change: Change) -> f64 {
     }
 }
 
+fn side(words: &[u32], floats: &[f64]) -> Option<Vec<Footprint>> {
+    let mut reader = Words { words, at: 0 };
+    let mut points = Floats { floats, at: 0 };
+    let count = reader.next()? as usize;
+    if count > (reader.words.len() - reader.at) / ITEM_WORDS {
+        return None;
+    }
+    let mut side = Vec::with_capacity(count);
+    for _ in 0..count {
+        side.push(footprint(&mut reader, &mut points)?);
+    }
+    (reader.at == words.len() && points.at == floats.len()).then_some(side)
+}
+
 impl State {
-    pub fn changes_compare(&mut self, words: usize, floats: usize) -> i32 {
-        let (Some(staged_words), Some(staged_floats)) =
-            (self.words.get(..words), self.floats.get(..floats))
-        else {
-            return BAD_CHANGES_STAGING;
-        };
-        let Some((&guide_y, rest)) = staged_floats.split_first() else {
-            return BAD_CHANGES_STAGING;
-        };
-        if !guide_y.is_finite() {
-            return BAD_CHANGES_STAGING;
-        }
-        let mut reader = Words {
-            words: staged_words,
-            at: 0,
-        };
-        let mut points = Floats {
-            floats: rest,
-            at: 0,
-        };
-        let mut sides = [Vec::new(), Vec::new()];
-        for side in &mut sides {
-            let Some(count) = reader.next().map(|count| count as usize) else {
-                return BAD_CHANGES_STAGING;
-            };
-            if count > (reader.words.len() - reader.at) / ITEM_WORDS {
-                return BAD_CHANGES_STAGING;
+    pub fn changes_hold(&mut self, words: usize, floats: usize) -> i32 {
+        let held = self
+            .words
+            .get(..words)
+            .zip(self.floats.get(..floats))
+            .and_then(|(words, floats)| side(words, floats));
+        match held {
+            Some(held) => {
+                self.held_changes = held;
+                0
             }
-            for _ in 0..count {
-                let Some(found) = footprint(&mut reader, &mut points) else {
-                    return BAD_CHANGES_STAGING;
-                };
-                side.push(found);
-            }
+            None => BAD_CHANGES_STAGING,
         }
-        if reader.at != staged_words.len() || points.at != rest.len() {
+    }
+
+    pub fn changes_compare(&mut self, words: usize, floats: usize, guide_y: f64) -> i32 {
+        let after = self
+            .words
+            .get(..words)
+            .zip(self.floats.get(..floats))
+            .and_then(|(words, floats)| side(words, floats));
+        let Some(after) = after.filter(|_| guide_y.is_finite()) else {
             return BAD_CHANGES_STAGING;
-        }
-        let changes = compare(&sides[0], &sides[1]);
+        };
+        let changes = compare(&self.held_changes, &after);
         self.out.clear();
         self.out
             .extend_from_slice(&[changes.added, changes.removed, changes.moved]);
@@ -171,8 +169,20 @@ impl State {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_changes_compare(words: usize, floats: usize) -> i32 {
-    STATE.with_borrow_mut(|state| state.changes_compare(words, floats))
+pub extern "C" fn brr_layout_changes_hold(words: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.changes_hold(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_changes_release() {
+    STATE.with_borrow_mut(|state| state.held_changes = Vec::new());
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_changes_compare(words: usize, floats: usize, guide_y: f64) -> i32 {
+    STATE.with_borrow_mut(|state| state.changes_compare(words, floats, guide_y))
 }
 
 #[allow(unsafe_code)]

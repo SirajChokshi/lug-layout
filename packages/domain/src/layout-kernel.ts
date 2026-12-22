@@ -496,6 +496,8 @@ export interface LayoutExports {
   readonly brr_layout_place: Call;
   readonly brr_layout_unplace: Call;
   readonly brr_layout_clear: Call;
+  readonly brr_layout_changes_hold: Call;
+  readonly brr_layout_changes_release: Call;
   readonly brr_layout_changes_compare: Call;
   readonly brr_layout_changes_out: Call;
   readonly brr_layout_hold: Call;
@@ -648,6 +650,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_place",
   "brr_layout_unplace",
   "brr_layout_clear",
+  "brr_layout_changes_hold",
+  "brr_layout_changes_release",
   "brr_layout_changes_compare",
   "brr_layout_changes_out",
   "brr_layout_hold",
@@ -824,6 +828,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_place: take("brr_layout_place"),
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_changes_hold: take("brr_layout_changes_hold"),
+    brr_layout_changes_release: take("brr_layout_changes_release"),
     brr_layout_changes_compare: take("brr_layout_changes_compare"),
     brr_layout_changes_out: take("brr_layout_changes_out"),
     brr_layout_hold: take("brr_layout_hold"),
@@ -1332,23 +1338,16 @@ function checkWindow(window: KernelSnapWindow): void {
 
 const FOOTPRINT_LATTICE = 0;
 const FOOTPRINT_FIELD = 1;
+const FOOTPRINT_HEADER_WORDS = 23;
+const FIELD_Z_WORD = 2 + 4 * 2;
 const CHANGE_SEGMENT_FLOATS = 7;
 const BAD_CHANGES_STAGING = -200;
-const COEFFICIENT_BITS = 64;
-const UINT32_BITS = 0xffffffffn;
+const FOOTPRINT_GROWTH = 1024;
+const LONG_SPAN = 2 ** 32;
+const UINT32_MASK = 0xffffffffn;
 const WORD_BITS = 32n;
 
-export interface KernelFootprint {
-  readonly item: number;
-  readonly frame: "lattice" | "field";
-  readonly position: ReadonlyArray<number | bigint>;
-  readonly turn: number;
-  readonly yPlates: number;
-  readonly risePlates: number;
-  readonly tag: number;
-  readonly unitsPerLdu: number;
-  readonly rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
-}
+export const FOOTPRINT_SEGMENT_FLOATS = CHANGE_SEGMENT_FLOATS;
 
 export interface KernelChanges {
   readonly added: number;
@@ -1357,29 +1356,130 @@ export interface KernelChanges {
   readonly segments: Float64Array;
 }
 
-function stageFootprints(
-  side: ReadonlyArray<KernelFootprint>,
-  words: number[],
-  floats: number[],
-): void {
-  words.push(side.length);
-  for (const footprint of side) {
-    words.push(footprint.item, footprint.frame === "lattice" ? FOOTPRINT_LATTICE : FOOTPRINT_FIELD);
-    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-      const bits = BigInt.asUintN(COEFFICIENT_BITS, BigInt(footprint.position[k] ?? 0));
-      words.push(Number(bits & UINT32_BITS), Number(bits >> WORD_BITS));
+export class FootprintColumns {
+  words = new Uint32Array(FOOTPRINT_GROWTH);
+  floats = new Float64Array(FOOTPRINT_GROWTH);
+  wordCount = 0;
+  floatCount = 0;
+  private ringsAt = 0;
+
+  reset(): void {
+    this.wordCount = 1;
+    this.floatCount = 0;
+    this.words[0] = 0;
+  }
+
+  private room(words: number, floats: number): void {
+    if (this.wordCount + words > this.words.length) {
+      const grown = new Uint32Array(Math.max(this.words.length * 2, this.wordCount + words));
+      grown.set(this.words.subarray(0, this.wordCount));
+      this.words = grown;
     }
-    words.push(
-      footprint.turn >>> 0,
-      footprint.yPlates >>> 0,
-      footprint.risePlates >>> 0,
-      footprint.tag,
-      footprint.unitsPerLdu,
-      footprint.rings.length,
-    );
-    for (const ring of footprint.rings) {
-      words.push(ring.length);
-      for (const [x, z] of ring) floats.push(x, z);
+    if (this.floatCount + floats > this.floats.length) {
+      const grown = new Float64Array(Math.max(this.floats.length * 2, this.floatCount + floats));
+      grown.set(this.floats.subarray(0, this.floatCount));
+      this.floats = grown;
+    }
+  }
+
+  private header(
+    item: number,
+    frame: number,
+    turn: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+  ): number {
+    this.room(FOOTPRINT_HEADER_WORDS, 0);
+    const at = this.wordCount;
+    const words = this.words;
+    words.fill(0, at, at + FOOTPRINT_HEADER_WORDS);
+    words[at] = item;
+    words[at + 1] = frame;
+    words[at + 18] = turn;
+    words[at + 19] = yPlates;
+    words[at + 20] = risePlates;
+    words[at + 21] = unitsPerLdu;
+    this.ringsAt = at + 22;
+    this.wordCount = at + FOOTPRINT_HEADER_WORDS;
+    words[0] = (words[0] ?? 0) + 1;
+    return at;
+  }
+
+  private coefficient(at: number, value: bigint): void {
+    const bits = BigInt.asUintN(64, value);
+    this.words[at] = Number(bits & UINT32_MASK);
+    this.words[at + 1] = Number(bits >> WORD_BITS);
+  }
+
+  lattice(
+    item: number,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+  ): void {
+    const at = this.header(item, FOOTPRINT_LATTICE, rot, yPlates, 0, 1);
+    this.writeLong(at + 2, x);
+    this.writeLong(at + FIELD_Z_WORD, z);
+    if (!(minX <= maxX && minZ <= maxZ)) return;
+    this.room(1, 8);
+    const words = this.words;
+    words[this.ringsAt] = 1;
+    words[this.wordCount++] = 4;
+    const floats = this.floats;
+    let f = this.floatCount;
+    floats[f++] = minX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = minZ;
+    floats[f++] = maxX;
+    floats[f++] = maxZ;
+    floats[f++] = minX;
+    floats[f++] = maxZ;
+    this.floatCount = f;
+  }
+
+  private writeLong(at: number, value: number): void {
+    const high = Math.floor(value / LONG_SPAN);
+    this.words[at] = value - high * LONG_SPAN;
+    this.words[at + 1] = high;
+  }
+
+  field(
+    item: number,
+    position: ReadonlyArray<bigint>,
+    heading: number,
+    yPlates: number,
+    risePlates: number,
+    unitsPerLdu: number,
+    rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  ): void {
+    const at = this.header(item, FOOTPRINT_FIELD, heading, yPlates, risePlates, unitsPerLdu);
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const value = position[k] ?? 0n;
+      const exact = Number(value);
+      if (Number.isSafeInteger(exact)) this.writeLong(at + 2 + 2 * k, exact);
+      else this.coefficient(at + 2 + 2 * k, value);
+    }
+    let points = 0;
+    for (let r = 0; r < rings.length; r++) points += rings[r]?.length ?? 0;
+    this.room(rings.length, 2 * points);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = rings.length;
+    for (let r = 0; r < rings.length; r++) {
+      const ring = rings[r] ?? [];
+      words[this.wordCount++] = ring.length;
+      for (let v = 0; v < ring.length; v++) {
+        const point = ring[v];
+        floats[this.floatCount++] = point?.[0] ?? 0;
+        floats[this.floatCount++] = point?.[1] ?? 0;
+      }
     }
   }
 }
@@ -2981,19 +3081,23 @@ export class LayoutKernel {
     return { partner, point };
   }
 
-  compareFootprints(
-    before: ReadonlyArray<KernelFootprint>,
-    after: ReadonlyArray<KernelFootprint>,
-    guideY: number,
-  ): KernelChanges {
-    const staged: number[] = [];
-    const points: number[] = [guideY];
-    stageFootprints(before, staged, points);
-    stageFootprints(after, staged, points);
-    const words = Uint32Array.from(staged);
-    this.floatsView(points.length).set(points);
-    this.stageWords(words);
-    const count = this.exports.brr_layout_changes_compare(words.length, points.length);
+  holdFootprints(columns: FootprintColumns): void {
+    this.stageFootprints(columns);
+    const held = this.exports.brr_layout_changes_hold(columns.wordCount, columns.floatCount);
+    if (held < 0) throw this.failure(held);
+  }
+
+  releaseFootprints(): void {
+    this.exports.brr_layout_changes_release();
+  }
+
+  compareFootprints(columns: FootprintColumns, guideY: number): KernelChanges {
+    this.stageFootprints(columns);
+    const count = this.exports.brr_layout_changes_compare(
+      columns.wordCount,
+      columns.floatCount,
+      guideY,
+    );
     if (count < 0) throw this.failure(count);
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const ints = this.memoryInts();
@@ -3007,6 +3111,11 @@ export class LayoutKernel {
       count * CHANGE_SEGMENT_FLOATS,
     ).slice();
     return { added, removed, moved, segments };
+  }
+
+  private stageFootprints(columns: FootprintColumns): void {
+    this.floatsView(columns.floatCount).set(columns.floats.subarray(0, columns.floatCount));
+    this.stageWords(columns.words, columns.wordCount);
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {

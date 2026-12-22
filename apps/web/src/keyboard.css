@@ -812,8 +812,8 @@
   }
 }
 
-.versions-dialog .world-row {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+.versions-dialog {
+  width: min(560px, 100%);
 }
 
 .versions-empty {

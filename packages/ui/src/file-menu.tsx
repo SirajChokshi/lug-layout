@@ -341,13 +341,19 @@ function VersionRow({
   editor,
   version,
   comparing,
+  writable,
   onCompare,
 }: {
   readonly editor: IEditor;
   readonly version: WorldVersionEntry;
   readonly comparing: boolean;
+  readonly writable: boolean;
   readonly onCompare: () => void;
 }) {
+  const onDelete = (): void => {
+    if (window.confirm(`Delete version "${version.name}"?`))
+      void editor.removeVersion(version.version);
+  };
   return (
     <li className="world-row" data-version={version.version} data-current={comparing || undefined}>
       <span className="world-row-name">{version.name}</span>
@@ -362,6 +368,14 @@ function VersionRow({
         }
       >
         {comparing ? "Stop comparing" : "Compare"}
+      </button>
+      <button
+        type="button"
+        disabled={!writable}
+        aria-label={`Delete version ${version.name}`}
+        onClick={onDelete}
+      >
+        Delete
       </button>
     </li>
   );
@@ -451,6 +465,7 @@ function VersionsDialog({
                 editor={editor}
                 version={version}
                 comparing={comparison?.version === version.version}
+                writable={writable}
                 onCompare={onClose}
               />
             ))}

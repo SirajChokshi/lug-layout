@@ -283,9 +283,16 @@ class MemoryWorldRepository implements IWorldRepository {
     const world = await this.read(id);
     if (!world.ok) throw new Error("the version wasn't saved");
     const versions = this.savedVersions.get(id) ?? [];
-    const entry = { version: versions.length + 1, name, savedAt: 0 };
+    const entry = { version: (versions.at(-1)?.entry.version ?? 0) + 1, name, savedAt: 0 };
     this.savedVersions.set(id, [...versions, { entry, world: world.value }]);
     return entry;
+  }
+
+  async removeVersion(id: string, version: number): Promise<void> {
+    this.savedVersions.set(
+      id,
+      (this.savedVersions.get(id) ?? []).filter(({ entry }) => entry.version !== version),
+    );
   }
 
   async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {

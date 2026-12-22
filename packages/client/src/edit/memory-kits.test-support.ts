@@ -19,6 +19,13 @@ export abstract class MemoryKits {
     return entry;
   }
 
+  async removeVersion(id: string, version: number): Promise<void> {
+    this.saved.set(
+      id,
+      (this.saved.get(id) ?? []).filter(({ entry }) => entry.version !== version),
+    );
+  }
+
   async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
     return (this.saved.get(id) ?? []).map(({ entry }) => entry);
   }

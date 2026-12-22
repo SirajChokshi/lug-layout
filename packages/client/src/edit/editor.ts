@@ -140,15 +140,15 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
-  worldPlacements,
 } from "@brr/domain";
+import { FootprintColumns } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
-  versionFootprints,
+  TRACK_OUTLINE_UNITS,
+  VersionItems,
   versionMarks,
-  versionNumbering,
-  type VersionRecords,
-  type VersionShapes,
+  writeRecordFootprints,
+  writeWorldFootprints,
 } from "./version-marks.ts";
 import {
   BRICK_LDU,
@@ -4065,7 +4065,8 @@ export class Editor implements IEditor, IEditedWorld {
   private compared: {
     readonly version: number;
     readonly name: string;
-    readonly records: VersionRecords;
+    readonly items: VersionItems;
+    readonly columns: FootprintColumns;
   } | null = null;
   private versionGuides: ReadonlyArray<GuideSegment> = [];
   private versionStale = false;
@@ -6455,6 +6456,8 @@ export class Editor implements IEditor, IEditedWorld {
     } | null,
   ): Promise<void> {
     if (compared === null) {
+      if (this.compared !== null)
+        (this.layoutKernel.kernel ?? layoutEngineMissing()).releaseFootprints();
       this.compared = null;
       this.versionGuides = [];
       this.versionStale = false;
@@ -6464,13 +6467,24 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const { stored } = compared;
     await this.ensureStoredPlaceables(stored);
+    const items = new VersionItems(
+      (ref, color) => {
+        const target = this.catalog.resolveRef(ref, color);
+        const box = target ? this.catalog.placeables()[target.refId]?.box : undefined;
+        return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
+      },
+      (ref) => this.trackWorld.drawing()?.pieceOutline(ref) ?? null,
+    );
+    const held = new FootprintColumns();
+    held.reset();
+    for (const shard of stored.shards)
+      writeRecordFootprints(held, items, shard.placements, shard.track);
+    (this.layoutKernel.kernel ?? layoutEngineMissing()).holdFootprints(held);
     this.compared = {
       version: compared.version,
       name: compared.name,
-      records: {
-        placements: stored.shards.flatMap((shard) => shard.placements),
-        track: worldTrack(stored.shards),
-      },
+      items,
+      columns: new FootprintColumns(),
     };
     this.versionStale = true;
     this.showGuides();
@@ -6489,24 +6503,12 @@ export class Editor implements IEditor, IEditedWorld {
     const compared = this.compared;
     if (compared === null) return;
     const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
-    const drawing = this.trackWorld.drawing();
-    const shapes: VersionShapes = {
-      modelBox: ({ ref, color }) => {
-        const target = this.catalog.resolveRef(ref, color);
-        const box = target ? this.catalog.placeables()[target.refId]?.box : undefined;
-        return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
-      },
-      trackPiece: (ref) => drawing?.pieceOutline(ref) ?? null,
-    };
-    const { world, refs, track, unresolved } = this.contents();
-    const numbering = versionNumbering();
-    const before = versionFootprints(compared.records, shapes, numbering);
-    const after = versionFootprints(
-      { placements: [...worldPlacements(world, refs), ...unresolved], track },
-      shapes,
-      numbering,
-    );
-    const marks = versionMarks(kernel.compareFootprints(before, after, this.guideY));
+    const { items, columns } = compared;
+    columns.reset();
+    writeWorldFootprints(columns, items, this.world, this.catalog.refs());
+    writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
+    this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
+    const marks = versionMarks(kernel.compareFootprints(columns, this.guideY));
     this.versionGuides = marks.guides;
     this.update({
       comparison: {
@@ -16229,6 +16231,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   compareWithVersion(version: number | null): Promise<boolean> {
     return this.session.compareWithVersion(version);
+  }
+
+  removeVersion(version: number): Promise<boolean> {
+    return this.session.removeVersion(version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {

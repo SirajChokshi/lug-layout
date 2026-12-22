@@ -141,6 +141,7 @@ export interface IWorldRepository {
   saveVersion(id: string, name: string): Promise<WorldVersionEntry>;
   versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>>;
   readVersion(id: string, version: number): Promise<Decoded<StoredWorld>>;
+  removeVersion(id: string, version: number): Promise<void>;
   remove(id: string): Promise<void>;
   tombstone(id: string): Promise<void>;
   tombstoned(id: string): Promise<boolean>;
@@ -285,6 +286,7 @@ function entriesBySuperChunk<Entry extends { readonly superChunk: SuperChunk }>(
 
 const NOT_SAVED = "the world wasn't saved";
 const VERSION_NOT_SAVED = "the version wasn't saved";
+const MOST_VERSIONS = 20;
 
 function decodeNoteShard(value: unknown, path: string): Decoded<NoteShardV2> {
   return decode(NoteShardV2, value, path);
@@ -343,11 +345,6 @@ function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[
 interface StoredTexts {
   readonly manifest: unknown;
   readonly shards: ReadonlyMap<string, unknown>;
-}
-
-interface KeptVersions {
-  readonly list: string;
-  readonly copies: ReadonlyArray<readonly [string, unknown]>;
 }
 
 function versionKey(version: number): string {
@@ -412,7 +409,6 @@ function storedWorld(id: string, texts: StoredTexts): Decoded<StoredWorld> {
 @injectable()
 export class IndexedDbWorldRepository implements IWorldRepository {
   private persistenceRequested = false;
-  private readonly keptVersions = new Map<string, KeptVersions>();
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -615,7 +611,6 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const summary = await this.write(id, wholeWorld(header, shards, notes), "fresh");
-    await this.storeVersionsAgain(id);
     await this.untombstone(id).catch(() => undefined);
     return summary;
   }
@@ -725,84 +720,65 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   async saveVersion(id: string, name: string): Promise<WorldVersionEntry> {
     const texts = await this.readTexts(id);
     decodedOrThrow(storedWorld(id, texts), VERSION_NOT_SAVED);
-    await this.versions(id);
-    const kept = await this.withWorldCopy(id, "stored", async (db) => {
+    return this.withWorldCopy(id, "stored", async (db) => {
       const transaction = db.transaction(MANIFEST_STORE, "readwrite");
       const done = transactionDone(transaction);
       const store = transaction.objectStore(MANIFEST_STORE);
       const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      if (versions.length >= MOST_VERSIONS) {
+        done.catch(() => undefined);
+        transaction.abort();
+        throw new Error(`this world keeps ${MOST_VERSIONS} versions; delete one to save another`);
+      }
+      const newest = versions.reduce((most, saved) => Math.max(most, saved.version), 0);
       const entry = decodedOrThrow(
-        decode(
-          WorldVersionEntry,
-          { version: (versions.at(-1)?.version ?? 0) + 1, name, savedAt: Date.now() },
-          "version",
-        ),
+        decode(WorldVersionEntry, { version: newest + 1, name, savedAt: Date.now() }, "version"),
         VERSION_NOT_SAVED,
       );
-      const list = canonicalJson([...versions, entry]);
-      const copy = { manifest: texts.manifest, shards: Object.fromEntries(texts.shards) };
-      store.put(copy, versionKey(entry.version));
-      store.put(list, VERSIONS_KEY);
+      store.put(
+        { manifest: texts.manifest, shards: Object.fromEntries(texts.shards) },
+        versionKey(entry.version),
+      );
+      store.put(canonicalJson([...versions, entry]), VERSIONS_KEY);
       await done;
-      return { entry, list, copy };
+      return entry;
     });
-    const previous = this.keptVersions.get(id)?.copies ?? [];
-    this.keptVersions.set(id, {
-      list: kept.list,
-      copies: [...previous, [versionKey(kept.entry.version), kept.copy]],
-    });
-    return kept.entry;
   }
 
   async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
-    const kept = await this.withExistingWorld(id, async (db) => {
-      const transaction = db.transaction(MANIFEST_STORE);
-      const store = transaction.objectStore(MANIFEST_STORE);
-      const list: unknown = await requestResult(store.get(VERSIONS_KEY));
-      const entries = versionEntries(list);
-      const copies = await Promise.all(
-        entries.map(async (entry): Promise<readonly [string, unknown]> => {
-          const key = versionKey(entry.version);
-          return [key, await requestResult(store.get(key))];
-        }),
-      );
-      return { list: typeof list === "string" ? list : null, entries, copies };
-    });
-    if (kept === undefined) return versionEntries(this.keptVersions.get(id)?.list);
-    if (kept.list !== null) this.keptVersions.set(id, { list: kept.list, copies: kept.copies });
-    return kept.entries;
+    const list: unknown = await this.withExistingWorld(id, (db) =>
+      requestResult(db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).get(VERSIONS_KEY)),
+    );
+    return versionEntries(list);
   }
 
   async readVersion(id: string, version: number): Promise<Decoded<StoredWorld>> {
-    const key = versionKey(version);
     const stored: unknown = await this.withExistingWorld(id, (db) =>
-      requestResult(db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).get(key)),
+      requestResult(
+        db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).get(versionKey(version)),
+      ),
     );
-    const value = stored ?? this.keptVersions.get(id)?.copies.find(([kept]) => kept === key)?.[1];
-    const texts = versionTexts(value);
+    const texts = versionTexts(stored);
     if (texts === null) {
       return { ok: false, issues: [{ path: `version ${version}`, message: "is not stored" }] };
     }
     return storedWorld(id, texts);
   }
 
-  private async storeVersionsAgain(id: string): Promise<void> {
-    const kept = this.keptVersions.get(id);
-    if (kept === undefined) return;
-    await this.withWorld(id, async (db) => {
+  async removeVersion(id: string, version: number): Promise<void> {
+    await this.withWorldCopy(id, "stored", async (db) => {
       const transaction = db.transaction(MANIFEST_STORE, "readwrite");
       const done = transactionDone(transaction);
       const store = transaction.objectStore(MANIFEST_STORE);
-      if ((await requestResult(store.get(VERSIONS_KEY))) === undefined) {
-        for (const [key, copy] of kept.copies) store.put(copy, key);
-        store.put(kept.list, VERSIONS_KEY);
-      }
+      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      store.delete(versionKey(version));
+      store.put(canonicalJson(versions.filter((saved) => saved.version !== version)), VERSIONS_KEY);
       await done;
+      return version;
     });
   }
 
   async remove(id: string): Promise<void> {
-    this.keptVersions.delete(id);
     await deleteDatabase(this.factory, worldDatabaseName(id));
     await this.withIndex(async (db) => {
       const transaction = db.transaction(WORLD_INDEX_STORE, "readwrite");

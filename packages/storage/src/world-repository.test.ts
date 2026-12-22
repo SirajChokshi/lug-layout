@@ -802,7 +802,7 @@ it("lists the world saved last first when saves share a millisecond, as New worl
   });
 });
 
-it("keeps each named version of a world as it was saved, through later edits and a cleared copy, and drops them with their world", async () => {
+it("keeps each named version of a world as it was saved through later edits, deletes one on request, and drops them with their world", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
   const model = await modelFile(
@@ -834,19 +834,21 @@ it("keeps each named version of a world as it was saved, through later edits and
   expect(saved.ok && saved.value.shards).toEqual(first);
   expect(await worlds.readVersion(id, 2)).toEqual(await worlds.read(id));
 
-  await new Promise<void>((resolve, reject) => {
-    const request = factory.deleteDatabase(worldDatabaseName(id));
-    request.addEventListener("success", () => resolve());
-    request.addEventListener("error", () => reject(request.error));
-  });
-  expect(await names()).toEqual([
-    [1, "BW 2027 v1"],
-    [2, "BW 2027 v2"],
-  ]);
-  await worlds.restore(id, HEADER, later, []);
-  const reread = await repositoryOn(factory).readVersion(id, 1);
-  expect(reread.ok && reread.value.shards).toEqual(first);
+  await worlds.removeVersion(id, 1);
+  expect(await names()).toEqual([[2, "BW 2027 v2"]]);
+  expect((await worlds.readVersion(id, 1)).ok).toBe(false);
+  expect((await worlds.saveVersion(id, "BW 2027 v3")).version).toBe(3);
 
   await worlds.remove(id);
   expect(await worlds.versions(id)).toEqual([]);
+});
+
+it("refuses a version past the most a world keeps until one is deleted", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const { id } = await worlds.create(HEADER, [], []);
+  for (let n = 1; n <= 20; n++) await worlds.saveVersion(id, `Version ${n}`);
+  await expect(worlds.saveVersion(id, "One more")).rejects.toThrow("delete one to save another");
+  expect(await worlds.versions(id)).toHaveLength(20);
+  await worlds.removeVersion(id, 7);
+  expect((await worlds.saveVersion(id, "One more")).name).toBe("One more");
 });

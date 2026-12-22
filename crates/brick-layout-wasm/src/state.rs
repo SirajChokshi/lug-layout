@@ -55,6 +55,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) changes: Vec<f64>,
+    pub(crate) held_changes: Vec<brick_layout::changes::Footprint>,
     pub(crate) solvers: crate::solver::Solvers,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
@@ -198,6 +199,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             changes: Vec::new(),
+            held_changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),
