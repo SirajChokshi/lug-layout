@@ -72,6 +72,11 @@ function planChecks(): HTMLElement {
   return screen.getByRole("region", { name: / checks$/u });
 }
 
+function statusOf(name: string): string | null {
+  return within(screen.getByRole("region", { name: `${name} checks` })).getByRole("status")
+    .textContent;
+}
+
 function verdictText(): string | null | undefined {
   return document.querySelector("[data-plan-verdict-text]")?.textContent;
 }
@@ -843,8 +848,6 @@ it("names each plan in its own Checks status, and says the active plan's verdict
   });
   plans.activatePlan(annex);
   renderPanel(container);
-  const statusOf = (name: string): string | null =>
-    within(screen.getByRole("region", { name: `${name} checks` })).getByRole("status").textContent;
   const onAnnex = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
   act(() => plans.activatePlan(crowded));
   const switched = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
