@@ -1,4 +1,4 @@
-use brick_ldraw::model::{bake_model, BakedModel};
+use brick_ldraw::model::bake_model;
 use brick_math::identify::{sixteenth, IDENTIFY_ACCEPTED_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use serde::{Deserialize, Serialize};
@@ -11,9 +11,6 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 const X: usize = 0;
 const Y: usize = 1;
 const Z: usize = 2;
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-const UP_ROW: [usize; 3] = [4, 5, 6];
-const UP_COLUMN: [usize; 3] = [1, 5, 9];
 const INT32_MIN: f64 = i32::MIN as f64;
 const INT32_MAX: f64 = i32::MAX as f64;
 const INT16_MIN: f64 = i16::MIN as f64;
@@ -168,47 +165,12 @@ fn content_off_grid(piece: &Piece, placed: Vec3, framed: &Framed) -> [f64; 2] {
     most.map_or([0.0; 2], |index| phases[index])
 }
 
-fn upright_quarter_turn(m: &[f64; 12]) -> bool {
-    let signed = ROTATION_ENTRIES
-        .iter()
-        .all(|&at| m[at] == 0.0 || m[at] == 1.0 || m[at] == -1.0);
-    let upright = UP_ROW
-        .iter()
-        .all(|&at| m[at] == if at == 5 { 1.0 } else { 0.0 })
-        && UP_COLUMN
-            .iter()
-            .all(|&at| m[at] == if at == 5 { 1.0 } else { 0.0 });
-    signed && upright
-}
-
-fn stands_upright(model: &BakedModel) -> bool {
-    let tops: Vec<_> = model
-        .submodels
-        .iter()
-        .filter(|submodel| submodel.parent.is_none())
-        .collect();
-    if model.instances.is_empty() {
-        return false;
-    }
-    if tops.len() == 1
-        && model
-            .instances
-            .iter()
-            .all(|instance| instance.submodel.is_some())
-    {
-        return upright_quarter_turn(&tops[0].matrix.m);
-    }
-    model
-        .instances
-        .iter()
-        .all(|instance| upright_quarter_turn(&instance.matrix.m))
-}
-
 fn frameable(piece: &Piece) -> bool {
     if piece.plain.is_some() {
         return true;
     }
-    piece.plain_off_lattice && bake_model(&piece.text).is_ok_and(|model| stands_upright(&model))
+    piece.plain_off_lattice
+        && bake_model(&piece.text).is_ok_and(|model| !model.instances.is_empty())
 }
 
 fn file_name(line: &str) -> Option<&str> {
@@ -496,25 +458,24 @@ mod tests {
     }
 
     #[test]
-    fn only_upright_quarter_turns_without_a_lattice_are_framed() {
+    fn a_piece_without_a_lattice_is_framed_however_its_parts_are_turned() {
+        let mut loose = piece(None, None);
+        loose.plain_off_lattice = true;
+        loose.text =
+            "0 FILE loose.ldr\n1 16 0.4375 0 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat\n1 16 0.4375 0 60 1 0 0 0 0 -1 0 1 0 3001.dat\n".to_owned();
         let mut turned = piece(None, None);
         turned.plain_off_lattice = true;
         turned.text = format!(
             "0 FILE turned.ldr\n1 16 0 0 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 inner.ldr\n0 FILE inner.ldr\n{BRICK}"
         );
-        let mut tipped = piece(None, None);
-        tipped.plain_off_lattice = true;
-        tipped.text = format!(
-            "0 FILE tipped.ldr\n1 16 0 0 0 1 0 0 0 0 -1 0 1 0 inner.ldr\n0 FILE inner.ldr\n{BRICK}"
-        );
-        let mut upright = piece(None, None);
-        upright.plain_off_lattice = true;
-        upright.text = format!(
-            "0 FILE upright.ldr\n1 16 0.5 0 0 0 0 1 0 1 0 -1 0 0 inner.ldr\n0 FILE inner.ldr\n{BRICK}"
-        );
+        let mut empty = piece(None, None);
+        empty.plain_off_lattice = true;
+        empty.text = "0 FILE empty.ldr\n0 nothing drawn\n".to_owned();
+        let mut refused = piece(None, None);
+        refused.text = format!("0 FILE refused.ldr\n{BRICK}");
         assert_eq!(
-            [turned, tipped, upright].each_ref().map(frameable),
-            [false, false, true]
+            [loose, turned, empty, refused].each_ref().map(frameable),
+            [true, true, false, false]
         );
     }
 

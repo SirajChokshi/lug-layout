@@ -8580,6 +8580,58 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
 }, 240_000);
 
+const MY_LOOSE_YARD = [
+  "0 FILE my-loose-yard.mpd",
+  "0 My loose yard: loose parts between studs, turned and tipped",
+  "0 Name: my-loose-yard.mpd",
+  "0 Author: lug-layout test",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr",
+  "1 16 200.4375 0 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
+  "1 16 200.4375 0 60 1 0 0 0 0 -1 0 1 0 3001.dat",
+  "1 16 300 -3 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
+  "0",
+  "0 FILE base.ldr",
+  "0 Base",
+  "0 Name: base.ldr",
+  "0 Author: lug-layout test",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const LOOSE_YARD_TURNED = "0.707107 0 -0.707107 0 1 0 0.707107 0 0.707107";
+
+it("keeps a user's loose layout parts that are turned and tipped between studs where the file puts them, and reopens them there", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-loose-yard.mpd",
+    bytes: new TextEncoder().encode(MY_LOOSE_YARD),
+  });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2), { timeout: 60_000 });
+  const placed = placedPartFrames(saving.editor, saving.catalog);
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(notice?.leftOut).toBeUndefined();
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
+  expect(placed).toEqual([
+    "1 0 0 0 1 0 0 0 1 at 0 0 0",
+    "1 0 0 0 1 0 0 0 1 at 20 -24 0",
+    "1 0 0 0 0 -1 0 1 0 at 220.4375 -24 -60",
+    `${LOOSE_YARD_TURNED} at 220.4375 -24 0`,
+    `${LOOSE_YARD_TURNED} at 320 -21 0`,
+  ]);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(placed);
+}, 240_000);
+
 const MY_UNBUILT_YARD = new URL("../../../import/test-data/my-unbuilt-yard.mpd", import.meta.url);
 const UNBUILT_YARD_EMPTY = "it has only comments, no parts";
 const UNBUILT_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
