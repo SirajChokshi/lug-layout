@@ -352,26 +352,54 @@ jobs:
         with:
           decided: ${{ needs.bundle.outputs.library-connectors }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/pnpm-install
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: library-connectors-key
+        name: Hash every input of the library connector checks
+        run: echo "key=library-connectors-pass-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts library-connectors)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: library-connectors-pass
+        name: Look for main's pass of the library connector checks on byte-identical inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-connectors-pass
+          key: ${{ steps.library-connectors-key.outputs.key }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.library-connectors-pass.outputs.cache-hit == 'true' }}
+        name: Reuse main's pass of the library connector checks, whose inputs are byte-identical to this run's
+        run: cat .cache/library-connectors-pass/pass.txt
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: glyph-parity-key
+        name: Hash every input of the plan glyph parity bake
+        run: echo "key=glyph-parity-pass-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts glyph-parity)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: glyph-parity-pass
+        name: Look for main's pass of the plan glyph parity bake on byte-identical inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/glyph-parity-pass
+          key: ${{ steps.glyph-parity-key.outputs.key }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.glyph-parity-pass.outputs.cache-hit == 'true' }}
+        name: Reuse main's pass of the plan glyph parity bake, whose inputs are byte-identical to this run's
+        run: cat .cache/glyph-parity-pass/pass.txt
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true' || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
           targets: wasm32-wasip1, wasm32-unknown-unknown
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true' || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ env.SAVE_CACHES == 'true' }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        uses: ./.github/actions/pnpm-install
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true') }}
         id: catalog-cache
         uses: actions/cache/restore@v4
         with:
           path: .cache/catalog
           key: library-connector-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-connector-inputs-
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true') }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true') }}
         run: pnpm --filter @brr/asset-pipeline library-connectors --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
         id: records-cache
@@ -391,11 +419,37 @@ jobs:
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ github.ref == 'refs/heads/main' && steps.library-connectors-pass.outputs.cache-hit != 'true' }}
+        name: Record main's pass of the library connector checks for these inputs
+        env:
+          KEY: ${{ steps.library-connectors-key.outputs.key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .cache/library-connectors-pass
+          echo "main ${GITHUB_SHA} passed the library connector checks in full on ${KEY} (${RUN_URL})" > .cache/library-connectors-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.library-connectors-pass.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-connectors-pass
+          key: ${{ steps.library-connectors-key.outputs.key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
         uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
         name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
         run: pnpm glyph-parity
+      - if: ${{ github.ref == 'refs/heads/main' && steps.glyph-parity-pass.outputs.cache-hit != 'true' }}
+        name: Record main's pass of the plan glyph parity bake for these inputs
+        env:
+          KEY: ${{ steps.glyph-parity-key.outputs.key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .cache/glyph-parity-pass
+          echo "main ${GITHUB_SHA} passed the plan glyph parity bake in full on ${KEY} (${RUN_URL})" > .cache/glyph-parity-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.glyph-parity-pass.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/glyph-parity-pass
+          key: ${{ steps.glyph-parity-key.outputs.key }}
 
   library-bake:
     needs: bundle

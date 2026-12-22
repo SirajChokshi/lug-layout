@@ -5,7 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { WASM_PARITY_INPUTS, wasmParityInputFiles, wasmParityKey } from "./parity-key.ts";
+import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "../bundle-data.ts";
+import {
+  COMPILER_CRATES,
+  PASS_INPUTS,
+  type PassName,
+  UNLINKED_CRATE_MANIFESTS,
+  WASM_PARITY_INPUTS,
+  wasmParityInputFiles,
+  wasmParityKey,
+} from "./parity-key.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
@@ -580,4 +589,457 @@ describe("the WASM parity key", () => {
       dispatchMiss: "sweeps",
     });
   });
+});
+
+const LIBRARY_JOB = "library-connectors";
+const LAYOUT_REFERENCES =
+  /\b(brick_layout|brick_layout_wasm|brick_pins|brick_roads|brick_rolling|brick_track|lug_engine|layout_inputs)\b/u;
+const LAYOUT_MODULE_DECLARATION = "pub mod layout_inputs;";
+const CLI_LIBRARY = "crates/brick-compile-cli";
+const LAYOUT_MODULE = "crates/brick-compile-cli/src/layout_inputs.rs";
+const SETUP_OR_CACHE =
+  /uses: (?:\.\/\.github\/actions\/(?:pnpm-install|ldraw-inputs)|actions\/cache\/|dtolnay\/rust-toolchain|Swatinem\/rust-cache)/u;
+const ROOT_IDENTIFIERS: Readonly<Record<string, string>> = {
+  REPO_ROOT: ".",
+  repoRoot: ".",
+  root: "tools/e2e/../..",
+  toolRoot: "tools/asset-pipeline",
+};
+const JOINED_ROOT =
+  /join\(\s*(?<root>REPO_ROOT|repoRoot|toolRoot)\s*,(?<parts>(?:\s*"[^"]+"\s*,?)+)\s*\)/gu;
+const COMMAND_PATH = /(?:^|\s)(?<path>(?:docs|packages|infra|apps|tools|crates)\/[\w.@/-]+)/gu;
+const BUNDLE_DATA_USE = /\b(?<table>BUNDLE_DATA_FILES|BUNDLE_DATA_DIRECTORIES)\.(?<key>\w+)/gu;
+
+interface LibraryPass {
+  readonly name: Exclude<PassName, "wasm-parity">;
+  readonly cacheKey: string;
+  readonly commands: ReadonlyArray<string>;
+}
+
+const LIBRARY_PASSES: ReadonlyArray<LibraryPass> = [
+  {
+    name: "library-connectors",
+    cacheKey: "library-connectors-pass-v1-",
+    commands: [
+      "pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check",
+      "pnpm --filter @brr/asset-pipeline library-connectors --check",
+    ],
+  },
+  {
+    name: "glyph-parity",
+    cacheKey: "glyph-parity-pass-v1-",
+    commands: ["pnpm glyph-parity"],
+  },
+];
+
+function passGate(pass: LibraryPass): string {
+  return `\${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.${pass.name}-pass.outputs.cache-hit != 'true') }}`;
+}
+
+function libraryJobSteps(): ReadonlyArray<string> {
+  const jobs = readRepoFile(".github/workflows/ci.yml").split(/\n(?= {2}[a-z0-9-]+:\n)/u);
+  const job = jobs.find((block) => block.startsWith(`  ${LIBRARY_JOB}:\n`));
+  if (job === undefined) throw new Error(`ci.yml has no ${LIBRARY_JOB} job`);
+  return job.split(/\n(?= {6}- )/u).slice(1);
+}
+
+function packageScripts(directory: string): Readonly<Record<string, string>> {
+  return JSON.parse(readRepoFile(directory === "." ? "package.json" : `${directory}/package.json`))
+    .scripts;
+}
+
+function packageDirectory(name: string): string {
+  const found = wasmParityInputFiles(repoRoot, ["apps", "packages", "tools"])
+    .filter((file) => file.endsWith("/package.json"))
+    .map((file) => dirname(file))
+    .find((directory) => JSON.parse(readRepoFile(`${directory}/package.json`)).name === name);
+  if (found === undefined) throw new Error(`no workspace package ${name}`);
+  return found;
+}
+
+interface Expanded {
+  readonly directory: string;
+  readonly command: string;
+}
+
+function expand(command: string, directory = "."): ReadonlyArray<Expanded> {
+  return command
+    .split("&&")
+    .map((part) => part.trim())
+    .flatMap((part) => {
+      const filtered = /^pnpm --filter (?<pkg>@brr\/[\w-]+) (?<script>[\w:-]+)(?<args>.*)$/u.exec(
+        part,
+      )?.groups;
+      if (filtered !== undefined) {
+        const inner = packageDirectory(filtered["pkg"] ?? "");
+        const script = packageScripts(inner)[filtered["script"] ?? ""];
+        if (script === undefined) throw new Error(`${part} names no script`);
+        return expand(`${script}${filtered["args"] ?? ""}`, inner);
+      }
+      const root = /^pnpm (?:run )?(?<script>[\w:-]+)$/u.exec(part)?.groups;
+      if (root !== undefined && directory === ".") {
+        const script = packageScripts(".")[root["script"] ?? ""];
+        if (script === undefined) throw new Error(`${part} names no script`);
+        return expand(script);
+      }
+      return [{ directory, command: part }];
+    });
+}
+
+function actionCommands(action: string): ReadonlyArray<string> {
+  return [...readRepoFile(`${action}/action.yml`).matchAll(/^\s+run: (?<command>.+)$/gmu)].map(
+    (match) => match.groups?.["command"] ?? "",
+  );
+}
+
+function expandedCommands(pass: LibraryPass): ReadonlyArray<Expanded> {
+  const gated = libraryJobSteps().filter((step) => conditionOf(step) === passGate(pass));
+  const actions = gated.flatMap((step) => {
+    const action = /uses: \.\/(?<path>\.github\/actions\/[^\s@]+)/u.exec(step)?.groups?.["path"];
+    return action === undefined ? [] : actionCommands(action);
+  });
+  return [...pass.commands, ...actions].flatMap((command) => expand(command));
+}
+
+function nodeRun({ directory, command }: Expanded): ScriptRun | null {
+  const words = command.split(" ");
+  const entry = words.find((word) => word.endsWith(".ts"));
+  if (words[0] !== "node" || entry === undefined) return null;
+  return {
+    nodeFlags: words.slice(1, words.indexOf(entry)),
+    entry: join(repoRoot, directory, entry),
+  };
+}
+
+const RECORD_OPENED_FILES = `
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL as toUrl } from "node:url";
+const note = (path) => {
+  try {
+    process.stdout.write("opened " + (path instanceof URL ? path.href : toUrl(resolvePath(String(path))).href) + "\\n");
+  } catch {}
+};
+for (const [owner, names] of [
+  [fs, ["readFileSync", "openSync", "readdirSync", "existsSync", "statSync"]],
+  [fsp, ["readFile", "open", "readdir", "stat", "access"]],
+]) {
+  for (const name of names) {
+    const original = owner[name];
+    owner[name] = function (path, ...rest) {
+      note(path);
+      return original.call(this, path, ...rest);
+    };
+  }
+}
+syncBuiltinESMExports();
+`;
+
+interface Touch {
+  readonly loaded: ReadonlyArray<string>;
+  readonly opened: ReadonlyArray<string>;
+}
+
+const touches = new Map<string, Touch>();
+
+function touchedBy(run: ScriptRun): Touch {
+  const cached = touches.get(run.entry);
+  if (cached !== undefined) return cached;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(RECORD_LOADED_FILES + RECORD_OPENED_FILES)}`,
+      ...run.nodeFlags,
+      run.entry,
+      UNKNOWN_OPTION,
+    ],
+    { cwd: dirname(run.entry), encoding: "utf8", timeout: LOADING_TIMEOUT_MS },
+  );
+  const lines = result.stdout.split("\n");
+  const touch = {
+    loaded: repoPathsOutsideNodeModules(lines.filter((line) => line.startsWith("file:"))),
+    opened: repoPathsOutsideNodeModules(
+      lines.filter((line) => line.startsWith("opened file:")).map((line) => line.slice(7)),
+    ),
+  };
+  touches.set(run.entry, touch);
+  return touch;
+}
+
+function namedPaths(file: string): ReadonlyArray<string> {
+  const source = readRepoFile(file);
+  const joined = [...source.matchAll(JOINED_ROOT)].map((match) => {
+    const base = ROOT_IDENTIFIERS[match.groups?.["root"] ?? ""] ?? ".";
+    const parts = [...(match.groups?.["parts"] ?? "").matchAll(/"(?<part>[^"]+)"/gu)].map(
+      (part) => part.groups?.["part"] ?? "",
+    );
+    return repoPath(resolve(repoRoot, base, ...parts));
+  });
+  const tables = [...source.matchAll(BUNDLE_DATA_USE)].map((match) => {
+    const table =
+      match.groups?.["table"] === "BUNDLE_DATA_FILES" ? BUNDLE_DATA_FILES : BUNDLE_DATA_DIRECTORIES;
+    return (table as Readonly<Record<string, string>>)[match.groups?.["key"] ?? ""] ?? "";
+  });
+  return [...joined, ...tables];
+}
+
+function isWorkspaceManifest(file: string): boolean {
+  return file.endsWith("/package.json");
+}
+
+function manifestOf(file: string): ReadonlyArray<string> {
+  const owner = manifestDirectories().find((directory) => file.startsWith(`${directory}/`));
+  return owner === undefined ? [] : [`${owner}/package.json`];
+}
+
+function manifestDirectories(): ReadonlyArray<string> {
+  return wasmParityInputFiles(repoRoot, ["apps", "packages", "tools"])
+    .filter(isWorkspaceManifest)
+    .map((file) => dirname(file))
+    .toSorted((a, b) => b.length - a.length);
+}
+
+function nativeBins(
+  commands: ReadonlyArray<Expanded>,
+  loaded: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const text = [
+    ...commands.map(({ command }) => command),
+    ...loaded.filter((file) => file.endsWith(".ts")).map(readRepoFile),
+  ].join("\n");
+  const patterns = [
+    /--bin(?:"|')?(?:,\s*|\s+)(?:"|')?(?<bin>[a-z][a-z0-9-]*)/gu,
+    /target\/release\/(?<bin>[a-z][a-z0-9-]*)/gu,
+    /"target", "release", "(?<bin>[a-z][a-z0-9-]*)"/gu,
+    /BINARY_NAME = "(?<bin>[^"]+)"/gu,
+  ];
+  const names = [
+    ...patterns.flatMap((pattern) => [...text.matchAll(pattern)]),
+    ...[...text.matchAll(/buildReleaseBinaries\((?<args>[^)]*)\)/gu)].flatMap((match) => [
+      ...(match.groups?.["args"] ?? "").matchAll(/"(?<bin>[^"]+)"/gu),
+    ]),
+  ].map((match) => match.groups?.["bin"] ?? "");
+  return [...new Set(names)]
+    .filter((bin) => trackedFilesUnder(`${CLI_LIBRARY}/src/bin/${bin}.rs`).length > 0)
+    .toSorted();
+}
+
+function cliModulesReached(bins: ReadonlyArray<string>): ReadonlyArray<string> {
+  const library = readRepoFile(`${CLI_LIBRARY}/src/lib.rs`);
+  const declared = [...library.matchAll(/^(?:pub )?mod (?<module>\w+);/gmu)].map(
+    (match) => match.groups?.["module"] ?? "",
+  );
+  const sources = bins.map((bin) => readRepoFile(`${CLI_LIBRARY}/src/bin/${bin}.rs`));
+  const reached = new Set<string>([`${CLI_LIBRARY}/src/lib.rs`]);
+  const pending = [...sources];
+  for (let source = pending.pop(); source !== undefined; source = pending.pop()) {
+    for (const module of declared) {
+      const file = `${CLI_LIBRARY}/src/${module}.rs`;
+      const used = new RegExp(
+        `\\b(?:brick_compile_cli|crate)::(?:${module}\\b|\\{[^}]*\\b${module}\\b)`,
+        "u",
+      );
+      if (!reached.has(file) && used.test(source)) {
+        reached.add(file);
+        pending.push(readRepoFile(file));
+      }
+    }
+  }
+  return [...reached];
+}
+
+const EXPECTED_BINS: Readonly<Record<LibraryPass["name"], ReadonlyArray<string>>> = {
+  "library-connectors": [
+    "ldconfig-colors",
+    "library-connectors",
+    "shadow-patches",
+    "track-gate",
+    "track-geometry",
+  ],
+  "glyph-parity": [
+    "ldconfig-colors",
+    "model-glyphs",
+    "road-cells",
+    "section-vocabulary",
+    "shadow-patches",
+    "table-plane",
+    "track-gate",
+    "track-geometry",
+  ],
+};
+
+describe.each(LIBRARY_PASSES)("the $name pass", (pass) => {
+  const hashed = (): ReadonlySet<string> =>
+    new Set(wasmParityInputFiles(repoRoot, PASS_INPUTS[pass.name]));
+  const unhashed = (paths: ReadonlyArray<string>): ReadonlyArray<string> => {
+    const files = hashed();
+    return [...new Set(paths)].filter((path) => {
+      if (path === "" || path.startsWith("..")) return false;
+      const tracked = trackedFilesUnder(path);
+      return tracked.some((file) => !files.has(file));
+    });
+  };
+
+  it("lists only inputs git tracks files under", () => {
+    const files = hashed();
+    expect(
+      PASS_INPUTS[pass.name].filter(
+        (input) => ![...files].some((file) => file === input || file.startsWith(`${input}/`)),
+      ),
+    ).toEqual([]);
+  });
+
+  it("keys main's marker on its own inputs and gates exactly its checks", () => {
+    const steps = libraryJobSteps();
+    const key = steps.find((step) => step.includes(`id: ${pass.name}-key\n`)) ?? "";
+    expect(key).toContain(
+      `key=${pass.cacheKey}$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts ${pass.name})`,
+    );
+    const lookup = steps.find((step) => step.includes(`id: ${pass.name}-pass\n`)) ?? "";
+    expect(lookup).toContain(`key: \${{ steps.${pass.name}-key.outputs.key }}`);
+    expect(lookup).not.toContain("restore-keys");
+    const gated = steps.filter((step) => conditionOf(step) === passGate(pass));
+    expect(gated.filter((step) => !SETUP_OR_CACHE.test(step)).map(commandOf)).toEqual(
+      pass.commands,
+    );
+    const unexplained = steps
+      .filter((step) => step.includes(`steps.${pass.name}-pass.outputs.`))
+      .filter(
+        (step) =>
+          conditionOf(step) !== passGate(pass) &&
+          !SETUP_OR_CACHE.test(step) &&
+          commandOf(step) !== `cat .cache/${pass.name}-pass/pass.txt` &&
+          !step.includes("name: Record main's pass"),
+      );
+    expect(unexplained).toEqual([]);
+  });
+
+  it("records main's pass only on main, after every check it gates", () => {
+    const steps = libraryJobSteps();
+    const lastGated = steps.findLastIndex((step) => conditionOf(step) === passGate(pass));
+    const save = steps.findIndex(
+      (step) =>
+        step.includes("actions/cache/save") && step.includes(`path: .cache/${pass.name}-pass`),
+    );
+    expect(save).toBeGreaterThan(lastGated);
+    const writes = steps.filter(
+      (step) =>
+        step.includes(`.cache/${pass.name}-pass`) &&
+        !step.includes("actions/cache/restore") &&
+        !commandOf(step).startsWith("cat "),
+    );
+    const record = `\${{ github.ref == 'refs/heads/main' && steps.${pass.name}-pass.outputs.cache-hit != 'true' }}`;
+    expect(writes.map(conditionOf)).toEqual([record, record]);
+  });
+
+  it("reuses main's pass only on a pull request or branch push that finds the marker", () => {
+    const steps = libraryJobSteps();
+    const check = steps.find((step) => commandOf(step) === pass.commands[0]) ?? "";
+    const reuse =
+      steps.find((step) => commandOf(step) === `cat .cache/${pass.name}-pass/pass.txt`) ?? "";
+    const branchPush = workflowEnvExpression("BRANCH_PUSH");
+    const outcome = (event: string, ref: string, hit: string): string => {
+      const github = { "github.event_name": event, "github.ref": ref };
+      const context = {
+        ...github,
+        "env.BRANCH_PUSH": String(evaluateExpression(branchPush, github)),
+        "steps.inputs.outputs.changed": "true",
+        [`steps.${pass.name}-pass.outputs.cache-hit`]: hit,
+      };
+      return [
+        isTruthy(evaluateExpression(conditionOf(check) ?? "", context)) ? "check" : "",
+        isTruthy(evaluateExpression(conditionOf(reuse) ?? "", context)) ? "reuse" : "",
+      ]
+        .filter((step) => step !== "")
+        .join("+");
+    };
+    expect({
+      pullRequestHit: outcome("pull_request", "refs/pull/1/merge", "true"),
+      pullRequestMiss: outcome("pull_request", "refs/pull/1/merge", "false"),
+      branchPushHit: outcome("push", "refs/heads/topic", "true"),
+      mainHit: outcome("push", "refs/heads/main", "true"),
+      queueTailHit: outcome("push", "refs/heads/siraj/queue-tail-1", "true"),
+      nightlyHit: outcome("schedule", "refs/heads/main", "true"),
+      dispatchHit: outcome("workflow_dispatch", "refs/heads/topic", "true"),
+    }).toEqual({
+      pullRequestHit: "reuse",
+      pullRequestMiss: "check",
+      branchPushHit: "reuse",
+      mainHit: "check",
+      queueTailHit: "check",
+      nightlyHit: "check",
+      dispatchHit: "check",
+    });
+  });
+
+  it(
+    "hashes every repository module its checks load and every repository file they name",
+    () => {
+      const commands = expandedCommands(pass);
+      const runs = commands.flatMap((command) => nodeRun(command) ?? []);
+      expect(runs.length).toBeGreaterThan(0);
+      const touched = runs.map(touchedBy);
+      const loaded = [...new Set(touched.flatMap(({ loaded: files }) => files))];
+      expect(
+        runs.map(({ entry }) => repoPath(entry)).filter((entry) => !loaded.includes(entry)),
+      ).toEqual([]);
+      const commandsPaths = commands.flatMap(({ command }) =>
+        [...command.matchAll(COMMAND_PATH)].map((match) => match.groups?.["path"] ?? ""),
+      );
+      const opened = touched
+        .flatMap(({ opened: files }) => files)
+        .filter((file) => !isWorkspaceManifest(file));
+      expect(
+        unhashed([
+          ...loaded,
+          ...opened,
+          ...loaded.flatMap(manifestOf),
+          ...commandsPaths,
+          ...runs.map(({ entry }) => repoPath(entry)).flatMap(namedPaths),
+        ]),
+      ).toEqual([]);
+    },
+    LOADING_TIMEOUT_MS,
+  );
+
+  it(
+    "hashes every compiler crate and every crate's manifest, and its native commands reach no layout crate",
+    () => {
+      const members = [...workspaceCrates().dirByName.values()];
+      expect(unhashed(members.map((dir) => `${dir}/${CARGO_MANIFEST}`))).toEqual([]);
+      expect(unhashed(COMPILER_CRATES)).toEqual([]);
+      expect(
+        members
+          .filter((dir) => !COMPILER_CRATES.includes(dir))
+          .map((dir) => `${dir}/${CARGO_MANIFEST}`)
+          .toSorted(),
+      ).toEqual(UNLINKED_CRATE_MANIFESTS.toSorted());
+      const commands = expandedCommands(pass);
+      const loaded = commands.flatMap((command) => {
+        const run = nodeRun(command);
+        return run === null ? [] : touchedBy(run).loaded;
+      });
+      const bins = nativeBins(commands, loaded);
+      expect(bins).toEqual(EXPECTED_BINS[pass.name]);
+      const binFiles = bins.map((bin) => `${CLI_LIBRARY}/src/bin/${bin}.rs`);
+      const reached = [...binFiles, ...cliModulesReached(bins)];
+      expect(
+        reached.filter(
+          (file) =>
+            file === LAYOUT_MODULE ||
+            LAYOUT_REFERENCES.test(readRepoFile(file).replace(LAYOUT_MODULE_DECLARATION, "")),
+        ),
+      ).toEqual([]);
+      const compilerSources = COMPILER_CRATES.filter((dir) => dir !== CLI_LIBRARY)
+        .flatMap((dir) => wasmParityInputFiles(repoRoot, [dir]))
+        .filter((file) => file.endsWith(".rs"));
+      expect(compilerSources.filter((file) => LAYOUT_REFERENCES.test(readRepoFile(file)))).toEqual(
+        [],
+      );
+    },
+    LOADING_TIMEOUT_MS,
+  );
 });
