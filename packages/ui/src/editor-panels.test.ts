@@ -347,7 +347,7 @@ it("closes the kit form on Esc without passing the key to the editor, gives focu
   }).toEqual({ typedIn: true, formOpen: false, focusBack: true, reached: [], reopenedName: "" });
 });
 
-it("saves a kit once when Save kit is pressed twice while saving, then closes the form and gives focus back to Save as kit", async () => {
+it("saves a kit once when Save kit is pressed twice while saving, keeps the form open through Esc and Cancel until the save ends, then closes it and gives focus back to Save as kit", async () => {
   const editor = renderKitForm();
   const saved: string[] = [];
   const pending: Array<(file: null) => void> = [];
@@ -363,6 +363,10 @@ it("saves a kit once when Save kit is pressed twice while saving, then closes th
   fireEvent.click(save, { detail: 0 });
   fireEvent.click(save, { detail: 0 });
   const whileSaving = save.hasAttribute("disabled");
+  fireEvent.keyDown(screen.getByLabelText("Kit name"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const openThroughEscAndCancel =
+    screen.queryByRole("form", { name: "Save selection as kit" }) !== null;
   await act(async () => {
     for (const resolve of pending) resolve(null);
   });
@@ -379,12 +383,14 @@ it("saves a kit once when Save kit is pressed twice while saving, then closes th
   expect({
     saved,
     whileSaving,
+    openThroughEscAndCancel,
     afterFailure,
     formOpen: screen.queryByRole("form", { name: "Save selection as kit" }) !== null,
     focusBack: document.activeElement === screen.getByRole("button", { name: "Save as kit…" }),
   }).toEqual({
     saved: ["Yard"],
     whileSaving: true,
+    openThroughEscAndCancel: true,
     afterFailure: true,
     formOpen: false,
     focusBack: true,

@@ -566,7 +566,7 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
-        close(true);
+        if (!saving) close(true);
       }}
     >
       <input
@@ -588,7 +588,7 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         <option value="personal">Personal</option>
         <option value="club">Club</option>
       </select>
-      <button type="button" onClick={(event) => close(event.detail === 0)}>
+      <button type="button" disabled={saving} onClick={(event) => close(event.detail === 0)}>
         Cancel
       </button>
       <button
