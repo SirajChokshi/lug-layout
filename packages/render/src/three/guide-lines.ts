@@ -32,6 +32,12 @@ const VERTICES_PER_SEGMENT = 2;
 const FLOATS_PER_SEGMENT = FLOATS_PER_VERTEX * VERTICES_PER_SEGMENT;
 const INITIAL_SEGMENTS = 16;
 const UNSET_KIND = -1;
+const VERSION_SEGMENT_FLOATS = 7;
+const VERSION_KINDS = Int8Array.of(
+  GUIDE_KINDS.indexOf("added"),
+  GUIDE_KINDS.indexOf("removed"),
+  GUIDE_KINDS.indexOf("moved"),
+);
 
 export class GuideLines {
   readonly lines: LineSegments;
@@ -83,6 +89,41 @@ export class GuideLines {
     if (recoloured && color instanceof BufferAttribute) color.needsUpdate = true;
     geometry.setDrawRange(0, segments.length * VERTICES_PER_SEGMENT);
     this.lines.visible = segments.length > 0;
+    this.place(renderOriginX, renderOriginZ);
+  }
+
+  setTyped(
+    segments: Float64Array,
+    count: number,
+    renderOriginX: number,
+    renderOriginZ: number,
+  ): void {
+    if (count > this.kinds.length) this.reserve(count * 2);
+    this.anchorX = count > 0 ? (segments[1] ?? 0) : 0;
+    this.anchorZ = count > 0 ? (segments[3] ?? 0) : 0;
+    let recoloured = false;
+    for (let s = 0; s < count; s++) {
+      const from = s * VERSION_SEGMENT_FLOATS;
+      const o = s * FLOATS_PER_SEGMENT;
+      this.positions[o] = (segments[from + 1] ?? 0) - this.anchorX;
+      this.positions[o + 1] = segments[from + 2] ?? 0;
+      this.positions[o + 2] = (segments[from + 3] ?? 0) - this.anchorZ;
+      this.positions[o + 3] = (segments[from + 4] ?? 0) - this.anchorX;
+      this.positions[o + 4] = segments[from + 5] ?? 0;
+      this.positions[o + 5] = (segments[from + 6] ?? 0) - this.anchorZ;
+      const kind = VERSION_KINDS[segments[from] ?? -1] ?? UNSET_KIND;
+      if (this.kinds[s] === kind) continue;
+      this.kinds[s] = kind;
+      this.paint(o, kind);
+      recoloured = true;
+    }
+    const geometry = this.lines.geometry;
+    const position = geometry.getAttribute("position");
+    if (position instanceof BufferAttribute) position.needsUpdate = true;
+    const color = geometry.getAttribute("color");
+    if (recoloured && color instanceof BufferAttribute) color.needsUpdate = true;
+    geometry.setDrawRange(0, count * VERTICES_PER_SEGMENT);
+    this.lines.visible = count > 0;
     this.place(renderOriginX, renderOriginZ);
   }
 

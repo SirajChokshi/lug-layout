@@ -1,11 +1,4 @@
-import {
-  FOOTPRINT_SEGMENT_FLOATS,
-  SLOT_LIVE,
-  type FootprintColumns,
-  type KernelChanges,
-  type World,
-} from "@brr/domain";
-import type { GuideKind, GuideSegment } from "@brr/render";
+import { SLOT_LIVE, type FootprintColumns, type World } from "@brr/domain";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { decodeTrackPosition, type PlacementRecordV2, type TrackRecordV2 } from "@brr/schema/world";
 
@@ -29,7 +22,6 @@ export interface FootprintShapes extends FootprintItems {
   box(item: number, corner: number): number;
 }
 
-const CHANGE_KINDS: ReadonlyArray<GuideKind> = ["added", "removed", "moved"];
 const COLOR_SPAN = 0x10000;
 const TRAIN_EDGE_SPAN = 2 ** 24;
 const NO_OWN_COLOR = -1;
@@ -314,30 +306,4 @@ export function writeWorldFootprints(
       );
     }
   }
-}
-
-export interface VersionMarks {
-  readonly added: number;
-  readonly removed: number;
-  readonly moved: number;
-  readonly guides: ReadonlyArray<GuideSegment>;
-}
-
-export function versionMarks({ added, removed, moved, segments }: KernelChanges): VersionMarks {
-  const guides: GuideSegment[] = [];
-  const stride = FOOTPRINT_SEGMENT_FLOATS;
-  for (let at = 0; at + stride <= segments.length; at += stride) {
-    const kind = CHANGE_KINDS[segments[at] ?? -1];
-    if (kind === undefined) throw new Error("the layout module marked an unknown change");
-    guides.push({
-      kind,
-      ax: segments[at + 1] ?? 0,
-      ay: segments[at + 2] ?? 0,
-      az: segments[at + 3] ?? 0,
-      bx: segments[at + 4] ?? 0,
-      by: segments[at + 5] ?? 0,
-      bz: segments[at + 6] ?? 0,
-    });
-  }
-  return { added, removed, moved, guides };
 }

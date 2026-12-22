@@ -90,6 +90,7 @@ import {
   TrackGraph,
   LAID_TRACK_OWNER,
   type TrackNetworkIndex,
+  worldPlacements,
 } from "@brr/domain";
 import {
   decodeCatalogPack,
@@ -340,6 +341,8 @@ import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { assemblyLabel } from "./assembly-labels.ts";
+import { DEFAULT_WORLD_DOCUMENT, worldShards } from "@brr/schema/world";
+import { NO_PLANS } from "../plan/plan-document.ts";
 import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
@@ -11252,6 +11255,52 @@ function standsWithin(
     )
   );
 }
+
+function nextMicrotask(): Promise<void> {
+  return new Promise<void>((resolve) => queueMicrotask(resolve));
+}
+
+it("marks a train changed while comparing versions when a wagon is uncoupled from it, and unchanged again once the wagon is coupled back", async () => {
+  const { editor, backend } = await coupledTrainEditor();
+  if (!(editor instanceof Editor)) throw new Error("the editor is not an Editor");
+  const contents = editor.contents();
+  const coupled = trainLabels(editor);
+  expect(coupled).toHaveLength(1);
+  await editor.compareWith({
+    version: 1,
+    name: "Coupled",
+    stored: {
+      shards: worldShards(
+        [...worldPlacements(contents.world, contents.refs), ...contents.unresolved],
+        contents.track,
+      ),
+      consists: contents.consists,
+      models: [],
+      sheets: [],
+      notes: [],
+      document: DEFAULT_WORLD_DOCUMENT,
+      plans: NO_PLANS,
+      groups: contents.groups,
+    },
+  });
+  const changes = () => {
+    const shown = editor.snapshot().comparison;
+    return shown && [shown.added, shown.removed, shown.moved];
+  };
+  await nextMicrotask();
+  expect(changes()).toEqual([0, 0, 0]);
+
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
+  await nextMicrotask();
+  expect(trainLabels(editor)).toHaveLength(2);
+  expect(changes()).toEqual([2, 1, 0]);
+
+  editor.undo(0);
+  await nextMicrotask();
+  expect(trainLabels(editor)).toEqual(coupled);
+  expect(changes()).toEqual([0, 0, 0]);
+});
 
 it("uncouples a train with a builder's own models in it where it stands, so both parts share a track piece; takes a vehicle out of the middle; couples on contact when one part is dragged into the other; and Play runs both parts and stops one at the other's couplers", async () => {
   const sim = new InThreadSim();
@@ -26942,6 +26991,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   }
   setGuides(...args: Parameters<ISceneBackend["setGuides"]>): void {
     this.three.setGuides(...args);
+  }
+  setVersionGuides(...args: Parameters<ISceneBackend["setVersionGuides"]>): void {
+    this.three.setVersionGuides(...args);
   }
   setNoteShapes(...args: Parameters<ISceneBackend["setNoteShapes"]>): void {
     this.three.setNoteShapes(...args);

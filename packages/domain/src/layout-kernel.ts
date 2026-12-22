@@ -357,6 +357,7 @@ export interface KernelFitMiss {
   readonly nearer: boolean;
 }
 const WORD_SHIFT = 2;
+const FLOAT_BYTES = 8;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
 export const SUPPORT_QUERY_HEADING = 1;
@@ -1354,11 +1355,12 @@ const WORD_BITS = 32n;
 
 export const FOOTPRINT_SEGMENT_FLOATS = CHANGE_SEGMENT_FLOATS;
 
-export interface KernelChanges {
-  readonly added: number;
-  readonly removed: number;
-  readonly moved: number;
-  readonly segments: Float64Array;
+export class KernelChanges {
+  added = 0;
+  removed = 0;
+  moved = 0;
+  segments = new Float64Array(FOOTPRINT_SEGMENT_FLOATS * 16);
+  segmentCount = 0;
 }
 
 export class FootprintColumns {
@@ -3120,7 +3122,7 @@ export class LayoutKernel {
     this.exports.brr_layout_changes_release();
   }
 
-  compareFootprints(columns: FootprintColumns, guideY: number): KernelChanges {
+  compareFootprints(columns: FootprintColumns, guideY: number, changes: KernelChanges): void {
     this.stageFootprints(columns);
     const count = this.exports.brr_layout_changes_compare(
       columns.wordCount,
@@ -3130,21 +3132,24 @@ export class LayoutKernel {
     if (count < 0) throw this.failure(count);
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const ints = this.memoryInts();
-    const added = ints[at] ?? 0;
-    const removed = ints[at + 1] ?? 0;
-    const moved = ints[at + 2] ?? 0;
-    const out = this.exports.brr_layout_changes_out() >>> 0;
-    const segments = new Float64Array(
-      this.exports.memory.buffer,
-      out,
-      count * CHANGE_SEGMENT_FLOATS,
-    ).slice();
-    return { added, removed, moved, segments };
+    changes.added = ints[at] ?? 0;
+    changes.removed = ints[at + 1] ?? 0;
+    changes.moved = ints[at + 2] ?? 0;
+    const length = count * CHANGE_SEGMENT_FLOATS;
+    if (changes.segments.length < length) changes.segments = new Float64Array(length * 2);
+    const memory = this.memoryFloats();
+    const from = (this.exports.brr_layout_changes_out() >>> 0) / FLOAT_BYTES;
+    const segments = changes.segments;
+    for (let k = 0; k < length; k++) segments[k] = memory[from + k] ?? 0;
+    changes.segmentCount = count;
   }
 
   private stageFootprints(columns: FootprintColumns): void {
-    this.floatsView(columns.floatCount).set(columns.floats.subarray(0, columns.floatCount));
-    this.stageWords(columns.words, columns.wordCount);
+    const from = (this.exports.brr_layout_floats(columns.floatCount) >>> 0) / FLOAT_BYTES;
+    const memory = this.memoryFloats();
+    const floats = columns.floats;
+    for (let k = 0; k < columns.floatCount; k++) memory[from + k] = floats[k] ?? 0;
+    this.stageLeadingWords(columns.words, columns.wordCount);
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {

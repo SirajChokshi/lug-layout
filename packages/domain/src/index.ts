@@ -630,7 +630,7 @@ export {
   LayoutKernel,
   layoutExportsFrom,
   type KernelBogie,
-  type KernelChanges,
+  KernelChanges,
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
   type KernelClearance,

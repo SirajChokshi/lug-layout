@@ -269,6 +269,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
     this.boxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}

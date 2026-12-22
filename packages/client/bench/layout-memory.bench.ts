@@ -347,6 +347,10 @@ class WindowlessBackend implements ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setIssueBoxes(boxes);
   }
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.scene.setVersionGuides(segments, count);
+  }
+
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.scene.setGuides(segments);
   }

@@ -58,6 +58,7 @@ class IssueBoxBackend implements ISceneBackend {
     this.issueBoxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}

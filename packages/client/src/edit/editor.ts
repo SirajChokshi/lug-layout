@@ -143,13 +143,12 @@ import {
   NO_REFILL,
   RefillTiles,
 } from "@brr/domain";
-import { FootprintColumns } from "@brr/domain";
+import { FootprintColumns, KernelChanges } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
   NO_RINGS,
   TRACK_OUTLINE_UNITS,
   VersionItems,
-  versionMarks,
   writeRecordFootprints,
   writeWorldFootprints,
 } from "./version-marks.ts";
@@ -4100,7 +4099,8 @@ export class Editor implements IEditor, IEditedWorld {
     readonly items: VersionItems;
     readonly columns: FootprintColumns;
   } | null = null;
-  private versionGuides: ReadonlyArray<GuideSegment> = [];
+  private readonly versionChanges = new KernelChanges();
+  private versionGuidesHidden = false;
   private versionStale = false;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
@@ -6491,7 +6491,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.compared !== null)
         (this.layoutKernel.kernel ?? layoutEngineMissing()).releaseFootprints();
       this.compared = null;
-      this.versionGuides = [];
+      this.versionChanges.segmentCount = 0;
+      this.sendVersionGuides();
       this.versionStale = false;
       this.update({ comparison: null });
       this.showGuides();
@@ -6653,17 +6654,34 @@ export class Editor implements IEditor, IEditedWorld {
       if (handle)
         this.writeTrainFootprint(columns, items, refs, handle.pose, this.railYard.seatOf(handle));
     }
-    const marks = versionMarks(kernel.compareFootprints(columns, this.guideY));
-    this.versionGuides = marks.guides;
+    const changes = this.versionChanges;
+    kernel.compareFootprints(columns, this.guideY, changes);
+    this.sendVersionGuides();
+    const shown = this.state.comparison;
+    if (
+      shown !== null &&
+      shown.version === compared.version &&
+      shown.added === changes.added &&
+      shown.removed === changes.removed &&
+      shown.moved === changes.moved
+    ) {
+      return;
+    }
     this.update({
       comparison: {
         version: compared.version,
         name: compared.name,
-        added: marks.added,
-        removed: marks.removed,
-        moved: marks.moved,
+        added: changes.added,
+        removed: changes.removed,
+        moved: changes.moved,
       },
     });
+  }
+
+  private sendVersionGuides(): void {
+    const changes = this.versionChanges;
+    const shown = this.compared !== null && !this.versionGuidesHidden;
+    this.backend.setVersionGuides(changes.segments, shown ? changes.segmentCount : 0);
   }
 
   cycleTier(): void {
@@ -11853,9 +11871,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
+    if (this.versionGuidesHidden) {
+      this.versionGuidesHidden = false;
+      this.sendVersionGuides();
+    }
     if (this.versionStale) this.refreshVersionMarks();
     const guides = [
-      ...this.versionGuides,
       ...(this.measure?.guides() ?? []),
       ...(tables?.guides() ?? []),
       ...this.cursorGuides(),
@@ -14284,6 +14305,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showCut(cut: CutSide | null): void {
+    this.versionGuidesHidden = true;
+    this.sendVersionGuides();
     if (cut === null) {
       this.backend.setGuides([]);
       return;

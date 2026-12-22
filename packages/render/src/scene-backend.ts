@@ -365,6 +365,7 @@ export interface ISceneBackend {
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
+  setVersionGuides(segments: Float64Array, count: number): void;
   setNoteShapes(shapes: NoteShapes): void;
   setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
