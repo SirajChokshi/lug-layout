@@ -20,6 +20,7 @@ import {
   mix,
   saturate,
   smoothstep,
+  step as stepAt,
   texture,
   uniform,
   vec2,
@@ -53,6 +54,7 @@ export type LdrawColorOf = (code: number) => LdrawColor;
 
 const GLYPH_EDGE_PX = 1.5;
 const GLYPH_EDGE_MOST_TEXELS = GUTTER_TEXELS / 2;
+const GLYPH_EDGE_LEAST_TEXELS = 1;
 const LEAST_TEXELS_PER_PX = 1e-3;
 const LIGHT_FILL_FROM = 0.25;
 const LIGHT_FILL_FULL = 0.45;
@@ -64,18 +66,33 @@ export function rimmedGlyphColor(
   alpha: Node<"float">,
   rimSrgb: number,
 ): Node<"vec3"> {
-  const texelsPerPx = max(fwidth(texel.mul(page.size)), vec2(LEAST_TEXELS_PER_PX));
-  const reach = min(texelsPerPx.mul(GLYPH_EDGE_PX), vec2(GLYPH_EDGE_MOST_TEXELS)).div(page.size);
-  const across = vec2(reach.x, 0);
-  const along = vec2(0, reach.y);
-  const neighbours = min(
-    min(texture(page.texture, texel.add(across)).a, texture(page.texture, texel.sub(across)).a),
-    min(texture(page.texture, texel.add(along)).a, texture(page.texture, texel.sub(along)).a),
+  const at = texel.mul(page.size);
+  const texelsPerPx = max(fwidth(at), vec2(LEAST_TEXELS_PER_PX));
+  const reachTexels = min(
+    max(texelsPerPx.mul(GLYPH_EDGE_PX), vec2(GLYPH_EDGE_LEAST_TEXELS)),
+    vec2(GLYPH_EDGE_MOST_TEXELS),
+  );
+  const reach = reachTexels.div(page.size);
+  const inside = at.fract();
+  const centre = at.floor().add(0.5).div(page.size);
+  const enlarged = stepAt(max(texelsPerPx.x, texelsPerPx.y).mul(GLYPH_EDGE_PX), float(1));
+  const origin = mix(texel, centre, enlarged);
+  const gap = (dx: number, dz: number, toSide: Node<"float">): Node<"float"> => {
+    const neighbour = texture(page.texture, origin.add(vec2(reach.x.mul(dx), reach.y.mul(dz)))).a;
+    const near = max(float(1).sub(enlarged), saturate(float(GLYPH_EDGE_PX).sub(toSide)));
+    return saturate(alpha.sub(neighbour))
+      .div(max(alpha, float(1 / BYTE_MAX)))
+      .mul(near);
+  };
+  const toFar = vec2(1, 1).sub(inside).div(texelsPerPx);
+  const toNear = inside.div(texelsPerPx);
+  const edge = max(
+    max(gap(1, 0, toFar.x), gap(-1, 0, toNear.x)),
+    max(gap(0, 1, toFar.y), gap(0, -1, toNear.y)),
   );
   const rim = new Color(rimSrgb);
   const lightness = dot(fill, vec3(0.2126, 0.7152, 0.0722));
   const rimmed = smoothstep(LIGHT_FILL_FROM, LIGHT_FILL_FULL, lightness);
-  const edge = saturate(alpha.sub(neighbours)).div(max(alpha, float(1 / BYTE_MAX)));
   return mix(fill, vec3(rim.r, rim.g, rim.b), edge.mul(rimmed));
 }
 
