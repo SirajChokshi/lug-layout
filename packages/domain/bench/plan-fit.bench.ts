@@ -1,6 +1,7 @@
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
+import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
 import type { PlanRegion, PlanTable } from "../src/plan/plan-region.ts";
 import { MODEL_SEGMENT, PlanRows } from "../src/plan/plan-rows.ts";
 import {
@@ -12,6 +13,8 @@ import {
   uncoveredPieces,
   UNDECIDED,
 } from "../src/plan/plan-rules.ts";
+
+freshLayoutKernel();
 
 const ROWS = 122_880;
 const PER_LAYER = 64 * 128;

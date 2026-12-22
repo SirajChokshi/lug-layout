@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 brick-math.workspace = true
+num-bigint.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

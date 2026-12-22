@@ -1,4 +1,5 @@
 import { isRot90, type Pose16 } from "@brr/math";
+import { bindCoverage } from "./kernel-cover.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -10,6 +11,8 @@ import {
 } from "./solid-contact.ts";
 
 export const LAYOUT_PROTOCOL = 26;
+const UNDECIDED_COVER = -1;
+const UNKNOWN_COVER_SET = -160;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -463,6 +466,7 @@ export interface LayoutExports {
   readonly brr_layout_support_clear: Call;
   readonly brr_layout_support_holdees: Call;
   readonly brr_layout_support_settle: Call;
+  readonly brr_layout_cover: Call;
   readonly brr_layout_volumes_new: Call;
   readonly brr_layout_volumes_drop: Call;
   readonly brr_layout_volumes_load: Call;
@@ -613,6 +617,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_support_clear",
   "brr_layout_support_holdees",
   "brr_layout_support_settle",
+  "brr_layout_cover",
   "brr_layout_volumes_new",
   "brr_layout_volumes_drop",
   "brr_layout_volumes_load",
@@ -800,6 +805,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_support_clear: take("brr_layout_support_clear"),
     brr_layout_support_holdees: take("brr_layout_support_holdees"),
     brr_layout_support_settle: take("brr_layout_support_settle"),
+    brr_layout_cover: take("brr_layout_cover"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
     brr_layout_network_remove: take("brr_layout_network_remove"),
@@ -1355,6 +1361,7 @@ export class LayoutKernel {
       );
     }
     this.plugins = this.listPlugins();
+    bindCoverage(this);
   }
 
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
@@ -2885,6 +2892,21 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryWords();
     for (let n = 0; n < count; n++) visit(words[at + 2 * n] ?? 0, words[at + 2 * n + 1] ?? 0);
+  }
+
+  coverStage(length: number): number {
+    return this.stageFloats(length);
+  }
+
+  coverFloats(): Float64Array {
+    return this.floatView;
+  }
+
+  cover(op: number, set: number, count: number, by: number): number {
+    const status = this.exports.brr_layout_cover(op, set, count, by);
+    this.stageFloats(0);
+    if (status < UNDECIDED_COVER && status !== UNKNOWN_COVER_SET) throw this.failure(status);
+    return status;
   }
 
   networkJoins(): number {

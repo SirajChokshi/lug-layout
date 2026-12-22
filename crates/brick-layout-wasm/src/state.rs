@@ -63,6 +63,7 @@ pub struct State {
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
     pub(crate) support: brick_layout::support::SupportChains,
+    pub(crate) covers: crate::cover::Covers,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
@@ -205,6 +206,7 @@ impl State {
             network: Network::default(),
             rests: crate::rest::Rests::default(),
             support: brick_layout::support::SupportChains::default(),
+            covers: crate::cover::Covers::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),

@@ -1460,6 +1460,7 @@ export class PlanEvaluation {
   private evaluateRegion(state: RegionState): void {
     const rows = this.rows;
     const box = rows.box;
+    this.scratch.prefetch(state.ctx, rows);
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
       const at = row * BOX_STRIDE;
@@ -1476,6 +1477,7 @@ export class PlanEvaluation {
       state.rowIssueCount += count;
       this.flagged[row] = (this.flagged[row] ?? 0) + count;
     }
+    this.scratch.dropPrefetch();
   }
 
   private withdrawRegion(state: RegionState): void {
