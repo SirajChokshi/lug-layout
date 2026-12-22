@@ -54,6 +54,7 @@ export class VersionItems implements FootprintShapes {
   private ownColors = new Int32Array(16);
   private readonly pieceOutlines: Outline[] = [];
   private laidItems = new Int32Array(16).fill(-1);
+  private readonly trainOfPose = new WeakMap<object, number>();
   private trainLead = -1;
   private readonly trainNodes = new Map<number, number>();
   private trainEnds = new Int32Array(16).fill(-1);
@@ -66,6 +67,18 @@ export class VersionItems implements FootprintShapes {
     private readonly piece: (ref: string) => TrackPiece | null,
     private readonly current: (ref: string) => string,
   ) {}
+
+  knownTrain(pose: object): number {
+    const item = this.trainOfPose.get(pose);
+    if (item === undefined) return -1;
+    const at = BOX_FLOATS * item;
+    if ((this.boxes[at] ?? 0) > (this.boxes[at + 2] ?? 0)) return -1;
+    return item;
+  }
+
+  rememberTrain(pose: object, item: number): void {
+    this.trainOfPose.set(pose, item);
+  }
 
   beginTrain(): void {
     this.trainLead = -1;

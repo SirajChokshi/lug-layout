@@ -529,7 +529,12 @@ export class RailYard implements IRailYard {
   }
 
   seatOf(handle: ConsistHandle): RailSeat | null {
-    return this.parked.find((candidate) => candidate.handle === handle)?.seat ?? null;
+    const parked = this.parked;
+    for (let i = 0; i < parked.length; i++) {
+      const candidate = parked[i];
+      if (candidate?.handle === handle) return candidate.seat;
+    }
+    return null;
   }
 
   private seatAt(

@@ -6499,27 +6499,32 @@ export class Editor implements IEditor, IEditedWorld {
     items: VersionItems,
     poses: ReadonlyArray<ConsistPose>,
   ): void {
+    const refs = this.catalog.refs();
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
-      if (pose) this.writeTrainFootprint(columns, items, pose, null);
+      if (pose) this.writeTrainFootprint(columns, items, refs, pose, null);
     }
   }
 
   private writeTrainFootprint(
     columns: FootprintColumns,
     items: VersionItems,
+    refs: ReadonlyArray<string>,
     pose: ConsistPose,
     standing: RailSeat | null,
   ): void {
-    const refs = this.catalog.refs();
-    items.beginTrain();
-    items.vehicle(refs[pose.refId] ?? "", pose.colorId, pose.leadReversed);
-    const coupled = pose.coupled;
-    for (let c = 0; c < coupled.length; c++) {
-      const member = coupled[c];
-      if (member) items.vehicle(refs[member.refId] ?? "", member.colorId, member.reversed);
+    let item = items.knownTrain(pose);
+    if (item < 0) {
+      items.beginTrain();
+      items.vehicle(refs[pose.refId] ?? "", pose.colorId, pose.leadReversed);
+      const coupled = pose.coupled;
+      for (let c = 0; c < coupled.length; c++) {
+        const member = coupled[c];
+        if (member) items.vehicle(refs[member.refId] ?? "", member.colorId, member.reversed);
+      }
+      item = items.endTrain();
+      items.rememberTrain(pose, item);
     }
-    const item = items.endTrain();
     const { anchor } = pose;
     const track = anchor.track;
     let seat = standing;
@@ -6603,14 +6608,15 @@ export class Editor implements IEditor, IEditedWorld {
     const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
     const { items, columns } = compared;
     columns.reset();
-    writeWorldFootprints(columns, items, this.world, this.catalog.refs());
+    const refs = this.catalog.refs();
+    writeWorldFootprints(columns, items, this.world, refs);
     writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
     this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
     const handles = this.consists.consists();
     for (let i = 0; i < handles.length; i++) {
       const handle = handles[i];
       if (handle)
-        this.writeTrainFootprint(columns, items, handle.pose, this.railYard.seatOf(handle));
+        this.writeTrainFootprint(columns, items, refs, handle.pose, this.railYard.seatOf(handle));
     }
     const marks = versionMarks(kernel.compareFootprints(columns, this.guideY));
     this.versionGuides = marks.guides;
