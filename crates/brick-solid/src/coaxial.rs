@@ -39,30 +39,21 @@ pub struct Cluster {
     pub bands: Vec<RollingSurface>,
 }
 
-fn radius(surface: &RollingSurface) -> i32 {
-    surface.radii[0].max(surface.radii[1])
-}
-
-pub fn on_spindle(spindle: &Spindle, surface: &RollingSurface) -> bool {
-    surface.axis == spindle.axis && surface.at == spindle.at
-}
-
 pub fn spindle(instance: usize, surfaces: &[RollingSurface]) -> Option<Spindle> {
-    let main = surfaces.iter().max_by_key(|surface| radius(surface))?;
+    let first = surfaces.first()?;
     let mut found = Spindle {
         instance,
-        axis: main.axis,
-        at: main.at,
-        from: main.from,
-        to: main.to,
+        axis: first.axis,
+        at: first.at,
+        from: first.from,
+        to: first.to,
     };
     for surface in surfaces {
-        if on_spindle(&found, surface) {
-            found.from = found.from.min(surface.from);
-            found.to = found.to.max(surface.to);
-        } else if 2 * radius(surface) > radius(main) {
+        if surface.axis != found.axis || surface.at != found.at {
             return None;
         }
+        found.from = found.from.min(surface.from);
+        found.to = found.to.max(surface.to);
     }
     Some(found)
 }
@@ -111,7 +102,7 @@ fn level(matrix: &Affine, axis: usize) -> bool {
 pub fn may_spin(matrix: &Affine, [low, high]: [[f64; 3]; 2]) -> bool {
     (0..3).any(|axis| {
         let [a, b] = across(axis).map(|k| high[k] - low[k]);
-        level(matrix, axis) && a.max(b) > 0.0 && 4.0 * a.min(b) >= 3.0 * a.max(b)
+        level(matrix, axis) && a > 0.0 && identifies(a - b)
     })
 }
 
@@ -237,7 +228,7 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
         let mut chain: Vec<Member> = Vec::new();
         let mut reach = i32::MIN;
         for member in members {
-            if !chain.is_empty() && member.from > reach + 1 {
+            if !chain.is_empty() && member.from > reach {
                 close_chain(matrices, std::mem::take(&mut chain), &mut found);
                 reach = i32::MIN;
             }
@@ -271,11 +262,7 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
         ) else {
             return;
         };
-        for band in member
-            .bands
-            .iter()
-            .filter(|band| on_spindle(&member.own, band))
-        {
+        for band in member.bands {
             let Some(mapped) = line.band(band) else {
                 return;
             };
