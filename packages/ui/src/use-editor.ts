@@ -4,7 +4,9 @@ import { useRef, useSyncExternalStore } from "react";
 const POINTER_FIELDS = ["hover", "snap", "labels", "hoverPick", "hoveredTable"] as const;
 const POINTER_FIELD_SET: ReadonlySet<string> = new Set(POINTER_FIELDS);
 
-export type ShellSnapshot = Omit<EditorSnapshot, (typeof POINTER_FIELDS)[number]>;
+export type ShellSnapshot = Omit<EditorSnapshot, (typeof POINTER_FIELDS)[number] | "gesture"> & {
+  readonly gesture: { readonly kind: NonNullable<EditorSnapshot["gesture"]>["kind"] } | null;
+};
 
 export function useEditorSnapshot(editor: IEditor): EditorSnapshot {
   return useSyncExternalStore(
