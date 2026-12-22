@@ -131,7 +131,6 @@ export async function layoutLdrawInput(
   colors: ColorTable,
   stem: string,
 ): Promise<LayoutFileInput> {
-  const snapshot = snapshotLayoutLdrawSource(source);
   const groups = new Map<number, LayoutPlacementInput[]>();
   const group = (layer: number): LayoutPlacementInput[] => {
     const known = groups.get(layer);
@@ -148,7 +147,7 @@ export async function layoutLdrawInput(
   };
 
   const files = new Map<number, Awaited<ReturnType<LdrawCatalog["modelFile"]>>>();
-  for (const { handle, placeable } of snapshot.models) {
+  for (const { handle, placeable } of source.models) {
     let file = files.get(handle.refId);
     if (file === undefined) {
       file = await catalog.modelFile(handle.refId);
@@ -218,7 +217,7 @@ export async function layoutLdrawInput(
     });
   }
 
-  for (const laid of snapshot.track) {
+  for (const laid of source.track) {
     group(laid.layer).push({
       color: laid.color,
       target: { kind: "part", path: libraryPath(laid.partId) },
@@ -226,13 +225,13 @@ export async function layoutLdrawInput(
     });
   }
 
-  const ordered = snapshot.layers.layers.filter((layer) => groups.has(layer.id));
+  const ordered = source.layers.layers.filter((layer) => groups.has(layer.id));
   const listed = new Set(ordered.map((layer) => layer.id));
   const unlisted = [...groups.keys()].filter((layer) => !listed.has(layer));
   return {
     name: `${stem}.ldr`,
     title: header.worldName,
-    notes: notesOf(header, snapshot, thirdParty.size),
+    notes: notesOf(header, source, thirdParty.size),
     groups: [
       ...ordered.map((layer) => ({
         name: `${layer.name}.ldr`,

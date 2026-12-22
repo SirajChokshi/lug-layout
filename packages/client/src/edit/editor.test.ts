@@ -8647,6 +8647,22 @@ const MY_SEATED_FRAME = [
   "",
 ].join("\n");
 
+it("exports the layout as it stood when the export began, though a placement is deleted while it waits", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = settledPlacer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(BASEPLATE, 1000, 0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(2);
+
+  const pending = editor.exportLdraw();
+  selectAt(editor, backend, 1000, 0);
+  editor.deleteSelection(0);
+  expect(editor.dump().placements.refId.length).toBe(1);
+  const text = new TextDecoder().decode((await pending).bytes);
+  expect(text.split(/\r?\n/u).filter((line) => /^1 .*\b3811\.dat$/u.test(line))).toHaveLength(2);
+}, 120_000);
+
 it("exports a model whose file opens with a preamble and a frame that seats a part off the grid, on two layers, and reopens both layers with every part where it was", async () => {
   const { editor, backend, catalog, container } = await startImportingEditor();
   const layers = container.get(LAYER_SERVICE);
