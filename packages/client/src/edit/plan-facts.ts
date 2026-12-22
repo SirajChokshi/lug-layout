@@ -144,6 +144,10 @@ function mark(ids: Set<number>, id: number, member: boolean): void {
   else ids.delete(id);
 }
 
+function carry(ids: Set<number>, from: number, to: number): void {
+  if (ids.delete(from)) ids.add(to);
+}
+
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
@@ -560,9 +564,13 @@ export class PlanFacts {
 
   private rereadSupport(from: PlacedModel, to: PlacedModel): void {
     const node = this.supportNodes.get(from.id);
-    this.forgetSupport(from);
+    if (node === undefined) return;
+    this.supportNodes.delete(from.id);
+    this.supportNodes.set(to.id, node);
+    carry(this.unsupportedIds, from.id, to.id);
+    carry(this.heldByUnheldIds, from.id, to.id);
     this.reheld.add(to);
-    if (node !== undefined) this.kernel()?.supportHoldees(node, this.noteReheld);
+    this.kernel()?.supportHoldees(node, this.noteReheld);
   }
 
   private readonly noteReheld = (node: number): void => {
