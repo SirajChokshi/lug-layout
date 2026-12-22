@@ -321,6 +321,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
     `crosses the ${nameOf(subjects[0], "track")} laid there`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.noSecondLine]:
+    "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
     `runs into ${otherName(subjects[0], context)}`,
   [TRACK_REASON.onStudlessTop]: ({ subjects }) =>

@@ -1082,6 +1082,7 @@ export interface PieceSnap {
   readonly replaces: ReadonlySet<number>;
   readonly ends: InsertionEnds | null;
   readonly offJointStuds: number | null;
+  readonly lineUnmet: boolean;
   readonly newOpenEnds: number;
   readonly shortfall: HeldShortfall | null;
   readonly hangs: number;
@@ -5754,6 +5755,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces: NO_PLACEMENTS,
       ends: null,
       offJointStuds: null,
+      lineUnmet: false,
       newOpenEnds: Math.max(connectors.length - joins, 0),
       shortfall,
       hangs: this.hangingPieces(arrangement, placement, yPlates),
@@ -5804,6 +5806,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces,
       ends,
       offJointStuds,
+      lineUnmet:
+        !pick.blocked &&
+        chosen.otherRuns === 0 &&
+        offJointStuds === null &&
+        this.crossesLines(arrangement),
       newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
       shortfall:
         pick.blocked && offJointStuds === null
@@ -5857,6 +5864,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (bare < support.antiStudCount(catalogIndex)) resting++;
     }
     return resting > 0 ? hanging : 0;
+  }
+
+  private crossesLines(arrangement: TrackArrangement): boolean {
+    const lines = this.spanOf(arrangement)?.lines ?? 0;
+    return lines > 1 && arrangement.ends.length === ENDS_PER_RUN * lines;
   }
 
   private spanOf(arrangement: TrackArrangement): ArrangementSpan | null {

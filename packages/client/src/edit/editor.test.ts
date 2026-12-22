@@ -31910,7 +31910,7 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
 
 const SHORT_RUN_STRAIGHTS = 2;
 
-it("says how many ends a crossover held on a run drawn off a user's own double-track file would leave open where no pose reaches the other run, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
+it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
   const lone = await runsOffDoubleTrack(0, 0);
   lone.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const alone = heldDetail(lone.editor, lone.backend, lone.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
@@ -31923,10 +31923,10 @@ it("says how many ends a crossover held on a run drawn off a user's own double-t
   const offset = heldDetail(short.editor, short.backend, short.onNearRun(0));
   short.editor.click(0, 0, 0);
 
-  expect({ alone, opened: aloneLaid.ends - endsBefore, undo: aloneLaid.undo }).toEqual({
-    alone: "replaces 2 pieces · 2 ends open",
-    opened: 2,
-    undo: "lay 4 pieces in place of 2",
+  expect({ alone, opened: aloneLaid.ends - endsBefore }).toEqual({
+    alone:
+      "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
+    opened: 0,
   });
   expect({ offset, laid: laidState(short.editor) }).toEqual({
     offset: "replaces 4 pieces",
@@ -32756,7 +32756,7 @@ const OVAL_LONGER_STEPS = 4;
 const OUTER_HALF_LDU = 2 * STUD_LDU;
 const HANGS_OFF = /pieces? would hang off the edge of what's under (it|them)$/u;
 
-it("offers a siding or crossover held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off; over open ground nothing is said", async () => {
+it("offers a siding held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off, while a crossover held there is refused for want of a second line; over open ground nothing is said", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const yardFile = baseplateTable(
@@ -32802,11 +32802,11 @@ it("offers a siding or crossover held over an oval near the edge of a user's own
   const turnedOnYard = onYard();
   const turnedUndo = editor.snapshot().history.undoLabel;
   editor.undo(0);
+  const ovalLaid = editor.snapshot().history.undoLabel;
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const crossover = heldDetail(editor, backend, outerHalf);
   editor.click(0, 0, 0);
-  const crossoverOnYard = onYard();
-  editor.undo(0);
+  const crossoverLaid = editor.snapshot().history.undoLabel;
   editor.undo(0);
   const away = 2 * YARD_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU;
   layOval([0, away]);
@@ -32823,9 +32823,10 @@ it("offers a siding or crossover held over an oval near the edge of a user's own
     turnedOnYard: false,
     turnedUndo: "lay 6 pieces in place of 6",
   });
-  expect({ crossover, crossoverOnYard }).toEqual({
-    crossover: "replaces 2 pieces · 2 ends open",
-    crossoverOnYard: true,
+  expect({ crossover, crossoverLaid }).toEqual({
+    crossover:
+      "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
+    crossoverLaid: ovalLaid,
   });
   expect(onGround).toBe("replaces 6 pieces");
 }, 120_000);
