@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use crate::bands::coaxial_radius;
 use crate::technic::is_circular_primitive;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle};
-use brick_math::affine::Vec3;
+use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::trig::{atan2, cos, sin};
 
@@ -98,20 +98,162 @@ fn hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> Option<f64> {
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
 }
 
+fn column(matrix: &Affine, index: usize) -> Vec3 {
+    [matrix.m[index], matrix.m[4 + index], matrix.m[8 + index]]
+}
+
+const HALVES: usize = 2;
+const THIRDS: usize = 3;
+
+fn identifies_each(a: Vec3, b: Vec3) -> bool {
+    (0..3).all(|k| identifies(a[k] - b[k]))
+}
+
+struct CircleLattice {
+    directions: Vec<Vec3>,
+    drawn: Vec<Vec3>,
+}
+
+impl CircleLattice {
+    fn of(triangles: &[Triangle], spans: &[ReferenceSpan], axis: &BoreAxis) -> Self {
+        let coaxial: Vec<&ReferenceSpan> = spans
+            .iter()
+            .filter(|s| is_circular_primitive(&s.reference))
+            .filter(|s| coaxial_radius(s, axis.point, axis.direction).is_some())
+            .collect();
+        let mut drawn: Vec<Vec3> = Vec::new();
+        for span in &coaxial {
+            for &p in triangles[span.triangles.clone()]
+                .iter()
+                .flat_map(|t| t.points.iter())
+            {
+                let off = radial_vector(p, axis);
+                if off != [0.0, 0.0, 0.0] && !drawn.contains(&off) {
+                    drawn.push(off);
+                }
+            }
+        }
+        let Some(span) = coaxial.first() else {
+            return Self {
+                directions: Vec::new(),
+                drawn,
+            };
+        };
+        let seed = unit(radial_vector(
+            along(axis.point, column(&span.matrix, 0), 1.0),
+            axis,
+        ));
+        let segments = Self::segments(triangles, &coaxial, axis);
+        let steps = segments * HALVES * THIRDS;
+        let turn = cross(axis.direction, seed);
+        let directions = (0..steps)
+            .map(|k| {
+                let angle = 2.0 * PI * k as f64 / steps as f64;
+                let (c, s) = (cos(angle), sin(angle));
+                [0, 1, 2].map(|j| seed[j] * c + turn[j] * s)
+            })
+            .collect();
+        Self { directions, drawn }
+    }
+
+    fn segments(triangles: &[Triangle], coaxial: &[&ReferenceSpan], axis: &BoreAxis) -> usize {
+        let (e1, e2) = across(axis.direction);
+        coaxial
+            .iter()
+            .filter_map(|span| {
+                let mut bearings: Vec<f64> = triangles[span.triangles.clone()]
+                    .iter()
+                    .flat_map(|t| t.points)
+                    .map(|p| radial_vector(p, axis))
+                    .filter(|&d| d != [0.0, 0.0, 0.0])
+                    .map(|d| atan2(dot(d, e2), dot(d, e1)))
+                    .collect();
+                bearings.sort_by(f64::total_cmp);
+                bearings.dedup_by(|a, b| (*a - *b).abs() <= f64::EPSILON * 64.0);
+                let n = bearings.len();
+                let gaps = (0..n).map(|k| {
+                    let gap = bearings[(k + 1) % n] - bearings[k];
+                    if gap <= 0.0 {
+                        gap + 2.0 * PI
+                    } else {
+                        gap
+                    }
+                });
+                let gap = gaps.fold(f64::INFINITY, f64::min);
+                (n >= 2 && gap.is_finite()).then(|| (2.0 * PI / gap).round() as usize)
+            })
+            .min()
+            .unwrap_or(0)
+            .max(3)
+    }
+
+    fn identify_direction(&self, point: Vec3, axis: &BoreAxis) -> Option<Vec3> {
+        let off = radial_vector(point, axis);
+        if off == [0.0, 0.0, 0.0] {
+            return None;
+        }
+        let radius = dot(off, off).sqrt();
+        let radius = sixteenth(radius).unwrap_or(radius);
+        self.directions
+            .iter()
+            .map(|d| d.map(|c| c * radius))
+            .find(|&c| identifies_each(off, c))
+            .or_else(|| {
+                let exact = unit(off).map(|c| c * radius);
+                identifies_each(off, exact).then_some(exact)
+            })
+    }
+
+    fn circle(&self, radius: f64) -> Circle {
+        let mut positions: Vec<Vec3> = self
+            .directions
+            .iter()
+            .map(|d| d.map(|c| c * radius))
+            .collect();
+        for &off in &self.drawn {
+            let exact = unit(off).map(|c| c * radius);
+            if identifies_each(off, exact) && !positions.iter().any(|&c| identifies_each(c, exact))
+            {
+                positions.push(exact);
+            }
+        }
+        Circle { positions }
+    }
+}
+
+struct Circle {
+    positions: Vec<Vec3>,
+}
+
+impl Circle {
+    fn identify(&self, point: Vec3, axis: &BoreAxis) -> Option<Vec3> {
+        let off = radial_vector(point, axis);
+        self.positions
+            .iter()
+            .copied()
+            .find(|&c| identifies_each(off, c))
+    }
+
+    fn holds(&self, triangle: &Triangle, axis: &BoreAxis) -> bool {
+        triangle
+            .points
+            .iter()
+            .all(|&p| self.identify(p, axis).is_some())
+    }
+}
+
 fn wall_radii(
     triangles: &[Triangle],
     spans: &[ReferenceSpan],
     axis: &BoreAxis,
+    lattice: &CircleLattice,
 ) -> Vec<Option<f64>> {
     let mut walls = vec![None; triangles.len()];
     for span in spans.iter().filter(|s| is_circular_primitive(&s.reference)) {
         if let Some(radius) = coaxial_radius(span, axis.point, axis.direction) {
+            let circle = lattice.circle(radius);
             for index in span.triangles.clone() {
-                let on_wall = triangles[index]
-                    .points
-                    .iter()
-                    .all(|&p| identifies(radial(p, axis) - radius));
-                if on_wall {
+                if circle.holds(&triangles[index], axis) {
                     walls[index] = Some(radius);
                 }
             }
@@ -197,6 +339,7 @@ struct InteriorMesh<'m> {
     near: Vec<usize>,
     axis: BoreAxis,
     tessellations: Vec<Tessellation>,
+    lattice: CircleLattice,
 }
 
 impl<'m> InteriorMesh<'m> {
@@ -207,7 +350,8 @@ impl<'m> InteriorMesh<'m> {
             from: 0.0,
             to: mouth.far + mouth.counterbore_length,
         };
-        let mut walls = wall_radii(triangles, spans, &axis);
+        let lattice = CircleLattice::of(triangles, spans, &axis);
+        let mut walls = wall_radii(triangles, spans, &axis, &lattice);
         for span in spans.iter().filter(|s| is_circular_primitive(&s.reference)) {
             if coaxial_radius(span, axis.point, axis.direction).is_none() {
                 continue;
@@ -236,7 +380,14 @@ impl<'m> InteriorMesh<'m> {
         }
         for (index, triangle) in triangles.iter().enumerate() {
             let (low, high) = depth_span(triangle, &axis);
-            if identifies(high - low) {
+            if walls[index].is_some()
+                && identifies(high - low)
+                && (covers_axis(&triangle.points, &axis)
+                    || triangle
+                        .points
+                        .iter()
+                        .any(|&p| inside_bore(radial(p, &axis), mouth.bore_radius)))
+            {
                 walls[index] = None;
             }
         }
@@ -258,7 +409,8 @@ impl<'m> InteriorMesh<'m> {
             walls,
             near,
             axis,
-            tessellations: tessellations(triangles, spans, &axis, mouth),
+            tessellations: tessellations(triangles, spans, &axis, mouth, &lattice),
+            lattice,
         }
     }
 
@@ -430,6 +582,7 @@ impl<'m> InteriorMesh<'m> {
     }
 
     fn faces_in(&self, from: f64, to: f64, radius: f64) -> bool {
+        let circle = self.lattice.circle(radius);
         let mut inward = false;
         for &i in &self.near {
             let triangle = &self.triangles[i];
@@ -437,10 +590,7 @@ impl<'m> InteriorMesh<'m> {
                 continue;
             }
             let on_wall = self.walls[i].is_some_and(|w| identifies(w - radius))
-                || triangle
-                    .points
-                    .iter()
-                    .all(|&p| identifies(radial(p, &self.axis) - radius));
+                || circle.holds(triangle, &self.axis);
             if !on_wall {
                 continue;
             }
@@ -545,21 +695,15 @@ impl Tessellation {
     }
 }
 
-fn identified_direction(a: Vec3, b: Vec3) -> bool {
-    let c = cross(a, b);
-    identifies(dot(c, c).sqrt() / dot(b, b).sqrt()) && dot(a, b) > 0.0
-}
-
 fn tessellation_of(
     faces: &[&Triangle],
     axis: &BoreAxis,
-    keeps: impl Fn(Vec3) -> bool,
+    locate: impl Fn(Vec3) -> Option<Vec3>,
     same: fn(Vec3, Vec3) -> bool,
 ) -> Option<Tessellation> {
     let (e1, e2) = across(axis.direction);
     let mut directions: Vec<Vec3> = Vec::new();
-    for point in faces.iter().flat_map(|t| t.points).filter(|&p| keeps(p)) {
-        let d = radial_vector(point, axis);
+    for d in faces.iter().flat_map(|t| t.points).filter_map(&locate) {
         if d != [0.0, 0.0, 0.0] && !directions.iter().any(|&k| same(k, d)) {
             directions.push(d);
         }
@@ -571,10 +715,9 @@ fn tessellation_of(
     for triangle in faces {
         for k in 0..3 {
             let (u, v) = (triangle.points[k], triangle.points[(k + 1) % 3]);
-            if !keeps(u) || !keeps(v) {
+            let (Some(a), Some(b)) = (locate(u), locate(v)) else {
                 continue;
-            }
-            let (a, b) = (radial_vector(u, axis), radial_vector(v, axis));
+            };
             if a == [0.0, 0.0, 0.0] || b == [0.0, 0.0, 0.0] || same_direction(a, b) {
                 continue;
             }
@@ -600,6 +743,7 @@ fn tessellations(
     spans: &[ReferenceSpan],
     axis: &BoreAxis,
     mouth: &HoleMouth,
+    lattice: &CircleLattice,
 ) -> Vec<Tessellation> {
     let mut out: Vec<Tessellation> = spans
         .iter()
@@ -607,7 +751,12 @@ fn tessellations(
         .filter(|s| coaxial_radius(s, axis.point, axis.direction).is_some())
         .filter_map(|span| {
             let faces: Vec<&Triangle> = triangles[span.triangles.clone()].iter().collect();
-            tessellation_of(&faces, axis, |_| true, same_direction)
+            tessellation_of(
+                &faces,
+                axis,
+                |p| lattice.identify_direction(p, axis),
+                same_direction,
+            )
         })
         .collect();
     let widest = out
@@ -630,12 +779,10 @@ fn tessellations(
         .map(|(t, _)| t)
         .collect();
     for radius in [mouth.bore_radius, mouth.counterbore_radius] {
-        if let Some(raw) = tessellation_of(
-            &faces,
-            axis,
-            |p| identifies(radial(p, axis) - radius),
-            identified_direction,
-        ) {
+        let circle = lattice.circle(radius);
+        if let Some(raw) =
+            tessellation_of(&faces, axis, |p| circle.identify(p, axis), same_direction)
+        {
             if raw.widest_segment(axis) <= widest {
                 out.push(raw);
             }
@@ -961,7 +1108,8 @@ pub fn bore_sections(
     axis: &BoreAxis,
     axle_tip: Option<f64>,
 ) -> Result<Vec<BoreSection>, BoreError> {
-    let walls = wall_radii(triangles, spans, axis);
+    let lattice = CircleLattice::of(triangles, spans, axis);
+    let walls = wall_radii(triangles, spans, axis, &lattice);
     let mut depths: Vec<f64> = triangles
         .iter()
         .flat_map(|t| t.points)

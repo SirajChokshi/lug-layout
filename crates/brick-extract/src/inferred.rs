@@ -832,7 +832,12 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                             });
                         }
                     }
-                    Err(InteriorMiss::Closed) => {}
+                    Err(InteriorMiss::Closed) => {
+                        inference.issues.push(Issue::UndrawnHoleInterior {
+                            primitive: hole.primitive,
+                            origin: hole.mouth,
+                        })
+                    }
                     Err(InteriorMiss::Refused) if pair.split || k == 0 => {
                         inference.issues.push(Issue::UndrawnHoleInterior {
                             primitive: hole.primitive,
