@@ -4673,6 +4673,7 @@ export class Editor implements IEditor, IEditedWorld {
     file: LibraryImport,
     notice: ModelImportNotice,
     forPlacement = true,
+    onFiles?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
@@ -4713,11 +4714,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown = { ...importing, progress };
       this.update({ modelImport: shown });
     };
-    const watch = announced
-      ? onProgress
-      : notice === "quiet"
-        ? this.layoutFiles?.piece()
-        : undefined;
+    const watch = announced ? onProgress : onFiles;
     const adopting = this.adoptImport(file, importing, notice, forPlacement, watch);
     this.importsInFlight.set(id, adopting);
     try {
@@ -6424,6 +6421,7 @@ export class Editor implements IEditor, IEditedWorld {
         bytes: libraryPartBytes(outcome.part, outcome.color),
       },
       "quiet",
+      this.layoutFiles?.piece(),
     );
     if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
     await this.studsLanding.get(added.item);
@@ -6434,7 +6432,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
     const bytes = new TextEncoder().encode(part.text);
-    const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
+    const added = await this.session.addModelFile(
+      { name: part.name, bytes },
+      "quiet",
+      this.layoutFiles?.piece(),
+    );
     if (added.kind === "refused") {
       return {
         part,

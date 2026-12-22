@@ -15564,9 +15564,13 @@ it("counts, while a builder's import runs, the library files it has resolved of 
   const { editor, container } = await startImportingEditor();
   const notices = container.get(NOTICES);
   const shown: string[] = [];
-  const unsubscribe = notices.subscribe(() =>
-    shown.push(...notices.notices().map((notice) => notice.text)),
-  );
+  const importingIds = new Set<number>();
+  const unsubscribe = notices.subscribe(() => {
+    for (const notice of notices.notices()) {
+      shown.push(notice.text);
+      if (notice.text.startsWith("Importing my-signal-box.ldr…")) importingIds.add(notice.id);
+    }
+  });
 
   const imported = await editor.importModelFile({
     name: "my-signal-box.ldr",
@@ -15584,6 +15588,7 @@ it("counts, while a builder's import runs, the library files it has resolved of 
 
   expect({
     imported,
+    noticesWhileImporting: importingIds.size,
     counted: counts.length > 2,
     neverBack: counts.every(
       (count, index) =>
@@ -15593,7 +15598,13 @@ it("counts, while a builder's import runs, the library files it has resolved of 
             count.total >= (counts[index - 1]?.total ?? 0))),
     ),
     last: counts.at(-1)?.resolved === counts.at(-1)?.total,
-  }).toEqual({ imported: true, counted: true, neverBack: true, last: true });
+  }).toEqual({
+    imported: true,
+    noticesWhileImporting: 1,
+    counted: true,
+    neverBack: true,
+    last: true,
+  });
 }, 120_000);
 
 it("reports a builder's import the parts mirror fails, as on HTTP 500, as refused with the reason in one warning, keeps it in the World panel and leaves no file error behind", async () => {
@@ -16235,7 +16246,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
       status: "importing",
     }),
   );
-  const whileTheWallImports = shown();
+  const whileTheWallImports = shown().map((text) => text.replace(/ \d+ of \d+ files$/u, ""));
   wallServed.resolve();
   const wallImported = await importingWall;
   const afterTheWall = {
