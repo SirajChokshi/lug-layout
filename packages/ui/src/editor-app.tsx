@@ -416,10 +416,12 @@ function EditorShell({
     },
     [editor, camera, play],
   );
+  const [planReveals, setPlanReveals] = useState(0);
   const showPlan = useCallback(
     (planId: string) => {
       plans.activatePlan(planId);
       chooseMode("plan");
+      setPlanReveals((count) => count + 1);
     },
     [plans, chooseMode],
   );
@@ -716,6 +718,7 @@ function EditorShell({
                 readOnly={snapshot.readOnly}
                 armedType={snapshot.armedTable?.typeId ?? null}
                 drawingAisles={snapshot.drawingAisles}
+                reveals={planReveals}
               />
             </>
           ) : (

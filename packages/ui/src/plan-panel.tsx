@@ -706,7 +706,12 @@ function TableTypeRow({
 }) {
   const [editing, setEditing] = useState(false);
   const form = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
   useFocusFirstField(form, editing);
+  const close = (): void => {
+    setEditing(false);
+    toggle.current?.focus();
+  };
   const field = (key: string): string => `table-type-${type.id}-${key}`;
   const update = (patch: Partial<TableTypeInput>): void =>
     report(plans.updateTableType(type.id, patch));
@@ -719,7 +724,7 @@ function TableTypeRow({
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !editing) return;
         event.stopPropagation();
-        setEditing(false);
+        close();
       }}
     >
       <div className="plan-item-head">
@@ -767,10 +772,11 @@ function TableTypeRow({
           {armed ? "Placing (Esc)" : "Place"}
         </button>
         <button
+          ref={toggle}
           type="button"
           data-action="edit-table-type"
           aria-expanded={editing}
-          onClick={() => setEditing(!editing)}
+          onClick={() => (editing ? close() : setEditing(true))}
         >
           {editing ? "Done" : "Edit…"}
         </button>
@@ -1144,24 +1150,31 @@ function itemSelector({ list, id }: PlanItem): string {
     : `[data-venue="${list}"][data-venue-item="${escaped}"]`;
 }
 
-function focusItem(from: HTMLElement, item: PlanItem): void {
-  const panel =
-    from.closest("details.plan-panel") ?? from.ownerDocument.querySelector("details.plan-panel");
-  const list = panel?.querySelector<HTMLDetailsElement>(
-    `details.plan-items[data-list="${item.list}"]`,
-  );
-  if (panel instanceof HTMLDetailsElement && !panel.open) panel.open = true;
-  if (list && !list.open) list.open = true;
+function focusItem(from: HTMLElement, planId: string, item: PlanItem): void {
+  const page = from.ownerDocument;
   let frames = 0;
   const attempt = (): void => {
-    const target = panel?.querySelector<HTMLElement>(itemSelector(item));
-    if (target) target.focus();
-    else if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
+    const panel = page.querySelector<HTMLDetailsElement>(
+      `details.plan-panel[data-active-plan="${CSS.escape(planId)}"]`,
+    );
+    const shown = panel !== null && panel.closest("[hidden]") === null;
+    if (shown) {
+      if (!panel.open) panel.open = true;
+      const list = panel.querySelector<HTMLDetailsElement>(
+        `details.plan-items[data-list="${item.list}"]`,
+      );
+      if (list && !list.open) list.open = true;
+      const target = panel.querySelector<HTMLElement>(itemSelector(item));
+      target?.focus();
+      if (target && page.activeElement === target) return;
+    }
+    if (frames++ < ITEM_OPENING_FRAMES) requestAnimationFrame(attempt);
   };
   attempt();
 }
 
 export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+type ShowItem = (from: HTMLElement, item: PlanItem) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1267,7 +1280,7 @@ function IssueRow({
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem?: (() => void) | undefined;
+  readonly onShowItem?: ShowItem | undefined;
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
 }) {
@@ -1298,8 +1311,7 @@ function IssueRow({
           type="button"
           className="plan-issue"
           onClick={(event) => {
-            onShowItem?.();
-            focusItem(event.currentTarget, item);
+            onShowItem?.(event.currentTarget, item);
           }}
         >
           {text}
@@ -1337,7 +1349,7 @@ function IssueGroupRow({
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem: (() => void) | undefined;
+  readonly onShowItem: ShowItem | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
@@ -1406,7 +1418,7 @@ export function IssueRows({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem?: (() => void) | undefined;
+  readonly onShowItem?: ShowItem | undefined;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
@@ -1698,7 +1710,7 @@ function RuleRow({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
-  readonly onShowItem: () => void;
+  readonly onShowItem: ShowItem;
   readonly onMarkEnd: MarkEnd;
   readonly onMarkLoop: MarkLoop;
 }) {
@@ -1834,7 +1846,10 @@ export function PlanChecks({
   readonly onShowPlan: (planId: string) => void;
 }) {
   const planId = plan.id;
-  const showItem = () => onShowPlan(planId);
+  const showItem: ShowItem = (from, item) => {
+    onShowPlan(planId);
+    focusItem(from, planId, item);
+  };
   const coverage = planCoverage(plans, planId);
   const { verdict } = coverage;
   const unmeasured = plans.unmeasuredCount(planId);
@@ -2082,6 +2097,7 @@ export function PlanPanel({
   readOnly,
   armedType,
   drawingAisles,
+  reveals = 0,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
@@ -2095,6 +2111,7 @@ export function PlanPanel({
   readonly ready: boolean;
   readonly readOnly: boolean;
   readonly armedType: number | null;
+  readonly reveals?: number;
 }) {
   usePlanVersion(plans);
   const regions = plans.plans();
@@ -2118,6 +2135,11 @@ export function PlanPanel({
   const [openedForPrint, setOpenedForPrint] = useState(printRequests);
   if (printRequests !== openedForPrint) {
     setOpenedForPrint(printRequests);
+    setOpen(true);
+  }
+  const [openedForReveal, setOpenedForReveal] = useState(reveals);
+  if (reveals !== openedForReveal) {
+    setOpenedForReveal(reveals);
     setOpen(true);
   }
   return (

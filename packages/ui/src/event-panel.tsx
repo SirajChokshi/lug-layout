@@ -266,6 +266,11 @@ export function EventPanel({
   const stored = useStoredEvent(events);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const closeForm = (): void => {
+    setEditing(false);
+    requestAnimationFrame(() => opener.current?.focus());
+  };
   return (
     <details
       className="event-panel"
@@ -280,12 +285,13 @@ export function EventPanel({
       {open && (
         <>
           {editing ? (
-            <EventForm events={events} editable={editable} onClose={() => setEditing(false)} />
+            <EventForm events={events} editable={editable} onClose={closeForm} />
           ) : (
             <>
               {stored && <EventDetails event={stored} />}
               {editable && (
                 <button
+                  ref={opener}
                   type="button"
                   className="event-edit"
                   data-action="edit-event"
