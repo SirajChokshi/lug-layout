@@ -7,6 +7,7 @@ import {
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useRef, type KeyboardEvent } from "react";
+import { forgetPointedSwitch, switchPointer, usePointedSwitch } from "./pointed-switch.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -18,6 +19,9 @@ const LEVER_HIT_RADIUS_PX = 18;
 const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
+const NUMBER_GAP_PX = 22;
+const NUMBER_RADIUS_PX = 9;
+const PAIRED_RADIUS_PX = 17;
 
 function placeLevers(
   play: ITrainPlay,
@@ -61,7 +65,15 @@ function leverLabel(view: PlaySwitchView): string {
   return `${view.label}, set ${setText(view)}${byTrain}${locked}`;
 }
 
-function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlaySwitchView }) {
+function Lever({
+  play,
+  view,
+  paired,
+}: {
+  readonly play: ITrainPlay;
+  readonly view: PlaySwitchView;
+  readonly paired: boolean;
+}) {
   const throwIt = (): void => play.throwSwitch(view.index);
   const onKeyDown = (event: KeyboardEvent<SVGGElement>): void => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -75,6 +87,7 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
       data-locked={view.lockedBy !== null}
       data-refused={view.refused}
       data-set-by-train={view.setByTrain}
+      data-paired={paired}
       role="button"
       tabIndex={0}
       aria-pressed={view.diverging}
@@ -83,14 +96,23 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
       visibility="hidden"
       onClick={throwIt}
       onKeyDown={onKeyDown}
+      {...switchPointer(view.index)}
     >
       <title>
         {view.lockedBy === null
           ? `${leverLabel(view)}. Click to throw it.`
           : `${leverLabel(view)}. It can be thrown once the train has left it.`}
       </title>
+      {paired && <circle className="switch-lever-pair" cy={-LEVER_RISE_PX} r={PAIRED_RADIUS_PX} />}
       <circle className="switch-lever-hit" cy={-LEVER_RISE_PX} r={LEVER_HIT_RADIUS_PX} />
       <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
+      <g
+        className="switch-lever-number"
+        transform={`translate(${-NUMBER_GAP_PX} ${-LEVER_RISE_PX})`}
+      >
+        <circle r={NUMBER_RADIUS_PX} />
+        <text>{view.index + 1}</text>
+      </g>
       {view.setByTrain && (
         <circle
           key={setText(view)}
@@ -121,6 +143,7 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
 
 export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
   const { status, switches } = usePlaySnapshot(play);
+  const pointed = usePointedSwitch();
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? switches.length : 0;
   useEffect(() => {
@@ -134,13 +157,16 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      forgetPointedSwitch();
+    };
   }, [play, count]);
   if (count === 0) return null;
   return (
     <svg className="switch-levers" ref={layerRef} role="group" aria-label="Switch levers">
       {switches.map((view) => (
-        <Lever key={view.index} play={play} view={view} />
+        <Lever key={view.index} play={play} view={view} paired={pointed === view.index} />
       ))}
     </svg>
   );

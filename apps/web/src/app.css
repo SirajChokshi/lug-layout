@@ -3282,6 +3282,26 @@ footer a {
   font-weight: var(--weight-strong);
 }
 
+.play-switch-lever {
+  width: 14px;
+  height: 16px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.play-switch[data-paired="true"] {
+  outline: 2px solid var(--route-set);
+  outline-offset: 1px;
+}
+
+.play-switch[data-paired="true"] .play-switch-number {
+  background: var(--route-set);
+  color: var(--surface-panel-solid);
+}
+
 .play-switch[aria-pressed="true"] {
   border-color: var(--status-warn);
   color: var(--status-warn);
@@ -3357,6 +3377,37 @@ footer a {
 .switch-lever:hover .switch-lever-base {
   stroke: var(--route-set);
   stroke-width: 3;
+}
+
+.switch-lever-number circle {
+  fill: var(--surface-panel-solid);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.switch-lever-number text {
+  fill: currentColor;
+  font-size: var(--text-small);
+  font-weight: var(--weight-strong);
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.switch-lever-pair {
+  fill: none;
+  stroke: var(--route-set);
+  stroke-width: 3;
+}
+
+.switch-lever[data-paired="true"] .switch-lever-number circle {
+  fill: var(--route-set);
+  stroke: var(--route-set);
+}
+
+.switch-lever[data-paired="true"] .switch-lever-number text {
+  fill: var(--surface-panel-solid);
 }
 
 .switch-lever-lock {

@@ -47,6 +47,14 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await editor.escape();
   expect(await editor.trainsOnRails()).toBe(1);
 
+  await expect
+    .poll(() =>
+      page
+        .locator('.switch-routes .switch-route[visibility="visible"]')
+        .evaluateAll((legs) => legs.map((leg) => leg.getAttribute("data-set")).toSorted()),
+    )
+    .toEqual(["false", "true"]);
+
   await chooseShellMode(page, "play");
   const hud = page.locator(".tool-hud");
   const hints = hud.locator(".tool-hints li");
@@ -120,6 +128,20 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   const flipped = before === "true" ? "false" : "true";
   await expect(switchButton).toHaveAttribute("aria-pressed", before ?? "");
   await expect(lever).toHaveAttribute("data-locked", "false");
+  await expect(lever.locator(".switch-lever-number text")).toHaveText(
+    (await switchButton.locator(".play-switch-number").textContent()) ?? "",
+  );
+  await expect(switchButton.locator(".play-switch-lever")).toHaveAttribute(
+    "data-lever",
+    before === "true" ? "branching" : "straight",
+  );
+  await switchButton.hover();
+  await expect(lever).toHaveAttribute("data-paired", "true");
+  await expect(switchButton).toHaveAttribute("data-paired", "true");
+  await lever.locator(".switch-lever-base").hover();
+  await expect(switchButton).toHaveAttribute("data-paired", "true");
+  await page.mouse.move(5, 5);
+  await expect(switchButton).toHaveAttribute("data-paired", "false");
   await switchButton.click();
   await expect(lever).toHaveAttribute("aria-pressed", flipped);
   await expect(switchButton).toHaveAttribute("aria-pressed", flipped);
