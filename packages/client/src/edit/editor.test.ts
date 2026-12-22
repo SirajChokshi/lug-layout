@@ -21774,9 +21774,6 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
-const PLATE_ON_LOCKED_LAYER =
-  '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced';
-
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -21807,11 +21804,15 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     placed,
     undone: itemsOnLayers(editor),
   }).toEqual({
-    lockedPlatesHint: expect.stringContaining(PLATE_ON_LOCKED_LAYER),
+    lockedPlatesHint: expect.stringContaining(
+      '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+    ),
     lockedPlates: {
       placements: 4,
       refusedClicks: 1,
-      reason: expect.stringContaining(PLATE_ON_LOCKED_LAYER),
+      reason: expect.stringContaining(
+        '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+      ),
     },
     lockedActiveHint: expect.stringContaining(
       'Layer "Modules" is locked, so nothing can be added to it',

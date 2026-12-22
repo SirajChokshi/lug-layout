@@ -3772,6 +3772,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refusalEdit: GroupEdit | null = null;
   private refusalTargets: GroupTargets | null = null;
   private readonly groupLifted = new Set<PlacedModel>();
+  private groupLiftStopped: Reason | null = null;
   private readonly groupLiftUnder = new LiftUnderScratch();
   private readonly groupLiftExempt = new Set<PlacedModel>();
   private solidBoxes = new Float64Array(0);
@@ -13276,7 +13277,15 @@ export class Editor implements IEditor, IEditedWorld {
   ): GroupPlacement {
     const { refusal } = placed;
     if (refusal === null) return placed;
+    this.groupLiftStopped = null;
     const lift = this.liftedGroup(held, targets);
+    const stopped = this.groupLiftStopped;
+    if (lift.kind === "none" && stopped !== null) {
+      return {
+        ...placed,
+        refusal: { ...refusal, reason: `${refusal.reason} · ${reasonText(stopped)}` },
+      };
+    }
     switch (lift.kind) {
       case "lifted":
         return lift.placement;
@@ -13298,7 +13307,6 @@ export class Editor implements IEditor, IEditedWorld {
     const withheld = this.heldSearchIds(held.exempt);
     const lifted = this.groupLifted;
     lifted.clear();
-    let stopped: Reason | null = null;
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets.modelPoses[index];
@@ -13312,16 +13320,14 @@ export class Editor implements IEditor, IEditedWorld {
         withheld,
       );
       if (lift.kind === "withheld" && lift.endsGroup) return lift;
-      if (lift.kind === "withheld") stopped ??= lift.reason;
+      if (lift.kind === "withheld") this.groupLiftStopped ??= lift.reason;
       if (lift.kind !== "lifts") continue;
       for (let i = 0; i < lift.lifted.size; i++) {
         const model = lift.lifted.modelAt(i);
         if (model) lifted.add(model);
       }
     }
-    const unlifted: GroupLift =
-      stopped === null ? NO_GROUP_LIFT : { kind: "withheld", reason: stopped };
-    if (lifted.size === 0) return unlifted;
+    if (lifted.size === 0) return NO_GROUP_LIFT;
     const exempt = this.groupLiftExempt;
     exempt.clear();
     for (const model of held.exempt) exempt.add(model);
@@ -13333,7 +13339,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = this.groupRefusal(edit, targets);
     return refusal === null
       ? { kind: "lifted", placement: { ...targets, refusal, waits: false, lifts: [...lifted] } }
-      : unlifted;
+      : NO_GROUP_LIFT;
   }
 
   private shiftedTargets(
