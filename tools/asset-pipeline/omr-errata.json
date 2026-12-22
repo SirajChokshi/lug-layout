@@ -2120,7 +2120,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 359,
       "from": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.DAT",
-      "to": "1 0 40 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2131,7 +2131,7 @@
           "line": 268,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2140,7 +2140,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 362,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT",
-      "to": "1 0 6 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2151,7 +2151,7 @@
           "line": 268,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2160,7 +2160,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 363,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT",
-      "to": "1 0 6 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2171,7 +2171,7 @@
           "line": 268,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
         },
-        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2180,7 +2180,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 598,
       "from": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.DAT",
-      "to": "1 0 -30 -54 -1 0 0 -1 0 1 0 1 0 0 2920.DAT",
+      "to": "1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2191,7 +2191,7 @@
           "line": 591,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
         },
-        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2200,7 +2200,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 599,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT",
-      "to": "1 0 3 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2211,7 +2211,7 @@
           "line": 591,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
         },
-        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2220,7 +2220,7 @@
       "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
       "line": 600,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT",
-      "to": "1 0 3 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2231,7 +2231,67 @@
           "line": 591,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT"
         },
-        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 564,
+      "from": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 564,
+          "text": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 565,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 565,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 566,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 566,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT"
+        },
+        "seat": {
+          "line": 414,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "summary": "Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2760,7 +2820,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 353,
       "from": "1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.dat ",
-      "to": "1 0 40 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2771,7 +2831,7 @@
           "line": 262,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2780,7 +2840,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 356,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat ",
-      "to": "1 0 6 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2791,7 +2851,7 @@
           "line": 262,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2800,7 +2860,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 357,
       "from": "1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat ",
-      "to": "1 0 6 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2811,7 +2871,7 @@
           "line": 262,
           "text": "1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
-        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2820,7 +2880,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 586,
       "from": "1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.dat ",
-      "to": "1 0 -30 -54 -1 0 0 -1 0 1 0 1 0 0 2920.dat ",
+      "to": "1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2831,7 +2891,7 @@
           "line": 579,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
         },
-        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2840,7 +2900,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 587,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat ",
-      "to": "1 0 3 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat ",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2851,7 +2911,7 @@
           "line": 579,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
         },
-        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
       }
     },
     {
@@ -2860,7 +2920,7 @@
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
       "line": 588,
       "from": "1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat ",
-      "to": "1 0 3 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat ",
+      "to": "1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -2871,7 +2931,67 @@
           "line": 579,
           "text": "1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat "
         },
-        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together so the coupling's pin seats in that hole."
+        "summary": "Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 555,
+      "from": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 555,
+          "text": "1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 556,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 556,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 557,
+      "from": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "to": "1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 557,
+          "text": "1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat "
+        },
+        "seat": {
+          "line": 405,
+          "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
       }
     },
     {
