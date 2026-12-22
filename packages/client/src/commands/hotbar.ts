@@ -121,7 +121,7 @@ export function hotbarWith(hotbar: Hotbar, use: HotbarUse): Hotbar {
   return hotbarWithPresent(hotbar, use, ALL_PRESENT);
 }
 
-function hotbarWithPresent(hotbar: Hotbar, use: HotbarUse, present: SlotPresence): Hotbar {
+export function hotbarWithPresent(hotbar: Hotbar, use: HotbarUse, present: SlotPresence): Hotbar {
   const clock = hotbar.clock + 1;
   const slots = [...hotbar.slots];
   const existing = slots.findIndex((slot) => slot.item === use.item);
@@ -141,8 +141,8 @@ function hotbarWithPresent(hotbar: Hotbar, use: HotbarUse, present: SlotPresence
   slots.push(used);
   if (slots.length <= HOTBAR_SLOTS) return { slots, clock };
   const hidden = leastRecentUnpinnedWhere(slots, (slot) => !present(slot));
-  const dropped = hidden >= 0 ? hidden : slots.findIndex((slot) => slot.pinned && !present(slot));
-  return { slots: withoutSlot(slots, dropped >= 0 ? dropped : 0), clock };
+  if (hidden < 0) return { slots, clock };
+  return { slots: withoutSlot(slots, hidden), clock };
 }
 
 function sameHotbar(a: Hotbar, b: Hotbar): boolean {

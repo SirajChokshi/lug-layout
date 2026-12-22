@@ -194,3 +194,26 @@ test("an imported model left out of a new world's catalog leaves the hotbar ther
   await expect.poll(() => slotItems(page)).toEqual([yard.item, GREEN_BASEPLATE]);
   await expect(page.locator(".hotbar li").first()).toHaveAttribute("data-pinned", "true");
 });
+
+test("a pin made less than a quarter second before a reload is still there after it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await place(editor, GREEN_BASEPLATE, 0);
+  await editor.escape();
+  await editor.saved();
+  await page.waitForTimeout(300);
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const greenSlot = page.locator(".hotbar li").first();
+  await greenSlot.locator(".hotbar-pin").click();
+  await expect(greenSlot).toHaveAttribute("data-pinned", "true");
+  const waiting = await page.evaluate(() => localStorage.getItem("brr.hotbar"));
+  expect(waiting).toContain('"pinned":false');
+  await page.reload();
+  await page.clock.resume();
+  await editor.reopened();
+
+  await expect.poll(() => slotItems(page)).toEqual([GREEN_BASEPLATE]);
+  await expect(page.locator(".hotbar li").first()).toHaveAttribute("data-pinned", "true");
+});

@@ -1,11 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_HOTBAR,
   PINNED_SLOTS,
   RECENT_SLOTS,
   canPin,
+  HOTBAR_SAVE_DELAY_MS,
+  HOTBAR_SLOTS,
+  LocalStorageHotbarStore,
   hotbarWith,
   hotbarWithPinToggled,
+  hotbarWithPresent,
   readHotbar,
   writeHotbar,
   type Hotbar,
@@ -93,6 +97,41 @@ describe("hotbar", () => {
     });
   });
 
+  it("never drops a pinned part when a new part overflows a hotbar full of parts missing from this world", () => {
+    const pins = Array.from({ length: PINNED_SLOTS + 1 }, (_, at) => `pin-${at}`);
+    const storedOf = (recents: ReadonlyArray<string>): Hotbar => ({
+      clock: pins.length + recents.length,
+      slots: [
+        ...pins.map((item, at) => ({ item, pick: item, lastUsed: at + 1, pinned: true })),
+        ...recents.map((item, at) => ({
+          item,
+          pick: item,
+          lastUsed: pins.length + at + 1,
+          pinned: false,
+        })),
+      ],
+    });
+    const stored = storedOf(["gone-a", "gone-b", "a"]);
+    const absent = new Set([...pins, "gone-a", "gone-b"]);
+    const present = (slot: { readonly item: string }) => !absent.has(slot.item);
+    const placed = hotbarWithPresent(stored, { item: "b", pick: "b" }, present);
+    const onlyPinsMissing = hotbarWithPresent(
+      storedOf(["a", "b", "c"]),
+      { item: "d", pick: "d" },
+      (slot) => !pins.includes(slot.item),
+    );
+
+    expect({
+      stored: stored.slots.length,
+      placed: items(placed),
+      onlyPinsMissing: items(onlyPinsMissing).filter((item) => item.endsWith("(pinned)")),
+    }).toEqual({
+      stored: HOTBAR_SLOTS,
+      placed: [...pins.map((pin) => `${pin} (pinned)`), "gone-b", "a", "b"],
+      onlyPinsMissing: pins.map((pin) => `${pin} (pinned)`),
+    });
+  });
+
   it("reads back the hotbar it wrote, and an unreadable or oversized stored hotbar reads as empty or trimmed", () => {
     const kept = hotbarWithPinToggled(picks(["a", "b", "c"]), 2);
     const oversized = JSON.stringify({
@@ -116,6 +155,39 @@ describe("hotbar", () => {
       garbled: EMPTY_HOTBAR,
       wrong: EMPTY_HOTBAR,
       trimmed: ["a (pinned)", "c", "d", "e", "f"],
+    });
+  });
+});
+
+describe("hotbar store", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a pin made just before the page reloads, while its save is still waiting", () => {
+    vi.useFakeTimers();
+    const memory = new Map<string, string>();
+    const page = new EventTarget();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => memory.set(key, value),
+    });
+    vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+    const store = new LocalStorageHotbarStore();
+    const placed = picks(["a", "b"]);
+    store.save(placed);
+    vi.advanceTimersByTime(HOTBAR_SAVE_DELAY_MS);
+    store.save(hotbarWithPinToggled(placed, 1));
+    vi.advanceTimersByTime(HOTBAR_SAVE_DELAY_MS - 1);
+    const waiting = items(readHotbar(memory.get("brr.hotbar") ?? null));
+
+    page.dispatchEvent(new Event("pagehide"));
+    const reloaded = new LocalStorageHotbarStore().load();
+
+    expect({ waiting, reloaded: items(reloaded) }).toEqual({
+      waiting: ["a", "b"],
+      reloaded: ["a", "b (pinned)"],
     });
   });
 });
