@@ -412,10 +412,10 @@ function EditorShell({
   }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
-      enterShellMode(next, editor, camera, play);
+      enterShellMode(next, mode, editor, camera, play);
       if (next !== "play") setChosenMode(next);
     },
-    [editor, camera, play],
+    [mode, editor, camera, play],
   );
   const showPlan = useCallback(
     (planId: string) => {
