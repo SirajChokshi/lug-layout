@@ -3251,8 +3251,7 @@ function owningGroups(
   let after = table;
   const changed: number[] = [];
   for (const group of table.groups) {
-    const root = table.outermost(group.id);
-    if (root === undefined || !chosen.has(root)) continue;
+    if (table.outermost(group.id) !== group.id || !chosen.has(group.id)) continue;
     if ((group.owner ?? null) === owner) continue;
     const next = after.relabelled(group.id, { name: group.name, owner });
     if (!next.ok) return next;
@@ -11825,10 +11824,15 @@ export class Editor implements IEditor, IEditedWorld {
   selectBuilder(builder: number): void {
     if (this.state.mode !== "select" || this.gesture) return;
     const { models, pieces } = this.holdingsOf(builder);
-    this.select([
+    const chosen: ReadonlyArray<SelectionMember> = [
       ...models.map((model): SelectionMember => ({ kind: "model", model })),
       ...pieces.map((placement): SelectionMember => ({ kind: "track", placement })),
-    ]);
+    ];
+    this.selection.replace(
+      chosen.filter((member) => this.selectable(member)),
+      null,
+    );
+    this.showSelection();
   }
 
   moveBuilderToOwnLayer(builder: number, eventTimeMs: number): void {
@@ -13171,30 +13175,37 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const owner = patch.owner;
-    const groups =
+    const whole =
       owner === undefined
-        ? null
-        : owningGroups(
-            this.groupTable,
-            this.grouping.whollySelected(this.selection.members),
-            owner,
-          );
+        ? new Set<number>()
+        : this.grouping.whollySelected(this.selection.members);
+    const groups = owner === undefined ? null : owningGroups(this.groupTable, whole, owner);
     if (groups !== null && !groups.ok) {
       this.update({ selectionRefusal: issueText(groups.issues) });
       return;
     }
     const groupChange = groups?.value ?? null;
+    const table = this.groupTable;
+    const inWholeGroup = (group: number | null): boolean => {
+      const root = group === null ? undefined : table.outermost(group);
+      return root !== undefined && whole.has(root);
+    };
+    const ownPatch: SelectionLabelPatch = patch.name === undefined ? {} : { name: patch.name };
     const requests = this.selection.models.flatMap((model) => {
       const before = labelsOf(model.handle);
-      const after = patchedLabels(before, patch);
+      const after = patchedLabels(before, inWholeGroup(model.handle.group) ? ownPatch : patch);
       return before.name === after.name && before.owner === after.owner
         ? []
         : [{ placement: model.placement, labels: after }];
     });
+    const drawing = this.trackWorld.drawing();
     const track =
-      owner === undefined || !this.trackWorld.drawing()
+      owner === undefined || !drawing
         ? NO_TRACK_CHANGE
-        : this.ownedTrack(this.selection.pieces, owner);
+        : this.ownedTrack(
+            this.selection.pieces.filter((piece) => !inWholeGroup(drawing.pieceGroup(piece))),
+            owner,
+          );
     if (requests.length === 0 && track.lay.length === 0 && groupChange === null) return;
     const pivot = this.selection.rememberedPivot;
     const unchanged = this.selection.models
@@ -13266,6 +13277,12 @@ export class Editor implements IEditor, IEditedWorld {
       ),
     ]);
     const [owner = null] = owners;
+    const inherited: { readonly fromGroup?: true } =
+      owner !== null &&
+      models.every((model) => model.handle.owner === null) &&
+      pieces.every((piece) => drawing?.pieceOwner(piece) === null)
+        ? { fromGroup: true }
+        : {};
     if (!only) {
       return {
         target: "models",
@@ -13273,6 +13290,7 @@ export class Editor implements IEditor, IEditedWorld {
         unnamed: "",
         owner: owners.size === 1 ? owner : null,
         mixedOwners: owners.size > 1,
+        ...inherited,
       };
     }
     if (members.length === 1) {
@@ -13282,6 +13300,7 @@ export class Editor implements IEditor, IEditedWorld {
         unnamed: only.placeable.label,
         owner,
         mixedOwners: false,
+        ...inherited,
       };
     }
     return {
@@ -13290,6 +13309,7 @@ export class Editor implements IEditor, IEditedWorld {
       unnamed: "",
       owner: owners.size === 1 ? owner : null,
       mixedOwners: owners.size > 1,
+      ...inherited,
     };
   }
 
@@ -15797,6 +15817,14 @@ export class Editor implements IEditor, IEditedWorld {
     return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
   }
 
+  private onThisRoster<T extends { readonly owner?: number }>(tagged: T): T {
+    if (tagged.owner === undefined || this.roster.contributor(tagged.owner) !== undefined)
+      return tagged;
+    const untagged: { -readonly [K in keyof T]: T[K] } = { ...tagged };
+    delete untagged.owner;
+    return untagged;
+  }
+
   private async storedMembers(
     shards: ReadonlyArray<WorldShardV2>,
   ): Promise<Decoded<Omit<Copied, "pivot">>> {
@@ -15820,11 +15848,12 @@ export class Editor implements IEditor, IEditedWorld {
     const models = poses.value.map((pose) => ({
       model: null,
       placeable: this.placeableAt(pose.refId),
-      pose,
+      pose: this.onThisRoster(pose),
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map(
-      ({ piece, pose, yPlates, rise, layer, group, color, owner }): PieceMember => ({
+    const pieces = laid.value.map((at): PieceMember => {
+      const { piece, pose, yPlates, rise, layer, group, color, owner } = this.onThisRoster(at);
+      return {
         index: null,
         piece,
         pose,
@@ -15834,8 +15863,8 @@ export class Editor implements IEditor, IEditedWorld {
         group,
         color,
         ...(owner === undefined ? {} : { owner }),
-      }),
-    );
+      };
+    });
     return { ok: true, value: { models, pieces } };
   }
 

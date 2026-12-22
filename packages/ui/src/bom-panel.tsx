@@ -541,8 +541,8 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model nobody
-            owns.
+            Trains have no owner yet, so they are listed here with every model and laid track piece
+            nobody owns.
           </p>
         )}
         {member !== null && bom && bom.brought.length > 0 && (

@@ -12,7 +12,19 @@ export function sharesGround(a: WorldBox, b: WorldBox): boolean {
     Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) *
     Math.max(0, Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ));
   const smaller = Math.min(groundArea(a), groundArea(b));
-  return smaller > 0 && overlap / smaller > SHARED_GROUND;
+  const stacked = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+  return (
+    smaller > 0 &&
+    stacked > 0 &&
+    overlap / smaller > SHARED_GROUND &&
+    (holdsCentre(a, b) || holdsCentre(b, a))
+  );
+}
+
+function holdsCentre(box: WorldBox, other: WorldBox): boolean {
+  const x = (other.minX + other.maxX) / 2;
+  const z = (other.minZ + other.maxZ) / 2;
+  return x > box.minX && x < box.maxX && z > box.minZ && z < box.maxZ;
 }
 const FIRST_CAPACITY = 16;
 

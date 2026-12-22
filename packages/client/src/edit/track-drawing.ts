@@ -5415,10 +5415,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         pose: entry.placement,
         yPlates: entry.yPlates,
         rise: entry.rise,
-        layer: BASE_LAYER_ID,
-        group: null,
         color: this.drawnColor(entry.part),
-        ...this.replacedOwner(
+        ...this.replacedTags(
           lift,
           this.pieceBox(entry.part.catalogIndex, entry.placement, entry.yPlates, entry.rise),
         ),
@@ -5426,18 +5424,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
-  private replacedOwner(
+  private replacedTags(
     lift: ReadonlyArray<TrackPieceAt>,
     box: WorldBox,
-  ): { readonly owner?: number } {
-    let owner: number | null | undefined;
+  ): Pick<TrackPieceAt, "layer" | "group" | "owner"> {
+    let shared: TrackPieceAt | null = null;
     for (const at of lift) {
       if (!sharesGround(box, this.pieceBox(at.piece, at.pose, at.yPlates, at.rise))) continue;
-      const held = at.owner ?? null;
-      if (owner !== undefined && owner !== held) return {};
-      owner = held;
+      if (
+        shared !== null &&
+        (shared.owner !== at.owner || shared.group !== at.group || shared.layer !== at.layer)
+      )
+        return { layer: BASE_LAYER_ID, group: null };
+      shared = at;
     }
-    return owner === undefined || owner === null ? {} : { owner };
+    if (shared === null) return { layer: BASE_LAYER_ID, group: null };
+    return {
+      layer: shared.layer,
+      group: shared.group,
+      ...(shared.owner === undefined ? {} : { owner: shared.owner }),
+    };
   }
 
   applyTrack(change: TrackChange): ReadonlyArray<number> {
@@ -6513,10 +6519,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         pose: composePose16(placement, local),
         yPlates,
         rise: 0,
-        layer: BASE_LAYER_ID,
-        group: null,
         color: this.drawnColor(this.pieceByIndex(piece)),
-        ...this.replacedOwner(lift, this.pieceBox(piece, composePose16(placement, local), yPlates)),
+        ...this.replacedTags(lift, this.pieceBox(piece, composePose16(placement, local), yPlates)),
       })),
     };
   }

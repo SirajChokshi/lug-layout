@@ -37,11 +37,19 @@ interface OwnerFieldProps {
   readonly roster: IContributorRoster;
   readonly owner: number | null;
   readonly mixed: boolean;
+  readonly fromGroup?: boolean;
   readonly disabled: boolean;
   readonly onChange: (owner: number | null, timeStamp: number) => void;
 }
 
-export function OwnerField({ roster, owner, mixed, disabled, onChange }: OwnerFieldProps) {
+export function OwnerField({
+  roster,
+  owner,
+  mixed,
+  fromGroup = false,
+  disabled,
+  onChange,
+}: OwnerFieldProps) {
   const builders = useRoster(roster);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -62,7 +70,7 @@ export function OwnerField({ roster, owner, mixed, disabled, onChange }: OwnerFi
     ? NEW_BUILDER
     : mixed
       ? SEVERAL_OWNERS
-      : owner === null
+      : owner === null || fromGroup
         ? NO_OWNER
         : String(owner);
   return (
@@ -87,7 +95,11 @@ export function OwnerField({ roster, owner, mixed, disabled, onChange }: OwnerFi
               Several owners
             </option>
           )}
-          <option value={NO_OWNER}>No owner</option>
+          <option value={NO_OWNER}>
+            {fromGroup && owner !== null
+              ? `From its group: ${builders.find((builder) => builder.id === owner)?.name ?? ""}`
+              : "No owner"}
+          </option>
           {builders.map((builder) => (
             <option key={builder.id} value={String(builder.id)}>
               {builder.name}

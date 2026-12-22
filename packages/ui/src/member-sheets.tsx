@@ -123,8 +123,8 @@ export function MemberOverview({
   return (
     <div className="member-sheets" aria-busy={shown === null}>
       <p className="bom-note">
-        Each builder's sheet is what the models they own bring. Open one for its wanted list. Laid
-        track and trains have no owner yet, so they stay with No owner.
+        Each builder's sheet is what the models and laid track they own bring. Open one for its
+        wanted list. Trains have no owner yet, so they stay with No owner.
       </p>
       {shown?.error && <p className="error">{shown.error}</p>}
       {shown === null && <p className="bom-meta">Counting each builder…</p>}
