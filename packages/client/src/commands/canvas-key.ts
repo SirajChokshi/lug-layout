@@ -37,6 +37,7 @@ export interface CanvasKeySource {
     readonly held: object | null;
     readonly crossings: ReadonlyArray<{ readonly suggested: number }>;
   } | null;
+  readonly hover: { readonly placement: { readonly trackJoins: number } | null } | null;
 }
 
 const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
@@ -51,24 +52,46 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "ramp-suggested": "Suggested ramp, not built yet",
 };
 
-function entries(cues: ReadonlyArray<CanvasCue | false>): ReadonlyArray<CanvasKeyEntry> {
+const MODEL_JOIN: CanvasKeyEntry = { cue: "end-target", label: "The end your model joins" };
+
+const MODEL_JOIN_LABELS: Readonly<Record<CanvasCue, string>> = {
+  ...CUE_LABELS,
+  "end-target": MODEL_JOIN.label,
+};
+
+function entries(
+  cues: ReadonlyArray<CanvasCue | false>,
+  labels: Readonly<Record<CanvasCue, string>> = CUE_LABELS,
+): ReadonlyArray<CanvasKeyEntry> {
   return cues
     .filter((cue): cue is CanvasCue => cue !== false)
-    .map((cue) => ({ cue, label: CUE_LABELS[cue] }));
+    .map((cue) => ({ cue, label: labels[cue] }));
+}
+
+export function heldModelJoin(source: CanvasKeySource): CanvasKeyEntry | null {
+  const { track } = source;
+  if (!track || track.openEnds === 0 || track.held !== null || source.mode !== "place") {
+    return null;
+  }
+  return (source.hover?.placement?.trackJoins ?? 0) > 0 ? MODEL_JOIN : null;
 }
 
 function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
   const { track } = source;
   if (!track || track.openEnds === 0) return null;
   const laying = source.mode === "track" || track.held !== null;
+  const modelJoins = heldModelJoin(source) !== null;
   return {
     title: "Track ends",
-    entries: entries([
-      "end-open",
-      laying && "end-target",
-      laying && "end-joinable",
-      (laying || track.gaps.length > 0) && "end-gap",
-    ]),
+    entries: entries(
+      [
+        "end-open",
+        (laying || modelJoins) && "end-target",
+        laying && "end-joinable",
+        (laying || track.gaps.length > 0) && "end-gap",
+      ],
+      modelJoins ? MODEL_JOIN_LABELS : CUE_LABELS,
+    ),
   };
 }
 

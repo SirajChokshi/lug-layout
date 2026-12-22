@@ -8,9 +8,35 @@
     <link rel="stylesheet" href="/src/app.css" />
     <link rel="stylesheet" href="/src/library.css" />
     <link rel="stylesheet" href="/src/keyboard.css" />
+    <link rel="stylesheet" href="/src/startup-shell.css" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="startup-shell" aria-busy="true">
+        <header class="startup-chrome">
+          <div class="startup-menubar">
+            <h1 class="startup-brand"><span class="startup-brand-mark"></span>Brick Railroad</h1>
+          </div>
+          <div class="startup-toolstrip"></div>
+        </header>
+        <div class="startup-library"></div>
+        <div class="startup-side"></div>
+        <footer class="startup-footer">
+          <div class="startup-status">
+            <p class="startup-loading" role="status">Loading…</p>
+            <p class="startup-failed" role="alert" hidden>
+              <strong>The editor couldn't load.</strong> <a href="">Reload the page</a> to try
+              again.
+              <span class="startup-failed-detail"></span>
+            </p>
+          </div>
+          <p class="startup-legal">
+            %TRADEMARK_DISCLAIMER% <a href="?page=credits">Credits</a> ·
+            <a href="?page=about">About</a>
+          </p>
+        </footer>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -4,6 +4,7 @@ import type {
   EndMark,
   MarkedEndV2,
   ObstacleKind,
+  PieceBoxV2,
   TableTypeRecordV2,
 } from "@brr/schema/world";
 
@@ -53,6 +54,12 @@ export type TablePair = readonly [number, number];
 
 export type MarkedEnd = Readonly<MarkedEndV2>;
 
+export type PieceBox = Readonly<PieceBoxV2>;
+
+export interface IsolatedLoop {
+  readonly pieces: ReadonlyArray<PieceBox>;
+}
+
 export type { EndMark };
 
 export interface PlanFootprint extends PlanVenue {
@@ -61,6 +68,7 @@ export interface PlanFootprint extends PlanVenue {
   readonly tables: ReadonlyArray<PlanTable>;
   readonly joinedTables?: ReadonlyArray<TablePair>;
   readonly markedEnds?: ReadonlyArray<MarkedEnd>;
+  readonly isolatedLoops?: ReadonlyArray<IsolatedLoop>;
 }
 
 export interface PlanRegion {

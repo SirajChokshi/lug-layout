@@ -26,6 +26,7 @@ const straight53401 = {
     },
   ],
   routes: [{ from: 0, to: 1, lengthLdu: 320, segments: [{ kind: "straight", lengthLdu: 320 }] }],
+  size: { straightStuds: 16, turnSteps: 0, radiusStuds: null },
   partFrame: { xLdu: 160, zLdu: 0, headingHalfSteps: 0 },
 };
 

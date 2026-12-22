@@ -1,4 +1,5 @@
 import type {
+  IsolatedLoop,
   MarkedEnd,
   PlanFootprint,
   PlanRegion,
@@ -25,15 +26,31 @@ const PLAN_ID_PREFIX = "plan";
 const PLAN_LAYERS_UNKEPT =
   "lies on another plan layer than the first plan, which this editor can't keep yet";
 
-type PlanMarks = Pick<PlanFootprint, "joinedTables" | "markedEnds">;
+type PlanMarks = Pick<PlanFootprint, "joinedTables" | "markedEnds" | "isolatedLoops">;
+
+type PieceBoxRecord = [number, number, number, number, number, number];
+
+interface MarksRecord {
+  joinedTables?: [number, number][];
+  markedEnds?: MarkedEnd[];
+  isolatedLoops?: { pieces: PieceBoxRecord[] }[];
+}
 
 function marksRecord(
   pairs: ReadonlyArray<TablePair>,
   ends: ReadonlyArray<MarkedEnd>,
-): { joinedTables?: [number, number][]; markedEnds?: MarkedEnd[] } {
+  loops: ReadonlyArray<IsolatedLoop>,
+): MarksRecord {
   return {
     ...(pairs.length === 0 ? {} : { joinedTables: pairs.map(([low, high]) => [low, high]) }),
     ...(ends.length === 0 ? {} : { markedEnds: [...ends] }),
+    ...(loops.length === 0
+      ? {}
+      : {
+          isolatedLoops: loops.map((loop) => ({
+            pieces: loop.pieces.map((box): PieceBoxRecord => [...box]),
+          })),
+        }),
   };
 }
 
@@ -41,6 +58,7 @@ export function marksOf(footprint: PlanMarks): PlanMarks {
   return {
     ...(footprint.joinedTables ? { joinedTables: footprint.joinedTables } : {}),
     ...(footprint.markedEnds ? { markedEnds: footprint.markedEnds } : {}),
+    ...(footprint.isolatedLoops ? { isolatedLoops: footprint.isolatedLoops } : {}),
   };
 }
 
@@ -112,7 +130,11 @@ export function planRecord(region: PlanRegion): PlanRecordV2 {
       ...(aisles.length === 0
         ? {}
         : { aisles: aisles.map(({ name, rect, side }) => ({ name, rect, side })) }),
-      ...marksRecord(pairsByPosition(region), region.footprint.markedEnds ?? []),
+      ...marksRecord(
+        pairsByPosition(region),
+        region.footprint.markedEnds ?? [],
+        region.footprint.isolatedLoops ?? [],
+      ),
     },
   };
 }
@@ -144,7 +166,11 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
         ...table,
         ...(typeId === undefined ? {} : { type: typeId }),
       })),
-      ...marksRecord(region.footprint.joinedTables ?? [], region.footprint.markedEnds ?? []),
+      ...marksRecord(
+        region.footprint.joinedTables ?? [],
+        region.footprint.markedEnds ?? [],
+        region.footprint.isolatedLoops ?? [],
+      ),
     },
     layer,
   };

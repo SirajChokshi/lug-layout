@@ -42,7 +42,7 @@ export interface SwitchSite {
   readonly z: number;
 }
 
-export interface SwitchLegSpan {
+interface SwitchLegSpan {
   readonly switchIndex: number;
   readonly leg: number;
   readonly first: number;
@@ -141,6 +141,11 @@ export class RailTrack {
     );
     this.simTrack = track;
     this.network = new RailNetwork(track, this.switchStates);
+  }
+
+  pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
+    out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
+    trackPoint(this.simTrack, edge, out, 0);
   }
 
   legCount(switchIndex: number): number {

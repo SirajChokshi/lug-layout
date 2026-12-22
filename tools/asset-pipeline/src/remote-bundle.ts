@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
@@ -7,6 +7,7 @@ import { sha256Hex, type ObjectStore } from "./r2.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".bin": "application/octet-stream",
   ".glb": "model/gltf-binary",
   ".glyph": "application/octet-stream",
   ".json": "application/json",
@@ -40,15 +41,33 @@ export function isContentAddressed(name: string, bytes: Uint8Array): boolean {
 async function contentAddressedObjects(
   bundleRoot: string,
   lods: ReadonlyArray<string>,
+  manifestFile: string,
 ): Promise<BundleObject[]> {
   const objects: BundleObject[] = [];
   for (const lod of lods) {
     for (const name of await bundleFiles(join(bundleRoot, lod))) {
-      if (name !== MANIFEST_FILE)
+      if (name !== MANIFEST_FILE && name !== manifestFile)
         objects.push({ key: `${lod}/${name}`, path: join(bundleRoot, lod, name) });
     }
   }
   return objects;
+}
+
+async function keyedManifests(
+  bundleRoot: string,
+  lods: ReadonlyArray<string>,
+  manifestFile: string,
+): Promise<BundleObject[]> {
+  const manifests = lods.map((lod) => ({
+    key: `${lod}/${manifestFile}`,
+    path: join(bundleRoot, lod, manifestFile),
+  }));
+  for (const { path } of manifests) {
+    await access(path).catch(() => {
+      throw new Error(`${path} is missing: ${bundleRoot} wasn't built from this checkout's inputs`);
+    });
+  }
+  return manifests;
 }
 
 async function putIfAbsent(store: ObjectStore, object: BundleObject): Promise<boolean> {
@@ -66,16 +85,13 @@ export async function uploadPartBundle(
   lods: ReadonlyArray<string>,
   manifestFile: string,
 ): Promise<UploadResult> {
-  const objects = await contentAddressedObjects(bundleRoot, lods);
+  const manifests = await keyedManifests(bundleRoot, lods, manifestFile);
+  const objects = await contentAddressedObjects(bundleRoot, lods, manifestFile);
   for (const object of objects) {
     if (!isContentAddressed(object.key, await readFile(object.path))) {
       throw new Error(`${object.path} is not named by its content hash`);
     }
   }
-  const manifests = lods.map((lod) => ({
-    key: `${lod}/${manifestFile}`,
-    path: join(bundleRoot, lod, MANIFEST_FILE),
-  }));
   let uploaded = 0;
   let present = 0;
   const pending = [...objects];

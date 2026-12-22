@@ -1,17 +1,17 @@
 use crate::compile::CompiledPart;
-use crate::cover::{tree_order, PartSolid};
-use crate::flatten::StudReference;
-use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
-use crate::round::{PlacedRound, RoundShape};
+use brick_ldraw::flatten::StudReference;
+use brick_ldraw::round::{PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
+use brick_solid::cover::{tree_order, PartSolid};
+use brick_solid::mesh::{ColorGroup, Mesh};
 
-pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE3";
+pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE4";
 const NARROW_LIMIT: usize = 1 << 16;
 const MATRIX_VALUES: usize = 12;
 const BOUNDS_VALUES: usize = 6;
 const GROUP_HEADER_BYTES: usize = 8;
-const STUD_FIXED_BYTES: usize = 4 + 2 + MATRIX_VALUES * 8;
+const STUD_FIXED_BYTES: usize = 4 + 2 + MATRIX_VALUES * 8 + 4;
 const ROLLING_UNREAD: u8 = 0;
 const ROLLING_READ: u8 = 1;
 const SURFACE_BYTES: usize = 1 + 6 * 4;
@@ -42,6 +42,7 @@ pub enum RecordError {
     Index { index: usize, vertices: usize },
     Triangles { indices: usize },
     Order,
+    FileOrder { order: usize, span: usize },
     Name,
     Rolling { flag: u8 },
     SurfaceAxis { axis: u8 },
@@ -78,6 +79,10 @@ impl std::fmt::Display for RecordError {
             RecordError::Order => write!(
                 f,
                 "bake record tree order is not a permutation of its triangles"
+            ),
+            RecordError::FileOrder { order, span } => write!(
+                f,
+                "bake record file order {order} is past its span of {span}"
             ),
             RecordError::Name => write!(f, "bake record stud primitive name is not UTF-8"),
             RecordError::Rolling { flag } => {
@@ -167,6 +172,7 @@ impl BakeRecord {
             positions: part.mesh.positions.clone(),
             normals: Vec::new(),
             groups: part.mesh.groups.clone(),
+            file_order: part.mesh.file_order.clone(),
         };
         BakeRecord {
             tree_order: tree_order(&mesh),
@@ -214,6 +220,23 @@ impl BakeRecord {
             .iter()
             .flat_map(|group| group.indices.iter().map(|&i| i as usize));
         put_indices(&mut out, indices, narrow(vertices))?;
+        if self.mesh.file_order.len() != self.mesh.triangle_count() {
+            return Err(RecordError::Count {
+                what: "file orders",
+            });
+        }
+        let span = self
+            .mesh
+            .file_order
+            .iter()
+            .max()
+            .map_or(0, |&order| order as usize + 1);
+        out.extend_from_slice(&count_u32(span, "file orders")?.to_le_bytes());
+        put_indices(
+            &mut out,
+            self.mesh.file_order.iter().map(|&order| order as usize),
+            narrow(span),
+        )?;
         for stud in &self.studs {
             out.extend_from_slice(&stud.color.to_le_bytes());
             let name = stud.primitive.as_bytes();
@@ -224,6 +247,7 @@ impl BakeRecord {
             for value in &stud.matrix.m {
                 out.extend_from_slice(&value.to_le_bytes());
             }
+            out.extend_from_slice(&stud.file_order.to_le_bytes());
         }
         for round in &self.rounds {
             let (kind, values) = round_values(round);
@@ -285,6 +309,18 @@ impl BakeRecord {
                 .collect::<Result<Vec<u32>, _>>()?;
             groups.push(ColorGroup { color, indices });
         }
+        let triangles = index_count / 3;
+        let span = reader.u32()? as usize;
+        reader.fits(triangles, if narrow(span) { 2 } else { 4 })?;
+        let file_order = (0..triangles)
+            .map(|_| {
+                let order = reader.index(narrow(span))?;
+                if order >= span {
+                    return Err(RecordError::FileOrder { order, span });
+                }
+                Ok(order as u32)
+            })
+            .collect::<Result<Vec<u32>, _>>()?;
         reader.fits(stud_count, STUD_FIXED_BYTES)?;
         let mut studs = Vec::with_capacity(stud_count);
         for _ in 0..stud_count {
@@ -297,10 +333,12 @@ impl BakeRecord {
             for value in &mut m {
                 *value = reader.f64()?;
             }
+            let file_order = reader.u32()?;
             studs.push(StudReference {
                 primitive,
                 color,
                 matrix: Affine { m },
+                file_order,
             });
         }
         reader.fits(round_count, ROUND_BYTES)?;
@@ -313,7 +351,6 @@ impl BakeRecord {
             }
             rounds.push(round_of(axis, kind, values)?);
         }
-        let triangles = index_count / 3;
         reader.fits(triangles, if narrow(triangles) { 2 } else { 4 })?;
         let mut seen = vec![false; triangles];
         let mut tree_order = Vec::with_capacity(triangles);
@@ -335,6 +372,7 @@ impl BakeRecord {
                 positions,
                 normals: Vec::new(),
                 groups,
+                file_order,
             },
             studs,
             rounds,
@@ -532,6 +570,7 @@ mod tests {
                         }
                     }),
                 },
+                file_order: (i * 3) as u32,
             })
             .collect();
         BakeRecord {
@@ -548,6 +587,9 @@ mod tests {
                         indices: second.to_vec(),
                     },
                 ],
+                file_order: (0..triangles)
+                    .map(|t| ((t * 5) % (triangles + 1)) as u32)
+                    .collect(),
             },
             studs,
             rounds: rounds(),
@@ -741,7 +783,22 @@ mod tests {
                 .map(|g| g.indices.len())
                 .sum::<usize>()
                 * 2;
-        let name_start = indices_end + 4 + 2;
+        let span = original
+            .mesh
+            .file_order
+            .iter()
+            .max()
+            .map_or(0, |&order| order as usize + 1);
+        let file_order_start = indices_end + 4;
+        assert_eq!(
+            BakeRecord::decode(&patched(
+                &bytes,
+                file_order_start,
+                &(span as u16).to_le_bytes()
+            )),
+            Err(RecordError::FileOrder { order: span, span })
+        );
+        let name_start = file_order_start + original.mesh.file_order.len() * 2 + 4 + 2;
         assert_eq!(
             BakeRecord::decode(&patched(&bytes, name_start, &MALFORMED_NAME)),
             Err(RecordError::Name)

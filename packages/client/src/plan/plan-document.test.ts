@@ -164,7 +164,15 @@ describe("plan document", () => {
     expect(venueLists(planRecord(region).footprint)).toEqual(venueLists(stored));
   });
 
-  it("keeps a world's joined tables by number and its marked ends, and gives a plan file, whose tables carry no number, the same pairs by each table's place in its list", () => {
+  it("keeps a world's joined tables by number, its marked ends and its isolated loops, and gives a plan file, whose tables carry no number, the same pairs by each table's place in its list", () => {
+    const isolatedLoops = [
+      {
+        pieces: [
+          [-1279.9517464892579, 0, -160, -480.0482535107422, 56, 640],
+          [-480, 0, -160, 320, 56, 640],
+        ] as const,
+      },
+    ];
     const markedEnds = [
       { x: -1280, z: 1920.2843137254902, kind: "continues" as const },
       { x: -640, z: 1920, kind: "dead-end" as const },
@@ -179,6 +187,7 @@ describe("plan document", () => {
           [2, 4],
         ] as const,
         markedEnds,
+        isolatedLoops,
       },
     };
 
@@ -189,7 +198,7 @@ describe("plan document", () => {
     expect({
       world: world.plans?.[0]?.footprint.joinedTables,
       reopened: reopened.ok && reopened.value.regions[0]?.footprint,
-      file: [file.joinedTables, file.markedEnds],
+      file: [file.joinedTables, file.markedEnds, file.isolatedLoops],
     }).toEqual({
       world: [
         [1, 4],
@@ -198,6 +207,7 @@ describe("plan document", () => {
       reopened: expect.objectContaining({
         joinedTables: corner.footprint.joinedTables,
         markedEnds,
+        isolatedLoops,
       }),
       file: [
         [
@@ -205,6 +215,7 @@ describe("plan document", () => {
           [2, 3],
         ],
         markedEnds,
+        isolatedLoops,
       ],
     });
   });

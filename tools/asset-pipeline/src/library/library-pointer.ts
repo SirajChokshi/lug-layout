@@ -8,7 +8,7 @@ import {
 } from "../publication/pinned-publication.ts";
 import { libraryIndexKey, libraryObjectKey, type ObjectReader } from "./ldraw-library.ts";
 
-export const LDRAW_LIBRARY_POINTER = "index/latest.json";
+const LDRAW_LIBRARY_POINTER = "index/latest.json";
 
 const PointerFile = v.strictObject({ current: GithubMirror, previous: v.nullable(GithubMirror) });
 const BundleManifestSource = v.object({ source: GithubMirror });
@@ -42,11 +42,8 @@ async function libraryReferences(
   return { indexes: [key], files };
 }
 
-export async function liveBundleSources(
-  readBundle: ObjectReader,
-  fallbackPath: string,
-): Promise<GithubMirror[]> {
-  const values = await liveBundleManifestValues(readBundle, fallbackPath, BundleManifestSource);
+export async function liveBundleSources(readBundle: ObjectReader): Promise<GithubMirror[]> {
+  const values = await liveBundleManifestValues(readBundle, BundleManifestSource);
   return values.map(({ source }) => source);
 }
 

@@ -1064,6 +1064,180 @@
       },
       "part": "41749",
       "status": "unverified"
+    },
+    {
+      "added": "2026-12-02",
+      "feature": "measuredPosition",
+      "measured": {
+        "pos": "10 28 -1.25",
+        "replacedPos": "10 28 -1.2",
+        "title": "~Minifig Leg Left Dual Mould Lower Half without Front and Side",
+        "walls": {
+          "x": [
+            4.0,
+            16.0
+          ],
+          "z": [
+            -7.25,
+            4.75
+          ]
+        }
+      },
+      "part": "parts/s/20460bs03",
+      "snap": 0,
+      "status": "unverified",
+      "upstream": {
+        "snaps": [
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 12] [pos=10 18 8.75] [ori=1 0 0 0 0 -1 0 1 0]"
+        ],
+        "source": {
+          "commit": "9b1131fb1991f8c0bfc072325e4e12f6271aba35",
+          "kind": "github-mirror",
+          "repo": "RolandMelkert/LDCadShadowLibrary",
+          "root": ""
+        }
+      }
+    },
+    {
+      "added": "2026-12-02",
+      "feature": "measuredPosition",
+      "measured": {
+        "pos": "10 28 -1.25",
+        "replacedPos": "10 28 -1.2",
+        "title": "~Minifig Leg Faun Left without Front Surface",
+        "walls": {
+          "x": [
+            4.0,
+            16.0
+          ],
+          "z": [
+            -7.25,
+            4.75
+          ]
+        }
+      },
+      "part": "parts/s/24083s01",
+      "snap": 1,
+      "status": "unverified",
+      "upstream": {
+        "snaps": [
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 3 8] [pos=2 0 0] [ori=0 -1 0 1 0 0 0 0 1]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]"
+        ],
+        "source": {
+          "commit": "9b1131fb1991f8c0bfc072325e4e12f6271aba35",
+          "kind": "github-mirror",
+          "repo": "RolandMelkert/LDCadShadowLibrary",
+          "root": ""
+        }
+      }
+    },
+    {
+      "added": "2026-12-02",
+      "feature": "measuredPosition",
+      "measured": {
+        "pos": "10 20 -1.25",
+        "replacedPos": "10 20 -1.2",
+        "title": "~Minifig Leg Medium Left without Front and Side Surfaces",
+        "walls": {
+          "x": [
+            4.0,
+            16.0
+          ],
+          "z": [
+            -7.25,
+            4.75
+          ]
+        }
+      },
+      "part": "parts/s/37366s02",
+      "snap": 1,
+      "status": "unverified",
+      "upstream": {
+        "snaps": [
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 3 8] [pos=2 0 0] [ori=0 -1 0 1 0 0 0 0 1]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 20 -1.2]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 6] [pos=10 10 8.8] [ori=1 0 0 0 0 -1 0 1 0]"
+        ],
+        "source": {
+          "commit": "9b1131fb1991f8c0bfc072325e4e12f6271aba35",
+          "kind": "github-mirror",
+          "repo": "RolandMelkert/LDCadShadowLibrary",
+          "root": ""
+        }
+      }
+    },
+    {
+      "added": "2026-12-02",
+      "feature": "measuredPosition",
+      "measured": {
+        "pos": "10 28 -1.25",
+        "replacedPos": "10 28 -1.2",
+        "title": "~Minifig Leg Left without Front and Side Surfaces",
+        "walls": {
+          "x": [
+            4.0,
+            16.0
+          ],
+          "z": [
+            -7.25,
+            4.75
+          ]
+        }
+      },
+      "part": "parts/s/3817cs02",
+      "snap": 0,
+      "status": "unverified",
+      "upstream": {
+        "snaps": [
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5] [pos=10 28 -1.2]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 11.5] [pos=10 18 8.75] [ori=1 0 0 0 0 -1 0 1 0]",
+          "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4.5] [pos=10 -2 8.75] [ori=1 0 0 0 0 -1 0 1 0]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 3 8] [pos=2 0 0] [ori=0 -1 0 1 0 0 0 0 1]"
+        ],
+        "source": {
+          "commit": "9b1131fb1991f8c0bfc072325e4e12f6271aba35",
+          "kind": "github-mirror",
+          "repo": "RolandMelkert/LDCadShadowLibrary",
+          "root": ""
+        }
+      }
+    },
+    {
+      "added": "2026-12-02",
+      "feature": "measuredPosition",
+      "measured": {
+        "pos": "10 48 -1.25",
+        "replacedPos": "10 48 -1.2",
+        "title": "~Minifig Leg Left Long without Front and Side Surfaces",
+        "walls": {
+          "x": [
+            4.0,
+            16.0
+          ],
+          "z": [
+            -7.25,
+            4.75
+          ]
+        }
+      },
+      "part": "parts/s/99100s02",
+      "snap": 1,
+      "status": "unverified",
+      "upstream": {
+        "snaps": [
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 3 8] [pos=2 0 0] [ori=0 -1 0 1 0 0 0 0 1]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 5.5] [pos=10 48 -1.2]",
+          "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=10 38 8.75] [ori=1 0 0 0 0 -1 0 1 0] [grid=1 3 0 20]"
+        ],
+        "source": {
+          "commit": "9b1131fb1991f8c0bfc072325e4e12f6271aba35",
+          "kind": "github-mirror",
+          "repo": "RolandMelkert/LDCadShadowLibrary",
+          "root": ""
+        }
+      }
     }
   ],
   "refusals": [
