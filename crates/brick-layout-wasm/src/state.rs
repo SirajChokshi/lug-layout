@@ -16,8 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 38;
-pub const LOADED: i32 = 0;
+pub const PROTOCOL: u32 = 38;pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
 pub const REFUSED: i32 = -3;
