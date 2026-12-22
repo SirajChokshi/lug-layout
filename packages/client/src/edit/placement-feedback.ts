@@ -183,24 +183,29 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
   const mode = chosenMode(view);
   const plan = groupPlan(group);
   const placement = groupPlacement(group);
+  const mixed = group.kind === "train" ? null : group.mixedRails;
   if (placement) {
     const hover = { refusal: group.refusal, placement };
     const placed = placementTone(hover);
     if (placed === "pending")
       return { tone: placed, mode: placement.mode, lines: [line("pending", FINDING_A_FIT)] };
     const lines = placementLines(hover, placement);
+    if (mixed !== null) lines.push(line("rails", mixedRailText(mixed)));
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = warnedTone(placed, plan.length > 0);
-    if (tone === "warns") lines.push(line("plan", heldPlanText(plan)));
+    const tone = warnedTone(placed, plan.length > 0 || mixed !== null);
+    if (plan.length > 0 && tone === "warns") lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
     return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  const tone = warnedTone("fits", plan.length > 0);
-  return { tone, mode, lines: tone === "warns" ? [line("plan", heldPlanText(plan))] : NO_LINES };
+  const tone = warnedTone("fits", plan.length > 0 || mixed !== null);
+  if (tone !== "warns") return { tone, mode, lines: NO_LINES };
+  const lines = mixed === null ? [] : [line("rails", mixedRailText(mixed))];
+  if (plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
+  return { tone, mode, lines };
 }
 
 export interface LeftJoins {

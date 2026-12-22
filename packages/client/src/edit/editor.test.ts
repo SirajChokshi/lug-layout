@@ -45602,3 +45602,138 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+const WIDE_HALT_PARTS = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  ...[-240, -80, 80, 240].flatMap((x) => [
+    `1 71 ${x} 0 -110 1 0 0 0 1 0 0 0 1 3460.dat`,
+    `1 71 ${x} 0 -130 1 0 0 0 1 0 0 0 1 3460.dat`,
+  ]),
+];
+const HALT_HALF = 16 * STUD;
+const HALT_AWAY = 32 * STUD;
+const MIXED_RAILS = "Mixed track systems";
+
+type MixedRailsEditor = Awaited<ReturnType<typeof startImportingEditor>>;
+
+async function haltBesideLaid(
+  laid: string,
+  gapStraights: number,
+): Promise<MixedRailsEditor & { readonly halt: string; readonly line: number }> {
+  const started = await startImportingEditor();
+  const { editor, backend } = started;
+  const halt = await importUserFile(
+    editor,
+    "my-wide-halt.ldr",
+    userRoadFile("my-wide-halt.ldr", WIDE_HALT_PARTS),
+  );
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  editor.chooseItem(null);
+  const [west] = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu);
+  if (!west) throw new Error("my-wide-halt.ldr carries no track");
+  editor.undo();
+  const line = west.zLdu - HALT_AWAY;
+  const laidEast = west.xLdu - gapStraights * 2 * HALT_HALF;
+  editor.chooseItem(laid);
+  dragTrack(editor, backend, [laidEast - 4 * HALT_HALF, line], [laidEast, line]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  return { ...started, halt, line };
+}
+
+function mixedSaid(editor: IEditor): boolean {
+  const snapshot = editor.snapshot();
+  const said = [
+    toolHints(snapshot).detail ?? "",
+    ...(placementFeedback(snapshot)?.lines ?? []).map(lineText),
+    ...(snapshot.track?.loops.closures ?? []).map((closure) =>
+      "mixedRails" in closure ? String(closure.mixedRails ?? "") : "",
+    ),
+  ];
+  return said.some((text) => text.includes(MIXED_RAILS));
+}
+
+function chipWord(editor: IEditor): string | null {
+  const feedback = placementFeedback(editor.snapshot());
+  return feedback ? (placementVerdict(feedback.tone)?.word ?? null) : null;
+}
+
+async function movedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof haltBesideLaid>>) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  selectAt(editor, backend, 0, HALT_AWAY);
+  backend.aim(0, HALT_AWAY);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor) };
+  editor.selectDragEnd(0, 0, 0);
+  return seen;
+}
+
+async function pastedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof haltBesideLaid>>) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  selectAt(editor, backend, 0, HALT_AWAY);
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(0, HALT_AWAY);
+  editor.pointerMove(0, 0);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor) };
+  editor.click(0, 0, 0);
+  return seen;
+}
+
+async function extendedHalt(
+  { editor, backend, halt, line }: Awaited<ReturnType<typeof haltBesideLaid>>,
+  brush: string,
+) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  editor.chooseItem(brush);
+  backend.aim(HALT_HALF, line + HALT_AWAY);
+  editor.pointerMove(0, 0);
+  const offered = mixedSaid(editor);
+  editor.extendTrack("straight", 0);
+  return { chip: null, mixed: offered || mixedSaid(editor) };
+}
+
+async function closedGap(
+  { editor, backend, halt, frame }: Awaited<ReturnType<typeof haltBesideLaid>>,
+  brush: string,
+) {
+  await placer(editor, backend)(halt, 0, 0);
+  editor.chooseItem(brush);
+  editor.dropTrackEnd();
+  const [gap] = (await scannedLoops(editor, frame)).closures;
+  if (!gap) throw new Error("no loop closes the gap beside my-wide-halt.ldr");
+  const offered = mixedSaid(editor);
+  editor.closeTrackLoop(gap.key, 0);
+  return { chip: null, mixed: offered || mixedSaid(editor) };
+}
+
+it("reads Fits, with a warning on the chip by the pointer when a builder's own plastic-track halt is moved or pasted onto laid 9V track", async () => {
+  const moved = await movedHalt(await haltBesideLaid(TRACK_ITEM_ID, 0));
+  const pasted = await pastedHalt(await haltBesideLaid(TRACK_ITEM_ID, 0));
+  expect({ moved: moved.chip, pasted: pasted.chip }).toEqual({
+    moved: "Fits, with a warning",
+    pasted: "Fits, with a warning",
+  });
+}, 240_000);
+
+it.each([
+  { laid: "9V", brush: TRACK_ITEM_ID, mixed: true },
+  { laid: "6 Studs Wide", brush: PLASTIC_TRACK, mixed: false },
+])(
+  "warns of mixed track systems on a builder's own plastic-track halt against laid $laid track only when the rails differ, moving it, pasting it, extending from it and closing a gap beside it",
+  async ({ brush, mixed }) => {
+    const seen = {
+      move: (await movedHalt(await haltBesideLaid(brush, 0))).mixed,
+      paste: (await pastedHalt(await haltBesideLaid(brush, 0))).mixed,
+      extension: (await extendedHalt(await haltBesideLaid(brush, 0), brush)).mixed,
+      loop: (await closedGap(await haltBesideLaid(brush, 1), brush)).mixed,
+    };
+    expect(seen).toEqual({ move: mixed, paste: mixed, extension: mixed, loop: mixed });
+  },
+  480_000,
+);
