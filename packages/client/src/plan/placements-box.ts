@@ -60,10 +60,10 @@ function heldBy(view: PlanPlacementsView, table: TableTop, tables: ReadonlyArray
 function clearOf(fitted: LduRect, held: LduRect, blocker: LduRect): LduRect {
   if (sharedArea(fitted, blocker) === 0) return fitted;
   const cuts: LduRect[] = [
-    { ...fitted, maxX: blocker.minX },
-    { ...fitted, minX: blocker.maxX },
-    { ...fitted, maxZ: blocker.minZ },
-    { ...fitted, minZ: blocker.maxZ },
+    { ...fitted, maxX: Math.min(fitted.maxX, blocker.minX) },
+    { ...fitted, minX: Math.max(fitted.minX, blocker.maxX) },
+    { ...fitted, maxZ: Math.min(fitted.maxZ, blocker.minZ) },
+    { ...fitted, minZ: Math.max(fitted.minZ, blocker.maxZ) },
   ].filter((cut) => cut.maxX > cut.minX && cut.maxZ > cut.minZ);
   return (
     cuts.reduce<LduRect | null>((best, cut) => {
