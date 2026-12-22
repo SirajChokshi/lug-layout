@@ -179,7 +179,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
     >
       <h2>Play</h2>
       {snapshot.engineProtocol !== null && (
-        <p className="toolbar-hint">Trains run in the Rust rolling engine</p>
+        <p className="toolbar-hint">Trains simulated by the Rust engine</p>
       )}
       {(snapshot.status === "waiting" || snapshot.status === "loading") && (
         <p className="toolbar-hint" aria-live="polite">

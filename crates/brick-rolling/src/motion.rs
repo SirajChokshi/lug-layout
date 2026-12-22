@@ -174,8 +174,7 @@ pub struct Drive {
     pub clear: f64,
     pub keeper: bool,
     pub runs_off_held_end: bool,
-    pub held: [HeldEdge; PATH_CAPACITY],
-    pub held_count: usize,
+    pub held: Vec<HeldEdge>,
 }
 
 impl Default for Drive {
@@ -184,12 +183,7 @@ impl Default for Drive {
             clear: 0.0,
             keeper: false,
             runs_off_held_end: false,
-            held: [HeldEdge {
-                edge: NO_EDGE,
-                switch: NO_SWITCH,
-                setting: 0,
-            }; PATH_CAPACITY],
-            held_count: 0,
+            held: Vec::with_capacity(PATH_CAPACITY),
         }
     }
 }
@@ -254,10 +248,9 @@ pub struct Railway {
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
-    upcoming: [HeldEdge; PATH_CAPACITY],
+    upcoming: Vec<HeldEdge>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
-    touching: Vec<i32>,
 }
 
 impl Railway {
@@ -302,12 +295,7 @@ impl Railway {
             bogies_off: vec![0.0; vehicles],
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
-            touching: Vec::with_capacity(PATH_CAPACITY),
-            upcoming: [HeldEdge {
-                edge: NO_EDGE,
-                switch: NO_SWITCH,
-                setting: 0,
-            }; PATH_CAPACITY],
+            upcoming: Vec::with_capacity(PATH_CAPACITY),
         }
     }
 
@@ -331,7 +319,6 @@ impl Railway {
     }
 
     pub fn set_clearance(&mut self, clearance: PlayClearance) {
-        self.touching.reserve(clearance.owners());
         self.clearance = Some(clearance);
     }
 
@@ -693,10 +680,11 @@ impl Railway {
         let mut length = self.track.edge_length[edge as usize];
         let mut trail = train.trail;
         let mut derail = None;
+        self.upcoming.clear();
         *crossed = 0;
         while offset > length {
             let next = if keeper {
-                if *crossed < self.drive_chain.held_count {
+                if *crossed < self.drive_chain.held.len() {
                     let held = self.drive_chain.held[*crossed];
                     if held.switch != NO_SWITCH {
                         self.state.switch_states[held.switch as usize] = held.setting as u8;
@@ -725,19 +713,16 @@ impl Railway {
                 speed = 0.0;
                 break;
             }
-            self.upcoming[*crossed] = HeldEdge {
+            self.upcoming.push(HeldEdge {
                 edge: next,
                 switch: NO_SWITCH,
                 setting: 0,
-            };
+            });
             *crossed += 1;
             offset -= length;
             edge = next;
             length = self.track.edge_length[edge as usize];
             trail.push(edge);
-            if *crossed >= PATH_CAPACITY {
-                break;
-            }
         }
         let train = &mut self.trains[t];
         trail.edge = edge;
@@ -758,7 +743,7 @@ impl Railway {
         let mut edge = start.edge;
         let mut offset = start.offset + distance;
         let mut k = 0;
-        while offset > self.track.edge_length[edge as usize] {
+        while offset > self.track.edge_length[edge as usize] && k < self.upcoming.len() {
             offset -= self.track.edge_length[edge as usize];
             edge = self.upcoming[k].edge;
             k += 1;
@@ -773,16 +758,19 @@ impl Railway {
         train.solved_tick = NOT_SOLVED;
     }
 
+    fn accept_contacts(&mut self) {
+        if let Some(clearance) = self.clearance.as_mut() {
+            clearance.accept();
+        }
+    }
+
     fn owner_met(&mut self, t: usize) -> i32 {
         self.pose_train(t, false, true);
         let train = self.trains[t];
         match self.clearance.as_mut() {
-            Some(clearance) => clearance.first_owner_met(
-                &self.poses,
-                train.vehicle_start,
-                train.vehicle_count,
-                &self.touching,
-            ),
+            Some(clearance) => {
+                clearance.first_owner_met(&self.poses, train.vehicle_start, train.vehicle_count)
+            }
             None => NOBODY,
         }
     }
@@ -814,12 +802,7 @@ impl Railway {
         self.place_along(t, before.trail, 0.0);
         self.pose_train(t, false, true);
         if let Some(clearance) = self.clearance.as_mut() {
-            clearance.owners_met(
-                &self.poses,
-                before.vehicle_start,
-                before.vehicle_count,
-                &mut self.touching,
-            );
+            clearance.begin_tick(&self.poses, before.vehicle_start, before.vehicle_count);
         }
         let mut clear_at = 0.0;
         let mut hit: Option<(f64, i32)> = None;
@@ -834,6 +817,7 @@ impl Railway {
                 hit = Some((next, owner));
                 break;
             }
+            self.accept_contacts();
             clear_at = next;
             if next >= total {
                 break;
@@ -851,6 +835,7 @@ impl Railway {
                     let mid = (low + high) / 2.0;
                     self.place_along(t, before.trail, mid);
                     if self.owner_met(t) == NOBODY {
+                        self.accept_contacts();
                         low = mid;
                     } else {
                         high = mid;
@@ -876,7 +861,7 @@ impl Railway {
         let mut edge = start.edge;
         let mut offset = start.offset + distance;
         let mut k = 0;
-        while offset > self.track.edge_length[edge as usize] && k < self.drive_chain.held_count {
+        while offset > self.track.edge_length[edge as usize] && k < self.drive_chain.held.len() {
             offset -= self.track.edge_length[edge as usize];
             let held = self.drive_chain.held[k];
             if held.switch != NO_SWITCH {
@@ -896,12 +881,9 @@ impl Railway {
         self.pose_train(t, false, true);
         let train = self.trains[t];
         match self.clearance.as_mut() {
-            Some(clearance) => clearance.safe_travel(
-                &self.poses,
-                train.vehicle_start,
-                train.vehicle_count,
-                &self.touching,
-            ),
+            Some(clearance) => {
+                clearance.safe_travel(&self.poses, train.vehicle_start, train.vehicle_count)
+            }
             None => f64::INFINITY,
         }
     }

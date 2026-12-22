@@ -5,14 +5,11 @@ use brick_layout::solid_contact::{
     TRIANGLE_FLOATS,
 };
 use lug_engine::rolling::gear::GEOMETRY_FIELDS;
-use lug_engine::rolling::motion::{
-    HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE, PATH_CAPACITY,
-};
+use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
 pub const PROTOCOL: u32 = 1;
 const LIFT_FLOATS: usize = 5;
-const HELD_INTS: usize = 3;
 const REFUSED: i32 = -1;
 const PATH_SHORT: i32 = -2;
 
@@ -77,6 +74,7 @@ struct Host {
     ints: Vec<i32>,
     floats: Vec<f64>,
     railway: Option<Railway>,
+    held: Vec<HeldEdge>,
 }
 
 impl Host {
@@ -233,29 +231,29 @@ impl Host {
     }
 
     fn advance(&mut self, train: usize) {
+        let mut held = std::mem::take(&mut self.held);
         let mut c = self.cursor();
         let keeper = c.int() == 1;
         let runs_off = c.int() == 1;
-        let count = c.count().min(PATH_CAPACITY);
-        let mut held = [HeldEdge {
-            edge: -1,
-            switch: -1,
-            setting: 0,
-        }; PATH_CAPACITY];
-        for slot in held.iter_mut().take(count) {
-            *slot = HeldEdge {
+        let count = c.count();
+        held.clear();
+        for _ in 0..count {
+            held.push(HeldEdge {
                 edge: c.int(),
                 switch: c.int(),
                 setting: c.int(),
-            };
+            });
         }
         let clear = c.float();
-        let railway = self.railway();
+        self.held = held;
+        let railway = self
+            .railway
+            .as_mut()
+            .expect("the sim module has no railway");
+        std::mem::swap(&mut railway.drive_chain.held, &mut self.held);
         let drive = &mut railway.drive_chain;
         drive.keeper = keeper;
         drive.runs_off_held_end = runs_off;
-        drive.held_count = count;
-        drive.held = held;
         drive.clear = clear;
         railway.advance(train);
     }
@@ -299,8 +297,8 @@ pub extern "C" fn brr_sim_protocol() -> u32 {
 #[no_mangle]
 pub extern "C" fn brr_sim_ints(length: usize) -> usize {
     with(|h| {
-        if h.ints.len() < length.max(HELD_INTS * PATH_CAPACITY + 3) {
-            h.ints.resize(length.max(HELD_INTS * PATH_CAPACITY + 3), 0);
+        if h.ints.len() < length.max(3) {
+            h.ints.resize(length.max(3), 0);
         }
         h.ints.as_mut_ptr() as usize
     })

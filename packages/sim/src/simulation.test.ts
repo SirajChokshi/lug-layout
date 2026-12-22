@@ -876,3 +876,63 @@ describe("A train meeting a thin wall between ticks", () => {
     expect(Math.abs(((slow?.angle ?? 0) - (fast?.angle ?? 0)) * RADIUS)).toBeLessThan(0.5);
   });
 });
+
+describe("A train already inside a model's part", () => {
+  it("stays blocked by the part it is inside instead of driving on through it", () => {
+    const scout = createSimSession(circle()).simulation;
+    const poses = new Float64Array(2 * 15);
+    scout.writePoses(null, 0, poses, 0);
+    const sim = createSimSession({
+      ...circle(),
+      obstacles: blockAt(poses[0] ?? 0, poses[1] ?? 0),
+    }).simulation;
+    const start = { edge: sim.trainEdge[0], offset: sim.trainOffset[0] };
+    sim.drive(0, 300);
+    run(sim, 4);
+    expect({ edge: sim.trainEdge[0], offset: sim.trainOffset[0] }).toEqual(start);
+    expect(sim.trainBlockedBy[0]).toBe(1);
+  });
+});
+
+describe("A track of many short edges", () => {
+  it("carries a fast train across more short edges in one tick than its path buffer holds", () => {
+    const lengths = [300, ...Array.from({ length: 150 }, () => 0.1)];
+    const ringed = lengths.reduce((a, b) => a + b, 0);
+    lengths.push(2 * Math.PI * RADIUS - ringed);
+    const routes = chain(
+      { x: 0, z: -RADIUS, heading: 0 },
+      lengths.map((length) => ({
+        kind: "arc" as const,
+        radiusLdu: RADIUS,
+        sweepRadians: length / RADIUS,
+      })),
+    );
+    const { track } = buildSimTrack({ routes, ...ring(lengths.length), switchCount: 0 });
+    const spec: TrainSpec = {
+      vehicles: [{ lengthLdu: 5, frontBogieLdu: 1, rearBogieLdu: 4 }],
+      maxSpeedLduPerS: 600,
+      accelerationLduPerS2: 600_000,
+      brakingLduPerS2: 400,
+    };
+    const far = blockAt(5000, 5000);
+    const obstacles: SimObstacles = {
+      ...far,
+      vehiclePartStart: Int32Array.of(0, 1),
+      vehicleLocal: Float64Array.from(IDENTITY),
+      vehicleSolid: Int32Array.of(1),
+      vehicleRigid: Uint8Array.of(0),
+      vehicleLift: Float64Array.of(0),
+    };
+    const sim = createSimSession({
+      track,
+      capacity: { trains: 1, vehicles: 1 },
+      trains: [{ spec, placement: { edge: forwardEdge(0), offsetLdu: 200 } }],
+      obstacles,
+    }).simulation;
+    sim.setThrottle(0, 600);
+    run(sim, 1);
+    const edge = sim.trainEdge[0] ?? 0;
+    expect(sim.trainOffset[0] ?? 0).toBeLessThanOrEqual(track.edgeLength[edge] ?? 0);
+    expect(sim.trainSpeed[0]).toBe(600);
+  });
+});

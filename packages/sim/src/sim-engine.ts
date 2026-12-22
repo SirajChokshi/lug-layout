@@ -74,10 +74,6 @@ export function installSimEngine(module: SimEngineModule): void {
   installed = module;
 }
 
-export function simEngineInstalled(): boolean {
-  return installed !== null;
-}
-
 export interface SimObstacleWords {
   readonly ints: Int32Array;
   readonly floats: Float64Array;

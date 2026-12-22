@@ -11,13 +11,12 @@ import {
 import type { Autopilot } from "./blocks/autopilot.ts";
 import { NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
 import { NO_BLOCK } from "./blocks/block-map.ts";
-import { ENGINE_PATH_SHORT, HELD_INTS, SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
+import { ENGINE_PATH_SHORT, SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
 import { obstacleWords, type SimObstacles } from "./train-clearance.ts";
 
 export const SIM_TICK_HZ = 60;
 export const SIM_TICK_SECONDS = 1 / SIM_TICK_HZ;
 export const POSE_FLOATS_PER_VEHICLE = 4;
-const PATH_CAPACITY = 64;
 const AXLES_PER_VEHICLE = 4;
 const FRONT_LEAD_AXLE = 0;
 const FRONT_TRAIL_AXLE = 1;
@@ -51,6 +50,7 @@ export interface SimCapacity {
 export type OpenEndRule = "brake" | "derail";
 
 export const NOT_BLOCKED = 0;
+const NO_CHAIN = new Int32Array(0);
 const DIRECTION_FORWARD = 1;
 const DIRECTION_BACKWARD = -1;
 
@@ -75,7 +75,6 @@ export class Simulation {
   private openEndRule: OpenEndRule;
   private readonly engine: SimEngine;
   private readonly mirrors: SimTrainMirrors;
-  private readonly held = new Int32Array(PATH_CAPACITY * HELD_INTS);
   readonly engineProtocol: number;
 
   constructor(
@@ -391,7 +390,6 @@ export class Simulation {
 
   private advanceTrain(train: number): void {
     const keeper = this.keeper;
-    let heldCount = 0;
     let runsOff = false;
     let clear = 0;
     if (keeper) {
@@ -401,10 +399,17 @@ export class Simulation {
         keeper.routeState(train) === "manual" &&
         keeper.heldEndIsOpen(train, this.switchStates);
       clear = keeper.clearAheadLdu[train] ?? 0;
-      heldCount = keeper.heldChain(train, this.trainEdge[train] ?? 0, this.held);
+      keeper.heldChain(train, this.trainEdge[train] ?? 0);
     }
     this.engine.pushSwitches(this.switchStates);
-    this.engine.advance(train, keeper !== null, runsOff, clear, this.held, heldCount);
+    this.engine.advance(
+      train,
+      keeper !== null,
+      runsOff,
+      clear,
+      keeper ? keeper.chain : NO_CHAIN,
+      keeper ? keeper.chainLength : 0,
+    );
     this.pull();
   }
 }
