@@ -140,7 +140,11 @@ import {
   KernelClearClosure,
   type LayoutKernel,
   type KernelPlanOutline,
-  type KernelPlanPiece,
+  PLAN_ASK_FINDINGS,
+  PLAN_MEETS_TABLE,
+  PLAN_PIECE_FLOATS,
+  PLAN_PIECE_WORDS,
+  writeNetworkPose,
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
@@ -1692,8 +1696,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly crossingShapes = new Map<number, CrossingShape>();
   private readonly planEdges = new Map<number, OutlineEdges>();
   private readonly planOutlines: Array<KernelPlanOutline | undefined> = [];
-  private readonly movedOutlines: KernelPlanOutline[] = [];
-  private readonly movedPieces: KernelPlanPiece[] = [];
+  private readonly planBoxes = new Map<number, Float64Array>();
+  private readonly planStuds = new Float64Array(8);
   private readonly supportPartList: SupportPart[] = [];
   private crossingOutlines = new Map<string, PlacedOutline>();
   private previousCrossingOutlines = new Map<string, PlacedOutline>();
@@ -7240,31 +7244,73 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     regions: ReadonlyArray<PlanRegionContext>,
   ): number {
     if (count === 0 || regions.length === 0) return 0;
-    const outlines = this.movedOutlines;
-    const moved = this.movedPieces;
-    outlines.length = 0;
-    moved.length = count;
+    const outlines = this.planOutlines;
+    let outlineCount = 0;
+    for (let i = 0; i < count; i++) {
+      const catalogIndex = pieces.catalogIndex(i);
+      outlines[catalogIndex] = this.planOutlineOf(catalogIndex);
+      if (catalogIndex >= outlineCount) outlineCount = catalogIndex + 1;
+    }
+    for (let k = 0; k < outlineCount; k++) {
+      if (outlines[k] === undefined && this.planEdges.has(k)) {
+        outlines[k] = this.planOutlineOf(k);
+      }
+    }
+    const kernel = this.kernel();
+    kernel.trackPlanOpen(outlines, outlineCount, count, regions, PLAN_ASK_FINDINGS);
+    const words = kernel.trackPlanWords;
+    const floats = kernel.trackPlanFloats;
+    let wordAt = kernel.trackPlanPieceWord;
+    let floatAt = kernel.trackPlanPieceFloat;
+    const studs = this.planStuds;
     for (let i = 0; i < count; i++) {
       const catalogIndex = pieces.catalogIndex(i);
       const pose = pieces.pose(i);
-      const box = this.pieceBox(catalogIndex, pose);
-      let slot = moved[i];
-      if (slot === undefined) {
-        slot = { outline: i, pose, minX: 0, minZ: 0, maxX: 0, maxZ: 0 };
-        moved[i] = slot;
+      words[wordAt] = catalogIndex;
+      writeNetworkPose(words, wordAt + 1, pose);
+      wordAt += PLAN_PIECE_WORDS;
+      if (writeZeta16Numbers(pose.position, studs, 0)) {
+        writeZeta16NumberStuds(studs, 0, 0, 0, studs);
+      } else {
+        const exact = zeta16ToStuds(pose.position);
+        studs[0] = exact.x;
+        studs[1] = exact.z;
       }
-      slot.outline = i;
-      slot.pose = pose;
-      slot.minX = box.minX;
-      slot.minZ = box.minZ;
-      slot.maxX = box.maxX;
-      slot.maxZ = box.maxZ;
-      outlines[i] = this.planOutlineOf(catalogIndex);
+      const x = (studs[0] ?? 0) * STUD_LDU;
+      const z = (studs[1] ?? 0) * STUD_LDU;
+      const box = this.planBoxOffsets(catalogIndex);
+      const o = normalizeHeading16(pose.heading) * PLAN_PIECE_FLOATS;
+      floats[floatAt] = x + (box[o] ?? 0);
+      floats[floatAt + 1] = z + (box[o + 1] ?? 0);
+      floats[floatAt + 2] = x + (box[o + 2] ?? 0);
+      floats[floatAt + 3] = z + (box[o + 3] ?? 0);
+      floatAt += PLAN_PIECE_FLOATS;
     }
-    const found = this.kernel().trackPlan(outlines, moved, regions);
+    const found = kernel.trackPlanRun();
     let all = 0;
     for (let i = 0; i < count; i++) all |= found[i] ?? 0;
-    return all;
+    return all & ~PLAN_MEETS_TABLE;
+  }
+
+  private planBoxOffsets(catalogIndex: number): Float64Array {
+    const known = this.planBoxes.get(catalogIndex);
+    if (known !== undefined) return known;
+    const part = this.pieceByIndex(catalogIndex);
+    const frame = part.piece.partFrame;
+    const offsets = new Float64Array(16 * PLAN_PIECE_FLOATS);
+    for (let heading = 0; heading < 16; heading++) {
+      const { x: cosTheta, z: sinTheta } = zeta16Direction(heading);
+      const shiftX = cosTheta * frame.xLdu - sinTheta * frame.zLdu;
+      const shiftZ = sinTheta * frame.xLdu + cosTheta * frame.zLdu;
+      const f = heading * FOOTPRINT_FLOATS;
+      const o = heading * PLAN_PIECE_FLOATS;
+      offsets[o] = shiftX + (part.footprints[f] ?? 0);
+      offsets[o + 1] = shiftZ + (part.footprints[f + 1] ?? 0);
+      offsets[o + 2] = shiftX + (part.footprints[f + 2] ?? 0);
+      offsets[o + 3] = shiftZ + (part.footprints[f + 3] ?? 0);
+    }
+    this.planBoxes.set(catalogIndex, offsets);
+    return offsets;
   }
 
   outlineAt(catalogIndex: number, pose: Pose16): TrackOutline {

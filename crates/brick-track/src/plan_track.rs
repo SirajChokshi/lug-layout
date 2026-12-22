@@ -1,19 +1,22 @@
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
+use std::sync::OnceLock;
 
+use brick_geom::cover::{
+    certified_cover, uncovered_areas, Cover, ExactArea, Lattice, Rect as CoverRect, UNDECIDED,
+};
 use brick_math::units::STUD_LDU;
-use brick_math::zeta16::{compose_pose16, normalize_heading, Pose16};
+use brick_math::zeta16::{
+    compose_pose16, normalize_heading, unit, wide, wide_add, wide_conjugate, wide_multiply,
+    wide_plane, wide_scale, wide_subtract, Pose16, WideZeta16,
+};
+use brick_rolling::real::Real;
 use num_bigint::{BigInt, Sign};
-
-pub const OUTLINE_UNITS_PER_LDU: i64 = 1_000_000;
 const HALF_ORDER: i64 = 8;
 const QUARTER_TURN: i64 = 4;
 const ROUNDING: f64 = 16.0 * f64::EPSILON;
 const FIRST_PRECISION_BITS: u32 = 64;
 const MOST_PRECISION_BITS: u32 = 8192;
-const MANTISSA_BITS: i32 = 52;
-const FLOAT_BIAS: i32 = 1075;
-const EXPONENT_MASK: u64 = 0x7ff;
-const MANTISSA_MASK: u64 = (1 << 52) - 1;
 const CONVERT_BITS: u64 = 60;
 
 pub const OVERHANGS_TABLES: u32 = 1;
@@ -22,6 +25,9 @@ pub const OVER_OBSTACLE: u32 = 4;
 pub const CROSSES_SEAM: u32 = 8;
 pub const OUT_OF_REACH: u32 = 16;
 pub const CROSSES_PLAN_EDGE: u32 = 32;
+pub const MEETS_TABLE: u32 = 64;
+pub const SEAM_CROSSED: u32 = 1;
+pub const SEAM_JOINED: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -94,6 +100,7 @@ pub struct OutlineEdge {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outline {
+    pub units_per_ldu: i64,
     pub points: Vec<[i64; 2]>,
     pub edges: Vec<OutlineEdge>,
     pub ends: Vec<Pose16>,
@@ -101,9 +108,11 @@ pub struct Outline {
 
 impl Outline {
     pub fn coherent(&self) -> bool {
-        self.edges
-            .iter()
-            .all(|edge| edge.from < self.points.len() && edge.to < self.points.len())
+        self.units_per_ldu > 0
+            && self
+                .edges
+                .iter()
+                .all(|edge| edge.from < self.points.len() && edge.to < self.points.len())
     }
 }
 
@@ -114,60 +123,7 @@ pub struct LaidPiece {
     pub bounds: Rect,
 }
 
-type Field = [BigInt; 8];
-
-fn dyadic(value: f64) -> (i64, i32) {
-    if value == 0.0 || !value.is_finite() {
-        return (0, 0);
-    }
-    let bits = value.to_bits();
-    let biased = ((bits >> MANTISSA_BITS) & EXPONENT_MASK) as i32;
-    let fraction = (bits & MANTISSA_MASK) as i64;
-    let (mantissa, exponent) = if biased == 0 {
-        (fraction, 1 - FLOAT_BIAS)
-    } else {
-        (fraction | (1 << MANTISSA_BITS), biased - FLOAT_BIAS)
-    };
-    let trailing = mantissa.trailing_zeros();
-    let odd = mantissa >> trailing;
-    let signed = if value < 0.0 { -odd } else { odd };
-    (signed, exponent + trailing as i32)
-}
-
-struct Lattice {
-    scale: u32,
-}
-
-impl Lattice {
-    fn of(values: impl IntoIterator<Item = f64>) -> Lattice {
-        let mut lowest = 0;
-        for value in values {
-            lowest = lowest.min(dyadic(value).1);
-        }
-        Lattice {
-            scale: u32::try_from(1 - lowest).unwrap_or(1),
-        }
-    }
-
-    fn int(&self, value: f64) -> BigInt {
-        let (mantissa, exponent) = dyadic(value);
-        let shift = u32::try_from(exponent + self.scale as i32).unwrap_or(0);
-        BigInt::from(mantissa) << shift
-    }
-
-    fn rect(&self, rect: &Rect) -> ExactRect {
-        ExactRect {
-            min_x: self.int(rect.min_x),
-            min_z: self.int(rect.min_z),
-            max_x: self.int(rect.max_x),
-            max_z: self.int(rect.max_z),
-        }
-    }
-
-    fn one(&self) -> BigInt {
-        BigInt::from(1) << self.scale
-    }
-}
+type Field = WideZeta16;
 
 fn f64_power_of_two(bits: u32) -> f64 {
     libm::ldexp(1.0, bits as i32)
@@ -183,88 +139,22 @@ fn approximate(value: &BigInt) -> f64 {
     i64::try_from(&high).map_or(0.0, |small| small as f64) * f64_power_of_two(drop)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ExactRect {
-    min_x: BigInt,
-    min_z: BigInt,
-    max_x: BigInt,
-    max_z: BigInt,
+type ExactRect = ExactArea;
+
+fn has_area(rect: &ExactRect) -> bool {
+    rect.min_x < rect.max_x && rect.min_z < rect.max_z
 }
 
-impl ExactRect {
-    fn has_area(&self) -> bool {
-        self.min_x < self.max_x && self.min_z < self.max_z
-    }
+fn overlaps(a: &ExactRect, b: &ExactRect) -> bool {
+    a.min_x < b.max_x && b.min_x < a.max_x && a.min_z < b.max_z && b.min_z < a.max_z
+}
 
-    fn overlaps(&self, other: &ExactRect) -> bool {
-        self.min_x < other.max_x
-            && other.min_x < self.max_x
-            && self.min_z < other.max_z
-            && other.min_z < self.max_z
-    }
-
-    fn clip(&self, other: &ExactRect) -> ExactRect {
-        ExactRect {
-            min_x: larger(&self.min_x, &other.min_x),
-            min_z: larger(&self.min_z, &other.min_z),
-            max_x: smaller(&self.max_x, &other.max_x),
-            max_z: smaller(&self.max_z, &other.max_z),
-        }
-    }
-
-    fn grown(&self, by: &BigInt) -> ExactRect {
-        ExactRect {
-            min_x: &self.min_x - by,
-            min_z: &self.min_z - by,
-            max_x: &self.max_x + by,
-            max_z: &self.max_z + by,
-        }
-    }
-
-    fn times(&self, by: &BigInt) -> ExactRect {
-        ExactRect {
-            min_x: &self.min_x * by,
-            min_z: &self.min_z * by,
-            max_x: &self.max_x * by,
-            max_z: &self.max_z * by,
-        }
-    }
-
-    fn subtract(&self, cut: &ExactRect, into: &mut Vec<ExactRect>) {
-        if !self.overlaps(cut) {
-            into.push(self.clone());
-            return;
-        }
-        if self.min_x < cut.min_x {
-            into.push(ExactRect {
-                max_x: cut.min_x.clone(),
-                ..self.clone()
-            });
-        }
-        if cut.max_x < self.max_x {
-            into.push(ExactRect {
-                min_x: cut.max_x.clone(),
-                ..self.clone()
-            });
-        }
-        let min_x = larger(&self.min_x, &cut.min_x);
-        let max_x = smaller(&self.max_x, &cut.max_x);
-        if self.min_z < cut.min_z {
-            into.push(ExactRect {
-                min_x: min_x.clone(),
-                min_z: self.min_z.clone(),
-                max_x: max_x.clone(),
-                max_z: cut.min_z.clone(),
-            });
-        }
-        if cut.max_z < self.max_z {
-            into.push(ExactRect {
-                min_x,
-                min_z: cut.max_z.clone(),
-                max_x,
-                max_z: self.max_z.clone(),
-            });
-        }
+fn clipped(a: &ExactRect, b: &ExactRect) -> ExactRect {
+    ExactRect {
+        min_x: larger(&a.min_x, &b.min_x),
+        min_z: larger(&a.min_z, &b.min_z),
+        max_x: smaller(&a.max_x, &b.max_x),
+        max_z: smaller(&a.max_z, &b.max_z),
     }
 }
 
@@ -284,22 +174,22 @@ fn smaller(a: &BigInt, b: &BigInt) -> BigInt {
     }
 }
 
-fn uncovered(rect: ExactRect, covers: &[ExactRect]) -> Vec<ExactRect> {
-    let mut remaining = vec![rect];
-    for cover in covers {
-        let mut next = Vec::with_capacity(remaining.len());
-        for piece in &remaining {
-            piece.subtract(cover, &mut next);
-        }
-        remaining = next;
-        if remaining.is_empty() {
-            break;
-        }
+fn exact_rect(lattice: &Lattice, rect: Rect) -> ExactRect {
+    let [min_x, min_z, max_x, max_z] = lattice.rect(CoverRect {
+        min_x: rect.min_x,
+        min_z: rect.min_z,
+        max_x: rect.max_x,
+        max_z: rect.max_z,
+    });
+    ExactRect {
+        min_x,
+        min_z,
+        max_x,
+        max_z,
     }
-    remaining.retain(ExactRect::has_area);
-    remaining
 }
 
+#[derive(Clone)]
 struct Basis {
     bits: u32,
     cos_eighth: BigInt,
@@ -308,6 +198,14 @@ struct Basis {
 }
 
 fn basis_at(bits: u32) -> Basis {
+    if bits == FIRST_PRECISION_BITS {
+        static FIRST: OnceLock<Basis> = OnceLock::new();
+        return FIRST.get_or_init(|| basis_computed(bits)).clone();
+    }
+    basis_computed(bits)
+}
+
+fn basis_computed(bits: u32) -> Basis {
     let one = BigInt::from(1);
     let square = &one << (2 * bits);
     let half = &square >> 1u32;
@@ -385,67 +283,6 @@ fn imaginary_sign(value: &Field) -> Ordering {
     }
 }
 
-fn zero_field() -> Field {
-    std::array::from_fn(|_| BigInt::from(0))
-}
-
-fn field_of(value: &[i64; 8]) -> Field {
-    std::array::from_fn(|k| BigInt::from(value[k]))
-}
-
-fn field_add(a: &Field, b: &Field) -> Field {
-    std::array::from_fn(|k| &a[k] + &b[k])
-}
-
-fn field_sub(a: &Field, b: &Field) -> Field {
-    std::array::from_fn(|k| &a[k] - &b[k])
-}
-
-fn field_scale(a: &Field, by: &BigInt) -> Field {
-    std::array::from_fn(|k| &a[k] * by)
-}
-
-fn field_mul(a: &Field, b: &Field) -> Field {
-    let mut out = zero_field();
-    for (i, left) in a.iter().enumerate() {
-        if left.sign() == Sign::NoSign {
-            continue;
-        }
-        for (j, right) in b.iter().enumerate() {
-            let product = left * right;
-            let power = i + j;
-            if power < 8 {
-                out[power] += product;
-            } else {
-                out[power - 8] -= product;
-            }
-        }
-    }
-    out
-}
-
-fn conjugate(a: &Field) -> Field {
-    std::array::from_fn(|k| if k == 0 { a[0].clone() } else { -&a[8 - k] })
-}
-
-fn unit_field(steps: i64) -> Field {
-    let turn = normalize_heading(steps);
-    let mut out = zero_field();
-    if turn < HALF_ORDER {
-        out[turn as usize] = BigInt::from(1);
-    } else {
-        out[(turn - HALF_ORDER) as usize] = BigInt::from(-1);
-    }
-    out
-}
-
-fn plane_field(x: BigInt, z: BigInt) -> Field {
-    let mut out = zero_field();
-    out[0] = x;
-    out[4] = z;
-    out
-}
-
 #[derive(Clone, Copy)]
 struct Weights {
     cos_eighth: f64,
@@ -520,21 +357,21 @@ struct Probe {
 impl<'a> Posed<'a> {
     fn new(outline: &'a Outline, pose: &Pose16, lattice: &'a Lattice) -> Posed<'a> {
         let heading = normalize_heading(pose.heading);
-        let unit = BigInt::from(OUTLINE_UNITS_PER_LDU);
+        let per_ldu = BigInt::from(outline.units_per_ldu);
         let one = lattice.one();
-        let origin = field_scale(
-            &field_of(&pose.position),
-            &(BigInt::from(STUD_LDU) * &unit * &one),
+        let origin = wide_scale(
+            &wide(&pose.position),
+            &(BigInt::from(STUD_LDU) * &per_ldu * &one),
         );
-        let along = unit_field(heading);
-        let across = unit_field(heading + QUARTER_TURN);
+        let along = wide(&unit(heading));
+        let across = wide(&unit(heading + QUARTER_TURN));
         let vertices: Vec<Placed> = outline
             .points
             .iter()
             .map(|&[px, pz]| {
-                let x = field_scale(&along, &(BigInt::from(px) * &one));
-                let z = field_scale(&across, &(BigInt::from(pz) * &one));
-                placed(field_add(&origin, &field_add(&x, &z)))
+                let x = wide_scale(&along, &(BigInt::from(px) * &one));
+                let z = wide_scale(&across, &(BigInt::from(pz) * &one));
+                placed(wide_add(&origin, &wide_add(&x, &z)))
             })
             .collect();
         let end_step = BigInt::from(STUD_LDU) * &one;
@@ -545,11 +382,11 @@ impl<'a> Posed<'a> {
                 let world = compose_pose16(pose, end);
                 PlacedEnd {
                     heading: normalize_heading(world.heading),
-                    position: field_scale(&field_of(&world.position), &end_step),
+                    position: wide_scale(&wide(&world.position), &end_step),
                 }
             })
             .collect();
-        let bound = Self::bound_of(&vertices, &one);
+        let bound = Self::bound_of(&vertices, &one, outline.units_per_ldu);
         Posed {
             outline,
             lattice,
@@ -559,8 +396,8 @@ impl<'a> Posed<'a> {
         }
     }
 
-    fn bound_of(vertices: &[Placed], one: &BigInt) -> ExactRect {
-        let unit = OUTLINE_UNITS_PER_LDU as f64;
+    fn bound_of(vertices: &[Placed], one: &BigInt, units_per_ldu: i64) -> ExactRect {
+        let unit = units_per_ldu as f64;
         let mut min_x = f64::INFINITY;
         let mut min_z = f64::INFINITY;
         let mut max_x = f64::NEG_INFINITY;
@@ -575,12 +412,11 @@ impl<'a> Posed<'a> {
         let low = |value: f64| whole((value / (unit * lattice_one)).floor()) - 1;
         let high = |value: f64| whole((value / (unit * lattice_one)).ceil()) + 1;
         ExactRect {
-            min_x: low(min_x),
-            min_z: low(min_z),
-            max_x: high(max_x),
-            max_z: high(max_z),
+            min_x: low(min_x) * one,
+            min_z: low(min_z) * one,
+            max_x: high(max_x) * one,
+            max_z: high(max_z) * one,
         }
-        .times(one)
     }
 
     fn coordinate(&self, vertex: usize, axis: Axis, target: &BigInt) -> Ordering {
@@ -600,13 +436,13 @@ impl<'a> Posed<'a> {
             return Ordering::Less;
         }
         match axis {
-            Axis::X => real_sign(&field_sub(
+            Axis::X => real_sign(&wide_subtract(
                 &v.exact,
-                &plane_field(target.clone(), BigInt::from(0)),
+                &wide_plane(target.clone(), BigInt::from(0)),
             )),
-            Axis::Z => imaginary_sign(&field_sub(
+            Axis::Z => imaginary_sign(&wide_subtract(
                 &v.exact,
-                &plane_field(BigInt::from(0), target.clone()),
+                &wide_plane(BigInt::from(0), target.clone()),
             )),
         }
     }
@@ -639,17 +475,22 @@ impl<'a> Posed<'a> {
         if value < -spread {
             return Ordering::Less;
         }
-        let edge = field_sub(&vb.exact, &va.exact);
-        let to = field_sub(&plane_field(px.clone(), pz.clone()), &va.exact);
-        imaginary_sign(&field_mul(&conjugate(&edge), &to))
+        let edge = wide_subtract(&vb.exact, &va.exact);
+        let to = wide_subtract(&wide_plane(px.clone(), pz.clone()), &va.exact);
+        imaginary_sign(&wide_multiply(&wide_conjugate(&edge), &to))
     }
 
     fn meets(&self, ldu_rect: &ExactRect) -> bool {
-        if !ldu_rect.has_area() || !self.bound.overlaps(ldu_rect) {
+        if !has_area(ldu_rect) || !overlaps(&self.bound, ldu_rect) {
             return false;
         }
-        let unit = BigInt::from(OUTLINE_UNITS_PER_LDU);
-        let rect = ldu_rect.times(&unit);
+        let unit = BigInt::from(self.outline.units_per_ldu);
+        let rect = ExactRect {
+            min_x: &ldu_rect.min_x * &unit,
+            min_z: &ldu_rect.min_z * &unit,
+            max_x: &ldu_rect.max_x * &unit,
+            max_z: &ldu_rect.max_z * &unit,
+        };
         let edges = &self.outline.edges;
         for edge in edges {
             if self.edge_meets(edge.from, edge.to, &rect) {
@@ -720,13 +561,13 @@ impl<'a> Posed<'a> {
 
     fn end_against(&self, end: &PlacedEnd, axis: Axis, target: &BigInt) -> Ordering {
         match axis {
-            Axis::X => real_sign(&field_sub(
+            Axis::X => real_sign(&wide_subtract(
                 &end.position,
-                &plane_field(target.clone(), BigInt::from(0)),
+                &wide_plane(target.clone(), BigInt::from(0)),
             )),
-            Axis::Z => imaginary_sign(&field_sub(
+            Axis::Z => imaginary_sign(&wide_subtract(
                 &end.position,
-                &plane_field(BigInt::from(0), target.clone()),
+                &wide_plane(BigInt::from(0), target.clone()),
             )),
         }
     }
@@ -846,31 +687,21 @@ impl<'a> Posed<'a> {
         clip
     }
 
-    fn off_tables(&self, region: &PlanRegion) -> bool {
-        let tables: Vec<ExactRect> = region
-            .tables
-            .iter()
-            .map(|table| self.lattice.rect(table))
-            .collect();
-        let reach = self.lattice.int(region.overhang_ldu);
-        let grown: Vec<ExactRect> = tables.iter().map(|table| table.grown(&reach)).collect();
-        if uncovered(self.bound.clone(), &grown).is_empty() {
+    fn off_tables(&self, region: &Prepared) -> bool {
+        if uncovered_areas(&self.bound, &region.exact().grown).is_empty() {
             return false;
         }
-        let clip = self.untabbed(&region.tables);
-        if !clip.has_area() {
+        let clip = self.untabbed(&region.region.tables);
+        if !has_area(&clip) {
             return false;
         }
-        uncovered(clip, &grown)
+        uncovered_areas(&clip, &region.exact().grown)
             .iter()
             .any(|piece| self.meets(piece))
     }
 
-    fn entirely_off(&self, region: &PlanRegion) -> bool {
-        !region
-            .tables
-            .iter()
-            .any(|table| self.meets(&self.lattice.rect(table)))
+    fn entirely_off(&self, region: &Prepared) -> bool {
+        !region.exact().tables.iter().any(|table| self.meets(table))
     }
 
     fn crosses(&self, seam: &Edge) -> bool {
@@ -919,12 +750,7 @@ impl<'a> Posed<'a> {
 }
 
 fn whole(value: f64) -> BigInt {
-    let (mantissa, exponent) = dyadic(value);
-    if exponent >= 0 {
-        BigInt::from(mantissa) << (exponent as u32)
-    } else {
-        BigInt::from(mantissa >> ((-exponent) as u32).min(63))
-    }
+    Lattice::of([value.trunc()]).int(value.trunc()) / Lattice::of([value.trunc()]).one()
 }
 
 fn axes(along: Axis) -> (Axis, Axis) {
@@ -1073,64 +899,433 @@ fn disks_cover(rect: &ExactRect, centres: &[(BigInt, BigInt)], radius: &BigInt) 
     bisectors_covered(rect, &disks) && circumcentres_covered(rect, &disks)
 }
 
-fn out_of_reach(lattice: &Lattice, region: &PlanRegion, reach: &Reach, bounds: &Rect) -> bool {
-    let radius = lattice.int(reach.limit_ldu);
-    let strips: Vec<ExactRect> = reach
-        .free
-        .iter()
-        .map(|edge| {
-            let line = lattice.int(edge.line);
-            let from = lattice.int(edge.from);
-            let to = lattice.int(edge.to);
-            match edge.along {
-                Axis::X => ExactRect {
-                    min_x: from,
-                    min_z: &line - &radius,
-                    max_x: to,
-                    max_z: &line + &radius,
-                },
-                Axis::Z => ExactRect {
-                    min_x: &line - &radius,
-                    min_z: from,
-                    max_x: &line + &radius,
-                    max_z: to,
-                },
-            }
-        })
-        .collect();
-    let mut centres = Vec::with_capacity(reach.free.len() * 2);
-    for edge in &reach.free {
-        let line = lattice.int(edge.line);
-        let from = lattice.int(edge.from);
-        let to = lattice.int(edge.to);
-        match edge.along {
-            Axis::X => {
-                centres.push((from, line.clone()));
-                centres.push((to, line));
-            }
-            Axis::Z => {
-                centres.push((line.clone(), from));
-                centres.push((line, to));
-            }
-        }
-    }
-    let tables: Vec<ExactRect> = region.tables.iter().map(|t| lattice.rect(t)).collect();
-    uncovered(lattice.rect(bounds), &strips)
-        .iter()
-        .any(|piece| {
-            tables.iter().any(|table| {
-                table.overlaps(piece) && {
-                    let clip = piece.clip(table);
-                    clip.has_area() && !disks_cover(&clip, &centres, &radius)
-                }
-            })
-        })
+struct ReachArea {
+    strips: Vec<(Rect, Axis)>,
+    centres: Vec<(f64, f64)>,
+    limit_ldu: f64,
+    float_strips: Option<Vec<Rect>>,
+    cover: RefCell<Cover>,
 }
 
-fn region_values(region: &PlanRegion, piece: &LaidPiece) -> Vec<f64> {
+impl ReachArea {
+    fn float_reach(&self, tables: &[Rect], bounds: &Rect) -> bool {
+        if self.float_strips.is_none() {
+            return false;
+        }
+        let mut cover = self.cover.borrow_mut();
+        if cover.uncovered(cover_rect(*bounds), 0.0) == UNDECIDED {
+            return false;
+        }
+        cover.pieces().iter().all(|left| {
+            tables.iter().all(|table| {
+                let clip = Rect {
+                    min_x: left.min_x.max(table.min_x),
+                    min_z: left.min_z.max(table.min_z),
+                    max_x: left.max_x.min(table.max_x),
+                    max_z: left.max_z.min(table.max_z),
+                };
+                !(clip.min_x < clip.max_x && clip.min_z < clip.max_z) || self.near_disk(&clip)
+            })
+        })
+    }
+
+    fn near_disk(&self, bounds: &Rect) -> bool {
+        let r = self.limit_ldu;
+        if r.partial_cmp(&0.0) != Some(Ordering::Greater) {
+            return false;
+        }
+        let size =
+            bounds.min_x.abs() + bounds.min_z.abs() + bounds.max_x.abs() + bounds.max_z.abs();
+        if (size + r).partial_cmp(&1.0e12) != Some(Ordering::Less) {
+            return false;
+        }
+        let r2 = r * r * (1.0 - HULL_SLACK);
+        let pad = f64::EPSILON * 8.0 * (size + r + 1.0);
+        let inside = |x: f64, z: f64, cx: f64, cz: f64| {
+            let dx = (x - cx).abs() + pad;
+            let dz = (z - cz).abs() + pad;
+            (dx * dx + dz * dz) * (1.0 + HULL_SLACK) <= r2
+        };
+        self.centres.iter().any(|&(cx, cz)| {
+            inside(bounds.min_x, bounds.min_z, cx, cz)
+                && inside(bounds.min_x, bounds.max_z, cx, cz)
+                && inside(bounds.max_x, bounds.min_z, cx, cz)
+                && inside(bounds.max_x, bounds.max_z, cx, cz)
+        })
+    }
+}
+
+struct ExactRegion {
+    lattice: Lattice,
+    tables: Vec<ExactRect>,
+    grown: Vec<ExactRect>,
+}
+
+struct Prepared<'a> {
+    region: &'a PlanRegion,
+    pieces: &'a [LaidPiece],
+    exact: OnceCell<ExactRegion>,
+    exact_reach: OnceCell<ExactReach>,
+    float_grown: Option<Vec<Rect>>,
+    grown_cover: RefCell<Cover>,
+    reach: Option<ReachArea>,
+    measurable: bool,
+}
+
+fn cover_rect(rect: Rect) -> CoverRect {
+    CoverRect {
+        min_x: rect.min_x,
+        min_z: rect.min_z,
+        max_x: rect.max_x,
+        max_z: rect.max_z,
+    }
+}
+
+fn grown_float(rect: Rect, by: f64) -> Option<Rect> {
+    let grown = certified_cover(cover_rect(rect), by)?;
+    Some(Rect {
+        min_x: grown.min_x,
+        min_z: grown.min_z,
+        max_x: grown.max_x,
+        max_z: grown.max_z,
+    })
+}
+
+impl<'a> Prepared<'a> {
+    fn new(region: &'a PlanRegion, pieces: &'a [LaidPiece]) -> Prepared<'a> {
+        let float_grown: Option<Vec<Rect>> = region
+            .tables
+            .iter()
+            .map(|&table| grown_float(table, region.overhang_ldu))
+            .collect();
+        let reach = region.reach.as_ref().map(|reach| {
+            let strips = reach
+                .free
+                .iter()
+                .map(|edge| match edge.along {
+                    Axis::X => (
+                        Rect {
+                            min_x: edge.from,
+                            min_z: edge.line,
+                            max_x: edge.to,
+                            max_z: edge.line,
+                        },
+                        Axis::X,
+                    ),
+                    Axis::Z => (
+                        Rect {
+                            min_x: edge.line,
+                            min_z: edge.from,
+                            max_x: edge.line,
+                            max_z: edge.to,
+                        },
+                        Axis::Z,
+                    ),
+                })
+                .collect();
+            let centres = reach
+                .free
+                .iter()
+                .flat_map(|edge| match edge.along {
+                    Axis::X => [(edge.from, edge.line), (edge.to, edge.line)],
+                    Axis::Z => [(edge.line, edge.from), (edge.line, edge.to)],
+                })
+                .collect();
+            let float_strips: Option<Vec<Rect>> = reach
+                .free
+                .iter()
+                .map(|edge| {
+                    let band = match edge.along {
+                        Axis::X => Rect {
+                            min_x: edge.from,
+                            min_z: edge.line,
+                            max_x: edge.to,
+                            max_z: edge.line,
+                        },
+                        Axis::Z => Rect {
+                            min_x: edge.line,
+                            min_z: edge.from,
+                            max_x: edge.line,
+                            max_z: edge.to,
+                        },
+                    };
+                    let grown = grown_float(band, reach.limit_ldu)?;
+                    Some(match edge.along {
+                        Axis::X => Rect {
+                            min_x: edge.from,
+                            max_x: edge.to,
+                            ..grown
+                        },
+                        Axis::Z => Rect {
+                            min_z: edge.from,
+                            max_z: edge.to,
+                            ..grown
+                        },
+                    })
+                })
+                .collect();
+            ReachArea {
+                strips,
+                centres,
+                limit_ldu: reach.limit_ldu,
+                cover: RefCell::new(Cover::new(
+                    float_strips
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|&strip| cover_rect(strip))
+                        .collect(),
+                )),
+                float_strips,
+            }
+        });
+        Prepared {
+            region,
+            pieces,
+            exact: OnceCell::new(),
+            exact_reach: OnceCell::new(),
+            grown_cover: RefCell::new(Cover::new(
+                float_grown
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|&table| cover_rect(table))
+                    .collect(),
+            )),
+            float_grown,
+            reach,
+            measurable: !region.tables.is_empty() && region.tables.iter().all(Rect::finite),
+        }
+    }
+
+    fn exact(&self) -> &ExactRegion {
+        self.exact.get_or_init(|| {
+            let region = self.region;
+            let lattice = Lattice::of(region_values(region, self.pieces));
+            let tables: Vec<ExactRect> = region
+                .tables
+                .iter()
+                .map(|&table| exact_rect(&lattice, table))
+                .collect();
+            let by = lattice.int(region.overhang_ldu);
+            let grown = tables
+                .iter()
+                .map(|table| ExactRect {
+                    min_x: &table.min_x - &by,
+                    min_z: &table.min_z - &by,
+                    max_x: &table.max_x + &by,
+                    max_z: &table.max_z + &by,
+                })
+                .collect();
+            ExactRegion {
+                lattice,
+                tables,
+                grown,
+            }
+        })
+    }
+
+    fn clear_on_tables(&self, hull: &Hull) -> bool {
+        self.float_grown.as_ref().is_some_and(|grown| {
+            grown.iter().any(|table| {
+                table.min_x <= hull.x.lo()
+                    && hull.x.hi() <= table.max_x
+                    && table.min_z <= hull.z.lo()
+                    && hull.z.hi() <= table.max_z
+            }) || self.grown_cover.borrow_mut().uncovered(
+                CoverRect {
+                    min_x: hull.x.lo(),
+                    min_z: hull.z.lo(),
+                    max_x: hull.x.hi(),
+                    max_z: hull.z.hi(),
+                },
+                0.0,
+            ) == 0
+        })
+    }
+
+    fn in_reach(&self, bounds: &Rect) -> bool {
+        self.reach.as_ref().is_none_or(|reach| {
+            reach.float_strips.as_ref().is_some_and(|strips| {
+                strips.iter().any(|strip| strip.contains(bounds))
+                    || reach.cover.borrow_mut().uncovered(cover_rect(*bounds), 0.0) == 0
+            }) || reach.near_disk(bounds)
+                || reach.float_reach(&self.region.tables, bounds)
+        })
+    }
+
+    fn exact_reach(&self) -> &ExactReach {
+        self.exact_reach.get_or_init(|| {
+            let exact = self.exact();
+            let reach = self.reach.as_ref();
+            let Some(reach) = reach else {
+                return ExactReach {
+                    strips: Vec::new(),
+                    centres: Vec::new(),
+                    radius: BigInt::from(0),
+                };
+            };
+            let radius = exact.lattice.int(reach.limit_ldu);
+            let strips = reach
+                .strips
+                .iter()
+                .map(|(band, along)| {
+                    let edge = exact_rect(&exact.lattice, *band);
+                    match along {
+                        Axis::X => ExactRect {
+                            min_z: &edge.min_z - &radius,
+                            max_z: &edge.max_z + &radius,
+                            ..edge
+                        },
+                        Axis::Z => ExactRect {
+                            min_x: &edge.min_x - &radius,
+                            max_x: &edge.max_x + &radius,
+                            ..edge
+                        },
+                    }
+                })
+                .collect();
+            let centres = reach
+                .centres
+                .iter()
+                .map(|&(x, z)| (exact.lattice.int(x), exact.lattice.int(z)))
+                .collect();
+            ExactReach {
+                strips,
+                centres,
+                radius,
+            }
+        })
+    }
+
+    fn out_of_reach(&self, bounds: &Rect) -> bool {
+        if self.reach.is_none() {
+            return false;
+        }
+        let exact = self.exact();
+        let reach = self.exact_reach();
+        uncovered_areas(&exact_rect(&exact.lattice, *bounds), &reach.strips)
+            .iter()
+            .any(|piece| {
+                exact.tables.iter().any(|table| {
+                    overlaps(table, piece) && {
+                        let clip = clipped(piece, table);
+                        has_area(&clip) && !disks_cover(&clip, &reach.centres, &reach.radius)
+                    }
+                })
+            })
+    }
+}
+
+struct ExactReach {
+    strips: Vec<ExactRect>,
+    centres: Vec<(BigInt, BigInt)>,
+    radius: BigInt,
+}
+
+#[derive(Clone, Copy)]
+struct Hull {
+    x: Real,
+    z: Real,
+}
+
+fn turns() -> &'static [(Real, Real); 16] {
+    static TURNS: OnceLock<[(Real, Real); 16]> = OnceLock::new();
+    TURNS.get_or_init(|| std::array::from_fn(|k| turn(k as i64)))
+}
+
+fn turned(heading: i64) -> (Real, Real) {
+    turns()[normalize_heading(heading) as usize]
+}
+
+fn turn(heading: i64) -> (Real, Real) {
+    let w = Real::exact(2.0).sqrt();
+    let cos_eighth = Real::exact(2.0).plus(w).sqrt().scale(0.5);
+    let sin_eighth = Real::exact(2.0).minus(w).sqrt().scale(0.5);
+    let half = Real::exact(0.5).sqrt();
+    let k = normalize_heading(heading);
+    let (c, s) = match k % QUARTER_TURN {
+        0 => (Real::ONE, Real::ZERO),
+        1 => (cos_eighth, sin_eighth),
+        2 => (half, half),
+        _ => (sin_eighth, cos_eighth),
+    };
+    match k / QUARTER_TURN {
+        0 => (c, s),
+        1 => (s.negated(), c),
+        2 => (c.negated(), s.negated()),
+        _ => (s, c.negated()),
+    }
+}
+
+const HULL_SLACK: f64 = 1.0e-9;
+
+#[derive(Clone, Copy)]
+struct FloatTurn {
+    c: f64,
+    s: f64,
+}
+
+fn float_turn(heading: i64) -> FloatTurn {
+    let (c, s) = turned(heading);
+    FloatTurn {
+        c: c.mid(),
+        s: s.mid(),
+    }
+}
+
+fn studs_float(position: &[i64; 8]) -> (f64, f64, f64) {
+    let mut x = 0.0;
+    let mut z = 0.0;
+    let mut size = 0.0;
+    for (power, &coefficient) in position.iter().enumerate() {
+        if coefficient == 0 {
+            continue;
+        }
+        let turn = float_turn(power as i64);
+        let amount = coefficient as f64 * STUD_LDU as f64;
+        x += amount * turn.c;
+        z += amount * turn.s;
+        size += amount.abs();
+    }
+    (x, z, size)
+}
+
+fn local_bounds(outline: &Outline, heading: i64) -> Rect {
+    let turn = float_turn(heading);
+    let unit = outline.units_per_ldu as f64;
+    let mut bound = Rect {
+        min_x: f64::INFINITY,
+        min_z: f64::INFINITY,
+        max_x: f64::NEG_INFINITY,
+        max_z: f64::NEG_INFINITY,
+    };
+    for &[px, pz] in &outline.points {
+        let lx = px as f64 / unit;
+        let lz = pz as f64 / unit;
+        let x = lx * turn.c - lz * turn.s;
+        let z = lx * turn.s + lz * turn.c;
+        bound.min_x = bound.min_x.min(x);
+        bound.min_z = bound.min_z.min(z);
+        bound.max_x = bound.max_x.max(x);
+        bound.max_z = bound.max_z.max(z);
+    }
+    bound
+}
+
+fn hull(outline: &Outline, local: &Rect, pose: &Pose16) -> Hull {
+    let (ox, oz, size) = studs_float(&pose.position);
+    let reach = local.min_x.abs() + local.max_x.abs() + local.min_z.abs() + local.max_z.abs();
+    let slack = HULL_SLACK * (1.0 + size + reach) + (outline.points.len() as f64) * f64::EPSILON;
+    Hull {
+        x: Real::between(ox + local.min_x - slack, ox + local.max_x + slack),
+        z: Real::between(oz + local.min_z - slack, oz + local.max_z + slack),
+    }
+}
+
+fn region_values(region: &PlanRegion, pieces: &[LaidPiece]) -> Vec<f64> {
     let mut values = Vec::new();
     values.extend(region.room.values());
-    values.extend(piece.bounds.values());
     for rect in region.tables.iter().chain(&region.obstacles) {
         values.extend(rect.values());
     }
@@ -1144,14 +1339,152 @@ fn region_values(region: &PlanRegion, piece: &LaidPiece) -> Vec<f64> {
             values.extend([edge.line, edge.from, edge.to]);
         }
     }
+    for piece in pieces {
+        values.extend(piece.bounds.values());
+    }
     values
 }
 
-fn measurable(region: &PlanRegion, piece: &LaidPiece) -> bool {
-    !region.tables.is_empty() && piece.bounds.finite() && region.tables.iter().all(Rect::finite)
+struct Locals {
+    bounds: Vec<[Option<Rect>; 16]>,
 }
 
-pub fn laid_piece_findings(region: &PlanRegion, outline: &Outline, piece: &LaidPiece) -> u32 {
+impl Locals {
+    fn new(outlines: usize) -> Locals {
+        Locals {
+            bounds: vec![[None; 16]; outlines],
+        }
+    }
+
+    fn bound(&mut self, index: usize, outline: &Outline, heading: i64) -> Rect {
+        let turn = normalize_heading(heading) as usize;
+        let slot = &mut self.bounds[index][turn];
+        *slot.get_or_insert_with(|| local_bounds(outline, heading))
+    }
+}
+
+fn rational_along(position: &[i64; 8], axis: Axis) -> bool {
+    let [_, c1, c2, c3, _, c5, c6, c7] = *position;
+    match axis {
+        Axis::X => c1 == c7 && c2 == c6 && c3 == c5,
+        Axis::Z => c3 == -c5 && c2 == -c6 && c1 == -c7,
+    }
+}
+
+fn exact_ldu(position: &[i64; 8], axis: Axis) -> Option<f64> {
+    if !rational_along(position, axis) {
+        return None;
+    }
+    let whole = if axis == Axis::X {
+        position[0]
+    } else {
+        position[4]
+    };
+    let ldu = whole.checked_mul(i64::from(STUD_LDU))?;
+    (ldu.unsigned_abs() < (1 << 52)).then_some(ldu as f64)
+}
+
+fn end_float(position: &[i64; 8], axis: Axis) -> (f64, f64) {
+    let (x, z, size) = studs_float(position);
+    let slack = HULL_SLACK * (1.0 + size);
+    (if axis == Axis::X { x } else { z }, slack)
+}
+
+fn fast_end_on(end: &Pose16, seam: &Edge) -> Option<bool> {
+    let (across, along) = axes(seam.along);
+    if !normal_to(normalize_heading(end.heading), seam.along) {
+        return Some(false);
+    }
+    if !rational_along(&end.position, across) {
+        return Some(false);
+    }
+    let line = exact_ldu(&end.position, across)?;
+    if line != seam.line {
+        return Some(false);
+    }
+    let (at, slack) = end_float(&end.position, along);
+    if let Some(exact) = exact_ldu(&end.position, along) {
+        return Some(seam.from <= exact && exact <= seam.to);
+    }
+    if at - slack > seam.from && at + slack < seam.to {
+        Some(true)
+    } else if at + slack < seam.from || at - slack > seam.to {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn fast_seams(
+    prepared: &Prepared,
+    outline: &Outline,
+    piece: &LaidPiece,
+    hull: &Hull,
+) -> Option<bool> {
+    if !(hull.x.is_bounded() && hull.z.is_bounded()) {
+        return None;
+    }
+    for seam in &prepared.region.seams {
+        let (along, across) = match seam.along {
+            Axis::X => (hull.x, hull.z),
+            Axis::Z => (hull.z, hull.x),
+        };
+        if across.hi() <= seam.line
+            || seam.line <= across.lo()
+            || along.hi() <= seam.from
+            || seam.to <= along.lo()
+        {
+            continue;
+        }
+        let mut joint = false;
+        for end in &outline.ends {
+            if fast_end_on(&compose_pose16(&piece.pose, end), seam)? {
+                joint = true;
+                break;
+            }
+        }
+        if joint {
+            continue;
+        }
+        let (low, high) = match seam.along {
+            Axis::X => (hull.x.lo(), hull.x.hi()),
+            Axis::Z => (hull.z.lo(), hull.z.hi()),
+        };
+        if !(seam.from <= low && high <= seam.to) {
+            return None;
+        }
+        let mut below = false;
+        let mut above = false;
+        for index in 0..outline.points.len() {
+            let (at, slack) = vertex_across(outline, piece, index, seam.along);
+            below |= at < seam.line - slack;
+            above |= at > seam.line + slack;
+        }
+        if !(below && above) {
+            return None;
+        }
+        return Some(true);
+    }
+    Some(false)
+}
+
+fn vertex_across(outline: &Outline, piece: &LaidPiece, index: usize, along: Axis) -> (f64, f64) {
+    let (ox, oz, size) = studs_float(&piece.pose.position);
+    let turn = float_turn(piece.pose.heading);
+    let unit = outline.units_per_ldu as f64;
+    let [px, pz] = outline.points[index];
+    let lx = px as f64 / unit;
+    let lz = pz as f64 / unit;
+    let value = match along {
+        Axis::X => oz + lx * turn.s + lz * turn.c,
+        Axis::Z => ox + lx * turn.c - lz * turn.s,
+    };
+    let slack = HULL_SLACK * (1.0 + size + lx.abs() + lz.abs());
+    (value, slack)
+}
+
+fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &mut Locals) -> u32 {
+    let region = prepared.region;
     if !region.room.overlaps(&piece.bounds) {
         return 0;
     }
@@ -1162,30 +1495,53 @@ pub fn laid_piece_findings(region: &PlanRegion, outline: &Outline, piece: &LaidP
     if region.obstacles.iter().any(|o| o.overlaps(&piece.bounds)) {
         found |= OVER_OBSTACLE;
     }
-    if !measurable(region, piece) {
+    if !prepared.measurable || !piece.bounds.finite() {
         return found | OVER_OBSTACLE;
     }
     if !outline.coherent() || outline.points.is_empty() {
         return found;
     }
-    let lattice = Lattice::of(region_values(region, piece));
-    let posed = Posed::new(outline, &piece.pose, &lattice);
-    if posed.off_tables(region) {
-        found |= if posed.entirely_off(region) {
-            OFF_TABLES
-        } else {
-            OVERHANGS_TABLES
-        };
+    let local = locals.bound(piece.outline, outline, piece.pose.heading);
+    let surveyed = hull(outline, &local, &piece.pose);
+    let seam_fast = fast_seams(prepared, outline, piece, &surveyed);
+    let on_tables =
+        surveyed.x.is_bounded() && surveyed.z.is_bounded() && prepared.clear_on_tables(&surveyed);
+    let seam_free = seam_fast.is_some();
+    if on_tables {
+        found |= MEETS_TABLE;
     }
-    if region.seams.iter().any(|seam| posed.crosses(seam)) {
+    if seam_fast == Some(true) {
         found |= CROSSES_SEAM;
     }
-    if let Some(reach) = &region.reach {
-        if out_of_reach(&lattice, region, reach, &piece.bounds) {
-            found |= OUT_OF_REACH;
+    if !(on_tables && seam_free) {
+        let posed = Posed::new(outline, &piece.pose, &prepared.exact().lattice);
+        if !on_tables && posed.off_tables(prepared) {
+            found |= if posed.entirely_off(prepared) {
+                OFF_TABLES
+            } else {
+                OVERHANGS_TABLES | MEETS_TABLE
+            };
+        } else if !on_tables && !posed.entirely_off(prepared) {
+            found |= MEETS_TABLE;
+        }
+        if !seam_free && region.seams.iter().any(|seam| posed.crosses(seam)) {
+            found |= CROSSES_SEAM;
         }
     }
+    if !prepared.in_reach(&piece.bounds) && prepared.out_of_reach(&piece.bounds) {
+        found |= OUT_OF_REACH;
+    }
     found
+}
+
+pub fn laid_piece_findings(region: &PlanRegion, outline: &Outline, piece: &LaidPiece) -> u32 {
+    let mut locals = Locals::new(piece.outline + 1);
+    findings(
+        &Prepared::new(region, std::slice::from_ref(piece)),
+        outline,
+        piece,
+        &mut locals,
+    )
 }
 
 pub fn laid_findings(
@@ -1193,12 +1549,63 @@ pub fn laid_findings(
     outlines: &[Outline],
     pieces: &[LaidPiece],
 ) -> Option<Vec<u32>> {
+    let prepared: Vec<Prepared> = regions
+        .iter()
+        .map(|region| Prepared::new(region, pieces))
+        .collect();
+    let mut locals = Locals::new(outlines.len());
     pieces
         .iter()
         .map(|piece| {
             let outline = outlines.get(piece.outline)?;
-            Some(regions.iter().fold(0, |all, region| {
-                all | laid_piece_findings(region, outline, piece)
+            Some(prepared.iter().fold(0, |all, region| {
+                all | findings(region, outline, piece, &mut locals)
+            }))
+        })
+        .collect()
+}
+
+pub fn laid_seams(
+    regions: &[PlanRegion],
+    outlines: &[Outline],
+    pieces: &[LaidPiece],
+) -> Option<Vec<u32>> {
+    let prepared: Vec<Prepared> = regions
+        .iter()
+        .map(|region| Prepared::new(region, pieces))
+        .collect();
+    let mut out = Vec::new();
+    for piece in pieces {
+        let outline = outlines.get(piece.outline)?;
+        let readable = outline.coherent() && !outline.points.is_empty();
+        for region in &prepared {
+            let posed = readable.then(|| Posed::new(outline, &piece.pose, &region.exact().lattice));
+            for seam in &region.region.seams {
+                out.push(posed.as_ref().map_or(0, |posed| {
+                    (if posed.crosses(seam) { SEAM_CROSSED } else { 0 })
+                        | (if posed.joint_on_seam(seam) {
+                            SEAM_JOINED
+                        } else {
+                            0
+                        })
+                }));
+            }
+        }
+    }
+    Some(out)
+}
+
+pub fn laid_reach(regions: &[PlanRegion], pieces: &[LaidPiece]) -> Vec<u32> {
+    let prepared: Vec<Prepared> = regions
+        .iter()
+        .map(|region| Prepared::new(region, pieces))
+        .collect();
+    pieces
+        .iter()
+        .map(|piece| {
+            u32::from(prepared.iter().any(|region| {
+                !piece.bounds.finite()
+                    || (!region.in_reach(&piece.bounds) && region.out_of_reach(&piece.bounds))
             }))
         })
         .collect()
@@ -1209,7 +1616,7 @@ mod tests {
     use super::*;
     use brick_math::zeta16::ZERO;
 
-    const UNIT: i64 = OUTLINE_UNITS_PER_LDU;
+    const UNIT: i64 = 1 << 10;
 
     fn rect(min_x: f64, min_z: f64, max_x: f64, max_z: f64) -> Rect {
         Rect {
@@ -1225,6 +1632,7 @@ mod tests {
         let l = length * UNIT;
         let t = tab * UNIT;
         Outline {
+            units_per_ldu: UNIT,
             points: vec![[-t, -w], [l + t, -w], [l + t, w], [-t, w]],
             edges: (0..4)
                 .map(|i| OutlineEdge {
@@ -1291,12 +1699,12 @@ mod tests {
                 },
             )
         };
-        assert_eq!(findings(at(60, 100, 0)), 0);
-        assert_eq!(findings(at(92, 100, 0)), CROSSES_SEAM);
-        assert_eq!(findings(at(84, 100, 0)), 0);
-        assert_eq!(findings(at(60, 50, 0)), OVERHANGS_TABLES);
+        assert_eq!(findings(at(60, 100, 0)), MEETS_TABLE);
+        assert_eq!(findings(at(92, 100, 0)), CROSSES_SEAM | MEETS_TABLE);
+        assert_eq!(findings(at(84, 100, 0)), MEETS_TABLE);
+        assert_eq!(findings(at(60, 50, 0)), OVERHANGS_TABLES | MEETS_TABLE);
         assert_eq!(findings(at(60, 20, 0)), OFF_TABLES);
-        assert_eq!(findings(at(60, 125, 0)), OVER_OBSTACLE);
+        assert_eq!(findings(at(60, 125, 0)), OVER_OBSTACLE | MEETS_TABLE);
         assert_eq!(findings(at(60, 0, 0)), OFF_TABLES | CROSSES_PLAN_EDGE);
     }
 
@@ -1310,7 +1718,10 @@ mod tests {
             pose: Pose16::new([150, 0, 0, 0, 100, 0, 0, 0], HALF_ORDER),
             bounds: rect(2680.0, 1940.0, 3008.0, 2060.0),
         };
-        assert_eq!(laid_piece_findings(&region, &tabbed, &facing_off), 0);
+        assert_eq!(
+            laid_piece_findings(&region, &tabbed, &facing_off),
+            MEETS_TABLE
+        );
         let plain = straight(320, 60, 0);
         let diagonal = at(60, 52, 2);
         let turned = laid_piece_findings(
@@ -1321,7 +1732,7 @@ mod tests {
                 ..diagonal
             },
         );
-        assert_eq!(turned, OVERHANGS_TABLES);
+        assert_eq!(turned, OVERHANGS_TABLES | MEETS_TABLE);
     }
 
     #[test]
@@ -1339,7 +1750,7 @@ mod tests {
                     pose: Pose16::new(origin, heading),
                     bounds: rect(1000.0, 1300.0, 2000.0, 2300.0),
                 };
-                let lattice = Lattice::of(region_values(&region, &piece));
+                let lattice = Lattice::of(region_values(&region, std::slice::from_ref(&piece)));
                 let posed = Posed::new(&outline, &piece.pose, &lattice);
                 for vertex in &posed.vertices {
                     let exact = &vertex.exact;
@@ -1355,7 +1766,7 @@ mod tests {
                 }
                 assert_eq!(
                     laid_piece_findings(&region, &outline, &piece),
-                    0,
+                    MEETS_TABLE,
                     "heading {heading} at {origin:?}"
                 );
                 let low = LaidPiece {
@@ -1379,6 +1790,29 @@ mod tests {
     }
 
     #[test]
+    fn reach_disks_decide_a_circumcentre_that_is_no_dyadic_to_one_unit() {
+        let k = BigInt::from(1) << 58u32;
+        let centres = vec![
+            (BigInt::from(0), BigInt::from(0)),
+            (5 * &k, k.clone()),
+            (2 * &k, 4 * &k),
+        ];
+        let area = ExactRect {
+            min_x: 2 * &k,
+            min_z: k.clone(),
+            max_x: 3 * &k,
+            max_z: 2 * &k,
+        };
+        let nine_squared: BigInt = 65 * &k * &k;
+        let mut radius: BigInt = (&nine_squared / 9u32).sqrt();
+        while 9 * &radius * &radius < nine_squared {
+            radius += 1;
+        }
+        assert!(disks_cover(&area, &centres, &radius));
+        assert!(!disks_cover(&area, &centres, &(&radius - 1)));
+    }
+
+    #[test]
     fn a_piece_over_an_obstacle_or_beyond_reach_reads_so() {
         let outline = straight(320, 60, 0);
         let mut region = two_tables(0.0);
@@ -1397,7 +1831,7 @@ mod tests {
         };
         assert_eq!(
             laid_piece_findings(&region, &outline, &beside_obstacle),
-            OUT_OF_REACH
+            OUT_OF_REACH | MEETS_TABLE
         );
         let on_obstacle = LaidPiece {
             bounds: rect(1100.0, 2440.0, 1420.0, 2560.0),
@@ -1405,12 +1839,15 @@ mod tests {
         };
         assert_eq!(
             laid_piece_findings(&region, &outline, &on_obstacle),
-            OVER_OBSTACLE | OUT_OF_REACH
+            OVER_OBSTACLE | OUT_OF_REACH | MEETS_TABLE
         );
         let in_reach = LaidPiece {
             bounds: rect(1200.0, 1040.0, 1520.0, 1160.0),
             ..at(60, 55, 0)
         };
-        assert_eq!(laid_piece_findings(&region, &outline, &in_reach), 0);
+        assert_eq!(
+            laid_piece_findings(&region, &outline, &in_reach),
+            MEETS_TABLE
+        );
     }
 }

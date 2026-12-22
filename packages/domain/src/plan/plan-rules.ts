@@ -1,6 +1,5 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
 import type { Reason } from "@brr/schema/outcome";
-import { ExactFrame, exactGrown, exactUncovered } from "./exact-rect.ts";
 import type { PlanDelta } from "./plan-delta.ts";
 import {
   HELD_OFF,
@@ -49,15 +48,22 @@ import type { PlacedRealElements, RealElementsRuleId } from "./real-element-issu
 import { realElementsIssueCount, realElementsIssues } from "./real-element-issues.ts";
 import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.ts";
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
-import { ReachScratch, reachContext, reachFails, type ReachContext } from "./plan-reach.ts";
+import { reachContext, type ReachContext } from "./plan-reach.ts";
+import { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "../kernel-track-plan.ts";
+import {
+  PLAN_MEETS_TABLE,
+  PLAN_SEAM_CROSSED,
+  PLAN_SEAM_JOINED,
+  PLAN_TRACK_CROSSES_SEAM,
+  PLAN_TRACK_OFF_TABLES,
+  PLAN_TRACK_OVERHANGS,
+} from "../layout-kernel.ts";
 import { NO_ROW, notHeld, type PlanRows } from "./plan-rows.ts";
 import { RECT_FLOATS, type PlanShape } from "./plan-shape.ts";
 import { joinedTables, topOfEachTable } from "./table-tops.ts";
 import {
   ALONG_X,
-  ALONG_Z,
   EDGE_AXIS,
-  EDGE_FLOATS,
   EDGE_FROM,
   EDGE_LINE,
   EDGE_TO,
@@ -340,24 +346,6 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
   return issues;
 }
 
-const frameValues: number[] = [];
-
-function pushRectValues(rect: LduRect): void {
-  frameValues.push(rect.minX, rect.minZ, rect.maxX, rect.maxZ);
-}
-
-function frameFor(box: LduRect, tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
-  frameValues.length = 0;
-  pushRectValues(box);
-  return frameWithTables(tables, extra);
-}
-
-function frameWithTables(tables: ReadonlyArray<LduRect>, extra: number): ExactFrame {
-  for (const table of tables) pushRectValues(table);
-  frameValues.push(extra);
-  return new ExactFrame(frameValues);
-}
-
 function isFiniteRect(rect: LduRect): boolean {
   return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
 }
@@ -521,8 +509,6 @@ export class CoverageScratch {
   deltaRegions = 0;
   deltaCount = 0;
   deltaEntry = -1;
-  deltaOutlines = false;
-  outlineAhead = FIT_UNKNOWN;
 
   deltaEntryOf(row: number, entry: number, box: Float64Array): void {
     if (this.deltaRegions === 0) return;
@@ -539,7 +525,6 @@ export class CoverageScratch {
   occupancy = new Float64Array(INITIAL_PIECE_FLOATS);
   footing = new Float64Array(INITIAL_PIECE_FLOATS);
   readonly overhang = new Float64Array(1);
-  readonly reach = new ReachScratch();
 
   prefetch(ctx: PlanRegionContext, rows: PlanRows): void {
     prefetchRowFits(ctx, rows, this);
@@ -568,8 +553,6 @@ export class CoverageScratch {
   }
 
   dropPrefetch(): void {
-    this.deltaOutlines = false;
-    this.outlineAhead = FIT_UNKNOWN;
     this.fitCoverage = null;
     this.fitBoxes = null;
     this.deltaRegions = 0;
@@ -869,100 +852,10 @@ function crossesSeam(
   return below && above;
 }
 
-const outlineBox = new Float64Array(BOX_STRIDE);
-const seamSides = new Float64Array(2 * RECT_STRIDE);
+const OFF_TABLE_FLAGS = PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES;
 
-const tableEdge = new Float64Array(EDGE_FLOATS);
-const tabClip = new Float64Array(RECT_STRIDE);
-const clippedPiece = new Float64Array(RECT_STRIDE);
-const TAB_MIN_X = 0;
-const TAB_MIN_Z = 1;
-const TAB_MAX_X = 2;
-const TAB_MAX_Z = 3;
-
-function excuseTabs(
-  outline: TrackOutline,
-  axis: number,
-  line: number,
-  from: number,
-  to: number,
-): void {
-  const alongX = axis === ALONG_X;
-  const acrossMin = alongX ? outline.minZ : outline.minX;
-  const acrossMax = alongX ? outline.maxZ : outline.maxX;
-  const alongMin = alongX ? outline.minX : outline.minZ;
-  const alongMax = alongX ? outline.maxX : outline.maxZ;
-  if (!(acrossMin < line && line < acrossMax && alongMin < to && from < alongMax)) return;
-  tableEdge[EDGE_AXIS] = axis;
-  tableEdge[EDGE_LINE] = line;
-  tableEdge[EDGE_FROM] = from;
-  tableEdge[EDGE_TO] = to;
-  const facing = outline.endFacingOff(tableEdge, 0);
-  if (facing === 0) return;
-  const slot = alongX ? (facing > 0 ? TAB_MAX_Z : TAB_MIN_Z) : facing > 0 ? TAB_MAX_X : TAB_MIN_X;
-  const bound = tabClip[slot] ?? Number.NaN;
-  tabClip[slot] = facing > 0 ? Math.min(bound, line) : Math.max(bound, line);
-}
-
-function clipTabs(coverage: CoverageContext, outline: TrackOutline): void {
-  tabClip[TAB_MIN_X] = Number.NEGATIVE_INFINITY;
-  tabClip[TAB_MIN_Z] = Number.NEGATIVE_INFINITY;
-  tabClip[TAB_MAX_X] = Number.POSITIVE_INFINITY;
-  tabClip[TAB_MAX_Z] = Number.POSITIVE_INFINITY;
-  const tables = coverage.surfaceEdges;
-  for (let t = 0; t < tables.length; t += RECT_STRIDE) {
-    const minX = tables[t] ?? Number.NaN;
-    const minZ = tables[t + 1] ?? Number.NaN;
-    const maxX = tables[t + 2] ?? Number.NaN;
-    const maxZ = tables[t + 3] ?? Number.NaN;
-    excuseTabs(outline, ALONG_X, minZ, minX, maxX);
-    excuseTabs(outline, ALONG_X, maxZ, minX, maxX);
-    excuseTabs(outline, ALONG_Z, minX, minZ, maxZ);
-    excuseTabs(outline, ALONG_Z, maxX, minZ, maxZ);
-  }
-}
-
-function outlineOffTableExactly(coverage: CoverageContext, outline: TrackOutline): boolean {
-  const box = {
-    minX: Math.max(outline.minX, tabClip[TAB_MIN_X] ?? Number.NaN),
-    minZ: Math.max(outline.minZ, tabClip[TAB_MIN_Z] ?? Number.NaN),
-    maxX: Math.min(outline.maxX, tabClip[TAB_MAX_X] ?? Number.NaN),
-    maxZ: Math.min(outline.maxZ, tabClip[TAB_MAX_Z] ?? Number.NaN),
-  };
-  if (!(box.minX < box.maxX && box.minZ < box.maxZ)) return false;
-  const frame = frameFor(box, coverage.surfaces, coverage.reachLdu);
-  const grow = frame.of(coverage.reachLdu);
-  const pieces = exactUncovered(
-    frame.rect(box),
-    coverage.surfaces.map((table) => exactGrown(frame.rect(table), grow)),
-  );
-  return pieces.some((piece) => outline.meetsExactRect(piece, frame.shift));
-}
-
-function outlineOffTable(
-  coverage: CoverageContext,
-  outline: TrackOutline,
-  scratch: CoverageScratch,
-): boolean {
-  outlineBox[BOX_MIN_X] = outline.minX;
-  outlineBox[BOX_MIN_Z] = outline.minZ;
-  outlineBox[BOX_MAX_X] = outline.maxX;
-  outlineBox[BOX_MAX_Z] = outline.maxZ;
-  if (scratch.outlineAhead === FIT_COVERED) return false;
-  const pieces = uncoveredPieces(coverage, outlineBox, 0, scratch);
-  if (pieces === 0) return false;
-  clipTabs(coverage, outline);
-  if (pieces === UNDECIDED) return outlineOffTableExactly(coverage, outline);
-  const rects = scratch.pieces;
-  for (let p = 0; p < pieces; p++) {
-    const at = p * RECT_STRIDE;
-    clippedPiece[0] = Math.max(rects[at] ?? Number.NaN, tabClip[TAB_MIN_X] ?? Number.NaN);
-    clippedPiece[1] = Math.max(rects[at + 1] ?? Number.NaN, tabClip[TAB_MIN_Z] ?? Number.NaN);
-    clippedPiece[2] = Math.min(rects[at + 2] ?? Number.NaN, tabClip[TAB_MAX_X] ?? Number.NaN);
-    clippedPiece[3] = Math.min(rects[at + 3] ?? Number.NaN, tabClip[TAB_MAX_Z] ?? Number.NaN);
-    if (outline.meetsOpenRect(clippedPiece, 0)) return true;
-  }
-  return false;
+function outlineOffTable(coverage: CoverageContext, outline: TrackOutline): boolean {
+  return (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & OFF_TABLE_FLAGS) !== 0;
 }
 
 export function trackOffTables(
@@ -970,12 +863,11 @@ export function trackOffTables(
   box: Float64Array,
   offset: number,
   outline: TrackOutline,
-  scratch: CoverageScratch,
 ): boolean {
   return (
     placementInside(ctx, box, offset) &&
     fitArm(ctx.coverage, box, offset) === FIT_MEASURED &&
-    outlineOffTable(ctx.coverage, outline, scratch)
+    outlineOffTable(ctx.coverage, outline)
   );
 }
 
@@ -985,7 +877,10 @@ export function trackCrossesSeam(
   offset: number,
   outline: TrackOutline,
 ): boolean {
-  return placementInside(ctx, box, offset) && outlineCrossesAnySeam(ctx.seams, outline);
+  return (
+    placementInside(ctx, box, offset) &&
+    (outlinePlanFindings(outline, ctx.coverage, ctx.seams.edges) & PLAN_TRACK_CROSSES_SEAM) !== 0
+  );
 }
 
 export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
@@ -1009,55 +904,57 @@ export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: 
 function anyOutlineOffTable(
   coverage: CoverageContext,
   outlines: ReadonlyArray<TrackOutline>,
-  scratch: CoverageScratch,
 ): boolean {
   for (let k = 0; k < outlines.length; k++) {
     const outline = outlines[k];
-    if (outline !== undefined && outlineOffTable(coverage, outline, scratch)) return true;
+    if (outline !== undefined && outlineOffTable(coverage, outline)) return true;
   }
   return false;
 }
 
-function outlineCrossesSeam(seams: Float64Array, seam: number, outline: TrackOutline): boolean {
-  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-  const from = Math.max(
-    seams[seam + EDGE_FROM] ?? Number.NaN,
-    alongX ? outline.minX : outline.minZ,
+function outlineSeamFlags(coverage: CoverageContext, outline: TrackOutline, seams: Float64Array) {
+  return outlineSeamFindings(outline, coverage, seams);
+}
+
+function outlineCrossesSeam(
+  coverage: CoverageContext,
+  seams: Float64Array,
+  seam: number,
+  outline: TrackOutline,
+): boolean {
+  return (
+    ((outlineSeamFlags(coverage, outline, seams)[seam / SEAM_FLOATS] ?? 0) & PLAN_SEAM_CROSSED) !==
+    0
   );
-  const to = Math.min(seams[seam + EDGE_TO] ?? Number.NaN, alongX ? outline.maxX : outline.maxZ);
-  const acrossMin = alongX ? outline.minZ : outline.minX;
-  const acrossMax = alongX ? outline.maxZ : outline.maxX;
-  if (!(from < to && acrossMin < line && line < acrossMax)) return false;
-  if (outline.jointOnSeam(seams, seam)) return false;
-  const near = alongX ? 1 : 0;
-  const far = 1 - near;
-  seamSides[far] = from;
-  seamSides[near] = acrossMin;
-  seamSides[far + 2] = to;
-  seamSides[near + 2] = line;
-  seamSides[RECT_STRIDE + far] = from;
-  seamSides[RECT_STRIDE + near] = line;
-  seamSides[RECT_STRIDE + far + 2] = to;
-  seamSides[RECT_STRIDE + near + 2] = acrossMax;
-  return outline.meetsOpenRect(seamSides, 0) && outline.meetsOpenRect(seamSides, RECT_STRIDE);
 }
 
-function outlineCrossesAnySeam(seams: TableSeams, outline: TrackOutline): boolean {
-  const edges = seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (outlineCrossesSeam(edges, seam, outline)) return true;
-  }
-  return false;
+function outlineJoinsSeam(
+  coverage: CoverageContext,
+  seams: Float64Array,
+  seam: number,
+  outline: TrackOutline,
+): boolean {
+  return (
+    ((outlineSeamFlags(coverage, outline, seams)[seam / SEAM_FLOATS] ?? 0) & PLAN_SEAM_JOINED) !== 0
+  );
+}
+
+function outlineCrossesAnySeam(
+  coverage: CoverageContext,
+  seams: TableSeams,
+  outline: TrackOutline,
+): boolean {
+  return (outlinePlanFindings(outline, coverage, seams.edges) & PLAN_TRACK_CROSSES_SEAM) !== 0;
 }
 
 function anyOutlineCrossesAnySeam(
+  coverage: CoverageContext,
   seams: TableSeams,
   outlines: ReadonlyArray<TrackOutline>,
 ): boolean {
   for (let k = 0; k < outlines.length; k++) {
     const outline = outlines[k];
-    if (outline !== undefined && outlineCrossesAnySeam(seams, outline)) return true;
+    if (outline !== undefined && outlineCrossesAnySeam(coverage, seams, outline)) return true;
   }
   return false;
 }
@@ -1075,17 +972,15 @@ function rowReachFails(
   reach: ReachContext,
   rects: Float64Array,
   count: number,
-  scratch: CoverageScratch,
 ): boolean {
   const { coverage } = ctx;
-  return reachFails(reach, coverage.surfaceEdges, coverage.surfaces, rects, count, scratch.reach);
+  return rectsOutOfReach(coverage, reach, rects, count);
 }
 
 function obstaclesInTheWay(
   ctx: PlanRegionContext,
   rects: Float64Array,
   count: number,
-  scratch: CoverageScratch,
 ): ReadonlyArray<StandingObstacle> {
   const standing = ctx.reachStanding;
   if (standing === null || standing.obstacles.length === 0) return NO_STANDING_OBSTACLES;
@@ -1102,7 +997,6 @@ function obstaclesInTheWay(
       ),
       rects,
       count,
-      scratch,
     );
   if (failsAmong(NO_STANDING_OBSTACLES)) return NO_STANDING_OBSTACLES;
   let present: ReadonlyArray<StandingObstacle> = NO_STANDING_OBSTACLES;
@@ -1250,7 +1144,7 @@ export function heldPlanFacts(
         ? boxRect(box, 0, scratch.occupancy)
         : placedRects(shape.occupancy, heldAnchorX, heldAnchorZ, 0, scratch.occupancy);
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
-    if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) out.reach = true;
+    if (rowReachFails(ctx, reach, scratch.occupancy, rects)) out.reach = true;
   }
   return true;
 }
@@ -1288,11 +1182,7 @@ export function placementIssueCount(
   const footingCount = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
   if (arm !== FIT_MEASURED) count++;
   else if (outline !== null) {
-    if (scratch.deltaOutlines) {
-      scratch.outlineAhead = prefetchedFit(scratch, ctx.coverage, box, row);
-      if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
-      scratch.outlineAhead = FIT_UNKNOWN;
-    } else if (trackOffTables(ctx, box, offset, outline, scratch)) count++;
+    if (trackOffTables(ctx, box, offset, outline)) count++;
   } else {
     if (shape !== null && footingCount > 0) {
       const ahead = prefetchedFit(scratch, ctx.coverage, box, row);
@@ -1312,17 +1202,21 @@ export function placementIssueCount(
     } else if (carried.bodyBox !== null) {
       count += measuredFitIssueCount(ctx.coverage, carried.bodyBox, 0, scratch);
     }
-    if (carried !== null && anyOutlineOffTable(ctx.coverage, carried.outlines, scratch)) count++;
+    if (carried !== null && anyOutlineOffTable(ctx.coverage, carried.outlines)) count++;
   }
   const seamed = ctx.seams.edges.length > 0;
   if (outline !== null) {
-    if (seamed && outlineCrossesAnySeam(ctx.seams, outline)) count++;
+    if (seamed && outlineCrossesAnySeam(ctx.coverage, ctx.seams, outline)) count++;
   } else {
     if (shape !== null && seamed) {
       scratch.footing = placedRects(shape.footing, rows.labelA, rows.labelB, row, scratch.footing);
       if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) count++;
     }
-    if (carried !== null && seamed && anyOutlineCrossesAnySeam(ctx.seams, carried.outlines)) {
+    if (
+      carried !== null &&
+      seamed &&
+      anyOutlineCrossesAnySeam(ctx.coverage, ctx.seams, carried.outlines)
+    ) {
       count++;
     }
   }
@@ -1333,7 +1227,7 @@ export function placementIssueCount(
         ? boxRect(box, offset, scratch.occupancy)
         : placedRects(shape.occupancy, rows.labelA, rows.labelB, row, scratch.occupancy);
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
-    if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) count++;
+    if (rowReachFails(ctx, reach, scratch.occupancy, rects)) count++;
   }
   const facts = rows.facts;
   const at = row * FACT_STRIDE;
@@ -1349,7 +1243,6 @@ function cellsText(count: number): string {
 }
 
 const movedSeam = new Float64Array(SEAM_FLOATS);
-const moveScratch = new CoverageScratch();
 
 interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
@@ -1367,6 +1260,7 @@ function keepsConnectionsMoved(body: MovingBody, axis: number, move: number): bo
 }
 
 function clearedByMove(
+  coverage: CoverageContext,
   edges: Float64Array,
   axis: number,
   body: ReadonlyArray<TrackOutline>,
@@ -1376,7 +1270,7 @@ function clearedByMove(
     if (edges[seam + EDGE_AXIS] !== axis) continue;
     movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
     movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    if (body.some((outline) => outlineCrossesSeam(movedSeam, 0, outline))) return false;
+    if (body.some((outline) => outlineCrossesSeam(coverage, movedSeam, 0, outline))) return false;
   }
   return true;
 }
@@ -1401,7 +1295,7 @@ interface TablesNow {
 
 function offTablesNow(coverage: CoverageContext, body: MovingBody): TablesNow {
   return {
-    outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline, moveScratch)),
+    outlines: body.outlines.map((outline) => outlineOffTable(coverage, outline)),
     footing: body.footing !== null && footingOffTables(coverage, body.footing),
   };
 }
@@ -1417,7 +1311,7 @@ function staysOnTables(
   const footing = body.footing;
   if (footing !== null && !now.footing && footingOffTables(moved, footing)) return false;
   return body.outlines.every(
-    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline, moveScratch),
+    (outline, k) => now.outlines[k] === true || !outlineOffTable(moved, outline),
   );
 }
 
@@ -1454,6 +1348,7 @@ function linesApartStuds(lines: ReadonlyArray<number>, pitchStuds: number): numb
 }
 
 function seamLinesUnder(
+  coverage: CoverageContext,
   edges: Float64Array,
   axis: number,
   body: ReadonlyArray<TrackOutline>,
@@ -1465,8 +1360,8 @@ function seamLinesUnder(
     if (edges[seam + EDGE_AXIS] !== axis || lines.includes(line)) continue;
     const reaches = body.some(
       (outline) =>
-        outlineCrossesSeam(edges, seam, outline) ||
-        (withJoints && outline.jointOnSeam(edges, seam)),
+        outlineCrossesSeam(coverage, edges, seam, outline) ||
+        (withJoints && outlineJoinsSeam(coverage, edges, seam, outline)),
     );
     if (reaches) lines.push(line);
   }
@@ -1518,8 +1413,10 @@ function nearestMoves(
 function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): AxisMoves {
   const edges = ctx.seams.edges;
   const outlines = body.outlines;
-  const lines = seamLinesUnder(edges, axis, outlines, false);
-  const under = seamLinesUnder(edges, axis, outlines, true).filter((line) => line % STUD_LDU === 0);
+  const lines = seamLinesUnder(ctx.coverage, edges, axis, outlines, false);
+  const under = seamLinesUnder(ctx.coverage, edges, axis, outlines, true).filter(
+    (line) => line % STUD_LDU === 0,
+  );
   let square = 0;
   const across: number[] = [];
   for (const outline of outlines) {
@@ -1540,7 +1437,7 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
     apartStuds,
     pitchStuds,
     ...nearestMoves(ctx, axis, body, candidates, (move) =>
-      clearedByMove(edges, axis, outlines, move),
+      clearedByMove(ctx.coverage, edges, axis, outlines, move),
     ),
   };
 }
@@ -1766,7 +1663,7 @@ function outlineSeamIssue(
     "trackSeam",
     key,
     subject,
-    (seam) => outlines.some((outline) => outlineCrossesSeam(edges, seam, outline)),
+    (seam) => outlines.some((outline) => outlineCrossesSeam(ctx.coverage, edges, seam, outline)),
     (seam, sides) => seamMoveClause(ctx, seam, body, sides),
   );
 }
@@ -1796,11 +1693,9 @@ function outlineOffTableIssue(
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
   const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines, listScratch)) return null;
-  const entirelyOffTables = !coverage.surfaces.some((table) =>
-    outlines.some((outline) =>
-      outline.meetsOpenRect(Float64Array.of(table.minX, table.minZ, table.maxX, table.maxZ), 0),
-    ),
+  if (!anyOutlineOffTable(coverage, outlines)) return null;
+  const entirelyOffTables = !outlines.some(
+    (outline) => (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & PLAN_MEETS_TABLE) !== 0,
   );
   const limit = `${region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
@@ -2013,8 +1908,8 @@ export function placementIssues(
           )
         : placedShapeRects(shape.occupancy, anchor, scratch.occupancy);
     const rects = shape === null ? 1 : shape.occupancy.length / RECT_FLOATS;
-    if (rowReachFails(ctx, reach, scratch.occupancy, rects, scratch)) {
-      const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects, scratch);
+    if (rowReachFails(ctx, reach, scratch.occupancy, rects)) {
+      const inTheWay = obstaclesInTheWay(ctx, scratch.occupancy, rects);
       const outOfReach = issue(
         "reach",
         [key],

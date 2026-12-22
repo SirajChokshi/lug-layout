@@ -4,7 +4,15 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_MEETINGS, PlanDelta, emptyFacts, type PlanIssue, type TrackOutline } from "@brr/domain";
+import {
+  NO_MEETINGS,
+  outlinePlanFindings,
+  PlanDelta,
+  PLAN_MEETS_TABLE,
+  emptyFacts,
+  type PlanIssue,
+  type TrackOutline,
+} from "@brr/domain";
 import { chunkKey, mmFromLdu, pose16, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -553,10 +561,18 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     const besideTheJoiner = carriedIn(ABUTTING, { ...run, body: beyond, footing: beyond });
     const [straight] = besideTheJoiner.outlines;
     expect(
-      straight?.meetsOpenRect(
-        Float64Array.of(beyond.minX, beyond.minZ, beyond.maxX, beyond.maxZ),
-        0,
-      ),
+      straight &&
+        (outlinePlanFindings(
+          straight,
+          {
+            surfaceEdges: Float64Array.of(beyond.minX, beyond.minZ, beyond.maxX, beyond.maxZ),
+            reachLdu: 0,
+            kernel: { kernel },
+          },
+          new Float64Array(0),
+        ) &
+          PLAN_MEETS_TABLE) !==
+          0,
     ).toBe(true);
     expect([
       outlineRows(carriedIn(ABUTTING, { ...run, body: astride, footing: astride })),

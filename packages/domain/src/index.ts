@@ -698,10 +698,19 @@ export {
   PLAN_TRACK_OUT_OF_REACH,
   PLAN_TRACK_CROSSES_PLAN_EDGE,
   type KernelPlanOutline,
-  type KernelPlanPiece,
+  PLAN_ASK_FINDINGS,
+  PLAN_ASK_SEAMS,
+  PLAN_ASK_REACH,
+  PLAN_MEETS_TABLE,
+  PLAN_SEAM_CROSSED,
+  PLAN_SEAM_JOINED,
+  PLAN_PIECE_WORDS,
+  PLAN_PIECE_FLOATS,
+  writeNetworkPose,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
 } from "./layout-kernel.ts";
+export { outlinePlanFindings, outlineSeamFindings, rectsOutOfReach } from "./kernel-track-plan.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {

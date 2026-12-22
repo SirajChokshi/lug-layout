@@ -1,4 +1,5 @@
 import { isRot90, type Pose16 } from "@brr/math";
+import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -358,7 +359,7 @@ export interface KernelFitMiss {
 }
 const WORD_SHIFT = 2;
 const FLOAT_SHIFT = 3;
-const PLAN_HEADER_WORDS = 3;
+const PLAN_HEADER_WORDS = 4;
 const PLAN_OUTLINE_HEADER_WORDS = 3;
 const PLAN_EDGE_WORDS = 3;
 const PLAN_POINT_FLOATS = 2;
@@ -385,15 +386,16 @@ export interface KernelPlanOutline {
   readonly ends: ReadonlyArray<Pose16>;
 }
 
-export interface KernelPlanPiece {
-  outline: number;
-  pose: Pose16;
-  minX: number;
-  minZ: number;
-  maxX: number;
-  maxZ: number;
-}
-
+export const PLAN_ASK_FINDINGS = 0;
+export const PLAN_ASK_SEAMS = 1;
+export const PLAN_ASK_REACH = 2;
+export const PLAN_MEETS_TABLE = 64;
+export const PLAN_TRACK_MEETS_OR_OFF =
+  PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES | PLAN_TRACK_CROSSES_SEAM | PLAN_MEETS_TABLE;
+export const PLAN_SEAM_CROSSED = 1;
+export const PLAN_SEAM_JOINED = 2;
+export const PLAN_PIECE_WORDS = 1 + NETWORK_POSE_WORDS;
+export const PLAN_PIECE_FLOATS = 4;
 interface KernelPlanRect {
   readonly minX: number;
   readonly minZ: number;
@@ -1389,8 +1391,12 @@ export class LayoutKernel {
   private ints: Int32Array;
   private floats: Float64Array;
   private readonly progressWords = new Uint32Array(SOLVER_PROGRESS_IN_WORDS);
-  private readonly planCursor = new Int32Array(2);
+  private readonly planCursor = new Int32Array(4);
   private planFound = new Int32Array(8);
+  trackPlanWords: Uint32Array = new Uint32Array(0);
+  trackPlanFloats: Float64Array = new Float64Array(0);
+  trackPlanPieceWord = 0;
+  trackPlanPieceFloat = 0;
   private readonly radiusBits = new Float64Array(1);
   private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
@@ -1792,25 +1798,23 @@ export class LayoutKernel {
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
   }
 
-  trackPlan(
-    outlines: ReadonlyArray<KernelPlanOutline>,
-    pieces: ReadonlyArray<KernelPlanPiece>,
+  trackPlanOpen(
+    outlines: ReadonlyArray<KernelPlanOutline | undefined>,
+    outlineCount: number,
+    pieceCount: number,
     regions: ReadonlyArray<KernelPlanRegion>,
-  ): Int32Array {
-    let words = PLAN_HEADER_WORDS;
-    let floats = 0;
-    for (let i = 0; i < outlines.length; i++) {
+    ask: number,
+  ): void {
+    let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS;
+    let floats = pieceCount * PLAN_PIECE_FLOATS;
+    for (let i = 0; i < outlineCount; i++) {
       const outline = outlines[i];
       if (outline === undefined) continue;
       words +=
         PLAN_OUTLINE_HEADER_WORDS +
         outline.from.length * PLAN_EDGE_WORDS +
         outline.ends.length * NETWORK_POSE_WORDS;
-      floats += outline.x.length * PLAN_POINT_FLOATS;
-    }
-    for (let i = 0; i < pieces.length; i++) {
-      words += 1 + NETWORK_POSE_WORDS;
-      floats += PLAN_RECT_FLOATS;
+      floats += 1 + outline.x.length * PLAN_POINT_FLOATS;
     }
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
@@ -1828,17 +1832,24 @@ export class LayoutKernel {
     this.exports.brr_layout_floats(floats);
     const staged = this.memoryWords();
     const planes = this.memoryFloats();
-    const wordAt = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
-    const floatAt = this.exports.brr_layout_floats(floats) >>> FLOAT_SHIFT;
+    this.trackPlanWords = staged;
+    this.trackPlanFloats = planes;
     const cursor = this.planCursor;
-    cursor[0] = wordAt;
-    cursor[1] = floatAt;
-    staged[cursor[0]++] = outlines.length;
-    staged[cursor[0]++] = pieces.length;
+    cursor[0] = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
+    cursor[1] = this.exports.brr_layout_floats(floats) >>> FLOAT_SHIFT;
+    staged[cursor[0]++] = outlineCount;
+    staged[cursor[0]++] = pieceCount;
     staged[cursor[0]++] = regions.length;
-    for (let i = 0; i < outlines.length; i++) {
+    staged[cursor[0]++] = ask;
+    for (let i = 0; i < outlineCount; i++) {
       const outline = outlines[i];
-      if (outline === undefined) continue;
+      if (outline === undefined) {
+        staged[cursor[0]++] = 0;
+        staged[cursor[0]++] = 0;
+        staged[cursor[0]++] = 0;
+        planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
+        continue;
+      }
       staged[cursor[0]++] = outline.x.length;
       staged[cursor[0]++] = outline.from.length;
       staged[cursor[0]++] = outline.ends.length;
@@ -1852,22 +1863,16 @@ export class LayoutKernel {
         if (end !== undefined) writeNetworkPose(staged, cursor[0], end);
         cursor[0] += NETWORK_POSE_WORDS;
       }
+      planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
       for (let p = 0; p < outline.x.length; p++) {
         planes[cursor[1]++] = outline.x[p] ?? 0;
         planes[cursor[1]++] = outline.z[p] ?? 0;
       }
     }
-    for (let i = 0; i < pieces.length; i++) {
-      const piece = pieces[i];
-      if (piece === undefined) continue;
-      staged[cursor[0]++] = piece.outline;
-      writeNetworkPose(staged, cursor[0], piece.pose);
-      cursor[0] += NETWORK_POSE_WORDS;
-      planes[cursor[1]++] = piece.minX;
-      planes[cursor[1]++] = piece.minZ;
-      planes[cursor[1]++] = piece.maxX;
-      planes[cursor[1]++] = piece.maxZ;
-    }
+    this.trackPlanPieceWord = cursor[0];
+    this.trackPlanPieceFloat = cursor[1];
+    cursor[0] += pieceCount * PLAN_PIECE_WORDS;
+    cursor[1] += pieceCount * PLAN_PIECE_FLOATS;
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
       if (region === undefined) continue;
@@ -1894,7 +1899,13 @@ export class LayoutKernel {
         for (let j = 0; j < PLAN_LINE_FLOATS; j++) planes[cursor[1]++] = seams[k + j] ?? 0;
       }
     }
-    const count = this.exports.brr_layout_track_plan(words, floats);
+    cursor[2] = words;
+    cursor[3] = floats;
+  }
+
+  trackPlanRun(): Int32Array {
+    const cursor = this.planCursor;
+    const count = this.exports.brr_layout_track_plan(cursor[2] ?? 0, cursor[3] ?? 0);
     if (count < 0) throw this.failure(count);
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     if (this.planFound.length < count) this.planFound = new Int32Array(count * 2);

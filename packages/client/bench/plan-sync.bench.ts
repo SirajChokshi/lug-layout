@@ -2,6 +2,8 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import {
   CoverageScratch,
   emptyFacts,
+  outlinePlanFindings,
+  PLAN_MEETS_TABLE,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -893,11 +895,28 @@ function outlineQueries(track: TrackDrawing): ReadonlyArray<OutlineQuery> {
     throw new Error("the loop's second piece isn't a 9V straight at a quarter-turn heading");
   }
   for (const { outline, rect, meets } of queries) {
-    if (outline.meetsOpenRect(rect, 0) !== meets) {
+    if (outlineMeetsTable(outline, rect) !== meets) {
       throw new Error(`an outline query of the bench didn't give ${meets}`);
     }
   }
   return queries;
+}
+
+const ON_KERNEL = { kernel };
+const tableCoverage = new Map<
+  Float64Array,
+  { surfaceEdges: Float64Array; reachLdu: number; kernel: typeof ON_KERNEL }
+>();
+const NO_SEAM_EDGES = new Float64Array(0);
+
+function outlineMeetsTable(outline: OutlineQuery["outline"], rect: Float64Array): boolean {
+  const coverage = tableCoverage.get(rect) ?? {
+    surfaceEdges: rect,
+    reachLdu: 0,
+    kernel: ON_KERNEL,
+  };
+  tableCoverage.set(rect, coverage);
+  return (outlinePlanFindings(outline, coverage, NO_SEAM_EDGES) & PLAN_MEETS_TABLE) !== 0;
 }
 
 let outlineHits = 0;
@@ -909,7 +928,7 @@ function outlineScenario(name: string, queries: ReadonlyArray<OutlineQuery>): Sc
       for (let q = 0; q < queries.length; q++) {
         const query = queries[q];
         if (!query) continue;
-        if (query.outline.meetsOpenRect(query.rect, 0)) outlineHits++;
+        if (outlineMeetsTable(query.outline, query.rect)) outlineHits++;
       }
     },
     inverse: () => {
@@ -1003,11 +1022,11 @@ function outlineVariant(loaded: LoadedTrack, deltas: TrackDeltas): ProbeVariant 
       ...trackScenarios(built, deltas),
       carriedRunScenario(built, carriedRun(loaded)),
       outlineScenario(
-        "TrackOutline.meetsOpenRect, four rectangles against a curve at a 22.5° step: certified floats",
+        "layout engine table contact, four rectangles against a curve at a 22.5° step",
         queries.slice(0, 4),
       ),
       outlineScenario(
-        "TrackOutline.meetsOpenRect, four rectangles flush with or 1 LDU over a straight's edges: exact integers",
+        "layout engine table contact, four rectangles flush with or 1 LDU over a straight's edges",
         queries.slice(4),
       ),
     ],

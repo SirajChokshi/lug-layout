@@ -1,7 +1,8 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::plan_track::{
-    laid_findings, Axis as PlanAxis, Edge as PlanEdge, LaidPiece, Outline as PlanOutline,
-    OutlineEdge as PlanOutlineEdge, PlanRegion, Reach as PlanReach, Rect as PlanRect,
+    laid_findings, laid_reach, laid_seams, Axis as PlanAxis, Edge as PlanEdge, LaidPiece,
+    Outline as PlanOutline, OutlineEdge as PlanOutlineEdge, PlanRegion, Reach as PlanReach,
+    Rect as PlanRect,
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
@@ -273,7 +274,12 @@ fn repeated<T>(count: usize, mut read: impl FnMut() -> Option<T>) -> Option<Vec<
     (0..count).map(|_| read()).collect()
 }
 
+const PLAN_FINDINGS: usize = 0;
+const PLAN_SEAMS: usize = 1;
+const PLAN_REACH: usize = 2;
+
 struct PlanInput {
+    asks: usize,
     regions: Vec<PlanRegion>,
     outlines: Vec<PlanOutline>,
     pieces: Vec<LaidPiece>,
@@ -284,6 +290,7 @@ fn plan_outline(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanO
     let edges = words.word()?;
     let ends = words.word()?;
     let outline = PlanOutline {
+        units_per_ldu: floats.whole()?,
         points: repeated(points, || Some([floats.whole()?, floats.whole()?]))?,
         edges: repeated(edges, || {
             Some(PlanOutlineEdge {
@@ -326,6 +333,7 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
     let outline_count = words.word()?;
     let piece_count = words.word()?;
     let region_count = words.word()?;
+    let asks = words.word()?;
     let outlines = repeated(outline_count, || plan_outline(&mut words, &mut floats))?;
     let pieces = repeated(piece_count, || {
         Some(LaidPiece {
@@ -339,6 +347,7 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
         regions,
         outlines,
         pieces,
+        asks,
     })
 }
 
@@ -351,7 +360,13 @@ impl State {
         let Some(input) = plan_input(words, floats) else {
             return BAD_TRACK_STAGING;
         };
-        let Some(found) = laid_findings(&input.regions, &input.outlines, &input.pieces) else {
+        let found = match input.asks {
+            PLAN_FINDINGS => laid_findings(&input.regions, &input.outlines, &input.pieces),
+            PLAN_SEAMS => laid_seams(&input.regions, &input.outlines, &input.pieces),
+            PLAN_REACH => Some(laid_reach(&input.regions, &input.pieces)),
+            _ => None,
+        };
+        let Some(found) = found else {
             return BAD_TRACK_STAGING;
         };
         self.out.clear();
