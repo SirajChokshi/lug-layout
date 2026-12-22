@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, type Pose } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, type Pose } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -156,4 +156,75 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   await page.keyboard.press("2");
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
   await expectCursorAimed(page);
+});
+
+async function keyboardFileChooser(page: Page) {
+  await page.locator(".menubar .menu-button", { hasText: "File" }).focus();
+  await page.keyboard.press("Enter");
+  const item = page.locator('.menu-list [data-action="import-model"]');
+  await item.focus();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.keyboard.press("Enter"),
+  ]);
+  return chooser;
+}
+
+test("a dropped or imported model gets the keyboard cursor only when that same import came from the keyboard", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const files = ["first.ldr", "second.ldr", "third.ldr"].map((name) => testInfo.outputPath(name));
+  for (const file of files)
+    await writeFile(
+      file,
+      customTower().replaceAll("keyboard-tower.ldr", file.split("/").pop() ?? ""),
+    );
+  const [fromKeyboard, dropped, fromMouse] = files;
+  if (!fromKeyboard || !dropped || !fromMouse) throw new Error("the test files are missing");
+  const star = page.locator("#library .palette-star").first();
+
+  const chooser = await keyboardFileChooser(page);
+  await chooser.setFiles(fromKeyboard);
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", IMPORT_REF);
+  await expectCursorAimed(page);
+
+  await dropHeld(page);
+  await star.focus();
+  await page.keyboard.press(" ");
+  const drop = await editor.dropFile(dropped);
+  expect(drop.status, drop.text).toBe("placeable");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", drop.item);
+  await expect(page.locator(".tool-hud")).not.toContainText("hide the cursor");
+
+  await editor.escape();
+  await star.focus();
+  await page.keyboard.press("Enter");
+  const imported = await editor.importModel(fromMouse);
+  expect(imported.status, imported.text).toBe("placeable");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", imported.item);
+  await expect(page.locator(".tool-hud")).not.toContainText("hide the cursor");
+});
+
+test("the Draw track tool hands focus to the canvas when it starts from the keyboard", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await page.locator("#layout").focus();
+  const system = page.locator(".palette [data-track-category]").first();
+  await system.focus();
+  await page.keyboard.press(" ");
+  await expect(system).toHaveAttribute("aria-checked", "true");
+  const draw = page.locator(`.palette-primary[data-item="${TRACK_ITEM}"]`);
+  await draw.focus();
+  await page.keyboard.press("Enter");
+  await expect(draw).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#layout")).toBeFocused();
+
+  await editor.escape();
+  await system.focus();
+  await page.keyboard.press("t");
+  await expect(draw).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#layout")).toBeFocused();
 });

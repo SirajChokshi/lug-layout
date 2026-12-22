@@ -142,10 +142,12 @@ const DIGIT = /^[1-9]$/u;
 
 let layoutFocusOwed: (() => void) | null = null;
 
-export function focusLayoutSoon(focused: () => void): void {
-  layoutFocusOwed = focused;
+export function focusLayoutSoon(focused?: () => void): void {
+  layoutFocusOwed = focused ?? noFollowUp;
   setTimeout(payLayoutFocus, 0);
 }
+
+function noFollowUp(): void {}
 
 function payLayoutFocus(): void {
   const focused = layoutFocusOwed;
@@ -164,16 +166,49 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
   }, [input, shell]);
   useEffect(() => {
     const origins = new FocusOrigins();
+    let activation: Element | null = null;
+    let chooserFromKeyboard = false;
+    const forget = (): void => {
+      activation = null;
+      input.forgetKeyboardActivation();
+    };
+    const expire = (): void => {
+      if (activation !== null && !chooserFromKeyboard) forget();
+    };
     const onKeyIntent = (event: KeyboardEvent): void => {
       const { key, target } = event;
       if (MODIFIER_KEYS.has(key) || DIGIT.test(key)) return;
       const onControl =
         target instanceof Element && target.id !== LAYOUT_ID && target !== document.body;
-      if ((key === ENTER_KEY || key === SPACE_KEY) && onControl) input.noteKeyboardActivation();
-      else {
+      if ((key === ENTER_KEY || key === SPACE_KEY) && onControl) {
+        activation = target;
+        input.noteKeyboardActivation();
+        if (key === ENTER_KEY) setTimeout(expire, 0);
+      } else {
         layoutFocusOwed = null;
-        input.forgetKeyboardActivation();
+        chooserFromKeyboard = false;
+        forget();
       }
+    };
+    const onActivationDone = (event: Event): void => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.type === "file") {
+        if (event.type === "click") chooserFromKeyboard = activation !== null;
+        else if (event.type === "change") {
+          if (chooserFromKeyboard) input.noteKeyboardActivation();
+          else forget();
+          chooserFromKeyboard = false;
+        } else {
+          chooserFromKeyboard = false;
+          forget();
+        }
+        return;
+      }
+      if (activation !== null) setTimeout(expire, 0);
+    };
+    const onDrop = (): void => {
+      chooserFromKeyboard = false;
+      forget();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
@@ -186,11 +221,13 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     };
     const onKeyUp = (event: KeyboardEvent): void => {
       if (input.keyUp(keyPress(event, origins))) event.preventDefault();
+      if (event.key === SPACE_KEY && activation !== null) setTimeout(expire, 0);
     };
     const onPointer = (event: PointerEvent): void => {
       if (event.type === "pointerdown") {
         layoutFocusOwed = null;
-        input.forgetKeyboardActivation();
+        chooserFromKeyboard = false;
+        forget();
       }
       input.pointerModifiers(event.altKey, event.ctrlKey, isTyping(document.activeElement));
     };
@@ -199,6 +236,10 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     };
     const onBlur = (): void => input.blur();
     window.addEventListener("keydown", onKeyIntent, true);
+    document.addEventListener("click", onActivationDone, true);
+    document.addEventListener("change", onActivationDone, true);
+    document.addEventListener("cancel", onActivationDone, true);
+    document.addEventListener("drop", onDrop, true);
     document.addEventListener("focusin", onFocusLater, true);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
@@ -220,6 +261,10 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyIntent, true);
+      document.removeEventListener("click", onActivationDone, true);
+      document.removeEventListener("change", onActivationDone, true);
+      document.removeEventListener("cancel", onActivationDone, true);
+      document.removeEventListener("drop", onDrop, true);
       document.removeEventListener("focusin", onFocusLater, true);
       layoutFocusOwed = null;
       input.blur();

@@ -94,7 +94,7 @@ export interface InputShell {
   savePicture(scale: PictureScale): void;
   overlayOpen(): boolean;
   closeOverlay(): void;
-  focusLayout(focused: () => void): void;
+  focusLayout(focused?: () => void): void;
 }
 
 export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
@@ -193,6 +193,7 @@ export class InputController implements IInputController {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.holdSerial = editor.snapshot().holdSerial;
+    editor.followKeyboardPicks(() => this.keyboardPick);
     editor.subscribe(() => this.heldChanged());
     const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.moveFingers(move),
@@ -283,12 +284,17 @@ export class InputController implements IInputController {
     const snapshot = this.editor.snapshot();
     if (snapshot.holdSerial === this.holdSerial) return;
     this.holdSerial = snapshot.holdSerial;
-    if (!this.keyboardPick || !holdsPart(snapshot)) return;
-    this.keyboardPick = false;
-    showKeyboardCursor(this.editor, this.camera);
-    this.shell?.focusLayout(() => {
-      if (holdsPart(this.editor.snapshot())) showKeyboardCursor(this.editor, this.camera);
-    });
+    if (!snapshot.holdFromKeyboard) return;
+    if (holdsPart(snapshot)) {
+      this.keyboardPick = false;
+      showKeyboardCursor(this.editor, this.camera);
+      this.shell?.focusLayout(() => {
+        if (holdsPart(this.editor.snapshot())) showKeyboardCursor(this.editor, this.camera);
+      });
+    } else if (snapshot.mode === "track") {
+      this.keyboardPick = false;
+      this.shell?.focusLayout();
+    }
   }
 
   keyDown(press: KeyPress): KeyRoute {
@@ -330,7 +336,7 @@ export class InputController implements IInputController {
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
       !focus.inDialog &&
-      holdsPart(this.editor.snapshot())
+      (holdsPart(this.editor.snapshot()) || this.editor.snapshot().mode === "track")
     ) {
       return "editor-layout";
     }
@@ -407,9 +413,9 @@ export class InputController implements IInputController {
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "pick-slot") {
-      this.keyboardPick =
-        this.keyboardPick || this.hotbar.snapshot().slots[match.slot] !== undefined;
+      this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;
       this.hotbar.pick(match.slot);
+      this.keyboardPick = false;
       return;
     }
     if (isShellCommand(match.id)) {

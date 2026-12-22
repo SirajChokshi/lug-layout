@@ -1057,6 +1057,7 @@ export interface EditorSnapshot
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
   readonly holdSerial: number;
+  readonly holdFromKeyboard: boolean;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
@@ -1196,6 +1197,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameOwed(): boolean;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
+  followKeyboardPicks(keyboardPicks: () => boolean): void;
+  beginPick(): () => void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -2428,6 +2431,7 @@ const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 
 interface ImportBatch {
   cancelled: boolean;
+  readonly fromKeyboard: boolean;
 }
 
 interface PendingCheck {
@@ -3496,6 +3500,7 @@ export class Editor implements IEditor, IEditedWorld {
     lastLatency: null,
     lastUse: null,
     holdSerial: 0,
+    holdFromKeyboard: false,
     latencies: [],
     studs: null,
     tier: null,
@@ -5889,7 +5894,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false };
+    const batch: ImportBatch = { cancelled: false, fromKeyboard: this.pickOrigin() };
     this.importBatches.add(batch);
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
@@ -5906,7 +5911,9 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
+      started.push(
+        batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch.fromKeyboard),
+      );
     }
     const offered = started.filter((start) => start.offered).length;
     if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
@@ -5963,7 +5970,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
@@ -5997,7 +6004,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItem(chosen);
+    if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -6027,12 +6034,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.pickOrigin();
     const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
+    if (added.kind === "added" && !this.state.readOnly)
+      this.chooseItemFrom(added.item, fromKeyboard);
     return added;
   }
 
   async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.pickOrigin();
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -6050,7 +6060,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    if (!this.state.readOnly) this.chooseItemFrom(piece.placeable.id, fromKeyboard);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -6849,11 +6859,49 @@ export class Editor implements IEditor, IEditedWorld {
       this.settleQueuedClick();
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.chooseItem(id));
+      const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
+      this.afterQueuedClick.push(() => {
+        if (id === null) this.chooseItem(null);
+        else this.chooseItemFrom(id, fromKeyboard);
+      });
       return;
     }
     this.holdItem(id);
-    if (id !== null) this.update({ holdSerial: this.state.holdSerial + 1 });
+    if (id !== null) {
+      this.update({
+        holdSerial: this.state.holdSerial + 1,
+        holdFromKeyboard: this.heldFromKeyboard ?? this.keyboardPicks(),
+      });
+    }
+  }
+
+  followKeyboardPicks(keyboardPicks: () => boolean): void {
+    this.keyboardPicks = keyboardPicks;
+  }
+
+  private keyboardPicks: () => boolean = () => false;
+  private heldFromKeyboard: boolean | null = null;
+  private begunPick: boolean | null = null;
+
+  beginPick(): () => void {
+    const fromKeyboard = this.pickOrigin();
+    this.begunPick = fromKeyboard;
+    return () => {
+      if (this.begunPick === fromKeyboard) this.begunPick = null;
+    };
+  }
+
+  private pickOrigin(): boolean {
+    return this.begunPick ?? this.keyboardPicks();
+  }
+
+  private chooseItemFrom(id: string, fromKeyboard: boolean): void {
+    this.heldFromKeyboard = fromKeyboard;
+    try {
+      this.chooseItem(id);
+    } finally {
+      this.heldFromKeyboard = null;
+    }
   }
 
   private holdItem(id: string | null): void {

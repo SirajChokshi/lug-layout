@@ -269,6 +269,7 @@ const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
   "rotate",
   "rotate-back",
   "pick-slot",
+  "draw-track",
 ]);
 
 export function drivesHeldPart(id: CommandId): boolean {
