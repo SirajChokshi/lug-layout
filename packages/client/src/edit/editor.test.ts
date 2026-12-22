@@ -69,7 +69,6 @@ import {
   BomCounter,
   CandidatePoses,
   ConnectionSolver,
-  INHERITED_COLOR,
   MateReport,
   modelEnd,
   ProposalProgress,
@@ -186,6 +185,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 import { sizeText } from "./size-labels.ts";
+import { inheritedColorOf, type FileColored } from "../scene/file-colors.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -13566,20 +13566,17 @@ const PALETTE_IDENTITY_FIELDS: ReadonlySet<string> = new Set([
   "kind",
   "credit",
   "worldColor",
+  "inheritedColor",
 ]);
 
-function signedZeroAsZero(value: number): number {
-  return value === 0 ? 0 : value;
-}
-
 function comparable(value: unknown): unknown {
-  if (typeof value === "number") return signedZeroAsZero(value);
+  if (typeof value === "number") return value === 0 ? 0 : value;
   if (value === null || typeof value !== "object") return value;
-  if (ArrayBuffer.isView(value)) {
-    return Array.from(value as unknown as ArrayLike<number>, signedZeroAsZero);
-  }
+  if (ArrayBuffer.isView(value))
+    return Array.from(value as unknown as ArrayLike<number>, comparable);
   if (Array.isArray(value)) return value.map(comparable);
-  if (value instanceof Map) return [...value].map(([key, entry]) => [key, comparable(entry)]);
+  if (value instanceof Map)
+    return [...value].map(([key, entry]) => [comparable(key), comparable(entry)]);
   return Object.fromEntries(
     Object.entries(value)
       .filter(([, entry]) => entry !== undefined)
@@ -13587,7 +13584,7 @@ function comparable(value: unknown): unknown {
   );
 }
 
-function placeableField(placeable: Placeable, field: string): unknown {
+function placeableField(placeable: Placeable & FileColored, field: string): unknown {
   if (field === "partTransforms") {
     const { submodels, ...transforms } = placeable.partTransforms;
     return comparable(submodels && submodels.count > 0 ? placeable.partTransforms : transforms);
@@ -13595,32 +13592,34 @@ function placeableField(placeable: Placeable, field: string): unknown {
   if (field === "glyph") {
     if (placeable.glyph === null) return null;
     const drawn = decodePlanGlyph(placeable.glyph);
-    if (!drawn.ok) return drawn.issues.map((issue) => issue.message);
-    const { colors, colorIndex: _pixelColors, ...shape } = drawn.value;
-    const drawnColors = Array.from(colors, (code) =>
-      code === INHERITED_COLOR ? placeable.worldColor : code,
-    );
-    return comparable({ ...shape, colors: [...new Set(drawnColors)].toSorted((a, b) => a - b) });
+    if (!drawn.ok) return placeable.glyph;
+    const { colors, colorIndex, ...shape } = drawn.value;
+    const tint = inheritedColorOf(placeable);
+    const pixelColors = Array.from(colorIndex, (index) => {
+      const code = colors[index];
+      return code === INHERIT_COLOR ? tint : code;
+    });
+    return comparable({ ...shape, pixelColors });
   }
   return comparable((placeable as unknown as Record<string, unknown>)[field]);
 }
 
-it("builds every palette baseplate and road plate exactly as the same part builds from a user's one-line file: every placeable field but its name, shelf, credit and colour id matches, and its plan glyph covers the same samples with the same outline and colours", async () => {
-  const { editor, container } = await startImportingEditor();
+it("builds every palette baseplate and road plate, in each colour it offers, exactly as the same part builds from a user's one-line file: every placeable field but its name, shelf, credit and colour id matches, and its plan glyph draws the same samples, outline and per-pixel colours", async () => {
+  const { editor, container } = await startSeatingEditor(new MemoryRepository());
   const catalog = container.get(PLACEABLE_CATALOG);
-  const placeableOf = (item: string): Placeable | null => {
+  const placeableOf = (item: string): (Placeable & FileColored) | null => {
     const refId = catalog.itemRefId(item);
     return refId === null ? null : (catalog.placeables()[refId] ?? null);
   };
-  const compared = new Set<string>();
+  let compared = 0;
   const differences: Array<{ readonly part: string; readonly fields: ReadonlyArray<string> }> = [];
   for (const item of editor.snapshot().catalog) {
     if (item.kind !== "baseplate" && item.kind !== "road-plate") continue;
     const palette = placeableOf(item.id);
-    if (!palette || compared.has(palette.group)) continue;
-    compared.add(palette.group);
+    if (!palette) throw new Error(`${item.id} has no placeable`);
+    compared++;
     const part = palette.group.replace("ldraw:", "");
-    const file = `my-${part}.ldr`;
+    const file = `my-${part}-${palette.worldColor}.ldr`;
     const line = `1 ${palette.worldColor} 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat`;
     const mine = placeableOf(await importUserFile(editor, file, userRoadFile(file, [line])));
     if (!mine) throw new Error(`${file} has no placeable`);
@@ -13630,10 +13629,11 @@ it("builds every palette baseplate and road plate exactly as the same part build
       .filter(
         (field) => !isDeepStrictEqual(placeableField(palette, field), placeableField(mine, field)),
       );
-    if (differing.length > 0) differences.push({ part, fields: differing });
+    if (differing.length > 0)
+      differences.push({ part: `${part} in ${palette.worldColor}`, fields: differing });
   }
 
-  expect(compared.size).toBeGreaterThan(0);
+  expect(compared).toBeGreaterThan(0);
   expect(differences).toEqual([]);
 }, 600_000);
 
