@@ -44,6 +44,7 @@ function costTitle({ parts, toBuy, left }: BudgetCost): string {
 interface ItemPartsCache {
   readonly editor: IEditor;
   readonly catalog: object;
+  readonly trackTools: object;
   readonly known: ItemCache;
 }
 
@@ -70,6 +71,7 @@ export function LibraryBudgetProvider({
   ownedParts,
   ready,
   catalog,
+  trackTools,
   children,
 }: {
   readonly editor: IEditor;
@@ -77,6 +79,7 @@ export function LibraryBudgetProvider({
   readonly ownedParts: IOwnedParts;
   readonly ready: boolean;
   readonly catalog: object;
+  readonly trackTools: object;
   readonly children: ReactNode;
 }) {
   const { owned } = useOwnedParts(ownedParts);
@@ -85,8 +88,8 @@ export function LibraryBudgetProvider({
     () => editor.bomRevision(),
   );
   const cache = useMemo<ItemPartsCache>(
-    () => ({ editor, catalog, known: new Map() }),
-    [editor, catalog],
+    () => ({ editor, catalog, trackTools, known: new Map() }),
+    [editor, catalog, trackTools],
   );
   const [loaded, setLoaded] = useState<LibraryBudget | null>(null);
   useEffect(() => {

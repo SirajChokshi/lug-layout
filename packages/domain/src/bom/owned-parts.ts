@@ -264,7 +264,9 @@ export function partsBudgetAfter(
           toBuy += line.quantity;
           continue;
         }
-        if (parts === line.quantity) available = left.available.get(budget.key) ?? 0;
+        if (parts === line.quantity && left.sheets.get(budget.key) !== true) {
+          available = left.available.get(budget.key) ?? 0;
+        }
         toBuy += line.quantity - take(stock, budget, line.quantity);
       }
       return parts === 0 ? null : { parts, toBuy, left: available };

@@ -11687,7 +11687,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!itemId.startsWith(TRACK_PIECE_PREFIX) && !itemId.startsWith(TRACK_BLUEPRINT_PREFIX)) {
       return null;
     }
-    const instances = this.tracks.itemInstances(itemId);
+    const instances = this.tracks.itemLaidInstances(itemId);
     if (!instances) return null;
     const counter = newCounter();
     const codes = this.catalog.colors();

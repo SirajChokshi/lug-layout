@@ -633,6 +633,7 @@ function EditorShell({
           ownedParts={ownedParts}
           ready={snapshot.status === "ready"}
           catalog={snapshot.catalog}
+          trackTools={snapshot.trackTools}
         >
           <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         </LibraryBudgetProvider>

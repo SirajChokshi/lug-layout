@@ -1,6 +1,5 @@
 import type { AssemblyPlacementView, SetAssemblyView, IAssemblyPlacer } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { BudgetBadge } from "./library-budget.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -56,7 +55,6 @@ export function AssemblyRow({
           <span className="palette-tag">Assembly</span>
           <span>from {assembly.setLabel}</span>
           <span>{pending ? "loading…" : `${integer.format(assembly.parts)} parts`}</span>
-          <BudgetBadge itemId={assembly.item} />
         </span>
       </button>
       {refused && (

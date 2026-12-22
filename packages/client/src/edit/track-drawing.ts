@@ -3711,6 +3711,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.piecesGhost(lifted, ORIGIN_FRAME);
   }
 
+  laidInstances(pieces: ReadonlyArray<ArrangedPiece>): ChunkInstances {
+    const lifted = pieces.map(({ piece, placement }) => ({
+      piece,
+      pose: placement,
+      yPlates: 0,
+      rise: 0,
+      color: this.drawnColor(this.pieceByIndex(piece)),
+    }));
+    return this.piecesGhost(lifted, ORIGIN_FRAME);
+  }
+
   piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PieceFrame): ChunkInstances {
     const count = pieces.length;
     const partIndex = new Uint16Array(count);
