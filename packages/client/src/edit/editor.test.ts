@@ -23683,8 +23683,21 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
     plan: ["World-1.two-tables", 5, 5],
     world: [6, 6],
   });
+}, 120_000);
+
+it("a selection change leaves the world, region and plan parts lists as they were, and a layout edit updates every list", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const place = placer(editor, backend);
+  await place(brick, 300, 300);
+  await place(brick, -2000, 0);
   const revisions = () => ({
     world: editor.bomRevision("world"),
+    region: editor.bomRevision("region"),
     plan: editor.bomRevision("plan"),
     selection: editor.bomRevision("selection"),
   });
@@ -23694,20 +23707,25 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   const selectedParts = editor.bomInput({ kind: "selection" }).placements;
   await place(brick, -4000, 0);
   const placedMore = revisions();
+
   expect({
     selectedParts,
-    worldAfterSelect: selected.world === unselected.world,
-    planAfterSelect: selected.plan === unselected.plan,
-    selectionAfterSelect: selected.selection === unselected.selection,
-    worldAfterPlace: placedMore.world === selected.world,
-    selectionAfterPlace: placedMore.selection === selected.selection,
+    afterSelect: {
+      world: selected.world === unselected.world,
+      region: selected.region === unselected.region,
+      plan: selected.plan === unselected.plan,
+      selection: selected.selection === unselected.selection,
+    },
+    afterPlace: {
+      world: placedMore.world === selected.world,
+      region: placedMore.region === selected.region,
+      plan: placedMore.plan === selected.plan,
+      selection: placedMore.selection === selected.selection,
+    },
   }).toEqual({
     selectedParts: 1,
-    worldAfterSelect: true,
-    planAfterSelect: true,
-    selectionAfterSelect: false,
-    worldAfterPlace: false,
-    selectionAfterPlace: false,
+    afterSelect: { world: true, region: true, plan: true, selection: false },
+    afterPlace: { world: false, region: false, plan: false, selection: false },
   });
 }, 120_000);
 
