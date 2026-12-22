@@ -3408,6 +3408,7 @@ footer a {
 }
 
 .switch-lever-lock {
+  pointer-events: none;
   fill: none;
   stroke: var(--status-danger);
   stroke-width: 2.5;
@@ -3426,6 +3427,7 @@ footer a {
 }
 
 .switch-lever-pulse {
+  pointer-events: none;
   fill: none;
   stroke: var(--route-set);
   stroke-width: 3;

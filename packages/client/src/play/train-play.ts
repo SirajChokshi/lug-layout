@@ -861,6 +861,7 @@ export class TrainPlay implements ITrainPlay {
       }
       if (pending !== NOT_THROWN && settled && (pending === state || overridden)) {
         this.thrownTo[s] = NOT_THROWN;
+        if (overridden) this.setByTrain[s] = 1;
       }
       if (
         view.lockedBy !== this.heldByLabel(held[s]) ||

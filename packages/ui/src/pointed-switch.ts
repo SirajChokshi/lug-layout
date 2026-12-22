@@ -75,16 +75,41 @@ if (typeof document !== "undefined") {
   document.documentElement.addEventListener("pointerleave", releasePointer);
 }
 
+function resampleCover(): void {
+  if (!hovering) return;
+  const under = document.elementFromPoint(hoverX, hoverY);
+  coverFrom(under);
+  const button = under?.closest(".play-switch");
+  const index = Number(button?.getAttribute("data-switch"));
+  consoleHover = button && Number.isInteger(index) ? index : null;
+  settleHover(false);
+}
+
+function overlaysChanged(records: MutationRecord[]): boolean {
+  return records.some((record) => {
+    const node = record.target instanceof Element ? record.target : record.target.parentElement;
+    return node?.closest(".switch-levers") == null;
+  });
+}
+
 export function followSwitchHover(): () => void {
-  if (hovering) {
-    const under = document.elementFromPoint(hoverX, hoverY);
-    coverFrom(under);
-    const button = under?.closest(".play-switch");
-    const index = Number(button?.getAttribute("data-switch"));
-    consoleHover = button && Number.isInteger(index) ? index : null;
-    settleHover(false);
+  resampleCover();
+  const editor = document.querySelector(".editor");
+  const overlays = new MutationObserver((records) => {
+    if (overlaysChanged(records)) resampleCover();
+  });
+  if (editor) {
+    overlays.observe(editor, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "hidden", "style", "open"],
+    });
   }
-  return forgetPointedSwitch;
+  return () => {
+    overlays.disconnect();
+    forgetPointedSwitch();
+  };
 }
 
 export function pointerCovered(): boolean {
@@ -135,7 +160,7 @@ export function switchPointer(index: number) {
     onPointerEnter: (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
       leverHover = index;
-      settleHover(true);
+      settleHover(false);
     },
     onPointerLeave: () => {
       if (leverHover !== index) return;
