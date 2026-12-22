@@ -1,4 +1,4 @@
-import { inProcessPlanWorker } from "@brr/sim-worker/plan-host";
+import { inProcessPlanWorker } from "@brr/client/run-frame-judge";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {

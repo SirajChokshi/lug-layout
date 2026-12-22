@@ -1,5 +1,7 @@
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import {
   decodeRunVerdict,
+  type LayoutKernel,
   encodeRunInput,
   type CarriedRuns,
   type RunFrameInput,
@@ -95,6 +97,7 @@ class RunFrameJudge {
     if (this.link === null && this.starter !== null) this.link = this.starter();
     const link = this.link;
     if (link === null) return Promise.resolve(false);
+
     const endpoint = new RpcEndpoint<PlanWorkerRequest, PlanWorkerReply>(link.port, PLAN_PROTOCOL);
     this.endpoint = endpoint;
     this.ready = link.layout.then((module) => {
@@ -138,4 +141,36 @@ export const runJudge = new RunFrameJudge();
 export function attachRunJudge(runs: CarriedRuns | null): CarriedRuns | null {
   if (runs !== null && runs.lookup === null) runs.lookup = runJudge.lookup(runs.input);
   return runs;
+}
+export function servePlanRequests(
+  port: RpcPort,
+  kernelOf: (module: WebAssembly.Module) => Promise<LayoutKernel>,
+): void {
+  const endpoint = new RpcEndpoint<PlanWorkerReply, PlanWorkerRequest>(port, PLAN_PROTOCOL);
+  let kernel: Promise<LayoutKernel> | null = null;
+  endpoint.listen((message, id) => {
+    if (message.kind === "layout") {
+      kernel = kernelOf(message.module);
+      return;
+    }
+    (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
+      .then((loaded) => {
+        const output = loaded.runFrame(message.input);
+        endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
+      })
+      .catch((error: unknown) =>
+        endpoint.reply(id, {
+          kind: "failed",
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+  });
+}
+
+export function inProcessPlanWorker(): RpcPort {
+  const channel = new MessageChannel();
+  servePlanRequests(channel.port1, async (module) => layoutKernelOf(module));
+  channel.port1.start();
+  channel.port2.start();
+  return channel.port2;
 }

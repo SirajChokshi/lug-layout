@@ -37,11 +37,3 @@ export function servePlan(port: RpcPort): void {
     }
   });
 }
-
-export function inProcessPlanWorker(): RpcPort {
-  const channel = new MessageChannel();
-  servePlan(channel.port1);
-  channel.port1.start();
-  channel.port2.start();
-  return channel.port2;
-}

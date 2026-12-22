@@ -602,9 +602,6 @@ importers:
       '@brr/schema':
         specifier: workspace:*
         version: link:../../packages/schema
-      '@brr/sim-worker':
-        specifier: workspace:*
-        version: link:../../packages/workers/sim-worker
       '@brr/storage':
         specifier: workspace:*
         version: link:../../packages/storage
