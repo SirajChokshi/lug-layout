@@ -1,6 +1,5 @@
-import { streetSides, type StreetSide } from "@brr/domain";
+import type { StreetSide } from "@brr/domain";
 import type { GhostSideMarks, GhostStreetSide } from "@brr/render";
-import type { Placeable } from "./placeable.ts";
 
 const NO_CONNECTOR_MARKS: GhostSideMarks = {
   count: 0,
@@ -25,11 +24,8 @@ function streetMark(street: StreetSide): GhostStreetSide {
 }
 
 export function withStreetMarks(
-  placeable: Placeable,
+  streets: ReadonlyArray<StreetSide>,
   connectors: GhostSideMarks | null,
 ): GhostSideMarks {
-  return {
-    ...(connectors ?? NO_CONNECTOR_MARKS),
-    streets: streetSides(placeable.road).map(streetMark),
-  };
+  return { ...(connectors ?? NO_CONNECTOR_MARKS), streets: streets.map(streetMark) };
 }

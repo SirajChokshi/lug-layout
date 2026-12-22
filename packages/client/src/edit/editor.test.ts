@@ -18612,11 +18612,36 @@ it("turns a user's held module straight to the turn that takes a placed copy's p
   const presses = [];
   for (let press = 0; press < 5; press++) presses.push(await pressed(flushAim));
   editor.rotate(0, 1);
+  await chosen(editor, pinned);
+  const repicked = await read(flushAim);
+  const afterRepick = await pressed(flushAim);
+  editor.rotate(0, 1);
+  editor.undo(0);
+  editor.redo(0);
+  const redone = await read(flushAim);
+  const afterRedo = await pressed(flushAim);
+  editor.rotate(0, 1);
   const nextStud = await read(flushAim - 20);
+  const offer = ({ turnOnR, turnLine }: Awaited<ReturnType<typeof read>>) => ({
+    turnOnR,
+    turnLine,
+  });
 
-  expect({ turnedAway, presses: presses.map((step) => step.rot), nextStud }).toEqual({
+  expect({
+    turnedAway,
+    presses: presses.map((step) => step.rot),
+    repicked: offer(repicked),
+    afterRepick: afterRepick.rot,
+    redone: offer(redone),
+    afterRedo: afterRedo.rot,
+    nextStud,
+  }).toEqual({
     turnedAway: { rot: 1, pose: expect.any(Array), turnOnR: true, turnLine: 0 },
     presses: [0, 1, 2, 3, 0],
+    repicked: { turnOnR: true, turnLine: 0 },
+    afterRepick: 0,
+    redone: { turnOnR: true, turnLine: 0 },
+    afterRedo: 0,
     nextStud: expect.objectContaining({ rot: 1, turnOnR: true, turnLine: 0 }),
   });
   expect(presses[0]?.pose).toEqual([960, 320]);

@@ -12,7 +12,6 @@ export {
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
-export { streetSides, type StreetSide } from "./street-sides.ts";
 export {
   KernelRoadWorld,
   LIVE_ROAD_VIEW,
@@ -23,6 +22,7 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type StreetSide,
 } from "./kernel-roads.ts";
 export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
 export {

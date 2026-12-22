@@ -1,6 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { streetSides } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
@@ -174,7 +173,7 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
   const rereadWindows = () => {
     const placeable = editor["active"];
     if (placeable === null) throw new Error("nothing is held");
-    const streets = streetSides(placeable.road);
+    const streets = editor["kernelRoads"].streetSides(placeable.road);
     const rot = editor.snapshot().hover?.placement?.pose.rot ?? 0;
     const facings = new HeldStreetFacing();
     const turning = new TurningCamera(camera);

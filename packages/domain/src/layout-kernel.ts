@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 23;
+export const LAYOUT_PROTOCOL = 24;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -170,6 +170,7 @@ export const ROAD_FOOTPRINT_WORDS = 5;
 export const ROAD_STEP_WORDS = 2;
 export const ROAD_REPORT_HEADER_WORDS = 7;
 export const ROAD_SEGMENT_WORDS = 8;
+export const ROAD_STREET_SIDE_WORDS = 6;
 export const ROAD_FIT_WORDS = 6;
 export const ROAD_MEETING_WORDS = 8;
 export const ROAD_SNAP_WORDS = 6;
@@ -473,6 +474,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_drop: Call;
   readonly brr_layout_roads_surface: Call;
   readonly brr_layout_roads_surface_unload: Call;
+  readonly brr_layout_roads_street_sides: Call;
   readonly brr_layout_roads_body: Call;
   readonly brr_layout_roads_body_unload: Call;
   readonly brr_layout_roads_cells: Call;
@@ -616,6 +618,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_drop",
   "brr_layout_roads_surface",
   "brr_layout_roads_surface_unload",
+  "brr_layout_roads_street_sides",
   "brr_layout_roads_body",
   "brr_layout_roads_body_unload",
   "brr_layout_roads_cells",
@@ -783,6 +786,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_drop: take("brr_layout_roads_drop"),
     brr_layout_roads_surface: take("brr_layout_roads_surface"),
     brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload"),
+    brr_layout_roads_street_sides: take("brr_layout_roads_street_sides"),
     brr_layout_roads_body: take("brr_layout_roads_body"),
     brr_layout_roads_body_unload: take("brr_layout_roads_body_unload"),
     brr_layout_roads_cells: take("brr_layout_roads_cells"),
@@ -2952,6 +2956,10 @@ export class LayoutKernel {
 
   roadsSurfaceUnload(key: number): void {
     this.roads(this.exports.brr_layout_roads_surface_unload(lowHalf(key), highHalf(key)));
+  }
+
+  roadsStreetSides(key: number): number {
+    return this.roads(this.exports.brr_layout_roads_street_sides(lowHalf(key), highHalf(key)));
   }
 
   roadsBody(

@@ -108,7 +108,6 @@ import {
   type SnapMating,
   type SnapShapes,
   roadwayCells,
-  streetSides,
   trackRuns,
   PartTally,
   type PartSink,
@@ -8208,7 +8207,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.placed.planSprite(placeable),
       null,
       withStreetMarks(
-        placeable,
+        this.kernelRoads.streetSides(placeable.road),
         this.connectorTables.loaded(placeable)
           ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
           : null,
@@ -8355,7 +8354,7 @@ export class Editor implements IEditor, IEditedWorld {
   private heldStreetFacing(rot: number): StreetFacing | null {
     const held = this.active;
     if (held === null) return null;
-    return this.heldFacing.of(streetSides(held.road), rot, this.camera);
+    return this.heldFacing.of(this.kernelRoads.streetSides(held.road), rot, this.camera);
   }
 
   private snapTurnOnR(): boolean {

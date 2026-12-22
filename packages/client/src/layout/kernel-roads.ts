@@ -10,6 +10,7 @@ import {
   type RoadPlacement,
   type RoadSnaps,
   type RoadSurface,
+  type StreetSide,
 } from "@brr/domain";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
@@ -192,6 +193,8 @@ export class LiftVerdicts {
   }
 }
 
+const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
+
 export class KernelRoads implements TopsListener {
   private world: KernelRoadWorld | null = null;
   private bodies = new WeakMap<Placeable, number>();
@@ -209,6 +212,10 @@ export class KernelRoads implements TopsListener {
     this.bodies = new WeakMap();
     this.cleared();
     for (const model of placed) this.placed(model);
+  }
+
+  streetSides(road: RoadSurface | null): ReadonlyArray<StreetSide> {
+    return road === null || this.world === null ? NO_STREET_SIDES : this.world.streetSides(road);
   }
 
   modelOf(id: number): PlacedModel | undefined {
