@@ -3697,7 +3697,7 @@ export class Editor implements IEditor, IEditedWorld {
   private active: Placeable | null = null;
   private activeRefId = -1;
   private readonly tableCover: TilingCover = { bare: 0, tiles: new Int32Array(0) };
-  private fillAwaited = false;
+  private fillAwaited: { readonly held: string; readonly planId: string } | null = null;
   private readonly selection = new Selection();
   private readonly movedEnds = new MovedTrackEnds();
   private readonly grouping = new GroupSelection({
@@ -7842,9 +7842,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private refillLoaded(): void {
-    if (this.fillAwaited) {
-      this.fillAwaited = false;
-      this.fillTables(performance.now());
+    const awaited = this.fillAwaited;
+    if (awaited !== null) {
+      this.fillAwaited = null;
+      if (this.active?.id === awaited.held && this.plans.activePlanId() === awaited.planId) {
+        this.fillTables(performance.now());
+      }
     }
     if (!this.refillAwaited) return;
     this.refillAwaited = false;
@@ -11382,7 +11385,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.fillGridStuds !== OWN_SIZE_FILL_STUDS || !isGroundPlate(held)) return [];
     const gathered = this.refillPlatesOf(held);
     if (gathered === null) {
-      this.fillAwaited = true;
+      this.fillAwaited = { held: held.id, planId: this.plans.activePlanId() ?? "" };
       return null;
     }
     const plates: TilingPlate[] = [];
@@ -13312,6 +13315,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cancelGesture(): void {
+    this.fillAwaited = null;
     this.railDragging = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
@@ -15316,6 +15320,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
+    this.fillAwaited = null;
     const next = this.history.nextUndo();
     const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
     if (this.historyStepBlocked(UNDO, next, empty)) return;
@@ -15323,6 +15328,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   redo(eventTimeMs: number): void {
+    this.fillAwaited = null;
     const next = this.history.nextRedo();
     if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
     this.replay(this.history.redo(), eventTimeMs, "redo");

@@ -183,6 +183,7 @@ impl TilingCover {
         self.bare = 0;
         self.order(plates, held);
         let mut budget = COVER_BUDGET;
+        let mut taken = blocked.to_vec();
         for (index, &region) in regions.iter().enumerate() {
             let x0 = first_cell(region.min_x);
             let z0 = first_cell(region.min_z);
@@ -193,7 +194,8 @@ impl TilingCover {
             }
             self.open.clear();
             self.open.resize(width * depth, true);
-            for &block in blocked {
+            let first_tile = self.tiles.len();
+            for &block in &taken {
                 if block.max_x <= block.min_x || block.max_z <= block.min_z {
                     continue;
                 }
@@ -206,6 +208,17 @@ impl TilingCover {
                 }
             }
             self.cover_components(index, width, &mut budget);
+            for tile in &self.tiles[first_tile..] {
+                let size = plates[tile.plate].size;
+                let min_x = ((x0 + tile.x as i64) * i64::from(CELL_LDU)) as i32;
+                let min_z = ((z0 + tile.z as i64) * i64::from(CELL_LDU)) as i32;
+                taken.push(BoxLdu {
+                    min_x,
+                    min_z,
+                    max_x: min_x + size.width as i32 * CELL_LDU,
+                    max_z: min_z + size.depth as i32 * CELL_LDU,
+                });
+            }
         }
         if self.tiles.len() > limit {
             for tile in self.tiles.drain(limit..) {

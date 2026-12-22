@@ -774,6 +774,13 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   const why = fill.reason === null ? "" : `: ${fill.reason}`;
   const skipped = fill.refused > 0 ? `${fill.refused} skipped${why}` : null;
   const there = fill.alreadyThere > 0 ? `${fill.alreadyThere} already there` : null;
+  const leftBare =
+    fill.leftovers && fill.leftovers.bareStuds > 0
+      ? `${fill.leftovers.bareStuds} studs left bare`
+      : null;
+  if (fill.placed === 0 && leftBare !== null) {
+    return { tone: "warn", title: "Nothing filled", detail: skipped ?? leftBare };
+  }
   if (fill.placed === 0) {
     if (skipped === null && there !== null) {
       return { tone: "place", title: "Nothing to fill", detail: "all there" };
