@@ -123,6 +123,7 @@ export interface TrackPieceView {
   readonly item: string;
   readonly label: string;
   readonly otherBrush: string | null;
+  readonly mixedRails: ReadonlyArray<RailMismatch>;
   readonly resizable: boolean;
   readonly snapped: boolean;
   readonly replaces: number;
@@ -2171,6 +2172,8 @@ export class TrackEditSession implements ITrackEditSession {
           ? track.pieceByIndex(source.catalogIndex).piece.id
           : blueprintId(source.blueprint, source.system),
       otherBrush: otherBrushText(track, held.arrangement),
+      mixedRails:
+        held.snap === null ? NO_MISMATCHES : track.heldMixedRails(held.arrangement, held.snap),
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)

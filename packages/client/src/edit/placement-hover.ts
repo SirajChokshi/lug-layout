@@ -1,5 +1,6 @@
 import type { LatticePose } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
+import type { RailMismatch } from "./track-drag.ts";
 
 export type ConnectorGender = "male" | "female";
 
@@ -76,6 +77,10 @@ export interface TrackMissed {
   readonly trackMiss: Reason;
 }
 
+export interface TrackMixed {
+  readonly mixedRails: RailMismatch;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -98,6 +103,7 @@ export interface PlacementHover {
   readonly trackEnds: number;
   readonly trackJoins: number;
   readonly trackMiss?: Reason;
+  readonly mixedRails?: RailMismatch;
 }
 
 export interface LeftJoinView {

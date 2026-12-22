@@ -53,6 +53,7 @@ import type {
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
+import { mixedRailText } from "../edit/mixed-rails.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
@@ -447,18 +448,15 @@ function layingTitle({ smart, pieces: count }: TrackDragView): string {
   return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
 }
 
-function railMismatchText({ piece, part, run, pieceRailsLdu, runRailsLdu }: RailMismatch): string {
-  const rails =
-    pieceRailsLdu === null || runRailsLdu === null
-      ? ""
-      : ` (rails ${pieceRailsLdu} vs ${runRailsLdu} LDU wide)`;
-  return `${piece} ${part} in a ${run} run${rails}`;
-}
-
-function replacingText({ smart, replaces }: TrackDragView): string | null {
-  if (smart === null) return replaces > 0 ? replacedText(replaces, 0) : null;
+function replacingText({ smart, replaces, mixedJoins }: TrackDragView): string | null {
+  const mixed = mixedJoins.map(mixedRailText);
+  if (smart === null) {
+    const lifted = replaces > 0 ? [replacedText(replaces, 0)] : [];
+    const notes = [...lifted, ...mixed];
+    return notes.length > 0 ? notes.join("; ") : null;
+  }
   const lifted = `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
-  return [lifted, ...smart.mismatched.map(railMismatchText)].join("; ");
+  return [lifted, ...smart.mismatched.map(mixedRailText), ...mixed].join("; ");
 }
 
 function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hints"> {
@@ -723,7 +721,9 @@ function heldPieceView(track: TrackView): HintView | null {
   const blocked = held.onLaid ? null : held.blocked;
   const fit = held.onLaid ? LAID_HERE : heldFitText(held);
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
+  const notes = [fit, outOfStep, held.otherBrush, ...held.mixedRails.map(mixedRailText)].filter(
+    (note) => note !== null,
+  );
   const shown = withHangs(
     withTableFit(
       {
@@ -792,7 +792,7 @@ function withRailMismatches(
   mismatched: ReadonlyArray<RailMismatch>,
 ): Omit<HintView, "hints"> | null {
   if (mismatched.length === 0) return message;
-  const named = mismatched.map(railMismatchText).join("; ");
+  const named = mismatched.map(mixedRailText).join("; ");
   if (message === null) return { tone: "track", title: "Laid", detail: named };
   return { ...message, detail: message.detail === null ? named : `${message.detail}; ${named}` };
 }

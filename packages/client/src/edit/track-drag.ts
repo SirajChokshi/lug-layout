@@ -86,6 +86,8 @@ export interface RailMismatch {
   readonly runRailsLdu: string | null;
 }
 
+export const NO_RAIL_MISMATCHES: ReadonlyArray<RailMismatch> = [];
+
 export interface SmartPieces {
   readonly inserted: ReadonlyArray<NamedPieceCount>;
   readonly leads: ReadonlyArray<PieceCount>;
@@ -127,6 +129,7 @@ export interface TrackDragView {
   readonly straights: number;
   readonly curves: number;
   readonly smart: SmartPieces | null;
+  readonly mixedJoins: ReadonlyArray<RailMismatch>;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlock | null;
@@ -768,6 +771,7 @@ export class TrackDrag {
       straights,
       curves: moves.length - straights,
       smart: null,
+      mixedJoins: NO_RAIL_MISMATCHES,
       missStuds: this.missStuds,
       closure: this.closure,
       blocked: route.blocked,

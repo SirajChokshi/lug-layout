@@ -14131,9 +14131,10 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     [110 * STUD, 40 * STUD],
   ]);
   const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
-  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const crossingInSixWide =
+    "Mixed track systems: 9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
   const switchInSixWide =
-    "9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
+    "Mixed track systems: 9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
 
   expect({ crossing, branch }).toEqual({
     crossing: {
@@ -14178,7 +14179,8 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
     },
   );
   const camera = container.get(EDITOR_CAMERA);
-  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const crossingInSixWide =
+    "Mixed track systems: 9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -32238,7 +32240,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
     detail:
-      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
+      "replaces 1 straight; Mixed track systems: 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,

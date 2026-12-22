@@ -705,7 +705,7 @@ impl State {
         self.candidates.as_mut_ptr() as usize
     }
 
-    fn staged_text(&self, length: usize) -> Option<&str> {
+    pub(crate) fn staged_text(&self, length: usize) -> Option<&str> {
         self.text
             .get(..length)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())

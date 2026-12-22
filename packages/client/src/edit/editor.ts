@@ -374,6 +374,7 @@ import {
   type PlacementHover,
   type PlacementMode,
   type TrackMissed,
+  type TrackMixed,
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
@@ -7475,6 +7476,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
+      mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -9826,6 +9828,15 @@ export class Editor implements IEditor, IEditedWorld {
     missed.rot = pose.rot;
     missed.miss = miss ? { trackMiss: miss } : null;
     return missed.miss;
+  }
+
+  private carriedMixedRails(placeable: Placeable, pose: LatticePose): TrackMixed | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (!drawing || !carried || !frame) return null;
+    const mixedRails = drawing.mixedRailsMeeting(carried.pieces, frame, pose.yPlates);
+    return mixedRails ? { mixedRails } : null;
   }
 
   private trackPlacementReason(

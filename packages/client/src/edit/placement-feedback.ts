@@ -23,6 +23,7 @@ import {
   type SectionProfile,
 } from "./placement-hover.ts";
 import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
+import { mixedRailText } from "./mixed-rails.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -407,10 +408,17 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
-function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
+function trackLines({
+  trackEnds,
+  trackJoins,
+  trackMiss,
+  mixedRails,
+}: PlacementHover): PlacementLine[] {
   if (trackEnds === 0) return [];
-  const joins = line("track", trackJoinsText(trackJoins, trackEnds));
-  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+  const lines = [line("track", trackJoinsText(trackJoins, trackEnds))];
+  if (mixedRails !== undefined) lines.push(line("rails", mixedRailText(mixedRails)));
+  if (trackMiss !== undefined) lines.push(line("track-miss", reasonText(trackMiss)));
+  return lines;
 }
 
 function jointsText(joints: number): string {
@@ -627,7 +635,8 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
 
 function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
   const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
-  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
+  const railsMix = hover.placement?.mixedRails !== undefined;
+  return planWarns || railsMix || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];

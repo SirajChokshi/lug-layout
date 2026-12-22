@@ -314,6 +314,16 @@ const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
+const UNMEASURED_RAIL = "-";
+export const RAILS_MIXED = 2;
+export const RAIL_HEAD_UNREAD = 0;
+export const RAIL_HEAD_CONTACT = 1;
+export const RAIL_HEAD_PLAIN = 2;
+export interface KernelEndRail {
+  readonly inner: string | null;
+  readonly outer: string | null;
+  readonly head: typeof RAIL_HEAD_UNREAD | typeof RAIL_HEAD_CONTACT | typeof RAIL_HEAD_PLAIN;
+}
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
@@ -416,6 +426,7 @@ export interface LayoutExports {
   readonly brr_layout_track_kit_drop: Call;
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
+  readonly brr_layout_track_rail_meetings: Call;
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
@@ -566,6 +577,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_kit_drop",
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
+  "brr_layout_track_rail_meetings",
   "brr_layout_track_ladder",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
@@ -740,6 +752,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
+    brr_layout_track_rail_meetings: take("brr_layout_track_rail_meetings"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
@@ -1690,6 +1703,19 @@ export class LayoutKernel {
 
   trackKitDrop(handle: number): void {
     this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  trackRailMeetings(rails: ReadonlyArray<KernelEndRail>): Uint8Array {
+    const text = rails
+      .map(
+        (rail) => `${rail.inner ?? UNMEASURED_RAIL} ${rail.outer ?? UNMEASURED_RAIL} ${rail.head}`,
+      )
+      .join("\n");
+    const count = this.exports.brr_layout_track_rail_meetings(rails.length, this.stageText(text));
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    return Uint8Array.from({ length: count * count }, (_, i) => words[at + i] ?? 0);
   }
 
   trackEndMiss(

@@ -25,6 +25,7 @@ import {
   type PlacementHover,
   type PlacementMode,
   type TrackMissed,
+  type TrackMixed,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
@@ -89,6 +90,7 @@ export interface PlacementHost<Group> {
   unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
   trackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null;
+  mixedRails(placeable: Placeable, pose: LatticePose): TrackMixed | null;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -597,6 +599,7 @@ export class PlacementQuery<Group> {
       trackEnds: track.trackEnds,
       trackJoins: track.trackJoins,
       ...(track.trackJoins < track.trackEnds ? this.host.trackMiss(placeable, pose) : null),
+      ...(track.trackJoins > 0 ? this.host.mixedRails(placeable, pose) : null),
     };
     this.shown = shown;
     this.shownReason =

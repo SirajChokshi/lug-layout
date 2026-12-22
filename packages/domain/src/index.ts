@@ -693,6 +693,11 @@ export {
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  RAILS_MIXED,
+  RAIL_HEAD_UNREAD,
+  RAIL_HEAD_CONTACT,
+  RAIL_HEAD_PLAIN,
+  type KernelEndRail,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
