@@ -532,12 +532,13 @@ fn measured_through(mesh: &Flattened, ends: &[SplitHole; 2]) -> Option<Connector
     interior_of(mesh, b)
         .ok()
         .filter(|i| i.end == InteriorEnd::Through)?;
-    let between = front
-        .sections
-        .iter()
-        .skip(1)
-        .copied()
-        .map(bore_section)
+    let mut sections: Vec<Section> = front.sections.iter().copied().map(bore_section).collect();
+    if let Some(first) = sections.first_mut() {
+        first.length -= a.counterbore.length;
+    }
+    let between = sections
+        .into_iter()
+        .filter(|section| section.length > 0.0)
         .collect();
     Some(a.measured_through(b, between))
 }
@@ -804,7 +805,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     })
                 })
             });
-            let pair_refused = !pair.split && measured.iter().flatten().any(Result::is_err);
+            let pair_refused = !pair.split
+                && measured
+                    .iter()
+                    .flatten()
+                    .any(|m| matches!(m, Err(miss) if *miss != InteriorMiss::Closed));
             for (k, hole) in pair.ends.into_iter().enumerate() {
                 let connector = match (read[k], &measured[k]) {
                     (Some(end), _) => Ok(hole.clone().with_inner_end(end)),
@@ -827,6 +832,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                             });
                         }
                     }
+                    Err(InteriorMiss::Closed) => {}
                     Err(InteriorMiss::Refused) if pair.split || k == 0 => {
                         inference.issues.push(Issue::UndrawnHoleInterior {
                             primitive: hole.primitive,

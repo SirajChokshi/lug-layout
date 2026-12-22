@@ -187,6 +187,7 @@ enum Slab {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum InteriorMiss {
     Refused,
+    Closed,
     Unidentified { size: f64, length: f64 },
 }
 
@@ -233,6 +234,12 @@ impl<'m> InteriorMesh<'m> {
                 }
             }
         }
+        for (index, triangle) in triangles.iter().enumerate() {
+            let (low, high) = depth_span(triangle, &axis);
+            if identifies(high - low) {
+                walls[index] = None;
+            }
+        }
         let reach = mouth.counterbore_radius + IDENTIFY_LDU;
         let near = triangles
             .iter()
@@ -251,7 +258,7 @@ impl<'m> InteriorMesh<'m> {
             walls,
             near,
             axis,
-            tessellations: tessellations(triangles, spans, &axis),
+            tessellations: tessellations(triangles, spans, &axis, mouth),
         }
     }
 
@@ -482,6 +489,7 @@ fn same_direction(a: Vec3, b: Vec3) -> bool {
 struct Tessellation {
     directions: Vec<Vec3>,
     drawn: Vec<bool>,
+    same: fn(Vec3, Vec3) -> bool,
 }
 
 impl Tessellation {
@@ -491,8 +499,8 @@ impl Tessellation {
         (0..n).filter(|&k| self.drawn[k]).any(|k| {
             let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
             let inside = |d: Vec3| {
-                (side(low, d) >= 0.0 || same_direction(d, low))
-                    && (side(d, high) >= 0.0 || same_direction(d, high))
+                (side(low, d) >= 0.0 || (self.same)(d, low))
+                    && (side(d, high) >= 0.0 || (self.same)(d, high))
                     && side(low, high) >= 0.0
             };
             inside(a) && inside(b)
@@ -505,8 +513,8 @@ impl Tessellation {
         (0..n).filter(|&k| self.drawn[k]).any(|k| {
             let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
             let inside = |d: Vec3| {
-                (side(low, d) >= 0.0 || same_direction(d, low))
-                    && (side(d, high) >= 0.0 || same_direction(d, high))
+                (side(low, d) >= 0.0 || (self.same)(d, low))
+                    && (side(d, high) >= 0.0 || (self.same)(d, high))
                     && side(low, high) >= 0.0
             };
             if !radials.iter().all(|&d| inside(d)) {
@@ -537,52 +545,103 @@ impl Tessellation {
     }
 }
 
+fn identified_direction(a: Vec3, b: Vec3) -> bool {
+    let c = cross(a, b);
+    identifies(dot(c, c).sqrt() / dot(b, b).sqrt()) && dot(a, b) > 0.0
+}
+
+fn tessellation_of(
+    faces: &[&Triangle],
+    axis: &BoreAxis,
+    keeps: impl Fn(Vec3) -> bool,
+    same: fn(Vec3, Vec3) -> bool,
+) -> Option<Tessellation> {
+    let (e1, e2) = across(axis.direction);
+    let mut directions: Vec<Vec3> = Vec::new();
+    for point in faces.iter().flat_map(|t| t.points).filter(|&p| keeps(p)) {
+        let d = radial_vector(point, axis);
+        if d != [0.0, 0.0, 0.0] && !directions.iter().any(|&k| same(k, d)) {
+            directions.push(d);
+        }
+    }
+    directions
+        .sort_by(|&a, &b| atan2(dot(a, e2), dot(a, e1)).total_cmp(&atan2(dot(b, e2), dot(b, e1))));
+    let n = directions.len();
+    let mut drawn = vec![false; n];
+    for triangle in faces {
+        for k in 0..3 {
+            let (u, v) = (triangle.points[k], triangle.points[(k + 1) % 3]);
+            if !keeps(u) || !keeps(v) {
+                continue;
+            }
+            let (a, b) = (radial_vector(u, axis), radial_vector(v, axis));
+            if a == [0.0, 0.0, 0.0] || b == [0.0, 0.0, 0.0] || same_direction(a, b) {
+                continue;
+            }
+            let find = |d: Vec3| directions.iter().position(|&e| same(e, d));
+            if let (Some(i), Some(j)) = (find(a), find(b)) {
+                if (i + 1) % n == j {
+                    drawn[i] = true;
+                } else if (j + 1) % n == i {
+                    drawn[j] = true;
+                }
+            }
+        }
+    }
+    (n >= 3 && drawn.iter().any(|&d| d)).then_some(Tessellation {
+        directions,
+        drawn,
+        same,
+    })
+}
+
 fn tessellations(
     triangles: &[Triangle],
     spans: &[ReferenceSpan],
     axis: &BoreAxis,
+    mouth: &HoleMouth,
 ) -> Vec<Tessellation> {
-    let (e1, e2) = across(axis.direction);
-    spans
+    let mut out: Vec<Tessellation> = spans
         .iter()
         .filter(|s| is_circular_primitive(&s.reference))
         .filter(|s| coaxial_radius(s, axis.point, axis.direction).is_some())
         .filter_map(|span| {
-            let mut directions: Vec<Vec3> = Vec::new();
-            for point in triangles[span.triangles.clone()]
-                .iter()
-                .flat_map(|t| t.points)
-            {
-                let d = radial_vector(point, axis);
-                if d != [0.0, 0.0, 0.0] && !directions.iter().any(|&k| same_direction(k, d)) {
-                    directions.push(d);
-                }
-            }
-            directions.sort_by(|&a, &b| {
-                atan2(dot(a, e2), dot(a, e1)).total_cmp(&atan2(dot(b, e2), dot(b, e1)))
-            });
-            let n = directions.len();
-            let mut drawn = vec![false; n];
-            for triangle in &triangles[span.triangles.clone()] {
-                for k in 0..3 {
-                    let a = radial_vector(triangle.points[k], axis);
-                    let b = radial_vector(triangle.points[(k + 1) % 3], axis);
-                    if a == [0.0, 0.0, 0.0] || b == [0.0, 0.0, 0.0] || same_direction(a, b) {
-                        continue;
-                    }
-                    let find = |d: Vec3| directions.iter().position(|&e| same_direction(e, d));
-                    if let (Some(i), Some(j)) = (find(a), find(b)) {
-                        if (i + 1) % n == j {
-                            drawn[i] = true;
-                        } else if (j + 1) % n == i {
-                            drawn[j] = true;
-                        }
-                    }
-                }
-            }
-            (n >= 3 && drawn.iter().any(|&d| d)).then_some(Tessellation { directions, drawn })
+            let faces: Vec<&Triangle> = triangles[span.triangles.clone()].iter().collect();
+            tessellation_of(&faces, axis, |_| true, same_direction)
         })
-        .collect()
+        .collect();
+    let widest = out
+        .iter()
+        .map(|t| t.widest_segment(axis))
+        .fold(0.0, f64::max);
+    let mut primitive = vec![false; triangles.len()];
+    for span in spans.iter().filter(|s| is_circular_primitive(&s.reference)) {
+        for index in span.triangles.clone() {
+            primitive[index] = true;
+        }
+    }
+    let faces: Vec<&Triangle> = triangles
+        .iter()
+        .zip(primitive)
+        .filter(|&(t, from_primitive)| {
+            let (low, high) = depth_span(t, axis);
+            !from_primitive && high >= axis.from - IDENTIFY_LDU && low <= axis.to + IDENTIFY_LDU
+        })
+        .map(|(t, _)| t)
+        .collect();
+    for radius in [mouth.bore_radius, mouth.counterbore_radius] {
+        if let Some(raw) = tessellation_of(
+            &faces,
+            axis,
+            |p| identifies(radial(p, axis) - radius),
+            identified_direction,
+        ) {
+            if raw.widest_segment(axis) <= widest {
+                out.push(raw);
+            }
+        }
+    }
+    out
 }
 
 fn triangle_near_axis(triangle: &Triangle, axis: &BoreAxis, reach: f64) -> bool {
@@ -824,6 +883,9 @@ pub(crate) fn measured_interior(
         }
     };
     let mut end = InteriorEnd::Through;
+    if mesh.intrudes_across(counterbore, counterbore, mouth.bore_radius) {
+        return Err(InteriorMiss::Closed);
+    }
     for pair in depths.windows(2) {
         let (from, to) = (pair[0], pair[1]);
         if to <= counterbore + IDENTIFY_LDU || from >= mouth.far - IDENTIFY_LDU {
@@ -832,7 +894,7 @@ pub(crate) fn measured_interior(
         match mesh.slab(from, to, mouth) {
             Slab::Clear { shape } => {
                 push(&mut sections, shape, to - from);
-                if to < mouth.far - IDENTIFY_LDU && mesh.intrudes_across(to, to, mouth.bore_radius)
+                if to <= mouth.far + IDENTIFY_LDU && mesh.intrudes_across(to, to, mouth.bore_radius)
                 {
                     sixteenth(to).ok_or(InteriorMiss::Refused)?;
                     end = InteriorEnd::Blind;
