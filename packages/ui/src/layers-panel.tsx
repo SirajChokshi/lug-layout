@@ -6,6 +6,7 @@ import {
   layerRows,
   layersGlance,
   newLayerName,
+  type IEditor,
   type ILayerService,
   type LayerRow,
   type NewLayerKind,
@@ -173,7 +174,49 @@ function LayerRowView({ row, layers, readOnly, renaming, onRenaming, report }: L
   );
 }
 
+interface RemoveLayerProps {
+  readonly editor: Pick<IEditor, "removeLayer">;
+  readonly rows: ReadonlyArray<LayerRow>;
+  readonly readOnly: boolean;
+  readonly report: (issues: ReadonlyArray<Issue>) => void;
+}
+
+function RemoveLayer({ editor, rows, readOnly, report }: RemoveLayerProps) {
+  const choices = rows.filter((row) => !row.permanent);
+  const [picked, setPicked] = useState<number | null>(null);
+  const chosen =
+    choices.find((row) => row.id === picked) ?? choices.find((row) => row.active) ?? choices[0];
+  if (!chosen) return null;
+  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const issues = editor.removeLayer(chosen.id);
+    report(issues);
+    if (issues.length === 0) setPicked(null);
+  };
+  return (
+    <form className="layer-remove" aria-label="Remove a layer" onSubmit={onSubmit}>
+      <select
+        aria-label="Layer to remove"
+        className="layer-remove-choice"
+        value={String(chosen.id)}
+        disabled={readOnly}
+        onChange={(event) => setPicked(Number(event.currentTarget.value))}
+      >
+        {choices.map((row) => (
+          <option key={row.id} value={String(row.id)}>
+            {row.name}
+          </option>
+        ))}
+      </select>
+      <button type="submit" data-action="remove-layer" disabled={readOnly}>
+        Remove layer
+      </button>
+    </form>
+  );
+}
+
 interface LayersPanelProps {
+  readonly editor: Pick<IEditor, "removeLayer">;
   readonly layers: ILayerService;
   readonly readOnly: boolean;
   readonly opening: boolean;
@@ -183,6 +226,7 @@ interface LayersPanelProps {
 }
 
 export function LayersPanel({
+  editor,
   layers,
   readOnly,
   opening,
@@ -207,6 +251,7 @@ export function LayersPanel({
     report(created.ok ? [] : created.issues);
     if (created.ok) setRenaming(created.value);
   };
+  const rows = layerRows(table, active);
   return (
     <InspectorSection
       ref={panel}
@@ -234,7 +279,7 @@ export function LayersPanel({
       {open && (
         <>
           <ul className="layer-list" aria-label="Layers, top first">
-            {layerRows(table, active).map((row) => (
+            {rows.map((row) => (
               <LayerRowView
                 key={row.id}
                 row={row}
@@ -246,6 +291,7 @@ export function LayersPanel({
               />
             ))}
           </ul>
+          <RemoveLayer editor={editor} rows={rows} readOnly={readOnly} report={report} />
           {issue !== null && (
             <p className="layers-issue" role="alert">
               {issue}

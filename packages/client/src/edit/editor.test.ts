@@ -3958,6 +3958,128 @@ describe("layers", () => {
     }).toEqual({ poses, layers: layers.table().layers });
   }, 240_000);
 
+  it("moves the selection, a user's own models and laid track, onto another layer in one undo step without moving them, refuses a locked layer, and removes a layer only once it's empty", async () => {
+    const repository = new MemoryRepository();
+    const { editor, backend, container } = await startImportingEditor(() => repository);
+    const layers = container.get(LAYER_SERVICE);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 12 * STUD], [24 * STUD, 12 * STUD]);
+    editor.chooseItem(null);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const positions = () =>
+      layeredPoses(editor)
+        .map((pose) => pose.replace(/ on \d+$/u, ""))
+        .toSorted();
+    const trackPoses = () =>
+      editor.dump().laidTrack.map(({ layer: _layer, ...piece }) => JSON.stringify(piece));
+    const trackLayers = () =>
+      new Set(editor.dump().laidTrack.map((piece) => piece.layer ?? BASE_LAYER_ID));
+    const before = { positions: positions(), track: trackPoses() };
+    const pieces = editor.dump().laidTrack.length;
+
+    layers.setLocked(scenery, true);
+    selectAt(editor, backend, 0, 0);
+    const selectedLayer = editor.snapshot().selection?.layer;
+    editor.moveSelectionToLayer(scenery, 0);
+    const lockedMove = editor.snapshot().selectionRefusal;
+    layers.setLocked(scenery, false);
+
+    editor.setSelectionFilter({ kinds: "models", layer: BASE_LAYER_ID, shape: "box" });
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionToLayer(scenery, 0);
+    const afterCottage = {
+      layers: itemsOnLayers(editor),
+      selected: editor.snapshot().selection?.layer,
+      undo: editor.snapshot().history.undoLabel,
+    };
+    pathSelected(editor, backend, [0, 12 * STUD], "run");
+    editor.moveSelectionToLayer(scenery, 0);
+    const moved = {
+      positions: positions(),
+      track: trackPoses(),
+      trackLayers: trackLayers(),
+      selectedTrack: editor.snapshot().selection?.tally.pieces,
+    };
+    const heldRemoval = editor.removeLayer(scenery);
+
+    layers.setVisible(scenery, false);
+    editor.undo(0);
+    const trackUndone = trackLayers();
+    editor.redo(0);
+    layers.setVisible(scenery, true);
+
+    editor.setSelectionFilter({ kinds: "everything", layer: scenery, shape: "box" });
+    editor.selectAll();
+    editor.moveSelectionToLayer(BASE_LAYER_ID, 0);
+    const emptied = editor.removeLayer(scenery);
+    const removed = {
+      layer: layers.table().layer(scenery),
+      filter: editor.snapshot().selectionFilter.layer,
+      undo: editor.snapshot().history.undoLabel,
+    };
+    const storedLayers = async () => {
+      const [entry] = await repository.list();
+      const stored = entry ? await repository.read(entry.id) : null;
+      return stored?.ok ? stored.value.manifest.layers.map(({ id }) => id) : null;
+    };
+    await vi.waitFor(async () => expect(await storedLayers()).not.toContain(scenery));
+    const reopened = await startImportingEditor(() => repository);
+    editor.undo(0);
+    const restoredLayer = layers.table().layer(scenery)?.name;
+    editor.undo(0);
+
+    expect({
+      selectedLayer,
+      lockedMove,
+      afterCottage,
+      moved: { ...moved, track: moved.track.length },
+      heldRemoval,
+      trackUndone,
+      emptied,
+      removed,
+      restoredLayer,
+      backOnScenery: itemsOnLayers(editor).includes(`${cottage} on ${scenery}`),
+      reopened: reopened.container.get(LAYER_SERVICE).table().layer(scenery),
+    }).toEqual({
+      selectedLayer: { kind: "one", layer: BASE_LAYER_ID },
+      lockedMove: 'Layer "Scenery" is locked, so nothing can be moved onto it.',
+      afterCottage: {
+        layers: [`${cottage} on ${scenery}`, `${BASEPLATE} on 0`],
+        selected: { kind: "one", layer: scenery },
+        undo: "move 1 item to another layer",
+      },
+      moved: {
+        positions: before.positions,
+        track: before.track.length,
+        trackLayers: new Set([scenery]),
+        selectedTrack: pieces,
+      },
+      heldRemoval: [
+        {
+          path: '"Scenery"',
+          message: `holds 1 model and ${pieces} track ${pieces === 1 ? "piece" : "pieces"}; move them to another layer or delete them first`,
+        },
+      ],
+      trackUndone: new Set([BASE_LAYER_ID]),
+      emptied: [],
+      removed: { layer: undefined, filter: null, undo: 'remove layer "Scenery"' },
+      restoredLayer: "Scenery",
+      backOnScenery: true,
+      reopened: undefined,
+    });
+    expect(moved.track).toEqual(before.track);
+  }, 240_000);
+
   it("lays track on the active layer, picks a laid piece only while its layer is shown, refuses to select it or throw its switch while the layer is locked, and saves each piece's layer", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);

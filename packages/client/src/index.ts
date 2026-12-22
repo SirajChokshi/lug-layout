@@ -95,6 +95,7 @@ export type {
   SelectionItemView,
   SelectionLabelPatch,
   SelectionLabels,
+  SelectionLayer,
   SelectionTally,
   SelectionView,
   TrackSelectionView,

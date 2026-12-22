@@ -72,6 +72,7 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
   const depth = editor.snapshot().history.undoDepth;
   const { container: root } = render(
     createElement(LayersPanel, {
+      editor,
       layers,
       readOnly: false,
       opening: false,
@@ -135,9 +136,10 @@ it.each([
     note: "This world is still opening, so its layers can't change until every model is in.",
   },
 ])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
-  const { layers } = services();
+  const { editor, layers } = services();
   const { container: root } = render(
     createElement(LayersPanel, {
+      editor,
       layers,
       readOnly: true,
       opening,
@@ -163,6 +165,7 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
   const { editor, layers } = services();
   const { container: root } = render(
     createElement(LayersPanel, {
+      editor,
       layers,
       readOnly: false,
       opening: false,
