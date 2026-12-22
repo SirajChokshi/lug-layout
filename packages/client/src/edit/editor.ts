@@ -7232,7 +7232,7 @@ export class Editor implements IEditor, IEditedWorld {
     const tip = onto === -1 ? null : this.holePins.tip(model, onto);
     this.tipAimSource = source;
     this.tipAimOnto = onto;
-    this.tipAimWanted = tip === null || keepsUpright(tip.orientation) ? UPRIGHT : tip.orientation;
+    this.tipAimWanted = tip === null || keepsUpright(tip) ? UPRIGHT : tip;
     return this.tipAimWanted;
   }
 

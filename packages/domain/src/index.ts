@@ -666,7 +666,6 @@ export {
   type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
-  type KernelTip,
   type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,

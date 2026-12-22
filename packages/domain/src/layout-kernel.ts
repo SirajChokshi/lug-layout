@@ -994,12 +994,6 @@ export interface KernelHeldPart {
   readonly part: number;
 }
 
-export interface KernelTip {
-  readonly orientation: number;
-  readonly joins: number;
-  readonly origin: readonly [number, number, number];
-}
-
 export interface KernelHeld extends KernelHeldPart {
   readonly pose: KernelPose;
 }
@@ -1408,7 +1402,7 @@ export class LayoutKernel {
     return this.proposals(completions);
   }
 
-  tipHeld(part: number, onto: number, near: KernelRegion): KernelTip | null | "unknown-part" {
+  tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
     const found = this.exports.brr_layout_tip_held(
       ...partHalves(part),
       onto,
@@ -1417,14 +1411,7 @@ export class LayoutKernel {
     );
     if (found === UNKNOWN_PART) return "unknown-part";
     if (found < 0) throw this.failure(found);
-    if (found === 0) return null;
-    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
-    const words = this.memoryInts();
-    return {
-      orientation: words[at] ?? 0,
-      joins: words[at + 1] ?? 0,
-      origin: [words[at + 2] ?? 0, words[at + 3] ?? 0, words[at + 4] ?? 0],
-    };
+    return found === 0 ? null : found - 1;
   }
 
   countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {

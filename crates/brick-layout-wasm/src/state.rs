@@ -455,18 +455,7 @@ impl State {
             .tip_held(part, PlacementId(onto), near, &mut self.tip_faces)
         {
             Ok(None) => 0,
-            Ok(Some(tip)) => {
-                let [x, y, z] = tip.origin;
-                self.out.clear();
-                self.out.extend_from_slice(&[
-                    u32::from(tip.orientation.index()),
-                    tip.joins,
-                    x as u32,
-                    y as u32,
-                    z as u32,
-                ]);
-                1
-            }
+            Ok(Some(tip)) => i32::from(tip.orientation.index()) + 1,
             Err(error) => Self::world_refusal(error),
         }
     }

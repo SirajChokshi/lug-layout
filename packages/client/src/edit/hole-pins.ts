@@ -15,7 +15,6 @@ import {
   type KernelJoin,
   type KernelProposals,
   type KernelRegion,
-  type KernelTip,
   type LatticePose,
   type LayoutKernel,
   type SnapShapes,
@@ -109,7 +108,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
-  tip(model: FaceColumns, onto: number): KernelTip | null;
+  tip(model: FaceColumns, onto: number): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
@@ -452,7 +451,7 @@ export class HolePins implements IHolePins {
     return held;
   }
 
-  tip(model: FaceColumns, onto: number): KernelTip | null {
+  tip(model: FaceColumns, onto: number): number | null {
     const kernel = this.kernel;
     const target = this.placed.get(onto);
     const box = target && this.boxOf(target.model);

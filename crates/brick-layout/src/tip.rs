@@ -11,7 +11,6 @@ use crate::world::{World, WorldError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tip {
     pub orientation: Orientation,
-    pub origin: [i32; 3],
     pub joins: u32,
 }
 
@@ -89,11 +88,7 @@ impl World {
                                 && tip.orientation.axis(Axis::PosY) != Axis::PosY)
                     });
                     if beats {
-                        best = Some(Tip {
-                            orientation,
-                            origin,
-                            joins,
-                        });
+                        best = Some(Tip { orientation, joins });
                     }
                 }
             }
