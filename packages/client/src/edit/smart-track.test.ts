@@ -1771,6 +1771,18 @@ it(
         [x + 0.3, z],
         [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
       ]);
+      const before = layout.records();
+      const short = stroke(
+        layout,
+        polyline([
+          [x + along.z * CURVE_STROKE_STUDS, z - along.x * CURVE_STROKE_STUDS],
+          [x + 0.3, z],
+          [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
+        ]),
+      );
+      expect(short.view).toMatchObject({ noFit: "curved", replaces: 0, pieces: 0 });
+      expect(layout.records()).toEqual(before);
+
       const across = stroke(layout, drawn);
       stroke(plain, drawn);
 
