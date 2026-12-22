@@ -41079,17 +41079,27 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
 
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
 async function blueBrickRefusal(name: string, edited: string) {
-  const { editor } = await startImportingEditor();
+  const { editor, container } = await openedBlueBrickSquare();
   const before = editor.snapshot().world?.id;
   const worlds = editor.snapshot().worlds.length;
+  const undo = editor.snapshot().history.undoDepth;
+  const outcomes = container.get(OUTCOMES);
+  const reported = outcomes.recent().length;
   const opened = await editor.openBlueBrickFile({ name, bytes: new TextEncoder().encode(edited) });
-  const { modelImport } = editor.snapshot();
+  const { modelImport, world, history } = editor.snapshot();
+  const switches = outcomes
+    .recent()
+    .slice(reported)
+    .map((entry) => entry.text.headline)
+    .filter((headline) => /world/i.test(headline));
   return {
     opened,
     status: modelImport?.status,
     reason: modelImport?.reason,
-    world: before !== undefined && editor.snapshot().world?.id === before,
+    world: before !== undefined && before !== null && world?.id === before,
     worlds: editor.snapshot().worlds.length - worlds,
+    undoKept: undo > 0 && history.undoDepth === undo,
+    switches,
   };
 }
 
@@ -41311,7 +41321,7 @@ describe("BlueBrick maps", () => {
     });
   }, 240_000);
 
-  it("refuse a map that draws a brick too far out for the world to hold, placed or left out, and keep the open world as it was", async () => {
+  it("refuse a map that draws a brick too far out for the world to hold, placed or left out, and keep the open world, its undo history and its notices as they were", async () => {
     const drawn = await blueBrickMap("club-square.bbm");
     const text = new TextDecoder().decode(drawn.bytes);
     const beyond = `1${"0".repeat(400)}`;
@@ -41321,23 +41331,24 @@ describe("BlueBrick maps", () => {
       reason: 'brick 1 on layer "Town" is drawn too far out to place',
       world: true,
       worlds: 0,
+      undoKept: true,
+      switches: [],
     };
 
     const straight = "<PartNumber>2865.8</PartNumber>\n          <Orientation>0</Orientation>";
-    const kept = async (x: string) => {
-      const outcome = await blueBrickRefusal(
-        `club-square-at-${x}.bbm`,
-        text.replace("<X>36</X>", `<X>${x}</X>`),
-      );
-      return {
-        opened: outcome.opened,
-        status: outcome.status,
-        world: outcome.world,
-        worlds: outcome.worlds,
-      };
-    };
-    const keptOpen = { opened: false, status: "refused", world: true, worlds: 0 };
+    const kept = (x: string) =>
+      blueBrickRefusal(`club-square-at-${x}.bbm`, text.replace("<X>36</X>", `<X>${x}</X>`));
+    const farShed = await openedBlueBrickMap({
+      name: "club-square-far-shed.bbm",
+      bytes: new TextEncoder().encode(
+        text
+          .replace("<X>36</X>", "<X>110000000</X>")
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>"),
+      ),
+    });
+    const farShedListed = (await leftOutListed(farShed)).map(({ name }) => name).toSorted();
     expect({
+      farShedListed,
       atHundredMillion: await kept("100000000"),
       atHundredTenMillion: await kept("110000000"),
       atTrillion: await kept("1000000000000"),
@@ -41360,9 +41371,10 @@ describe("BlueBrick maps", () => {
         ),
       ),
     }).toEqual({
-      atHundredMillion: keptOpen,
-      atHundredTenMillion: keptOpen,
-      atTrillion: keptOpen,
+      farShedListed: ["3811.14", "my-missing-shed.4"],
+      atHundredMillion: refused,
+      atHundredTenMillion: refused,
+      atTrillion: refused,
       leftOut: refused,
       placed: refused,
       turned: { ...refused, reason: 'brick 1 on layer "Track" is drawn too far out to place' },

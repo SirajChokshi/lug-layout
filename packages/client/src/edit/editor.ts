@@ -152,6 +152,7 @@ import {
   STUD_LDU,
   isLatticePose,
   isPlacementLdu,
+  isWithinReachLdu,
   isPlacementPose,
   isRot90,
   rot90Cos,
@@ -208,13 +209,15 @@ import {
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
-import type {
-  AuthoredPlacement,
-  BlueBrickLayout,
-  BlueBrickNotes,
-  ImportReport,
-  LayoutPart,
-  StudioReport,
+import {
+  blueBrickTooFar,
+  type AuthoredPlacement,
+  type BlueBrickLayout,
+  type BlueBrickPartTarget,
+  type BlueBrickNotes,
+  type ImportReport,
+  type LayoutPart,
+  type StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
 import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
@@ -2780,6 +2783,10 @@ function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): s
     ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
   ];
   return notes.length === 0 ? null : notes.join(" ");
+}
+
+function pastReach({ x, z }: { readonly x: number; readonly z: number }): boolean {
+  return !isWithinReachLdu(x) || !isWithinReachLdu(z);
 }
 
 function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
@@ -6202,6 +6209,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
+    await this.refuseBlueBrickPastReach(file, layout);
     const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     const previous = this.state.world?.id ?? null;
@@ -6215,6 +6223,67 @@ export class Editor implements IEditor, IEditedWorld {
       await this.abandonWorld(created, previous);
       throw error;
     }
+  }
+
+  private async refuseBlueBrickPastReach(
+    file: ModelFileInput,
+    layout: BlueBrickLayout,
+  ): Promise<void> {
+    if (!layout.sites.some((site) => site.pastReach || pastReach(site))) return;
+    const siteOf = new Map(layout.sites.map((site) => [brickKey(site.brick), site]));
+    const tooFar = (brick: BlueBrickBrickRef): never => {
+      throw new Error(blueBrickTooFar(siteOf.get(brickKey(brick))?.drawnAs ?? "a brick"));
+    };
+    const drawing = this.trackWorld.drawing();
+    for (const piece of layout.track.flatMap((component) => component.pieces)) {
+      const outcome = layout.mapping[piece.entry]?.outcome;
+      const offered =
+        outcome?.kind === "part" &&
+        (drawing?.brushColor(piece.catalogIndex, outcome.color).offered ?? true);
+      const site = siteOf.get(brickKey(piece.brick));
+      if (offered && site && (site.pastReach || pastReach(site))) tooFar(piece.brick);
+    }
+    const targets = new Map<number, Placeable | null>();
+    const planning: BlueBrickPartTarget[] = [];
+    for (const { brick, entry } of layout.parts) {
+      const site = siteOf.get(brickKey(brick));
+      if (!targets.has(entry))
+        targets.set(entry, await this.blueBrickKnownPlaceable(layout, entry));
+      const placeable = targets.get(entry);
+      if (placeable === undefined) continue;
+      if (placeable === null) {
+        if (site?.pastReach && this.blueBrickLibraryPart(layout, entry)) tooFar(brick);
+        continue;
+      }
+      planning.push({ brick, plan: framedPlan(placeable) });
+    }
+    if (planning.length === 0) return;
+    const placed = await this.catalog.blueBrickParts(file.bytes, planning);
+    for (const { brick, x, z } of placed.placements) {
+      if (siteOf.get(brickKey(brick))?.pastReach || pastReach({ x, z })) tooFar(brick);
+    }
+  }
+
+  private blueBrickLibraryPart(layout: BlueBrickLayout, entry: number): boolean {
+    const outcome = layout.mapping[entry]?.outcome;
+    return (
+      outcome?.kind === "model" ||
+      (outcome?.kind === "part" && !this.catalog.offersPart(`ldraw:${outcome.part}`))
+    );
+  }
+
+  private async blueBrickKnownPlaceable(
+    layout: BlueBrickLayout,
+    entry: number,
+  ): Promise<Placeable | null> {
+    const outcome = layout.mapping[entry]?.outcome;
+    if (outcome?.kind === "model") {
+      const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
+      return refId === null ? null : this.catalog.load(refId);
+    }
+    if (outcome?.kind !== "part") return null;
+    const palette = this.catalog.resolveRef(`ldraw:${outcome.part}`, outcome.color);
+    return palette ? this.catalog.load(palette.refId) : null;
   }
 
   private async abandonWorld(created: string | null, previous: string | null): Promise<void> {

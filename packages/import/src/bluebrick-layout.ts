@@ -17,6 +17,7 @@ import {
 } from "./bluebrick-mapping.ts";
 import {
   blueBrickAreaInRange,
+  blueBrickAreaPastReach,
   blueBrickCentre,
   blueBrickDecimalInRange,
   blueBrickNotes,
@@ -26,6 +27,10 @@ import type { BrickCompiler } from "./brick-compiler.ts";
 import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
 import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
+
+export function blueBrickTooFar(drawnAs: string): string {
+  return `${drawnAs} is drawn too far out to place`;
+}
 
 interface BlueBrickTrackPieces {
   readonly parts: ReadonlyArray<string>;
@@ -66,6 +71,8 @@ export interface BlueBrickSite {
   readonly entry: number;
   readonly x: number;
   readonly z: number;
+  readonly pastReach: boolean;
+  readonly drawnAs: string;
 }
 
 export interface BlueBrickLayout {
@@ -167,15 +174,19 @@ function sortedBricks(
         !blueBrickDecimalInRange(brick.orientation) ||
         !blueBrickDecimalInRange(brick.altitude)
       ) {
-        throw new Error(
-          `brick ${brickIndex + 1} on layer "${layer.name}" is drawn too far out to place`,
-        );
+        throw new Error(blueBrickTooFar(`brick ${brickIndex + 1} on layer "${layer.name}"`));
       }
       const entry = entries.get(brick.part);
       const outcome = entry === undefined ? undefined : mapping[entry]?.outcome;
       if (entry === undefined || outcome === undefined) return;
       const at = { layer: layerIndex, brick: brickIndex };
-      sites.push({ brick: at, entry, ...blueBrickCentre(brick.area) });
+      sites.push({
+        brick: at,
+        entry,
+        ...blueBrickCentre(brick.area),
+        pastReach: blueBrickAreaPastReach(brick.area),
+        drawnAs: `brick ${brickIndex + 1} on layer "${layer.name}"`,
+      });
       if (outcome.kind === "model") parts.push({ brick: at, entry });
       if (outcome.kind !== "part") return;
       const piece = trackPiece.get(bundlePartId(outcome.part));

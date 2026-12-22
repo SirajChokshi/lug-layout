@@ -1,9 +1,9 @@
-pub use brick_math::units::{BRICK_LDU, CHUNK_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
+pub use brick_math::units::{
+    BRICK_LDU, CHUNK_LDU, PLATE_LDU, REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU,
+};
 
 pub const STUD_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 pub const PLATE_SIXTEENTHS: i32 = PLATE_LDU * SIXTEENTHS_PER_LDU;
-
-pub const REACH_SIXTEENTHS: i32 = 1 << 30;
 
 pub const fn sixteenths(ldu: i32) -> i32 {
     ldu * SIXTEENTHS_PER_LDU

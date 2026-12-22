@@ -5,6 +5,7 @@ export {
   MM_PER_STUD,
   PLATE_LDU,
   PLATE_SIXTEENTHS,
+  REACH_LDU,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   STUD_SIXTEENTHS,
@@ -18,6 +19,7 @@ export {
   isPlacementLdu,
   isPlacementPose,
   isStudLatticeLdu,
+  isWithinReachLdu,
   offStudLatticeLdu,
 } from "./lattice.ts";
 export { zeta16FloorStuds } from "./zeta16-floor.ts";
