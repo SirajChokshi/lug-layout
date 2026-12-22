@@ -1,14 +1,16 @@
-import type {
-  CameraSnapshot,
-  IEditor,
-  IEditorCamera,
-  ScrollChoice,
-  ShowcaseCommandId,
+import {
+  commandSpec,
+  type CameraSnapshot,
+  type IEditor,
+  type IEditorCamera,
+  type ScrollChoice,
+  type ShowcaseCommandId,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
+import { Menu, type MenuItem } from "./menu.tsx";
 
 function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
@@ -17,7 +19,11 @@ function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   );
 }
 
-const SCROLL_CHOICES: ReadonlyArray<ScrollChoice> = ["auto", "zoom", "pan"];
+const SCROLL_CHOICES: ReadonlyArray<{ readonly choice: ScrollChoice; readonly label: string }> = [
+  { choice: "auto", label: "Scroll: Auto" },
+  { choice: "zoom", label: "Scroll: Zoom" },
+  { choice: "pan", label: "Scroll: Pan" },
+];
 
 const ORBIT_KEY_PX = 52;
 
@@ -80,6 +86,15 @@ function OrbitHandle({
   );
 }
 
+function zoomItem(
+  action: "zoom-in" | "zoom-out" | "fit-all" | "focus",
+  onSelect: () => void,
+  options: Pick<MenuItem, "separatorBefore" | "disabled"> = {},
+): MenuItem {
+  const { title } = commandSpec(action);
+  return { action, label: title, shortcut: shortcutText(action), onSelect, ...options };
+}
+
 interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
@@ -136,18 +151,6 @@ export function ViewControls({
       </button>
       <button
         type="button"
-        data-action="focus-selection"
-        disabled={selection === null}
-        title={`Frame the selection (${shortcutText("focus")})`}
-        onClick={() => {
-          if (selection) camera.focus(selection.box);
-        }}
-      >
-        <Icon name="focus" />
-        Frame
-      </button>
-      <button
-        type="button"
         data-action="toggle-shadows"
         aria-pressed={snapshot.shadows}
         disabled={plan}
@@ -168,41 +171,38 @@ export function ViewControls({
         <Icon name="showcase" />
         <span className={compact ? "visually-hidden" : undefined}>Showcase</span>
       </button>
-      <div className="view-segment" role="group" aria-label="Zoom">
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title={`Zoom out (${shortcutText("zoom-out")})`}
-          onClick={() => camera.zoomStep(-1)}
-        >
-          <Icon name="zoom-out" />
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title={`Zoom in (${shortcutText("zoom-in")})`}
-          onClick={() => camera.zoomStep(1)}
-        >
-          <Icon name="zoom-in" />
-        </button>
-      </div>
-      <label
-        className="view-scroll"
-        title="Wheel and two-finger scroll. Auto zooms on a mouse wheel and pans on a trackpad"
-      >
-        <span className={compact ? "visually-hidden" : undefined}>Scroll</span>
-        <select
-          value={view.scroll}
-          onChange={(event) => {
-            const choice = SCROLL_CHOICES.find((value) => value === event.target.value);
-            if (choice) camera.setScroll(choice);
-          }}
-        >
-          <option value="auto">Auto</option>
-          <option value="zoom">Zoom</option>
-          <option value="pan">Pan</option>
-        </select>
-      </label>
+      <Menu
+        label="Zoom"
+        trigger={{
+          title: "Zoom, fit and frame, and what scrolling does",
+          content: (
+            <>
+              <Icon name="zoom-in" />
+              <span className={compact ? "visually-hidden" : undefined}>Zoom</span>
+              <Icon name="chevron" />
+            </>
+          ),
+        }}
+        items={() => [
+          zoomItem("zoom-in", () => camera.zoomStep(1)),
+          zoomItem("zoom-out", () => camera.zoomStep(-1)),
+          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true }),
+          zoomItem(
+            "focus",
+            () => {
+              if (selection) camera.focus(selection.box);
+            },
+            { disabled: selection === null },
+          ),
+          ...SCROLL_CHOICES.map(({ choice, label }, index) => ({
+            action: `scroll-${choice}`,
+            label,
+            checked: view.scroll === choice,
+            separatorBefore: index === 0,
+            onSelect: () => camera.setScroll(choice),
+          })),
+        ]}
+      />
     </div>
   );
 }

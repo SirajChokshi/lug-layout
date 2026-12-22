@@ -1,13 +1,4 @@
-import {
-  commandEnabled,
-  commandSpec,
-  newWorldName,
-  type FileCommandId,
-  type IEditor,
-  type IStarterWorlds,
-  type PlaySnapshot,
-  type ShowcaseCommandId,
-} from "@brr/client";
+import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -21,8 +12,6 @@ import {
   type ReactNode,
 } from "react";
 import { downloadBlob } from "./download.ts";
-import { shortcutText } from "./keys.tsx";
-import { Menu, type MenuItem } from "./menu.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
@@ -202,52 +191,6 @@ export function useFileCommands(
   );
 
   return { run, dialogOpen: worlds !== null, closeDialog, elements };
-}
-
-export function FileMenu({
-  editor,
-  play,
-  onFileCommand,
-  onShowcaseCommand,
-}: {
-  readonly editor: IEditor;
-  readonly play: PlaySnapshot;
-  readonly onFileCommand: (id: FileCommandId) => void;
-  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
-}) {
-  const item = (
-    id: FileCommandId | ShowcaseCommandId,
-    run: () => void,
-    separatorBefore = false,
-  ): MenuItem => ({
-    action: id,
-    label: commandSpec(id).title,
-    ...(shortcutText(id) === "" ? {} : { shortcut: shortcutText(id) }),
-    separatorBefore,
-    disabled: !commandEnabled(id, editor.snapshot(), play),
-    onSelect: run,
-  });
-  const file = (id: FileCommandId, separatorBefore = false): MenuItem =>
-    item(id, () => onFileCommand(id), separatorBefore);
-  const picture = (id: ShowcaseCommandId): MenuItem => item(id, () => onShowcaseCommand(id));
-  return (
-    <Menu
-      label="File"
-      items={[
-        file("new-world"),
-        file("open-world"),
-        file("show-starters"),
-        file("import-model", true),
-        file("import-layout"),
-        file("import-bluebrick"),
-        file("add-to-world"),
-        file("import-world"),
-        file("export-world", true),
-        picture("save-picture"),
-        picture("save-picture-2x"),
-      ]}
-    />
-  );
 }
 
 function WorldRow({

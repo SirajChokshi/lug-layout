@@ -104,7 +104,8 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
-import { FileMenu, useFileCommands } from "./file-menu.tsx";
+import { EditMenu, FileMenu, HelpMenu } from "./command-menus.tsx";
+import { useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
@@ -583,12 +584,13 @@ function EditorShell({
             <Icon name="track" size={20} />
             <span className={narrow ? "visually-hidden" : undefined}>Brick Railroad</span>
           </h1>
-          <FileMenu
-            editor={editor}
-            play={playSnapshot}
-            onFileCommand={runShellCommand}
-            onShowcaseCommand={runShowcase}
-          />
+          <FileMenu editor={editor} play={playSnapshot} input={input} />
+          {!narrow && (
+            <>
+              <EditMenu editor={editor} play={playSnapshot} input={input} />
+              <HelpMenu editor={editor} play={playSnapshot} input={input} />
+            </>
+          )}
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </div>
