@@ -10,6 +10,7 @@ import {
   ISO_SCALE_DENOMINATORS,
   largestFittingScale,
   scaleText,
+  studGridSteps,
   studGridText,
 } from "./drawing-scale.ts";
 import {
@@ -251,6 +252,9 @@ interface KeyRegion {
 type TitleFor = (denominator: number) => TitleContent;
 
 const LONGEST_SCALE = ISO_SCALE_DENOMINATORS.at(-1) ?? 1;
+const GRID_SCALES = ISO_SCALE_DENOMINATORS.filter(
+  (denominator) => studGridSteps(denominator) !== null,
+);
 
 interface BodyPage {
   readonly draft: PageDraft;
@@ -824,7 +828,11 @@ export class SheetComposer implements ISheetComposer {
     title: TitleFor,
     arrangement: Arrangement = "legend-beside",
   ): Box {
-    const titleHeight = job.blocks.title(title(LONGEST_SCALE), page.content.width).height;
+    const titleHeight = Math.max(
+      ...[LONGEST_SCALE, ...GRID_SCALES].map(
+        (denominator) => job.blocks.title(title(denominator), page.content.width).height,
+      ),
+    );
     const { content } = page;
     const height = content.height - titleHeight - job.footerMm - GAP_MM;
     return arrangement === "legend-beside"

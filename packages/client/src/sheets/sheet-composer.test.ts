@@ -2336,3 +2336,51 @@ describe("stud grid on printed sheets", () => {
     expect(steps).toEqual([1, 2, 4, 8, 0]);
   });
 });
+
+const TITLE_CLEARANCE_MM = 2;
+
+describe("a title block that names the stud grid", () => {
+  it("keeps the drawing, legend and key clear of the title block on fitted and tiled pages of every paper", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const small: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 600, 300),
+      tables: [{ ...(tableTops(REGION)[0] as TableTop), surface: at(50, 50, 500, 200) }],
+    };
+    const overlapping: string[] = [];
+    for (const [name, sheet] of [
+      ["room", sheetWith([MY_MODULE, MY_STRAIGHT])],
+      ["small", small],
+    ] as const) {
+      for (const paper of ["a4", "letter", "a3"] as const) {
+        for (const orientation of ["portrait", "landscape", "auto"] as const) {
+          for (const layout of [
+            { kind: "fit", paper, orientation },
+            { kind: "tiled", paper, orientation, denominator: 1, overlapMm: 10 },
+            { kind: "tiled", paper, orientation, denominator: 5, overlapMm: 10 },
+          ] as const) {
+            for (const page of composer.compose(sheet, layout, WHOLE_PLAN_SELECTION).pages) {
+              const titled = page.items.find((item) => item.role === "title-block");
+              if (titled?.kind !== "group") continue;
+              const rules = walk(titled.items, titled.transform).flatMap(({ item, transform }) =>
+                item.kind === "line" && item.role === "rule"
+                  ? [onPage(item.from, transform)[1]]
+                  : [],
+              );
+              const rule = Math.max(...rules);
+              for (const item of page.items) {
+                if (!["drawing", "legend", "key"].includes(item.role)) continue;
+                const box = bounds.boxOf(item);
+                if (box && box.y - rule < TITLE_CLEARANCE_MM) {
+                  overlapping.push(`${name} ${paper} ${orientation} ${layout.kind} ${item.role}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(overlapping).toEqual([]);
+  });
+});
