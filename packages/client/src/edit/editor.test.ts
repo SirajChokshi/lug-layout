@@ -3807,6 +3807,13 @@ describe("layers", () => {
     layers.setLocked(NOTES_LAYER.id, true);
     const lockedRefusal = editor.snapshot().noteTool?.refusal;
     noteDrag(editor, backend, [400, 0], [600, 200]);
+    layers.setLocked(NOTES_LAYER.id, false);
+    layers.setLocked(created.value, false);
+    const notesBeforeClearing = annotations.notes().length;
+    for (const { id } of annotations.notes()) annotations.remove(id);
+    const removedChosen = layers.remove(created.value);
+    const reused = layers.create("Stations", "notes");
+    const afterReuse = editor.snapshot().noteTool?.layer;
     const label = (layer: number) =>
       annotations.add({
         kind: "text",
@@ -3824,7 +3831,10 @@ describe("layers", () => {
       drawn,
       fallback,
       lockedRefusal,
-      afterLocking: annotations.notes().length,
+      afterLocking: notesBeforeClearing,
+      removedChosen,
+      reusedId: reused.ok && reused.value === created.value,
+      afterReuse,
       onParts: label(BASE_LAYER_ID),
     }).toEqual({
       offered: ["Notes", "Labels"],
@@ -3832,6 +3842,9 @@ describe("layers", () => {
       fallback: NOTES_LAYER.id,
       lockedRefusal: "Notes layers hidden or locked",
       afterLocking: 1,
+      removedChosen: [],
+      reusedId: true,
+      afterReuse: NOTES_LAYER.id,
       onParts: false,
     });
   }, 120_000);
@@ -4040,7 +4053,15 @@ describe("layers", () => {
     editor.undo(0);
     const restoredLayer = layers.table().layer(scenery)?.name;
     editor.undo(0);
-
+    editor.setSelectionFilter({ kinds: "models", layer: null, shape: "box" });
+    editor.selectAll();
+    editor.moveSelectionToLayer(BASE_LAYER_ID, 0);
+    editor.setSelectionFilter({ kinds: "everything", layer: null, shape: "box" });
+    editor.selectAll();
+    pathSelected(editor, backend, [0, 12 * STUD], "network");
+    const primaryBefore = editor.snapshot().selection?.primary.kind;
+    editor.moveSelectionToLayer(scenery, 0);
+    const primaryKept = [primaryBefore, editor.snapshot().selection?.primary.kind];
     expect({
       selectedLayer,
       lockedMove,
@@ -4053,6 +4074,7 @@ describe("layers", () => {
       emptied,
       removed,
       restoredLayer,
+      primaryKept,
       backOnScenery: itemsOnLayers(editor).includes(`${cottage} on ${scenery}`),
       reopened: reopened.container.get(LAYER_SERVICE).table().layer(scenery),
     }).toEqual({
@@ -4081,6 +4103,7 @@ describe("layers", () => {
       emptied: [],
       removed: { layer: undefined, filter: null, undo: 'remove layer "Scenery"' },
       restoredLayer: "Scenery",
+      primaryKept: ["track", "track"],
       backOnScenery: true,
       reopened: undefined,
     });

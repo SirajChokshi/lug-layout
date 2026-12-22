@@ -2970,6 +2970,19 @@ function railSeatOf(aim: RailAim): RailSeat | null {
 
 type ReplayDirection = "undo" | "redo";
 
+function keptSelection(
+  members: ReadonlyArray<SelectionMember>,
+  { added, removed }: ViewUpdate,
+): SelectionMember[] {
+  const replaced = new Map(removed.map((model, index) => [model, added[index]]));
+  return members.flatMap((member): SelectionMember[] => {
+    if (member.kind !== "model" && member.kind !== "child") return [member];
+    if (!replaced.has(member.model)) return member.model.handle.live ? [member] : [];
+    const model = replaced.get(member.model);
+    return model ? [{ ...member, model }] : [];
+  });
+}
+
 function reselected(
   added: ReadonlyArray<PlacedModel>,
   edit: AppliedEdit,
@@ -12741,14 +12754,8 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const pivot = this.selection.rememberedPivot;
-    const { added } = this.show(edit, eventTimeMs);
-    this.select(
-      [
-        ...members.filter((member) => member.kind !== "model" || member.model.handle.live),
-        ...added.map((model): SelectionMember => ({ kind: "model", model })),
-      ],
-      pivot,
-    );
+    const update = this.show(edit, eventTimeMs);
+    this.select(keptSelection(members, update), pivot);
     if (!target.visible) {
       this.update({
         selectionNote: `Moved to hidden layer "${target.name}", where they can't be picked.`,
@@ -15351,20 +15358,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelGesture();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const before = this.selection.members;
-    const { added, removed } = this.show(edit, eventTimeMs);
+    const update = this.show(edit, eventTimeMs);
+    const { added } = update;
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
     if (edit.kind === "move-to-layer" && before.length > 0) {
-      const replaced = new Map(removed.map((model, index) => [model, added[index]]));
-      this.select(
-        before.flatMap((member): SelectionMember[] => {
-          if (member.kind !== "model" && member.kind !== "child") return [member];
-          if (!replaced.has(member.model)) return member.model.handle.live ? [member] : [];
-          const model = replaced.get(member.model);
-          return model ? [{ ...member, model }] : [];
-        }),
-        pivot,
-      );
+      this.select(keptSelection(before, update), pivot);
       return;
     }
     const restored = restoredMembers(
