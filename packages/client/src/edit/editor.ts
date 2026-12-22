@@ -6803,9 +6803,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.measureTallestTrain();
       this.preparePiers();
     }
-    if (this.hovering) this.groundHit(this.pointerNdcX, this.pointerNdcY);
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
-    else this.refreshTrackPreview();
+    if (this.hovering) this.hovering = this.groundHit(this.pointerNdcX, this.pointerNdcY);
+    if (!this.tracks.dragging()) this.refreshTrackPreview();
+    else if (this.hovering) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
     this.update({ ...this.tracks.view(), hover: this.hoverView() });
   }
 

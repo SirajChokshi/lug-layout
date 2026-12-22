@@ -45769,7 +45769,6 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   pressKey(input, "p");
   await settle("plan", 150_000);
   editor.raiseTrack(32_767);
-  input.hover(spot[0], spot[1]);
   const trackAboveCamera = editor.snapshot().hover;
   editor.raiseTrack(-32_767);
   editor.chooseItem(null);
