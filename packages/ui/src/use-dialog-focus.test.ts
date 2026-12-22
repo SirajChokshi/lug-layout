@@ -46,7 +46,7 @@ function Editor() {
   const paletteDrag = container.get(PALETTE).drag;
   const showcase = container.get(SHOWCASE);
   function WithSheet() {
-    useEditorInput(input, SHELL);
+    useEditorInput(input, SHELL, editor);
     const [open, setOpen] = useState(false);
     return createElement(
       "div",

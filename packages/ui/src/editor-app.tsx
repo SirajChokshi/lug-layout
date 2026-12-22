@@ -495,7 +495,7 @@ function EditorShell({
     }),
     [runShellCommand, showcase, overlayOpen, closeTopOverlay],
   );
-  useEditorInput(input, shell);
+  useEditorInput(input, shell, editor);
   const runShowcase = useCallback(
     (id: ShowcaseCommandId) => input.run(id, performance.now()),
     [input],

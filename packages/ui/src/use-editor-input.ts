@@ -2,6 +2,7 @@ import {
   LAYOUT_FOCUS,
   type ControlRole,
   type FocusOrigin,
+  type IEditor,
   type IInputController,
   type InputShell,
   type KeyFocus,
@@ -135,26 +136,87 @@ function returnToLayoutAfter(field: EventTarget | null): void {
   }, 0);
 }
 
-export function useEditorInput(input: IInputController, shell: InputShell): void {
+const ENTER_KEY = "Enter";
+const SPACE_KEY = " ";
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Shift", "Control", "Meta", "Alt"]);
+
+function heldSignature(editor: IEditor): string {
+  const { mode, activeItem, track } = editor.snapshot();
+  return `${mode}|${activeItem ?? ""}|${track?.held?.item ?? ""}`;
+}
+
+function holdsPlaceable(editor: IEditor): boolean {
+  const { mode, track } = editor.snapshot();
+  return mode === "place" || (mode === "track" && track?.held != null);
+}
+
+class KeyboardPick {
+  private before: string | null = null;
+  constructor(
+    private readonly editor: IEditor,
+    private readonly input: IInputController,
+  ) {}
+
+  arm(target: EventTarget | null, key: string): void {
+    if (key !== ENTER_KEY && key !== SPACE_KEY) {
+      if (!MODIFIER_KEYS.has(key)) this.before = null;
+      return;
+    }
+    if (!(target instanceof Element) || target.id === LAYOUT_ID || target === document.body) {
+      return;
+    }
+    this.before = heldSignature(this.editor);
+  }
+
+  disarm(): void {
+    this.before = null;
+  }
+
+  private readonly settle = (): void => {
+    if (this.before === null || !holdsPlaceable(this.editor)) return;
+    if (heldSignature(this.editor) === this.before) return;
+    const active = document.activeElement;
+    if (active?.closest(DIALOG) || isTyping(active)) return;
+    this.before = null;
+    focusLayout();
+    this.input.showKeyboardCursor();
+  };
+
+  readonly settleSoon = (): void => {
+    if (this.before !== null) setTimeout(this.settle, 0);
+  };
+}
+
+export function useEditorInput(input: IInputController, shell: InputShell, editor: IEditor): void {
   useEffect(() => {
     input.setShell(shell);
     return () => input.setShell(null);
   }, [input, shell]);
   useEffect(() => {
     const origins = new FocusOrigins();
+    const pick = new KeyboardPick(editor, input);
+    const unsubscribe = editor.subscribe(pick.settleSoon);
     const onKeyDown = (event: KeyboardEvent): void => {
+      pick.arm(event.target, event.key);
       if (event.defaultPrevented) return;
       const route = input.keyDown(keyPress(event, origins));
       if (route === "editor") event.preventDefault();
-      else if (route === "native-then-layout") returnToLayoutAfter(event.target);
+      else if (route === "editor-layout") {
+        event.preventDefault();
+        focusLayout();
+      } else if (route === "native-then-layout") returnToLayoutAfter(event.target);
+      pick.settleSoon();
     };
     const onKeyUp = (event: KeyboardEvent): void => {
       if (input.keyUp(keyPress(event, origins))) event.preventDefault();
     };
     const onPointer = (event: PointerEvent): void => {
+      if (event.type === "pointerdown") pick.disarm();
       input.pointerModifiers(event.altKey, event.ctrlKey, isTyping(document.activeElement));
     };
     const onBlur = (): void => input.blur();
+    document.addEventListener("click", pick.settleSoon, true);
+    document.addEventListener("focusin", pick.settleSoon, true);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
@@ -174,7 +236,11 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("click", pick.settleSoon, true);
+      document.removeEventListener("focusin", pick.settleSoon, true);
+      unsubscribe();
+      pick.disarm();
       input.blur();
     };
-  }, [input]);
+  }, [input, editor]);
 }

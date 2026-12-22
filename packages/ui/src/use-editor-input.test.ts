@@ -77,7 +77,7 @@ function Layout({
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
-    useEditorInput(input, shell);
+    useEditorInput(input, shell, editor);
     return createElement(
       "div",
       null,
@@ -343,7 +343,7 @@ function KeysOnly() {
   const { editor, input } = services();
   const shell = shellFor(() => {});
   function Keys() {
-    useEditorInput(input, shell);
+    useEditorInput(input, shell, editor);
     return createElement("span", {
       "data-override": String(editor.snapshot().placementModeOverride),
     });

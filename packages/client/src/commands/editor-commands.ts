@@ -264,6 +264,17 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
+  ...CURSOR_MOVES.map(({ id }) => id),
+  "rotate",
+  "rotate-back",
+  "pick-slot",
+]);
+
+export function drivesHeldPart(id: CommandId): boolean {
+  return HELD_PART_KEYS.has(id);
+}
+
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
@@ -1665,6 +1676,10 @@ function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): v
   const cell = { x: from.x + dx, z: from.z + dz };
   editor.aimKeyboard({ kind: "keyboard-step", cell, dx, dz });
   follow(camera, cell.x, cell.z);
+}
+
+export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void {
+  if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
 }
 
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
