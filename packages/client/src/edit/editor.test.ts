@@ -8434,6 +8434,105 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   ]);
 }, 240_000);
 
+const MY_STACKED_BASEPLATES = [
+  "0 FILE my-stacked-baseplates.mpd",
+  "0 My layout of baseplates lying on the stud tops of the baseplates under them",
+  "0 Name: my-stacked-baseplates.mpd",
+  "0 Author: lug-layout test",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Lower.ldr",
+  "1 16 -640 -8 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+  "1 16 0 -8 0 0 0 1 0 1 0 -1 0 0 Turned.ldr",
+  "1 16 640 -16 0 1 0 0 0 1 0 0 0 1 Floating.ldr",
+  "1 16 1290 -8 10 1 0 0 0 1 0 0 0 1 Offset.ldr",
+  "1 16 0 0 800 1 0 0 0 1 0 0 0 1 SmallDeck.ldr",
+  "1 16 -630 -8 800 1 0 0 0 1 0 0 0 1 WestLid.ldr",
+  "1 16 1280 0 800 1 0 0 0 1 0 0 0 1 OtherSmallDeck.ldr",
+  "1 16 1910 -8 800 1 0 0 0 1 0 0 0 1 EastLid.ldr",
+  "0 FILE Lower.ldr",
+  "1 2 -640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 1280 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Upper.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE Turned.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Offset.ldr",
+  "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE SmallDeck.ldr",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 0 0 640 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE OtherSmallDeck.ldr",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE WestLid.ldr",
+  "1 3 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE EastLid.ldr",
+  "1 0 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Floating.ldr",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "",
+].join("\n");
+
+it("holds a user's layout pieces whose flat undersides lie on the stud tops of the piece under them, turned or not, and leaves one floating above those stud tops unheld", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -1280, maxX: 2560, maxZ: 1280 });
+  const held = await editor.importLayoutFile({
+    name: "my-stacked-baseplates.mpd",
+    bytes: new TextEncoder().encode(MY_STACKED_BASEPLATES),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const unheld = () =>
+    planVerdict(plans, planId)
+      .unsupported.map((message) => message.split(" ")[0])
+      .toSorted();
+  const laid = {
+    held,
+    heights: [...editor.dump().placements.yPlates].toSorted(),
+    unsupported: unheld(),
+  };
+  const { refs, placements } = editor.dump();
+  const floating = [...placements.yPlates].indexOf(2);
+  const lowerAt = [...placements.yPlates].findIndex(
+    (y, i) => y === 0 && placements.z[i] === placements.z[floating],
+  );
+  const lowerRef = refs[placements.refId[lowerAt] ?? -1] ?? "";
+  const lower = editor.placedCopies(new Set(refs)).find((copy) => copy.item === lowerRef);
+  if (lower) editor.selectPlacements([lower.key]);
+  const selectedLower = editor.selectedPlacements().length;
+  editor.deleteSelection(0);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const lowerGone = unheld();
+
+  expect({ laid, selectedLower, lowerGone }).toEqual({
+    laid: { held: true, heights: [0, 0, 0, 1, 1, 1, 1, 1, 2], unsupported: ["Floating.ldr"] },
+    selectedLower: 1,
+    lowerGone: ["Floating.ldr", "Offset.ldr", "Turned.ldr", "Upper.ldr"],
+  });
+}, 240_000);
+
 const MY_SIGNAL_YARD = new URL("../../../import/test-data/my-signal-yard.mpd", import.meta.url);
 const SIGNAL_YARD_AS_AUTHORED = [
   "1 0 0 0 1 0 0 0 1 at 0 0 0",
