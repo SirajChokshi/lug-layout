@@ -1,11 +1,17 @@
-import type {
-  BillOfMaterials,
-  IBomService,
-  IOwnedParts,
-  OwnedParts,
-  OwnVsBuyReport,
-  TableNeeds,
-  UnknownOwnedPart,
+import {
+  colourLabel,
+  partLabel,
+  type BillOfMaterials,
+  type IBomService,
+  type IOwnedParts,
+  type LeftOutOfFile,
+  type OwnBuyLine,
+  type OwnedParts,
+  type OwnVsBuyReport,
+  type PartNames,
+  type StickerFold,
+  type TableNeeds,
+  type UnknownOwnedPart,
 } from "@brr/client";
 import { useEffect, useState } from "react";
 import { tablesToGetText } from "./bom-tables.tsx";
@@ -89,25 +95,219 @@ function OwnedSummary({
   );
 }
 
+function leftOutClause(name: string, left: LeftOutOfFile): string {
+  const clauses: string[] = [];
+  if (left.noId > 0) clauses.push(`${integer.format(left.noId)} with no ${name} id`);
+  if (left.thirdParty > 0) {
+    clauses.push(
+      `${integer.format(left.thirdParty)} third-party ${left.thirdParty === 1 ? "part" : "parts"}`,
+    );
+  }
+  return clauses.length === 0 ? "" : ` (it leaves out ${clauses.join(" and ")})`;
+}
+
+function leavesNothingOut(left: LeftOutOfFile): boolean {
+  return left.noId === 0 && left.thirdParty === 0;
+}
+
+function foldReduction({ stickers, sheets }: StickerFold): number {
+  return stickers - sheets;
+}
+
+function stickersText(stickers: number): string {
+  return `${integer.format(stickers)} ${stickers === 1 ? "sticker" : "stickers"}`;
+}
+
+function sheetsText(sheets: number): string {
+  return `${integer.format(sheets)} ${sheets === 1 ? "sheet" : "sheets"}`;
+}
+
+function onSheetsText({ stickers, sheets }: StickerFold): string {
+  return `${stickersText(stickers)} on ${sheetsText(sheets)}`;
+}
+
+function foldDifferenceClause(fold: StickerFold, basis: StickerFold): string {
+  const difference = foldReduction(fold) - foldReduction(basis);
+  if (difference === 0) return "";
+  const fewerOrMore = difference > 0 ? "fewer" : "more";
+  return ` and counts ${stickersText(fold.stickers)} as ${sheetsText(fold.sheets)}, ${integer.format(Math.abs(difference))} ${fewerOrMore}`;
+}
+
+function plainClause(toBuy: string, plainParts: number, fold: StickerFold): string {
+  if (foldReduction(fold) === 0) return `the spreadsheet lists all ${toBuy}`;
+  return `the spreadsheet lists them all, with the ${onSheetsText(fold)} one by one, so it counts ${integer.format(plainParts)}`;
+}
+
+function toBuyText({ buy, inFiles, leftOut, folded, plainParts }: OwnVsBuyReport): string {
+  const toBuy = integer.format(buy);
+  const plain = plainClause(toBuy, plainParts, folded.rebrickable);
+  if (
+    inFiles.rebrickable === inFiles.bricklink &&
+    leavesNothingOut(leftOut.rebrickable) &&
+    leavesNothingOut(leftOut.bricklink) &&
+    foldReduction(folded.bricklink) === foldReduction(folded.rebrickable)
+  ) {
+    const both = `Of the ${toBuy} to buy, ${integer.format(inFiles.rebrickable)} are in both to-buy files`;
+    return foldReduction(folded.rebrickable) === 0 ? `${both}.` : `${both}; ${plain}.`;
+  }
+  const rebrickable = `the Rebrickable to-buy file has ${integer.format(inFiles.rebrickable)}${leftOutClause("Rebrickable", leftOut.rebrickable)}`;
+  const bricklink = `the BrickLink one has ${integer.format(inFiles.bricklink)}${leftOutClause("BrickLink", leftOut.bricklink)}${foldDifferenceClause(folded.bricklink, folded.rebrickable)}`;
+  return `Of the ${toBuy} to buy, ${rebrickable} and ${bricklink}; ${plain}.`;
+}
+
+type LineOrder = "buy" | "part" | "colour";
+
+const LINE_ORDERS: ReadonlyArray<{ readonly id: LineOrder; readonly label: string }> = [
+  { id: "buy", label: "Most to buy first" },
+  { id: "part", label: "Part" },
+  { id: "colour", label: "Colour" },
+];
+
+interface NamedLine {
+  readonly line: OwnBuyLine;
+  readonly part: string;
+  readonly colour: string;
+}
+
+function isLineOrder(value: string): value is LineOrder {
+  return LINE_ORDERS.some((order) => order.id === value);
+}
+
+function byPart(a: NamedLine, b: NamedLine): number {
+  return a.part.localeCompare(b.part, "en", { numeric: true });
+}
+
+function byColour(a: NamedLine, b: NamedLine): number {
+  return a.colour.localeCompare(b.colour, "en");
+}
+
+function compareLines(order: LineOrder): (a: NamedLine, b: NamedLine) => number {
+  switch (order) {
+    case "buy":
+      return (a, b) => b.line.buy - a.line.buy || byPart(a, b) || byColour(a, b);
+    case "part":
+      return (a, b) => byPart(a, b) || byColour(a, b);
+    case "colour":
+      return (a, b) => byColour(a, b) || byPart(a, b);
+    default: {
+      const unhandled: never = order;
+      throw new Error(`unhandled line order ${String(unhandled)}`);
+    }
+  }
+}
+
+function rebrickableText(line: OwnBuyLine): string {
+  return line.rebrickable
+    ? `Rebrickable ${line.rebrickable.part} / ${line.rebrickable.color}`
+    : "no Rebrickable id";
+}
+
+function PerLine({
+  lines,
+  names,
+}: {
+  readonly lines: ReadonlyArray<OwnBuyLine>;
+  readonly names: PartNames;
+}) {
+  const [toBuyOnly, setToBuyOnly] = useState(false);
+  const [order, setOrder] = useState<LineOrder>("buy");
+  const named = lines.map((line): NamedLine => ({
+    line,
+    part: partLabel(names, line.part),
+    colour: colourLabel(names, line.ldrawColor),
+  }));
+  const shown = named
+    .filter(({ line }) => !toBuyOnly || line.buy > 0)
+    .toSorted(compareLines(order));
+  return (
+    <details className="own-buy-details">
+      <summary>Per line ({integer.format(lines.length)})</summary>
+      <div className="own-buy-controls">
+        <label>
+          <input
+            type="checkbox"
+            name="to-buy-only"
+            checked={toBuyOnly}
+            onChange={(event) => setToBuyOnly(event.currentTarget.checked)}
+          />
+          Only parts to buy
+        </label>
+        <label>
+          Sort
+          <select
+            name="line-order"
+            value={order}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (isLineOrder(value)) setOrder(value);
+            }}
+          >
+            {LINE_ORDERS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="own-buy-scroll">
+        <table className="own-buy-lines">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Colour</th>
+              <th>Need</th>
+              <th>Own</th>
+              <th>Buy</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(({ line, part, colour }, i) => (
+              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
+                <td>
+                  {part}
+                  <span className="bom-meta">{rebrickableText(line)}</span>
+                </td>
+                <td>{colour}</td>
+                <td>{integer.format(line.quantity)}</td>
+                <td>{integer.format(line.own)}</td>
+                <td>{integer.format(line.buy)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
 function Report({
   report,
   tables,
   stem,
+  names,
 }: {
   readonly report: OwnVsBuyReport;
   readonly tables: TableNeeds | null;
   readonly stem: string;
+  readonly names: PartNames;
 }) {
   const needed = report.own + report.buy;
   return (
     <>
-      <p>
+      <p data-own-buy-summary>
         Own {integer.format(report.own)} of {integer.format(needed)} · buy{" "}
         {integer.format(report.buy)}
-        {report.unmatched > 0 && ` · ${integer.format(report.unmatched)} unmapped`}
-        {report.custom > 0 && ` · ${integer.format(report.custom)} custom`}
         {tables && tables.toGet > 0 && ` · ${tablesToGetText(tables)}`}
       </p>
+      {report.buy > 0 && <p className="bom-note">{toBuyText(report)}</p>}
+      {report.custom > 0 && (
+        <p className="bom-note">
+          {integer.format(report.custom)} custom {report.custom === 1 ? "part" : "parts"} from your
+          own files can't be bought, so {report.custom === 1 ? "it isn't" : "they aren't"} counted
+          here.
+        </p>
+      )}
       {report.unknown.length > 0 && (
         <details>
           <summary>Unmapped owned rows ({integer.format(report.unknown.length)})</summary>
@@ -120,37 +320,7 @@ function Report({
           </ul>
         </details>
       )}
-      <details>
-        <summary>Per line ({integer.format(report.lines.length)})</summary>
-        <table className="own-buy-lines">
-          <thead>
-            <tr>
-              <th>LDraw part</th>
-              <th>Colour</th>
-              <th>Rebrickable</th>
-              <th>Need</th>
-              <th>Own</th>
-              <th>Buy</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.lines.map((line, i) => (
-              <tr key={`${i} ${line.part} ${line.ldrawColor}`} data-buy={line.buy}>
-                <td>{line.part.replace("ldraw:", "")}</td>
-                <td>{line.ldrawColor}</td>
-                <td>
-                  {line.rebrickable
-                    ? `${line.rebrickable.part} / ${line.rebrickable.color}`
-                    : "none"}
-                </td>
-                <td>{integer.format(line.quantity)}</td>
-                <td>{integer.format(line.own)}</td>
-                <td>{integer.format(line.buy)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
+      <PerLine lines={report.lines} names={names} />
       {report.buy > 0 && (
         <PartsListDownloads title="To buy" files={report.shortfall} stem={`${stem}.to-buy`} />
       )}
@@ -200,7 +370,9 @@ export function OwnVsBuy({
       {view.owned && <OwnedSummary owned={view.owned} ownedParts={ownedParts} />}
       {view.problem && <p className="error">{view.problem}</p>}
       {comparison?.error && <p className="error">{comparison.error}</p>}
-      {report && <Report report={report} tables={bom?.tables ?? null} stem={stem} />}
+      {report && bom && (
+        <Report report={report} tables={bom.tables} stem={stem} names={bom.names} />
+      )}
     </div>
   );
 }

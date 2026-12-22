@@ -3,10 +3,14 @@ import { decode, type Decoded, type Issue } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   Count,
+  EventRecordV2,
   MANIFEST_FILE,
   PlanRecordV2,
+  SHEETS_OF_UNLISTED_TABLES,
+  SheetSetListV2,
   ShardListV1,
   canonicalJson,
+  tableAreasListed,
   compareSuperChunks,
   decodeShardV1,
   manifestJson,
@@ -16,34 +20,30 @@ import {
   unexpectedFiles,
   type ArchiveText,
   type ImportedFile,
+  type SheetSetRecordV2,
   type ShardEntryV1,
   type WorldShardV1,
 } from "../world/index.ts";
 
-export {
-  PlanFootprintV1,
-  PlanObstacleV1,
-  PlanRecordV1,
-  PlanRecordV2,
-  PlanRectV1,
-  PlanTableV1,
-} from "../world/index.ts";
+export { PlanRecordV2 } from "../world/index.ts";
 
-export const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 2;
-const PLAN_SCHEMA_VERSIONS = [1, PLAN_SCHEMA_VERSION] as const;
+const PLAN_FORMAT = "brr.plan";
+export const PLAN_SCHEMA_VERSION = 4;
+const PLAN_SCHEMA_VERSIONS = [1, 2, 3, PLAN_SCHEMA_VERSION] as const;
+const EVENT_AND_SHEETS_SCHEMA = 4;
+const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
 export const PARTS_CSV_FILE = "parts.csv";
 export const BRICKLINK_XML_FILE = "bricklink.xml";
 export const REBRICKABLE_CSV_FILE = "rebrickable.csv";
-export const PLAN_OUTPUT_FILES = [
+const PLAN_OUTPUT_FILES = [
   PLAN_SHEET_FILE,
   PARTS_CSV_FILE,
   BRICKLINK_XML_FILE,
   REBRICKABLE_CSV_FILE,
 ] as const;
-export type PlanOutputFile = (typeof PLAN_OUTPUT_FILES)[number];
+type PlanOutputFile = (typeof PLAN_OUTPUT_FILES)[number];
 export type PlanOutputs = Readonly<Record<PlanOutputFile, string>>;
 
 const PlanFormat = v.literal(PLAN_FORMAT, (issue) =>
@@ -87,12 +87,46 @@ const PlanManifestFields = v.strictObject(
       `must be ${PLAN_OUTPUT_FILES.join(", ")}`,
     ),
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
+    event: v.exactOptional(EventRecordV2),
+    sheets: v.exactOptional(SheetSetListV2),
   },
   strictMessage,
 );
 
-export const PlanManifestV2 = v.pipe(
+function writtenSince(
+  manifest: { readonly schemaVersion: number },
+  field: unknown,
+  schema: number,
+): boolean {
+  return field === undefined || manifest.schemaVersion >= schema;
+}
+
+export const PlanManifestV3 = v.pipe(
   PlanManifestFields,
+  v.forward(
+    v.partialCheck(
+      [["schemaVersion"], ["event"]],
+      (manifest) => writtenSince(manifest, manifest.event, EVENT_AND_SHEETS_SCHEMA),
+      NEW_IN_EVENT_AND_SHEETS_SCHEMA,
+    ),
+    ["event"],
+  ),
+  v.forward(
+    v.partialCheck(
+      [["schemaVersion"], ["sheets"]],
+      (manifest) => writtenSince(manifest, manifest.sheets, EVENT_AND_SHEETS_SCHEMA),
+      NEW_IN_EVENT_AND_SHEETS_SCHEMA,
+    ),
+    ["sheets"],
+  ),
+  v.forward(
+    v.partialCheck(
+      [["sheets"], ["plan"]],
+      (manifest) => tableAreasListed(manifest.sheets ?? [], manifest.plan.footprint.tables),
+      SHEETS_OF_UNLISTED_TABLES,
+    ),
+    ["sheets"],
+  ),
   v.forward(
     v.partialCheck(
       [["placements"], ["shards"]],
@@ -111,16 +145,23 @@ export const PlanManifestV2 = v.pipe(
     ["track"],
   ),
 );
-export type PlanManifestV2 = v.InferOutput<typeof PlanManifestV2>;
+export type PlanManifestV3 = v.InferOutput<typeof PlanManifestV3>;
+
+function migratePlanManifest(manifest: PlanManifestV3): PlanManifestV3 {
+  if (manifest.schemaVersion === PLAN_SCHEMA_VERSION) return manifest;
+  return { ...manifest, schemaVersion: PLAN_SCHEMA_VERSION };
+}
 
 export interface PlanHeader {
   readonly bundleVersion: string;
   readonly plan: PlanRecordV2;
   readonly disclaimer: string;
+  readonly event?: EventRecordV2;
+  readonly sheets?: ReadonlyArray<SheetSetRecordV2>;
 }
 
 export interface PlanFiles {
-  readonly manifest: PlanManifestV2;
+  readonly manifest: PlanManifestV3;
   readonly shards: ReadonlyArray<WorldShardV1>;
   readonly credits: string;
   readonly outputs: PlanOutputs;
@@ -133,7 +174,7 @@ export type PlanArchive = PlanFiles & {
 export function planManifest(
   header: PlanHeader,
   shards: ReadonlyArray<ShardEntryV1>,
-): PlanManifestV2 {
+): PlanManifestV3 {
   const entries = [...shards];
   entries.sort((a, b) => compareSuperChunks(a.superChunk, b.superChunk));
   return {
@@ -147,6 +188,8 @@ export function planManifest(
     credits: CREDITS_FILE,
     outputs: [...PLAN_OUTPUT_FILES],
     disclaimer: header.disclaimer,
+    ...(header.event ? { event: header.event } : {}),
+    ...(header.sheets && header.sheets.length > 0 ? { sheets: [...header.sheets] } : {}),
   };
 }
 
@@ -183,9 +226,10 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   if (!format.ok) return format;
   const version = decode(PlanVersionField, json.value, MANIFEST_FILE);
   if (!version.ok) return version;
-  const manifest = decode(PlanManifestV2, json.value, MANIFEST_FILE);
-  if (!manifest.ok) return manifest;
-  const read = readShardFiles(files, manifest.value.shards, decodeShardV1);
+  const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
+  if (!decoded.ok) return decoded;
+  const manifest = migratePlanManifest(decoded.value);
+  const read = readShardFiles(files, manifest.shards, decodeShardV1);
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [
     ...read.issues,
@@ -200,5 +244,5 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
     ),
   );
   if (issues.length > 0 || credits === undefined || outputs === null) return { ok: false, issues };
-  return { ok: true, value: { manifest: manifest.value, shards: read.shards, credits, outputs } };
+  return { ok: true, value: { manifest, shards: read.shards, credits, outputs } };
 }

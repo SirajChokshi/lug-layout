@@ -18,10 +18,15 @@ import { TRACK_END_HEAD_SHAPES, TrackEndArrows, type TrackEndScale } from "./tra
 
 const POST = TRACK_END_HEAD_SHAPES.length;
 const KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
-const ownSize: TrackEndScale = () => 1;
+const ownSize: TrackEndScale = (_marker, out) => {
+  out[0] = 1;
+};
 const SCALE_STEP = 0.37;
 const SCALE_STEPS = 7;
-const scaledByX: TrackEndScale = ({ xLdu }) => 1 + (Math.abs(xLdu) % SCALE_STEPS) * SCALE_STEP;
+const scaleByX = (xLdu: number): number => 1 + (Math.abs(xLdu) % SCALE_STEPS) * SCALE_STEP;
+const scaledByX: TrackEndScale = ({ xLdu }, out) => {
+  out[0] = scaleByX(xLdu);
+};
 const ARROW_COLORS_SRGB: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
@@ -36,7 +41,7 @@ function marker(
   kind: TrackEndKind = "open",
   yLdu = 16,
 ): TrackEndMarker {
-  return { xLdu, yLdu, zLdu, headingRadians, kind };
+  return { xLdu, yLdu, zLdu, headingRadians, kind, widthLdu: null };
 }
 
 function withMarkers(
@@ -112,6 +117,28 @@ function headSilhouette(arrows: TrackEndArrows): string {
   return [...corners].toSorted().join(" ");
 }
 
+function headFootprint(kind: TrackEndKind): { readonly along: number; readonly across: number } {
+  const geometry = drawn(
+    withMarkers(new TrackEndArrows(ownSize), [marker(0, 0, 0, kind)]),
+    cameraLookingDownZ(),
+  );
+  const slotPart = geometry.getAttribute("slotPart");
+  const vertexPart = geometry.getAttribute("vertexPart");
+  const position = geometry.getAttribute("position");
+  const head = Array.from({ length: geometry.instanceCount }, (_, slot) =>
+    slotPart.getX(slot),
+  ).find((part) => part !== POST);
+  const footprint = new Box3();
+  const at = new Vector3();
+  for (let v = 0; v < position.count; v++) {
+    if (vertexPart.getX(v) === head) footprint.expandByPoint(at.fromBufferAttribute(position, v));
+  }
+  return {
+    along: footprint.max.x - footprint.min.x,
+    across: footprint.max.z - footprint.min.z,
+  };
+}
+
 function slotBuffer(geometry: BufferGeometry): InterleavedBufferAttribute["data"] {
   const part = geometry.getAttribute("slotPart");
   if (!(part instanceof InterleavedBufferAttribute)) throw new Error("slots aren't interleaved");
@@ -129,7 +156,7 @@ function posedLikeMeshesInGroups(arrow: TrackEndMarker, originX: number, originZ
   group.matrixAutoUpdate = false;
   group.position.set(arrow.xLdu - originX, arrow.yLdu, arrow.zLdu - originZ);
   group.rotation.set(0, -arrow.headingRadians, 0);
-  group.scale.setScalar(scaledByX(arrow));
+  group.scale.setScalar(scaleByX(arrow.xLdu));
   group.updateMatrix();
   const head = new Mesh();
   group.add(head);
@@ -224,6 +251,17 @@ it("draws an open end, the end being extended, an end it can join and a gap with
 
   expect(silhouettes.every((silhouette) => silhouette.length > 0)).toBe(true);
   expect(new Set(silhouettes).size).toBe(KINDS.length);
+});
+
+it("draws the end a held piece or model joins at least as long and as wide as an open end, seen from above, so the joint is never the smaller cue", () => {
+  const open = headFootprint("open");
+  const target = headFootprint("target");
+
+  expect(open.along * open.across).toBeGreaterThan(0);
+  expect({
+    asLong: target.along >= open.along,
+    asWide: target.across >= open.across,
+  }).toEqual({ asLong: true, asWide: true });
 });
 
 it("draws a dark rim around every track-end shape before its colour, from the same slots, so a pale arrow still reads on a pale floor", () => {

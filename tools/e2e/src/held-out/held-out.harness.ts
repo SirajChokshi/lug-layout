@@ -156,8 +156,8 @@ it(
     const perKind = Number(process.env["HELD_OUT_BUILDS_PER_KIND"] ?? DEFAULT_BUILDS_PER_KIND);
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
-      bundle.parts.values(),
       bundle.colors,
+      bundle.producedColors,
     );
     const encoder = new TextEncoder();
     const builds = join(CACHE_ROOT, "results", `seed-${seed}`);

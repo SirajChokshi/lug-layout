@@ -2,7 +2,7 @@ import { mmRectInWorld, studsInside, type PlanRegion, type TableTop } from "@brr
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { PlanSheet } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetEvent } from "../plan/plan-sheet.ts";
 import { PDF_SHEET_WRITER, SHEET_COMPOSER, SVG_SHEET_WRITER } from "../tokens.ts";
 import { WHOLE_PLAN_SELECTION } from "./sheet-sets.ts";
 
@@ -18,11 +18,22 @@ const composer = container.get(SHEET_COMPOSER);
 const writer = container.get(SVG_SHEET_WRITER);
 const pdfWriter = container.get(PDF_SHEET_WRITER);
 
+const NO_EVENT: SheetEvent = {
+  title: null,
+  author: null,
+  club: null,
+  event: null,
+  venue: null,
+  startDate: null,
+  endDate: null,
+  comment: null,
+};
+
 function planSheetSvg(sheet: PlanSheet): string {
   const document = composer.compose(sheet, { kind: "whole" }, WHOLE_PLAN_SELECTION);
   const [page] = document.pages;
   if (!page || document.pages.length !== 1) throw new Error("a whole sheet is one page");
-  return writer.pageSvg(page, sheet.name);
+  return writer.pageSvg(page, { title: sheet.name });
 }
 
 const ORIGIN_X = -1280;
@@ -80,9 +91,12 @@ const SHEET: PlanSheet = {
   placements: [
     {
       number: 1,
+      name: "my-cottage.ldr",
       label: "my-cottage.ldr at -1000, 900",
       parts: 13,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-1060, 840],
@@ -91,13 +105,16 @@ const SHEET: PlanSheet = {
           [-1060, 960],
         ],
       ],
-      flagged: false,
+      issue: null,
     },
     {
       number: 2,
+      name: "Train Track 9V Curve #1",
       label: "Train Track 9V Curve #1",
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-700.1234567, 1000],
@@ -105,9 +122,10 @@ const SHEET: PlanSheet = {
           [-610, 1100.0004],
         ],
       ],
-      flagged: true,
+      issue: { severity: "error", rules: ["open end"] },
     },
   ],
+  notes: [],
   partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
   verdict: {
     buildable: false,
@@ -115,7 +133,9 @@ const SHEET: PlanSheet = {
     unmeasured: 2,
     notChecked: ["Open and unjoined track ends (#47)"],
     unchecked: null,
+    problems: [],
   },
+  tableShortfalls: [],
   disclaimer: "Not affiliated with any brick maker.",
 };
 
@@ -125,12 +145,14 @@ async function planSheetPdf(sheet: PlanSheet): Promise<string> {
   return new TextDecoder("latin1").decode(file.bytes);
 }
 
+const OPEN_END = { severity: "error", rules: ["open end"] } as const;
+
 function flagging(number: number): PlanSheet {
   return {
     ...SHEET,
     placements: SHEET.placements.map((placement) => ({
       ...placement,
-      flagged: placement.number === number,
+      issue: placement.number === number ? OPEN_END : null,
     })),
   };
 }
@@ -221,7 +243,7 @@ function eventLine(
   startDate: string | null,
   endDate: string | null,
 ): string | undefined {
-  return texts(planSheetSvg({ ...SHEET, event: { title, startDate, endDate } }))[1];
+  return texts(planSheetSvg({ ...SHEET, event: { ...NO_EVENT, title, startDate, endDate } }))[1];
 }
 
 describe("the whole plan sheet", () => {
@@ -292,7 +314,7 @@ describe("the whole plan sheet", () => {
 
   it("numbers every placement on the plan and lists it in the key with its parts, totals them, and draws a legend of what the sheet shows", () => {
     const all = texts(svg);
-    const key = all.slice(all.indexOf("Key: numbers on the plan"));
+    const key = all.slice(all.indexOf("Key: numbers on the plan, by table"));
     const legend = [...svg.matchAll(/<text class="legend"[^>]*>([^<]*)<\/text>/gu)].map(
       (match) => match[1],
     );
@@ -303,23 +325,24 @@ describe("the whole plan sheet", () => {
       "Track piece outline",
       "Dimension in studs and cm",
       "Placement number (see key)",
-      "Placement with a plan issue",
+      "Placement with a plan error (see key)",
     ]);
     expect(key.slice(0, 13)).toEqual([
-      "Key: numbers on the plan",
+      "Key: numbers on the plan, by table",
       "No.",
       "Parts",
       "Placement",
+      "Table 1 · Door top",
       "1",
       "13",
-      "my-cottage.ldr at -1000, 900",
+      "my-cottage.ldr",
       "2",
       "1",
-      "Train Track 9V Curve #1 · plan issue",
+      "Train Track 9V Curve #1 · error: open end",
       "14",
       "Total: 2 placements",
-      "Not checked yet:",
     ]);
+    expect(all).not.toContain("my-cottage.ldr at -1000, 900");
     expect(all).toEqual(
       expect.arrayContaining(["1", "2", "Attic & loft <east>", SHEET.disclaimer]),
     );
@@ -350,9 +373,12 @@ describe("the whole plan sheet", () => {
       placements: [
         {
           number: 1,
+          name: "a stored model at an unreadable pose",
           label: "a stored model at an unreadable pose",
           parts: 4,
           segment: "model",
+          top: 0,
+          colours: [],
           rings: [
             [
               [Number.NaN, 0],
@@ -360,7 +386,7 @@ describe("the whole plan sheet", () => {
               [0, Number.NEGATIVE_INFINITY],
             ],
           ],
-          flagged: false,
+          issue: null,
         },
       ],
     });
@@ -373,8 +399,19 @@ describe("the whole plan sheet", () => {
     }).toEqual({ nonFinite: false, paths: false, listed: true });
   });
 
-  it("states the verdict and the parts list it's given, and lists the checks not made yet under the key", () => {
-    const all = texts(svg);
+  it("states the verdict and the parts list it's given, and lists the plan's issues and the checks not made yet after the key", () => {
+    const all = texts(
+      planSheetSvg({
+        ...SHEET,
+        verdict: {
+          ...SHEET.verdict,
+          problems: [
+            { severity: "warning", message: "2 parts have no BrickLink id.", numbers: [] },
+            { severity: "error", message: "Open end at (40 mm, 96 mm) on the curve", numbers: [2] },
+          ],
+        },
+      }),
+    );
     const buildable = texts(
       planSheetSvg({ ...SHEET, verdict: { ...SHEET.verdict, buildable: true, notChecked: [] } }),
     );
@@ -388,15 +425,25 @@ describe("the whole plan sheet", () => {
     expect({
       verdict: all.find((line) => line.includes("not made yet")),
       partsList: all.find((line) => line.startsWith("Parts list")),
-      notChecked: all.slice(all.indexOf("Not checked yet:"), all.indexOf("Not checked yet:") + 2),
+      afterTheKey: all.indexOf("Plan issues") > all.indexOf("Total: 2 placements"),
+      problems: all
+        .slice(all.indexOf("Plan issues") + 1, all.indexOf("Not checked yet"))
+        .join(" ")
+        .replaceAll(/\s+/gu, " "),
+      notChecked: all.slice(all.indexOf("Not checked yet"), all.indexOf("Not checked yet") + 2),
       buildable:
-        buildable.includes("Buildable as planned") && !buildable.includes("Not checked yet:"),
+        buildable.includes("Buildable as planned") &&
+        !buildable.includes("Not checked yet") &&
+        !buildable.includes("Plan issues"),
       unchecked: unchecked.filter((line) => /^(Plan rules|Parts list)/u.test(line)),
     }).toEqual({
       verdict: "1 error · 2 placements not measured yet · 1 check not made yet",
       partsList:
         "Parts list: 14 parts in 3 part and colour lines, from 2 placements, and 1 item it can't count",
-      notChecked: ["Not checked yet:", "· Open and unjoined track ends (#47)"],
+      afterTheKey: true,
+      problems:
+        "· Error: Open end at (40 mm, 96 mm) on the curve · Warning: 2 parts have no BrickLink id.",
+      notChecked: ["Not checked yet", "· Open and unjoined track ends (#47)"],
       buildable: true,
       unchecked: [
         "Plan rules couldn't be checked: a box can't be read",

@@ -26,6 +26,7 @@ export interface GearModelSource {
   readonly sha256: string;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly instanceBoxes: Float64Array;
+  readonly instanceCorners: Float64Array;
   readonly obsoleteMagnets: ReadonlyArray<ReadonlyArray<string>>;
 }
 
@@ -251,7 +252,7 @@ export class RunningGearEditor implements IRunningGear {
     const baked = selected ? source?.vehicles[selected.vehicle] : undefined;
     const draft = this.draft;
     if (!source || !selected || !baked || !draft) return;
-    const { issues } = effectiveVehicle(baked, draft, source.instanceBoxes);
+    const { issues } = effectiveVehicle(baked, draft, source.instanceBoxes, source.instanceCorners);
     if (issues.length > 0) {
       this.error = `not saved, this running gear cannot run: ${issues.join("; ")}`;
       this.publish();
@@ -302,7 +303,9 @@ export class RunningGearEditor implements IRunningGear {
     vehicle: number,
   ): EffectiveVehicle | null {
     const saved = this.storedVehicle(sha256, vehicle);
-    return saved ? effectiveVehicle(baked, saved, this.boxesFor(sha256)) : null;
+    if (!saved) return null;
+    const source = this.sourceBySha(sha256);
+    return effectiveVehicle(baked, saved, source.instanceBoxes, source.instanceCorners);
   }
 
   private async persist(work: () => Promise<void>): Promise<void> {
@@ -319,10 +322,10 @@ export class RunningGearEditor implements IRunningGear {
     }
   }
 
-  private boxesFor(sha256: string): Float64Array {
+  private sourceBySha(sha256: string): GearModelSource {
     const source = this.models.find((m) => m.sha256 === sha256);
     if (!source) throw new Error(`no model with sha256 ${sha256} is loaded`);
-    return source.instanceBoxes;
+    return source;
   }
 
   private source(model: string): GearModelSource | undefined {
@@ -375,7 +378,12 @@ export class RunningGearEditor implements IRunningGear {
     const selected = this.selected;
     const detected = selected ? source?.vehicles[selected.vehicle] : undefined;
     if (!source || !selected || !detected) return null;
-    const result = effectiveVehicle(detected, this.draft ?? undefined, source.instanceBoxes);
+    const result = effectiveVehicle(
+      detected,
+      this.draft ?? undefined,
+      source.instanceBoxes,
+      source.instanceCorners,
+    );
     const saved = this.savedResult(source.sha256, detected, selected.vehicle);
     const shown = result.vehicle;
     const local = (p: Vec3): Vec3 => (shown ? toDetected(detected, toModelFrame(shown, p)) : p);

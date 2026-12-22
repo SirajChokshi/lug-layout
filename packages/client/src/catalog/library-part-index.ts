@@ -4,10 +4,14 @@ import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
   normalizedSearchText,
   phraseScore,
+  scoredQuality,
   searchWords,
   spaced,
   textScore,
+  weaker,
   withSpellings,
+  withSpellingsAndStems,
+  type MatchQuality,
   type MatchScores,
 } from "./search-text.ts";
 
@@ -15,13 +19,21 @@ export interface LibraryPartView {
   readonly id: string;
   readonly title: string;
   readonly category: string;
+  readonly group: string | null;
+  readonly uses: number;
   readonly rebrickable: string;
   readonly colors: ReadonlyArray<CatalogColorView>;
+}
+
+export interface LibraryPartShelf {
+  readonly group: string | null;
+  readonly parts: ReadonlyArray<LibraryPartView>;
 }
 
 export interface LibraryPartHit {
   readonly part: LibraryPartView;
   readonly colors: ReadonlyArray<CatalogColorView>;
+  readonly quality: MatchQuality;
 }
 
 export interface LibraryPartMatches {
@@ -32,6 +44,7 @@ export interface LibraryPartMatches {
 interface Ranked {
   readonly part: number;
   readonly score: number;
+  readonly quality: MatchQuality;
   readonly colors: ReadonlyArray<CatalogColorView>;
 }
 
@@ -40,26 +53,131 @@ interface ColorText {
   readonly phrase: string;
 }
 
+type ColorWordMatch = "start" | "whole";
+
 const LONGER_NUMBER = 1;
 const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER };
 const TITLE_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
-const PRODUCED_COLOR = TITLE_WORD.exact;
+const PRODUCED_COLOR: Pick<MatchScores, "exact" | "prefix"> = {
+  exact: TITLE_WORD.exact,
+  prefix: TITLE_WORD.prefix,
+};
+const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
 const LATTICE_SIZE = /^(\d+)x(\d+)$/u;
 const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
+const SHELF_LOCALE = "en";
+const PARTS_PER_PAUSE = 64;
 
 function keywordNumber(keyword: string): string | null {
   return CATALOG_NUMBER_KEYWORD.exec(keyword.trim())?.[1] ?? null;
 }
 
+function termLength(term: QueryTerm): number {
+  return term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
+}
+
+function byUses(a: LibraryPartView, b: LibraryPartView): number {
+  return b.uses - a.uses || a.title.localeCompare(b.title, SHELF_LOCALE);
+}
+
+function byShelfName(a: LibraryPartShelf, b: LibraryPartShelf): number {
+  if (a.group === null || b.group === null)
+    return Number(a.group === null) - Number(b.group === null);
+  return a.group.localeCompare(b.group, SHELF_LOCALE);
+}
+
 function withSwappedSizes(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  return words.flatMap((word) => {
+  const swapped: string[] = [];
+  for (const word of words) {
+    swapped.push(word);
     const size = LATTICE_SIZE.exec(word);
-    return size && size[1] !== size[2] ? [word, `${size[2]}x${size[1]}`] : [word];
-  });
+    if (size && size[1] !== size[2]) swapped.push(`${size[2]}x${size[1]}`);
+  }
+  return swapped;
+}
+
+class LibraryPartRows {
+  readonly parts: LibraryPartView[] = [];
+  readonly titleText: string[] = [];
+  readonly tagText: string[] = [];
+  readonly titlePhrase: string[] = [];
+  readonly tagPhrase: string[] = [];
+  readonly numberText: string[] = [];
+  readonly leadWord: string[] = [];
+  readonly titleWords: Uint16Array;
+  readonly colorText = new Map<number, ColorText>();
+  readonly byId = new Map<string, number>();
+  private readonly colorViews = new Map<number, CatalogColorView>();
+  private colorAt = 0;
+
+  static filled(list: LibraryPartList): LibraryPartRows {
+    const rows = new LibraryPartRows(list);
+    for (let i = 0; i < rows.count; i++) rows.addNext();
+    return rows;
+  }
+
+  constructor(private readonly list: LibraryPartList) {
+    for (const color of list.colors) {
+      this.colorViews.set(color.code, { code: color.code, name: color.name, rgb: color.rgb });
+      const words = searchWords(color.name);
+      this.colorText.set(color.code, {
+        words: spaced(withSpellings(words)),
+        phrase: spaced(words),
+      });
+    }
+    this.titleWords = new Uint16Array(this.count);
+  }
+
+  get count(): number {
+    return this.list.file.parts.id.length;
+  }
+
+  addNext(): void {
+    const { file } = this.list;
+    const { id, title, category, keywords, rebrickable, group, uses, colorCount } = file.parts;
+    const i = this.parts.length;
+    const count = colorCount[i] ?? 0;
+    const produced: CatalogColorView[] = [];
+    for (let at = this.colorAt; at < this.colorAt + count; at++) {
+      const view = this.colorViews.get(file.parts.colors[at] ?? -1);
+      if (view !== undefined) produced.push(view);
+    }
+    this.colorAt += count;
+    const groupIndex = group[i];
+    const part: LibraryPartView = {
+      id: id[i] ?? "",
+      title: (title[i] ?? "").replace(/\s+/gu, SPACE).trim(),
+      category: file.categories[category[i] ?? 0] ?? "",
+      group:
+        groupIndex === null || groupIndex === undefined ? null : (file.groups[groupIndex] ?? null),
+      uses: uses[i] ?? 0,
+      rebrickable: rebrickable[i] ?? "",
+      colors: produced,
+    };
+    const ownTitle = searchWords(part.title);
+    const ownKeywords = keywords[i] ?? [];
+    const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
+    const tags = [
+      searchWords(part.category),
+      searchWords(part.group ?? ""),
+      ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
+    ];
+    this.parts.push(part);
+    this.titleText.push(spaced(withSpellingsAndStems(withSwappedSizes(ownTitle))));
+    this.tagText.push(spaced(withSpellingsAndStems(withSwappedSizes(tags.flat()))));
+    this.titlePhrase.push(spaced(ownTitle));
+    this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
+    this.numberText.push(
+      spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
+    );
+    this.leadWord.push(ownTitle[0] ?? "");
+    this.titleWords[i] = ownTitle.length;
+    this.byId.set(part.id, i);
+  }
 }
 
 export class LibraryPartIndex {
@@ -71,68 +189,34 @@ export class LibraryPartIndex {
   private readonly numberText: ReadonlyArray<string>;
   private readonly leadWord: ReadonlyArray<string>;
   private readonly titleWords: Uint16Array;
-  private readonly colorText = new Map<number, ColorText>();
-  private readonly byId = new Map<string, number>();
+  private readonly colorText: ReadonlyMap<number, ColorText>;
+  private readonly byId: ReadonlyMap<string, number>;
+  private shelved: ReadonlyArray<LibraryPartShelf> | null = null;
 
-  constructor({ file, colors }: LibraryPartList) {
-    const colorViews = new Map<number, CatalogColorView>();
-    for (const color of colors) {
-      colorViews.set(color.code, { code: color.code, name: color.name, rgb: color.rgb });
-      const words = searchWords(color.name);
-      this.colorText.set(color.code, {
-        words: spaced(withSpellings(words)),
-        phrase: spaced(words),
-      });
+  static async inSlices(
+    list: LibraryPartList,
+    pause: () => Promise<void>,
+  ): Promise<LibraryPartIndex> {
+    const rows = new LibraryPartRows(list);
+    for (let i = 0; i < rows.count; i++) {
+      rows.addNext();
+      if ((i + 1) % PARTS_PER_PAUSE === 0) await pause();
     }
-    const { id, title, category, keywords, rebrickable, colorCount } = file.parts;
-    const parts: LibraryPartView[] = [];
-    const titleText: string[] = [];
-    const tagText: string[] = [];
-    const titlePhrase: string[] = [];
-    const tagPhrase: string[] = [];
-    const numberText: string[] = [];
-    const leadWord: string[] = [];
-    this.titleWords = new Uint16Array(id.length);
-    let colorAt = 0;
-    for (let i = 0; i < id.length; i++) {
-      const count = colorCount[i] ?? 0;
-      const produced = file.parts.colors
-        .slice(colorAt, colorAt + count)
-        .flatMap((code) => colorViews.get(code) ?? []);
-      colorAt += count;
-      const part: LibraryPartView = {
-        id: id[i] ?? "",
-        title: (title[i] ?? "").replace(/\s+/gu, SPACE).trim(),
-        category: file.categories[category[i] ?? 0] ?? "",
-        rebrickable: rebrickable[i] ?? "",
-        colors: produced,
-      };
-      const ownTitle = searchWords(part.title);
-      const ownKeywords = keywords[i] ?? [];
-      const keywordNumbers = ownKeywords.flatMap((keyword) => keywordNumber(keyword) ?? []);
-      const tags = [
-        searchWords(part.category),
-        ...ownKeywords.filter((keyword) => keywordNumber(keyword) === null).map(searchWords),
-      ];
-      parts.push(part);
-      titleText.push(spaced(withSpellings(withSwappedSizes(ownTitle))));
-      tagText.push(spaced(withSpellings(withSwappedSizes(tags.flat()))));
-      titlePhrase.push(spaced(ownTitle));
-      tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
-      numberText.push(
-        spaced([part.id, part.rebrickable, ...keywordNumbers].map(normalizedSearchText)),
-      );
-      leadWord.push(ownTitle[0] ?? "");
-      this.titleWords[i] = ownTitle.length;
-      this.byId.set(part.id, i);
-    }
-    this.parts = parts;
-    this.titleText = titleText;
-    this.tagText = tagText;
-    this.titlePhrase = titlePhrase;
-    this.tagPhrase = tagPhrase;
-    this.numberText = numberText;
-    this.leadWord = leadWord;
+    return new LibraryPartIndex(rows);
+  }
+
+  constructor(source: LibraryPartList | LibraryPartRows) {
+    const rows = source instanceof LibraryPartRows ? source : LibraryPartRows.filled(source);
+    this.parts = rows.parts;
+    this.titleText = rows.titleText;
+    this.tagText = rows.tagText;
+    this.titlePhrase = rows.titlePhrase;
+    this.tagPhrase = rows.tagPhrase;
+    this.numberText = rows.numberText;
+    this.leadWord = rows.leadWord;
+    this.titleWords = rows.titleWords;
+    this.colorText = rows.colorText;
+    this.byId = rows.byId;
   }
 
   get size(): number {
@@ -142,6 +226,23 @@ export class LibraryPartIndex {
   part(id: string): LibraryPartView | undefined {
     const index = this.byId.get(id);
     return index === undefined ? undefined : this.parts[index];
+  }
+
+  shelves(): ReadonlyArray<LibraryPartShelf> {
+    this.shelved ??= this.grouped();
+    return this.shelved;
+  }
+
+  private grouped(): ReadonlyArray<LibraryPartShelf> {
+    const grouped = new Map<string | null, LibraryPartView[]>();
+    for (const part of this.parts) {
+      const shelf = grouped.get(part.group);
+      if (shelf) shelf.push(part);
+      else grouped.set(part.group, [part]);
+    }
+    return [...grouped]
+      .map(([group, parts]) => ({ group, parts: parts.toSorted(byUses) }))
+      .toSorted(byShelfName);
   }
 
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
@@ -156,13 +257,14 @@ export class LibraryPartIndex {
     ranked.sort(
       (a, b) =>
         b.score - a.score ||
+        (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
         a.part - b.part,
     );
     return {
-      hits: ranked.slice(0, limit).flatMap(({ part, colors }) => {
+      hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
-        return view ? [{ part: view, colors }] : [];
+        return view ? [{ part: view, colors, quality }] : [];
       }),
       total: ranked.length,
     };
@@ -170,12 +272,14 @@ export class LibraryPartIndex {
 
   private ownScore(index: number, term: QueryTerm): number {
     switch (term.kind) {
-      case "word":
-        return Math.max(
+      case "word": {
+        const own = Math.max(
           textScore(this.numberText[index] ?? "", term.word, NUMBER),
           textScore(this.titleText[index] ?? "", term.word, TITLE_WORD),
-          textScore(this.tagText[index] ?? "", term.word, TAG),
         );
+        const tag = textScore(this.tagText[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
+      }
       case "number":
         return textScore(this.numberText[index] ?? "", term.number, NUMBER);
       case "phrase":
@@ -190,14 +294,15 @@ export class LibraryPartIndex {
     }
   }
 
-  private names(color: CatalogColorView, term: QueryTerm): boolean {
+  private names(color: CatalogColorView, term: QueryTerm, match: ColorWordMatch): boolean {
     const text = this.colorText.get(color.code);
     if (text === undefined) return false;
+    const end = match === "whole" ? SPACE : "";
     switch (term.kind) {
       case "word":
-        return text.words.includes(`${SPACE}${term.word}`);
+        return text.words.includes(`${SPACE}${term.word}${end}`);
       case "phrase":
-        return text.phrase.includes(`${SPACE}${term.words.join(SPACE)}`);
+        return text.phrase.includes(`${SPACE}${term.words.join(SPACE)}${end}`);
       case "number":
         return false;
       default: {
@@ -214,26 +319,34 @@ export class LibraryPartIndex {
   ): Ranked | null {
     let score = 0;
     let ownMatches = 0;
+    let quality: MatchQuality = "exact";
     let colors = part.colors;
     for (const term of terms) {
       const own = this.ownScore(index, term);
-      const named = colors.filter((color) => this.names(color, term));
+      const named = colors.filter((color) => this.names(color, term, "start"));
+      const namedWhole = named.some((color) => this.names(color, term, "whole"));
       if (term.negated) {
         if (own > 0) return null;
         colors = colors.filter((color) => !named.includes(color));
-      } else if (named.length > 0) {
+      } else if (namedWhole) {
         colors = named;
-        score += Math.max(own, PRODUCED_COLOR);
+        score += Math.max(own, PRODUCED_COLOR.exact);
         if (own > 0) ownMatches++;
       } else if (own > 0) {
+        if (named.length > 0) colors = named;
         const lead = term.kind === "word" && this.leadWord[index] === term.word;
         score += own + (lead ? LEAD_WORD : 0);
+        quality = weaker(quality, scoredQuality(own / termLength(term), TAG.exact, TAG.prefix));
         ownMatches++;
+      } else if (named.length > 0) {
+        colors = named;
+        score += PRODUCED_COLOR.prefix;
+        quality = weaker(quality, "prefix");
       } else {
         return null;
       }
       if (colors.length === 0) return null;
     }
-    return ownMatches === 0 ? null : { part: index, score, colors };
+    return ownMatches === 0 ? null : { part: index, score, quality, colors };
   }
 }

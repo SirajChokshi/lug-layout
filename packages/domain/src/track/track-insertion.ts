@@ -7,7 +7,6 @@ import {
   pose16,
   rotateZeta16,
   subtractZeta16,
-  zeta16Equals,
   zeta16ImaginarySign,
   zeta16RealSign,
   zeta16ToStuds,
@@ -87,11 +86,8 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   return index;
 }
 
-function samePose(a: Pose16, b: Pose16): boolean {
-  return (
-    normalizeHeading16(a.heading) === normalizeHeading16(b.heading) &&
-    zeta16Equals(a.position, b.position)
-  );
+export function prepareInsertions(graph: TrackGraph, layout: TrackLayout): void {
+  exactIndex(graph, layout);
 }
 
 export function trackInsertions(
@@ -109,6 +105,11 @@ export function trackInsertions(
   const [only, second] = arrangement.pieces;
   const yPlates = layout.yPlates(through);
   const found: TrackInsertion[] = [];
+  const exitsAt = new Map<string, number[]>();
+  for (let last = at; last < links.length; last++) {
+    const target = index.poses[links[last]?.exit ?? NO_END];
+    if (target) listed(exitsAt, poseKey(target), last);
+  }
   for (let first = 0; first <= at; first++) {
     const entry = links[first]?.entry ?? NO_END;
     const outward = index.poses[entry];
@@ -119,41 +120,53 @@ export function trackInsertions(
       if (!local) continue;
       const placement = attachPose16(local, mate);
       const placedEnds = connectors.map((far) => composePose16(placement, far));
-      for (let last = at; last < links.length; last++) {
+      for (const { last, other } of exitsMatched(exitsAt, placedEnds, held)) {
         const exit = links[last]?.exit ?? NO_END;
-        const target = index.poses[exit];
-        if (!target) continue;
-        for (let other = 0; other < connectors.length; other++) {
-          const placedFar = placedEnds[other];
-          if (other === held || !placedFar || !samePose(placedFar, target)) continue;
-          const along = replacedBy(links, first, last);
-          if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
-          const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
-            held,
-            other,
-          ]);
-          if (others === null) continue;
-          if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
-          found.push({
-            placement,
-            yPlates,
-            replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
-            joins: joined(graph, entry) + joined(graph, exit) + others.joins,
-            ends: [held, other],
-            otherRuns: others.runs,
-            offJointStuds:
-              others.replaces.size > 0
-                ? null
-                : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
-                    held,
-                    other,
-                  ]),
-          });
-        }
+        const along = replacedBy(links, first, last);
+        if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
+        const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
+          held,
+          other,
+        ]);
+        if (others === null) continue;
+        if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
+        found.push({
+          placement,
+          yPlates,
+          replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
+          joins: joined(graph, entry) + joined(graph, exit) + others.joins,
+          ends: [held, other],
+          otherRuns: others.runs,
+          offJointStuds:
+            others.replaces.size > 0
+              ? null
+              : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
+                  held,
+                  other,
+                ]),
+        });
       }
     }
   }
   return found;
+}
+
+interface ExitMatch {
+  readonly last: number;
+  readonly other: number;
+}
+
+function exitsMatched(
+  exitsAt: ReadonlyMap<string, ReadonlyArray<number>>,
+  placedEnds: ReadonlyArray<Pose16>,
+  held: number,
+): ReadonlyArray<ExitMatch> {
+  const matches: ExitMatch[] = [];
+  placedEnds.forEach((placedFar, other) => {
+    if (other === held) return;
+    for (const last of exitsAt.get(poseKey(placedFar)) ?? NOTHING) matches.push({ last, other });
+  });
+  return matches.toSorted((a, b) => a.last - b.last || a.other - b.other);
 }
 
 interface OtherRuns {
@@ -232,6 +245,63 @@ function offJointOf(
     if (off !== null) return off;
   }
   return null;
+}
+
+export type StraightThrough =
+  | { readonly kind: "level"; readonly studs: number }
+  | { readonly kind: "ramp" };
+
+const RAMP_STRAIGHT: StraightThrough = { kind: "ramp" };
+
+export function straightThrough(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  through: number,
+): StraightThrough | null {
+  const links = runThrough(graph, layout, liftable, through);
+  const at = links.findIndex((link) => link.placement === through);
+  const { poses } = exactIndex(graph, layout);
+  if (at < 0) {
+    return climbingStraight(graph, layout, liftable, poses, through) ? RAMP_STRAIGHT : null;
+  }
+  const line = straightLineOf(poses, links[at]);
+  if (line === null) return null;
+  let first = at;
+  while (first > 0 && straightLineOf(poses, links[first - 1]) === line) first--;
+  let last = at;
+  while (last + 1 < links.length && straightLineOf(poses, links[last + 1]) === line) last++;
+  const from = poses[links[first]?.entry ?? NO_END];
+  const to = poses[links[last]?.exit ?? NO_END];
+  if (!from || !to) return null;
+  const span = rotateZeta16(subtractZeta16(to.position, from.position), -to.heading);
+  return { kind: "level", studs: zeta16ToStuds(span).x };
+}
+
+function climbingStraight(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  poses: ReadonlyArray<Pose16>,
+  placement: number,
+): boolean {
+  const start = graph.endStart[placement] ?? 0;
+  return (
+    placement < liftable &&
+    (graph.endStart[placement + 1] ?? 0) - start === RUN_PIECE_ENDS &&
+    layout.rise(placement) !== 0 &&
+    straightLineOf(poses, { placement, entry: start, exit: start + 1 }) !== null
+  );
+}
+
+function straightLineOf(poses: ReadonlyArray<Pose16>, link: RunLink | undefined): string | null {
+  const entry = link ? poses[link.entry] : undefined;
+  const exit = link ? poses[link.exit] : undefined;
+  if (!entry || !exit) return null;
+  if (normalizeHeading16(exit.heading - entry.heading) !== HALF_TURN_16) return null;
+  const span = rotateZeta16(subtractZeta16(exit.position, entry.position), -exit.heading);
+  if (zeta16ImaginarySign(span) !== 0 || zeta16RealSign(span) <= 0) return null;
+  return lineKey(exit.heading, entry.position);
 }
 
 function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | null {

@@ -1,0 +1,187 @@
+{
+  "reply": {
+    "relay": {
+      "components": [
+        {
+          "pieces": [
+            {
+              "brick": {"brick":0,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","0","0","5","0","0","0"],"heading":0},
+              "shiftStuds": 0.707078000363426
+            },
+            {
+              "brick": {"brick":18,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["-10","0","0","0","5","0","0","0"],"heading":0},
+              "shiftStuds": 16.507574019219177
+            },
+            {
+              "brick": {"brick":1,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","0","0","45","-40","0","0"],"heading":1},
+              "shiftStuds": 0.7071283799268675
+            },
+            {
+              "brick": {"brick":17,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","0","-40","45","0","0","0"],"heading":15},
+              "shiftStuds": 16.507605074338827
+            },
+            {
+              "brick": {"brick":2,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","0","0","45","0","-40","0"],"heading":2},
+              "shiftStuds": 0.7071283799268663
+            },
+            {
+              "brick": {"brick":16,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","-40","0","45","0","0","0"],"heading":14},
+              "shiftStuds": 16.507570545982368
+            },
+            {
+              "brick": {"brick":3,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","0","0","45","0","0","-40"],"heading":3},
+              "shiftStuds": 0.7070780003634216
+            },
+            {
+              "brick": {"brick":15,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","-40","0","0","45","0","0","0"],"heading":13},
+              "shiftStuds": 16.50754788668416
+            },
+            {
+              "brick": {"brick":4,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["46","0","0","0","45","0","0","0"],"heading":4},
+              "shiftStuds": 0.7071223401889835
+            },
+            {
+              "brick": {"brick":14,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-50","0","0","0","45","0","0","0"],"heading":12},
+              "shiftStuds": 16.507582415088006
+            },
+            {
+              "brick": {"brick":5,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","40","0","0","45","0","0","0"],"heading":5},
+              "shiftStuds": 0.7071223399331242
+            },
+            {
+              "brick": {"brick":13,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","0","0","45","0","0","40"],"heading":11},
+              "shiftStuds": 16.50758431437862
+            },
+            {
+              "brick": {"brick":6,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","40","0","45","0","0","0"],"heading":6},
+              "shiftStuds": 0.7070912230996913
+            },
+            {
+              "brick": {"brick":12,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","0","0","45","0","40","0"],"heading":10},
+              "shiftStuds": 16.507547627952047
+            },
+            {
+              "brick": {"brick":7,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["6","0","0","40","45","0","0","0"],"heading":7},
+              "shiftStuds": 0.7070912233555617
+            },
+            {
+              "brick": {"brick":11,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","0","0","45","40","0","0"],"heading":9},
+              "shiftStuds": 16.507568954351548
+            },
+            {
+              "brick": {"brick":8,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["6","0","0","0","85","0","0","0"],"heading":8},
+              "shiftStuds": 0.7071067811865476
+            },
+            {
+              "brick": {"brick":10,"layer":0},
+              "piece": 1,
+              "placement": {"coefficients":["-10","0","0","0","85","0","0","0"],"heading":8},
+              "shiftStuds": 16.50760564073074
+            },
+            {
+              "brick": {"brick":9,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["-10","0","0","0","85","0","0","0"],"heading":8},
+              "shiftStuds": 0.7071067811865476
+            }
+          ],
+          "shiftStuds": 16.50760564073074,
+          "turnDegrees": 0.0
+        }
+      ],
+      "issues": [
+        {
+          "from": {"brick":9,"connection":1,"layer":0},
+          "gapStuds": 16.0,
+          "kind": "notClosing",
+          "to": {"brick":10,"connection":0,"layer":0}
+        }
+      ],
+      "parts": []
+    },
+    "status": "relayed"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "relayBlueBrick",
+      "query": {
+        "parts": [],
+        "pieces": [
+          {
+            "connectors": [
+              {"coefficients":["0","0","0","0","0","0","0","0"],"heading":8},
+              {"coefficients":["16","0","0","0","0","0","0","0"],"heading":0}
+            ],
+            "frame": [160.0,0.0],
+            "hull": [-160.0,0.0,160.0,0.0]
+          },
+          {
+            "connectors": [
+              {"coefficients":["0","0","0","0","0","0","0","0"],"heading":8},
+              {"coefficients":["0","0","0","0","40","-40","0","0"],"heading":1}
+            ],
+            "frame": [156.07225805549513,15.371775436548605],
+            "hull": [-156.07225805549513,-15.371775436548605,150.07448783657674,45.52459855442197]
+          }
+        ],
+        "targets": [
+          {"brick":0,"kind":"track","layer":0,"piece":1},
+          {"brick":1,"kind":"track","layer":0,"piece":1},
+          {"brick":2,"kind":"track","layer":0,"piece":1},
+          {"brick":3,"kind":"track","layer":0,"piece":1},
+          {"brick":4,"kind":"track","layer":0,"piece":1},
+          {"brick":5,"kind":"track","layer":0,"piece":1},
+          {"brick":6,"kind":"track","layer":0,"piece":1},
+          {"brick":7,"kind":"track","layer":0,"piece":1},
+          {"brick":8,"kind":"track","layer":0,"piece":0},
+          {"brick":9,"kind":"track","layer":0,"piece":0},
+          {"brick":10,"kind":"track","layer":0,"piece":1},
+          {"brick":11,"kind":"track","layer":0,"piece":1},
+          {"brick":12,"kind":"track","layer":0,"piece":1},
+          {"brick":13,"kind":"track","layer":0,"piece":1},
+          {"brick":14,"kind":"track","layer":0,"piece":1},
+          {"brick":15,"kind":"track","layer":0,"piece":1},
+          {"brick":16,"kind":"track","layer":0,"piece":1},
+          {"brick":17,"kind":"track","layer":0,"piece":1},
+          {"brick":18,"kind":"track","layer":0,"piece":0}
+        ]
+      }
+    },
+    "segments": {"bbm":[0,8408]}
+  }
+}

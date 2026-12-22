@@ -1,179 +1,274 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 
-const WORKSPACE_DIRS = ["packages", "packages/workers", "tools", "apps"];
-const COMMAND_FILES = ["AGENTS.md", "apps/web/vercel-build.sh"];
-const WORKFLOW_DIR = ".github/workflows";
-const NODE_COMMAND = /\bnode((?:\s+--[\w-]+(?:=\S+)?)*)\s+([\w./-]+\.ts)\b/gu;
+const SKIPPED_DIRS = new Set(["node_modules", ".git", "target", "dist", ".cache"]);
+const NODE_COMMAND = /\bnode((?:\s+-{1,2}[\w-]+(?:=\S+)?)*)\s+([\w./-]+\.m?ts)\b/gu;
 const TRANSFORMS_TYPES = "--experimental-transform-types";
-const RUNTIME_IMPORT = /(?:^|[\n;])\s*(import|export)\s+(type\s+)?(?:[^;]*?\sfrom\s+)?"([^"]+)"/gu;
-const DYNAMIC_IMPORT = /\bimport\(\s*"([^"]+)"\s*\)/gu;
-const MODULE_URL = /new URL\(\s*"([^"]+\.ts)"\s*,\s*import\.meta\.url\s*\)/gu;
-const WORKSPACE_SPECIFIER = /^(@brr\/[^/]+)(\/.*)?$/u;
-const TYPESCRIPT_FILE = /\.tsx?$/u;
+const TYPESCRIPT_FILE = /\.m?ts$/u;
+const MODULE_FILE = /\.m?[jt]s$/u;
+const LAZY_LOAD =
+  /\b(?:import\(\s*["'`]([^"'`$]+\.m?ts)["'`]\s*\)|new URL\(\s*["'`]([^"'`$]+\.m?ts)["'`]\s*,\s*import\.meta\.url\s*\))/gu;
+const MISSING_EXPORT = /The requested module '(.*)' does not provide an export named '(.*)'/u;
 
-interface WorkspacePackage {
-  readonly dir: string;
-  readonly exports: unknown;
-}
-
-export interface StripOnlyIssue {
+interface Issue {
   readonly file: string;
   readonly message: string;
 }
 
-export interface StripOnlyReport {
-  readonly entries: ReadonlyArray<string>;
-  readonly files: ReadonlyArray<string>;
-  readonly issues: ReadonlyArray<StripOnlyIssue>;
+interface Request {
+  readonly specifier: string;
+  readonly url: string;
 }
 
-function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(path, "utf8"));
-}
-
-function packageJsonPaths(root: string): string[] {
-  const found = [join(root, "package.json")];
-  for (const base of WORKSPACE_DIRS) {
-    const dir = join(root, base);
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      const manifest = join(dir, name, "package.json");
-      if (existsSync(manifest)) found.push(manifest);
-    }
-  }
-  return found;
-}
-
-function workspacePackages(root: string): Map<string, WorkspacePackage> {
-  const packages = new Map<string, WorkspacePackage>();
-  for (const manifest of packageJsonPaths(root)) {
-    const json = readJson(manifest) as { name?: unknown; exports?: unknown };
-    if (typeof json.name === "string") {
-      packages.set(json.name, { dir: dirname(manifest), exports: json.exports });
-    }
-  }
-  return packages;
-}
-
-function strippedNodeEntries(text: string, base: string): string[] {
-  const entries: string[] = [];
-  for (const [, flags = "", file = ""] of text.matchAll(NODE_COMMAND)) {
-    if (!flags.includes(TRANSFORMS_TYPES)) entries.push(resolve(base, file));
-  }
-  return entries;
-}
-
-export function stripOnlyEntries(root: string): string[] {
-  const entries = new Set<string>();
-  for (const manifest of packageJsonPaths(root)) {
-    const { scripts } = readJson(manifest) as { scripts?: Record<string, string> };
-    for (const script of Object.values(scripts ?? {})) {
-      for (const entry of strippedNodeEntries(script, dirname(manifest))) entries.add(entry);
-    }
-  }
-  const workflows = join(root, WORKFLOW_DIR);
-  const commandFiles = [
-    ...COMMAND_FILES.map((file) => join(root, file)),
-    ...(existsSync(workflows) ? readdirSync(workflows).map((file) => join(workflows, file)) : []),
-  ];
-  for (const file of commandFiles) {
-    if (!existsSync(file)) continue;
-    for (const entry of strippedNodeEntries(readFileSync(file, "utf8"), root)) entries.add(entry);
-  }
-  return [...entries].toSorted();
-}
-
-function exportTarget(exportsField: unknown, key: string): string | undefined {
-  if (typeof exportsField === "string") return key === "." ? exportsField : undefined;
-  if (exportsField === null || typeof exportsField !== "object") return undefined;
-  const target: unknown = (exportsField as Record<string, unknown>)[key];
-  if (typeof target === "string") return target;
-  if (target === null || typeof target !== "object") return undefined;
-  const conditions = target as Record<string, unknown>;
-  const chosen = conditions["import"] ?? conditions["default"];
-  return typeof chosen === "string" ? chosen : undefined;
-}
-
-function resolveImport(
-  specifier: string,
-  from: string,
-  packages: ReadonlyMap<string, WorkspacePackage>,
-): string | null {
-  if (specifier.startsWith(".")) return resolve(dirname(from), specifier);
-  const match = WORKSPACE_SPECIFIER.exec(specifier);
-  if (!match) return null;
-  const pkg = packages.get(match[1] ?? "");
-  if (!pkg) return null;
-  const key = match[2] ? `.${match[2]}` : ".";
-  const target = exportTarget(pkg.exports, key);
-  if (target === undefined) throw new Error(`${from} imports ${specifier}, which isn't exported`);
-  return join(pkg.dir, target);
-}
-
-function runtimeImports(source: string): string[] {
-  const specifiers: string[] = [];
-  for (const [, , typeOnly, specifier = ""] of source.matchAll(RUNTIME_IMPORT)) {
-    if (typeOnly === undefined) specifiers.push(specifier);
-  }
-  for (const [, specifier = ""] of source.matchAll(DYNAMIC_IMPORT)) specifiers.push(specifier);
-  for (const [, specifier = ""] of source.matchAll(MODULE_URL)) specifiers.push(specifier);
-  return specifiers;
+interface Loaded {
+  readonly url: string;
+  readonly file: string;
+  readonly javascript: string;
+  readonly requests: ReadonlyArray<Request>;
 }
 
 function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "";
 }
 
-export function importGraph(root: string, entries: ReadonlyArray<string>): string[] {
-  const packages = workspacePackages(root);
-  const seen = new Set<string>();
-  const queue = [...entries];
-  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
-    if (seen.has(file)) continue;
-    seen.add(file);
-    for (const specifier of runtimeImports(readFileSync(file, "utf8"))) {
-      const target = resolveImport(specifier, file, packages);
-      if (target !== null && TYPESCRIPT_FILE.test(target)) queue.push(target);
-    }
-  }
-  return [...seen].toSorted();
+function repoFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return SKIPPED_DIRS.has(entry.name) ? [] : repoFiles(path);
+    return entry.isFile() ? [path] : [];
+  });
 }
 
-export async function stripOnlyReport(
-  root: string,
-  entries: ReadonlyArray<string>,
-  importable: (file: string) => boolean,
-): Promise<StripOnlyReport> {
-  const issues: StripOnlyIssue[] = [];
-  const missing = entries.filter((entry) => !existsSync(entry));
-  for (const entry of missing) {
-    issues.push({ file: relative(root, entry), message: "is run with node but doesn't exist" });
+function commandText(file: string): string | null {
+  if (file.endsWith("/package.json")) {
+    const { scripts } = JSON.parse(readFileSync(file, "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    return Object.values(scripts ?? {}).join("\n");
   }
-  const files = importGraph(
-    root,
-    entries.filter((entry) => existsSync(entry)),
-  );
-  for (const file of files) {
-    try {
-      stripTypeScriptTypes(readFileSync(file, "utf8"), { mode: "strip" });
-    } catch (error) {
-      issues.push({ file: relative(root, file), message: firstLine(error) });
+  const workflow = file.includes("/.github/") && file.endsWith(".yml");
+  return workflow || file.endsWith(".sh") ? readFileSync(file, "utf8") : null;
+}
+
+function stripOnlyEntries(root: string): string[] {
+  const entries = new Set<string>();
+  for (const file of repoFiles(root)) {
+    for (const [, flags = "", script = ""] of (commandText(file) ?? "").matchAll(NODE_COMMAND)) {
+      if (flags.includes(TRANSFORMS_TYPES)) continue;
+      const beside = resolve(dirname(file), script);
+      entries.add(existsSync(beside) ? beside : resolve(root, script));
     }
   }
-  for (const file of files.filter(importable)) {
-    if (issues.some((issue) => issue.file === relative(root, file))) continue;
-    try {
-      await import(pathToFileURL(file).href);
-    } catch (error) {
-      issues.push({ file: relative(root, file), message: firstLine(error) });
-    }
-  }
-  return {
-    entries: entries.map((entry) => relative(root, entry)),
-    files: files.map((file) => relative(root, file)),
-    issues,
+  return [...entries].toSorted();
+}
+
+function nodeResolver(): (specifier: string, parent: string) => string {
+  let job: { tag: string; specifier: string; parent: string; outcome: string | Error } | null =
+    null;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (job === null || specifier !== job.tag) return nextResolve(specifier, context);
+      try {
+        job.outcome = nextResolve(job.specifier, { ...context, parentURL: job.parent }).url;
+      } catch (error) {
+        job.outcome = error instanceof Error ? error : new Error(String(error));
+      }
+      return { url: "data:text/javascript,", shortCircuit: true };
+    },
+  });
+  let count = 0;
+  return (specifier, parent) => {
+    const current = { tag: `strip-only:${count++}`, specifier, parent, outcome: "" };
+    job = current;
+    void import(current.tag).catch(() => undefined);
+    job = null;
+    if (current.outcome instanceof Error) throw current.outcome;
+    return current.outcome;
   };
+}
+
+function isRepoModule(root: string, url: string): boolean {
+  if (!url.startsWith("file:") || !MODULE_FILE.test(url)) return false;
+  const file = fileURLToPath(url);
+  return file.startsWith(root + "/") && !file.includes("/node_modules/");
+}
+
+async function foreignExports(url: string): Promise<ReadonlyArray<string>> {
+  if (url.startsWith("file:") && url.endsWith(".json")) {
+    JSON.parse(readFileSync(fileURLToPath(url), "utf8"));
+    return ["default"];
+  }
+  return Object.keys((await import(url)) as object);
+}
+
+async function stripOnly(root: string) {
+  const issues: Issue[] = [];
+  const report = (file: string, error: unknown) => {
+    issues.push({ file: relative(root, file), message: firstLine(error) });
+  };
+  const resolveFrom = nodeResolver();
+  const context = vm.createContext({});
+  const loaded = new Map<string, Loaded>();
+  const exportsOf = new Map<string, ReadonlyArray<string>>();
+
+  const compile = (javascript: string, url: string) =>
+    new vm.SourceTextModule(javascript, { context, identifier: url });
+
+  const load = async (url: string): Promise<void> => {
+    if (loaded.has(url) || exportsOf.has(url)) return;
+    if (!isRepoModule(root, url)) {
+      exportsOf.set(url, []);
+      try {
+        exportsOf.set(url, await foreignExports(url));
+      } catch (error) {
+        throw error;
+      }
+      return;
+    }
+    const file = fileURLToPath(url);
+    const source = readFileSync(file, "utf8");
+    let javascript = source;
+    if (TYPESCRIPT_FILE.test(file)) {
+      try {
+        javascript = stripTypeScriptTypes(source, { mode: "strip" });
+      } catch (error) {
+        report(file, error);
+        javascript = "";
+        try {
+          javascript = stripTypeScriptTypes(source, { mode: "transform" });
+        } catch {
+          javascript = "";
+        }
+      }
+    }
+    const entry: Loaded = { url, file, javascript, requests: [] };
+    loaded.set(url, entry);
+    const requests: Request[] = [];
+    let compiled: vm.SourceTextModule;
+    try {
+      compiled = compile(javascript, url);
+    } catch (error) {
+      report(file, error);
+      loaded.set(url, { ...entry, javascript: "" });
+      return;
+    }
+    for (const { specifier, attributes } of compiled.moduleRequests) {
+      try {
+        const target = resolveFrom(specifier, url);
+        const json = attributes["type"] === "json";
+        if (target.endsWith(".json") !== json) {
+          report(
+            file,
+            json
+              ? `${specifier} is imported with { type: "json" } but isn't a JSON file`
+              : `${specifier} is a JSON file and needs an import attribute of "type: json"`,
+          );
+        }
+        requests.push({ specifier, url: target });
+        try {
+          await load(target);
+        } catch (error) {
+          report(file, error);
+        }
+      } catch (error) {
+        report(file, error);
+      }
+    }
+    for (const [, dynamic, worker] of javascript.matchAll(LAZY_LOAD)) {
+      const specifier = dynamic ?? worker ?? "";
+      try {
+        await load(resolveFrom(specifier, url));
+      } catch (error) {
+        report(file, error);
+      }
+    }
+    loaded.set(url, { ...entry, requests });
+  };
+
+  const link = async (module: Loaded, reportMissing: boolean): Promise<ReadonlyArray<string>> => {
+    const known = new Map<string, Set<string>>();
+    for (const request of module.requests) {
+      const names = known.get(request.specifier) ?? new Set<string>();
+      for (const name of exportsOf.get(request.url) ?? []) names.add(name);
+      known.set(request.specifier, names);
+    }
+    for (;;) {
+      const stubs = new Map<string, vm.SyntheticModule>();
+      const compiled = compile(module.javascript, module.url);
+      try {
+        await compiled.link((specifier) => {
+          let stub = stubs.get(specifier);
+          if (stub === undefined) {
+            const names = [...(known.get(specifier) ?? [])];
+            stub = new vm.SyntheticModule(
+              names,
+              function () {
+                for (const name of names) this.setExport(name, undefined);
+              },
+              { context },
+            );
+            stubs.set(specifier, stub);
+          }
+          return stub;
+        });
+        return Reflect.ownKeys(compiled.namespace).filter(
+          (name): name is string => typeof name === "string",
+        );
+      } catch (error) {
+        const missing = MISSING_EXPORT.exec(firstLine(error));
+        if (missing === null) {
+          if (reportMissing) report(module.file, error);
+          return [];
+        }
+        const [, specifier = "", name = ""] = missing;
+        if (reportMissing) report(module.file, error);
+        known.set(specifier, new Set([...(known.get(specifier) ?? []), name]));
+      }
+    }
+  };
+
+  const entries: string[] = [];
+  for (const entry of stripOnlyEntries(root)) {
+    if (!existsSync(entry)) {
+      report(entry, "is run with plain node but doesn't exist");
+      continue;
+    }
+    entries.push(relative(root, entry));
+    await load(pathToFileURL(entry).href);
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const module of loaded.values()) {
+      const names = await link(module, false);
+      if (names.join("\n") !== (exportsOf.get(module.url) ?? []).join("\n")) {
+        exportsOf.set(module.url, names);
+        changed = true;
+      }
+    }
+  }
+  for (const module of loaded.values()) await link(module, true);
+  const files = [...loaded.values()]
+    .filter((module) => TYPESCRIPT_FILE.test(module.file))
+    .map((module) => relative(root, module.file))
+    .toSorted();
+  return { entries, files, issues };
+}
+
+const root = fileURLToPath(new URL("../../../../", import.meta.url)).replace(/\/$/u, "");
+const checked = process.argv[2] === undefined ? root : resolve(process.argv[2]);
+const { entries, files, issues } = await stripOnly(checked);
+process.stdout.write(
+  `strip-only: ${entries.length} entry points run with plain node reach ${files.length} TypeScript modules\n`,
+);
+for (const { file, message } of issues) process.stderr.write(`${file}: ${message}\n`);
+if (issues.length > 0 || entries.length === 0) {
+  process.stderr.write(
+    issues.length > 0
+      ? `strip-only: ${issues.length} problem(s) loading these modules with plain node; keep TypeScript-only syntax (parameter properties, enums, namespaces, decorators) out of them\n`
+      : "strip-only: found no module run with plain node\n",
+  );
+  process.exitCode = 1;
 }

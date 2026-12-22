@@ -161,12 +161,20 @@ function seamBetween(a: LduRect, b: LduRect, axis: number): Seam | null {
   return from < to ? { line: firstBelow ? aHigh : bHigh, from, to, firstBelow } : null;
 }
 
-export function tableSeams(tables: ReadonlyArray<NamedSurface>): TableSeams {
+export function butts(a: LduRect, b: LduRect): boolean {
+  return seamBetween(a, b, ALONG_X) !== null || seamBetween(a, b, ALONG_Z) !== null;
+}
+
+export function tableSeams(
+  tables: ReadonlyArray<NamedSurface>,
+  topOf: ArrayLike<number> | null = null,
+): TableSeams {
   const edges: number[] = [];
   const pairs: string[] = [];
   const sides: SeamSides[] = [];
   tables.forEach((a, i) => {
-    tables.slice(i + 1).forEach((b) => {
+    tables.slice(i + 1).forEach((b, k) => {
+      if (topOf !== null && topOf[i] === topOf[i + 1 + k]) return;
       for (const axis of [ALONG_X, ALONG_Z]) {
         const seam = seamBetween(a.surface, b.surface, axis);
         if (!seam) continue;

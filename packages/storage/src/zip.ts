@@ -1,4 +1,5 @@
 import type { Decoded, Issue } from "@brr/schema/decode";
+import { WORLD_FILE_REASON } from "@brr/schema/world";
 
 export interface ZipEntry {
   readonly name: string;
@@ -148,11 +149,32 @@ interface CentralEntry {
   readonly localOffset: number;
 }
 
+const WHITESPACE_BYTES: ReadonlySet<number> = new Set([0x09, 0x0a, 0x0d, 0x20]);
+const LOCAL_HEADER_PREFIX = [0x50, 0x4b, 0x03, 0x04];
+
+function unreadableArchive(bytes: Uint8Array): Issue {
+  if (bytes.every((byte) => WHITESPACE_BYTES.has(byte))) {
+    return { path: "archive", message: "is empty", code: WORLD_FILE_REASON.empty };
+  }
+  if (LOCAL_HEADER_PREFIX.every((byte, at) => bytes[at] === byte)) {
+    return {
+      path: "archive",
+      message: "is a ZIP file cut short (no end-of-directory record)",
+      code: WORLD_FILE_REASON.incomplete,
+    };
+  }
+  return {
+    path: "archive",
+    message: "is not a ZIP file (no end-of-directory record)",
+    code: WORLD_FILE_REASON.notSaved,
+  };
+}
+
 function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = bytes.byteLength >= END_OF_DIRECTORY_BYTES ? findEndOfDirectory(view) : -1;
   if (end < 0) {
-    issues.push({ path: "archive", message: "is not a ZIP file (no end-of-directory record)" });
+    issues.push(unreadableArchive(bytes));
     return [];
   }
   const count = view.getUint16(end + 10, true);
@@ -161,7 +183,11 @@ function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[
   const entries: CentralEntry[] = [];
   for (let i = 0; i < count; i++) {
     if (at + CENTRAL_HEADER_BYTES > end || view.getUint32(at, true) !== CENTRAL_HEADER_SIGNATURE) {
-      issues.push({ path: "archive", message: `central directory entry ${i} is damaged` });
+      issues.push({
+        path: "archive",
+        message: `central directory entry ${i} is damaged`,
+        code: WORLD_FILE_REASON.damaged,
+      });
       return [];
     }
     const nameLength = view.getUint16(at + 28, true);
@@ -194,7 +220,11 @@ async function entryBytes(
     local + LOCAL_HEADER_BYTES > bytes.byteLength ||
     view.getUint32(local, true) !== LOCAL_HEADER_SIGNATURE
   ) {
-    issues.push({ path: entry.name, message: "has a damaged local header" });
+    issues.push({
+      path: entry.name,
+      message: "has a damaged local header",
+      code: WORLD_FILE_REASON.damaged,
+    });
     return null;
   }
   const start =
@@ -204,7 +234,7 @@ async function entryBytes(
     view.getUint16(local + 28, true);
   const stored = bytes.subarray(start, start + entry.compressedSize);
   if (stored.length !== entry.compressedSize) {
-    issues.push({ path: entry.name, message: "is truncated" });
+    issues.push({ path: entry.name, message: "is truncated", code: WORLD_FILE_REASON.damaged });
     return null;
   }
   let data: Uint8Array;
@@ -213,7 +243,11 @@ async function entryBytes(
   } else if (entry.method === METHOD_DEFLATED) {
     const inflated = await inflateRaw(stored, entry.size);
     if (!inflated) {
-      issues.push({ path: entry.name, message: "inflates to a different size than it declares" });
+      issues.push({
+        path: entry.name,
+        message: "inflates to a different size than it declares",
+        code: WORLD_FILE_REASON.damaged,
+      });
       return null;
     }
     data = inflated;
@@ -225,7 +259,11 @@ async function entryBytes(
     return null;
   }
   if (data.length !== entry.size || crc32(data) !== entry.crc) {
-    issues.push({ path: entry.name, message: "fails its CRC-32 or size check" });
+    issues.push({
+      path: entry.name,
+      message: "fails its CRC-32 or size check",
+      code: WORLD_FILE_REASON.damaged,
+    });
     return null;
   }
   return data;
