@@ -1518,6 +1518,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private farModelList: FarModelNode[] = [];
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
+  private paletteSrgb: Uint8Array = new Uint8Array(0);
+  private paletteAlpha: Uint8Array = new Uint8Array(0);
   private slotLooks: MaterialLook[] = [OPAQUE_PLASTIC];
   private blendingLooks = new Uint8Array(1);
   private colorLookSlot = new Uint8Array(0);
@@ -1552,6 +1554,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private failure: string | undefined;
   readonly plan = new PlanSceneBackend({
     ldrawColor: (code) => this.ldrawColor(code),
+    paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
     changed: () => {
@@ -1900,6 +1903,20 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return color;
   }
 
+  private paletteColor(index: number): LdrawColor {
+    const at = index * COLOR_CHANNELS;
+    this.scratchColor.setRGB(
+      (this.paletteSrgb[at] ?? 0) / 255,
+      (this.paletteSrgb[at + 1] ?? 0) / 255,
+      (this.paletteSrgb[at + 2] ?? 0) / 255,
+      SRGBColorSpace,
+    );
+    return {
+      srgb: this.scratchColor.getHex(SRGBColorSpace),
+      alpha: this.paletteAlpha[index] ?? OPAQUE_ALPHA,
+    };
+  }
+
   private readonly linearColor = (code: number, out: Float32Array): void => {
     this.scratchColor.setHex(this.ldrawColor(code).srgb, SRGBColorSpace);
     out[0] = this.scratchColor.r;
@@ -1984,6 +2001,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private installColors(colors: PaletteColors): void {
     const colorCount = colors.srgb.length / COLOR_CHANNELS;
+    this.paletteSrgb = colors.srgb;
+    this.paletteAlpha = colors.alpha;
     this.linearColors = grainMixed(
       linearFromSrgb(colors.srgb, this.scratchColor),
       linearFromSrgb(colors.grainSrgb, this.scratchColor),
