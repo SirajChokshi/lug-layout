@@ -249,8 +249,8 @@ export class OmrSetIndex {
     }
     ranked.sort(
       (a, b) =>
-        b.score - a.score ||
         Number(b.models.length > 0) - Number(a.models.length > 0) ||
+        b.score - a.score ||
         (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
         a.set - b.set,
     );

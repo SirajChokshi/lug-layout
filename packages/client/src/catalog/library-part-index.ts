@@ -262,8 +262,11 @@ export class LibraryPartIndex {
       const match = this.match(i, part, query.terms);
       if (match !== null) ranked.push(match);
     }
+    const unplaceable = ({ part }: Ranked): number =>
+      Number(this.parts[part]?.unplaceable === true);
     ranked.sort(
       (a, b) =>
+        unplaceable(a) - unplaceable(b) ||
         b.score - a.score ||
         (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
