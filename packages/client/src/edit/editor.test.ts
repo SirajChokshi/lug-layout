@@ -8147,6 +8147,21 @@ describe("replacing an updated module", () => {
     ).toBe(true);
     const checking = editor.snapshot().modelImport;
     const offeredWhileChecking = standingUpdate(editor)?.copies;
+    editor.dismissModuleUpdate();
+    expect(
+      await editor.importModelFile({
+        name: MODULE_FILE,
+        bytes: membersModule(MODULE_FILE, "Alice Example", [
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          BRICK_ON_SOUTH,
+        ]),
+      }),
+    ).toBe(true);
+    const rejoined = {
+      status: editor.snapshot().modelImport?.status,
+      offered: standingUpdate(editor)?.copies,
+    };
     editor.replacePlacedCopies(checking?.item ?? "", 0);
     const accepted = editor.snapshot().modelImport;
     importer.crash();
@@ -8158,6 +8173,7 @@ describe("replacing an updated module", () => {
       status: "checking",
       offered: 2,
     });
+    expect(rejoined).toEqual({ status: "checking", offered: undefined });
     expect(accepted?.replaced).toEqual({ name: MODULE_FILE, replaced: 2, kept: [] });
     expect({
       checking: accepted && modelImportText(accepted),

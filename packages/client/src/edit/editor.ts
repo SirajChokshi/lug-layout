@@ -4843,6 +4843,7 @@ export class Editor implements IEditor, IEditedWorld {
         ...(listed ? listedAs(listed) : {}),
       },
     });
+    if (reportedByOwner) return;
     const moduleUpdate = this.moduleUpdateOffer(item);
     if (moduleUpdate) this.update({ moduleUpdate });
   }
