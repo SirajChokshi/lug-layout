@@ -372,3 +372,68 @@ pub fn assembled_pieces<E>(
     }
     Ok(pieces)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_with_rolling_bands_on_two_lines_is_no_spindle() {
+        let band = |at: [i32; 2], radius: i32| RollingSurface {
+            axis: 0,
+            at,
+            from: 0,
+            to: 96,
+            radii: [radius, radius],
+        };
+        let main = band([0, 0], 336);
+
+        assert!(spindle(0, &[main, band([0, 0], 160)]).is_some());
+        assert_eq!(spindle(0, &[main, band([400, 0], 80)]), None);
+        assert_eq!(
+            spindle(
+                0,
+                &[
+                    main,
+                    RollingSurface {
+                        axis: 1,
+                        ..band([0, 0], 80)
+                    }
+                ]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn bands_a_sixteenth_apart_along_one_line_form_no_cluster() {
+        let axle = RollingSurface {
+            axis: 0,
+            at: [0, 0],
+            from: -704,
+            to: 704,
+            radii: [40, 40],
+        };
+        let wheel = RollingSurface {
+            axis: 0,
+            at: [0, 0],
+            from: 0,
+            to: 128,
+            radii: [336, 336],
+        };
+        let placed = |x: f64| Affine {
+            m: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        };
+        let clusters_at = |x: f64| {
+            let (a, w) = (placed(0.0), placed(x));
+            let spindles = [
+                (spindle(0, &[axle]).unwrap(), &[axle][..]),
+                (spindle(1, &[wheel]).unwrap(), &[wheel][..]),
+            ];
+            clusters(&spindles, &[&a, &w]).len()
+        };
+
+        assert_eq!(clusters_at(44.0), 1);
+        assert_eq!(clusters_at(44.0625), 0);
+    }
+}

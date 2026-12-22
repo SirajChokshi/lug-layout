@@ -547,6 +547,13 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
         "1 16 120 -42 52 0 0 1 0 1 0 -1 0 0 my-wheel.dat",
         1,
     );
+    let a_sixteenth_out = with_my_wheelsets(FLANGED_WHEEL).with_part(
+        "parts/my-axle.dat",
+        &part(
+            "my-axle.dat",
+            "1 16 -43.9375 0 0 0 87.875 0 2.5 0 0 0 0 2.5 4-4cyli.dat\n",
+        ),
+    );
 
     assert_eq!(
         read.iter()
@@ -564,6 +571,13 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
             .expect("a wheel off its axle is no new error")
             .iter()
             .all(|vehicle| vehicle.wheelsets.len() < 2)),
+    }
+    match a_sixteenth_out.vehicles(&loose) {
+        Err(VehiclesError::Detection(VehicleError::TooFewGuides { guides: 0 })) => {}
+        read => assert!(read
+            .expect("wheels a sixteenth off their axles are no new error")
+            .iter()
+            .all(|vehicle| vehicle.wheelsets.is_empty())),
     }
     let quarter = loose
         .replace(
