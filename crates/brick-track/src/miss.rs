@@ -59,16 +59,11 @@ pub fn end_miss(end: &EndAt, open: &EndAt) -> Option<EndMiss> {
     if turned != 0 {
         return None;
     }
-    let offset = rotate(&subtract(&open.position, &end.position), -end.heading);
-    if offset[ALONG + 1..]
-        .iter()
-        .any(|&coefficient| coefficient != 0)
-    {
+    let gap = end_gap(end, open)?;
+    if gap.aside != 0 {
         return None;
     }
-    let along = i64::try_from(offset[ALONG]).ok()?;
-    let rise = open.plates - end.plates;
-    match (along, rise) {
+    match (gap.along, gap.plates) {
         (0, rise) if rise > 0 => Some(EndMiss::Higher(rise)),
         (0, rise) if rise < 0 => Some(EndMiss::Lower(-rise)),
         (along, 0) if along > 0 => Some(EndMiss::Short(along)),
