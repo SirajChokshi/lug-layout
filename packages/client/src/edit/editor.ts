@@ -12455,7 +12455,7 @@ export class Editor implements IEditor, IEditedWorld {
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
     };
     const copied = this.copied.models.length + this.copied.pieces.length;
-    const trainsLeft = this.groupEdit(this.selection.members, "move").trains.length;
+    const trainsLeft = this.trainsLeftOutOfCopy();
     this.update({
       clipboard: copied,
       selectionRefusal: null,
@@ -12463,6 +12463,21 @@ export class Editor implements IEditor, IEditedWorld {
         trainsLeft === 0 ? `Copied ${copied}` : `Copied ${copied}: ${TRAINS_NOT_COPIED}`,
     });
     this.reportCopied(trainsLeft);
+  }
+
+  private trainsLeftOutOfCopy(): number {
+    const chosen = this.selection.trains;
+    const models = this.selection.models;
+    const pieces = this.pieceMembers(this.selection.pieces);
+    const laid = this.trackWorld.pieceCount;
+    const carries = (placement: number): boolean =>
+      movingPieceMember(pieces, placement) !== null ||
+      this.carrierMember(models, laid, placement) !== null;
+    return this.railYard.trains().filter(({ handle }) => {
+      if (chosen.includes(handle)) return true;
+      const seat = this.railYard.seatOf(handle);
+      return seat !== null && [...seat.pieces].some(carries);
+    }).length;
   }
 
   private reportCopied(trainsLeft: number): void {

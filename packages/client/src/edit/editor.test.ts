@@ -10707,6 +10707,16 @@ it("selects a train rather than the track it stands on wherever its parts are dr
   expect(refusal).toContain("stands on this track piece");
   expect(editor.snapshot().track?.pieces).toBe(laid);
 
+  const partial = editor.snapshot().selection?.members.map((member) => member.kind);
+  editor.copySelection();
+  expect({
+    partial,
+    note: editor.snapshot().selectionNote,
+  }).toEqual({
+    partial: ["track"],
+    note: "Copied 1: trains on the rails aren't copied yet",
+  });
+
   editor.selectAll();
   const selected = editor.snapshot().selection?.members.length ?? 0;
   editor.copySelection();
