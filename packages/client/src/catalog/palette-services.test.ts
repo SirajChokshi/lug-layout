@@ -2092,6 +2092,7 @@ describe("assemblies from a set", () => {
     );
     const station = palette.models.find((model) => `omr:${model.name}` === first.set);
     if (!station) throw new Error(`the palette pins no ${first.set}`);
+    declareOutsideParts(`${station.name}.mpd`, ["ldraw:73435"]);
     const setFile = await readFile(new URL(station.file, PINNED_OMR));
     vi.stubGlobal("fetch", async (url: string) =>
       url === station.source ? new Response(setFile) : new Response(null, { status: 404 }),
