@@ -3,13 +3,14 @@ export const PLAIN_NUMBER = 1;
 export interface NumberedName {
   readonly name: string;
   readonly number: number;
+  readonly author?: string;
 }
 
 export function numberedText(
-  { name, number }: NumberedName,
+  { name, number, author }: NumberedName,
   maxLength = Number.POSITIVE_INFINITY,
 ): string {
-  const suffix = ` (${number})`;
+  const suffix = author === undefined ? ` (${number})` : ` (${number}) · ${author}`;
   return `${name.slice(0, Math.max(0, maxLength - suffix.length)).trimEnd()}${suffix}`;
 }
 

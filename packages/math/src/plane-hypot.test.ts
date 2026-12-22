@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planeHypot } from "./plane-hypot.ts";
+import { planeHypot, planeHypotInto } from "./plane-hypot.ts";
 
 const SEED = 0x9e3779b9;
 const SAMPLED_PAIRS = 50_000;
@@ -42,11 +42,23 @@ const EDGES = [
   1e300,
 ];
 
+const pair = new Float64Array(2);
+const length = new Float64Array(1);
+
+function hypotInto(dx: number, dz: number): number {
+  pair[0] = dx;
+  pair[1] = dz;
+  planeHypotInto(pair, 0, length, 0);
+  return length[0] ?? Number.NaN;
+}
+
 function mismatches(pairs: Iterable<readonly [number, number]>): string[] {
   const found: string[] = [];
   for (const [a, b] of pairs) {
     if (!Object.is(planeHypot(a, b), Math.hypot(a, b))) found.push(`${a}, ${b}`);
     if (!Object.is(planeHypot(b, a), Math.hypot(b, a))) found.push(`${b}, ${a}`);
+    if (!Object.is(hypotInto(a, b), Math.hypot(a, b))) found.push(`into ${a}, ${b}`);
+    if (!Object.is(hypotInto(b, a), Math.hypot(b, a))) found.push(`into ${b}, ${a}`);
   }
   return found;
 }

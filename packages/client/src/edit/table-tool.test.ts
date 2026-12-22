@@ -1,11 +1,11 @@
-import type { LduRect } from "@brr/domain";
+import { mmRectInWorld, type LduRect } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { PLAN_SERVICE } from "../tokens.ts";
+import { EDITOR_CAMERA, PLAN_SERVICE } from "../tokens.ts";
 import { lengthText } from "./size-labels.ts";
-import { TableTool } from "./table-tool.ts";
+import { TableTool, tableCursor, type TablePress } from "./table-tool.ts";
 
 const WIDE = 48 * STUD_LDU;
 const DEEP = 32 * STUD_LDU;
@@ -113,5 +113,278 @@ it("stamps a club table turned under the end of a row flush with the row's outer
   }).toEqual({
     rowEnd: { right: 6872, front: 2222 },
     leg: { x: 6122, z: 2222, width: 750, depth: 1800 },
+  });
+});
+
+it("resizes a table only from an edge or corner on or inside it, says which a press would do, draws a second table from just outside the first one's corner flush beside it, and flips a table whose edge is dragged past the opposite edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number, tolerance = CLEAR) => {
+    tool.hoverAt(x, z, tolerance);
+    return tool.press;
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.end();
+  };
+  const presses = {
+    middle: pressAt(WIDE / 2, DEEP / 2),
+    middleAtFarZoom: pressAt(WIDE / 2, DEEP / 2, WIDE),
+    nearTheEdgeAtFarZoom: pressAt(WIDE - CLEAR, DEEP / 2, WIDE),
+    rightEdge: pressAt(WIDE - 1, DEEP / 2),
+    backEdge: pressAt(WIDE / 2, 1),
+    backRightCorner: pressAt(WIDE, 0),
+    frontRightCorner: pressAt(WIDE, DEEP),
+    justOutsideTheCorner: pressAt(WIDE + 1, 0),
+    openFloor: pressAt(2 * WIDE, 2 * DEEP),
+  };
+
+  drag([WIDE + STUD_LDU, 0], [2 * WIDE, DEEP]);
+  const beside = surfaces();
+  drag([WIDE - 1, DEEP / 2], [-16 * STUD_LDU - 1, DEEP / 2]);
+  const flipped = surfaces();
+
+  expect({ presses, beside, flipped }).toEqual({
+    presses: {
+      middle: "move",
+      middleAtFarZoom: "move",
+      nearTheEdgeAtFarZoom: "resize-x",
+      rightEdge: "resize-x",
+      backEdge: "resize-z",
+      backRightCorner: "resize-zx",
+      frontRightCorner: "resize-xz",
+      justOutsideTheCorner: "draw",
+      openFloor: "draw",
+    },
+    beside: [table(0, 0), table(WIDE, 0)],
+    flipped: [{ minX: -16 * STUD_LDU, minZ: 0, maxX: 0, maxZ: DEEP }, table(WIDE, 0)],
+  });
+});
+
+it("draws aisles while armed: one behind the tables flush to their back edge, a second at its own place in front, a press inside an aisle moves it and a drag on its edge resizes it with no aisle added, and the tables underneath neither move nor resize", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(WIDE, 0));
+  const tool = new TableTool(plans, 0);
+  tool.armAisles(true);
+  const aisles = () => {
+    const plan = plans.plans().find((region) => region.id === plans.activePlanId());
+    if (!plan) throw new Error("no active plan");
+    return plan.footprint.aisles.map((aisle) => [aisle.name, mmRectInWorld(plan, aisle.rect)]);
+  };
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return tool.press;
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    tool.end();
+  };
+  const BEHIND = -16 * STUD_LDU;
+  const IN_FRONT = DEEP + 16 * STUD_LDU;
+  const STEP = 8 * STUD_LDU;
+
+  drag([0, BEHIND], [2 * WIDE, -CLEAR]);
+  drag([0, DEEP + CLEAR], [2 * WIDE, IN_FRONT]);
+  const drawn = aisles();
+  const presses = {
+    insideTheFirstAisle: pressAt(WIDE, BEHIND / 2),
+    onItsBackEdge: pressAt(WIDE, BEHIND + 1),
+    onATable: pressAt(WIDE / 2, DEEP / 2),
+    onATableEdge: pressAt(WIDE - 1, DEEP / 2),
+  };
+  drag([WIDE, BEHIND / 2], [WIDE + STEP, BEHIND / 2 - STEP]);
+  const moved = aisles();
+  drag([WIDE, BEHIND - STEP + 1], [WIDE, BEHIND - 2 * STEP]);
+
+  expect({ drawn, presses, moved, resized: aisles(), tables: surfaces() }).toEqual({
+    drawn: [
+      ["Aisle 1", { minX: 0, minZ: BEHIND, maxX: 2 * WIDE, maxZ: 0 }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    presses: {
+      insideTheFirstAisle: "move",
+      onItsBackEdge: "resize-z",
+      onATable: "draw",
+      onATableEdge: "draw",
+    },
+    moved: [
+      ["Aisle 1", { minX: STEP, minZ: BEHIND - STEP, maxX: 2 * WIDE + STEP, maxZ: -STEP }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    resized: [
+      ["Aisle 1", { minX: STEP, minZ: BEHIND - 2 * STEP, maxX: 2 * WIDE + STEP, maxZ: -STEP }],
+      ["Aisle 2", { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: IN_FRONT }],
+    ],
+    tables: [table(0, 0), table(WIDE, 0)],
+  });
+});
+
+it("at the corner two tables share, picks the table the pointer is inside and names it, stops either table's corner drag flush at the other instead of growing over it, and stops a table drawn across them flush at their edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(0, DEEP));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const pressAt = (x: number, z: number) => {
+    tool.hoverAt(x, z, CLEAR);
+    return [tool.press, tool.pressedTable];
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, tables: surfaces() };
+  };
+  const GROW = 16 * STUD_LDU;
+
+  const presses = {
+    justInsideTheUpper: pressAt(WIDE - 1, DEEP - 1),
+    justInsideTheLower: pressAt(WIDE - 1, DEEP + 1),
+    onTheSharedCorner: pressAt(WIDE, DEEP),
+  };
+  const upperCorner = drag([WIDE - 1, DEEP - 1], [WIDE + GROW, DEEP + GROW]);
+  const lowerCorner = drag([WIDE - 1, DEEP + 1], [WIDE + GROW, DEEP - GROW]);
+  const drawnAcross = drag([-2 * GROW, DEEP / 2], [WIDE / 2, DEEP]);
+
+  expect({ presses, upperCorner, lowerCorner, drawnAcross }).toEqual({
+    presses: {
+      justInsideTheUpper: ["resize-xz", 1],
+      justInsideTheLower: ["resize-zx", 2],
+      onTheSharedCorner: ["resize-xz", 1],
+    },
+    upperCorner: {
+      stoppedAt: 2,
+      tables: [{ minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP }, table(0, DEEP)],
+    },
+    lowerCorner: {
+      stoppedAt: 1,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+      ],
+    },
+    drawnAcross: {
+      stoppedAt: 1,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+        { minX: -2 * GROW, minZ: DEEP / 2, maxX: 0, maxZ: DEEP },
+      ],
+    },
+  });
+});
+
+it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable(table(0, 0));
+  plans.drawTable(table(WIDE, DEEP));
+  const tool = new TableTool(plans, 0);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const overlap = () => {
+    const [first, second] = surfaces();
+    if (!first || !second) throw new Error("two tables expected");
+    const width = Math.min(first.maxX, second.maxX) - Math.max(first.minX, second.minX);
+    const depth = Math.min(first.maxZ, second.maxZ) - Math.max(first.minZ, second.minZ);
+    return Math.max(0, width) * Math.max(0, depth);
+  };
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, overlap: overlap(), first: surfaces()[0] };
+  };
+  const STEP = 8 * STUD_LDU;
+
+  drag([1.5 * WIDE, 1.5 * DEEP], [1.5 * WIDE - STEP, 1.5 * DEEP - STEP]);
+  const movedInto = overlap();
+  const rightEdge = drag([WIDE - 1, DEEP / 4], [WIDE + 2 * STEP, DEEP / 4]);
+  const frontEdge = drag([WIDE / 4, DEEP - 1], [WIDE / 4, DEEP + 2 * STEP]);
+  const leftEdge = drag([1, DEEP / 4], [-2 * STEP, DEEP / 4]);
+
+  expect({ movedInto, rightEdge, frontEdge, leftEdge }).toEqual({
+    movedInto: STEP * STEP,
+    rightEdge: { stoppedAt: 2, overlap: STEP * STEP, first: table(0, 0) },
+    frontEdge: { stoppedAt: 2, overlap: STEP * STEP, first: table(0, 0) },
+    leftEdge: {
+      stoppedAt: null,
+      overlap: STEP * STEP,
+      first: { minX: -2 * STEP, minZ: 0, maxX: WIDE, maxZ: DEEP },
+    },
+  });
+});
+
+it("holds a corner drag's edge that would push deeper into a table it already overlaps even when the other edge gives back the same overlap area, and still moves the other edge", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const SIDE = 48 * STUD_LDU;
+  const DEPTH = 8 * STUD_LDU;
+  plans.drawTable({ minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE });
+  plans.drawTable({ minX: SIDE - DEPTH, minZ: 0, maxX: 2 * SIDE, maxZ: SIDE });
+  const tool = new TableTool(plans, 0);
+  const corner = [SIDE - 1, SIDE - 1] as const;
+  tool.hoverAt(...corner, CLEAR);
+  tool.begin(...corner, CLEAR);
+  tool.move(SIDE + DEPTH, SIDE / 2);
+  const stoppedAt = tool.stoppedAt;
+  tool.end();
+
+  expect({
+    stoppedAt,
+    first: plans.regionView(plans.activePlanId() ?? "").tables[0]?.surface,
+  }).toEqual({
+    stoppedAt: 2,
+    first: { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE / 2 },
+  });
+});
+
+const PRESSES: ReadonlyArray<TablePress> = [
+  "resize-x",
+  "resize-z",
+  "resize-xz",
+  "resize-zx",
+  "move",
+  "draw",
+];
+
+it("picks each table handle's cursor from the direction its drag takes on screen, so a camera turned a quarter turn swaps the edge cursors and the corner cursors", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const camera = container.get(EDITOR_CAMERA);
+  const cursors = () => PRESSES.map((press) => tableCursor(press, camera));
+  const northUp = cursors();
+  const yaw = camera.savedView().yaw;
+  camera.orbit(1, 0);
+  const radiansPerPx = camera.savedView().yaw - yaw;
+  camera.orbit(Math.PI / 2 / radiansPerPx - 1, 0);
+  const turned = cursors();
+
+  expect({ northUp, turned }).toEqual({
+    northUp: ["ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "crosshair"],
+    turned: ["ns-resize", "ew-resize", "nesw-resize", "nwse-resize", "move", "crosshair"],
   });
 });

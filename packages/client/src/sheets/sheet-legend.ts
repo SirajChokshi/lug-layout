@@ -1,40 +1,42 @@
-import type { Box, DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
-import type { SheetLayerId } from "./plan-drawing.ts";
+import type { Box, DrawItem, Paint, Point } from "./draw-list.ts";
+import { NOTE_PAINT, type SheetLayerId } from "./plan-drawing.ts";
 import type { LegendEntry } from "./sheet-blocks.ts";
 import { isMarker } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS, type AisleSide, type ObstacleKind } from "@brr/schema/world";
 import { cmText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
+import type { SheetColour } from "./glyph-colours.ts";
 import {
   AISLE_PAINTS,
+  modelColourPaint,
   OBSTACLE_PAINTS,
   PAINTS,
   PAPER,
-  SMALL_MM,
   textStyle,
 } from "./sheet-paints.ts";
 import type { TableHeights } from "./table-heights.ts";
 
-export type LegendExtra = "issue" | "tile" | "registration" | "seam";
+export type LegendExtra = "error" | "warning" | "tile" | "registration" | "seam";
 
 const REGISTRATION_RING = 0.6;
+const SWATCH_DIGIT = 0.6;
+const SWATCH_DIGIT_DROP = 0.225;
 
 function swatchRect(paint: Paint, role = "swatch"): (box: Box) => DrawItem[] {
   return (box) => [{ kind: "rect", role, paint, box }];
 }
 
-const SWATCH_NUMERAL = textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true });
-const SWATCH_FLAGGED_NUMERAL: TextStyle = { ...SWATCH_NUMERAL, color: PAPER };
-
-function numberMark(center: Point, radius: number, paint: Paint, numeral: TextStyle): DrawItem[] {
+function numberMark(center: Point, radius: number, paint: Paint, flagged: boolean): DrawItem[] {
+  const size = 2 * radius;
+  const numeral = textStyle(size * SWATCH_DIGIT, { anchor: "middle", bold: true });
   return [
     { kind: "circle", role: "swatch", paint, center, radius },
     {
       kind: "text",
       role: "swatch",
-      style: numeral,
-      at: [center[0], center[1] + SMALL_MM * 0.3],
+      style: flagged ? { ...numeral, color: PAPER } : numeral,
+      at: [center[0], center[1] + size * SWATCH_DIGIT_DROP],
       text: "1",
       turn: "none",
     },
@@ -122,6 +124,7 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
   models: { label: "Model footprint", swatch: swatchRect(PAINTS.model) },
   track: { label: "Track piece outline", swatch: swatchRect(PAINTS.track) },
   ramps: { label: "Suggested ramp, not counted", swatch: swatchRect(PAINTS.ramp) },
+  notes: { label: "Zone, label or ruler", swatch: swatchRect(NOTE_PAINT) },
   dimensions: {
     label: "Dimension in studs and cm",
     swatch: (box) => [
@@ -157,8 +160,8 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         {
           kind: "text",
           role: "swatch",
-          style: textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + SMALL_MM * 0.3],
+          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
+          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
           text: "1",
           turn: "none",
         },
@@ -172,21 +175,33 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         [box.x + box.height / 2, box.y + box.height / 2],
         box.height / 2,
         PAINTS.number,
-        SWATCH_NUMERAL,
+        false,
       ),
   },
 };
 
 const EXTRA_ENTRIES: Readonly<Record<LegendExtra, LegendEntry>> = {
-  issue: {
-    label: "Placement with a plan issue",
+  error: {
+    label: "Placement with a plan error (see key)",
     swatch: (box) => [
       ...swatchRect(PAINTS.modelFlagged)(box),
       ...numberMark(
         [box.x + box.width - box.height / 2, box.y + box.height / 2],
         box.height / 2,
         PAINTS.numberFlagged,
-        SWATCH_FLAGGED_NUMERAL,
+        true,
+      ),
+    ],
+  },
+  warning: {
+    label: "Placement with a plan warning (see key)",
+    swatch: (box) => [
+      ...swatchRect(PAINTS.modelWarned)(box),
+      ...numberMark(
+        [box.x + box.width - box.height / 2, box.y + box.height / 2],
+        box.height / 2,
+        PAINTS.numberWarned,
+        false,
       ),
     ],
   },
@@ -206,8 +221,42 @@ export function heightEntries(heights: TableHeights): ReadonlyArray<LegendEntry>
   }));
 }
 
+function commonestModelColour(sheet: PlanSheet): SheetColour | null {
+  const areas = new Map<string, { colour: SheetColour; area: number }>();
+  for (const placement of sheet.placements) {
+    for (const patch of placement.colours) {
+      const key = `${patch.srgb}:${patch.alpha}`;
+      const entry = areas.get(key) ?? { colour: patch, area: 0 };
+      for (const ring of patch.rings) {
+        const [first, , third] = ring;
+        if (first && third) entry.area += Math.abs((third[0] - first[0]) * (third[1] - first[1]));
+      }
+      areas.set(key, entry);
+    }
+  }
+  let commonest: { colour: SheetColour; area: number } | null = null;
+  for (const entry of areas.values()) {
+    if (commonest === null || entry.area > commonest.area) commonest = entry;
+  }
+  return commonest?.colour ?? null;
+}
+
+function modelEntry(sheet: PlanSheet): LegendEntry {
+  const colour = commonestModelColour(sheet);
+  if (colour === null) return LAYER_ENTRIES.models;
+  return {
+    label: "Model colours, lightened",
+    swatch: (box) => [
+      { kind: "rect", role: "swatch", paint: modelColourPaint(colour), box },
+      { kind: "rect", role: "swatch", paint: PAINTS.model, box },
+    ],
+  };
+}
+
 function layerEntries(layer: SheetLayerId, sheet: PlanSheet): ReadonlyArray<LegendEntry> {
   switch (layer) {
+    case "models":
+      return [modelEntry(sheet)];
     case "obstacles":
       return OBSTACLE_KINDS.filter((kind) => sheet.obstacles.some((o) => o.kind === kind)).map(
         obstacleEntry,

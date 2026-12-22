@@ -6,10 +6,13 @@ import {
   importRef,
   shardEntry,
   worldShardsV1,
+  type EventRecordV2,
   type PlacementRecordV1,
+  type SheetSetRecordV2,
   type TrackRecordV1,
 } from "../world/index.ts";
 import {
+  PLAN_SCHEMA_VERSION,
   PLAN_SHEET_FILE,
   planArchiveFiles,
   planManifest,
@@ -35,7 +38,10 @@ const plan: PlanRecordV2 = {
   footprint: {
     roomWidthMm: 2400,
     roomDepthMm: -5,
-    tables: [{ name: "Table 1", rect: { x: 0, z: 0, width: 768, depth: 512.5 }, heightMm: 750 }],
+    tables: [
+      { name: "Table 1", rect: { x: 0, z: 0, width: 768, depth: 512.5 }, heightMm: 750 },
+      { name: "Corner", rect: { x: 768, z: 0, width: 512, depth: 768 }, heightMm: 750 },
+    ],
     obstacles: [
       { name: "Pillar", rect: { x: -40, z: 600, width: 80, depth: 80 } },
       { name: "Fire door", rect: { x: 2000, z: 0, width: 400, depth: 100 }, kind: "door" },
@@ -43,6 +49,19 @@ const plan: PlanRecordV2 = {
     ],
     rooms: [{ name: "Hall", rect: { x: 0, z: 0, width: 2400, depth: 1600 } }],
     aisles: [{ name: "Crew", rect: { x: 0, z: 700, width: 2400, depth: 600 }, side: "crew" }],
+    joinedTables: [[1, 2]],
+    markedEnds: [
+      { x: -1280, z: 1920.2843137254902, kind: "dead-end" },
+      { x: -1253.4314575050762, z: 2000, kind: "continues" },
+    ],
+    isolatedLoops: [
+      {
+        pieces: [
+          [-2040.0482535107421, 0, 1280, -1239.9517464892579, 56, 2080],
+          [-1240, 0, 1600, -920, 56, 1680],
+        ],
+      },
+    ],
   },
 };
 
@@ -81,6 +100,49 @@ function planFiles(): Map<string, string> {
   );
 }
 
+const EVENT: EventRecordV2 = {
+  title: "Winter Show",
+  club: "Bay Area LUG",
+  startDate: "2027-01-16",
+};
+const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
+  {
+    name: "Club table plan",
+    content: "placements",
+    layers: ["tables", "models", "notes"],
+    layout: { kind: "tiled", paper: "a4", orientation: "landscape", denominator: 2, overlapMm: 10 },
+    format: "svg",
+  },
+  {
+    name: "Table 2 setup",
+    content: "placements",
+    area: { kind: "table", table: 2 },
+    layers: ["tables", "models"],
+    layout: { kind: "fit", paper: "a4", orientation: "auto" },
+    format: "pdf",
+  },
+];
+
+function showPlanFiles(): Map<string, string> {
+  const shards = worldShardsV1(placements, track);
+  const manifest = planManifest(
+    {
+      bundleVersion: "1fd935a2278f8b65",
+      plan,
+      disclaimer: "disclaimer",
+      event: EVENT,
+      sheets: SHEETS,
+    },
+    shards.map(shardEntry),
+  );
+  return new Map(
+    planArchiveFiles({ manifest, shards, credits: "credits", outputs: OUTPUTS }).map((file) => [
+      file.name,
+      file.text,
+    ]),
+  );
+}
+
 function withManifest(files: Map<string, string>, patch: Record<string, unknown>) {
   const manifest: unknown = JSON.parse(files.get(MANIFEST_FILE) ?? "{}");
   return new Map([...files, [MANIFEST_FILE, canonicalJson({ ...Object(manifest), ...patch })]]);
@@ -98,12 +160,134 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
   });
 
-  it("still read a plan file written at schema 1", () => {
-    const { rooms: _rooms, aisles: _aisles, ...footprint } = plan.footprint;
+  it("carry the event and the print sheets at plan schema 4, and read a schema 3 file as schema 4 with neither", () => {
+    const show = readPlanFiles(showPlanFiles());
+    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 3 }));
+
+    expect({
+      show: show.ok && [
+        show.value.manifest.schemaVersion,
+        show.value.manifest.event,
+        show.value.manifest.sheets,
+      ],
+      older: older.ok && [
+        older.value.manifest.schemaVersion,
+        older.value.manifest.event,
+        older.value.manifest.sheets,
+      ],
+    }).toEqual({
+      show: [PLAN_SCHEMA_VERSION, EVENT, SHEETS],
+      older: [PLAN_SCHEMA_VERSION, undefined, undefined],
+    });
+  });
+
+  it("still read a plan file written at schema 1, migrated to the latest schema", () => {
+    const {
+      rooms: _rooms,
+      aisles: _aisles,
+      joinedTables: _joined,
+      markedEnds: _ends,
+      isolatedLoops: _loops,
+      ...footprint
+    } = plan.footprint;
     const obstacles = footprint.obstacles.filter((obstacle) => obstacle.kind === undefined);
     const v1 = { ...plan, footprint: { ...footprint, obstacles } };
     const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 1, plan: v1 }));
-    expect(read.ok && read.value.manifest.plan).toEqual(v1);
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v1,
+    ]);
+  });
+
+  it("still read a plan file written at schema 2, before tables could be one top or ends be marked, migrated to the latest schema with its venue kept", () => {
+    const {
+      joinedTables: _joined,
+      markedEnds: _ends,
+      isolatedLoops: _loops,
+      ...footprint
+    } = plan.footprint;
+    const v2 = { ...plan, footprint };
+    const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2, plan: v2 }));
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v2,
+    ]);
+  });
+
+  it.each([
+    [
+      "a pair naming a table past the plan's list",
+      { joinedTables: [[1, 3]] },
+      "plan.footprint.joinedTables",
+      "must join only tables the plan lists",
+    ],
+    [
+      "a table joined to itself",
+      { joinedTables: [[2, 2]] },
+      "plan.footprint.joinedTables.0",
+      "must name two different tables, the lower number first",
+    ],
+    [
+      "the same pair twice",
+      {
+        joinedTables: [
+          [1, 2],
+          [1, 2],
+        ],
+      },
+      "plan.footprint.joinedTables",
+      "must list each pair once, in ascending order",
+    ],
+    [
+      "an end listed twice",
+      {
+        markedEnds: [
+          { x: -1280, z: 2000, kind: "dead-end" },
+          { x: -1280, z: 2000, kind: "continues" },
+        ],
+      },
+      "plan.footprint.markedEnds",
+      "must list each end once, in ascending order of x, then z",
+    ],
+    [
+      "an end with no mark",
+      { markedEnds: [{ x: -1280, z: 2000, kind: "buffer" }] },
+      "plan.footprint.markedEnds.0.kind",
+      'must be "continues" or "dead-end"',
+    ],
+    [
+      "an isolated loop with a piece listed twice",
+      {
+        isolatedLoops: [
+          {
+            pieces: [
+              [0, 0, 0, 20, 8, 20],
+              [0, 0, 0, 20, 8, 20],
+            ],
+          },
+        ],
+      },
+      "plan.footprint.isolatedLoops.0.pieces",
+      "must list each piece once, in ascending order",
+    ],
+    [
+      "an isolated loop's piece whose box is inside out",
+      { isolatedLoops: [{ pieces: [[20, 0, 0, 0, 8, 20]] }] },
+      "plan.footprint.isolatedLoops.0.pieces.0",
+      "must have each minimum at or below its maximum",
+    ],
+    [
+      "an empty list of ends",
+      { markedEnds: [] },
+      "plan.footprint.markedEnds",
+      "is empty: leave it out instead",
+    ],
+  ])("refuse %s", (_case, patch, path, message) => {
+    const edited = { ...plan, footprint: { ...plan.footprint, ...patch } };
+    expect(readPlanFiles(withManifest(planFiles(), { plan: edited }))).toEqual({
+      ok: false,
+      issues: [{ path: `${MANIFEST_FILE}.${path}`, message }],
+    });
   });
 
   it.each([
@@ -133,14 +317,39 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 3 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 5 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 3, newer than plan schema 2, the newest this app reads; open it in a newer version of the app",
+            "is 5, newer than plan schema 4, the newest this app reads; open it in a newer version of the app",
         },
       ],
+    ],
+    [
+      "an event and print sheets in a file that says it's plan schema 3",
+      (files: Map<string, string>) =>
+        withManifest(files, { schemaVersion: 3, event: EVENT, sheets: SHEETS }),
+      [
+        {
+          path: `${MANIFEST_FILE}.event`,
+          message: "is new in plan schema 4, and this file says it's older",
+        },
+        {
+          path: `${MANIFEST_FILE}.sheets`,
+          message: "is new in plan schema 4, and this file says it's older",
+        },
+      ],
+    ],
+    [
+      "a print sheet of a table the plan doesn't list",
+      (files: Map<string, string>) =>
+        withManifest(files, {
+          sheets: [
+            { ...SHEETS[0], area: { kind: "table", table: plan.footprint.tables.length + 1 } },
+          ],
+        }),
+      [{ path: `${MANIFEST_FILE}.sheets`, message: "must each name a table its plan lists" }],
     ],
     [
       "a placement count that disagrees with the shards",

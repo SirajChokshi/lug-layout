@@ -1,8 +1,5 @@
 import { BundleLod, type GithubMirror } from "@brr/schema/bundle";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
 import { movePointer, pruneUnreferenced } from "../publication/pinned-publication.ts";
 import { sha256Hex, type PrunableStore, type StoredObject } from "../r2.ts";
@@ -34,12 +31,6 @@ class MemoryStore implements PrunableStore {
     for (const key of keys) this.objects.delete(key);
   }
 }
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
 
 const encoder = new TextEncoder();
 
@@ -80,16 +71,8 @@ function publishBundle(bundles: MemoryStore, version: string, commit: string): v
   }
 }
 
-async function fallbackNaming(version: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "library-fallback-"));
-  roots.push(root);
-  const path = join(root, "bundle-fallback.json");
-  await writeFile(path, JSON.stringify({ manifest_file: manifestFile(version) }));
-  return path;
-}
-
 async function pointBundles(bundles: MemoryStore, versions: ReadonlyArray<string>): Promise<void> {
-  const adapter = partBundlePointer("/unused");
+  const adapter = partBundlePointer();
   for (const version of versions) {
     const previous = (await bundles.get(adapter.key)) ?? null;
     const pointer = {
@@ -121,28 +104,19 @@ it("references a commit's index and every file it lists by full SHA-256, and ref
   await expect(adapter.references(mirror("c".repeat(40)), read)).rejects.toThrow("is not stored");
 });
 
-it("reads the commits the current, previous and committed fallback bundles name, and refuses without the bundle pointer or a manifest", async () => {
+it("reads the commits the bundles the live app and the app it replaced pin name, once each, and refuses without the bundle pointer or a manifest", async () => {
   const bundles = new MemoryStore();
   const read = (key: string) => bundles.get(key);
-  const fallback = await fallbackNaming("fallback");
-  await expect(liveBundleSources(read, fallback)).rejects.toThrow(
-    "current/latest.json is not served",
-  );
-  publishBundle(bundles, "fallback", "f".repeat(40));
+  await expect(liveBundleSources(read)).rejects.toThrow("current/latest.json is not served");
   publishBundle(bundles, "a", "1".repeat(40));
   publishBundle(bundles, "b", "2".repeat(40));
   publishBundle(bundles, "c", "2".repeat(40));
   await pointBundles(bundles, ["a", "b", "c"]);
 
-  expect(await liveBundleSources(read, fallback)).toEqual([
-    mirror("2".repeat(40)),
-    mirror("f".repeat(40)),
-  ]);
+  expect(await liveBundleSources(read)).toEqual([mirror("2".repeat(40))]);
 
-  bundles.objects.delete(`low/${manifestFile("fallback")}`);
-  await expect(liveBundleSources(read, fallback)).rejects.toThrow(
-    `low/${manifestFile("fallback")} is not served`,
-  );
+  bundles.objects.delete(`low/${manifestFile("b")}`);
+  await expect(liveBundleSources(read)).rejects.toThrow(`low/${manifestFile("b")} is not served`);
 });
 
 it("prunes the bucket to the current and previous commits and those the live bundles name, and refuses while one of those is missing", async () => {

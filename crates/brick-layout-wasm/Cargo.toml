@@ -8,12 +8,22 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[features]
+default = ["pins", "roads", "track", "rolling"]
+pins = ["lug-engine/pins"]
+roads = ["lug-engine/roads"]
+track = ["lug-engine/track"]
+rolling = ["track", "lug-engine/rolling"]
+
 [dependencies]
+brick-connect.workspace = true
 brick-layout.workspace = true
+brick-math.workspace = true
 lug-engine.workspace = true
 
 [dev-dependencies]
 brick-plugin.workspace = true
+serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

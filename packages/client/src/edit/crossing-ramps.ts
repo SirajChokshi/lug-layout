@@ -4,6 +4,7 @@ import {
   NO_OBSTACLE,
   OUTLINE_BOX_FLOATS,
   PlacedOutline,
+  TRANSFORM_FLOATS,
   convexHull,
   outlineBox,
   type CrossingTrack,
@@ -14,12 +15,16 @@ import {
   type RoadPlacement,
   type TrackClearance,
 } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf, rot90Cos, rot90Sin } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS, type ChunkInstances } from "@brr/render";
+import {
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  PLATE_LDU,
+  STUD_LDU,
+  isRot90,
+  rot90Cos,
+  rot90Sin,
+  type Rot90,
+} from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU, type LevelCrossingFacts } from "@brr/schema/bundle";
-import type { ChunkPartInstances } from "../scene/placements.ts";
-import { withStuds } from "../scene/stud-stream.ts";
-import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { PlacedModel, PlacedModels } from "./placed-chunks.ts";
 import type { PlacedTrackPiece } from "./track-drawing.ts";
 import { cellKey, studSeats, type StudSeats } from "./track-obstacles.ts";
@@ -32,6 +37,13 @@ export interface SuggestedCrossing {
   readonly crossing: LevelCrossing;
   readonly trackPlacements: ReadonlyArray<number>;
   readonly ramps: ReadonlyArray<SeatedRamp>;
+  readonly placed: ReadonlyArray<RampCandidate>;
+}
+
+export interface RampPartFacts {
+  readonly part: string;
+  readonly title: string;
+  readonly colorCode: number;
 }
 
 export type ClearanceInBand = (band: readonly [number, number]) => TrackClearance;
@@ -46,21 +58,78 @@ interface Suggestion {
   readonly suggested: ReadonlyArray<SuggestedCrossing>;
 }
 
+const NO_PLACED_RAMPS: ReadonlyArray<RampCandidate> = [];
+
 interface RampAsset {
   readonly part: RampPart;
   readonly hull: Float64Array;
   readonly seatBox: LduRect;
-  readonly index: number;
-  readonly color: number;
+  readonly title: string;
+  readonly colorCode: number;
   readonly minY: number;
   readonly maxY: number;
 }
 
-const RAMP_CHUNK_KEY_OFFSET = -(2 ** 47);
 const NO_MEASURED_RAIL_TOP = Number.NaN;
+const MATCH_LDU = IDENTIFICATION_ACCEPTED_DEVIATION_LDU + 1e-9;
+const ROTATIONS: ReadonlyArray<Rot90> = [0, 1, 2, 3];
+const X_AXIS_X = 0;
+const X_AXIS_Y = 4;
+const X_AXIS_Z = 8;
+const ORIGIN_X = 3;
+const ORIGIN_Y = 7;
+const ORIGIN_Z = 11;
 
-export function rampChunkKey(chunkX: number, chunkZ: number): number {
-  return RAMP_CHUNK_KEY_OFFSET - chunkKey(chunkX, chunkZ);
+function sameLdu(a: number, b: number): boolean {
+  return Math.abs(a - b) <= MATCH_LDU;
+}
+
+function quarterTurnOf(axisX: number, axisZ: number): Rot90 | null {
+  for (const rot of ROTATIONS) {
+    if (sameLdu(rot90Cos(rot), axisX) && sameLdu(-rot90Sin(rot), axisZ)) return rot;
+  }
+  return null;
+}
+
+interface PartPose {
+  readonly part: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly rot: Rot90;
+}
+
+function partPoseOf(model: PlacedModel, instance: number, part: string): PartPose | null {
+  const { matrices } = model.placeable.partTransforms;
+  const at = instance * TRANSFORM_FLOATS;
+  if (!sameLdu(matrices[at + X_AXIS_Y] ?? 0, 0)) return null;
+  const { x, z, yPlates, rot } = model.handle;
+  if (!isRot90(rot)) return null;
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  const axisX = matrices[at + X_AXIS_X] ?? 0;
+  const axisZ = matrices[at + X_AXIS_Z] ?? 0;
+  const turn = quarterTurnOf(cos * axisX + sin * axisZ, -sin * axisX + cos * axisZ);
+  if (turn === null) return null;
+  const localX = matrices[at + ORIGIN_X] ?? 0;
+  const localZ = matrices[at + ORIGIN_Z] ?? 0;
+  return {
+    part,
+    x: x + cos * localX + sin * localZ,
+    y: yPlates * PLATE_LDU + (matrices[at + ORIGIN_Y] ?? 0),
+    z: z - sin * localX + cos * localZ,
+    rot: turn,
+  };
+}
+
+function atCandidate(pose: PartPose, candidate: RampCandidate): boolean {
+  return (
+    pose.part === candidate.part &&
+    pose.rot === candidate.rot &&
+    sameLdu(pose.x, candidate.x) &&
+    sameLdu(pose.y, candidate.y) &&
+    sameLdu(pose.z, candidate.z)
+  );
 }
 
 function rectsShareArea(a: LduRect, b: LduRect): boolean {
@@ -205,12 +274,10 @@ export class CrossingRamps {
   constructor(
     facts: LevelCrossingFacts,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
-    private readonly colors: ColorTable,
   ) {
     this.railTops = new Map(facts.systems.map((system) => [system.system, system.railTopLdu]));
     this.ramps = facts.ramps.map((ramp) => {
-      const index = parts.findIndex((part) => part.id === ramp.part);
-      const part = parts[index];
+      const part = parts.find((candidate) => candidate.id === ramp.part);
       if (!part?.outline)
         throw new Error(`ramp part ${ramp.part} has no plan outline in the bundle`);
       if (part.producedColor === undefined) {
@@ -221,8 +288,8 @@ export class CrossingRamps {
         part: { facts: ramp, outline: part.outline },
         hull,
         seatBox: seatBoxOf(ramp, hull),
-        index,
-        color: colors.indexOfCode(part.producedColor),
+        title: part.title,
+        colorCode: part.producedColor,
         minY: part.boundsMin[1],
         maxY: part.boundsMax[1],
       };
@@ -257,20 +324,21 @@ export class CrossingRamps {
     }
     const models = placed.models();
     const changed = last ? changedModelBoxes(last, models, placed.version, carriesRunTrack) : null;
-    const seatedBefore = new Map(
-      last?.suggested.map((suggestion) => [suggestion.crossing.candidates, suggestion.ramps]),
+    const before = new Map(
+      last?.suggested.map((suggestion) => [suggestion.crossing.candidates, suggestion]),
     );
     let probe: LayoutProbe | null = null;
-    const suggested = crossings.map((crossing) => {
-      const before = changed ? seatedBefore.get(crossing.candidates) : undefined;
-      const ramps =
-        before && changed && !this.meetsSeatRegion(changed, crossing.candidates)
-          ? before
-          : this.seated(crossing, (probe ??= new LayoutProbe(models, clearanceIn)));
+    const suggested = crossings.map((crossing): SuggestedCrossing => {
+      const kept = changed ? before.get(crossing.candidates) : undefined;
+      const unchanged = kept && changed && !this.meetsSeatRegion(changed, crossing.candidates);
       return {
         crossing,
         trackPlacements: crossing.tracks.map((track) => pieces[track]?.placement ?? 0),
-        ramps,
+        ramps:
+          unchanged && kept
+            ? kept.ramps
+            : this.seated(crossing, (probe ??= new LayoutProbe(models, clearanceIn))),
+        placed: unchanged && kept ? kept.placed : this.placedRamps(crossing, models),
       };
     });
     this.lastSuggestion = {
@@ -355,6 +423,33 @@ export class CrossingRamps {
     return best;
   }
 
+  private placedRamps(
+    crossing: LevelCrossing,
+    models: ReadonlyArray<PlacedModel>,
+  ): ReadonlyArray<RampCandidate> {
+    const region = this.seatRegionOf(crossing.candidates);
+    if (!region) return NO_PLACED_RAMPS;
+    const placed: RampCandidate[] = [];
+    for (const model of models) {
+      if (!rectsMeet(model.box, region)) continue;
+      const { partIndex, count } = model.placeable.partTransforms;
+      for (let instance = 0; instance < count; instance++) {
+        const part = this.parts[partIndex[instance] ?? 0]?.id;
+        if (part === undefined || !this.ramps.some((ramp) => ramp.part.facts.part === part))
+          continue;
+        const pose = partPoseOf(model, instance, part);
+        const candidate = pose && crossing.candidates.find((c) => atCandidate(pose, c));
+        if (candidate && !placed.includes(candidate)) placed.push(candidate);
+      }
+    }
+    return placed;
+  }
+
+  rampPart(part: string): RampPartFacts {
+    const asset = this.assetOf(part);
+    return { part, title: asset.title, colorCode: asset.colorCode };
+  }
+
   outlines(crossings: ReadonlyArray<SuggestedCrossing>): ReadonlyArray<PlacedOutline> {
     return crossings.flatMap((crossing) =>
       crossing.ramps.map((ramp) =>
@@ -367,41 +462,5 @@ export class CrossingRamps {
     const asset = this.ramps.find((candidate) => candidate.part.facts.part === part);
     if (!asset) throw new Error(`ramp part ${part} is not in the bundle`);
     return asset;
-  }
-
-  instances(crossings: ReadonlyArray<SuggestedCrossing>): ReadonlyMap<number, ChunkInstances> {
-    const byChunk = new Map<number, SeatedRamp[]>();
-    for (const ramp of crossings.flatMap((crossing) => crossing.ramps)) {
-      const key = rampChunkKey(chunkOf(ramp.x), chunkOf(ramp.z));
-      const ramps = byChunk.get(key) ?? [];
-      ramps.push(ramp);
-      byChunk.set(key, ramps);
-    }
-    const chunks = new Map<number, ChunkInstances>();
-    for (const [key, ramps] of byChunk) chunks.set(key, this.chunk(ramps));
-    return chunks;
-  }
-
-  private chunk(ramps: ReadonlyArray<SeatedRamp>): ChunkInstances {
-    const [first] = ramps;
-    const originX = first ? chunkOf(first.x) * CHUNK_LDU : 0;
-    const originZ = first ? chunkOf(first.z) * CHUNK_LDU : 0;
-    const count = ramps.length;
-    const partIndex = new Uint16Array(count);
-    const colorIndex = new Uint16Array(count);
-    const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
-    ramps.forEach((ramp, i) => {
-      const asset = this.assetOf(ramp.part);
-      partIndex[i] = asset.index;
-      colorIndex[i] = asset.color;
-      const cos = rot90Cos(ramp.rot);
-      const sin = rot90Sin(ramp.rot);
-      matrices.set(
-        [cos, 0, sin, ramp.x - originX, 0, 1, 0, ramp.y, -sin, 0, cos, ramp.z - originZ],
-        i * INSTANCE_MATRIX_FLOATS,
-      );
-    });
-    const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
-    return withStuds(base, this.parts, this.colors);
   }
 }

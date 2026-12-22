@@ -48,6 +48,27 @@ body {
   background: var(--surface-panel-solid);
 }
 
+:where(
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+) {
+  border-color: var(--border-field);
+}
+
+:where(
+  button,
+  select,
+  summary,
+  input:not([type="hidden"]),
+  [role="button"],
+  [role="option"],
+  [role="tab"]
+) {
+  min-inline-size: var(--control-min-size);
+  min-block-size: var(--control-min-size);
+}
+
 :where(button) {
   padding: var(--space-1) var(--space-4);
   line-height: 16px;
@@ -71,6 +92,23 @@ body {
 :where(button:disabled) {
   color: var(--text-disabled);
   cursor: default;
+}
+
+:where(.button-primary) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+:where(.button-primary:not(:disabled):hover) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+:where(.button-primary:disabled) {
+  border-color: var(--border-control);
+  background: var(--surface-sunken);
+  color: var(--text-disabled);
 }
 
 :where(

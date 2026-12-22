@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -138,6 +138,22 @@ it("writes a pin, then reports whether a rebuild matches it", async () => {
   expect(await writeOrCheckPin(path, schema, { index: "a" }, false)).toBe("written");
   expect(await writeOrCheckPin(path, schema, { index: "a" }, true)).toBe("matches");
   expect(await writeOrCheckPin(path, schema, { index: "b" }, true)).toBe("differs");
+});
+
+it("reports a pin laid out other than the rebuild writes it as differing, so a pin is checked byte for byte", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pinned-publication-"));
+  roots.push(root);
+  const path = join(root, "pin.json");
+  const schema = v.object({ matrix: v.array(v.string()) });
+  const pin = { matrix: ["1", "0"] };
+  await writeOrCheckPin(path, schema, pin, false);
+  const written = await readFile(path, "utf8");
+  await writeFile(path, `${JSON.stringify(pin)}\n`);
+  const relaidOut = await writeOrCheckPin(path, schema, pin, true);
+  await writeFile(path, written);
+
+  expect(relaidOut).toBe("differs");
+  expect(await writeOrCheckPin(path, schema, pin, true)).toBe("matches");
 });
 
 it("refuses an index tree that loops back to its pinned index, and verify-served reports it", async () => {

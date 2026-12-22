@@ -8,10 +8,7 @@ export interface TallestTrain {
   readonly model: string;
 }
 
-export function tallestTrain(
-  models: ReadonlyArray<PlayModel>,
-  railPart: string,
-): TallestTrain | null {
+function tallestTrain(models: ReadonlyArray<PlayModel>, railPart: string): TallestTrain | null {
   let tallest: TallestTrain | null = null;
   for (const { name, model, vehicleTops } of models) {
     model.vehicles.forEach((vehicle, v) => {

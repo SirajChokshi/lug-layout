@@ -5,6 +5,9 @@ import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { TrackGraph } from "./track-graph.ts";
 import { TrackLayout } from "./track-layout.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const catalog = decodedOrThrow(decode(TrackCatalog, catalogJson), "track-catalog.json");
 const specs = catalog.pieces.map((piece) => ({
@@ -33,7 +36,7 @@ function oval(firstHalf: number, secondHalf: number, straights: number): TrackGr
   lay(firstHalf, HALF_CIRCLE);
   lay(STRAIGHT_9V, straights);
   lay(secondHalf, HALF_CIRCLE);
-  return TrackGraph.of(layout);
+  return TrackGraph.of(layout, kernel);
 }
 
 it("a wide third-party curve closes an oval with LEGO 9V straights on itself at any length, every end joined exactly", () => {

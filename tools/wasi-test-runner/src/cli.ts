@@ -7,6 +7,7 @@ import { WASI } from "node:wasi";
 
 const TARGET = "wasm32-wasip1";
 const OUTPUT_LIMIT_BYTES = 1 << 28;
+const LIBTEST_ARGUMENTS = ["--nocapture"];
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 interface CargoMessage {
@@ -36,7 +37,13 @@ function testBinaries(cargoArguments: ReadonlyArray<string>): ReadonlyArray<stri
 }
 
 async function exitCodeUnderWasi(binary: string): Promise<number> {
-  const wasi = new WASI({ version: "preview1", args: [binary], env: {}, returnOnExit: true });
+  const wasi = new WASI({
+    version: "preview1",
+    args: [binary, ...LIBTEST_ARGUMENTS],
+    env: {},
+    preopens: { [repoRoot]: repoRoot },
+    returnOnExit: true,
+  });
   const module = await WebAssembly.compile(await readFile(binary));
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.wasiImport,

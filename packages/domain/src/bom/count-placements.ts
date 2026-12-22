@@ -1,4 +1,5 @@
 import { CHUNK_LDU } from "@brr/math";
+import { ChunkQueryCache } from "../chunk-query-cache.ts";
 import { SLOT_LIVE, type ChunkView, type World } from "../world.ts";
 import type { BomCounter } from "./bom-counter.ts";
 
@@ -45,4 +46,39 @@ export function countPlacements(
     }
   }
   return placements;
+}
+
+function placeableCounts(chunk: ChunkView): ReadonlyMap<number, number> {
+  const counts = new Map<number, number>();
+  for (let slot = 0; slot < chunk.count; slot++) {
+    if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+    const refId = chunk.refId[slot] ?? 0;
+    counts.set(refId, (counts.get(refId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export class PlacedCounts {
+  private world: World | null = null;
+  private readonly byChunk = new ChunkQueryCache(placeableCounts);
+  private totals: ReadonlyMap<number, number> = new Map();
+  private totalsAt = -1;
+
+  of(world: World): ReadonlyMap<number, number> {
+    if (world !== this.world) {
+      this.world = world;
+      this.byChunk.clear();
+      this.totalsAt = -1;
+    }
+    if (this.totalsAt === world.revision) return this.totals;
+    const totals = new Map<number, number>();
+    for (const chunk of world.chunks()) {
+      for (const [refId, count] of this.byChunk.read(chunk)) {
+        totals.set(refId, (totals.get(refId) ?? 0) + count);
+      }
+    }
+    this.totals = totals;
+    this.totalsAt = world.revision;
+    return totals;
+  }
 }
