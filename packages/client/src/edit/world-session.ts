@@ -57,6 +57,7 @@ import {
   type KitIndexEntry,
   type KitLibrary,
   type NoteShardV2,
+  type ContributorRecordV2,
   type PlacementRecordV1,
   type PlacementRecordV2,
   type PlanSheetsV2,
@@ -424,8 +425,16 @@ export interface IEditedWorld extends IPlanSheetSource {
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
-  holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
-  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
+  holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -865,6 +874,7 @@ interface MemberFile {
   readonly imports: ReadonlyArray<ImportedFile>;
   readonly vehicleFiles: ReadonlyArray<ImportedFile>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
+  readonly builders: ReadonlyArray<ContributorRecordV2>;
   readonly notes: number;
   readonly plans: ReadonlyArray<CarriedPlan>;
 }
@@ -931,6 +941,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
     imports: imports.filter((file) => placed.has(file.sha256)),
     vehicleFiles: imports.filter((file) => !placed.has(file.sha256)),
     trains: manifest.consists ?? [],
+    builders: manifest.contributors ?? [],
     notes: worldNotes(notes).length,
     plans: plans.value.regions.map(({ name, footprint }) => ({
       name,
@@ -3064,6 +3075,7 @@ export class WorldSession implements IWorldSession {
             const { issues, ...left } = await this.editedWorld().holdMemberFile(
               member.name,
               member.shards,
+              member.builders,
             );
             unloaded = left;
             return issues;
@@ -3106,6 +3118,7 @@ export class WorldSession implements IWorldSession {
         imports,
         vehicleFiles: [],
         trains: [],
+        builders: [],
         notes: 0,
         plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
       };
@@ -3191,7 +3204,14 @@ export class WorldSession implements IWorldSession {
         if (!read.ok) throw new Error(issueText(read.issues));
         const { placements, track, placed, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
-        const manifest = worldManifest(this.freshHeader(kitName.value), shards.map(shardEntry));
+        const builders = this.roster.contributors();
+        const manifest = worldManifest(
+          {
+            ...this.freshHeader(kitName.value),
+            ...(builders.length > 0 ? { contributors: [...builders] } : {}),
+          },
+          shards.map(shardEntry),
+        );
         const credits = this.credits.exportText(
           creditsForExport(await this.loadCredits(), placed, this.importedModelCredits(imported)),
         );
@@ -3242,7 +3262,7 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         await this.placeCarried(manifest.bundleVersion, shards, imports, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(manifest.name, shards, manifest.contributors ?? []),
         );
       },
       true,

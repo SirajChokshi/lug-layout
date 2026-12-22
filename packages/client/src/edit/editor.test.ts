@@ -43433,6 +43433,13 @@ describe("names and owners", () => {
       owner: adasLabels?.owner,
       fromGroup: adasLabels?.fromGroup ?? false,
     };
+    editor.selectBuilder(ada.value);
+    toggleAt(editor, backend, [200, 0]);
+    const mixedLabels = editor.snapshot().selection?.labels;
+    const ownAndInherited = {
+      mixed: mixedLabels?.mixedOwners,
+      fromGroup: mixedLabels?.fromGroup ?? false,
+    };
     layerService.setVisible(0, false);
     editor.selectBuilder(ada.value);
     const hiddenSkipped = editor.snapshot().selection?.members.length ?? 0;
@@ -43448,10 +43455,10 @@ describe("names and owners", () => {
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     });
     const sourceRoster = source.container.get(CONTRIBUTOR_ROSTER);
-    sourceRoster.add("Lin");
+    const lin = sourceRoster.add("Lin");
     sourceRoster.add("Mo");
-    const noor = sourceRoster.add("Noor");
-    if (!noor.ok) throw new Error("Noor wasn't added");
+    const sourceGrace = sourceRoster.add("Grace");
+    if (!lin.ok || !sourceGrace.ok) throw new Error("Lin and Grace weren't added");
     const sourceCottage = await importUserFile(
       source.editor,
       "my-cottage.mpd",
@@ -43469,14 +43476,14 @@ describe("names and owners", () => {
     );
     source.editor.chooseItem(null);
     selectAt(source.editor, source.backend, 4000, 4000);
-    source.editor.labelSelection({ owner: noor.value }, 0);
+    source.editor.labelSelection({ owner: lin.value }, 0);
     boxSelect(
       source.editor,
       source.backend,
       [4000 - 30 * STUD, 4000 + 30 * STUD],
       [4000 + 30 * STUD, 4000 + 50 * STUD],
     );
-    source.editor.labelSelection({ owner: noor.value }, 0);
+    source.editor.labelSelection({ owner: sourceGrace.value }, 0);
     const kit = await source.editor.exportWorld();
     const kitArchive = await source.container.get(WORLD_REPOSITORY).readArchive(kit.bytes);
     const kitOwners = kitArchive.ok
@@ -43523,6 +43530,7 @@ describe("names and owners", () => {
       groupedOwners,
       inherited,
       own,
+      ownAndInherited,
       skipped: [hiddenSkipped, lockedSkipped],
       kitOwners,
       placedKit,
@@ -43554,11 +43562,12 @@ describe("names and owners", () => {
       },
       inherited: { selected: 1, owner: grace.value, fromGroup: true },
       own: { selected: 1 + before.laidTrack.length, owner: ada.value, fromGroup: false },
+      ownAndInherited: { mixed: true, fromGroup: false },
       skipped: [0, 0],
-      kitOwners: [noor.value, "none"].toSorted(),
+      kitOwners: [lin.value, sourceGrace.value, "none"].toSorted(),
       placedKit: {
         models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
-        track: ["none"],
+        track: [grace.value],
       },
     });
   }, 240_000);

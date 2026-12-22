@@ -222,7 +222,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
+import type { ContributorRecordV2, EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -1328,6 +1328,7 @@ const CUT_GUIDE_LIFT_LDU = 1;
 const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
+const NO_BUILDERS: ReadonlyArray<ContributorRecordV2> = [];
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
 
@@ -13055,20 +13056,28 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
-    const stored = await this.storedMembers(shards);
+    const stored = await this.storedMembers(shards, builders);
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+  async holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
       this.catalog.resolveRef(ref, color),
     );
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
-    const stored = await this.storedMembers(laid);
+    const stored = await this.storedMembers(laid, builders);
     return {
       issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
       unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
@@ -15822,17 +15831,35 @@ export class Editor implements IEditor, IEditedWorld {
     return poses.value.reduce((parts, { refId }) => parts + this.placeableAt(refId).parts.count, 0);
   }
 
-  private onThisRoster<T extends { readonly owner?: number }>(tagged: T): T {
-    if (tagged.owner === undefined || this.roster.contributor(tagged.owner) !== undefined)
-      return tagged;
-    const untagged: { -readonly [K in keyof T]: T[K] } = { ...tagged };
-    delete untagged.owner;
-    return untagged;
+  private onThisRoster(
+    shards: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2>,
+  ): ReadonlyArray<WorldShardV2> {
+    const here = new Map(this.roster.contributors().map((builder) => [builder.name, builder.id]));
+    const mapped = new Map<number, number>();
+    for (const builder of builders) {
+      const id = here.get(builder.name);
+      if (id !== undefined) mapped.set(builder.id, id);
+    }
+    const remapped = <T extends { readonly owner?: number }>(
+      record: T,
+    ): Omit<T, "owner"> & { readonly owner?: number } => {
+      const { owner, ...untagged } = record;
+      const id = owner === undefined ? undefined : mapped.get(owner);
+      return id === undefined ? untagged : { ...untagged, owner: id };
+    };
+    return shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map(remapped),
+      track: shard.track.map(remapped),
+    }));
   }
 
   private async storedMembers(
-    shards: ReadonlyArray<WorldShardV2>,
+    source: ReadonlyArray<WorldShardV2>,
+    builders: ReadonlyArray<ContributorRecordV2> = NO_BUILDERS,
   ): Promise<Decoded<Omit<Copied, "pivot">>> {
+    const shards = this.onThisRoster(source, builders);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
     if (!poses.ok) return poses;
@@ -15853,11 +15880,11 @@ export class Editor implements IEditor, IEditedWorld {
     const models = poses.value.map((pose) => ({
       model: null,
       placeable: this.placeableAt(pose.refId),
-      pose: this.onThisRoster(pose),
+      pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
     const pieces = laid.value.map((at): PieceMember => {
-      const { piece, pose, yPlates, rise, layer, group, color, owner } = this.onThisRoster(at);
+      const { piece, pose, yPlates, rise, layer, group, color, owner } = at;
       return {
         index: null,
         piece,
