@@ -2318,6 +2318,39 @@ describe("stud grid on printed sheets", () => {
     });
   });
 
+  it("keeps the grid over the roadway and under the track when the models layer is hidden", () => {
+    const sheet: PlanSheet = {
+      ...sheetWith([yard, MY_STRAIGHT]),
+      roadway: [{ minX: 540, minZ: 500, maxX: 1820, maxZ: 1140 }],
+    };
+    const [page] = composer.compose(
+      sheet,
+      { kind: "whole" },
+      {
+        ...WHOLE_PLAN_SELECTION,
+        layers: WHOLE_PLAN_SELECTION.layers.filter((layer) => layer !== "models"),
+      },
+    ).pages;
+    const drawn = walk(page?.items ?? []).filter(({ roles }) =>
+      roles.some((role) => role.startsWith("layer-")),
+    );
+    const lastRoadway = drawn.findLastIndex(({ item }) => item.role === "roadway");
+    const firstGrid = drawn.findIndex(
+      ({ item }) => item.kind === "line" && item.role === "stud grid",
+    );
+    const lastGrid = drawn.findLastIndex(
+      ({ item }) => item.kind === "line" && item.role === "stud grid",
+    );
+    const firstTrack = drawn.findIndex(
+      ({ item }) => item.kind === "path" && item.role.startsWith("track"),
+    );
+
+    expect({
+      colourShown: drawn.some(({ item }) => item.kind === "path" && item.role === "colour"),
+      overRoadwayUnderTrack: lastRoadway >= 0 && lastRoadway < firstGrid && lastGrid < firstTrack,
+    }).toEqual({ colourShown: false, overRoadwayUnderTrack: true });
+  });
+
   it("spaces the grid wider on smaller scales and leaves it off a sheet too small to read it", () => {
     const steps = [2, 5, 10, 20, 50].map((denominator) => {
       const { lines } = gridOf(denominator);
