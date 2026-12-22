@@ -5792,6 +5792,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
     const connector = normalizeConnector(choice, arrangement.ends.length || 1);
+    const newOpenEnds = this.newOpenEndsOf(arrangement, chosen);
     const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
       const off = insertion.offJointStuds;
       return off !== null && (nearest === null || off < nearest) ? off : nearest;
@@ -5810,8 +5811,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         !pick.blocked &&
         chosen.otherRuns === 0 &&
         offJointStuds === null &&
+        newOpenEnds === arrangement.ends.length - ENDS_PER_RUN &&
         this.crossesLines(arrangement),
-      newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
+      newOpenEnds,
       shortfall:
         pick.blocked && offJointStuds === null
           ? this.shortfallNear(arrangement, xLdu, zLdu, chosen)

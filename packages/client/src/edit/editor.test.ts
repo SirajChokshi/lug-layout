@@ -31910,13 +31910,14 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
 
 const SHORT_RUN_STRAIGHTS = 2;
 
-it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
+it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, drops one whose far switch meets the other line's open end, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
   const lone = await runsOffDoubleTrack(0, 0);
   lone.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const alone = heldDetail(lone.editor, lone.backend, lone.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));
   const endsBefore = laidState(lone.editor).ends;
   lone.editor.click(0, 0, 0);
   const aloneLaid = laidState(lone.editor);
+  const meeting = heldDetail(lone.editor, lone.backend, lone.onNearRun(0));
   const short = await runsOffDoubleTrack(0, SHORT_RUN_STRAIGHTS);
   short.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const shortBefore = laidState(short.editor);
@@ -31928,6 +31929,7 @@ it("refuses a crossover held on a run drawn off a user's own double-track file w
       "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
     opened: 0,
   });
+  expect(meeting).toBe("replaces 2 pieces · 1 end open");
   expect({ offset, laid: laidState(short.editor) }).toEqual({
     offset: "replaces 4 pieces",
     laid: { laid: shortBefore.laid, ends: shortBefore.ends, undo: "lay 4 pieces in place of 4" },
