@@ -45182,6 +45182,8 @@ async function withFarTrack(
 }
 
 const WHITE = 15;
+const ONLY_PLACED_MODEL = 0;
+const HEX = 16;
 
 function buildersFile(lines: ReadonlyArray<string>): Uint8Array {
   return new TextEncoder().encode([...lines, ""].join("\n"));
@@ -45219,7 +45221,15 @@ async function planAndSceneColours(name: string, bytes: Uint8Array) {
       drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
     }
   }
-  return { plan: [...drawn].toSorted(), scene: [...scene].toSorted() };
+  const sheet = editor.planSheetShapes().coloursOf(ONLY_PLACED_MODEL);
+  const srgbOf = (code: number) =>
+    Number.parseInt(colors.bundleColor(code)?.rgb.slice(1) ?? "", HEX);
+  return {
+    plan: [...drawn].toSorted(),
+    scene: [...scene].toSorted(),
+    sheet: [...new Set(sheet.map((patch) => patch.srgb))].toSorted(),
+    sceneSrgb: [...scene].map(srgbOf).toSorted(),
+  };
 }
 
 it("my own plate file whose one baseplate inherits its colour (1 16 ... 3811.dat) is drawn in the 2D plan in LDraw's main colour, as the 3D view draws it, not in black", async () => {
@@ -45234,7 +45244,12 @@ it("my own plate file whose one baseplate inherits its colour (1 16 ... 3811.dat
     ]),
   );
 
-  expect(colours).toEqual({ plan: [INHERIT_COLOR], scene: [INHERIT_COLOR] });
+  expect(colours).toEqual({
+    plan: [INHERIT_COLOR],
+    scene: [INHERIT_COLOR],
+    sheet: colours.sceneSrgb,
+    sceneSrgb: colours.sceneSrgb,
+  });
 }, 120_000);
 
 it("my own model using one subfile, a baseplate and a brick left at the inherited colour, once as a white instance and once left inheriting, is drawn white and in LDraw's main colour in the 2D plan, as the 3D view draws it", async () => {
@@ -45260,5 +45275,10 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     ]),
   );
 
-  expect(colours).toEqual({ plan: [WHITE, INHERIT_COLOR], scene: [WHITE, INHERIT_COLOR] });
+  expect(colours).toEqual({
+    plan: [WHITE, INHERIT_COLOR],
+    scene: [WHITE, INHERIT_COLOR],
+    sheet: colours.sceneSrgb,
+    sceneSrgb: colours.sceneSrgb,
+  });
 }, 120_000);
