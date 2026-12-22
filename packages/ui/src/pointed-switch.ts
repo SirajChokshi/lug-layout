@@ -95,8 +95,19 @@ function overlaysChanged(records: MutationRecord[]): boolean {
 export function followSwitchHover(): () => void {
   resampleCover();
   const editor = document.querySelector(".editor");
+  let watched: Element | null = null;
+  const labels = new MutationObserver(resampleCover);
+  const watchLabels = (): void => {
+    const switches = editor?.querySelector(".play-console-switches") ?? null;
+    if (switches === watched) return;
+    labels.disconnect();
+    watched = switches;
+    if (switches) labels.observe(switches, { childList: true, subtree: true, characterData: true });
+  };
   const overlays = new MutationObserver((records) => {
-    if (overlaysChanged(records)) resampleCover();
+    if (!overlaysChanged(records)) return;
+    watchLabels();
+    resampleCover();
   });
   if (editor) {
     overlays.observe(editor, {
@@ -106,8 +117,16 @@ export function followSwitchHover(): () => void {
       attributeFilter: ["class", "hidden", "style", "open"],
     });
   }
+  const resized = new ResizeObserver(resampleCover);
+  const consoleNode = editor?.querySelector(".play-console");
+  if (consoleNode) resized.observe(consoleNode);
+  watchLabels();
+  document.addEventListener("scroll", resampleCover, { capture: true, passive: true });
   return () => {
     overlays.disconnect();
+    resized.disconnect();
+    labels.disconnect();
+    document.removeEventListener("scroll", resampleCover, { capture: true });
     forgetPointedSwitch();
   };
 }

@@ -30,8 +30,7 @@ const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
 const PAIRED_RADIUS_PX = 17;
 const STEM_HIT_RADIUS_PX = 4;
-const CALLOUT_WIDTH_PX = 220;
-const CALLOUT_HALF_HEIGHT_PX = 10;
+const CALLOUT_FLOATS = 4;
 const RING_STROKE_HALF_PX = 1.5;
 const RING_OUTER_PX = LEVER_LOCK_RADIUS_PX + RING_STROKE_HALF_PX;
 
@@ -62,6 +61,8 @@ function placeLevers(
   placed: Array<PlacedLabel | null>,
   box: LayerBox,
   switches: ReadonlyArray<PlaySwitchView>,
+  callouts: Float64Array,
+  calloutTexts: string[],
 ): void {
   play.projectSwitches(points);
   const width = box.width;
@@ -88,10 +89,38 @@ function placeLevers(
     const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
     const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
     lever.translate.setTranslate(x, y);
-    if (seen && !pointerCovered() && onLever(hitX - x, hitY - y, box.hitRadius, switches[i]))
+    measureCallout(lever.node, i, callouts, calloutTexts);
+    if (
+      seen &&
+      !pointerCovered() &&
+      onLever(hitX - x, hitY - y, box.hitRadius, switches[i], callouts, i * CALLOUT_FLOATS)
+    )
       hovered = switches[i]?.index ?? i;
   }
   hoverLever(hovered);
+}
+
+function measureCallout(
+  lever: SVGGElement,
+  i: number,
+  callouts: Float64Array,
+  texts: string[],
+): void {
+  const callout = lever.querySelector(".switch-lever-callout");
+  const o = i * CALLOUT_FLOATS;
+  if (!(callout instanceof SVGGraphicsElement)) {
+    texts[i] = "";
+    callouts[o + 2] = 0;
+    return;
+  }
+  const text = callout.textContent ?? "";
+  if (texts[i] === text && (callouts[o + 2] ?? 0) > 0) return;
+  const box = callout.getBBox();
+  texts[i] = text;
+  callouts[o] = box.x;
+  callouts[o + 1] = box.y;
+  callouts[o + 2] = box.width;
+  callouts[o + 3] = box.height;
 }
 
 function nearSegment(
@@ -117,6 +146,8 @@ function onLever(
   dy: number,
   hitRadius: number,
   view: PlaySwitchView | undefined,
+  callouts: Float64Array,
+  c: number,
 ): boolean {
   const head = dy + LEVER_RISE_PX;
   const ringed = view?.lockedBy != null || view?.setByTrain === true;
@@ -127,13 +158,11 @@ function onLever(
   const knobX = LEVER_ARM_PX * Math.sin(tilt);
   const knobY = -LEVER_RISE_PX - LEVER_ARM_PX * Math.cos(tilt);
   if (nearSegment(dx, dy, 0, -LEVER_RISE_PX, knobX, knobY, LEVER_KNOB_RADIUS_PX + 2)) return true;
-  if (view?.refused && view.lockedBy != null) {
-    const calloutY = Math.abs(head);
-    if (
-      dx >= CALLOUT_GAP_PX &&
-      dx <= CALLOUT_GAP_PX + CALLOUT_WIDTH_PX &&
-      calloutY <= CALLOUT_HALF_HEIGHT_PX
-    )
+  const calloutWidth = callouts[c + 2] ?? 0;
+  if (calloutWidth > 0) {
+    const left = callouts[c] ?? 0;
+    const top = callouts[c + 1] ?? 0;
+    if (dx >= left && dx <= left + calloutWidth && dy >= top && dy <= top + (callouts[c + 3] ?? 0))
       return true;
   }
   return false;
@@ -235,6 +264,8 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
+    const callouts = new Float64Array(count * CALLOUT_FLOATS);
+    const calloutTexts = Array.from({ length: count }, () => "");
     const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
     measureLayer(layer, box);
     const resized = new ResizeObserver(() => measureLayer(layer, box));
@@ -244,7 +275,17 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     let frame = 0;
     const unfollow = followSwitchHover();
     const tick = (): void => {
-      placeLevers(play, layer, count, points, placed, box, switchesRef.current);
+      placeLevers(
+        play,
+        layer,
+        count,
+        points,
+        placed,
+        box,
+        switchesRef.current,
+        callouts,
+        calloutTexts,
+      );
       frame = requestAnimationFrame(tick);
     };
     tick();
