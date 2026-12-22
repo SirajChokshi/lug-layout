@@ -1,4 +1,9 @@
-import { CONTRIBUTOR_ID_MAX, type ContributorRecordV2 } from "@brr/schema/world";
+import {
+  CONTRIBUTOR_ID_MAX,
+  type ContributorRecordV2,
+  type GroupRecordV2,
+} from "@brr/schema/world";
+import { builderOf } from "../bom/builders.ts";
 
 export interface BuilderSwatch {
   readonly index: number;
@@ -9,19 +14,14 @@ export type BuilderColors = (
   builders: ReadonlyArray<ContributorRecordV2>,
 ) => ReadonlyArray<BuilderSwatch>;
 
-interface OwnedGroup {
-  readonly id: number;
-  readonly parent?: number;
-  readonly owner?: number;
-}
-
 const NONE = -1;
 
 export class BuilderPaint {
   private on = false;
   private readonly byBuilder: Array<BuilderSwatch | undefined> = [];
-  private readonly groupOwners = new Map<number, number>();
-  private followed: ReadonlyArray<OwnedGroup> | null = null;
+  private groups = new Map<number, GroupRecordV2>();
+  private followed: ReadonlyArray<GroupRecordV2> | null = null;
+  private readonly lookup = { group: (id: number) => this.groups.get(id) };
 
   get enabled(): boolean {
     return this.on;
@@ -36,21 +36,10 @@ export class BuilderPaint {
     });
   }
 
-  follow(groups: ReadonlyArray<OwnedGroup>): void {
+  follow(groups: ReadonlyArray<GroupRecordV2>): void {
     if (groups === this.followed) return;
     this.followed = groups;
-    this.groupOwners.clear();
-    const byId = new Map(groups.map((group) => [group.id, group]));
-    for (const group of groups) {
-      let at: OwnedGroup | undefined = group;
-      for (let depth = 0; at !== undefined && depth <= groups.length; depth++) {
-        if (at.owner !== undefined) {
-          this.groupOwners.set(group.id, at.owner);
-          break;
-        }
-        at = at.parent === undefined ? undefined : byId.get(at.parent);
-      }
-    }
+    this.groups = new Map(groups.map((group) => [group.id, group]));
   }
 
   indices(): ReadonlyArray<number> {
@@ -58,9 +47,7 @@ export class BuilderPaint {
   }
 
   holder(owner: number | null, group: number | null): number | null {
-    if (owner !== null) return owner;
-    if (group === null) return null;
-    return this.groupOwners.get(group) ?? null;
+    return builderOf(owner, group, this.lookup);
   }
 
   swatchOf(owner: number | null, group: number | null): BuilderSwatch | null {

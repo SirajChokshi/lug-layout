@@ -45890,7 +45890,8 @@ for (const seed of ROAD_PARITY_SEEDS) {
           editor.undo(0);
           did = "undo";
         }
-        const { refs, placements } = editor.dump();
+        const { refs, placements: dumped } = editor.dump();
+        const { owner: _owner, ...placements } = dumped;
         log.push({
           step,
           item,

@@ -296,7 +296,7 @@ import { trackPieceSize } from "./track-piece-size.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { ItemSize } from "./size-labels.ts";
 import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
-import { sharesGround, TrackOwners } from "./track-owners.ts";
+import { sharedGroup, sharedOwner, TrackOwners } from "./track-owners.ts";
 
 export type {
   ClosureState,
@@ -5416,33 +5416,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates: entry.yPlates,
         rise: entry.rise,
         color: this.drawnColor(entry.part),
-        ...this.replacedTags(
-          lift,
-          this.pieceBox(entry.part.catalogIndex, entry.placement, entry.yPlates, entry.rise),
-        ),
+        layer: BASE_LAYER_ID,
+        group: sharedGroup(lift),
+        ...sharedOwner(lift),
       })),
-    };
-  }
-
-  private replacedTags(
-    lift: ReadonlyArray<TrackPieceAt>,
-    box: WorldBox,
-  ): Pick<TrackPieceAt, "layer" | "group" | "owner"> {
-    let shared: TrackPieceAt | null = null;
-    for (const at of lift) {
-      if (!sharesGround(box, this.pieceBox(at.piece, at.pose, at.yPlates, at.rise))) continue;
-      if (
-        shared !== null &&
-        (shared.owner !== at.owner || shared.group !== at.group || shared.layer !== at.layer)
-      )
-        return { layer: BASE_LAYER_ID, group: null };
-      shared = at;
-    }
-    if (shared === null) return { layer: BASE_LAYER_ID, group: null };
-    return {
-      layer: shared.layer,
-      group: shared.group,
-      ...(shared.owner === undefined ? {} : { owner: shared.owner }),
     };
   }
 
@@ -6519,8 +6496,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         pose: composePose16(placement, local),
         yPlates,
         rise: 0,
+        layer: BASE_LAYER_ID,
+        group: sharedGroup(lift),
         color: this.drawnColor(this.pieceByIndex(piece)),
-        ...this.replacedTags(lift, this.pieceBox(piece, composePose16(placement, local), yPlates)),
+        ...sharedOwner(lift),
       })),
     };
   }

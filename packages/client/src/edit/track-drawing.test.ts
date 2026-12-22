@@ -4381,7 +4381,7 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });
 
-it("keeps a builder's owner on track replaced in place, whatever order the replaced pieces are lifted in", async () => {
+it("gives replaced track the owner all the lifted pieces share, and no owner when they don't share one", async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
@@ -4389,19 +4389,30 @@ it("keeps a builder's owner on track replaced in place, whatever order the repla
   const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
   layPiece(yard, straight, studPose(0, 0, 0));
   layPiece(yard, straight, studPose(16, 0, 0));
-  const owned = yard.laidPiece(0);
-  yard.applyTrack({ lift: [owned], lay: [{ ...owned, owner: 7 }] });
-  const order = [1, 0].map((at) => yard.laidPiece(at));
-  const replacement = {
-    pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
-    ends: [],
+  const own = (owners: ReadonlyArray<number | undefined>) => {
+    const lift = owners.map((_, at) => yard.laidPiece(at));
+    yard.applyTrack({
+      lift,
+      lay: lift.map((at, i) => {
+        const { owner: _owner, ...rest } = at;
+        const owner = owners[i];
+        return owner === undefined ? rest : { ...rest, owner };
+      }),
+    });
   };
-  const change = yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1]));
-  yard.applyTrack(change);
-  const owners = Array.from({ length: yard.pieceCount }, (_, at) => {
-    const laid = yard.laidPiece(at);
-    return `${laid.pose.position[0]} ${laid.owner ?? "none"}`;
-  }).toSorted();
+  const replace = () => {
+    const order = [1, 0].map((at) => yard.laidPiece(at));
+    const replacement = {
+      pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+      ends: [],
+    };
+    yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
+    return Array.from({ length: yard.pieceCount }, (_, at) => yard.laidPiece(at).owner ?? "none");
+  };
+  own([7, 7]);
+  const shared = replace();
+  own([7, 3]);
+  const split = replace();
 
-  expect(owners).toEqual(["0 7", "16 none"]);
+  expect({ shared, split }).toEqual({ shared: [7, 7], split: ["none", "none"] });
 });
