@@ -16,7 +16,7 @@ import {
   type TrackRun,
 } from "@brr/domain";
 import { HALF_TURN_16, normalizeHeading16, pose16, zeta16, type Pose16 } from "@brr/math";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
@@ -287,4 +287,20 @@ it("clears a model of two outline boxes in one ask, from the piece's placement",
   });
   expect(asked[0]?.[0]).toBe(0);
   expect(outlines.frames[asked[0]?.[1] ?? -1]?.move).toBe(run.moves[1]);
+});
+
+it("mirrors a clearance into the layout module within the closure's work budget", () => {
+  const budgeted = new KernelClearClosure(kernel);
+  const clearance = new TrackClearance();
+  for (let i = 0; i < 100; i++) clearance.addRect(i * 40, 0, i * 40 + 20, 20);
+  const added = vi.spyOn(budgeted.engine, "clearanceAdd");
+  try {
+    const ready = budgeted.prepare(clearance, new TrackClearance(), 1);
+    expect({ ready, withinBudget: added.mock.calls.length <= 8 }).toEqual({
+      ready: false,
+      withinBudget: true,
+    });
+  } finally {
+    added.mockRestore();
+  }
 });
