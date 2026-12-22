@@ -74,6 +74,11 @@ test("a set the palette doesn't carry is found by its number and refused unless 
   );
   await expect(unmodelled.locator("[data-omr-model]")).toHaveCount(0);
   await expect(unmodelled.locator("[data-omr-unmodelled]")).toContainText("No LDraw model yet");
+  await unmodelled.getByRole("button", { name: "Import your own file" }).focus();
+  await page.keyboard.press("Tab");
+  expect(
+    await page.evaluate(() => document.activeElement?.matches('input[type="file"]') ?? false),
+  ).toBe(false);
   const wagons = await editor.importOwnFileOfSet(sets.unmodelled, MY_WAGONS);
   expect(wagons.status, wagons.text).toBe("placeable");
   expect(wagons.item).toMatch(IMPORT_REF);
