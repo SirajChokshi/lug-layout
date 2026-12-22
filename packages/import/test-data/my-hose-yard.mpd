@@ -4,6 +4,7 @@
 0 Author: Brick Railroad tests
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
 
 1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
 1 4 -100 -24 -60 1 0 0 0 1 0 0 0 1 3003.dat
@@ -20,6 +21,7 @@
 0 Author: Brick Railroad tests
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
 0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false] [displayKind=mm] [curveStep=0] [displayLenCor=0]
 0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
 0 !LDCAD PATH_POINT [type=bezier] [posOri=100 -30 0 1 0 0 0 1 0 0 0 1] [prevCPDist=30] [nextCPDist=30] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
@@ -34,6 +36,7 @@
 0 Author: Brick Railroad tests
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
 0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false] [displayKind=mm] [curveStep=0] [displayLenCor=0]
 0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=50] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
 0 !LDCAD PATH_POINT [type=bezier] [posOri=200 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=50] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
@@ -48,6 +51,7 @@
 0 Author: Brick Railroad tests
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 Synthetic LDCad path model built from official LDraw parts
 0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=true] [displayKind=mm] [curveStep=0] [displayLenCor=0]
 0 !LDCAD PATH_POINT [type=circle] [posOri=-60 0 0 1 0 0 0 0 -1 0 1 0] [prevCPDist=25] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
 0 !LDCAD PATH_POINT [type=circle] [posOri=60 0 0 1 0 0 0 0 -1 0 1 0] [prevCPDist=25] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]

@@ -37,6 +37,32 @@ impl TrackingLibrary {
         &self.key
     }
 
+    pub fn rebuild_paths(&mut self, donors: &brick_ldraw::ldcad_path::FlexibleDonors) {
+        let mut model = String::new();
+        let mut names: Vec<(String, String)> = Vec::new();
+        for (path, text) in &self.files {
+            if !text.contains("!LDCAD") {
+                continue;
+            }
+            let name = path
+                .strip_prefix("parts/")
+                .or_else(|| path.strip_prefix("p/"))
+                .unwrap_or(path);
+            model.push_str(&format!("0 FILE {name}\n{text}\n0 NOFILE\n"));
+            names.push((path.clone(), name.to_string()));
+        }
+        if names.is_empty() {
+            return;
+        }
+        let rebuilt = brick_ldraw::model::path_sources(&model, donors);
+        for (path, name) in names {
+            if let Some(text) = rebuilt.get(&brick_ldraw::ldraw::normalize_reference(&name)) {
+                self.files.insert(path.clone(), text.clone());
+                self.parsed.borrow_mut().remove(&path);
+            }
+        }
+    }
+
     pub fn take_requested(&self) -> Vec<String> {
         std::mem::take(&mut *self.requested.borrow_mut())
             .into_iter()

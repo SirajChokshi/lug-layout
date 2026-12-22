@@ -97,6 +97,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         self
     }
 
+    pub fn is_path_part(&self, path: &str) -> bool {
+        self.library.source(path).is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == brick_ldraw::model::PATH_PART_META)
+        })
+    }
+
     pub fn snaps(&mut self, path: &str) -> Extraction {
         let gathered = self.gather(path, 0);
         let pieces = self.numbering.map(path);

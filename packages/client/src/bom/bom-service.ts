@@ -41,6 +41,7 @@ export interface LsynthInput {
   readonly colorName: string;
   readonly quantity: number;
   readonly segments: ReadonlyArray<BomLine>;
+  readonly unverified?: boolean;
 }
 
 export interface LsynthLine {
@@ -52,6 +53,7 @@ export interface LsynthLine {
   readonly colorName: string;
   readonly quantity: number;
   readonly segmentsNotCounted: number;
+  readonly unverified?: boolean;
 }
 
 export interface LsynthModel {
@@ -74,6 +76,7 @@ export function lsynthInputs(
     ldrawColor: line.ldrawColor,
     colorName: colorName(line.ldrawColor),
     quantity: line.count * placements,
+    ...(line.unverified ? { unverified: true } : {}),
     segments: line.segments.map((segment) => ({
       part: segment.partId,
       ldrawColor: segment.ldrawColor,

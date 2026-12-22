@@ -10,21 +10,37 @@ const GENERATED: &str = "GENERATED";
 const TYPE_PATH: &str = "path";
 const CIRCLE: &str = "circle";
 const DEFORM: &str = "deform";
+const NO_SCALE: &str = "none";
+const PART_CENTRE: &str = "partCen";
+const END_GROUP: &str = "end";
+const MILLIMETRE: &str = "mm";
+const LDU_PER_MILLIMETRE: f64 = 2.5;
 const CLOCKWISE_NAME: &str = "CW";
 const PERCENT: char = '%';
 const OMR_SEPARATOR: &str = " - ";
 const SAMPLES_PER_SPAN: usize = 32;
+const SKEW_STEPS: usize = 24;
+const CAP_MATCH: f64 = 1e-3;
+const AUTHORED_MESH_PROVENANCE: &str = "drawn as the builder's own mesh";
 const SAME_POINT: f64 = 1e-9;
 const DEFAULT_CONTROL: f64 = 25.0;
 const TAU: f64 = std::f64::consts::TAU;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct FlexibleDonor {
-    pub donor: String,
+pub struct DonorPiece {
     pub part: String,
     pub placement: Affine,
+    pub inverted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlexibleDonor {
+    pub donor: String,
+    pub pieces: Vec<DonorPiece>,
     pub donor_from: f64,
     pub donor_to: f64,
+    pub provenance: String,
+    pub unverified: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +64,11 @@ impl FlexibleDonors {
         self.donors
             .iter()
             .find(|donor| donor_key(&donor.donor) == key)
+    }
+
+    pub fn extent(&self, reference: &str) -> Option<(f64, f64)> {
+        self.find(reference)
+            .map(|donor| (donor.donor_from, donor.donor_to))
     }
 
     fn is_private_donor(&self, reference: &str) -> bool {
@@ -252,6 +273,10 @@ struct Skin {
     pitch: f64,
     count: usize,
     deform: bool,
+    stretch: bool,
+    group: u32,
+    part_centre: bool,
+    align: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -259,6 +284,8 @@ struct Cap {
     part: String,
     color: u32,
     pose: Affine,
+    end: bool,
+    extra: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -275,15 +302,16 @@ pub struct PathPiece {
     pub reference: String,
     pub color: u32,
     pub matrix: Affine,
+    pub inverted: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathRebuild {
     pub pieces: Vec<PathPiece>,
     pub dropped_lines: Vec<usize>,
-    pub drop_loose: bool,
-    pub mesh_section: Option<usize>,
-    pub unresolved: bool,
+    pub authored_mesh: bool,
+    pub unverified: bool,
+    pub provenance: Vec<String>,
 }
 
 fn meta_words(line: &str) -> Option<(&str, &str)> {
@@ -302,6 +330,22 @@ pub fn generated_master(body: &str) -> bool {
             word.eq_ignore_ascii_case(GENERATED) && Attributes::parse(tail).get("master").is_some()
         })
     })
+}
+
+fn length_of(value: Option<&str>) -> f64 {
+    let Some(value) = value else {
+        return 0.0;
+    };
+    let (number, scale) = match value.strip_suffix(MILLIMETRE) {
+        Some(number) => (number, LDU_PER_MILLIMETRE),
+        None => (value, 1.0),
+    };
+    number
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map_or(0.0, |v| v * scale)
 }
 
 fn color_of(value: Option<&str>) -> u32 {
@@ -364,6 +408,10 @@ impl LdcadPath {
                         pitch: 1.0,
                         count: attributes.number("segsCnt", 0.0).max(0.0) as usize,
                         deform: attributes.get("donPlace") == Some(DEFORM),
+                        stretch: attributes.get("donFinScale") != Some(NO_SCALE),
+                        group: attributes.number("segsGrp", 0.0).max(0.0) as u32,
+                        part_centre: attributes.get("donCen") == Some(PART_CENTRE),
+                        align: attributes.number("donYAlign", 0.0).clamp(-1.0, 1.0),
                     });
                 }
                 PATH_CAP => {
@@ -371,6 +419,8 @@ impl LdcadPath {
                         part: attributes.get("part")?.to_string(),
                         color: color_of(attributes.get("color")),
                         pose: attributes.frame("posOri", true)?,
+                        end: attributes.get("group") == Some(END_GROUP),
+                        extra: length_of(attributes.get("extraLen")),
                     });
                 }
                 GENERATED => generated_at = Some(line_index(index)),
@@ -618,6 +668,26 @@ impl Ring {
     }
 }
 
+fn coplanar(a: &Ring, b: &Ring) -> bool {
+    let d = sub(b.centre, a.centre);
+    dot(d, a.z).abs() <= SAME_POINT * (1.0 + length(d)) && length(cross(a.z, b.z)) <= SAME_POINT
+}
+
+fn skew_link(a: &Ring, b: &Ring, mut ta: Vec3, mut tb: Vec3) -> (Vec3, Vec3) {
+    for _ in 0..SKEW_STEPS {
+        let chord = unit(sub(tb, ta)).unwrap_or(sub(b.centre, a.centre));
+        let radial_a = scale(cross(chord, a.z), a.turn);
+        let radial_b = scale(cross(chord, b.z), b.turn);
+        if let Some(r) = unit(radial_a) {
+            ta = add(a.centre, scale(r, a.radius));
+        }
+        if let Some(r) = unit(radial_b) {
+            tb = add(b.centre, scale(r, b.radius));
+        }
+    }
+    (ta, tb)
+}
+
 fn ring_link(a: &Ring, b: &Ring) -> Option<(Vec3, Vec3)> {
     let d = sub(b.centre, a.centre);
     let (dx, dy) = (dot(d, a.x), dot(d, a.y));
@@ -629,7 +699,22 @@ fn ring_link(a: &Ring, b: &Ring) -> Option<(Vec3, Vec3)> {
     let k = ((sa - sb) / span).clamp(-1.0, 1.0);
     let angle = atan2(dy, dx) - acos(k);
     let n = add(scale(a.x, cos(angle)), scale(a.y, sin(angle)));
-    Some((add(a.centre, scale(n, sa)), add(b.centre, scale(n, sb))))
+    let (ta, tb) = (add(a.centre, scale(n, sa)), add(b.centre, scale(n, sb)));
+    if coplanar(a, b) {
+        return Some((ta, tb));
+    }
+    let ta = ring_point(a, ta);
+    let tb = ring_point(b, tb);
+    Some(skew_link(a, b, ta, tb))
+}
+
+fn ring_point(ring: &Ring, at: Vec3) -> Vec3 {
+    let v = sub(at, ring.centre);
+    let flat = sub(v, scale(ring.z, dot(v, ring.z)));
+    add(
+        ring.centre,
+        scale(unit(flat).unwrap_or(ring.x), ring.radius),
+    )
 }
 
 fn point_link(ring: &Ring, at: Vec3, leaving: bool) -> Option<Vec3> {
@@ -730,64 +815,154 @@ fn open_start(ring: &Ring) -> Vec3 {
     )
 }
 
-struct ResolvedSkin<'a> {
-    skin: &'a Skin,
-    reference: String,
-    placement: Affine,
+struct ResolvedDonor {
+    pieces: Vec<DonorPiece>,
     from: f64,
     to: f64,
+    unverified: bool,
+    provenance: Option<String>,
+}
+
+struct ResolvedSkin<'a> {
+    skin: &'a Skin,
+    donor: ResolvedDonor,
+}
+
+fn own_piece(reference: &str) -> Vec<DonorPiece> {
+    vec![DonorPiece {
+        part: reference.to_string(),
+        placement: Affine::IDENTITY,
+        inverted: false,
+    }]
+}
+
+fn resolve_donor(
+    reference: &str,
+    donors: &FlexibleDonors,
+    embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
+) -> Option<ResolvedDonor> {
+    if let Some((from, to)) = embedded(reference) {
+        return Some(ResolvedDonor {
+            pieces: own_piece(reference),
+            from,
+            to,
+            unverified: donors.find(reference).is_some_and(|d| d.unverified),
+            provenance: donors.find(reference).map(|d| d.provenance.clone()),
+        });
+    }
+    donors.find(reference).map(|donor| ResolvedDonor {
+        pieces: donor.pieces.clone(),
+        from: donor.donor_from,
+        to: donor.donor_to,
+        unverified: donor.unverified,
+        provenance: Some(donor.provenance.clone()),
+    })
 }
 
 fn resolve_skin<'a>(
     skin: &'a Skin,
     donors: &FlexibleDonors,
-    embedded: &dyn Fn(&str) -> bool,
+    embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
 ) -> Option<ResolvedSkin<'a>> {
-    if let Some(donor) = donors.find(&skin.part) {
-        if embedded(&skin.part) && donors.is_fallback_primitive(&donor.part) {
-            return Some(ResolvedSkin {
-                skin,
-                reference: skin.part.clone(),
-                placement: Affine::IDENTITY,
-                from: donor.donor_from,
-                to: donor.donor_to,
-            });
-        }
-        let reference = donor.part.clone();
-        return Some(ResolvedSkin {
-            skin,
-            reference,
-            placement: donor.placement,
-            from: donor.donor_from,
-            to: donor.donor_to,
-        });
-    }
-    if embedded(&skin.part) || !donors.is_private_donor(&skin.part) {
-        return Some(ResolvedSkin {
-            skin,
-            reference: skin.part.clone(),
-            placement: Affine::IDENTITY,
-            from: 0.0,
-            to: 1.0,
-        });
-    }
-    None
+    resolve_donor(&skin.part, donors, embedded).map(|donor| ResolvedSkin { skin, donor })
+}
+
+pub struct PathReference<'a> {
+    pub index: usize,
+    pub reference: &'a str,
+    pub matrix: Affine,
 }
 
 pub struct PathContent<'a> {
     pub loose: bool,
-    pub references: Vec<(usize, &'a str)>,
+    pub references: Vec<PathReference<'a>>,
+}
+
+struct SkinRun {
+    members: Vec<usize>,
+}
+
+fn skin_runs(skins: &[Skin]) -> Vec<SkinRun> {
+    let mut runs: Vec<SkinRun> = Vec::new();
+    for (index, skin) in skins.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if skin.group != 0 && skins[run.members[0]].group == skin.group => {
+                run.members.push(index);
+            }
+            _ => runs.push(SkinRun {
+                members: vec![index],
+            }),
+        }
+    }
+    runs
+}
+
+fn extended(line: &mut Centreline, before: f64, after: f64) {
+    if before > SAME_POINT {
+        let first = line.samples[0];
+        let at = sub(first.pose.at, scale(first.pose.travel(), before));
+        for sample in &mut line.samples {
+            sample.arc += before;
+        }
+        line.samples.insert(
+            0,
+            Sample {
+                pose: Pose { at, ..first.pose },
+                arc: 0.0,
+            },
+        );
+    }
+    if after > SAME_POINT {
+        let last = line.samples[line.samples.len() - 1];
+        let at = add(last.pose.at, scale(last.pose.travel(), after));
+        line.samples.push(Sample {
+            pose: Pose { at, ..last.pose },
+            arc: last.arc + after,
+        });
+    }
 }
 
 impl LdcadPath {
+    fn cap_fallback(&self, reference: &PathReference) -> bool {
+        let at = origin(&reference.matrix);
+        self.caps
+            .iter()
+            .any(|cap| length(sub(origin(&cap.pose), at)) <= CAP_MATCH)
+    }
+
     pub fn rebuild(
         &self,
         content: &PathContent,
         donors: &FlexibleDonors,
-        embedded: &dyn Fn(&str) -> bool,
+        embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
         fallback_section: &dyn Fn(&str) -> bool,
+        mesh_section: &dyn Fn(&str) -> bool,
     ) -> Option<PathRebuild> {
-        let line = centreline(self)?;
+        let authored_mesh =
+            content.loose || content.references.iter().any(|r| mesh_section(r.reference));
+        if authored_mesh {
+            return Some(PathRebuild {
+                authored_mesh: true,
+                provenance: vec![AUTHORED_MESH_PROVENANCE.to_owned()],
+                ..PathRebuild::default()
+            });
+        }
+        let mut line = centreline(self)?;
+        if !self.looped {
+            let before = self
+                .caps
+                .iter()
+                .filter(|cap| !cap.end)
+                .map(|cap| cap.extra)
+                .fold(0.0, f64::max);
+            let after = self
+                .caps
+                .iter()
+                .filter(|cap| cap.end)
+                .map(|cap| cap.extra)
+                .fold(0.0, f64::max);
+            extended(&mut line, before, after);
+        }
         let total = line.length();
         let resolved: Vec<Option<ResolvedSkin>> = self
             .skins
@@ -801,13 +976,17 @@ impl LdcadPath {
             .collect();
         let mut dropped = Vec::new();
         let mut placed: Vec<String> = Vec::new();
-        let mut fallback = content.loose;
-        for &(index, reference) in &content.references {
-            if fallback_section(reference) || donors.is_fallback_primitive(reference) {
-                dropped.push(index);
+        let mut fallback = false;
+        for reference in &content.references {
+            let name = crate::ldraw::normalize_reference(reference.reference);
+            let body_fallback = fallback_section(reference.reference)
+                || (donors.is_fallback_primitive(reference.reference)
+                    && !self.cap_fallback(reference));
+            if body_fallback {
+                dropped.push(reference.index);
                 fallback = true;
             } else {
-                placed.push(crate::ldraw::normalize_reference(reference));
+                placed.push(name);
             }
         }
         let generated = self.generated_at.is_some();
@@ -819,15 +998,14 @@ impl LdcadPath {
             dropped_lines: dropped,
             ..PathRebuild::default()
         };
-        let extents: Vec<f64> = resolved
-            .iter()
-            .map(|r| r.as_ref().map_or(1.0, |r| (r.to - r.from).abs()))
-            .collect();
         let nominal: Vec<f64> = self
             .skins
             .iter()
-            .zip(&extents)
-            .map(|(skin, extent)| {
+            .zip(&resolved)
+            .map(|(skin, found)| {
+                let extent = found
+                    .as_ref()
+                    .map_or(1.0, |r| (r.donor.to - r.donor.from).abs());
                 let size = extent * skin.y_size;
                 if skin.pitch < 0.0 {
                     -skin.pitch
@@ -836,34 +1014,44 @@ impl LdcadPath {
                 }
             })
             .collect();
-        let fixed: f64 = self
-            .skins
+        let runs = skin_runs(&self.skins);
+        let run_pitch = |run: &SkinRun| -> f64 {
+            run.members.iter().map(|&m| nominal[m]).sum::<f64>() / run.members.len() as f64
+        };
+        let run_count =
+            |run: &SkinRun| -> usize { run.members.iter().map(|&m| self.skins[m].count).sum() };
+        let fixed: f64 = runs
             .iter()
-            .zip(&nominal)
-            .filter(|(skin, _)| skin.count > 0)
-            .map(|(skin, pitch)| pitch * skin.count as f64)
+            .filter(|run| run_count(run) > 0)
+            .map(|run| {
+                run.members
+                    .iter()
+                    .map(|&m| nominal[m] * self.skins[m].count as f64)
+                    .sum::<f64>()
+            })
             .sum();
-        let free = self.skins.iter().filter(|s| s.count == 0).count();
         let squeeze = if fixed > total && fixed > SAME_POINT {
             total / fixed
         } else {
             1.0
         };
         let left = (total - fixed * squeeze).max(0.0);
-        let free_weight: f64 = self
-            .skins
+        let free_weight: f64 = runs
             .iter()
-            .zip(&nominal)
-            .filter(|(skin, _)| skin.count == 0)
-            .map(|(_, pitch)| *pitch)
+            .filter(|run| run_count(run) == 0)
+            .map(run_pitch)
             .sum();
         let mut cursor = 0.0;
-        let mut unresolved = false;
-        for (index, skin) in self.skins.iter().enumerate() {
-            let pitch = nominal[index];
-            let span = if skin.count > 0 {
-                pitch * skin.count as f64 * squeeze
-            } else if free > 0 && free_weight > SAME_POINT {
+        for run in &runs {
+            let count_fixed = run_count(run);
+            let pitch = run_pitch(run);
+            let span = if count_fixed > 0 {
+                run.members
+                    .iter()
+                    .map(|&m| nominal[m] * self.skins[m].count as f64)
+                    .sum::<f64>()
+                    * squeeze
+            } else if free_weight > SAME_POINT {
                 left * pitch / free_weight
             } else {
                 0.0
@@ -873,48 +1061,101 @@ impl LdcadPath {
             if span <= SAME_POINT {
                 continue;
             }
-            let already = placed
-                .iter()
-                .any(|name| *name == crate::ldraw::normalize_reference(&skin.part));
-            if already && !skin.deform {
-                continue;
-            }
-            let Some(found) = resolved[index].as_ref() else {
-                unresolved = true;
-                continue;
-            };
-            let count = if skin.count > 0 {
-                skin.count
+            let count = if count_fixed > 0 {
+                count_fixed
             } else {
                 (span / pitch.max(SAME_POINT)).round().max(1.0) as usize
             };
-            for k in 0..count {
-                let s0 = start + span * k as f64 / count as f64;
-                let s1 = start + span * (k + 1) as f64 / count as f64;
-                rebuild.pieces.push(PathPiece {
-                    reference: found.reference.clone(),
-                    color: skin.color,
-                    matrix: segment_matrix(&line, s0, s1, found),
-                });
+            let order: Vec<usize> = if count_fixed > 0 {
+                run.members
+                    .iter()
+                    .flat_map(|&m| std::iter::repeat_n(m, self.skins[m].count))
+                    .collect()
+            } else {
+                (0..count)
+                    .map(|k| run.members[k % run.members.len()])
+                    .collect()
+            };
+            let weights: f64 = order.iter().map(|&m| nominal[m]).sum();
+            let mut s = start;
+            for &m in &order {
+                let skin = &self.skins[m];
+                let s0 = s;
+                let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
+                s = s1;
+                let already = placed
+                    .iter()
+                    .any(|name| *name == crate::ldraw::normalize_reference(&skin.part));
+                if already && !skin.deform {
+                    continue;
+                }
+                let found = resolved[m].as_ref()?;
+                rebuild.unverified |= found.donor.unverified;
+                rebuild.note(found.donor.provenance.as_deref());
+                let donor = segment_matrix(&line, s0, s1, found);
+                for piece in &found.donor.pieces {
+                    rebuild.pieces.push(PathPiece {
+                        reference: piece.part.clone(),
+                        color: skin.color,
+                        matrix: donor.then(&piece.placement),
+                        inverted: piece.inverted,
+                    });
+                }
             }
         }
-        if !generated {
-            for cap in &self.caps {
-                rebuild.pieces.push(PathPiece {
+        let kept_caps: Vec<String> = content
+            .references
+            .iter()
+            .filter(|r| !rebuild.dropped_lines.contains(&r.index))
+            .map(|r| crate::ldraw::normalize_reference(r.reference))
+            .collect();
+        for cap in &self.caps {
+            let name = crate::ldraw::normalize_reference(&cap.part);
+            if generated && kept_caps.contains(&name) {
+                continue;
+            }
+            let fallback_kept = content.references.iter().any(|r| {
+                !rebuild.dropped_lines.contains(&r.index)
+                    && donors.is_fallback_primitive(r.reference)
+                    && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
+            });
+            if fallback_kept {
+                continue;
+            }
+            let found = resolve_donor(&cap.part, donors, embedded);
+            match found {
+                Some(found) => {
+                    rebuild.unverified |= found.unverified;
+                    rebuild.note(found.provenance.as_deref());
+                    for piece in &found.pieces {
+                        rebuild.pieces.push(PathPiece {
+                            reference: piece.part.clone(),
+                            color: cap.color,
+                            matrix: cap.pose.then(&piece.placement),
+                            inverted: piece.inverted,
+                        });
+                    }
+                }
+                None if !donors.is_private_donor(&cap.part) => rebuild.pieces.push(PathPiece {
                     reference: cap.part.clone(),
                     color: cap.color,
                     matrix: cap.pose,
-                });
+                    inverted: false,
+                }),
+                None => {}
             }
         }
-        if unresolved {
-            rebuild.pieces.clear();
-            rebuild.dropped_lines.clear();
-            rebuild.unresolved = true;
-            return Some(rebuild);
+        (!rebuild.pieces.is_empty()).then_some(rebuild)
+    }
+}
+
+impl PathRebuild {
+    fn note(&mut self, provenance: Option<&str>) {
+        if let Some(provenance) = provenance {
+            if !self.provenance.iter().any(|known| known == provenance) {
+                self.provenance.push(provenance.to_string());
+            }
         }
-        rebuild.drop_loose = content.loose;
-        (!rebuild.pieces.is_empty() || rebuild.drop_loose).then_some(rebuild)
     }
 }
 
@@ -927,14 +1168,48 @@ fn segment_matrix(line: &Centreline, s0: f64, s1: f64, skin: &ResolvedSkin) -> A
     let path = frame_along(lerp(a.at, b.at, 0.5), travel, mid.x);
     let oriented = path.frame().then(&skin.skin.orientation);
     let [x, y, z] = columns(&oriented);
-    let extent = skin.to - skin.from;
-    let chord_length = length(chord);
-    let y_scaled = scale(
-        unit(y).unwrap_or(y),
-        chord_length / extent.abs().max(SAME_POINT) * extent.signum(),
+    let extent = skin.donor.to - skin.donor.from;
+    let along = if skin.skin.stretch {
+        length(chord) / extent.abs().max(SAME_POINT)
+    } else {
+        skin.skin.y_size
+    };
+    let y_scaled = scale(unit(y).unwrap_or(y), along * extent.signum());
+    let centre = if skin.skin.part_centre {
+        0.0
+    } else {
+        0.5 * (skin.donor.from + skin.donor.to)
+    };
+    let centre_in_donor = centre + skin.skin.centre_offset;
+    let shift = skin.skin.align * 0.5 * (length(chord) - along * extent.abs());
+    let at = sub(
+        add(path.at, scale(travel, shift)),
+        scale(y_scaled, centre_in_donor),
     );
-    let centre_in_donor = 0.5 * (skin.from + skin.to) + skin.skin.centre_offset;
-    let at = sub(path.at, scale(y_scaled, centre_in_donor));
-    let donor = affine(at, x, y_scaled, z);
-    donor.then(&skin.placement)
+    affine(at, x, y_scaled, z)
+}
+
+pub fn path_offsets(body: &str, points: &[Vec3]) -> Option<Vec<f64>> {
+    let path = LdcadPath::read(body, |raw| raw)?;
+    let line = centreline(&path)?;
+    Some(
+        points
+            .iter()
+            .map(|&p| {
+                let mut best = f64::INFINITY;
+                for pair in line.samples.windows(2) {
+                    let (a, b) = (pair[0].pose.at, pair[1].pose.at);
+                    let ab = sub(b, a);
+                    let len2 = dot(ab, ab);
+                    let t = if len2 > 0.0 {
+                        (dot(sub(p, a), ab) / len2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    best = best.min(length(sub(p, add(a, scale(ab, t)))));
+                }
+                best
+            })
+            .collect(),
+    )
 }

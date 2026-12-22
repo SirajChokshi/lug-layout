@@ -115,6 +115,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "vehicles",
       "primitives",
       "sectionVocabulary",
+      "flexibleDonors",
       "cavityProbe",
       "libraryBake",
       "libraryConnectors",

@@ -160,6 +160,9 @@ impl Session {
             .as_ref()
             .map(FlexibleDonorsInput::table);
         self.extend_library(&request)?;
+        if let Some(donors) = flexible_donors.as_ref() {
+            self.library.rebuild_paths(donors);
+        }
         self.shelve_records(&request)?;
         match &request.envelope.request {
             Operation::ReadModel {
@@ -592,10 +595,12 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             .lsynth
             .labels
             .iter()
-            .zip(&model.lsynth.colors)
-            .map(|(label, &color)| LsynthGroup {
+            .enumerate()
+            .map(|(at, label)| LsynthGroup {
                 label: label.clone(),
-                color,
+                color: model.lsynth.colors[at],
+                unverified: model.lsynth.unverified[at],
+                provenance: model.lsynth.provenance[at].clone(),
             })
             .collect(),
         authored_identification: model

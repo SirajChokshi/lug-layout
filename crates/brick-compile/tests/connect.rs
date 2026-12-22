@@ -3980,3 +3980,37 @@ fn geometry_over_the_square_budget_is_reported_once_and_probed_where_it_matters(
     assert_eq!(oversized(&huge).len(), 1);
     assert_eq!(face_keys(&huge.connectors), blind);
 }
+
+#[test]
+fn a_rebuilt_ldcad_path_part_has_no_connectors() {
+    let body = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 pin.dat\n";
+    let path = format!(
+        "0 Hose\n0 !LDRAW_ORG Unofficial_Part\n{}\n{body}",
+        brick_ldraw::model::PATH_PART_META
+    );
+    let plain = format!("0 Hose\n0 !LDRAW_ORG Unofficial_Part\n{body}");
+    let [probe, probe_wall] = stud_probe();
+    let library = memory(&[
+        ("parts/path.ldr", &path),
+        ("parts/plain.ldr", &plain),
+        ("p/pin.dat", "0 Pin\n"),
+        (probe.0, &probe.1),
+        (probe_wall.0, &probe_wall.1),
+    ]);
+    let shadow = memory(&[]);
+    let table = PrimitiveTable::from_json(&json!({
+        "primitives": [
+            { "file": "p/pin.dat", "snaps": ["SNAP_CYL [gender=M] [caps=one] [secs=R 4 4]"] },
+        ]
+    }))
+    .expect("table parses");
+    let vocabulary =
+        SectionVocabulary::from_metas(["0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4]"]);
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, table),
+        InferredFeatures::new(&library, vocabulary, "p/probe.dat").expect("the probe measures"),
+    );
+    assert!(!extractor.extract("parts/plain.ldr").connectors.is_empty());
+    assert!(extractor.extract("parts/path.ldr").connectors.is_empty());
+}

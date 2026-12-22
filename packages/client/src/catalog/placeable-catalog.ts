@@ -246,6 +246,44 @@ export type PieceOutcome =
 
 const DOWNLOADABLE_PROTOCOLS = new Set(["https:", "http:"]);
 
+function bundleLsynth(
+  model: PartModel,
+  parts: ReadonlyArray<PartShapeRecord>,
+): ReadonlyArray<LsynthElementLine> {
+  const lines = new Map<string, LsynthElementLine>();
+  for (const element of model.lsynth ?? []) {
+    const key = `${element.label}\u0000${element.color}`;
+    const before = lines.get(key);
+    const segments = new Map(
+      (before?.segments ?? []).map((segment) => [
+        `${segment.partId}\u0000${segment.ldrawColor}`,
+        segment,
+      ]),
+    );
+    for (const instance of element.instances) {
+      const part = parts[model.partIndex[instance] ?? -1];
+      if (part === undefined) continue;
+      const ldrawColor = model.ldrawColor[instance] ?? element.color;
+      const at = `${part.id}\u0000${ldrawColor}`;
+      segments.set(at, {
+        partId: part.id,
+        ldrawColor,
+        instances: (segments.get(at)?.instances ?? 0) + 1,
+      });
+    }
+    const provenance = [...new Set([...(before?.provenance ?? []), ...element.provenance])];
+    lines.set(key, {
+      label: element.label,
+      ldrawColor: element.color,
+      count: (before?.count ?? 0) + 1,
+      segments: [...segments.values()],
+      ...(element.unverified || before?.unverified ? { unverified: true } : {}),
+      ...(provenance.length > 0 ? { provenance } : {}),
+    });
+  }
+  return [...lines.values()];
+}
+
 function drawnModel(...args: Parameters<typeof modelPlaceable>): Placeable & FileColored {
   return { ...modelPlaceable(...args), inheritedColor: INHERIT_COLOR };
 }
@@ -981,6 +1019,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       NO_VARIANT_OFFSET,
     );
     if (model.vehicleIssue !== undefined) this.vehicleIssues.set(placeable.id, model.vehicleIssue);
+    if (model.lsynth !== undefined && model.lsynth.length > 0) {
+      this.lsynthById.set(placeable.id, bundleLsynth(model, record.parts));
+    }
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
       this.playModels.set(

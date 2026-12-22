@@ -10,6 +10,7 @@ import {
   ModelFile as ModelFileSchema,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   ShadowLibraryPin,
   decodePlanGlyph,
@@ -131,6 +132,7 @@ interface Manifest {
     readonly vehicles?: CompilerVehicles;
     readonly primitives?: CompileRequest["connectors"]["primitives"];
     readonly sectionVocabulary: { readonly file: string; readonly sha256: string };
+    readonly flexibleDonors?: { readonly file: string; readonly sha256: string };
     readonly cavityProbe: string;
   };
   readonly tablePlane: { readonly depthBelowTopLdu: number };
@@ -204,6 +206,16 @@ async function bundleVocabulary(manifest: Manifest): Promise<SectionVocabulary> 
     vocabularyFile.pathname,
   );
   return { sizes: vocabulary.sizes, lengths: vocabulary.lengths };
+}
+
+async function bundleDonors(manifest: Manifest): Promise<CompilerFlexibleDonors | null> {
+  const pin = manifest.compiler.flexibleDonors;
+  if (pin === undefined) return null;
+  const donorsFile = new URL(pin.file, bundleRoot);
+  return decodedOrThrow(
+    decode(CompilerFlexibleDonors, JSON.parse(await readFile(donorsFile, "utf8"))),
+    donorsFile.pathname,
+  );
 }
 
 function bundleConnectors(manifest: Manifest): ConnectorRecords {
@@ -291,6 +303,7 @@ async function importWith(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
   const sectionVocabulary = await bundleVocabulary(manifest);
+  const flexibleDonors = await bundleDonors(manifest);
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
@@ -311,6 +324,7 @@ async function importWith(
     unofficialAllowlist,
     primitives: withoutPrimitiveTable ? null : (manifest.compiler.primitives ?? null),
     sectionVocabulary,
+    flexibleDonors,
     cavityProbe: manifest.compiler.cavityProbe,
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
@@ -2400,15 +2414,26 @@ it.each([0, 2])(
 );
 
 it(
-  "imports a user's LDCad hose, cable and band as library sections drawn along their paths",
+  "imports a user's LDCad hose, cable and band as one element each, drawn along their paths",
   async () => {
     const text = await readFile(hoseYardFile, "utf8");
     const imported = await importWith(pinnedMirror, "my-hose-yard.mpd", text);
 
-    expect(imported.partIds).toEqual(
-      expect.arrayContaining(["ldraw:u9053", "ldraw:77", "ldraw:box4o8a"]),
-    );
-    expect(imported.instanceCount).toBeGreaterThan(80);
+    expect(imported.instanceCount).toBe(8);
+    expect(imported.partIds.filter((id) => id.startsWith("custom:"))).toHaveLength(3);
+    expect(imported.partIds).not.toEqual(expect.arrayContaining(["ldraw:box4o8a"]));
+    expect(
+      imported.lsynth.map((line) => [line.label, line.count, line.unverified ?? false]),
+    ).toEqual([
+      ["Curved LDCad hose saved without fallback geometry", 1, true],
+      ["Curved LDCad cable whose fallback is a mesh", 1, false],
+      ["Looped LDCad rubber band saved without fallback geometry", 1, true],
+    ]);
+    expect(imported.report.flexiblePaths.map((path) => path.unverified)).toEqual([
+      true,
+      false,
+      true,
+    ]);
     expect(imported.report.looseGeometry).toEqual([]);
   },
   BAKE_TIMEOUT_MS,

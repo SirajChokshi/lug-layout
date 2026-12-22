@@ -15209,6 +15209,7 @@ function importReport(
     mirror: { repo: "", commit: "", root: "" },
     lod: "standard",
     sections: [],
+    flexiblePaths: [],
     instanceCount,
     drawnInstanceCount: instanceCount,
     parts: [],

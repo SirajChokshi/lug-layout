@@ -2492,6 +2492,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
 | `packages/test-fixtures/compiler-wire/bake.json` |
+| `packages/test-fixtures/compiler-wire/compile-flexible-donors.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |
 | `packages/test-fixtures/compiler-wire/compile.json` |
 | `packages/test-fixtures/compiler-wire/host.json` |
@@ -2502,6 +2503,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model-authored.json` |
 | `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model-flexible-donors.json` |
 | `packages/test-fixtures/compiler-wire/read-model-loop.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |

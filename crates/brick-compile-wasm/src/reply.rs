@@ -262,6 +262,10 @@ pub struct CustomFileReply {
 pub struct LsynthGroup {
     pub label: String,
     pub color: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unverified: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub provenance: Vec<String>,
 }
 
 #[derive(Serialize)]

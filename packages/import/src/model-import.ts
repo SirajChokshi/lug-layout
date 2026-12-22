@@ -44,6 +44,7 @@ import {
   CONNECTOR_STATUS,
   submodelTreeFits,
   type CompilerColor,
+  type CompilerFlexibleDonors,
   type CompilerVehicles,
   type FileColor,
   type InferredConnectorRecords,
@@ -89,6 +90,7 @@ export interface ImportJob {
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly primitives: PrimitiveConnectorTable | null;
   readonly sectionVocabulary: SectionVocabulary;
+  readonly flexibleDonors?: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
   readonly bundlePartIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
@@ -231,6 +233,7 @@ export interface ImportReport {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly flexiblePaths: ReadonlyArray<FlexiblePathReport>;
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
@@ -298,6 +301,7 @@ export interface IBakeHelper {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake>;
+  useFlexibleDonors?(donors: CompilerFlexibleDonors | null): void;
 }
 
 export interface ImportResult {
@@ -760,6 +764,9 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
+    const donors = job.flexibleDonors ?? null;
+    this.compiler.useFlexibleDonors(donors);
+    for (const helper of this.helpers) helper.useFlexibleDonors?.(donors);
     const identification = {
       omrAuthoringIdentification: true,
       authoredPoseParts: trackPoseParts(job.track),
@@ -1677,6 +1684,14 @@ export interface LsynthElementLine {
   readonly ldrawColor: number;
   readonly count: number;
   readonly segments: ReadonlyArray<LsynthSegment>;
+  readonly unverified?: boolean;
+  readonly provenance?: ReadonlyArray<string>;
+}
+
+export interface FlexiblePathReport {
+  readonly label: string;
+  readonly unverified: boolean;
+  readonly provenance: ReadonlyArray<string>;
 }
 
 const NO_LSYNTH_ELEMENT = -1;
@@ -1713,11 +1728,17 @@ function lsynthElementLines(
       const before = merged.get(at)?.instances ?? 0;
       merged.set(at, { ...segment, instances: before + segment.instances });
     }
+    const unverified = (lines.get(key)?.unverified ?? false) || (read.unverified[element] ?? false);
+    const provenance = [
+      ...new Set([...(lines.get(key)?.provenance ?? []), ...(read.provenance[element] ?? [])]),
+    ];
     lines.set(key, {
       label,
       ldrawColor,
       count: (lines.get(key)?.count ?? 0) + 1,
       segments: [...merged.values()],
+      ...(unverified ? { unverified } : {}),
+      ...(provenance.length > 0 ? { provenance } : {}),
     });
   });
   return [...lines.values()];
@@ -1838,6 +1859,11 @@ function assemble(
         parts,
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
+        flexiblePaths: read.lsynth.labels.flatMap((label, at) => {
+          const unverified = read.lsynth.unverified[at] ?? false;
+          const provenance = read.lsynth.provenance[at] ?? [];
+          return unverified || provenance.length > 0 ? [{ label, unverified, provenance }] : [];
+        }),
         fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
