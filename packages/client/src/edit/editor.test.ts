@@ -88,6 +88,7 @@ import {
   type RampPart,
   type RoadPlacement,
   TrackGraph,
+  ConsistHandle,
   LAID_TRACK_OWNER,
   type TrackNetworkIndex,
 } from "@brr/domain";
@@ -11164,6 +11165,29 @@ it("keeps a builder's train name when vehicles are reordered, gives it to the fr
   expect(bothNamed).toEqual(["Night Mail", "Ore Runner"]);
   expect(coupledNamedStanding).toEqual(["Ore Runner"]);
   expect(coupledUnnamedStanding).toEqual(["Night Mail"]);
+}, 240_000);
+
+it("gives trains that aren't the world's own each a slot of their own and refuses to rename them", async () => {
+  const { editor, container } = await coupledTrainEditor();
+  const standing = container.get(RAIL_YARD).trains()[0]?.handle;
+  if (!standing) throw new Error("no train stands on the rails");
+  const first = new ConsistHandle(standing.pose);
+  const second = new ConsistHandle(standing.pose);
+  const slots = [editor.trainSlot(first), editor.trainSlot(second)];
+  const again = [editor.trainSlot(first), editor.trainSlot(second)];
+  const own = editor.trainSlot(standing);
+  editor.renameRailTrain(first, "Log Hauler", 0);
+
+  expect(slots.every((slot) => slot > 0)).toBe(true);
+  expect(new Set([...slots, own]).size).toBe(3);
+  expect(again).toEqual(slots);
+  expect([editor.trainRenamable(first), editor.trainRenamable(second)]).toEqual([false, false]);
+  expect(editor.trainRenamable(standing)).toBe(true);
+  expect(editor.snapshot().selectionRefusal).toBe(
+    "This train is part of a model, so it can't be given a name of its own.",
+  );
+  expect(first.pose.name).toBeUndefined();
+  expect(editor.snapshot().trains.map((train) => train.named)).toEqual([false]);
 }, 240_000);
 
 it("lists the parts of a builder's own caboose picked on its own with a second click when the parts list is scoped to the selection", async () => {

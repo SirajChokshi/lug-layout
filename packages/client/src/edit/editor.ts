@@ -3647,6 +3647,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly trainSlots = new WeakMap<ConsistRef, number>();
+  private readonly looseTrainSlots = new WeakMap<ConsistHandle, number>();
   private trainSlotSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
     placement: (refId) => this.placeableAt(refId).label,
@@ -12379,11 +12380,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   trainSlot(handle: ConsistHandle): number {
     const ref = this.consistRefs.get(handle);
-    if (!ref) return 0;
-    const known = this.trainSlots.get(ref);
+    const known = ref ? this.trainSlots.get(ref) : this.looseTrainSlots.get(handle);
     if (known !== undefined) return known;
     this.trainSlotSerial += 1;
-    this.trainSlots.set(ref, this.trainSlotSerial);
+    if (ref) this.trainSlots.set(ref, this.trainSlotSerial);
+    else this.looseTrainSlots.set(handle, this.trainSlotSerial);
     return this.trainSlotSerial;
   }
 
