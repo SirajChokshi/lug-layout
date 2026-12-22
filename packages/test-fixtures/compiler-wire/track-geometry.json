@@ -1,0 +1,96 @@
+{
+  "reply": {
+    "result": [
+      {
+        "ends": [
+          {
+            "face": [
+              {"x":{"denominator":"1","numerator":"-160"},"z":{"denominator":"1","numerator":"-80"}},
+              {"x":{"denominator":"1","numerator":"-160"},"z":{"denominator":"1","numerator":"80"}}
+            ],
+            "outward": -3.141592653589793,
+            "outwardNormal": {
+              "x": {"denominator":"1","numerator":"-1"},
+              "z": {"denominator":"1","numerator":"0"}
+            },
+            "provenance": "end face in s/53401s02.dat",
+            "toleranceLdu": 1e-6,
+            "x": -160.0,
+            "z": 0.0
+          },
+          {
+            "face": [
+              {"x":{"denominator":"1","numerator":"160"},"z":{"denominator":"1","numerator":"-80"}},
+              {"x":{"denominator":"1","numerator":"160"},"z":{"denominator":"1","numerator":"80"}}
+            ],
+            "outward": -0.0,
+            "outwardNormal": {
+              "x": {"denominator":"1","numerator":"1"},
+              "z": {"denominator":"1","numerator":"0"}
+            },
+            "provenance": "end face in s/53401s02.dat",
+            "toleranceLdu": 1e-6,
+            "x": 160.0,
+            "z": 0.0
+          }
+        ],
+        "entryInward": 0.0,
+        "part": "53401",
+        "relative": [
+          {
+            "coefficients": ["0","0","0","0","0","0","0","0"],
+            "fieldCertified": true,
+            "fieldSearch": {"bestResidualLdu":0.0,"solutionCount":1},
+            "headingResidualDegrees": 0.0,
+            "headingSteps": 8.0,
+            "marker": "end face in s/53401s02.dat",
+            "toleranceLdu": 1e-6,
+            "xStuds": 0.0,
+            "zStuds": 0.0
+          },
+          {
+            "coefficients": ["16","0","0","0","0","0","0","0"],
+            "fieldCertified": true,
+            "fieldSearch": {"bestResidualLdu":0.0,"solutionCount":1},
+            "headingResidualDegrees": 0.0,
+            "headingSteps": 0.0,
+            "marker": "end face in s/53401s02.dat",
+            "toleranceLdu": 1e-6,
+            "xStuds": 16.0,
+            "zStuds": 0.0
+          }
+        ]
+      }
+    ],
+    "status": "geometry"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "3-4cyli.dat",
+        "3-4edge.dat",
+        "3-8cyli.dat",
+        "3-8edge.dat",
+        "5-8cyli.dat",
+        "5-8edge.dat",
+        "parts/3-4cyli.dat",
+        "parts/3-4edge.dat",
+        "parts/3-8cyli.dat",
+        "parts/3-8edge.dat",
+        "parts/5-8cyli.dat",
+        "parts/5-8edge.dat"
+      ],
+      "files": [
+        {"bytes":[0,2031],"path":"p/3-4cyli.dat"},
+        {"bytes":[2031,831],"path":"p/3-4edge.dat"},
+        {"bytes":[2862,1303],"path":"p/3-8cyli.dat"},
+        {"bytes":[4165,615],"path":"p/3-8edge.dat"},
+        {"bytes":[4780,1742],"path":"p/5-8cyli.dat"},
+        {"bytes":[6522,881],"path":"p/5-8edge.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {"op":"trackGeometry","query":{"op":"ends","parts":["53401"]}},
+    "segments": {}
+  }
+}

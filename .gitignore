@@ -1,6 +1,6 @@
 node_modules/
-dist/
-fixture-bundle/
+dist
+fixture-bundle
 coverage/
 .turbo/
 *.tsbuildinfo
@@ -8,8 +8,9 @@ coverage/
 .env
 .env.*
 target/
-.cache/
+.cache
 .wrangler/
+.vercel/
 .dev.vars
 .terraform/
 *.tfstate

@@ -2,10 +2,11 @@ use std::cmp::Ordering;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Exact, ExactRational};
-use crate::exact_tree::{FlatPolygon, PlanPoint};
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
+use brick_math::exact::{Exact, ExactRational};
 
 const SCAN_INWARD_LDU: i64 = 20;
+const PAIR: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interval {
@@ -240,23 +241,62 @@ pub fn crosses_scan(polygon: &FlatPolygon, line: &ScanLine) -> bool {
     scan_intervals(&polygon.outline, line).is_some()
 }
 
-pub fn level_scans_from_top(flat: &[&FlatPolygon], line: &ScanLine) -> Vec<LevelScan> {
-    let crossed: Vec<(&Exact, Interval)> = flat
+fn level_surface(crossed: &[(&FlatPolygon, Interval)]) -> Vec<Interval> {
+    let flat: Vec<Interval> = crossed
         .iter()
-        .filter_map(|polygon| scan_intervals(&polygon.outline, line).map(|i| (&polygon.y, i)))
+        .filter(|(polygon, _)| !polygon.sloped)
+        .map(|(_, interval)| interval.clone())
         .collect();
-    let mut levels: Vec<&Exact> = crossed.iter().map(|(y, _)| *y).collect();
+    let sloped: Vec<Interval> = crossed
+        .iter()
+        .filter(|(polygon, _)| polygon.sloped)
+        .map(|(_, interval)| interval.clone())
+        .collect();
+    if sloped.is_empty() {
+        return flat;
+    }
+    let tops = merged_intervals(&flat);
+    let ridges = merged_intervals(&sloped);
+    let standing = ridges
+        .iter()
+        .filter(|ridge| !tops.iter().any(|top| meets(top, ridge)))
+        .cloned();
+    let bridged = tops
+        .windows(PAIR)
+        .map(|pair| Interval {
+            from: pair[0].to.clone(),
+            to: pair[1].from.clone(),
+        })
+        .filter(|gap| {
+            ridges.iter().any(|ridge| {
+                ridge.from.compare(&gap.from) != Ordering::Greater
+                    && gap.to.compare(&ridge.to) != Ordering::Greater
+            })
+        })
+        .collect::<Vec<_>>();
+    flat.into_iter().chain(standing).chain(bridged).collect()
+}
+
+pub fn level_scans_from_top(flat: &[&FlatPolygon], line: &ScanLine) -> Vec<LevelScan> {
+    let crossed: Vec<(&FlatPolygon, Interval)> = flat
+        .iter()
+        .filter_map(|polygon| scan_intervals(&polygon.outline, line).map(|i| (*polygon, i)))
+        .collect();
+    let mut levels: Vec<&Exact> = crossed.iter().map(|(polygon, _)| &polygon.y).collect();
     levels.sort_by(|a, b| a.compare(b));
     levels.dedup_by(|a, b| a.compare(b) == Ordering::Equal);
     levels
         .into_iter()
-        .map(|y| LevelScan {
-            y: y.clone(),
-            intervals: crossed
+        .map(|y| {
+            let at: Vec<(&FlatPolygon, Interval)> = crossed
                 .iter()
-                .filter(|(at, _)| at.compare(y) == Ordering::Equal)
-                .map(|(_, interval)| interval.clone())
-                .collect(),
+                .filter(|(polygon, _)| polygon.y.compare(y) == Ordering::Equal)
+                .cloned()
+                .collect();
+            LevelScan {
+                y: y.clone(),
+                intervals: level_surface(&at),
+            }
         })
         .collect()
 }
@@ -267,6 +307,94 @@ pub fn rail_pair_intervals(intervals: &[Interval]) -> Option<[Interval; 2]> {
         [near, far] => Some([near.clone(), far.clone()]),
         _ => None,
     }
+}
+
+fn meets(a: &Interval, b: &Interval) -> bool {
+    a.from.compare(&b.to) != Ordering::Greater && b.from.compare(&a.to) != Ordering::Greater
+}
+
+fn half_turn_image(interval: &Interval) -> Interval {
+    Interval {
+        from: interval.to.neg(),
+        to: interval.from.neg(),
+    }
+}
+
+pub fn outermost_pair(heads: &[Interval]) -> Option<[Interval; 2]> {
+    if let [near, far] = heads {
+        return Some([near.clone(), far.clone()]);
+    }
+    heads.iter().enumerate().find_map(|(at, near)| {
+        heads[at + 1..]
+            .iter()
+            .rev()
+            .find(|far| meets(near, &half_turn_image(far)))
+            .map(|far| [near.clone(), far.clone()])
+    })
+}
+
+fn strictly_outboard(interval: &Interval, heads: &[Interval]) -> bool {
+    let (Some(first), Some(last)) = (heads.first(), heads.last()) else {
+        return false;
+    };
+    interval.to.compare(&first.from) == Ordering::Less
+        || interval.from.compare(&last.to) == Ordering::Greater
+}
+
+#[derive(Clone, Debug)]
+pub struct RunningRails {
+    pub levels: Vec<Exact>,
+    pub rail_y: Exact,
+    pub heads: [Interval; 2],
+}
+
+fn level_of(levels: &[LevelScan], head: &Interval) -> Option<Exact> {
+    levels
+        .iter()
+        .find(|level| level.intervals.iter().any(|part| meets(part, head)))
+        .map(|level| level.y.clone())
+}
+
+fn run_heads(levels: &[LevelScan]) -> Vec<Interval> {
+    merged_intervals(
+        &levels
+            .iter()
+            .flat_map(|level| level.intervals.iter().cloned())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn running_from(levels: &[LevelScan], run: usize) -> Option<RunningRails> {
+    let mut length = run;
+    let mut heads = run_heads(&levels[..length]);
+    while let Some(next) = levels.get(length) {
+        let added = merged_intervals(&next.intervals);
+        if added.is_empty() || !added.iter().all(|part| strictly_outboard(part, &heads)) {
+            break;
+        }
+        heads = merged_intervals(&[heads, added].concat());
+        length += 1;
+    }
+    let used = &levels[..length];
+    let rails = |rail_y: Exact, heads: [Interval; 2]| RunningRails {
+        levels: used.iter().map(|level| level.y.clone()).collect(),
+        rail_y,
+        heads,
+    };
+    if let [near, far] = heads.as_slice() {
+        if length == run {
+            return Some(rails(levels[0].y.clone(), [near.clone(), far.clone()]));
+        }
+    }
+    let pair = outermost_pair(&heads)?;
+    let near = level_of(used, &pair[0])?;
+    let far = level_of(used, &pair[1])?;
+    (near.compare(&far) == Ordering::Equal).then(|| rails(near, pair))
+}
+
+pub fn running_rails(levels: &[LevelScan]) -> Option<RunningRails> {
+    let run = (1..=levels.len()).find(|&length| run_heads(&levels[..length]).len() >= PAIR)?;
+    running_from(levels, run)
 }
 
 pub fn top_rail_pair(levels: &[LevelScan]) -> Option<TopRailPair> {
@@ -286,7 +414,7 @@ pub fn top_rail_pair(levels: &[LevelScan]) -> Option<TopRailPair> {
 #[derive(Clone, Debug)]
 pub struct RailHeads {
     pub top_y: Exact,
-    pub polygons: Vec<Vec<PlanPoint>>,
+    pub polygons: Vec<FlatPolygon>,
 }
 
 #[derive(Clone, Debug)]
@@ -296,51 +424,49 @@ pub struct RailSection {
     pub rail_centre_offset: ExactRational,
 }
 
+fn first_pair_run(levels: &[LevelScan]) -> Option<RunningRails> {
+    (1..=levels.len()).find_map(|length| {
+        (0..=levels.len() - length).find_map(|start| {
+            rail_pair_intervals(&run_heads(&levels[start..start + length]))
+                .and_then(|_| running_from(&levels[start..], length))
+        })
+    })
+}
+
 pub fn rail_heads_at_end(flat: &[FlatPolygon], line: &ScanLine) -> Option<RailHeads> {
-    let crossed: Vec<(&Exact, Interval)> = flat
-        .iter()
-        .filter_map(|polygon| scan_intervals(&polygon.outline, line).map(|i| (&polygon.y, i)))
-        .collect();
-    let mut levels: Vec<&Exact> = crossed.iter().map(|(y, _)| *y).collect();
-    levels.sort_by(|a, b| a.compare(b));
-    levels.dedup_by(|a, b| a.compare(b) == Ordering::Equal);
-    let intervals_at = |y: &Exact| -> Vec<Interval> {
-        crossed
-            .iter()
-            .filter(|(at, _)| at.compare(y) == Ordering::Equal)
-            .map(|(_, interval)| interval.clone())
-            .collect()
-    };
-    for length in 1..=levels.len() {
-        for start in 0..=levels.len() - length {
-            let run = &levels[start..start + length];
-            let intervals: Vec<Interval> = run.iter().flat_map(|y| intervals_at(y)).collect();
-            if rail_pair_intervals(&intervals).is_none() {
-                continue;
-            }
-            return Some(RailHeads {
-                top_y: run[0].clone(),
-                polygons: run
-                    .iter()
-                    .flat_map(|y| {
-                        flat.iter()
-                            .filter(|polygon| polygon.y.compare(y) == Ordering::Equal)
-                            .map(|polygon| polygon.outline.clone())
-                    })
-                    .collect(),
-            });
+    let all: Vec<&FlatPolygon> = flat.iter().collect();
+    let levels = level_scans_from_top(&all, line);
+    let top_heads = levels
+        .first()
+        .map_or(0, |level| merged_intervals(&level.intervals).len());
+    let top_run = (1..=levels.len()).find(|&length| run_heads(&levels[..length]).len() >= PAIR);
+    let rails = match top_run {
+        Some(length) if top_heads > PAIR || run_heads(&levels[..length]).len() == PAIR => {
+            running_from(&levels, length)
         }
-    }
-    None
+        _ => first_pair_run(&levels),
+    }?;
+    Some(RailHeads {
+        top_y: rails.levels.first()?.clone(),
+        polygons: rails
+            .levels
+            .iter()
+            .flat_map(|y| {
+                flat.iter()
+                    .filter(|polygon| polygon.y.compare(y) == Ordering::Equal)
+                    .cloned()
+            })
+            .collect(),
+    })
 }
 
 pub fn rail_section(heads: &RailHeads, line: &ScanLine) -> Option<RailSection> {
-    let intervals: Vec<Interval> = heads
-        .polygons
-        .iter()
-        .filter_map(|polygon| scan_intervals(polygon, line))
+    let polygons: Vec<&FlatPolygon> = heads.polygons.iter().collect();
+    let intervals: Vec<Interval> = level_scans_from_top(&polygons, line)
+        .into_iter()
+        .flat_map(|level| level.intervals)
         .collect();
-    let [near, far] = rail_pair_intervals(&intervals)?;
+    let [near, far] = outermost_pair(&merged_intervals(&intervals))?;
     let two = integer(2);
     let middle = |interval: &Interval| {
         interval
@@ -392,5 +518,5 @@ pub fn on_rail_head(heads: &RailHeads, point: &PlanPoint) -> bool {
     heads
         .polygons
         .iter()
-        .any(|polygon| inside_polygon(polygon, point))
+        .any(|polygon| inside_polygon(&polygon.outline, point))
 }

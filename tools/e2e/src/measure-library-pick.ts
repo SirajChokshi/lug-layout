@@ -193,9 +193,9 @@ const OBSERVE = `
     }
     const dump = document.querySelector("#edit-state");
     if (dump && dump.getAttribute("data-held-item") === item && marks.held === null) marks.held = now;
-    if (marks.held !== null && marks.ghost === null && dump && dump.textContent) {
+    if (marks.held !== null && marks.ghost === null && dump && typeof dump.json === "function") {
       try {
-        const state = JSON.parse(dump.textContent);
+        const state = JSON.parse(dump.json());
         if (state.hover && state.hover.placement) marks.ghost = now;
       } catch {}
     }

@@ -26,6 +26,7 @@ const STRAIGHT_FILE = "74746.dat";
 const RENUMBERED_STRAIGHT_FILE = "2865.dat";
 const RUN_OFFSET_LDU = -960;
 const RUN_HALF_SPAN_LDU = 160;
+const RUN_PAST_BASEPLATE_EAST_LDU = 480;
 const EAST = 0;
 const DRAWN_RUN_LDU = 640;
 const HALF_TURN_CURVES = 8;
@@ -539,7 +540,10 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
     (references) => {
       const run = references.filter(
         ({ file, position: [x, , z] }) =>
-          file === STRAIGHT_FILE && z === 0 && Math.abs(x) <= RUN_HALF_SPAN_LDU,
+          file === STRAIGHT_FILE &&
+          z === 0 &&
+          x >= RUN_HALF_SPAN_LDU &&
+          x <= RUN_PAST_BASEPLATE_EAST_LDU,
       );
       references.splice(0, references.length, ...run);
     },
@@ -601,9 +605,7 @@ test("an imported model whose own 9V run is joined to drawn track pulls off that
   expect(await editor.selectionCount()).toBe(3);
 
   await editor.dragFrom({ x: movedModel.x, z: movedModel.z }, { x: raised.x, z: raised.z + dz });
-  await expect(page.locator(".tool-hud")).toContainText(
-    "overlaps Brick 2 x 2 in terrain-module.ldr",
-  );
+  await expect(page.locator(".tool-hud")).toContainText("nine-volt-run: overlaps terrain-module");
   expect({ poses: await editor.poses(), track: await editor.laidTrack() }).toEqual(moved);
 });
 
@@ -749,9 +751,15 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
       /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
     ),
   ]);
-  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual(
-    [],
-  );
+  expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([
+    {
+      rule: "realElementsUnverifiable",
+      severity: "warning",
+      message: expect.stringMatching(
+        /^kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ has 3 part and colour pairs that can't be checked against real elements: 53400 in Main Colour ×16 \(no single Rebrickable colour\); 53401 in Main Colour ×8 \(no single Rebrickable colour\); 74746 in Main Colour ×2 \(no single Rebrickable colour\)\.$/u,
+      ),
+    },
+  ]);
   expect(ruled(placed, "fit")).toEqual([]);
   expect(ruled(drawn, "trackOffTable").length).toBeGreaterThan(0);
   for (const message of ruled(drawn, "trackOffTable")) {

@@ -4,10 +4,10 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use brick_compile::ldraw::{recolored_subfile_line, rereferenced_subfile_line};
-use brick_compile::model::{model_part_uses, PartUse};
 use brick_compile::shortcut::component_placements;
 use brick_compile_cli::{stem, PART_EXTENSION, PART_FOLDER};
+use brick_ldraw::ldraw::{recolored_subfile_line, rereferenced_subfile_line};
+use brick_ldraw::model::{model_part_uses, PartUse};
 use serde_json::{json, Value};
 
 const PART_ID_PREFIX: &str = "ldraw:";

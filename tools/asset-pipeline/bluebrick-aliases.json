@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "rule": "a BlueBrick part number that LDraw files as something else, mapped to the track piece BlueBrick's own part file describes; each row names that file and the BrickLink number the bundle crosswalk maps to the same piece, and the bundle build refuses a row whose piece isn't in the track catalog or whose BrickLink number the crosswalk maps elsewhere",
+  "aliases": [
+    {
+      "id": "2859",
+      "part": "ldraw:75541-f1",
+      "bricklink": "2859c01",
+      "bluebrick": {
+        "repo": "Lswbanban/BlueBrickParts",
+        "commit": "c2c06b25ea48134f3ec8aeb37f5e4658b87f67db",
+        "path": "parts/Track/2859.8.xml",
+        "sha256": "105716395bc9ec866a1ff6e9c8b8f4dda27bd01753a1e84cb103e8ebc14d614d",
+        "description": "Train Track 9V Point Right",
+        "imageUrl": "http://media.peeron.com/pics/inv/custpics/2859.jpg"
+      }
+    },
+    {
+      "id": "2861",
+      "part": "ldraw:75542-f1",
+      "bricklink": "2861c01",
+      "bluebrick": {
+        "repo": "Lswbanban/BlueBrickParts",
+        "commit": "c2c06b25ea48134f3ec8aeb37f5e4658b87f67db",
+        "path": "parts/Track/2861.8.xml",
+        "sha256": "48dd192582b00fdbda0371981b810a8313f968bc2c9e7a94783d3c1445ab7f12",
+        "description": "Train Track 9V Point Left",
+        "imageUrl": "http://media.peeron.com/pics/inv/custpics/2861.jpg"
+      }
+    }
+  ]
+}

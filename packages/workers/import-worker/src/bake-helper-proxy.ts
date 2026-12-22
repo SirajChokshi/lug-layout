@@ -1,4 +1,4 @@
-import type { BakeOutcome, BakeRequest, IBakeHelper, LibraryFiles, RecordFiles } from "@brr/import";
+import type { BakeRequest, CachedBake, IBakeHelper, LibraryFiles, RecordFiles } from "@brr/import";
 import { BAKE_HELPER_PROTOCOL, RpcEndpoint } from "@brr/rpc";
 import type {
   BakeHelperReply,
@@ -28,21 +28,17 @@ export class BakeHelperProxy {
     port.start();
   }
 
-  helper(compilerUrl: string): IBakeHelper {
-    return {
-      bake: (request, library, records) => this.bake(compilerUrl, request, library, records),
-    };
+  helper(): IBakeHelper {
+    return { bake: (request, library, records) => this.bake(request, library, records) };
   }
 
   private async bake(
-    compilerUrl: string,
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
-  ): Promise<BakeOutcome> {
+  ): Promise<CachedBake> {
     const reply = await Promise.race([
       this.endpoint.request({
-        compilerUrl,
         request,
         library: this.delta(library),
         records: records === null ? null : this.recordDelta(records),
@@ -51,7 +47,7 @@ export class BakeHelperProxy {
     ]);
     switch (reply.kind) {
       case "settled":
-        return reply.outcome;
+        return { outcome: reply.outcome, cached: reply.cached, fresh: reply.fresh };
       case "threw":
         throw new Error(reply.message);
       default: {

@@ -14,7 +14,7 @@ import {
   type StudAuditIssue,
 } from "./stud-audit.ts";
 
-export interface PrimitiveCount {
+interface PrimitiveCount {
   readonly referenced: number;
   readonly extracted: number;
   readonly baked: number;

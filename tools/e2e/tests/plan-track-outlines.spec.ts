@@ -5,7 +5,7 @@ const SEAM_LDU = 320;
 const TABLE_HALF_DEPTH_LDU = 640;
 const STRAIGHT_LDU = 320;
 const BEYOND_EDGE_Z_LDU = 600;
-const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 1" or 8 toward "Table 2".`;
+const ACROSS_THE_SEAM = `between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 1" or 8 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.`;
 const OUTLINE_RULES: ReadonlySet<string> = new Set(["trackSeam", "trackOffTable", "fit", "seam"]);
 
 function outlineRows(rows: ReadonlyArray<PlanRow>): ReadonlyArray<string> {

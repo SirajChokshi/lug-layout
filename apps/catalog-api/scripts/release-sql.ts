@@ -18,7 +18,7 @@ import {
   type ReleaseTable,
 } from "../src/release-schema.ts";
 
-export const MAX_STATEMENT_BYTES = 90_000;
+const MAX_STATEMENT_BYTES = 90_000;
 
 function sourceColumns(table: ReleaseTable): ReadonlyArray<string> {
   const columns = Object.keys(releaseTableSpecs[table].columns);
@@ -117,7 +117,7 @@ export function* releaseStatements(
   }
 }
 
-export function sqlLiteral(value: SQLInputValue): string {
+function sqlLiteral(value: SQLInputValue): string {
   if (value === null) return "NULL";
   if (typeof value === "number" || typeof value === "bigint") return String(value);
   if (typeof value === "string") return `'${value.replaceAll("'", "''")}'`;
