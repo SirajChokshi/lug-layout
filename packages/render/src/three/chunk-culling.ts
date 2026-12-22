@@ -17,8 +17,11 @@ export class ChunkGroup extends Group {
   readonly rowBox = new Box3();
 
   override updateMatrixWorld(force?: boolean): void {
+    if (this.matrixAutoUpdate) this.updateMatrix();
     if (!this.matrixWorldNeedsUpdate && force !== true) return;
-    this.updateWorldMatrix(false, false);
+    const parent = this.parent;
+    if (parent) this.matrixWorld.multiplyMatrices(parent.matrixWorld, this.matrix);
+    else this.matrixWorld.copy(this.matrix);
     this.matrixWorldNeedsUpdate = false;
   }
 

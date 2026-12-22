@@ -3617,3 +3617,26 @@ it.each([
     }).toEqual({ culled: standard, lowViewLeavesChunksOut: true, sweepCrossesRows: true });
   },
 );
+
+function overheadAt(x: number, z: number): Camera {
+  const camera = new OrthographicCamera(-200, 200, 200, -200, 1, 20_000);
+  camera.up.set(0, 0, -1);
+  camera.position.set(x, 5_000, z);
+  camera.lookAt(x, 0, z);
+  return camera;
+}
+
+it("draws a vehicle's rows where its pose moves and turns them, not where its model was built", () => {
+  const backend = untieredBackend();
+  backend.setVehicle(1, studsAndPartsAt(AS_PLACED));
+  backend.setVehiclePose(1, 2 * CHUNK_LDU, 8, CHUNK_LDU, 0.7);
+  const vehicles: Map<number, { body: { group: Object3D } }> = backend["vehicles"];
+  const rows = new Set(vehicles.get(1)?.body.group.children.map((row) => row.id));
+  const rowsDrawnFrom = (camera: Camera): number =>
+    projected(new ChunkCullingPipeline(), backend, camera).filter((id) => rows.has(id)).length;
+
+  expect({
+    atPose: rowsDrawnFrom(overheadAt(2 * CHUNK_LDU, CHUNK_LDU)),
+    atModelOrigin: rowsDrawnFrom(overheadAt(0, 0)),
+  }).toEqual({ atPose: rows.size, atModelOrigin: 0 });
+});
