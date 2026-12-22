@@ -75,7 +75,7 @@ test("a train signal mast from the library, which lies along its length, tips up
   expect(placed.map((pose) => pose.item).toSorted()).toEqual(
     [BASEPLATE, base.item, tipped ?? ""].toSorted(),
   );
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await editor.saved();
   const reopened = await EditorPage.open(page);
   await expect
     .poll(async () => (await reopened.poses()).toSorted(byItem), {
