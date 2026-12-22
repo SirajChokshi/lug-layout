@@ -153,6 +153,11 @@ export interface RailPick {
   t: number;
 }
 
+export interface AwayTrain {
+  readonly members: ReadonlyArray<TrainMember>;
+  readonly anchor: ConsistAnchor;
+}
+
 export interface RailGhost {
   readonly instances: ChunkInstances;
   readonly x: number;
@@ -177,6 +182,7 @@ export interface IRailYard {
   watchModels(models: ObstacleModels): void;
   obstacleModels(): ObstacleModels | null;
   rails(): RailTrack | null;
+  standElsewhere(track: PlayTrack, trains: ReadonlyArray<AwayTrain>): ReadonlyArray<RailGhost>;
   aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim;
   aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
@@ -496,6 +502,33 @@ export class RailYard implements IRailYard {
 
   rails(): RailTrack | null {
     return this.track;
+  }
+
+  standElsewhere(track: PlayTrack, trains: ReadonlyArray<AwayTrain>): ReadonlyArray<RailGhost> {
+    const kept = { track: this.track, run: this.run, otherRun: this.otherRun };
+    const prepared = new Map(this.prepared);
+    const rails = new RailTrack(track, []);
+    this.track = rails;
+    this.run = new RailRun(rails.network);
+    this.otherRun = new RailRun(rails.network);
+    this.prepared.clear();
+    try {
+      return trains.flatMap(({ members, anchor }) => {
+        const label = trainLabel(members);
+        const head = rails.headOf(anchor);
+        if (!head) return [];
+        const ready = this.prepare(members, rails);
+        if (typeof ready === "string") return [];
+        const stood = this.stand(label, ready, rails, head);
+        return typeof stood === "string" ? [] : [this.ghost(stood)];
+      });
+    } finally {
+      this.track = kept.track;
+      this.run = kept.run;
+      this.otherRun = kept.otherRun;
+      this.prepared.clear();
+      for (const [key, value] of prepared) this.prepared.set(key, value);
+    }
   }
 
   watchModels(models: ObstacleModels): void {

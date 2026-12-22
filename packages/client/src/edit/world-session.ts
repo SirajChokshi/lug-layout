@@ -126,7 +126,9 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
+  WORLD_PICTURES,
 } from "../tokens.ts";
+import type { IWorldPictures } from "./world-pictures.ts";
 import {
   PART_SUBJECT,
   ReasonError,
@@ -440,6 +442,9 @@ export interface IWorldFiles {
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
   deleteWorld(id: string): Promise<boolean>;
+  worldRenameIssue(id: string, name: string): string | null;
+  renameWorld(id: string, name: string): Promise<boolean>;
+  worldPicture(id: string): Promise<string | null>;
   retrySave(): Promise<void>;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
@@ -599,6 +604,7 @@ const FILE_ACTIONS = {
   "new world": { name: "New world", done: "Opened new world" },
   open: { name: "Open the world", done: "Opened" },
   delete: { name: "Delete the world", done: "Deleted world" },
+  rename: { name: "Rename the world", done: "Renamed world" },
   "saving the plan": { name: "Save the plan file", done: "Saved plan" },
   "opening the plan": { name: "Open the plan file", done: "Opened plan file" },
   "saving the kit": { name: "Save the kit", done: "Saved kit" },
@@ -1106,6 +1112,7 @@ export class WorldSession implements IWorldSession {
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
+    @inject(WORLD_PICTURES) private readonly pictures: IWorldPictures,
     @inject(WORLD_LOCKS) private readonly locks: IWorldLocks,
     @inject(WORLD_SAVES) private readonly saves: IWorldSaves,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
@@ -2671,6 +2678,64 @@ export class WorldSession implements IWorldSession {
     );
     await this.modelsIn;
     return opened;
+  }
+
+  worldRenameIssue(id: string, name: string): string | null {
+    const trimmed = name.trim();
+    if (trimmed === "") return "is empty";
+    const issue = this.worldNameIssue(trimmed);
+    if (issue !== null) return issue;
+    return this.state.worlds.some((world) => world.id !== id && world.name === trimmed)
+      ? "is already used by another world"
+      : null;
+  }
+
+  renameWorld(id: string, name: string): Promise<boolean> {
+    return this.fileAction("rename", async () => {
+      if (this.state.storageError !== null) throw new Error("storage is unavailable");
+      const issue = this.worldRenameIssue(id, name);
+      if (issue !== null) throw new Error(`the name ${issue}`);
+      const renamed = name.trim();
+      const current = this.current;
+      if (current?.id === id) {
+        if (!this.canSave()) throw new Error(OPEN_IN_ANOTHER_TAB);
+        if (current.name === renamed) return;
+        this.current = { ...current, name: renamed };
+        this.setWorldView(this.current, { save: "saving" });
+        this.documentDirty = true;
+        await this.saveNow();
+      } else {
+        await this.renameUnopened(id, renamed);
+      }
+      await this.refreshWorlds();
+    });
+  }
+
+  private async renameUnopened(id: string, name: string): Promise<void> {
+    const lease = await this.locks.hold(id);
+    try {
+      if (!lease.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+      const stored = await this.repository.read(id);
+      if (!stored.ok) throw new WorldGone(undefined, null);
+      const header = worldHeader(stored.value.manifest);
+      if (header.name === name) return;
+      await this.repository.save(id, {
+        header: { ...header, name },
+        put: [],
+        drop: [],
+        putNotes: [],
+        dropNotes: [],
+      });
+      this.saves.announce(id);
+    } finally {
+      lease.release();
+    }
+  }
+
+  async worldPicture(id: string): Promise<string | null> {
+    if (this.state.storageError !== null) return null;
+    const entry = this.state.worlds.find((world) => world.id === id);
+    return entry ? this.pictures.picture(entry) : null;
   }
 
   deleteWorld(id: string): Promise<boolean> {

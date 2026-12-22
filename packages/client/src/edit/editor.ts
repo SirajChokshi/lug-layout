@@ -4670,6 +4670,17 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
+      const unlisted = this.catalog.itemView(id);
+      if (
+        unlisted !== undefined &&
+        !this.offeredItems.has(id) &&
+        !this.catalogItems.some((item) => item.id === id) &&
+        !this.state.catalog.some((item) => item.id === id)
+      ) {
+        const refId = this.catalog.itemRefId(id);
+        const credit = refId === null ? null : this.catalog.placeables()[refId]?.credit;
+        if (credit) this.registerImportedItem(unlisted, credit, notice, null);
+      }
       if (notice !== "offer") this.keepOffered(id);
       const pending = this.pendingChecks.get(id);
       if (announced && pending !== undefined) {
@@ -16066,6 +16077,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   deleteWorld(id: string): Promise<boolean> {
     return this.session.deleteWorld(id);
+  }
+
+  worldRenameIssue(id: string, name: string): string | null {
+    return this.session.worldRenameIssue(id, name);
+  }
+
+  renameWorld(id: string, name: string): Promise<boolean> {
+    return this.session.renameWorld(id, name);
+  }
+
+  worldPicture(id: string): Promise<string | null> {
+    return this.session.worldPicture(id);
   }
 
   retrySave(): Promise<void> {
