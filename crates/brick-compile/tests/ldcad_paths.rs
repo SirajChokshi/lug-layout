@@ -187,3 +187,105 @@ fn an_ldcad_path_whose_sections_are_already_placed_keeps_them() {
         );
     }
 }
+
+fn path_model(points: &str, extra: &str) -> String {
+    format!(
+        "0 FILE yard.ldr\n0 Yard\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr\n0 FILE my-path.ldr\n0 My path\n0 !COLOUR Mine CODE 300 VALUE #123456 EDGE #000000\n0 !LDCAD CONTENT [type=path] [looped=false]\n{points}0 !LDCAD PATH_SKIN [donCol=300] [donPart=ldcRigid3mmHoseSeg.dat] [donPlace=deform]\n{extra}"
+    )
+}
+
+const STRAIGHT: &str = "0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]\n";
+
+#[test]
+fn a_circle_hands_its_path_to_a_point_along_its_travel() {
+    let points = "0 !LDCAD PATH_POINT [type=circle] [posOri=0 0 0 1 0 0 0 0 1 0 -1 0] [cirR=20] [cirDir=xyCW]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=0] [nextCPDist=0]\n";
+    let sources = path_sources(&path_model(points, ""), &donors());
+    let hose = pieces(&sources["my-path.ldr"]);
+    assert!(hose.len() > 1);
+    assert!(chained(&hose));
+    let last = hose[hose.len() - 1].ends;
+    assert!(gap(last[0], [100.0, 0.0, 0.0]).min(gap(last[1], [100.0, 0.0, 0.0])) < 1e-3);
+    let lengths: f64 = hose.iter().map(|p| gap(p.ends[0], p.ends[1])).sum();
+    assert!(lengths < 100.0 + 2.0 * std::f64::consts::PI * 20.0);
+}
+
+#[test]
+fn caps_are_drawn_once_whether_or_not_the_path_is_marked_generated() {
+    let cap = "0 !LDCAD PATH_CAP [part=u9053.dat] [color=16] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [group=start]\n";
+    let placed = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 u9053.dat\n";
+    for extra in [
+        cap.to_string(),
+        format!("{cap}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n"),
+        format!("{cap}{placed}"),
+        format!("{cap}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n{placed}"),
+    ] {
+        let sources = path_sources(&path_model(STRAIGHT, &extra), &donors());
+        let caps = pieces(&sources["my-path.ldr"])
+            .iter()
+            .filter(|p| p.part == "u9053.dat")
+            .count();
+        assert_eq!(caps, 1, "{extra}");
+    }
+}
+
+#[test]
+fn placed_sections_named_by_their_library_copy_are_kept() {
+    let placed = "0 !LDCAD GENERATED [generator=LDCad 1.6c]\n1 16 0 0 0 0 100 0 1 0 0 0 0 1 42057-1 - 77.dat\n";
+    let model = bake(&path_model(STRAIGHT, placed), &donors());
+    let sources = path_sources(&path_model(STRAIGHT, placed), &donors());
+    let rebuilt = sources
+        .get("my-path.ldr")
+        .map_or(0, |source| pieces(source).len());
+    let kept = model
+        .instances
+        .iter()
+        .filter(|i| i.part.ends_with("77.dat"))
+        .count();
+    assert_eq!(rebuilt + kept, 1);
+}
+
+#[test]
+fn a_path_part_keeps_the_colours_its_section_defines() {
+    let sources = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let source = &sources["my-path.ldr"];
+    assert!(source.contains("0 !COLOUR Mine CODE 300 VALUE #123456 EDGE #000000"));
+    assert!(source.lines().any(|line| line.starts_with("1 300 ")));
+}
+
+#[test]
+fn authored_roll_twists_the_rebuilt_path() {
+    let twisted = STRAIGHT.replacen(
+        "[prevCPDist=10] [nextCPDist=10]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100",
+        "[prevCPDist=10] [nextCPDist=10] [nextYRoll=0]\n0 !LDCAD PATH_POINT [type=bezier] [posOri=100",
+        1,
+    );
+    let twisted = twisted.replace(
+        "[posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10]",
+        "[posOri=100 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=10] [nextCPDist=10] [prevYRoll=90]",
+    );
+    let plain = path_sources(&path_model(STRAIGHT, ""), &donors());
+    let rolled = path_sources(&path_model(&twisted, ""), &donors());
+    let last_line = |source: &str| {
+        source
+            .lines()
+            .rfind(|line| line.starts_with("1 "))
+            .expect("a piece")
+            .to_string()
+    };
+    assert_ne!(
+        last_line(&plain["my-path.ldr"]),
+        last_line(&rolled["my-path.ldr"])
+    );
+}
+
+#[test]
+fn part_uses_name_the_path_by_its_placement() {
+    let model = path_model(STRAIGHT, "").replace(
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-path.ldr",
+    );
+    let uses = brick_ldraw::model::model_part_uses_with(&model, &donors()).expect("uses");
+    assert_eq!(uses.len(), 1);
+    assert_eq!(uses[0].part, "my-path.ldr");
+    assert_eq!(uses[0].lines, [3]);
+}

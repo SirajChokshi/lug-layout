@@ -727,7 +727,9 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                     .lines()
                     .map(str::trim)
                     .filter(|line| {
-                        line.starts_with("0 !CATEGORY ") || line.starts_with("0 !KEYWORDS ")
+                        line.starts_with("0 !CATEGORY ")
+                            || line.starts_with("0 !KEYWORDS ")
+                            || line.starts_with("0 !COLOUR ")
                     })
                     .map(str::to_owned)
                     .collect(),
@@ -1738,7 +1740,20 @@ fn walk_uses(
         return Ok(());
     };
     model.open(open, section)?;
-    for (line, &source_line) in current.lines.iter().zip(&current.source_lines) {
+    let authored = current.path.as_ref().map_or(current.lines.len(), |path| {
+        current.lines.len()
+            - path
+                .pieces
+                .iter()
+                .map(|piece| 1 + usize::from(piece.inverted))
+                .sum::<usize>()
+    });
+    for (line, &source_line) in current
+        .lines
+        .iter()
+        .zip(&current.source_lines)
+        .take(authored)
+    {
         let Line::Subfile {
             color: line_color,
             reference,
@@ -1751,10 +1766,6 @@ fn walk_uses(
         let child_color = if inherited { color } else { *line_color };
         let file_line = current.first_line + source_line + 1;
         match model.index.get(reference.as_str()) {
-            Some(&child) if model.sections[child].path.is_some() => {
-                model.refuse_loop(open, child)?;
-                walk_uses(model, child, child_color, open, out)?;
-            }
             Some(&child) if model.sections[child].is_part() => out.add(
                 &official_reference(&model.names[child]),
                 child_color,

@@ -9,7 +9,6 @@ const PATH_CAP: &str = "PATH_CAP";
 const GENERATED: &str = "GENERATED";
 const TYPE_PATH: &str = "path";
 const CIRCLE: &str = "circle";
-const DEFORM: &str = "deform";
 const NO_SCALE: &str = "none";
 const PART_CENTRE: &str = "partCen";
 const END_GROUP: &str = "end";
@@ -254,6 +253,8 @@ struct PathPoint {
     pose: Pose,
     before: f64,
     after: f64,
+    roll_before: f64,
+    roll_after: f64,
     circle: Option<Circle>,
 }
 
@@ -272,7 +273,6 @@ struct Skin {
     centre_offset: f64,
     pitch: f64,
     count: usize,
-    deform: bool,
     stretch: bool,
     group: u32,
     part_centre: bool,
@@ -388,6 +388,8 @@ impl LdcadPath {
                         pose,
                         before: attributes.number("prevCPDist", DEFAULT_CONTROL),
                         after: attributes.number("nextCPDist", DEFAULT_CONTROL),
+                        roll_before: attributes.number("prevYRoll", 0.0).to_radians(),
+                        roll_after: attributes.number("nextYRoll", 0.0).to_radians(),
                         circle: circle.filter(|c| c.radius > SAME_POINT),
                     });
                 }
@@ -407,7 +409,6 @@ impl LdcadPath {
                         centre_offset: attributes.number("donCenYOfs", 0.0),
                         pitch: 1.0,
                         count: attributes.number("segsCnt", 0.0).max(0.0) as usize,
-                        deform: attributes.get("donPlace") == Some(DEFORM),
                         stretch: attributes.get("donFinScale") != Some(NO_SCALE),
                         group: attributes.number("segsGrp", 0.0).max(0.0) as u32,
                         part_centre: attributes.get("donCen") == Some(PART_CENTRE),
@@ -525,6 +526,13 @@ fn rotate_about(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
     )
 }
 
+fn rolled(pose: Pose, angle: f64) -> Pose {
+    if angle == 0.0 {
+        return pose;
+    }
+    frame_along(pose.at, pose.travel(), rotate_about(pose.x, pose.y, angle))
+}
+
 struct Run {
     points: Vec<(Vec3, Vec3)>,
     x_start: Vec3,
@@ -558,8 +566,10 @@ impl Centreline {
             }
         }
         for pose in local {
-            match self.samples.last() {
-                Some(last) if length(sub(last.pose.at, pose.at)) <= SAME_POINT => {}
+            match self.samples.last_mut() {
+                Some(last) if length(sub(last.pose.at, pose.at)) <= SAME_POINT => {
+                    last.pose = pose;
+                }
                 Some(last) => {
                     let arc = last.arc + length(sub(last.pose.at, pose.at));
                     self.samples.push(Sample { pose, arc });
@@ -728,9 +738,9 @@ fn point_link(ring: &Ring, at: Vec3, leaving: bool) -> Option<Vec3> {
     let base = atan2(dy, dx);
     let offset = acos((ring.radius / span).clamp(-1.0, 1.0));
     let pick = if leaving {
-        base + ring.turn * offset
-    } else {
         base - ring.turn * offset
+    } else {
+        base + ring.turn * offset
     };
     Some(ring.on(pick))
 }
@@ -797,6 +807,8 @@ fn centreline(path: &LdcadPath) -> Option<Centreline> {
                 (Some(ring), Some(at)) => ring.pose(at),
                 _ => next.pose,
             };
+            let start = rolled(start, point.roll_after);
+            let end = rolled(end, next.roll_before);
             if point.circle.is_some() && next.circle.is_some() {
                 line.push_run(&straight_run(start, end));
             } else {
@@ -857,6 +869,15 @@ fn resolve_donor(
         unverified: donor.unverified,
         provenance: Some(donor.provenance.clone()),
     })
+}
+
+fn stands_for(placed: &str, donor: &str, found: &ResolvedDonor) -> bool {
+    let key = donor_key(placed);
+    key == donor_key(donor)
+        || found
+            .pieces
+            .iter()
+            .any(|piece| donor_key(&piece.part) == key)
 }
 
 fn resolve_skin<'a>(
@@ -990,8 +1011,12 @@ impl LdcadPath {
             }
         }
         let generated = self.generated_at.is_some();
-        let body_placed = placed.iter().any(|name| !cap_names.contains(name));
-        if generated && !fallback && body_placed && !self.skins.iter().any(|s| s.deform) {
+        let body_placed = placed.iter().any(|name| {
+            !cap_names
+                .iter()
+                .any(|cap| donor_key(cap) == donor_key(name))
+        });
+        if generated && !fallback && body_placed {
             return None;
         }
         let mut rebuild = PathRebuild {
@@ -1083,13 +1108,13 @@ impl LdcadPath {
                 let s0 = s;
                 let s1 = s + span * nominal[m] / weights.max(SAME_POINT);
                 s = s1;
-                let already = placed
+                let found = resolved[m].as_ref()?;
+                if placed
                     .iter()
-                    .any(|name| *name == crate::ldraw::normalize_reference(&skin.part));
-                if already && !skin.deform {
+                    .any(|name| stands_for(name, &skin.part, &found.donor))
+                {
                     continue;
                 }
-                let found = resolved[m].as_ref()?;
                 rebuild.unverified |= found.donor.unverified;
                 rebuild.note(found.donor.provenance.as_deref());
                 let donor = segment_matrix(&line, s0, s1, found);
@@ -1103,26 +1128,20 @@ impl LdcadPath {
                 }
             }
         }
-        let kept_caps: Vec<String> = content
-            .references
-            .iter()
-            .filter(|r| !rebuild.dropped_lines.contains(&r.index))
-            .map(|r| crate::ldraw::normalize_reference(r.reference))
-            .collect();
         for cap in &self.caps {
-            let name = crate::ldraw::normalize_reference(&cap.part);
-            if generated && kept_caps.contains(&name) {
-                continue;
-            }
-            let fallback_kept = content.references.iter().any(|r| {
-                !rebuild.dropped_lines.contains(&r.index)
-                    && donors.is_fallback_primitive(r.reference)
-                    && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
-            });
-            if fallback_kept {
-                continue;
-            }
             let found = resolve_donor(&cap.part, donors, embedded);
+            let kept_here = content.references.iter().any(|r| {
+                !rebuild.dropped_lines.contains(&r.index)
+                    && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
+                    && (donors.is_fallback_primitive(r.reference)
+                        || donor_key(r.reference) == donor_key(&cap.part)
+                        || found
+                            .as_ref()
+                            .is_some_and(|found| stands_for(r.reference, &cap.part, found)))
+            });
+            if kept_here {
+                continue;
+            }
             match found {
                 Some(found) => {
                     rebuild.unverified |= found.unverified;
