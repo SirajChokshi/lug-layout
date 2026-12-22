@@ -9,7 +9,7 @@ pub struct LaidRuns<'a> {
     pub end_start: &'a [u32],
     pub end_partner: &'a [u32],
     pub end_placement: &'a [u32],
-    pub straight: &'a [Option<Pose16>],
+    pub straight: &'a [Vec<Pose16>],
 }
 
 pub fn on_line(line: &Pose16, other: &Pose16) -> bool {
@@ -20,7 +20,11 @@ pub fn on_line(line: &Pose16, other: &Pose16) -> bool {
 
 pub fn straight_run(runs: &LaidRuns<'_>, placement: u32) -> Vec<u32> {
     let count = runs.straight.len();
-    let Some(Some(line)) = runs.straight.get(placement as usize) else {
+    let Some(line) = runs
+        .straight
+        .get(placement as usize)
+        .and_then(|routes| routes.first())
+    else {
         return Vec::new();
     };
     let mut seen = vec![false; count];
@@ -41,11 +45,9 @@ pub fn straight_run(runs: &LaidRuns<'_>, placement: u32) -> Vec<u32> {
             if next >= count || seen[next] {
                 continue;
             }
-            if let Some(along) = &runs.straight[next] {
-                if on_line(line, along) {
-                    seen[next] = true;
-                    found.push(next as u32);
-                }
+            if runs.straight[next].iter().any(|along| on_line(line, along)) {
+                seen[next] = true;
+                found.push(next as u32);
             }
         }
     }
@@ -159,7 +161,7 @@ mod tests {
         assert!(same_side_branches(&choices, &TOWARD_SOUTH).is_empty());
     }
 
-    fn chain(straights: &[Option<Pose16>]) -> Vec<u32> {
+    fn chain(straights: &[Vec<Pose16>]) -> Vec<u32> {
         let ends = 2 * straights.len();
         let end_start: Vec<u32> = (0..=straights.len() as u32).map(|p| 2 * p).collect();
         let end_partner: Vec<u32> = (0..ends as u32)
@@ -187,17 +189,23 @@ mod tests {
         let ahead = |x: i64, heading: i64| {
             let mut position = ZERO;
             position[0] = x;
-            Some(Pose16::new(position, heading))
+            vec![Pose16::new(position, heading)]
+        };
+        let crossing = |x: i64| {
+            let mut routes = ahead(x, HALF_TURN / 2);
+            routes.extend(ahead(x, 0));
+            routes
         };
         assert_eq!(
             chain(&[
                 ahead(0, 0),
                 ahead(32, HALF_TURN),
-                ahead(48, 0),
-                None,
-                ahead(64, 0)
+                crossing(48),
+                ahead(64, 0),
+                Vec::new(),
+                ahead(80, 0)
             ]),
-            vec![0, 1, 2]
+            vec![0, 1, 2, 3]
         );
         assert_eq!(chain(&[ahead(0, 0), ahead(16, 2), ahead(32, 0)]), vec![0]);
     }

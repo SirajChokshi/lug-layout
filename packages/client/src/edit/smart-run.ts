@@ -77,6 +77,8 @@ export interface SideMiss {
   readonly block: TrackBlock | null;
 }
 
+const FAILED_CLOSURES: ReadonlySet<ClosureState> = new Set(["blocked", "impossible", "limit"]);
+
 export interface SmartParts {
   partName(catalogIndex: number): string;
   crossingsNear(placement: number): ReadonlyArray<SmartFit>;
@@ -424,7 +426,7 @@ export class SmartRun {
     let route = this.planned(start, stroke, field, followed, goal);
     if (
       route &&
-      route.closure === "blocked" &&
+      FAILED_CLOSURES.has(route.closure) &&
       route.moves.length === 0 &&
       route.noFit !== "along" &&
       this.branching
@@ -487,7 +489,7 @@ export class SmartRun {
       for (let parts = 0; blocked !== null && parts < MAX_SMART_PARTS; parts++) {
         const endsOn = goal === null ? this.endsOn(blocked, stroke, replaces) : null;
         kind ??= endsOn === null ? "cross" : "merge";
-        if (kind === "merge") this.branching = true;
+        if (kind === "merge" && moves.length === 0) this.branching = true;
         const through = throughOf(kind, blocked, leaving, endsOn);
         const signature = `${poseKey(runStart)}|${movesKey(moves)}`;
         const stepped = this.step(
@@ -686,7 +688,7 @@ export class SmartRun {
     const join = this.router.join(anchor, stroke, segment, goal, site, (closureSite) =>
       this.closeWhole(anchor, goal.pose, closureSite, signature),
     );
-    if (goal.closesRun && join.kind !== "exact") {
+    if ((goal.closesRun || (this.fallback && moves.length > 0)) && join.kind !== "exact") {
       return route([...moves, ...segment.moves], segment.blocked, segment.blocker, null, null);
     }
     switch (join.kind) {
@@ -791,7 +793,14 @@ export class SmartRun {
     const { tried, missed } = this.ranked(kind, from.blocked, stroke, window);
     for (const fit of tried) {
       if (![...fit.replaces].every((placement) => this.liftableCached(placement))) continue;
-      const ends = this.carriedEnds(kind, fit, stroke, window);
+      const ends = this.carriedEnds(
+        kind,
+        fit,
+        stroke,
+        this.fallback && kind !== "cross"
+          ? { fromArc: window.fromArc, toArc: stroke.length }
+          : window,
+      );
       const id = clearance.add(fit.outline);
       const lead = this.leadOf(kind, from, fit, ends, id, { stroke, field, signature });
       const move = lead ? trackMove(fit.piece, ends.entry, ends.exit) : null;

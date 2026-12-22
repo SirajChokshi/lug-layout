@@ -261,33 +261,41 @@ fn branch_side_input(floats: &[f64]) -> Option<(StrokeSide, Vec<BranchChoice>)> 
 }
 
 const RUN_HEADER_WORDS: usize = 3;
-const RUN_PLACEMENT_WORDS: usize = 2 + POSE_WORDS;
+const RUN_PLACEMENT_HEADER: usize = 2;
 
 fn straight_run_of(words: &[u32]) -> Option<Vec<u32>> {
     let &[start, placements, ends] = words.get(..RUN_HEADER_WORDS)? else {
         return None;
     };
     let (placements, ends) = (placements as usize, ends as usize);
-    let placed_at = RUN_HEADER_WORDS;
-    let partner_at = placements
-        .checked_mul(RUN_PLACEMENT_WORDS)?
-        .checked_add(placed_at + 1)?;
-    let owner_at = partner_at.checked_add(ends)?;
-    if words.len() != owner_at.checked_add(ends)? || start as usize >= placements {
+    if start as usize >= placements || placements > words.len() {
         return None;
     }
     let mut end_start = Vec::with_capacity(placements + 1);
     let mut straight = Vec::with_capacity(placements);
-    for placement in 0..placements {
-        let at = placed_at + placement * RUN_PLACEMENT_WORDS;
-        end_start.push(words[at]);
-        straight.push(if words[at + 1] == 0 {
-            None
-        } else {
-            Some(pose_of(&words[at + 2..at + RUN_PLACEMENT_WORDS])?)
-        });
+    let mut at = RUN_HEADER_WORDS;
+    for _ in 0..placements {
+        let header = words.get(at..at.checked_add(RUN_PLACEMENT_HEADER)?)?;
+        end_start.push(header[0]);
+        let routes = header[1] as usize;
+        at += RUN_PLACEMENT_HEADER;
+        let block = words.get(at..at.checked_add(routes.checked_mul(POSE_WORDS)?)?)?;
+        straight.push(
+            block
+                .as_chunks::<POSE_WORDS>()
+                .0
+                .iter()
+                .map(|pose| pose_of(pose))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        at += block.len();
     }
-    end_start.push(words[partner_at - 1]);
+    end_start.push(*words.get(at)?);
+    let partner_at = at + 1;
+    let owner_at = partner_at.checked_add(ends)?;
+    if words.len() != owner_at.checked_add(ends)? {
+        return None;
+    }
     let end_partner = &words[partner_at..owner_at];
     let end_placement = &words[owner_at..];
     let ordered = end_start.windows(2).all(|pair| pair[0] <= pair[1])

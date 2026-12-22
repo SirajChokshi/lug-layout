@@ -317,7 +317,7 @@ const FIT_MISS_FOUND = 1;
 const STROKE_SIDE_FLOATS = 5;
 const BRANCH_CHOICE_FLOATS = 12;
 const RUN_HEADER_WORDS = 3;
-const RUN_PLACEMENT_WORDS = 2 + NETWORK_POSE_WORDS;
+const RUN_PLACEMENT_HEADER = 2;
 const NO_PARTNER = 0xffffffff;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
@@ -368,7 +368,7 @@ export interface KernelLaidRuns {
   readonly endStart: Int32Array;
   readonly endPartner: Int32Array;
   readonly endPlacement: Int32Array;
-  readonly straight: ReadonlyArray<Pose16 | null>;
+  readonly straight: ReadonlyArray<ReadonlyArray<Pose16>>;
 }
 
 export interface KernelBranchSide {
@@ -1777,19 +1777,26 @@ export class LayoutKernel {
   trackStraightRun(runs: KernelLaidRuns, placement: number): ReadonlyArray<number> {
     const placements = runs.straight.length;
     const ends = runs.endPartner.length;
+    const routes = runs.straight.reduce((sum, lines) => sum + lines.length, 0);
     const words = new Uint32Array(
-      RUN_HEADER_WORDS + placements * RUN_PLACEMENT_WORDS + 1 + 2 * ends,
+      RUN_HEADER_WORDS +
+        placements * RUN_PLACEMENT_HEADER +
+        routes * NETWORK_POSE_WORDS +
+        1 +
+        2 * ends,
     );
     let at = 0;
     words[at++] = placement;
     words[at++] = placements;
     words[at++] = ends;
     for (let p = 0; p < placements; p++) {
-      const line = runs.straight[p] ?? null;
-      words[at] = runs.endStart[p] ?? 0;
-      words[at + 1] = line === null ? 0 : 1;
-      if (line !== null) writeNetworkPose(words, at + 2, line);
-      at += RUN_PLACEMENT_WORDS;
+      const lines = runs.straight[p] ?? [];
+      words[at++] = runs.endStart[p] ?? 0;
+      words[at++] = lines.length;
+      for (const line of lines) {
+        writeNetworkPose(words, at, line);
+        at += NETWORK_POSE_WORDS;
+      }
     }
     words[at++] = runs.endStart[placements] ?? ends;
     for (let end = 0; end < ends; end++) {

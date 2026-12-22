@@ -124,6 +124,7 @@ const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
 const BRANCHING_RIGHT = "ldraw:75541-f1";
+const CROSSING_PART = "ldraw:32087";
 const BRANCHING_LEFT = "ldraw:75542-f1";
 const CURVE_STROKE_STUDS = 14;
 const MIDWAY_STUDS = 48;
@@ -1245,6 +1246,42 @@ const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
     stroke: [
       [36, 0.4],
       [80, SWITCH_BLOCKING_STUDS],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a stroke aimed at an open end it can't join exactly",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 9);
+      layLine(layout, [100, 32], 0, 3);
+      return Promise.resolve();
+    },
+    stroke: [
+      [20, 0.4],
+      [100, 32],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a crossing partway along the line",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 4);
+      layLine(layout, [80, 0], 0, 7);
+      layout.applyTrack(
+        layout.arrangementChange(
+          layout.arrangementOfPiece(pieceIndex(CROSSING_PART)),
+          studPose(72, -8, 4),
+          0,
+        ),
+      );
+      layLine(layout, [0, SWITCH_BLOCKING_STUDS], 0, 4);
+      return Promise.resolve();
+    },
+    stroke: [
+      [20, 0.4],
+      [100, SWITCH_BLOCKING_STUDS],
     ],
     side: 1,
     turnout: BRANCHING_RIGHT,
