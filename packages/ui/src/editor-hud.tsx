@@ -193,9 +193,11 @@ function RoadJoins({ snapshot }: Pick<PanelProps, "snapshot">) {
 function GoTo({ editor }: { readonly editor: IEditor }) {
   const [x, setX] = useState("0");
   const [z, setZ] = useState("0");
+  const [distance, setDistance] = useState("");
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     editor.goTo(Number(x), Number(z));
+    if (distance !== "") editor.setViewDistance(Number(distance));
   };
   return (
     <form className="go-to" onSubmit={onSubmit}>
@@ -212,6 +214,15 @@ function GoTo({ editor }: { readonly editor: IEditor }) {
         value={z}
         aria-label="Go to z (LDU)"
         onChange={(event) => setZ(event.currentTarget.value)}
+      />
+      <input
+        type="number"
+        step={20}
+        min={0}
+        value={distance}
+        aria-label="Camera distance (LDU)"
+        placeholder="distance"
+        onChange={(event) => setDistance(event.currentTarget.value)}
       />
       <button type="submit">Go to x, z</button>
     </form>

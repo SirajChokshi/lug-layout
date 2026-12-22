@@ -276,7 +276,7 @@ import {
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
-import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import { TWO_CHUNKS_SQUARE, type GroundView, type ITableGround } from "../ground/table-ground.ts";
 import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
 import type { IInputController, InputShell, PointerInput } from "../input/input-controller.ts";
 import type { IStarterFiles } from "../starters/starter-files.ts";
@@ -9087,12 +9087,6 @@ async function checkedPlan(plans: IPlanService) {
   };
 }
 
-const EMPTY_WORLD_STAGE = {
-  minX: -2 * CHUNK_LDU,
-  minZ: -2 * CHUNK_LDU,
-  maxX: 2 * CHUNK_LDU,
-  maxZ: 2 * CHUNK_LDU,
-};
 const STAGE_BORDER_LDU = 8 * STUD;
 
 interface FlatRect {
@@ -9123,12 +9117,16 @@ class StagelessGround implements ITableGround {
     return () => {};
   }
   lay(): void {}
+  holdEmpty(): void {}
   setShowGrid(): void {}
   topHit(): number {
     return Number.POSITIVE_INFINITY;
   }
   stage(): null {
     return null;
+  }
+  emptyWorldStage(): typeof TWO_CHUNKS_SQUARE {
+    return TWO_CHUNKS_SQUARE;
   }
 }
 
@@ -9159,7 +9157,7 @@ async function reopenedHere(editor: IEditor): Promise<void> {
 }
 
 describe("display stage", () => {
-  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; four chunks square round the origin while it's empty and holding the default oval; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; square round the origin and holding the default oval while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
@@ -9169,17 +9167,34 @@ describe("display stage", () => {
     editor.pointerMove(0, 0);
     editor.click(0, 0, 0);
     const oval = laidTrackStuds(editor);
+    const ovalBoxes = plans.materialize().placements.map(({ box }) => box);
+    const ovalHalf =
+      Math.max(
+        Math.max(...ovalBoxes.map((box) => box.maxX)) -
+          Math.min(...ovalBoxes.map((box) => box.minX)),
+        Math.max(...ovalBoxes.map((box) => box.maxZ)) -
+          Math.min(...ovalBoxes.map((box) => box.minZ)),
+      ) / 2;
+    const ovalReach = Math.max(
+      TWO_CHUNKS_SQUARE.maxX,
+      roundOnWholeStuds([{ minX: -ovalHalf, minZ: -ovalHalf, maxX: ovalHalf, maxZ: ovalHalf }])
+        .maxX,
+    );
+    const EMPTY_WORLD_STAGE = {
+      minX: -ovalReach,
+      minZ: -ovalReach,
+      maxX: ovalReach,
+      maxZ: ovalReach,
+    };
     const ovalOnEmptyStage =
       oval.length > 0 &&
-      plans
-        .materialize()
-        .placements.every(
-          ({ box }) =>
-            box.minX >= EMPTY_WORLD_STAGE.minX &&
-            box.maxX <= EMPTY_WORLD_STAGE.maxX &&
-            box.minZ >= EMPTY_WORLD_STAGE.minZ &&
-            box.maxZ <= EMPTY_WORLD_STAGE.maxZ,
-        );
+      ovalBoxes.every(
+        (box) =>
+          box.minX >= EMPTY_WORLD_STAGE.minX &&
+          box.maxX <= EMPTY_WORLD_STAGE.maxX &&
+          box.minZ >= EMPTY_WORLD_STAGE.minZ &&
+          box.maxZ <= EMPTY_WORLD_STAGE.maxZ,
+      );
     editor.undo(0);
     editor.chooseItem(null);
     expect({ ovalOnEmptyStage, undone: backend.ground }).toEqual({
@@ -44614,7 +44629,7 @@ it("keeps the zoom-out cap on the layout as it is: after placing, moving and del
   const pose = camera.savedView();
   let fitsPlan = false;
   const caps = (): { readonly kept: number; readonly fresh: number } => {
-    const fresh = new EditorCamera(still, plans);
+    const fresh = new EditorCamera(still, plans, container.get(TABLE_GROUND));
     fresh.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
     fresh.setFitsPlan(fitsPlan);
     return { kept: zoomedOutToCap(camera, pose), fresh: zoomedOutToCap(fresh, pose) };

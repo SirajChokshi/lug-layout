@@ -1262,6 +1262,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementMode(mode: PlacementMode): void;
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
+  setViewDistance(distanceLdu: number): void;
   importModelFile(file: ModelFileInput): Promise<boolean>;
   importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
   cancelImport(): boolean;
@@ -14880,6 +14881,11 @@ export class Editor implements IEditor, IEditedWorld {
   goTo(x: number, z: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     this.camera.goTo(x, z, false);
+  }
+
+  setViewDistance(distanceLdu: number): void {
+    if (!Number.isFinite(distanceLdu) || distanceLdu <= 0) return;
+    this.camera.setDistance(distanceLdu);
   }
 
   planContents(planId: string): Decoded<PlanContents> {

@@ -10,7 +10,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
-const WORKING_VIEW_ZOOM_PX = -231;
+const WORKING_VIEW = { xLdu: 0, zLdu: 0, distanceLdu: 2_600 } as const;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
@@ -423,8 +423,31 @@ export class EditorPage {
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
     const editor = await EditorPage.load(page, query, api);
     await startEmpty(page);
-    await editor.zoom(WORKING_VIEW_ZOOM_PX);
+    await editor.setWorkingView();
     return editor;
+  }
+
+  private async setWorkingView(): Promise<void> {
+    const stats = this.page.locator(".editor-hud");
+    const wasOpen = (await stats.getAttribute("open")) !== null;
+    const drawer = this.page.locator('.toolstrip [data-action="toggle-side-drawer"]');
+    const drawerWasOpen =
+      (await drawer.count()) > 0 && (await drawer.getAttribute("aria-expanded")) === "true";
+    await this.openStats();
+    await stats.getByLabel("Go to x (LDU)").fill(String(WORKING_VIEW.xLdu));
+    await stats.getByLabel("Go to z (LDU)").fill(String(WORKING_VIEW.zLdu));
+    await stats.getByLabel("Camera distance (LDU)").fill(String(WORKING_VIEW.distanceLdu));
+    await stats.getByRole("button", { name: "Go to x, z" }).click();
+    await stats.getByLabel("Camera distance (LDU)").fill("");
+    if (!wasOpen) await stats.locator("> summary").click();
+    if (
+      !drawerWasOpen &&
+      (await drawer.count()) > 0 &&
+      (await drawer.getAttribute("aria-expanded")) === "true"
+    ) {
+      await drawer.click();
+    }
+    await this.viewAtRest();
   }
 
   static async openStarter(

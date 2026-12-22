@@ -29,6 +29,7 @@ import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
 import { fitAllBox } from "../src/camera/editor-camera.ts";
+import { TWO_CHUNKS_SQUARE } from "../src/ground/table-ground.ts";
 import { overviewOf } from "../src/camera/overview.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import { TrackDrawing } from "../src/edit/track-drawing.ts";
@@ -48,6 +49,7 @@ import { buildTrackPlan } from "../src/scene/track-plan.ts";
 import { ColorTable } from "../src/scene/viewer-scene.ts";
 import { layoutKernelForTests } from "../src/layout/layout-module.test-support.ts";
 
+const EMPTY_WORLD = { ...TWO_CHUNKS_SQUARE, minY: 0, maxY: 0 };
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
@@ -1187,7 +1189,7 @@ async function readerCosts(ids: Ids, lines: string[]): Promise<void> {
     );
     lines.push(
       `| ${label} | fitAllBox(plans), the camera's fitAll | ${summary(
-        await measure(COST_WINDOWS, () => void fitAllBox(built.plans)),
+        await measure(COST_WINDOWS, () => void fitAllBox(built.plans, EMPTY_WORLD)),
       )} |`,
     );
   }

@@ -11,7 +11,15 @@ import {
   TWO_FINGER_TO_NDC_Y,
 } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import {
+  EDITOR,
+  HOTBAR,
+  OUTCOMES,
+  PLAN_SERVICE,
+  SHOWCASE,
+  TABLE_GROUND,
+  TRAIN_PLAY,
+} from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -88,7 +96,11 @@ it("runs two-finger pinches and pans through the input controller without alloca
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  const camera = new TotallingCamera(container.get(SCENE_BACKEND), container.get(PLAN_SERVICE));
+  const camera = new TotallingCamera(
+    container.get(SCENE_BACKEND),
+    container.get(PLAN_SERVICE),
+    container.get(TABLE_GROUND),
+  );
   const input = new InputController(
     container.get(EDITOR),
     camera,
