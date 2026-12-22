@@ -46,7 +46,7 @@ export function TrainRename({ train, name, named, disabled, onRename }: TrainRen
     }
   };
   return (
-    <form className="train-rename-form" onSubmit={submit} onKeyDown={keys} onKeyUp={keys}>
+    <form className="train-rename-form" onSubmit={submit} onKeyDown={keys}>
       <input
         type="text"
         aria-label={`New name for ${name}`}

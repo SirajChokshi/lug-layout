@@ -102,9 +102,9 @@ export type EditSummary =
         | "remove"
         | "plan"
         | "note"
-        | "event"
-        | "label";
+        | "event";
     }
+  | { readonly kind: "label"; readonly trainRename: boolean }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
   | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -306,8 +306,9 @@ function summary(edit: Edit): EditSummary {
     case "plan":
     case "note":
     case "event":
-    case "label":
       return { kind: edit.kind };
+    case "label":
+      return { kind: edit.kind, trainRename: edit.consists.length > 0 };
     case "throw-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":

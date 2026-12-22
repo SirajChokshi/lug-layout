@@ -3161,7 +3161,7 @@ function editLabel(edit: EditSummary | null): string | null {
     case "event":
       return "event details";
     case "label":
-      return "name and owner";
+      return edit.trainRename ? "rename train" : "name and owner";
     case "open-plan":
       return `open plan (${counted(edit.placements, "placement", "placements")}, ${counted(edit.pieces, "track piece", "track pieces")})`;
     case "layer":
@@ -12204,7 +12204,15 @@ export class Editor implements IEditor, IEditedWorld {
       { from: 0, to: member },
       { from: member + 1, to: count },
     ].filter(({ from, to }) => to > from);
-    const edit = this.splitTrain(handle, parts, "remove", "vacated", TAKE_OUT_REFUSED, eventTimeMs);
+    const edit = this.splitTrain(
+      handle,
+      parts,
+      member === 0 ? 1 : 0,
+      "remove",
+      "vacated",
+      TAKE_OUT_REFUSED,
+      eventTimeMs,
+    );
     const kept = edit?.consists.flatMap(({ added }) => (added ? [added] : []));
     if (kept) this.select(kept.slice(0, 1).map((train) => ({ kind: "train", train })));
   }
@@ -12220,7 +12228,15 @@ export class Editor implements IEditor, IEditedWorld {
       { from: 0, to: joint },
       { from: joint, to: count },
     ];
-    const edit = this.splitTrain(handle, parts, "move", "joint", UNCOUPLE_REFUSED, eventTimeMs);
+    const edit = this.splitTrain(
+      handle,
+      parts,
+      member,
+      "move",
+      "joint",
+      UNCOUPLE_REFUSED,
+      eventTimeMs,
+    );
     const own = edit?.consists[side === "front" ? 1 : 0]?.added;
     if (own) this.select([{ kind: "train", train: own }]);
   }
@@ -12228,6 +12244,7 @@ export class Editor implements IEditor, IEditedWorld {
   private splitTrain(
     handle: ConsistHandle,
     parts: ReadonlyArray<MemberRange>,
+    keeper: number,
     kind: EditKind,
     joints: BehindHead,
     refused: string,
@@ -12244,7 +12261,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ selectionRefusal: `${refused} ${anchor}` });
         return null;
       }
-      const consist = requests.length === 0 ? ref : null;
+      const consist = from <= keeper && keeper < to ? ref : null;
       requests.push({
         consist,
         to: consistOf(

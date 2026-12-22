@@ -11105,6 +11105,7 @@ it("keeps a builder's name for a train of their own models in the selection, the
   const unnamed = selected();
   editor.renameSelectedTrain("  Night Mail  ", 0);
   const renamed = selected();
+  const renameUndo = editor.snapshot().history.undoLabel;
   const renamedClearance = await cleared();
   editor.rotate(0);
   const turned = [selected(), trainLabels(editor)];
@@ -11120,6 +11121,7 @@ it("keeps a builder's name for a train of their own models in the selection, the
   expect(train?.kind).toBe("train");
   expect(unnamed).toEqual([generated, false]);
   expect(renamed).toEqual(["Night Mail", true]);
+  expect(renameUndo).toBe("rename train");
   expect(renamedClearance).toEqual(["Night Mail"]);
   expect(turned).toEqual([["Night Mail", true], ["Night Mail"]]);
   expect(undone).toEqual([[generated, false], [generated], [generated]]);
@@ -11146,7 +11148,12 @@ it("keeps a builder's train name when vehicles are reordered, gives it to the fr
   const split = names().toSorted();
   editor.undo(0);
   const splitUndone = names();
-  editor.redo(0);
+  pickVehicle(editor, backend, () => 2);
+  editor.uncoupleSelectedVehicle("front", 0);
+  const frontOff = names().toSorted();
+  editor.undo(0);
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
 
   const rear = indexOf(`${caboose} + 1`);
   nameAt(rear, "Ore Runner");
@@ -11162,6 +11169,7 @@ it("keeps a builder's train name when vehicles are reordered, gives it to the fr
   expect(reordered).toEqual(["Night Mail"]);
   expect(split).toEqual([`(${caboose} + 1)`, "Night Mail"]);
   expect(splitUndone).toEqual(["Night Mail"]);
+  expect(frontOff).toEqual([`(${LOCOMOTIVE_NAME})`, "Night Mail"]);
   expect(bothNamed).toEqual(["Night Mail", "Ore Runner"]);
   expect(coupledNamedStanding).toEqual(["Ore Runner"]);
   expect(coupledUnnamedStanding).toEqual(["Night Mail"]);

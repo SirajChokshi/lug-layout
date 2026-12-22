@@ -741,7 +741,11 @@ describe("placement names and owners", () => {
       moved: "move",
       afterMove: ["680,-60 3 Maria's straight"],
       afterTurn: ["680,-60 3 Maria's straight"],
-      afterRelabel: { kind: "label", rows: ["680,-60 5 -"], undo: { kind: "label" } },
+      afterRelabel: {
+        kind: "label",
+        rows: ["680,-60 5 -"],
+        undo: { kind: "label", trainRename: false },
+      },
       undone: ["680,-60 3 Maria's straight"],
       redone: ["680,-60 5 -"],
     });
