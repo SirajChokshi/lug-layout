@@ -14,7 +14,7 @@ export async function fetchOrAbort(route: Route): Promise<APIResponse> {
     const reason = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
     await route.abort("failed");
     throw new Error(
-      `the preview server dropped ${new URL(route.request().url()).pathname} on all ${FETCH_RETRIES + 1} tries (${reason}), so the proxy aborted it`,
+      `the proxy couldn't fetch ${new URL(route.request().url()).pathname} from the preview server (${reason}), so it aborted it`,
       { cause: error },
     );
   }
