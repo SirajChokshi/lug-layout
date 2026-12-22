@@ -113,6 +113,12 @@ class HintTally {
     if (facts.planEdge) this.flags.set("planEdge", true);
   }
 
+  private sizeKind(): HeldPlanHint["kind"] | null {
+    if (this.offTables) return "offTables";
+    if ((this.overhangMm[0] ?? 0) > 0) return "overhang";
+    return this.trackOverhang ? "trackOverhang" : null;
+  }
+
   private tallyOverhang(source: OverhangSource): void {
     this.overhangMm[0] = Math.max(this.overhangMm[0] ?? 0, source.overhangShownMm);
   }
@@ -120,11 +126,10 @@ class HintTally {
   matches(hints: ReadonlyArray<HeldPlanHint>, shownMm: Float64Array, slot: number): boolean {
     let index = 0;
     const size = hints[index];
-    const measured = (this.overhangMm[0] ?? 0) > 0;
-    if (this.offTables || measured || this.trackOverhang) {
+    const sizeKind = this.sizeKind();
+    if (sizeKind !== null) {
       if (size === undefined) return false;
-      const kind = this.offTables ? "offTables" : measured ? "overhang" : "trackOverhang";
-      if (size.kind !== kind) return false;
+      if (size.kind !== sizeKind) return false;
       if (size.kind === "overhang" && shownMm[slot] !== this.overhangMm[0]) return false;
       index++;
     }
@@ -140,9 +145,11 @@ class HintTally {
   hints(): ReadonlyArray<HeldPlanHint> {
     const hints: HeldPlanHint[] = [];
     if (this.offTables) hints.push({ kind: "offTables" });
-    else if ((this.overhangMm[0] ?? 0) > 0) {
+    else if ((this.overhangMm[0] ?? 0) === 0 && this.trackOverhang) {
+      hints.push({ kind: "trackOverhang" });
+    } else if ((this.overhangMm[0] ?? 0) > 0) {
       hints.push({ kind: "overhang", mm: this.overhangMm[0] ?? 0 });
-    } else if (this.trackOverhang) hints.push({ kind: "trackOverhang" });
+    }
     for (const kind of HINT_ORDER) if (this.flags.get(kind) === true) hints.push({ kind });
     return hints.length === 0 ? NO_HELD_PLAN_HINTS : hints;
   }

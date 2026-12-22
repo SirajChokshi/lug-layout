@@ -26,6 +26,7 @@ export interface PlanWorkerLink {
 interface Answer {
   verdict: RunVerdict | null;
   readonly moves: Map<string, boolean>;
+  readonly revision: number;
 }
 
 function moveKey(move: RunMove): string {
@@ -63,15 +64,22 @@ class RunFrameJudge {
     const asking = new WeakSet<RunScene>();
     return {
       verdict: (scene, moves) => {
-        const known = answers.get(scene);
+        const stored = answers.get(scene);
+        const known = stored?.revision === input.bodyRevision ? stored : undefined;
         const asked = moves.filter(
           (move) => known === undefined || !known.moves.has(moveKey(move)),
         );
         if ((known === undefined || asked.length > 0) && !asking.has(scene)) {
           asking.add(scene);
+          const revision = input.bodyRevision;
           this.send(input, scene, asked, (verdict) => {
             asking.delete(scene);
-            const answer = known ?? { verdict, moves: new Map<string, boolean>() };
+            if (revision !== input.bodyRevision) {
+              answers.delete(scene);
+              this.changed();
+              return;
+            }
+            const answer = known ?? { verdict, moves: new Map<string, boolean>(), revision };
             if (verdict !== null) {
               answer.verdict = verdict;
               asked.forEach((move, k) =>

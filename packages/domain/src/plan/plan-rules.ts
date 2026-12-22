@@ -136,8 +136,6 @@ export interface PlanPlacement extends PlacedRealElements {
 
 export interface RunsGate {
   allows(coverage: CoverageContext, axis: number, move: number): boolean;
-  bodyKeeps?: (coverage: CoverageContext, axis: number, move: number) => boolean;
-  judge?: (ctx: PlanRegionContext, placement: PlanPlacement, out: PlanIssue[]) => void;
 }
 export interface CarriedTrack {
   readonly outlines: ReadonlyArray<TrackOutline>;
@@ -225,10 +223,13 @@ function issue(
   return { rule, severity: "error", placements, message, ...offTable };
 }
 
-const isWholeMm = (value: number): boolean => Number.isInteger(value);
+function isWholeMm(value: number): boolean {
+  return Number.isInteger(value);
+}
 
-const reachLimitValid = (region: PlanRegion): boolean =>
-  isWholeMm(region.maxReachMm) && region.maxReachMm >= 0;
+function reachLimitValid(region: PlanRegion): boolean {
+  return isWholeMm(region.maxReachMm) && region.maxReachMm >= 0;
+}
 
 function rectProblem(rect: MmRect): string | null {
   if (![rect.x, rect.z, rect.width, rect.depth].every(isWholeMm)) {
@@ -238,10 +239,9 @@ function rectProblem(rect: MmRect): string | null {
   return null;
 }
 
-const itemIssue = (item: PlanItemRef, message: string): PlanIssue => ({
-  ...issue("footprint", [], message),
-  item,
-});
+function itemIssue(item: PlanItemRef, message: string): PlanIssue {
+  return { ...issue("footprint", [], message), item };
+}
 
 function footprintIssues(region: PlanRegion): PlanIssue[] {
   const { footprint } = region;
@@ -379,10 +379,13 @@ function eachInsideOneSurface(
   return true;
 }
 
-const isFiniteRect = (rect: LduRect): boolean =>
-  [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
+function isFiniteRect(rect: LduRect): boolean {
+  return [rect.minX, rect.minZ, rect.maxX, rect.maxZ].every(Number.isFinite);
+}
 
-const nearestTenth = (value: number): number => Math.round(value * 10) / 10;
+function nearestTenth(value: number): number {
+  return Math.round(value * 10) / 10;
+}
 
 type StandingMeasure = "footing" | "footprint box";
 
@@ -406,9 +409,13 @@ function offTableMessage(
     : `${reach} It is entirely off the tables, ${shown.nearestTenths} mm from the nearest one along x or z (the larger of the two axis gaps).`;
 }
 
-const bigMax = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+function bigMax(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
 
-const bigMin = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+function bigMin(a: bigint, b: bigint): bigint {
+  return a < b ? a : b;
+}
 
 function offTableIssue(
   key: PlacementKey,
@@ -458,8 +465,9 @@ function fitsExactly(box: LduRect, surfaces: ReadonlyArray<LduRect>, reachLdu: n
   );
 }
 
-const placementInRegion = (region: PlanRegion, box: LduRect): boolean =>
-  rectsOverlap(roomRect(region), box);
+function placementInRegion(region: PlanRegion, box: LduRect): boolean {
+  return rectsOverlap(roomRect(region), box);
+}
 
 function tableTops(region: PlanRegion): TableTop[] {
   return region.footprint.tables.map((table) => ({
@@ -531,8 +539,9 @@ export class CoverageScratch {
   readonly reach = new ReachScratch();
 }
 
-const rectEdges = (rects: ReadonlyArray<LduRect>): Float64Array =>
-  Float64Array.from(rects.flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]));
+function rectEdges(rects: ReadonlyArray<LduRect>): Float64Array {
+  return Float64Array.from(rects.flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]));
+}
 
 export function coverageContext(
   surfaces: ReadonlyArray<LduRect>,
@@ -549,8 +558,9 @@ export function coverageContext(
 const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
 const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
 
-const sameEdges = (a: Float64Array, b: Float64Array): boolean =>
-  a.length === b.length && a.every((value, i) => value === b[i]);
+function sameEdges(a: Float64Array, b: Float64Array): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 function obstaclesCuttingStanding(
   standing: ReadonlyArray<LduRect>,
@@ -1366,7 +1376,9 @@ export function placementIssueCount(
 
 const listScratch = new CoverageScratch();
 
-const cellsText = (count: number): string => `${count} edge ${count === 1 ? "cell" : "cells"}`;
+function cellsText(count: number): string {
+  return `${count} edge ${count === 1 ? "cell" : "cells"}`;
+}
 
 const movedSeam = new Float64Array(SEAM_FLOATS);
 const moveScratch = new CoverageScratch();
@@ -1777,13 +1789,6 @@ function outlineSeamIssue(
   body: MovingBody,
 ): PlanIssue | null {
   const { edges } = ctx.seams;
-  if (body.runs)
-    body.runs.bodyKeeps = (coverage, axis, move) =>
-      coverage === ctx.coverage &&
-      staysOnTables(coverage, axis, { ...body, runs: null }, offTablesNow(coverage, body), move) &&
-      keepsConnectionsMoved(body, axis, move) &&
-      clearedByMove(edges, axis, body.outlines, move) &&
-      (body.footing === null || footingClearedByMove(edges, axis, body.footing, move));
   return seamIssue(
     ctx,
     "trackSeam",
@@ -2156,10 +2161,7 @@ export function checkPlan(
     brickLink += placement.facts?.unmappedBrickLink ?? 0;
   }
   bomMappingIssues(rebrickable, brickLink, issues);
-  for (const placement of inside) {
-    placementIssues(ctx, placement, issues);
-    placement.carried?.runs?.judge?.(ctx, placement, issues);
-  }
+  for (const placement of inside) placementIssues(ctx, placement, issues);
   const seams = new Int32Array(SEAM_TALLY_INTS);
   for (const placement of inside) {
     tallySeamMeetings(ctx.seams.edges, placement.meetings ?? NO_MEETINGS, 1, seams);

@@ -1073,6 +1073,11 @@ pub fn judge(input: &[f64]) -> Option<Vec<f64>> {
         }
         runs.push(Run { shift, outlines });
     }
+    let body = if reader.at == input.len() {
+        None
+    } else {
+        decode_body(&mut reader)?
+    };
     if reader.at != input.len() {
         return None;
     }
@@ -1083,8 +1088,151 @@ pub fn judge(input: &[f64]) -> Option<Vec<f64>> {
             seams,
         },
         &runs,
+        body.as_ref(),
         &moves,
     ))
+}
+
+struct Body {
+    outlines: Vec<Outline>,
+    footing: Option<Vec<Rect>>,
+    disconnected: Vec<(Axis, f64)>,
+}
+
+fn decode_body(reader: &mut Reader<'_>) -> Option<Option<Body>> {
+    if reader.next()? == 0.0 {
+        return Some(None);
+    }
+    let identity = WidePose {
+        position: [0; COEFFICIENTS],
+        heading: 0,
+    };
+    let origin = Point {
+        x: Field::of(zero()),
+        z: Field::of(zero()),
+    };
+    let outline_count = reader.count()?;
+    let mut outlines = Vec::with_capacity(outline_count);
+    for _ in 0..outline_count {
+        outlines.push(decode_outline(reader, &identity, &origin)?);
+    }
+    let footing = if reader.next()? == 0.0 {
+        None
+    } else {
+        let count = reader.count()?;
+        let mut rects = Vec::with_capacity(count);
+        for _ in 0..count {
+            rects.push(Rect::floats([
+                reader.next()?,
+                reader.next()?,
+                reader.next()?,
+                reader.next()?,
+            ]));
+        }
+        Some(rects)
+    };
+    let disconnected_count = reader.count()?;
+    let mut disconnected = Vec::with_capacity(disconnected_count);
+    for _ in 0..disconnected_count {
+        disconnected.push((axis_of(reader.next()?)?, reader.next()?));
+    }
+    Some(Some(Body {
+        outlines,
+        footing,
+        disconnected,
+    }))
+}
+
+fn moved_rect(rect: &Rect, axis: Axis, by: f64) -> Rect {
+    let mut moved = rect.clone();
+    let delta = Field::of(rational(by));
+    *moved.min_mut(axis) = moved.min(axis).add(&delta);
+    *moved.max_mut(axis) = moved.max(axis).add(&delta);
+    moved
+}
+
+fn footing_off_tables(footing: &[Rect], scene: &Scene, axis: Axis, by: f64) -> bool {
+    if scene.tables.is_empty() {
+        return false;
+    }
+    footing.iter().any(|rect| {
+        let moved = moved_rect(rect, axis, by);
+        moved.nonempty() && !uncovered(scene, &moved).is_empty()
+    })
+}
+
+fn footing_crosses(footing: &[Rect], seam: &Seam, by: f64) -> bool {
+    let along = other(seam.across);
+    let mut below = false;
+    let mut above = false;
+    for rect in footing {
+        let moved = moved_rect(rect, seam.across, by);
+        if !moved.nonempty() {
+            continue;
+        }
+        let from = if moved.min(along).compare(&seam.from) == Ordering::Greater {
+            moved.min(along)
+        } else {
+            &seam.from
+        };
+        let to = if moved.max(along).compare(&seam.to) == Ordering::Less {
+            moved.max(along)
+        } else {
+            &seam.to
+        };
+        if from.compare(to) != Ordering::Less {
+            continue;
+        }
+        below |= moved.min(seam.across).compare(&seam.line) == Ordering::Less;
+        above |= moved.max(seam.across).compare(&seam.line) == Ordering::Greater;
+    }
+    below && above
+}
+
+fn body_keeps(body: &Body, scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -> bool {
+    if body
+        .disconnected
+        .iter()
+        .any(|&(refused, at)| refused == axis && at == by)
+    {
+        return false;
+    }
+    let still = Shift {
+        x: Span {
+            low: 0.0,
+            high: 0.0,
+        },
+        z: Span {
+            low: 0.0,
+            high: 0.0,
+        },
+    };
+    let moved = moved_shift(&still, axis, by);
+    for outline in &body.outlines {
+        if table_verdict(outline, &still, scene, edges) == Verdict::Clear
+            && table_verdict(outline, &moved, scene, edges) != Verdict::Clear
+        {
+            return false;
+        }
+        for seam in scene.seams.iter().filter(|seam| seam.across == axis) {
+            if seam_verdict(outline, &moved, seam) != Verdict::Clear {
+                return false;
+            }
+        }
+    }
+    if let Some(footing) = &body.footing {
+        if !footing_off_tables(footing, scene, axis, 0.0)
+            && footing_off_tables(footing, scene, axis, by)
+        {
+            return false;
+        }
+        for seam in scene.seams.iter().filter(|seam| seam.across == axis) {
+            if footing_crosses(footing, seam, by) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn world_point(heading: i64, local: &Point) -> Point {
@@ -1118,7 +1266,7 @@ fn world_shift(heading: i64, low_x: f64, low_z: f64, high_x: f64, high_z: f64) -
     }
 }
 
-fn answer(scene: &Scene, runs: &[Run], moves: &[(Axis, f64)]) -> Vec<f64> {
+fn answer(scene: &Scene, runs: &[Run], body: Option<&Body>, moves: &[(Axis, f64)]) -> Vec<f64> {
     let edges = table_edges(&scene.tables);
     let mut off = Verdict::Clear;
     let mut reaching = false;
@@ -1138,10 +1286,14 @@ fn answer(scene: &Scene, runs: &[Run], moves: &[(Axis, f64)]) -> Vec<f64> {
             }
         }
         let (toward_low, toward_high) = clearing(runs, &scene.seams, seam);
+        let kept =
+            |by: f64| body.is_some_and(|body| body_keeps(body, scene, &edges, seam.across, by));
         let low_ok = clears_line(runs, &scene.seams, seam, toward_low)
-            && stays(runs, scene, &edges, seam.across, toward_low);
+            && stays(runs, scene, &edges, seam.across, toward_low)
+            && kept(toward_low);
         let high_ok = clears_line(runs, &scene.seams, seam, toward_high)
-            && stays(runs, scene, &edges, seam.across, toward_high);
+            && stays(runs, scene, &edges, seam.across, toward_high)
+            && kept(toward_high);
         out.push(verdict.code());
         out.push(if low_ok { toward_low } else { f64::NAN });
         out.push(if high_ok { toward_high } else { f64::NAN });
@@ -1189,8 +1341,11 @@ mod tests {
         input.push(1.0);
         input.extend([low, -0.0001, high, 0.0001, 1.0]);
         input.extend(line(0));
+        input.extend(EMPTY_BODY);
         judge(&input).unwrap()
     }
+
+    const EMPTY_BODY: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
 
     #[test]
     fn a_run_ending_on_the_seam_is_excused_only_when_every_allowed_shift_keeps_its_end_there() {
@@ -1216,6 +1371,7 @@ mod tests {
         let mut second = line(0);
         second[0] = 10.0;
         input.extend(second);
+        input.extend(EMPTY_BODY);
         let out = judge(&input).unwrap();
         assert_eq!(out[3], FAULT);
         assert_eq!(out[6], FAULT);
@@ -1223,6 +1379,29 @@ mod tests {
         assert_eq!(out[5], 380.0);
         assert_eq!(out[7], -380.0);
         assert_eq!(out[8], 380.0);
+    }
+
+    #[test]
+    fn a_run_frame_move_is_refused_when_the_body_would_leave_the_tables_or_disconnect() {
+        let mut input = vec![
+            2.0, -800.0, -400.0, 0.0, 400.0, 0.0, -400.0, 800.0, 400.0, 0.0, 1.0, 1.0, 0.0, -400.0,
+            400.0, 0.0,
+        ];
+        input.extend([-4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        input.extend([1.0, -0.0001, -0.0001, 0.0001, 0.0001, 1.0]);
+        input.extend(line(0));
+        let mut footed = input.clone();
+        footed.extend([1.0, 0.0, 1.0, 1.0, 700.0, -100.0, 800.0, 100.0, 0.0]);
+        let out = judge(&footed).unwrap();
+        assert_eq!(out[4], -100.0);
+        assert!(out[5].is_nan());
+        let mut cut = input.clone();
+        cut.extend([1.0, 0.0, 0.0, 1.0, 1.0, -100.0]);
+        let out = judge(&cut).unwrap();
+        assert!(out[4].is_nan());
+        assert_eq!(out[5], 260.0);
+        let out = judge(&input).unwrap();
+        assert!(out[4].is_nan() && out[5].is_nan());
     }
 
     #[test]

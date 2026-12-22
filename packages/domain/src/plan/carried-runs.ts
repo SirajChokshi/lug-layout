@@ -1,12 +1,14 @@
 import { STUD_LDU } from "@brr/math";
-import type {
-  CoverageContext,
-  PlanIssue,
-  PlanPlacement,
-  PlanRegionContext,
-  RunsGate,
+import {
+  type CoverageContext,
+  type PlanIssue,
+  type PlanPlacement,
+  type PlanRegionContext,
+  type RunsGate,
 } from "./plan-rules.ts";
-import { EDGE_FLOATS, SEAM_FLOATS, SEAM_PAIR } from "./plan-table-edges.ts";
+import { RECT_FLOATS } from "./plan-shape.ts";
+import { ALONG_X, EDGE_FLOATS, SEAM_FLOATS, SEAM_PAIR } from "./plan-table-edges.ts";
+import type { TrackOutline } from "./track-outline.ts";
 
 export const RUN_CLEAR = 0;
 export const RUN_UNDECIDED = 2;
@@ -14,6 +16,8 @@ export const RUN_UNDECIDED = 2;
 export interface RunFrameInput {
   readonly frame: Float64Array;
   readonly runs: Float64Array;
+  body: Float64Array;
+  bodyRevision: number;
 }
 
 export interface RunMove {
@@ -47,24 +51,33 @@ export interface RunFrameLookup {
 export interface CarriedRuns extends RunsGate {
   readonly input: RunFrameInput;
   lookup: RunFrameLookup | null;
+  bound: boolean;
+  geometry: Float64Array;
+  disconnected: number[];
 }
 
 const NONE: ReadonlyArray<RunMove> = [];
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 const scenes = new WeakMap<CoverageContext, RunScene>();
 
-export function carriedRuns(input: RunFrameInput): CarriedRuns {
+const NO_BODY = Float64Array.of(0);
+const BODY_MIN_X = 0;
+const BODY_MIN_Z = 2;
+const BODY_MAX_X = 3;
+const BODY_MAX_Z = 5;
+
+export function carriedRuns(input: Pick<RunFrameInput, "frame" | "runs">): CarriedRuns {
+  const owned: RunFrameInput = { ...input, body: NO_BODY, bodyRevision: 0 };
   const runs: CarriedRuns = {
-    input,
+    input: owned,
     lookup: null,
+    bound: false,
+    geometry: NO_BODY,
+    disconnected: [],
     allows(coverage, axis, move) {
       const scene = scenes.get(coverage);
       if (scene === undefined || runs.lookup === null) return false;
       return runs.lookup.verdict(scene, [{ axis, by: move }])?.moves[0] === true;
-    },
-    judge(ctx, placement, out) {
-      runScene(ctx);
-      addRunIssues(ctx, placement, out);
     },
   };
   return runs;
@@ -92,13 +105,116 @@ function runsOf(placement: PlanPlacement): CarriedRuns | null {
   return runs ?? null;
 }
 
+function pushOutline(out: number[], outline: TrackOutline): void {
+  const { edges, pose, ends } = outline;
+  for (const coefficient of pose.position) out.push(Number(coefficient));
+  out.push(pose.heading);
+  out.push(edges.x.length);
+  for (let k = 0; k < edges.x.length; k++) out.push(edges.x[k] ?? 0, edges.z[k] ?? 0);
+  out.push(edges.from.length);
+  for (let k = 0; k < edges.from.length; k++) {
+    out.push(edges.from[k] ?? 0, edges.to[k] ?? 0, edges.weight[k] ?? 0);
+  }
+  out.push(ends.length);
+  for (const end of ends) {
+    for (const coefficient of end.position) out.push(Number(coefficient));
+    out.push(end.heading);
+  }
+}
+
+function bodyGeometry(placement: PlanPlacement): Float64Array {
+  const carried = placement.carried ?? null;
+  const outlines = carried?.outlines ?? [];
+  const out: number[] = [1, outlines.length];
+  for (const outline of outlines) pushOutline(out, outline);
+  const anchor = placement.anchor ?? { x: 0, z: 0 };
+  const footing = placement.shape?.footing;
+  if (footing !== undefined && footing.length > 0) {
+    out.push(1, footing.length / RECT_FLOATS);
+    for (let k = 0; k < footing.length; k += RECT_FLOATS) {
+      out.push(
+        (footing[k] ?? Number.NaN) + anchor.x,
+        (footing[k + 1] ?? Number.NaN) + anchor.z,
+        (footing[k + 2] ?? Number.NaN) + anchor.x,
+        (footing[k + 3] ?? Number.NaN) + anchor.z,
+      );
+    }
+  } else if (carried === null) {
+    const { box } = placement;
+    out.push(1, 1, box.minX, box.minZ, box.maxX, box.maxZ);
+  } else if (carried.bodyBox !== null) {
+    const box = carried.bodyBox;
+    out.push(
+      1,
+      1,
+      box[BODY_MIN_X] ?? Number.NaN,
+      box[BODY_MIN_Z] ?? Number.NaN,
+      box[BODY_MAX_X] ?? Number.NaN,
+      box[BODY_MAX_Z] ?? Number.NaN,
+    );
+  } else {
+    out.push(0);
+  }
+  return Float64Array.from(out);
+}
+
+function writeBody(runs: CarriedRuns): void {
+  const { geometry, disconnected } = runs;
+  const body = new Float64Array(geometry.length + 1 + disconnected.length);
+  body.set(geometry);
+  body[geometry.length] = disconnected.length / 2;
+  body.set(disconnected, geometry.length + 1);
+  runs.input.body = body;
+  runs.input.bodyRevision++;
+}
+
+function bindBody(runs: CarriedRuns, placement: PlanPlacement): void {
+  if (runs.bound) return;
+  runs.bound = true;
+  runs.geometry = bodyGeometry(placement);
+  writeBody(runs);
+}
+
+function connectionRefusals(
+  ctx: PlanRegionContext,
+  runs: CarriedRuns,
+  placement: PlanPlacement,
+  verdict: RunVerdict,
+): boolean {
+  const keeps = placement.keepsConnections ?? null;
+  if (keeps === null) return false;
+  const { edges } = ctx.seams;
+  let changed = false;
+  for (let k = 0; k < edges.length; k += SEAM_FLOATS) {
+    const seam = verdict.seams[k / SEAM_FLOATS];
+    if (seam === undefined || seam.verdict === RUN_CLEAR) continue;
+    const axis = edges[k] ?? 0;
+    for (const by of [seam.towardLow, seam.towardHigh]) {
+      if (!Number.isFinite(by)) continue;
+      const kept = axis === ALONG_X ? keeps(0, by) : keeps(by, 0);
+      if (kept) continue;
+      runs.disconnected.push(axis, by);
+      changed = true;
+    }
+  }
+  if (changed) writeBody(runs);
+  return changed;
+}
+
 export function placementRunVerdict(
   ctx: PlanRegionContext,
   placement: PlanPlacement,
 ): RunVerdict | null {
   const runs = runsOf(placement);
   if (runs === null) return null;
-  return runs.lookup?.verdict(runScene(ctx), NONE) ?? null;
+  bindBody(runs, placement);
+  const scene = runScene(ctx);
+  const verdict = runs.lookup?.verdict(scene, NONE) ?? null;
+  if (verdict === null) return null;
+  if (connectionRefusals(ctx, runs, placement, verdict)) {
+    return runs.lookup?.verdict(scene, NONE) ?? null;
+  }
+  return verdict;
 }
 
 function studs(count: number): string {
@@ -111,24 +227,6 @@ function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVe
   }
   const reach = `${subject} overhangs the tables: part of its outline is more than ${ctx.region.maxOverhangMm} mm past the edge of every table.`;
   return verdict.entirelyOff ? `${reach} It is entirely off the tables.` : reach;
-}
-
-function bodyKeeps(ctx: PlanRegionContext, runs: CarriedRuns, axis: number, by: number): boolean {
-  if (!Number.isFinite(by)) return false;
-  return runs.bodyKeeps?.(ctx.coverage, axis, by) ?? false;
-}
-
-function keptByBody(
-  ctx: PlanRegionContext,
-  runs: CarriedRuns,
-  axis: number,
-  seam: RunSeamVerdict,
-): RunSeamVerdict {
-  return {
-    verdict: seam.verdict,
-    towardLow: bodyKeeps(ctx, runs, axis, seam.towardLow) ? seam.towardLow : Number.NaN,
-    towardHigh: bodyKeeps(ctx, runs, axis, seam.towardHigh) ? seam.towardHigh : Number.NaN,
-  };
 }
 
 function moveClause(seam: RunSeamVerdict, low: string, high: string): string {
@@ -184,8 +282,6 @@ export function addRunIssues(
     if (seamAt < 0) out.push(off);
     else out.splice(seamAt, 0, off);
   }
-  const runs = runsOf(placement);
-  if (runs === null) return;
   const reported = own.filter((issue) => issue.rule === "trackSeam");
   const { edges, pairs, sides } = ctx.seams;
   const crossed: string[] = [];
@@ -201,7 +297,7 @@ export function addRunIssues(
     if (reported.some((issue) => issue.message.includes(pair))) continue;
     crossed.push(pair);
     undecided &&= seam.verdict === RUN_UNDECIDED;
-    clauses.push(moveClause(keptByBody(ctx, runs, edges[k] ?? 0, seam), side.low, side.high));
+    clauses.push(moveClause(seam, side.low, side.high));
   }
   if (crossed.length === 0) return;
   const moves =
@@ -247,7 +343,7 @@ export function encodeRunInput(
   input: RunFrameInput,
 ): Float64Array {
   const head = 1 + scene.tables.length + 1 + 1 + scene.seams.length + 1 + moves.length * 2;
-  const out = new Float64Array(head + input.frame.length + input.runs.length);
+  const out = new Float64Array(head + input.frame.length + input.runs.length + input.body.length);
   let at = 0;
   out[at++] = scene.tables.length / 4;
   out.set(scene.tables, at);
@@ -263,5 +359,6 @@ export function encodeRunInput(
   }
   out.set(input.frame, at);
   out.set(input.runs, at + input.frame.length);
+  out.set(input.body, at + input.frame.length + input.runs.length);
   return out;
 }

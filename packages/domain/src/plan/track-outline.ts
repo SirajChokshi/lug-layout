@@ -415,8 +415,8 @@ export class TrackOutline {
 
   constructor(
     readonly edges: OutlineEdges,
-    private readonly pose: Pose16,
-    private readonly ends: ReadonlyArray<Pose16>,
+    readonly pose: Pose16,
+    readonly ends: ReadonlyArray<Pose16>,
   ) {
     const heading = normalizeHeading16(pose.heading);
     this.xPower = heading % HALF_ORDER;

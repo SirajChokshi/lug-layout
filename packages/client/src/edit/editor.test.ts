@@ -45589,6 +45589,54 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
   });
 }, 120_000);
 
+it("warns while a moved selection of a user's own run-frame model would cross a table seam and overhang the tables", async () => {
+  const { editor, backend, container } = await startEditorImportingInThread();
+  const plans = container.get(PLAN_SERVICE);
+  const place = settledPlacer(editor, backend);
+  const spur = await importUserFile(
+    editor,
+    "my-seam-run-and-turned-spur.ldr",
+    await readFile(
+      new URL("../../../import/test-data/my-seam-run-and-turned-spur.ldr", import.meta.url),
+    ),
+  );
+  const planId = plans.createPlan({
+    name: "Tables",
+    roomWidthMm: 6000,
+    roomDepthMm: 6000,
+    originChunkX: -5,
+    originChunkZ: -5,
+  });
+  plans.activatePlan(planId);
+  plans.updatePlan(planId, { maxReachMm: 6000 });
+  for (const table of [
+    { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
+    { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
+    { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
+  ]) {
+    plans.drawTable(table);
+  }
+  await place(spur, 400, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  backend.aim(-300, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(-640, 0);
+  editor.selectDragMove(0, 0);
+  const moving = () => {
+    const { gesture } = editor.snapshot();
+    return gesture?.kind === "move" ? gesture.plan.map(({ kind }) => kind) : null;
+  };
+  await vi.waitFor(() => expect(moving()).toEqual(["trackOverhang", "seam"]), {
+    timeout: 60_000,
+  });
+  const detail = toolHints(editor.snapshot()).detail;
+  editor.cancelGesture();
+  expect(detail).toMatch(/would overhang the tables and stand across a table seam$/u);
+}, 240_000);
+
 it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
   const { editor, backend, container } = await startEditorImportingInThread();
   const plans = container.get(PLAN_SERVICE);
