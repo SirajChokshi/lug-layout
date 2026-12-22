@@ -1034,6 +1034,7 @@ const NOT_IN_COMBINED = -1;
 
 export interface TrackCarrier {
   readonly model: TrackOwner;
+  readonly layer: number;
   readonly held: number;
   readonly unverified: ReadonlyArray<TrackPartCount>;
   readonly unidentified: ReadonlyArray<TrackPartCount>;
@@ -1065,6 +1066,7 @@ export interface TrackJoinView {
   readonly yPlates: number;
   readonly headingRadians: number;
   readonly widthLdu: number | null;
+  readonly placements: readonly [number, number];
 }
 
 export interface TrackRouteView {
@@ -2470,6 +2472,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates: endYPlates[end] ?? GROUND_PLATES,
         headingRadians: (endHeading[end] ?? 0) * HEADING_RADIANS,
         widthLdu: this.trackWidthAt(placement, endConnector[end] ?? 0),
+        placements: [placement, endPlacement[partner] ?? 0],
       });
     }
     this.joinViews = { graph: this.graph, joins };
@@ -6566,6 +6569,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   pieceLayer(placement: number): number {
     return this.layout.layer(placement);
+  }
+
+  placementLayer(placement: number): number {
+    const laid = this.layout.count;
+    if (placement < laid) return this.layout.layer(placement);
+    const carrier = this.carriers[this.heldCarrier[placement - laid] ?? -1];
+    return carrier?.layer ?? BASE_LAYER_ID;
   }
 
   pieceGroup(placement: number): number | null {

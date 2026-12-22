@@ -356,6 +356,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  layersChanged(): void;
   resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
@@ -780,6 +781,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
   ) {
     this.smartOn = smartStore.load();
+    this.endMarkers.setLayers(layers.table());
   }
 
   setSmart(on: boolean): void {
@@ -1756,6 +1758,16 @@ export class TrackEditSession implements ITrackEditSession {
 
   clearEnds(): void {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
+  }
+
+  layersChanged(): void {
+    const track = this.trackWorld.drawing();
+    if (!track) return;
+    if (!this.endMarkers.layersChanged(track, this.layers.table())) {
+      this.showTrackEnds(NO_ENDS, NO_ENDS);
+      return;
+    }
+    this.backend.setTrackEnds(this.endMarkers.shownEnds(), this.endMarkers.shownJoins());
   }
 
   resetWorld(): void {
