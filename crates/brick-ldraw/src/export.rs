@@ -872,6 +872,266 @@ fn ensure_extension(name: &str, fallback: &str) -> String {
     }
 }
 
+const EDGE_COLOR: u32 = 24;
+const SUBFILE_NUMBERS: usize = 12;
+const SUBFILE_REFERENCE_TOKEN: usize = 14;
+const PIECE_LINE_END: &str = "\n";
+
+struct PieceSection {
+    name: Option<String>,
+    lines: Vec<String>,
+}
+
+fn carries_frame_origin(lines: &[String]) -> bool {
+    lines.iter().any(|line| {
+        let mut tokens = line.split_whitespace();
+        tokens.next() == Some("0")
+            && ["!BRR", "FRAME", "ORIGIN"]
+                .iter()
+                .all(|word| tokens.next() == Some(*word))
+            && tokens.next().is_none()
+    })
+}
+
+fn piece_sections(text: &str) -> Vec<PieceSection> {
+    let mut sections: Vec<PieceSection> = Vec::new();
+    for line in source_lines(text) {
+        let name = file_meta_name(line);
+        if name.is_some() || sections.is_empty() {
+            sections.push(PieceSection {
+                name,
+                lines: Vec::new(),
+            });
+        }
+        if let Some(section) = sections.last_mut() {
+            section.lines.push(line.to_owned());
+        }
+    }
+    sections
+}
+
+fn body_of(section: &PieceSection) -> &[String] {
+    if section.name.is_some() {
+        section.lines.get(1..).unwrap_or_default()
+    } else {
+        &section.lines
+    }
+}
+
+fn raw_reference(line: &str) -> Option<&str> {
+    let mut seen = 0;
+    let mut in_token = false;
+    for (at, character) in line.char_indices() {
+        if character.is_whitespace() {
+            in_token = false;
+        } else if !in_token {
+            in_token = true;
+            if seen == SUBFILE_REFERENCE_TOKEN {
+                return Some(line[at..].trim_end());
+            }
+            seen += 1;
+        }
+    }
+    None
+}
+
+fn inherited_colour(child: u32, parent: u32) -> u32 {
+    if child == INHERITED_COLOR {
+        parent
+    } else {
+        child
+    }
+}
+
+fn moved_geometry(line: &str, parent: &Affine, colour: u32) -> Result<String, String> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let [kind, own, points @ ..] = tokens.as_slice() else {
+        return Ok(line.to_owned());
+    };
+    let own_colour = parse_color(own).unwrap_or(INHERITED_COLOR);
+    let own_colour = if own_colour == EDGE_COLOR {
+        own_colour
+    } else {
+        inherited_colour(own_colour, colour)
+    };
+    let mut out = vec![(*kind).to_owned(), colour_text(own_colour)];
+    for point in points.chunks(3) {
+        let [x, y, z] = point else {
+            return Ok(line.to_owned());
+        };
+        let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else {
+            return Ok(line.to_owned());
+        };
+        for value in parent.apply([x, y, z]) {
+            out.push(ldraw_number(value)?);
+        }
+    }
+    Ok(out.join(" "))
+}
+
+fn moved_subfile(line: &str, parent: &Affine, colour: u32) -> Result<String, String> {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let Some(reference) = raw_reference(line) else {
+        return Ok(line.to_owned());
+    };
+    let own = tokens
+        .get(1)
+        .and_then(|token| parse_color(token))
+        .unwrap_or(INHERITED_COLOR);
+    let own = inherited_colour(own, colour);
+    if *parent == Affine::IDENTITY {
+        let mut out: Vec<String> = tokens[..SUBFILE_REFERENCE_TOKEN]
+            .iter()
+            .map(|token| (*token).to_owned())
+            .collect();
+        if let Some(slot) = out.get_mut(1) {
+            *slot = colour_text(own);
+        }
+        return Ok(format!("{} {reference}", out.join(" ")));
+    }
+    let numbers = tokens
+        .iter()
+        .skip(2)
+        .take(SUBFILE_NUMBERS)
+        .map(|token| token.parse::<f64>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| format!("{line} has no LDraw matrix"))?;
+    let mut rotation = [0.0; 9];
+    rotation.copy_from_slice(&numbers[3..]);
+    let child = Affine::from_ldraw([numbers[0], numbers[1], numbers[2]], rotation);
+    let m = parent.then(&child).m;
+    let written = [
+        m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
+    ]
+    .into_iter()
+    .map(ldraw_number)
+    .collect::<Result<Vec<_>, _>>()?;
+    Ok(format!(
+        "1 {} {} {reference}",
+        colour_text(own),
+        written.join(" ")
+    ))
+}
+
+fn subfile_matrix(line: &str) -> Option<(Affine, u32, String)> {
+    match parse(line).lines.as_slice() {
+        [Line::Subfile {
+            color,
+            matrix,
+            reference,
+            ..
+        }] => Some((*matrix, *color, reference.clone())),
+        _ => None,
+    }
+}
+
+fn draws_line(line: &str) -> bool {
+    matches!(
+        line.split_whitespace().next(),
+        Some("1" | "2" | "3" | "4" | "5")
+    )
+}
+
+struct PieceFrames<'a> {
+    sections: &'a [PieceSection],
+    index: HashMap<String, usize>,
+}
+
+impl PieceFrames<'_> {
+    fn framed(&self, reference: &str) -> Option<usize> {
+        let at = *self.index.get(reference)?;
+        let section = &self.sections[at];
+        let name = section.name.as_deref()?;
+        (!is_part_section(name) && carries_frame_origin(body_of(section))).then_some(at)
+    }
+
+    fn lifted_lines(
+        &self,
+        lines: &[String],
+        parent: &Affine,
+        colour: u32,
+        path: &mut Vec<usize>,
+    ) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for line in lines {
+            let child = subfile_matrix(line)
+                .and_then(|(matrix, own, reference)| Some((matrix, own, self.framed(&reference)?)));
+            match child {
+                Some((matrix, own, child)) if !path.contains(&child) => {
+                    path.push(child);
+                    out.extend(self.lifted_lines(
+                        body_of(&self.sections[child]),
+                        &parent.then(&matrix),
+                        inherited_colour(own, colour),
+                        path,
+                    )?);
+                    path.pop();
+                }
+                _ => match line.split_whitespace().next() {
+                    Some("1") => out.push(moved_subfile(line, parent, colour)?),
+                    Some("2" | "3" | "4" | "5") => out.push(moved_geometry(line, parent, colour)?),
+                    _ if line.split_whitespace().nth(1) == Some("!COLOUR") => {
+                        out.push(line.clone())
+                    }
+                    _ => {}
+                },
+            }
+        }
+        Ok(out)
+    }
+}
+
+pub fn lift_layout_frames(text: &str) -> Result<String, String> {
+    let sections = piece_sections(text);
+    let Some(main) = sections.first() else {
+        return Ok(text.to_owned());
+    };
+    let mut index = HashMap::new();
+    for (at, section) in sections.iter().enumerate().skip(1) {
+        if let Some(name) = &section.name {
+            index.entry(normalize_reference(name)).or_insert(at);
+        }
+    }
+    let frames = PieceFrames {
+        sections: &sections,
+        index,
+    };
+    let body = body_of(main);
+    let drawing: Vec<&String> = body.iter().filter(|line| draws_line(line)).collect();
+    let only_framed = match drawing.as_slice() {
+        [only] => subfile_matrix(only).and_then(|(_, _, reference)| frames.framed(&reference)),
+        _ => None,
+    };
+    let main_framed = carries_frame_origin(body);
+    if only_framed.is_none() && !main_framed {
+        return Ok(text.to_owned());
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(name) = &main.name {
+        out.push(format!("0 FILE {name}"));
+    }
+    if !main_framed {
+        out.push(FRAME_ORIGIN.to_owned());
+    }
+    let mut path: Vec<usize> = Vec::new();
+    for line in body {
+        if draws_line(line) {
+            out.extend(frames.lifted_lines(
+                std::slice::from_ref(line),
+                &Affine::IDENTITY,
+                INHERITED_COLOR,
+                &mut path,
+            )?);
+        } else {
+            out.push(line.clone());
+        }
+    }
+    for section in sections.iter().skip(1) {
+        out.extend(section.lines.iter().cloned());
+    }
+    Ok(out.join(PIECE_LINE_END))
+}
+
 pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, String> {
     let colours = Colours::of(layout)?;
     let ids = LibraryIds::of(layout, library);
@@ -997,4 +1257,45 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
     let mut text = lines.join(LINE_END);
     text.push_str(LINE_END);
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lift_layout_frames;
+
+    #[test]
+    fn a_framed_layer_and_the_framed_models_in_it_become_the_pieces_main_file() {
+        let piece = [
+            "0 FILE yard.ldr",
+            "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+            "0 FILE Upper.ldr",
+            "0 !BRR FRAME ORIGIN",
+            "1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr",
+            "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 plain.ldr",
+            "0 FILE my-frame.ldr",
+            "0 !BRR FRAME ORIGIN",
+            "1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+            "0 FILE plain.ldr",
+            "1 16 0.1 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        ]
+        .join("\n");
+        let lifted = lift_layout_frames(&piece).unwrap();
+        let main: Vec<&str> = lifted.lines().take(4).collect();
+        assert_eq!(
+            main,
+            [
+                "0 FILE yard.ldr",
+                "0 !BRR FRAME ORIGIN",
+                "1 2 99.8 0 -39.75 0 0 -1 0 1 0 1 0 0 3001.dat",
+                "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 plain.ldr",
+            ]
+        );
+        assert!(lifted.contains("0 FILE plain.ldr\n1 16 0.1 0 0 1 0 0 0 1 0 0 0 1 3001.dat"));
+    }
+
+    #[test]
+    fn a_piece_without_frames_is_left_as_it_was() {
+        let piece = "0 FILE yard.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr\n0 FILE Upper.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        assert_eq!(lift_layout_frames(piece).unwrap(), piece);
+    }
 }

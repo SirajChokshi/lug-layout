@@ -2236,6 +2236,7 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
   v.strictObject({ op: v.literal("writeLayout") }),
+  v.strictObject({ op: v.literal("liftLayoutFrames") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("compile"),

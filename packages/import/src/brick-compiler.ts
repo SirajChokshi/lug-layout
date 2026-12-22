@@ -581,6 +581,17 @@ export class BrickCompiler {
       .text;
   }
 
+  liftLayoutFrames(text: string): string {
+    const { header } = this.call(
+      { op: "liftLayoutFrames" },
+      { [SEGMENT.source]: utf8.encode(text) },
+    );
+    return decodedOrThrow(
+      decode(CompilerReplies.liftLayoutFrames, header),
+      "brick-compile liftLayoutFrames",
+    ).text;
+  }
+
   readStudio(io: Uint8Array): StudioRead {
     const { header } = this.call({ op: "readStudio" }, { [SEGMENT.io]: io });
     return decodedOrThrow(decode(CompilerReplies.readStudio, header), "brick-compile readStudio");

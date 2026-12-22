@@ -20,6 +20,7 @@ export const CompilerReplies = {
   readBlueBrick: BlueBrickRead,
   relayBlueBrick: BlueBrickRelayed,
   writeLayout: CompilerLayoutWritten,
+  liftLayoutFrames: CompilerLayoutWritten,
   compile: CompilerCompile,
   bakeNeeds: CompilerBakeNeeds,
   bake: CompilerBake,

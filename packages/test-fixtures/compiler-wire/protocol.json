@@ -500,6 +500,19 @@
     "compile request.segments.source[]: number",
     "compile request.segments: object",
     "compile request: object",
+    "liftLayoutFrames request.library.absent: array",
+    "liftLayoutFrames request.library.files: array",
+    "liftLayoutFrames request.library.key: string",
+    "liftLayoutFrames request.library: object",
+    "liftLayoutFrames request.request.op: string",
+    "liftLayoutFrames request.request: object",
+    "liftLayoutFrames request.segments.source: array",
+    "liftLayoutFrames request.segments.source[]: number",
+    "liftLayoutFrames request.segments: object",
+    "liftLayoutFrames request: object",
+    "liftLayoutFrames written reply.status: string",
+    "liftLayoutFrames written reply.text: string",
+    "liftLayoutFrames written reply: object",
     "readBlueBrick read reply.map.issues: array",
     "readBlueBrick read reply.map.issues[].end: string",
     "readBlueBrick read reply.map.issues[].from.brick: number",
@@ -1236,5 +1249,5 @@
     "writeLayout written reply.text: string",
     "writeLayout written reply: object"
   ],
-  "protocol": 19
+  "protocol": 20
 }

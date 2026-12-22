@@ -818,6 +818,25 @@ fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("write-layout-error", &compiler, &refused);
+    let piece = [
+        "0 FILE yard.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+        "0 FILE Upper.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr",
+        "0 FILE my-frame.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+    ]
+    .join("\n");
+    let lifted = compiler.call(
+        &json!({ "op": "liftLayoutFrames" }),
+        &[(wire::segment::SOURCE, piece.into_bytes())],
+        None,
+    );
+    assert_eq!(lifted.status(), "written", "{}", lifted.header);
+    corpus.record("lift-layout-frames", &compiler, &lifted);
 }
 
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";

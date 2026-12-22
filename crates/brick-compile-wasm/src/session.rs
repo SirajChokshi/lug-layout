@@ -198,6 +198,10 @@ impl Session {
                 write_layout(&layout, &self.library.loaded_paths())
                     .map(|text| Reply::LayoutWritten { text })
             }
+            Operation::LiftLayoutFrames {} => {
+                brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
+                    .map(|text| Reply::LayoutWritten { text })
+            }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },

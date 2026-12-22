@@ -73,6 +73,7 @@ pub enum Operation {
     ReadStudio {},
     ReadBlueBrick {},
     WriteLayout {},
+    LiftLayoutFrames {},
     RelayBlueBrick {
         query: RelayQuery,
     },
