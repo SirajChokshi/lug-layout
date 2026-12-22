@@ -129,6 +129,6 @@ test("a train or a user's own wagons dropped away from the track is refused as n
   }
   await page.screenshot({ path: test.info().outputPath("train-away-refused.png") });
 
-  await editor.placeAt(wagons.item, LOCOMOTIVE_AT);
-  expect(await editor.trainsOnRails()).toBe(1);
+  await editor.placeAt(LOCOMOTIVE, LOCOMOTIVE_AT);
+  await expect.poll(() => editor.trainsOnRails()).toBe(1);
 });
