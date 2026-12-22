@@ -17,20 +17,22 @@ async function closeWorlds(page: Page, how: "Escape" | "Close"): Promise<void> {
   await expect(worlds).toHaveCount(0);
 }
 
-test("the Worlds dialog gives focus back to the File menu when Esc or Close closes it, whether New world or Open opened it", async ({
+test("the Worlds dialog gives focus back to the File menu when Esc or Close closes it after a keyboard pick, and to the layout after a mouse pick", async ({
   page,
 }) => {
   await EditorPage.open(page);
   const file = page.locator(".menubar .menu-button", { hasText: "File" });
 
-  await chooseFromFileMenu(page, "new-world");
+  await file.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Worlds" }).getByLabel("New world")).toBeFocused();
   await closeWorlds(page, "Escape");
   await expect(file).toBeFocused();
 
   await chooseFromFileMenu(page, "open-world");
   await closeWorlds(page, "Close");
-  await expect(file).toBeFocused();
+  await expect(page.locator("#layout")).toBeFocused();
 });
 
 test("the File menu opens from the keyboard and moves by arrows, Home, End and a letter, and Esc closes it back to File", async ({

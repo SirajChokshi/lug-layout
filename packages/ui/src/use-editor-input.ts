@@ -63,6 +63,11 @@ function keyFocus(target: EventTarget | null, origin: FocusOrigin): KeyFocus {
   return role === null ? LAYOUT_FOCUS : { kind: "control", role, origin, inDialog };
 }
 
+function popupOf(control: Element): Element | null {
+  const id = control.getAttribute("aria-controls");
+  return id === null ? null : document.getElementById(id);
+}
+
 const FOCUS_ORIGINS = new WeakMap<Element, FocusOrigin>();
 
 export function focusedByPointer(element: Element): boolean {
@@ -96,7 +101,7 @@ class FocusOrigins {
   private pressedOn(target: Element): boolean {
     const pressed = this.pressed;
     if (pressed === null) return false;
-    if (target.contains(pressed)) return true;
+    if (target.contains(pressed) || popupOf(target)?.contains(pressed) === true) return true;
     const label = pressed instanceof Element ? pressed.closest("label") : null;
     return label !== null && label.control === target;
   }

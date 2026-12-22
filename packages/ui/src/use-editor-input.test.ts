@@ -20,6 +20,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
+import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
@@ -231,6 +232,33 @@ describe("editor keys and focused controls", () => {
       checkboxEnter: 0,
       checkboxSpace: 0,
     });
+  });
+
+  it("gives Space and Enter back to the layout after a menu item is picked with the mouse, though focus returns to the menu's button", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const picked: string[] = [];
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(Menu, {
+          key: "zoom",
+          label: "Zoom",
+          items: [{ action: "zoom-in", label: "Zoom in", onSelect: () => picked.push("zoom-in") }],
+        }),
+      ),
+    );
+    const zoom = screen.getByRole("button", { name: "Zoom" });
+    await user.click(zoom);
+    await user.click(screen.getByRole("menuitem", { name: "Zoom in" }));
+
+    expect({
+      picked,
+      focusBack: document.activeElement === zoom,
+      spaceToLayout: press(zoom, " "),
+      enterRefusals: refusalsFrom(made.outcomes, zoom, "Enter"),
+    }).toEqual({ picked: ["zoom-in"], focusBack: true, spaceToLayout: true, enterRefusals: 1 });
   });
 
   it("gives Space, Enter and arrows back to the layout after a control is clicked, so the clicked button never fires again", async () => {
