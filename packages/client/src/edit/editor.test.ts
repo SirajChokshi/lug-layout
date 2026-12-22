@@ -9596,6 +9596,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       names: NO_PART_NAMES,
     }),
     bomRevision: () => 0,
+    placedPartsRevision: () => 0,
     itemParts: async () => null,
   };
 

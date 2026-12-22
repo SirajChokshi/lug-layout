@@ -313,6 +313,10 @@ class BaseplateWorld implements IEditedWorld {
     return null;
   }
 
+  placedPartsRevision(): number {
+    return this.bomRevision();
+  }
+
   bomRevision(): number {
     return 0;
   }

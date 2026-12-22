@@ -3604,6 +3604,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private placedRevision = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -5370,6 +5371,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private layoutChanged(): void {
     this.partsRevision++;
+    this.placedRevision++;
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
@@ -5386,6 +5388,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private forgetLayout(): void {
     this.partsRevision++;
+    this.placedRevision++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
@@ -10814,6 +10817,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private refreshTrains(): void {
     this.partsRevision++;
+    this.placedRevision++;
     const members = this.selection.members;
     if (members.every((member) => member.kind === "train")) {
       const standing = members.filter(
@@ -11675,6 +11679,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   bomRevision(): number {
     return this.partsRevision;
+  }
+
+  placedPartsRevision(): number {
+    return this.placedRevision;
   }
 
   async itemParts(itemId: string): Promise<ItemParts | null> {

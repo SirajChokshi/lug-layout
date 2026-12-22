@@ -270,7 +270,7 @@ export function partsBudgetAfter(
         }
         const missing = line.quantity - take(stock, budget, line.quantity);
         if (!budget.stickerSheet) toBuy += missing;
-        else if (missing > 0 && !sheetsToBuy.has(budget.key)) {
+        else if (missing > 0 && !left.sheets.has(budget.key) && !sheetsToBuy.has(budget.key)) {
           sheetsToBuy.add(budget.key);
           toBuy += ONE_SHEET;
         }

@@ -85,7 +85,7 @@ export function LibraryBudgetProvider({
   const { owned } = useOwnedParts(ownedParts);
   const revision = useSyncExternalStore(
     (listener) => editor.subscribe(listener),
-    () => editor.bomRevision(),
+    () => editor.placedPartsRevision(),
   );
   const cache = useMemo<ItemPartsCache>(
     () => ({ editor, catalog, trackTools, known: new Map() }),
@@ -98,7 +98,7 @@ export function LibraryBudgetProvider({
     service.libraryBudget(cache.editor, owned).then(
       (budget) =>
         current &&
-        revision === cache.editor.bomRevision() &&
+        revision === cache.editor.placedPartsRevision() &&
         setLoaded(cachedBudget(budget, cache)),
       () => undefined,
     );

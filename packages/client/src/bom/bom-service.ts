@@ -199,6 +199,7 @@ export interface ItemParts {
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(): number;
+  placedPartsRevision(): number;
   itemParts(itemId: string): Promise<ItemParts | null>;
 }
 
@@ -500,13 +501,7 @@ export class BomService implements IBomService {
     const input = source.bomInput({ kind: "world" });
     const { crosswalk } = await this.crosswalkOf(input.lod);
     const { lines } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
-    const unloaded = input.unloaded.map((line) => ({
-      part: line.ref,
-      ldrawColor: line.ldrawColor,
-      quantity: line.quantity,
-    }));
-    const used = resolveLines([...lines, ...unloaded], crosswalk);
-    const budget = partsBudgetAfter(used, crosswalk, owned);
+    const budget = partsBudgetAfter(resolveLines(lines, crosswalk), crosswalk, owned);
     return {
       itemParts: async (itemId) => {
         const item = await source.itemParts(itemId);
