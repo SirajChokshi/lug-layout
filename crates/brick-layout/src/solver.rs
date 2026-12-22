@@ -9,8 +9,8 @@ use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::sparse::{
-    MateRow, PartnerFilter, SparseConnector, SparseError, SparseFinder, SparsePose, SparseWindow,
-    WalkProgress,
+    MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, SparsePose,
+    SparseWindow, WalkProgress,
 };
 use crate::stud_lattice::{
     MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
@@ -201,6 +201,13 @@ pub enum Withdrawing {
     Afresh,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeamJoins {
+    pub owner: i32,
+    pub met: u32,
+    pub places: u32,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum MateRun<'a> {
     Studs(&'a [StudMate]),
@@ -381,6 +388,8 @@ struct Scratch {
     rows: Vec<MateRow>,
     levels: Vec<(QuarterTurn, i32)>,
     walked: Vec<[i32; 4]>,
+    pairs: Vec<SeamPair>,
+    sites: Vec<(i32, bool, u8, [i32; 2], bool)>,
 }
 
 pub struct ConnectionSolver {
@@ -783,6 +792,67 @@ impl ConnectionSolver {
             };
         }
         Ok(true)
+    }
+
+    pub fn seam(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        except: Option<i32>,
+        out: &mut Vec<SeamJoins>,
+    ) -> Result<(), SolverError> {
+        self.restore()?;
+        let Self {
+            families,
+            mates,
+            scratch,
+            ..
+        } = self;
+        out.clear();
+        scratch.sites.clear();
+        let male = |class: u32| {
+            mates
+                .member(class)
+                .is_some_and(|(_, gender)| gender == Gender::Male)
+        };
+        for family in families.iter_mut() {
+            let Family::Sparse(sparse) = family else {
+                continue;
+            };
+            sparse.seam(part, sparse_pose(pose), except, &mut scratch.pairs)?;
+            for pair in &scratch.pairs {
+                let (held, axis, at) = if male(pair.class) {
+                    (true, pair.axis, pair.at)
+                } else if male(pair.partner_class) {
+                    (false, pair.axis ^ 1, pair.partner_at)
+                } else {
+                    continue;
+                };
+                let along = usize::from(axis >> 1);
+                let met = (0..3).all(|k| k == along || pair.at[k] == pair.partner_at[k]);
+                let line = [at[1], at[2 - along]];
+                scratch.sites.push((pair.owner, held, axis, line, met));
+            }
+        }
+        scratch.sites.sort_unstable();
+        let site = |k: usize| scratch.sites.get(k).map(|&(o, h, a, l, _)| (o, h, a, l));
+        for (k, &(owner, _, _, _, met)) in scratch.sites.iter().enumerate() {
+            if site(k + 1) == site(k) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(joins) if joins.owner == owner => {
+                    joins.places += 1;
+                    joins.met += u32::from(met);
+                }
+                _ => out.push(SeamJoins {
+                    owner,
+                    met: u32::from(met),
+                    places: 1,
+                }),
+            }
+        }
+        Ok(())
     }
 }
 

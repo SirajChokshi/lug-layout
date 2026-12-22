@@ -17,11 +17,11 @@ pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, Sup
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use kit::{Frame, KitFrames, HEADINGS};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
-pub use miss::{end_miss, fit_miss, EndAt, EndMiss, FitMiss};
+pub use miss::{end_gap, end_miss, fit_miss, EndAt, EndGap, EndMiss, FitMiss};
 #[cfg(feature = "layout")]
 pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+    SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use wide::{Position, WidePose};
 
