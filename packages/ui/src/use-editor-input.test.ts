@@ -2,6 +2,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   INPUT_CONTROLLER,
+  OUTCOMES,
   mainThreadModules,
   PALETTE,
   PANEL_LAYOUT,
@@ -9,6 +10,7 @@ import {
   SHOWCASE,
   type EditorOptions,
   type InputShell,
+  type IOutcomes,
   type ShellCommandId,
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -48,6 +50,7 @@ function services() {
     showcase: container.get(SHOWCASE),
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
+    outcomes: container.get(OUTCOMES),
   };
 }
 
@@ -63,11 +66,13 @@ function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
 function Layout({
   onShellCommand = () => {},
   children = null,
+  made = services(),
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
   readonly children?: ReactNode;
+  readonly made?: ReturnType<typeof services>;
 }) {
-  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = services();
+  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = made;
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -126,6 +131,25 @@ function byRole(role: string, name: string): HTMLElement {
   return screen.getByRole(role, { name });
 }
 
+function refusalsFrom(outcomes: IOutcomes, target: HTMLElement, key: string): number {
+  const before = outcomes.recent().length;
+  press(target, key);
+  return outcomes.recent().length - before;
+}
+
+const MENU_ITEMS = [
+  createElement(
+    "button",
+    { key: "scroll", type: "button", role: "menuitemradio", "aria-checked": false },
+    "Scroll: Pan",
+  ),
+  createElement(
+    "button",
+    { key: "edges", type: "button", role: "menuitemcheckbox", "aria-checked": false },
+    "Show edges",
+  ),
+];
+
 const CONTROLS = [
   createElement("button", { key: "go", type: "button" }, "Go"),
   createElement("input", { key: "follow", type: "checkbox", "aria-label": "Follow" }),
@@ -181,6 +205,31 @@ describe("editor keys and focused controls", () => {
       throttleArrow: false,
       aboutEnter: false,
       aboutSpace: true,
+    });
+  });
+
+  it("leaves Enter and Space to a focused menu item of any kind, so choosing a tool or a scroll setting from a menu by keyboard never reaches an editor command, as Enter on the layout does", () => {
+    const made = services();
+    render(createElement(Layout, { made }, MENU_ITEMS));
+    const scroll = byRole("menuitemradio", "Scroll: Pan");
+    const edges = byRole("menuitemcheckbox", "Show edges");
+    const refused = (target: HTMLElement, key: string): number => {
+      target.focus();
+      return refusalsFrom(made.outcomes, target, key);
+    };
+
+    expect({
+      layoutEnter: refusalsFrom(made.outcomes, canvas(), "Enter"),
+      radioEnter: refused(scroll, "Enter"),
+      radioSpace: refused(scroll, " "),
+      checkboxEnter: refused(edges, "Enter"),
+      checkboxSpace: refused(edges, " "),
+    }).toEqual({
+      layoutEnter: 1,
+      radioEnter: 0,
+      radioSpace: 0,
+      checkboxEnter: 0,
+      checkboxSpace: 0,
     });
   });
 
