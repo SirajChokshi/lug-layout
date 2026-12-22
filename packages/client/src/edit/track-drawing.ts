@@ -317,30 +317,6 @@ type PieceFrame = Pick<PlacementPose, "x" | "z" | "rot" | "yPlates">;
 
 const ORIGIN_FRAME: PieceFrame = { x: 0, z: 0, rot: 0, yPlates: 0 };
 
-const ENTRY_OFFSET_STRIDE = ZETA16_COEFFICIENT_COUNT + 1;
-const entryOffsetTables = new WeakMap<MoveFrame, Float64Array>();
-
-function entryOffsets(frame: MoveFrame): Float64Array {
-  const known = entryOffsetTables.get(frame);
-  if (known) return known;
-  const { piece, from } = frame.move;
-  const entry = piece.connectors[from];
-  if (!entry) throw new RangeError(`${piece.id} has no connector ${from}`);
-  const table = new Float64Array(ZETA16_ORDER * ENTRY_OFFSET_STRIDE);
-  for (let heading = 0; heading < ZETA16_ORDER; heading++) {
-    const placed = normalizeHeading16(heading + HALF_TURN_16 - entry.heading);
-    const at = heading * ENTRY_OFFSET_STRIDE;
-    writeZeta16Numbers(
-      subtractZeta16(ZETA16_ZERO, rotateZeta16(entry.position, placed)),
-      table,
-      at,
-    );
-    table[at + ZETA16_COEFFICIENT_COUNT] = placed;
-  }
-  entryOffsetTables.set(frame, table);
-  return table;
-}
-
 export function brushVariantKey(brush: string, color: number): string {
   return `${brush}${BRUSH_COLOR_MARK}${color}`;
 }
@@ -2816,26 +2792,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private clearedBlock(field: DragField, yPlates: number): void {
     if (!this.modelMeets || field.support.clears) return;
-    const shift = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-    const scratch = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-    const studs = new Float64Array(2);
-    field.support.clears = (blocker, frame, end, skips) => {
-      const table = entryOffsets(frame);
-      const at = normalizeHeading16(end.heading) * ENTRY_OFFSET_STRIDE;
-      for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) shift[k] = table[at + k] ?? 0;
-      zeta16StudsInto(end.position, shift, scratch, studs);
-      const heading = table[at + ZETA16_COEFFICIENT_COUNT] ?? 0;
-      return this.clearsModel(
+    field.support.clears = (blocker, frame, xStuds, zStuds, heading, skips) =>
+      this.clearsModel(
         field,
         blocker,
         this.movePart(frame.move),
-        studs[0] ?? 0,
-        studs[1] ?? 0,
+        xStuds,
+        zStuds,
         heading,
         yPlates,
         skips,
       );
-    };
   }
 
   private clearsModel(

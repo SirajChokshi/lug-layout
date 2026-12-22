@@ -17,23 +17,17 @@ import {
 
 const LATTICE_ENDS_OF_A_SEATED_BODY = 2;
 
-export interface TrackPieceDef {
-  readonly id: string;
-  readonly connectors: ReadonlyArray<Pose16>;
-}
+export type TrackPieceDef = { readonly id: string; readonly connectors: ReadonlyArray<Pose16> };
 
-export interface TrackMove {
+export type TrackMove = {
   readonly piece: TrackPieceDef;
   readonly from: number;
   readonly to: number;
   readonly delta: Zeta16;
   readonly turn: number;
-}
+};
 
-export interface PlacedPiece {
-  readonly piece: TrackPieceDef;
-  readonly placement: Pose16;
-}
+export type PlacedPiece = { readonly piece: TrackPieceDef; readonly placement: Pose16 };
 
 function connector(piece: TrackPieceDef, index: number): Pose16 {
   const c = piece.connectors[index];

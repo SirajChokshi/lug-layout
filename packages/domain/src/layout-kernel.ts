@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 26;
+export const LAYOUT_PROTOCOL = 38;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -1866,17 +1866,6 @@ export class LayoutKernel {
   closureBlocker(): number {
     return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
   }
-
-  closureEnd(start: Pose16, query: Int32Array): Pose16 {
-    const { end } = this;
-    for (let k = 0; k < end.position.length; k++)
-      end.position[k] =
-        (start.position[k] ?? 0n) + BigInt(query[SUPPORT_QUERY_COEFFICIENTS + k] ?? 0);
-    end.heading = query[SUPPORT_QUERY_HEADING] ?? 0;
-    return end as unknown as Pose16;
-  }
-
-  private readonly end = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
 
   closureAnswer(
     handle: number,

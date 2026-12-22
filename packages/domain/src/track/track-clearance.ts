@@ -1,27 +1,33 @@
 import {
   CHUNK_LDU,
+  HALF_TURN_16,
+  addZeta16,
+  pose16,
+  zeta16,
   STUD_LDU,
+  ZETA16_COEFFICIENT_COUNT as N,
   ZETA16_ORDER,
   assertChunkInRange,
+  normalizeHeading16,
+  writeZeta16Numbers,
+  zeta16StudsInto,
   zeta16ToStuds,
   type Pose16,
   planeHypotInto,
 } from "@brr/math";
+import type { TrackMove } from "./track-pose.ts";
 
 const OUTLINE_POINT_FLOATS = 2;
 export const OUTLINE_BOX_FLOATS = 4;
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const REPRESENTATION_LDU = 1e-6;
 
-export interface PlacementFrame {
-  readonly xLdu: number;
-  readonly zLdu: number;
-}
+export type PlacementFrame = { readonly xLdu: number; readonly zLdu: number };
 
-export interface TrackOutlineSource {
+export type TrackOutlineSource = {
   readonly footprints: ArrayLike<number>;
   readonly hull?: ArrayLike<number>;
-}
+};
 
 const FOOTPRINT_FLOATS = 4;
 const MIN_POLYGON_FLOATS = 3 * OUTLINE_POINT_FLOATS;
@@ -46,23 +52,18 @@ function clipped(polygon: ReadonlyArray<number>, a: number, b: number, d: number
   return out;
 }
 
-function clippedInto(
-  polygon: ArrayLike<number>,
-  polygonFloats: number,
-  plane: Float64Array,
-  out: Float64Array,
-): number {
+function clippedInto(poly: ArrayLike<number>, n: number, plane: Float64Array, out: Float64Array) {
   const a = plane[0] ?? 0;
   const b = plane[1] ?? 0;
   const d = plane[2] ?? 0;
   let written = 0;
-  const count = polygonFloats / OUTLINE_POINT_FLOATS;
+  const count = n / OUTLINE_POINT_FLOATS;
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count;
-    const px = polygon[2 * i] ?? 0;
-    const pz = polygon[2 * i + 1] ?? 0;
-    const qx = polygon[2 * j] ?? 0;
-    const qz = polygon[2 * j + 1] ?? 0;
+    const px = poly[2 * i] ?? 0;
+    const pz = poly[2 * i + 1] ?? 0;
+    const qx = poly[2 * j] ?? 0;
+    const qz = poly[2 * j + 1] ?? 0;
     const pInside = d - (a * px + b * pz);
     const qInside = d - (a * qx + b * qz);
     if (pInside >= 0) {
@@ -107,19 +108,8 @@ export function footprintOutline(shape: TrackOutlineSource, frame: PlacementFram
   return translated(polygon, frame);
 }
 
-export function rotateOutline(
-  outline: Float64Array,
-  headingSteps: number,
-  offsetX: number,
-  offsetZ: number,
-): Float64Array {
-  return rotateOutlineInto(
-    outline,
-    headingSteps,
-    offsetX,
-    offsetZ,
-    new Float64Array(outline.length),
-  );
+export function rotateOutline(o: Float64Array, h: number, x: number, z: number): Float64Array {
+  return rotateOutlineInto(o, h, x, z, new Float64Array(o.length));
 }
 
 const OFFSET_SCRATCH = new Float64Array(OUTLINE_POINT_FLOATS);
@@ -185,11 +175,7 @@ export function placedOutline(outline: Float64Array, placement: Pose16): Float64
   return placedOutlineInto(outline, placement, new Float64Array(outline.length));
 }
 
-export function placedOutlineInto(
-  outline: Float64Array,
-  placement: Pose16,
-  out: Float64Array,
-): Float64Array {
+export function placedOutlineInto(outline: Float64Array, placement: Pose16, out: Float64Array) {
   const at = poseLdu(placement);
   return rotateOutlineInto(outline, placement.heading, at.x, at.z, out);
 }
@@ -265,16 +251,14 @@ function separatedByEdgesOf(
   return false;
 }
 
-export function outlinesOverlap(
+export const outlinesOverlap = (
   a: Float64Array,
   ax: number,
   az: number,
   b: Float64Array,
   bx: number,
   bz: number,
-): boolean {
-  return polygonsOverlap(a, a.length, ax, az, b, b.length, bx, bz);
-}
+) => polygonsOverlap(a, a.length, ax, az, b, b.length, bx, bz);
 
 function polygonsOverlap(
   a: Float64Array,
@@ -370,6 +354,29 @@ function overlapsOutside(
 const NO_IDS: ArrayLike<number> = [];
 const INITIAL_SKIPS = 16;
 
+export const supportPose = (s: Pose16, q: Int32Array, at: number) =>
+  pose16(addZeta16(s.position, zeta16(Array.from(q.subarray(at, at + N), BigInt))), q[at - 1] ?? 0);
+
+export class PlacementStuds {
+  readonly studs = new Float64Array(2);
+  private readonly shift = new Float64Array(N);
+  private readonly entry = new Float64Array(N);
+
+  of(start: Pose16, steps: ArrayLike<number>, at: number, h: number, move: TrackMove): number {
+    const { shift, entry } = this;
+    const c = move.piece.connectors[move.from];
+    if (!c || !writeZeta16Numbers(c.position, entry, 0))
+      throw new RangeError(`${move.piece.id} connector ${move.from} isn't exact`);
+    const placed = normalizeHeading16(h + HALF_TURN_16 - c.heading);
+    for (let k = 0; k < N; k++) {
+      const j = k - placed;
+      shift[k] = (steps[at + k] ?? 0) - (j >= 0 ? (entry[j] ?? 0) : -(entry[j + N] ?? 0));
+    }
+    zeta16StudsInto(start.position, shift, entry, this.studs);
+    return placed;
+  }
+}
+
 export class ObstacleSkips {
   ids = new Int32Array(INITIAL_SKIPS);
   length = 0;
@@ -442,19 +449,14 @@ export class TrackClearance {
     }
   }
 
-  addRotated(
-    outline: Float64Array,
-    headingSteps: number,
-    offsetX: number,
-    offsetZ: number,
-  ): number {
+  addRotated(outline: Float64Array, h: number, x: number, z: number): number {
     const id = this.outlines.length;
     let buffer = this.pooled[id];
     if (!buffer || buffer.length !== outline.length) {
       buffer = new Float64Array(outline.length);
       this.pooled[id] = buffer;
     }
-    return this.add(rotateOutlineInto(outline, headingSteps, offsetX, offsetZ, buffer));
+    return this.add(rotateOutlineInto(outline, h, x, z, buffer));
   }
 
   add(outline: Float64Array): number {
@@ -545,12 +547,9 @@ export class TrackClearance {
   }
 
   private nextGeneration(): number {
-    this.generation++;
-    if (this.generation === 0xffffffff) {
-      this.visit.fill(0);
-      this.generation = 1;
-    }
-    return this.generation;
+    if (++this.generation !== 0xffffffff) return this.generation;
+    this.visit.fill(0);
+    return (this.generation = 1);
   }
 
   private markVisited(ids: ArrayLike<number>, count: number, generation: number): void {

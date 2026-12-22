@@ -223,7 +223,6 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
-      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);

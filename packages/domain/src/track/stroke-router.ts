@@ -30,6 +30,7 @@ import {
 import {
   NO_OBSTACLE,
   ObstacleSkips,
+  PlacementStuds,
   RUN_CROSSING,
   poseLdu,
   studlessTopBlocker,
@@ -131,7 +132,7 @@ export class StrokeRouter {
   private lastScanGoalOwner = NO_OBSTACLE;
   private lastScanClosesRun = false;
   private readonly retrySkips = new ObstacleSkips();
-  private readonly retryEnd = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
+  private readonly placement = new PlacementStuds();
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
@@ -189,13 +190,12 @@ export class StrokeRouter {
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
         const clears = site.support.clears;
         if (hit !== NO_OBSTACLE && hit < mark && clears) {
-          const { retrySkips, retryEnd } = this;
-          for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++)
-            retryEnd.position[k] = (start.position[k] ?? 0n) + BigInt(coefficients[k] ?? 0);
-          retryEnd.heading = heading;
-          const end = retryEnd as unknown as Pose16;
+          const { retrySkips, placement } = this;
+          const h = placement.of(start, coefficients, 0, heading, frame.move);
+          const sx = placement.studs[0] ?? 0;
+          const sz = placement.studs[1] ?? 0;
           retrySkips.clear();
-          while (hit !== NO_OBSTACLE && hit < mark && clears(hit, frame, end, retrySkips)) {
+          while (hit !== NO_OBSTACLE && hit < mark && clears(hit, frame, sx, sz, h, retrySkips)) {
             hit = outlines.blocker(
               clearance,
               frame,
@@ -305,16 +305,9 @@ export class StrokeRouter {
     const backoffTo = Math.max(1, backoffFrom - JOIN_BACKOFF_PIECES);
     const limits = this.backoffLimits(stroke, followed, backoffFrom, backoffTo);
     const last = this.lastJoin;
-    if (
-      last !== null &&
-      start === this.lastJoinStart &&
-      followed.moves === this.lastJoinMoves &&
-      goal === this.lastJoinGoal &&
-      site === this.lastJoinSite &&
-      this.sameJoinLimits(limits)
-    ) {
-      return last;
-    }
+    if (last !== null && start === this.lastJoinStart && followed.moves === this.lastJoinMoves)
+      if (goal === this.lastJoinGoal && site === this.lastJoinSite && this.sameJoinLimits(limits))
+        return last;
     const joined = this.searchJoin(start, followed, goal, site, closeWhole, backoffFrom, backoffTo);
     if (joined.kind === "searching") {
       this.lastJoin = null;
@@ -347,9 +340,7 @@ export class StrokeRouter {
 
   private sameJoinLimits(count: number): boolean {
     if (count !== this.lastJoinLimitCount) return false;
-    for (let i = 0; i < count; i++) {
-      if (this.joinLimits[i] !== this.lastJoinLimits[i]) return false;
-    }
+    for (let i = 0; i < count; i++) if (this.joinLimits[i] !== this.lastJoinLimits[i]) return false;
     return true;
   }
 

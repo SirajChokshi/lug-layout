@@ -1,9 +1,11 @@
-import { HALF_TURN_16, normalizeHeading16, pose16, subtractZeta16, type Pose16 } from "@brr/math";
+import { HALF_TURN_16, normalizeHeading16, subtractZeta16, type Pose16 } from "@brr/math";
 import {
-  CLEAR_QUERY_BLOCKER,
+  CLEAR_QUERY_BLOCKER as B,
   CLEAR_QUERY_WORDS,
   MAX_CLOSURE_WORK,
+  SUPPORT_QUERY_COEFFICIENTS as C,
   SUPPORT_QUERY_FRAME,
+  SUPPORT_QUERY_HEADING as H,
   SUPPORT_QUERY_WORK_LEFT,
   type KernelClosureBegin,
   type LayoutKernel,
@@ -12,16 +14,18 @@ import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
 import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
-import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
+import {
+  ObstacleSkips,
+  PlacementStuds,
+  poseLdu,
+  supportPose,
+  type TrackClearance,
+} from "./track-clearance.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
 
-interface MirrorTarget {
-  readonly clearance: TrackClearance;
-  readonly handle: number;
-  readonly count: number;
-}
+type MirrorTarget = { readonly clearance: TrackClearance; readonly handle: number; count: number };
 
 class ClearanceMirrors {
   private readonly handles = new WeakMap<TrackClearance, number>();
@@ -32,17 +36,14 @@ class ClearanceMirrors {
   target(clearance: TrackClearance): MirrorTarget {
     let handle = this.handles.get(clearance);
     if (handle === undefined) {
-      handle = this.kernel.clearanceNew();
-      this.handles.set(clearance, handle);
+      this.handles.set(clearance, (handle = this.kernel.clearanceNew()));
       this.released.register(clearance, handle);
     }
     return { clearance, handle, count: clearance.count };
   }
 
   copy({ clearance, handle, count }: MirrorTarget, work: number): number {
-    if (clearance.count < count) {
-      throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
-    }
+    if (clearance.count < count) throw new RangeError(`clearance shrank below ${count} outlines`);
     const kept = Math.min(clearance.takeUnchangedPrefix(), count);
     if (this.kernel.clearanceCount(handle) > kept) this.kernel.clearanceTruncate(handle, kept);
     const from = this.kernel.clearanceCount(handle);
@@ -54,9 +55,7 @@ class ClearanceMirrors {
     return work - Math.ceil((to - from) / MIRRORED_OUTLINES_PER_WORK);
   }
 
-  complete({ handle, count }: MirrorTarget) {
-    return this.kernel.clearanceCount(handle) === count;
-  }
+  done = ({ handle, count }: MirrorTarget) => this.kernel.clearanceCount(handle) === count;
 }
 
 class KernelClosureJob implements ClearClosureJob {
@@ -76,7 +75,7 @@ class KernelClosureJob implements ClearClosureJob {
     const { mirrors } = this.owner;
     const [clearance, studlessTops] = this.targets;
     const budget = mirrors.copy(studlessTops, mirrors.copy(clearance, work));
-    if (!mirrors.complete(clearance) || !mirrors.complete(studlessTops)) return null;
+    if (!mirrors.done(clearance) || !mirrors.done(studlessTops)) return null;
     this.handle ??= this.owner.kernel.closureBegin(this.begin);
     return budget <= 0 ? null : this.search(this.handle, budget);
   }
@@ -117,16 +116,15 @@ class KernelClosureJob implements ClearClosureJob {
   }
 
   private answered(clearing: boolean): boolean {
-    const { query, skips } = this.owner;
-    const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
-    if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
-    const pose = this.owner.kernel.closureEnd(this.start, query);
+    const { query: q, skips } = this.owner;
+    const frame = this.site.outlines.frames[q[SUPPORT_QUERY_FRAME] ?? 0];
+    if (!frame) throw new RangeError(`asked frame ${q[SUPPORT_QUERY_FRAME]}`);
+    const { support } = this.site;
     skips.clear();
-    if (!clearing)
-      return this.site.support.supported(frame, pose16([...pose.position], pose.heading));
-    return (
-      this.site.support.clears?.(query[CLEAR_QUERY_BLOCKER] ?? -1, frame, pose, skips) ?? false
-    );
+    if (!clearing) return support.supported(frame, supportPose(this.start, q, C));
+    const h = this.owner.placement.of(this.start, q, C, q[H] ?? 0, frame.move);
+    const s = this.owner.placement.studs;
+    return support.clears?.(q[B] ?? -1, frame, s[0] ?? 0, s[1] ?? 0, h, skips) ?? false;
   }
 
   drop(): void {
@@ -141,6 +139,7 @@ export class KernelClearClosure implements ResumableClearClosure {
   private readonly releasedKits: FinalizationRegistry<number>;
   readonly query = new Int32Array(CLEAR_QUERY_WORDS);
   readonly skips = new ObstacleSkips();
+  readonly placement = new PlacementStuds();
 
   constructor(readonly kernel: LayoutKernel) {
     this.mirrors = new ClearanceMirrors(kernel);
@@ -151,7 +150,7 @@ export class KernelClearClosure implements ResumableClearClosure {
     const solid = this.mirrors.target(clearance);
     const tops = this.mirrors.target(studlessTops);
     this.mirrors.copy(tops, this.mirrors.copy(solid, work));
-    return this.mirrors.complete(solid) && this.mirrors.complete(tops);
+    return this.mirrors.done(solid) && this.mirrors.done(tops);
   }
 
   mirrored(clearance: TrackClearance): number {

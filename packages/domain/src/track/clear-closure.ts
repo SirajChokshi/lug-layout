@@ -7,7 +7,7 @@ import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
 export interface SupportSite {
   readonly studlessTops: TrackClearance;
   supported(frame: MoveFrame, pose: Pose16): boolean;
-  clears?: ((id: number, frame: MoveFrame, end: Pose16, skips: ObstacleSkips) => boolean) | null;
+  clears?(id: number, frame: MoveFrame, x: number, z: number, h: number, s: ObstacleSkips): boolean;
 }
 
 export interface ClosureSite {

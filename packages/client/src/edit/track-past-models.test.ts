@@ -14,7 +14,7 @@ import {
   HeadlessBackend,
   NO_LOOK,
 } from "./headless-editor.test-support.ts";
-import { trackToolId } from "./track-edit-session.ts";
+import { TRACK_PIECE_PREFIX, trackToolId } from "./track-edit-session.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -256,6 +256,40 @@ it(
         lead: { crossings: 0, beside: 0, west: 2, east: 0 },
       },
     ]);
+  },
+  TIMEOUT_MS,
+);
+
+const LINE_BESIDE_SIGNAL = 200;
+
+it(
+  "holds a crossing beside a builder's own signal while its solids are waiting, and once they arrive with no track change the held crossing is no longer blocked",
+  async () => {
+    const siding = await placedSiding(true, signalFile(false));
+    const { editor, backend, world } = siding;
+    editorDrag(siding, [LINE_BESIDE_SIGNAL, -LINE_HALF], [LINE_BESIDE_SIGNAL, LINE_HALF]);
+    await chosen(editor, null);
+    await chosen(editor, `${TRACK_PIECE_PREFIX}${CROSSING}`);
+    const held = () => {
+      backend.aim(LINE_BESIDE_SIGNAL, CLEARING_BAND_Z);
+      editor.pointerMove(0, 0);
+      const view = editor.snapshot().track?.held;
+      if (!view) throw new Error("no crossing is held");
+      return { item: view.item, replaces: view.replaces, blocked: view.blocked?.code ?? null };
+    };
+    const clash = world.heldClash.bind(world);
+    const waiting = vi.spyOn(world, "heldClash").mockImplementation((...args) => {
+      clash(...args);
+      args[7].kind = "waiting";
+    });
+    const whileWaiting = held();
+    waiting.mockRestore();
+    world.solidsArrived();
+    const afterArrival = held();
+    expect({ whileWaiting, afterArrival }).toEqual({
+      whileWaiting: { item: CROSSING, replaces: 1, blocked: "brick-track:runs-into" },
+      afterArrival: { item: CROSSING, replaces: 1, blocked: null },
+    });
   },
   TIMEOUT_MS,
 );
