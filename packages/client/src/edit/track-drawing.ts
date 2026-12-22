@@ -144,6 +144,7 @@ import {
   NO_TRACK_INSTANCE,
   ObstacleSkips,
   type NetworkMember,
+  setClearing,
   type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
@@ -219,6 +220,7 @@ import {
   type LiftRefusalOf,
   type NamedPieceCount,
   type PieceCount,
+  type ClearAtEnd,
   type RailMismatch,
   type SmartPieces,
   type SmartSkip,
@@ -1795,7 +1797,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
-  private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
   private readonly blockSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
@@ -1933,6 +1934,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       raised: (p) => this.framedSurfaces[p]?.raisedHull ?? null,
     };
     this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn);
+    this.bands.clearing = (field, yPlates) => this.clearedBlock(field, yPlates);
     this.extension = new TrackExtension(this);
     this.closer = new LoopCloser(this);
   }
@@ -2145,6 +2147,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   setModelMeets(meets: ModelMeets | null): void {
     this.modelMeets = meets;
+    this.bands.clear();
     this.endsChanged();
   }
 
@@ -2773,7 +2776,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
       level ? (field, blocker) => this.smartSkip(field, blocker, smart.liftRefusal) : null,
-      (field) => this.clearedBlock(field),
       this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
   }
@@ -2783,10 +2785,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return (placement) => (placement < laid ? liftRefusal(placement) : null);
   }
 
-  private clearedBlock(field: DragField): ClearedBlock | null {
-    if (!this.modelMeets) return null;
-    const known = this.clearedFor.get(field);
-    if (known) return known;
+  private clearedBlock(field: DragField, yPlates: number): void {
+    if (!this.modelMeets || field.clearAtEnd) return;
     const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
       this.clearsModel(
         field,
@@ -2795,11 +2795,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         placementStuds[0] ?? 0,
         placementStuds[1] ?? 0,
         heading,
-        this.dragPlates,
+        yPlates,
         skips,
       );
-    this.clearedFor.set(field, cleared);
-    return cleared;
+    setClearing(field.clearance, cleared);
+    field.clearAtEnd = this.clearingAtEnd(cleared);
+  }
+
+  private clearingAtEnd(cleared: ClearedBlock): ClearAtEnd {
+    const skips = new ObstacleSkips();
+    const siblings = new ObstacleSkips();
+    const studs = new Float64Array(2);
+    let lastPlacement: Pose16 | null = null;
+    return (blocker, frame, end) => {
+      const placed = layMoves(end, [frame.move]).placed[0]?.placement;
+      if (!placed) return false;
+      if (lastPlacement && pose16Equals(lastPlacement, placed)) {
+        for (let i = 0; i < siblings.length; i++) if (siblings.ids[i] === blocker) return true;
+      }
+      zeta16StudsInto(placed.position, null, studs, studs);
+      skips.clear();
+      if (!cleared(blocker, frame.move, studs, placed.heading, skips)) return false;
+      siblings.clear();
+      siblings.pushAll(skips.ids.subarray(0, skips.length));
+      lastPlacement = placed;
+      return true;
+    };
   }
 
   private clearsModel(

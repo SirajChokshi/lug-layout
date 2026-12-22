@@ -8,6 +8,7 @@ import {
   zeta16StudsInto,
   type Pose16,
 } from "@brr/math";
+import { clearingOf } from "../layout-kernel.ts";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
 import type { ClosureEngine, ClosureResult } from "./closure.ts";
 import {
@@ -52,7 +53,6 @@ export interface StrokeSite {
   readonly clearance: TrackClearance;
   readonly support: SupportSite;
   readonly startOwner: number;
-  readonly cleared?: ClearedBlock;
 }
 
 export interface StrokeGoal {
@@ -215,7 +215,7 @@ export class StrokeRouter {
         const exceptA = count === 0 ? site.startOwner : mark + count - 1;
         const exceptB = lands && goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE;
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
-        const cleared = site.cleared;
+        const cleared = clearingOf<ClearedBlock>(clearance);
         if (hit !== NO_OBSTACLE && hit < mark && cleared) {
           const { retryStuds, retrySkips } = this;
           const placedHeading = this.placeRetried(start, heading, frame.move);

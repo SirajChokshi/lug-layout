@@ -231,6 +231,8 @@ const CLOSURE_BLOCKED = 1;
 const CLOSURE_LIMIT = 2;
 const CLOSURE_NEEDS_SUPPORT = 3;
 const CLOSURE_PENDING = 4;
+const CLOSURE_NEEDS_CLEARING = 5;
+const CLEARING_ASKED = 1;
 const CELL_OUT_OF_RANGE = -44;
 const FRAME_NOT_IN_KIT = -46;
 const ODD_OUTLINE = -47;
@@ -361,6 +363,25 @@ export const SUPPORT_QUERY_HEADING = 1;
 export const SUPPORT_QUERY_COEFFICIENTS = 2;
 export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
 export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
+const CLEAR_QUERY_BLOCKER = SUPPORT_QUERY_WORDS;
+
+const clearings = new WeakMap<object, unknown>();
+
+export function setClearing<Clearing>(clearance: object, clearing: Clearing): void {
+  clearings.set(clearance, clearing);
+}
+
+export function clearingOf<Clearing>(clearance: object): Clearing | undefined {
+  return clearings.get(clearance) as Clearing | undefined;
+}
+
+let clearingAsked: number | null = null;
+
+export function takeClearingAsked(): number | null {
+  const asked = clearingAsked;
+  clearingAsked = null;
+  return asked;
+}
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
 const ENVELOPE_UNSURE = 2;
@@ -1074,6 +1095,7 @@ export interface KernelClosureBegin {
   readonly run: ReadonlyArray<number> | null;
   readonly fewestPieces: number;
   readonly withinTurns: ReadonlyArray<ReadonlyArray<number>>;
+  readonly asksClearing: boolean;
 }
 
 export type KernelClosureStatus = "exact" | "blocked" | "limit" | "support" | "pending";
@@ -1787,6 +1809,7 @@ export class LayoutKernel {
     else words.push(begin.run.length, ...begin.run);
     words.push(begin.withinTurns.length);
     for (const run of begin.withinTurns) words.push(run.length, ...run);
+    if (begin.asksClearing) words.push(CLEARING_ASKED);
     this.stageWords(Uint32Array.from(words));
     const handle = this.exports.brr_layout_closure_begin(
       begin.kit,
@@ -1821,10 +1844,13 @@ export class LayoutKernel {
         return "limit";
       case CLOSURE_PENDING:
         return "pending";
-      case CLOSURE_NEEDS_SUPPORT: {
+      case CLOSURE_NEEDS_SUPPORT:
+      case CLOSURE_NEEDS_CLEARING: {
         const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
         const words = this.memoryInts();
         for (let w = 0; w < SUPPORT_QUERY_WORDS; w++) query[w] = words[at + w] ?? 0;
+        clearingAsked =
+          status === CLOSURE_NEEDS_CLEARING ? (words[at + CLEAR_QUERY_BLOCKER] ?? -1) : null;
         return "support";
       }
       default:

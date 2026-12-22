@@ -1,9 +1,9 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
-    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
-    HEADINGS,
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, ClearQuery,
+    Clearance, ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step,
+    SupportQuery, Turnout, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -22,6 +22,8 @@ pub const CLOSURE_BLOCKED: i32 = 1;
 pub const CLOSURE_LIMIT: i32 = 2;
 pub const CLOSURE_NEEDS_SUPPORT: i32 = 3;
 pub const CLOSURE_PENDING: i32 = 4;
+pub const CLOSURE_NEEDS_CLEARING: i32 = 5;
+const CLEARING_ASKED: u32 = 1;
 pub const UNKNOWN_CLEARANCE: i32 = -40;
 pub const UNKNOWN_KIT: i32 = -41;
 pub const UNKNOWN_CLOSURE: i32 = -42;
@@ -143,22 +145,23 @@ fn run_of(words: &[u32], at: &mut usize) -> Option<Vec<u8>> {
     Some(moves)
 }
 
-fn algebraic_of(words: &[u32], fewest_pieces: f64) -> Option<Algebraic> {
-    let mut at = 0;
+fn algebraic_of(words: &[u32], fewest_pieces: f64, consumed: &mut usize) -> Option<Algebraic> {
+    let at = consumed;
+    *at = 0;
     let run = if *words.first()? == NO_RUN {
-        at = 1;
+        *at = 1;
         None
     } else {
-        Some(run_of(words, &mut at)?)
+        Some(run_of(words, at)?)
     };
-    let count = *words.get(at)? as usize;
-    at += 1;
-    if count > (words.len() - at) / RUN_MIN_WORDS {
+    let count = *words.get(*at)? as usize;
+    *at += 1;
+    if count > (words.len() - *at) / RUN_MIN_WORDS {
         return None;
     }
     let mut within_turns = Vec::with_capacity(count);
     for _ in 0..count {
-        within_turns.push(run_of(words, &mut at)?);
+        within_turns.push(run_of(words, at)?);
     }
     Some(Algebraic {
         run,
@@ -436,9 +439,10 @@ impl State {
         ) else {
             return BAD_TRACK_STAGING;
         };
+        let mut consumed = 0;
         let (Some(final_coefficients), Some(algebraic)) = (
             coefficients(&floats[2..]),
-            algebraic_of(words, floats[2 + COEFFICIENTS]),
+            algebraic_of(words, floats[2 + COEFFICIENTS], &mut consumed),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -457,11 +461,17 @@ impl State {
             start_owner: begin.start_owner,
             goal_owner: begin.goal_owner,
         };
+        let mut closure = ClearClosure::new(ends, algebraic);
+        match &words[consumed..] {
+            [] => {}
+            [CLEARING_ASKED] => closure.ask_clearing(),
+            _ => return BAD_TRACK_STAGING,
+        }
         let job = Job {
             kit: begin.kit,
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
-            closure: ClearClosure::new(ends, algebraic),
+            closure,
         };
         slot(&mut self.tracks.jobs, job)
     }
@@ -490,6 +500,14 @@ impl State {
         }
     }
 
+    fn stage_query(&mut self, query: SupportQuery, left: u32) {
+        self.out
+            .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
+        self.out
+            .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
+        self.out.push(left);
+    }
+
     pub fn closure_advance(&mut self, handle: u32, budget: u32) -> i32 {
         let Tracks {
             clearances,
@@ -516,12 +534,13 @@ impl State {
         match step {
             Step::Pending => CLOSURE_PENDING,
             Step::NeedSupport(query) => {
-                self.out
-                    .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
-                self.out
-                    .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
-                self.out.push(left);
+                self.stage_query(query, left);
                 CLOSURE_NEEDS_SUPPORT
+            }
+            Step::NeedClearing(ClearQuery { piece, blocker }) => {
+                self.stage_query(piece, left);
+                self.out.push(blocker as u32);
+                CLOSURE_NEEDS_CLEARING
             }
             Step::Done(Outcome::Exact(moves)) => {
                 self.out.push(moves.len() as u32);

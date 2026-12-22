@@ -15,7 +15,9 @@ pub mod wide;
 #[cfg(feature = "layout")]
 mod layout;
 
-pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
+pub use clear_closure::{
+    Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
+};
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use kit::{Frame, KitFrames, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
