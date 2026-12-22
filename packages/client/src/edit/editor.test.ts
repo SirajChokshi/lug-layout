@@ -8630,6 +8630,73 @@ const MY_COLOURED_PIECES = [
   "",
 ].join("\n");
 
+const MY_PREAMBLED_SHED = [
+  "0 A shed saved by an editor that writes its title before the first file",
+  "0 FILE my-shed.mpd",
+  "0 My shed",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+const MY_SEATED_FRAME = [
+  "0 My seated frame",
+  "0 !BRR FRAME ORIGIN",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 2 0.25 -8 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("exports a model whose file opens with a preamble and a frame that seats a part off the grid, on two layers, and reopens both layers with every part where it was", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
+  const shed = await importUserFile(
+    editor,
+    "my-shed.mpd",
+    new TextEncoder().encode(MY_PREAMBLED_SHED),
+  );
+  const frame = await importUserFile(
+    editor,
+    "my-seated-frame.ldr",
+    new TextEncoder().encode(MY_SEATED_FRAME),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(shed, 0, 0);
+  const created = layers.create("Upper", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await place(frame, 600, 0);
+  selectAt(editor, backend, 600, 0);
+  editor.rotate(0);
+  layers.setActiveLayer(0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(3);
+
+  const original = placedWorldParts(editor, catalog);
+  const exported = await editor.exportLdraw();
+  const text = new TextDecoder().decode(exported.bytes);
+  expect(text).toMatch(/^0 FILE my-shed\.mpd$/mu);
+  expect(text).toMatch(/^0 FILE Upper\.ldr$/mu);
+
+  const reopening = await startImportingEditor();
+  const held = await reopening.editor.importLayoutFile({
+    name: exported.fileName,
+    bytes: exported.bytes,
+  });
+  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  reopening.backend.aim(OPEN_TABLE_X, 0);
+  reopening.editor.pointerMove(0, 0);
+  reopening.editor.click(0, 0, 0);
+  expect(held).toBe(true);
+  expect(reopening.editor.snapshot().modelImport?.reason ?? null).toBeNull();
+  const reopened = placedWorldParts(reopening.editor, reopening.catalog);
+  expect(reopened.length).toBe(original.length);
+  expect(samePartsMoved(original, reopened).unmatched).toEqual([]);
+}, 240_000);
+
 it("exports a layout's pieces with the colours their file gave them, library subparts by their library names, and custom subparts renamed clear of the library's", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   declareOutsideParts("my-coloured-pieces.mpd", ["ldraw:s-3001s01"]);

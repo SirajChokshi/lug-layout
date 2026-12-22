@@ -533,11 +533,14 @@ fn comment_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+const FRAME_ORIGIN: &str = "0 !BRR FRAME ORIGIN";
+
 fn header(name: &str, title: &str) -> Vec<String> {
     vec![
         format!("0 FILE {name}"),
         format!("0 {}", title_text(title)),
         format!("0 Name: {name}"),
+        FRAME_ORIGIN.to_owned(),
     ]
 }
 
@@ -589,6 +592,7 @@ fn source_lines(text: &str) -> Vec<&str> {
 struct Section {
     name: String,
     lines: Vec<String>,
+    unnamed: bool,
 }
 
 fn split(text: &str, fallback: &str) -> Vec<Section> {
@@ -598,6 +602,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
             sections.push(Section {
                 name,
                 lines: Vec::new(),
+                unnamed: false,
             });
             continue;
         }
@@ -608,6 +613,7 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
             sections.push(Section {
                 name: fallback.to_owned(),
                 lines: Vec::new(),
+                unnamed: true,
             });
         }
         if let Some(section) = sections.last_mut() {
@@ -623,7 +629,23 @@ fn split(text: &str, fallback: &str) -> Vec<Section> {
             }
         }
     }
+    let preamble_only = sections.len() > 1
+        && sections.first().is_some_and(|first| {
+            first.unnamed && !first.lines.iter().any(|line| draws_anything(line))
+        });
+    if preamble_only {
+        sections.remove(0);
+    }
     sections
+}
+
+fn draws_anything(line: &str) -> bool {
+    parse(line).lines.iter().any(|line| {
+        matches!(
+            line,
+            Line::Subfile { .. } | Line::Edge { .. } | Line::Triangle { .. } | Line::Quad { .. }
+        )
+    })
 }
 
 fn is_part_section(name: &str) -> bool {
@@ -789,7 +811,11 @@ fn embedded_drawn(
     ids: &LibraryIds,
 ) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let mut lines: Vec<String> = vec![format!("0 {name}"), format!("0 Name: {name}")];
+    let mut lines: Vec<String> = vec![
+        format!("0 {name}"),
+        format!("0 Name: {name}"),
+        FRAME_ORIGIN.to_owned(),
+    ];
     for note in notes {
         lines.extend(comment_lines(note));
     }
@@ -802,7 +828,11 @@ fn embedded_drawn(
             &ids.reference(&part.reference),
         )?);
     }
-    let mut sections = vec![Section { name, lines }];
+    let mut sections = vec![Section {
+        name,
+        lines,
+        unnamed: false,
+    }];
     sections.extend(carried);
     Ok(classify(model, sections))
 }
