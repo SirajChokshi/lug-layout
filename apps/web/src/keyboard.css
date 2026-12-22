@@ -615,7 +615,7 @@
 .hotbar-pin {
   position: absolute;
   top: calc(-1 * var(--space-4));
-  right: 0;
+  right: var(--space-3);
   z-index: 1;
   display: grid;
   place-items: center;

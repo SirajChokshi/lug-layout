@@ -646,14 +646,16 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
       page,
     }) => {
+      await page.addInitScript(
+        (stored) => localStorage.setItem("brr.hotbar", stored),
+        JSON.stringify({
+          version: 1,
+          clock: 1,
+          slots: [{ item: GREEN_BASEPLATE, pick: GREEN_BASEPLATE, lastUsed: 1, pinned: false }],
+        }),
+      );
       await openEditor(page, "station-street");
       await enterMode(page, "place");
-      const canvas = await page.locator("canvas.scene").boundingBox();
-      if (!canvas) throw new Error("the scene canvas isn't laid out");
-      await closeDrawers(page);
-      await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
-      await page.mouse.down();
-      await page.mouse.up();
       await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
       const spills: Record<string, ReadonlyArray<string>> = {};
