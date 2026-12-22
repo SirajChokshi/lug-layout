@@ -2210,7 +2210,7 @@ function randomCorners(random: () => number, center: StudPoint): StudPoint[] {
   ]);
 }
 
-async function closureLayoutStrokes(smart: boolean): Promise<ReadonlyArray<unknown>> {
+async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
   const random = seededRandom(CLOSURE_SEED);
   const recorded: unknown[] = [];
   for (const closureLayout of CLOSURE_LAYOUTS) {
@@ -2226,7 +2226,7 @@ async function closureLayoutStrokes(smart: boolean): Promise<ReadonlyArray<unkno
     ];
     for (const points of strokes) {
       const colors = new ColorTable(bundle);
-      const layout = drawingWith(colors, smart);
+      const layout = drawingWith(colors, true);
       await closureLayout.lay(layout);
       recorded.push({
         layout: closureLayout.name,
@@ -2239,10 +2239,10 @@ async function closureLayoutStrokes(smart: boolean): Promise<ReadonlyArray<unkno
   return recorded;
 }
 
-function corpusStrokes(smart: boolean): ReadonlyArray<unknown> {
+function corpusStrokes(): ReadonlyArray<unknown> {
   return CORPUS_STROKES.map((corpus) => {
     const colors = new ColorTable(bundle);
-    const layout = drawingWith(colors, smart);
+    const layout = drawingWith(colors, true);
     const lay = CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout);
     if (!lay) throw new Error(`no corpus layout ${corpus.layout}`);
     lay.lay(layout, bundle);
@@ -2294,34 +2294,8 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-interface RecordedStroke {
-  readonly drawn: {
-    readonly outcome: {
-      readonly refusal: string | null;
-      readonly lift: ReadonlyArray<unknown>;
-      readonly lay: ReadonlyArray<unknown>;
-    };
-  };
-}
-
-function recordedOrStoppedShort(
-  recorded: ReadonlyArray<unknown>,
-  observed: ReadonlyArray<unknown>,
-  plain: ReadonlyArray<unknown>,
-): ReadonlyArray<unknown> {
-  return recorded.map((answer, k) => {
-    if (JSON.stringify(observed[k]) === JSON.stringify(answer)) return answer;
-    const before = answer as RecordedStroke;
-    expect(before.drawn.outcome.refusal).toBe("blocked");
-    const plainAnswer = plain[k] as RecordedStroke | undefined;
-    expect(plainAnswer?.drawn.outcome.lay.length ?? 0).toBeGreaterThan(0);
-    expect(plainAnswer?.drawn.outcome.lift).toEqual([]);
-    return plainAnswer;
-  });
-}
-
 it(
-  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did, except that a stroke Smart track refused as blocked now lays the run plain drawing lays up to its block",
+  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as recorded",
   async () => {
     const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
     const recordedAnswers = JSON.parse(recorded) as {
@@ -2329,26 +2303,19 @@ it(
       readonly corpus: ReadonlyArray<unknown>;
       readonly layouts: ReadonlyArray<unknown>;
     };
-    const plain = { corpus: corpusStrokes(false), layouts: await closureLayoutStrokes(false) };
     const observed = {
       blueprints: blueprintAnswers(recordedAnswers.blueprints),
-      corpus: corpusStrokes(true),
-      layouts: await closureLayoutStrokes(true),
-    };
-    const expected = {
-      blueprints: recordedAnswers.blueprints,
-      corpus: recordedOrStoppedShort(recordedAnswers.corpus, observed.corpus, plain.corpus),
-      layouts: recordedOrStoppedShort(recordedAnswers.layouts, observed.layouts, plain.layouts),
+      corpus: corpusStrokes(),
+      layouts: await closureLayoutStrokes(),
     };
     const text = JSON.stringify(observed);
     for (const part of ["blueprints", "corpus", "layouts"] as const) {
-      expected[part].forEach((answer, k) => {
+      recordedAnswers[part].forEach((answer, k) => {
         expect(JSON.stringify(observed[part][k])).toBe(JSON.stringify(answer));
       });
       expect(observed[part]).toHaveLength(recordedAnswers[part].length);
     }
-    expect(text).toBe(JSON.stringify(expected));
-    expect(expected.corpus).not.toEqual(recordedAnswers.corpus);
+    expect(text).toBe(recorded);
   },
   TIMEOUT_MS,
 );
