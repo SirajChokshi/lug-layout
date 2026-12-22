@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     "./entry": "./src/entry.ts",
-    "./plan-entry": "./src/plan-entry.ts"
+    "./plan-entry": "./src/plan-entry.ts",
+    "./plan-host": "./src/plan-host.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

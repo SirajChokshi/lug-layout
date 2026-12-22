@@ -47,7 +47,6 @@ export interface RunFrameLookup {
 export interface CarriedRuns extends RunsGate {
   readonly input: RunFrameInput;
   lookup: RunFrameLookup | null;
-  readonly scenes: WeakMap<CoverageContext, RunScene>;
 }
 
 const NONE: ReadonlyArray<RunMove> = [];
@@ -58,7 +57,6 @@ export function carriedRuns(input: RunFrameInput): CarriedRuns {
   const runs: CarriedRuns = {
     input,
     lookup: null,
-    scenes,
     allows(coverage, axis, move) {
       const scene = scenes.get(coverage);
       if (scene === undefined || runs.lookup === null) return false;
@@ -97,20 +95,6 @@ export function placementRunVerdict(
   const runs = runsOf(placement);
   if (runs === null) return null;
   return runs.lookup?.verdict(runScene(ctx), NONE) ?? null;
-}
-
-export function runsPending(ctx: PlanRegionContext, placement: PlanPlacement): boolean {
-  return runsOf(placement) !== null && placementRunVerdict(ctx, placement) === null;
-}
-
-export function runIssueCount(ctx: PlanRegionContext, runs: RunsGate | null | undefined): number {
-  if (!runs) return 0;
-  const verdict = (runs as CarriedRuns).lookup?.verdict(runScene(ctx), NONE) ?? null;
-  if (verdict === null) return 0;
-  return (
-    (verdict.offTables === RUN_CLEAR ? 0 : 1) +
-    (verdict.seams.some((seam) => seam.verdict !== RUN_CLEAR) ? 1 : 0)
-  );
 }
 
 function studs(count: number): string {

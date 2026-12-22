@@ -22,7 +22,7 @@ import {
   SnapShapes,
   TrackEndFinder,
 } from "@brr/domain";
-import { renderModule } from "@brr/render";
+import { renderModule, SCENE_BACKEND } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
@@ -142,7 +142,6 @@ import {
   ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
-  RUN_FRAME_JUDGE,
   CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
@@ -242,7 +241,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
-  bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
   bind(NOTE_EDIT_SESSION).to(NoteEditSession).inSingletonScope();
   bind(LAYER_SERVICE).to(LayerService).inSingletonScope();
@@ -382,15 +380,13 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
-    bind(RUN_FRAME_JUDGE)
+    const startPlan = config.startPlanWorker;
+    bind(PLAN_SERVICE)
       .toDynamicValue((context) => {
-        const start = config.startPlanWorker;
-        if (start)
-          runJudge.prepare(() => ({
-            port: start(),
-            layout: context.get(ENGINE_MODULES).module("layout"),
-          }));
-        return runJudge;
+        const modules = context.get(ENGINE_MODULES);
+        if (startPlan)
+          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
+        return new PlanService(context.get(SCENE_BACKEND));
       })
       .inSingletonScope();
     bind(SIM_WORKER_PORT)

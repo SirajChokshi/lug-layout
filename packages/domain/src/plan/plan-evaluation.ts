@@ -1,4 +1,4 @@
-import { addRunIssues, runIssueCount, runScene, type CarriedRuns } from "./carried-runs.ts";
+import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
@@ -666,10 +666,7 @@ export class PlanEvaluation {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (rows.boxState[row] === BOX_PLAN_UNREADABLE || (this.regionsIn[row] ?? 0) > 0) continue;
       if (!sandboxFlagged(rows, row)) continue;
-      const placement = placementOf(rows, row, null, null, null);
-      runScene(SANDBOX);
-      placementIssues(SANDBOX, placement, found);
-      addRunIssues(SANDBOX, placement, found);
+      placementIssues(SANDBOX, placementOf(rows, row, null, null, null), found);
     }
     const track = this.trackIssues;
     for (let i = 0; i < track.count; i++) {
@@ -1470,11 +1467,14 @@ export class PlanEvaluation {
   }
 
   private issueCountOf(state: RegionState, row: number): number {
-    const carried = this.rows.carried[row] ?? null;
-    return (
-      placementIssueCount(state.ctx, this.rows, row, this.scratch) +
-      runIssueCount(state.ctx, carried?.runs)
-    );
+    const count = placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    if ((this.rows.carried[row] ?? null)?.runs == null) return count;
+    const placement = placementOf(this.rows, row, null, null, null);
+    const issues: PlanIssue[] = [];
+    placementIssues(state.ctx, placement, issues);
+    const exact = issues.length;
+    addRunIssues(state.ctx, placement, issues);
+    return count + issues.length - exact;
   }
 
   private withdraw(row: number): void {

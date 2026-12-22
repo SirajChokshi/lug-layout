@@ -26,6 +26,7 @@
     "@brr/math": "workspace:*",
     "@brr/render": "workspace:*",
     "@brr/schema": "workspace:*",
+    "@brr/sim-worker": "workspace:*",
     "@brr/storage": "workspace:*",
     "@brr/test-fixtures": "workspace:*",
     "inversify": "8.3.0",

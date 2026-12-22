@@ -1,7 +1,5 @@
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import {
   decodeRunVerdict,
-  type LayoutKernel,
   encodeRunInput,
   type CarriedRuns,
   type RunFrameInput,
@@ -49,10 +47,6 @@ class RunFrameJudge {
     return this.outstanding > 0;
   }
 
-  connect(link: PlanWorkerLink): void {
-    this.link = link;
-  }
-
   subscribe(listener: () => void): void {
     this.listeners.add(listener);
   }
@@ -84,7 +78,6 @@ class RunFrameJudge {
           });
         }
         if (known === undefined || known.verdict === null) return null;
-        if (asked.length > 0) return null;
         return {
           ...known.verdict,
           moves: moves.map((move) => known.moves.get(moveKey(move)) === true),
@@ -145,37 +138,4 @@ export const runJudge = new RunFrameJudge();
 export function attachRunJudge(runs: CarriedRuns | null): CarriedRuns | null {
   if (runs !== null && runs.lookup === null) runs.lookup = runJudge.lookup(runs.input);
   return runs;
-}
-
-export function servePlanRequests(
-  port: RpcPort,
-  kernelOf: (module: WebAssembly.Module) => Promise<LayoutKernel>,
-): void {
-  const endpoint = new RpcEndpoint<PlanWorkerReply, PlanWorkerRequest>(port, PLAN_PROTOCOL);
-  let kernel: Promise<LayoutKernel> | null = null;
-  endpoint.listen((message, id) => {
-    if (message.kind === "layout") {
-      kernel = kernelOf(message.module);
-      return;
-    }
-    (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
-      .then((loaded) => {
-        const output = loaded.runFrame(message.input);
-        endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
-      })
-      .catch((error: unknown) =>
-        endpoint.reply(id, {
-          kind: "failed",
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
-  });
-}
-
-export function inProcessPlanWorker(): RpcPort {
-  const channel = new MessageChannel();
-  servePlanRequests(channel.port1, async (module) => layoutKernelOf(module));
-  channel.port1.start();
-  channel.port2.start();
-  return channel.port2;
 }
