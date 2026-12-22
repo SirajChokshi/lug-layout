@@ -1404,10 +1404,15 @@ export class LayoutKernel {
 
   tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
     const found = this.exports.brr_layout_tip_held(
-      ...partHalves(part),
+      lowHalf(part),
+      highHalf(part),
       onto,
-      ...near.min,
-      ...near.max,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
     );
     if (found === UNKNOWN_PART) return "unknown-part";
     if (found < 0) throw this.failure(found);

@@ -1,4 +1,5 @@
 use brick_connect::{axial_offset, FacePose, Mate};
+use rustc_hash::FxHashMap;
 
 use crate::axis::Axis;
 use crate::face::{Face, Gender};
@@ -48,6 +49,16 @@ fn mates(shapes: &ShapeSet, held: (Gender, [i32; 3], Axis, &Face), placed: &Plac
         .is_some_and(|offset| Mate::new(male, female).offsets().contains(offset))
 }
 
+type Line = (u8, i32, i32);
+
+fn line_of(at: [i32; 3], axis: Axis) -> Line {
+    match axis.unit() {
+        (0, 0, _) => (2, at[0], at[1]),
+        (0, _, _) => (1, at[0], at[2]),
+        _ => (0, at[1], at[2]),
+    }
+}
+
 impl World {
     pub fn tip_held(
         &self,
@@ -60,36 +71,49 @@ impl World {
         self.connectors().in_region(&near, placed);
         placed.retain(|face| face.placement == onto);
         let shapes = self.shapes();
+        let mut lines: FxHashMap<Line, Vec<usize>> = FxHashMap::default();
+        for (index, face) in placed.iter().enumerate() {
+            lines
+                .entry(line_of(face.origin, face.axis))
+                .or_default()
+                .push(index);
+        }
+        let mut origins: Vec<[i32; 3]> = Vec::new();
         let mut best: Option<Tip> = None;
         for orientation in Orientation::ALL {
-            let upright = orientation.axis(Axis::PosY) == Axis::PosY;
+            origins.clear();
             for anchor in faces {
+                let (turned, axis) = tipped(orientation, anchor, [0; 3]);
                 for target in placed.iter() {
-                    let axis = orientation.axis(anchor.axis);
-                    if anchor.gender == target.gender || axis != target.axis.opposite() {
-                        continue;
+                    if anchor.gender != target.gender && axis == target.axis.opposite() {
+                        origins.push([0, 1, 2].map(|k| target.origin[k] - turned[k]));
                     }
-                    let (turned, _) = tipped(orientation, anchor, [0; 3]);
-                    let origin = [0, 1, 2].map(|k| target.origin[k] - turned[k]);
-                    let joins = faces
-                        .iter()
-                        .filter(|face| {
-                            let (at, axis) = tipped(orientation, face, origin);
-                            placed
-                                .iter()
-                                .any(|q| mates(shapes, (face.gender, at, axis, face), q))
+                }
+            }
+            origins.sort_unstable();
+            origins.dedup();
+            let upright = orientation.axis(Axis::PosY) == Axis::PosY;
+            for &origin in &origins {
+                let joins = faces
+                    .iter()
+                    .filter(|face| {
+                        let (at, axis) = tipped(orientation, face, origin);
+                        lines.get(&line_of(at, axis)).is_some_and(|on_line| {
+                            on_line.iter().any(|&index| {
+                                mates(shapes, (face.gender, at, axis, face), &placed[index])
+                            })
                         })
-                        .count();
-                    let joins = u32::try_from(joins).unwrap_or(u32::MAX);
-                    let beats = best.map_or(joins > 0, |tip| {
-                        joins > tip.joins
-                            || (joins == tip.joins
-                                && upright
-                                && tip.orientation.axis(Axis::PosY) != Axis::PosY)
-                    });
-                    if beats {
-                        best = Some(Tip { orientation, joins });
-                    }
+                    })
+                    .count();
+                let joins = u32::try_from(joins).unwrap_or(u32::MAX);
+                let beats = best.map_or(joins > 0, |tip| {
+                    joins > tip.joins
+                        || (joins == tip.joins
+                            && upright
+                            && tip.orientation.axis(Axis::PosY) != Axis::PosY)
+                });
+                if beats {
+                    best = Some(Tip { orientation, joins });
                 }
             }
         }

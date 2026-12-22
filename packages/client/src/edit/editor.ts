@@ -140,7 +140,6 @@ import {
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
 } from "@brr/domain";
-import { orientationOfIndex } from "./part-frame-reference.ts";
 import {
   BRICK_LDU,
   CHUNK_LDU,
@@ -1571,16 +1570,11 @@ function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
 }
 
 const UPRIGHT = -1;
-const POS_Y = 2;
 
 interface TippedFrom {
   readonly source: string;
   readonly model: ModelConnectors;
   readonly orientation: number;
-}
-
-function keepsUpright(orientation: number): boolean {
-  return orientationOfIndex(orientation).yImage === POS_Y;
 }
 
 function keepNearerAim(hit: Float64Array, best: Float64Array): void {
@@ -4084,6 +4078,7 @@ export class Editor implements IEditor, IEditedWorld {
   });
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
+  private readonly tipAt = new Float64Array(3);
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
@@ -7225,8 +7220,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   private wantedTip(model: ModelConnectors): number {
     const onto = this.aimedSearchId();
-    const tip = onto === -1 ? null : this.holePins.tip(model, onto);
-    return tip === null || keepsUpright(tip) ? UPRIGHT : tip;
+    const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
+    return tip ?? UPRIGHT;
   }
 
   private aimedSearchId(): number {
@@ -7240,6 +7235,8 @@ export class Editor implements IEditor, IEditedWorld {
       nearest = t;
       aimed = this.searchIds.get(model.id) ?? -1;
     }
+    const ray = this.ray;
+    for (let k = 0; k < 3; k++) this.tipAt[k] = (ray[k] ?? 0) + (ray[k + 3] ?? 0) * nearest;
     return aimed;
   }
 
