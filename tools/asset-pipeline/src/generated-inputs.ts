@@ -36,12 +36,14 @@ type GeneratedInput =
   | "ldraw"
   | "library-connectors"
   | "shadow-library"
+  | "shadow-source"
   | "library-connectors-extractor";
 
 const TOOL_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = join(TOOL_ROOT, "..", "..");
 const CACHE = join(REPO_ROOT, ".cache");
 const PIPELINE = "pnpm --filter @brr/asset-pipeline";
+const SHADOW_LIBRARY_COMMAND = `${PIPELINE} shadow-library --check`;
 
 const ENGINE_MODULES = ["brick-compile.wasm", "brick-layout.wasm"];
 const ENGINE_DIRECTORY = "packages/engine-wasm/dist";
@@ -55,6 +57,7 @@ const READS: Readonly<Record<string, ReadonlyArray<GeneratedInput>>> = {
     "bundle",
     "ldraw",
     "shadow-library",
+    "shadow-source",
     "library-connectors-extractor",
   ],
 };
@@ -161,17 +164,10 @@ async function pinnedProblem<TPin>(
   }
 }
 
-async function shadowLibraryProblem(): Promise<string | null> {
-  const rebuild = `${PIPELINE} shadow-library --check`;
-  const pinned = await pinnedProblem(
-    shadowLibraryPublication,
-    SHADOW_LIBRARY_OUT,
-    SHADOW_LIBRARY_PIN,
-    (bytes) => decodeJsonFile(ShadowLibraryPin, bytes, SHADOW_LIBRARY_PIN),
-    rebuild,
-  );
-  if (pinned !== null || existsSync(join(CACHE, "ldcad-shadow-library"))) return pinned;
-  return `.cache/ldcad-shadow-library is missing. Run: ${rebuild}`;
+function shadowSourceProblem(): string | null {
+  return existsSync(join(CACHE, "ldcad-shadow-library"))
+    ? null
+    : `.cache/ldcad-shadow-library is missing. Run: ${SHADOW_LIBRARY_COMMAND}`;
 }
 
 function inputProblem(input: GeneratedInput): Promise<string | null> | string | null {
@@ -191,7 +187,15 @@ function inputProblem(input: GeneratedInput): Promise<string | null> | string | 
         `${PIPELINE} library-connectors:records`,
       );
     case "shadow-library":
-      return shadowLibraryProblem();
+      return pinnedProblem(
+        shadowLibraryPublication,
+        SHADOW_LIBRARY_OUT,
+        SHADOW_LIBRARY_PIN,
+        (bytes) => decodeJsonFile(ShadowLibraryPin, bytes, SHADOW_LIBRARY_PIN),
+        SHADOW_LIBRARY_COMMAND,
+      );
+    case "shadow-source":
+      return shadowSourceProblem();
     case "library-connectors-extractor":
       return existsSync(join(REPO_ROOT, "target", "release", "library-connectors"))
         ? null
@@ -201,13 +205,6 @@ function inputProblem(input: GeneratedInput): Promise<string | null> | string | 
       return unhandled;
     }
   }
-}
-
-export async function generatedInputProblems(
-  inputs: ReadonlyArray<GeneratedInput>,
-): Promise<ReadonlyArray<string>> {
-  const problems = await Promise.all(inputs.map(inputProblem));
-  return problems.filter((problem) => problem !== null);
 }
 
 let checked: Promise<void> | null = null;
@@ -225,7 +222,9 @@ async function checkOnce(project: {
   if (inputs === undefined) {
     throw new Error(`${packageDirectory} names no generated inputs in ${import.meta.filename}`);
   }
-  const problems = await generatedInputProblems(inputs);
+  const problems = (await Promise.all(inputs.map(inputProblem))).filter(
+    (problem) => problem !== null,
+  );
   if (problems.length === 0) return;
   const heading =
     problems.length === 1
@@ -234,6 +233,5 @@ async function checkOnce(project: {
   const message = `${heading}\n${problems.map((problem) => `- ${problem}`).join("\n")}`;
   const refusal = new Error(message);
   refusal.stack = message;
-  process.exitCode = 1;
   throw refusal;
 }

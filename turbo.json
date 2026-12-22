@@ -205,8 +205,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/test-fixtures/compiler-wire/**",
-        "$TURBO_ROOT$/tools/asset-pipeline/src/**",
-        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**"
+        "$TURBO_ROOT$/tools/asset-pipeline/src/**"
       ]
     },
     "@brr/import-worker#test": {
@@ -215,12 +214,7 @@
         "@brr/asset-pipeline#shadow-library:check",
         "@brr/asset-pipeline#library-connectors:extractor"
       ],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/tools/asset-pipeline/src/**",
-        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**",
-        "$TURBO_ROOT$/.cache/ldcad-shadow-library/**"
-      ]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/asset-pipeline/src/**"]
     },
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],

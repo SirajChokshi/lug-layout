@@ -43,10 +43,9 @@ const testShard = testShardFrom(process.env[TEST_SHARD_VARIABLE]);
 const testShardSetupFiles = testShard === null ? [] : [TEST_SHARD_SETUP];
 const testShardProvide = testShard === null ? {} : { testShard };
 
-const GENERATED_INPUTS_CHECK = fileURLToPath(
+export const GENERATED_INPUTS_CHECK = fileURLToPath(
   new URL("../../../tools/asset-pipeline/src/generated-inputs.ts", import.meta.url),
 );
-const CHECKED_PROJECTS: ReadonlySet<string> = new Set(["client", "domain"]);
 
 export const nodePreset = defineConfig({
   test: {
@@ -74,7 +73,6 @@ export function nodeProjectsWithAllocation(
   globalSetup: ReadonlyArray<string> = [],
   setupFiles: ReadonlyArray<string> = [],
 ) {
-  const checks = CHECKED_PROJECTS.has(name) ? [GENERATED_INPUTS_CHECK] : [];
   return defineConfig({
     test: {
       projects: [
@@ -84,7 +82,7 @@ export function nodeProjectsWithAllocation(
             name,
             exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
             execArgv: [...execArgv],
-            globalSetup: [...checks, ...globalSetup],
+            globalSetup: [...globalSetup],
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,
           },
@@ -97,7 +95,7 @@ export function nodeProjectsWithAllocation(
             fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
-            globalSetup: checks,
+            globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,
           },
