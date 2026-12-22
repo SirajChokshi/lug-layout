@@ -239,6 +239,7 @@ pub struct FootprintGrid {
     parts: Rc<CellParts>,
     turn: u8,
     sixteenths_up: i32,
+    lowest: i32,
 }
 
 impl FootprintGrid {
@@ -254,11 +255,15 @@ impl FootprintGrid {
         let mut bottom_ldu = vec![0; cells];
         let mut top_ldu = vec![0; cells];
         let mut parts_at = vec![NO_PARTS; cells];
+        let mut lowest = i32::MAX;
         for c in 0..world.count() {
             let (bottom, top) = (world.bottom_ldu[c], world.top_ldu[c]);
             if top <= bottom {
                 continue;
             }
+            world.cell_boxes(c, |b| {
+                lowest = lowest.min(b.bottom - y_ldu * SIXTEENTHS_PER_LDU)
+            });
             let i = world.cell_x[c] - cell_x0;
             let j = world.cell_z[c] - cell_z0;
             if i < 0 || j < 0 || i >= width || j >= depth {
@@ -281,6 +286,7 @@ impl FootprintGrid {
             parts: Rc::clone(&world.parts),
             turn: world.turn,
             sixteenths_up: world.sixteenths_up - y_ldu * SIXTEENTHS_PER_LDU,
+            lowest,
         })
     }
 }
@@ -1026,6 +1032,19 @@ impl VolumeIndex {
                 false
             });
         }
+    }
+
+    pub fn lowest_of(&self, owner: i32) -> Option<i32> {
+        self.rows
+            .iter()
+            .filter(|row| row.owner == owner)
+            .filter_map(|row| {
+                row.grid
+                    .as_ref()
+                    .filter(|grid| grid.lowest != i32::MAX)
+                    .map(|grid| grid.lowest + row.y_ldu * SIXTEENTHS_PER_LDU)
+            })
+            .min()
     }
 
     pub fn cell_boxes_at(&self, cell_x: i32, cell_z: i32, mut visit: impl FnMut(i32, CellBox)) {

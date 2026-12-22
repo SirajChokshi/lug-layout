@@ -105,8 +105,9 @@ fn overlaps(a0: i32, a1: i32, b0: i32, b1: i32) -> bool {
 
 #[derive(Default)]
 pub struct SideFlush {
-    held: FxHashMap<(i32, i32), Footing>,
-    placed: FxHashMap<(i32, i32, i32), Footing>,
+    held: FxHashMap<(i32, i32), Vec<Footing>>,
+    placed: FxHashMap<(i32, i32, i32), Vec<Footing>>,
+    covers: Vec<(i32, i32)>,
     held_faces: Vec<Face>,
     placed_faces: Vec<Face>,
     planes: FxHashMap<(usize, i32), (u32, u32)>,
@@ -173,20 +174,11 @@ impl SideFlush {
         let mut boxes = self.held_boxes.iter();
         for c in occupied(held) {
             let key = (held.cell_x[c], held.cell_z[c]);
-            let mut footing: Option<Footing> = None;
             held.cell_boxes(c, |_| {
                 if let Some(&b) = boxes.next().filter(|b| b.bottom == lowest) {
-                    footing = Some(merged(footing, b));
+                    self.held.entry(key).or_default().push(footing(b));
                 }
             });
-            if let Some(footing) = footing {
-                match self.held.get_mut(&key) {
-                    Some(kept) => *kept = union(*kept, footing),
-                    None => {
-                        self.held.insert(key, footing);
-                    }
-                }
-            }
         }
     }
 
@@ -196,13 +188,15 @@ impl SideFlush {
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         let mut held_bottom = i32::MAX;
         let mut held_top = i32::MIN;
-        for (&(x, z), footing) in &self.held {
+        for (&(x, z), footings) in &self.held {
             x0 = x0.min(x);
             z0 = z0.min(z);
             x1 = x1.max(x);
             z1 = z1.max(z);
-            held_bottom = held_bottom.min(footing.bottom);
-            held_top = held_top.max(footing.top);
+            for footing in footings {
+                held_bottom = held_bottom.min(footing.bottom);
+                held_top = held_top.max(footing.top);
+            }
         }
         for x in x0 - margin..=x1 + margin {
             for z in z0 - margin..=z1 + margin {
@@ -215,11 +209,10 @@ impl SideFlush {
         }
         let owner_lowest = &mut self.owner_lowest;
         owner_lowest.clear();
-        for &(owner, _, _, b) in &self.placed_boxes {
+        for &(owner, _, _, _) in &self.placed_boxes {
             owner_lowest
                 .entry(owner)
-                .and_modify(|o| *o = (*o).min(b.bottom))
-                .or_insert(b.bottom);
+                .or_insert_with(|| index.lowest_of(owner).unwrap_or(i32::MAX));
         }
         for &(owner, x, z, b) in &self.placed_boxes {
             let Some(&low) = owner_lowest.get(&owner) else {
@@ -230,26 +223,58 @@ impl SideFlush {
             }
             self.placed
                 .entry((owner, x, z))
-                .and_modify(|kept| *kept = merged(Some(*kept), b))
-                .or_insert(merged(None, b));
+                .or_default()
+                .push(footing(b));
         }
     }
 
     fn find_faces(&mut self) {
         self.held_faces.clear();
         self.placed_faces.clear();
-        for (&(x, z), &footing) in &self.held {
+        for (&(x, z), footings) in &self.held {
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
-                let next = self.held.get(&(x + sx, z + sz));
-                exposed(0, s, footing, next.copied(), &mut self.held_faces);
+                let next = self
+                    .held
+                    .get(&(x + sx, z + sz))
+                    .map_or(&[][..], Vec::as_slice);
+                for (k, &footing) in footings.iter().enumerate() {
+                    let around = Around {
+                        same: footings,
+                        at: k,
+                        next,
+                    };
+                    exposed(
+                        (0, s),
+                        footing,
+                        around,
+                        &mut self.covers,
+                        &mut self.held_faces,
+                    );
+                }
             }
         }
-        for (&(owner, x, z), &footing) in &self.placed {
+        for (&(owner, x, z), footings) in &self.placed {
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
-                let next = self.placed.get(&(owner, x + sx, z + sz));
-                exposed(owner, s, footing, next.copied(), &mut self.placed_faces);
+                let next = self
+                    .placed
+                    .get(&(owner, x + sx, z + sz))
+                    .map_or(&[][..], Vec::as_slice);
+                for (k, &footing) in footings.iter().enumerate() {
+                    let around = Around {
+                        same: footings,
+                        at: k,
+                        next,
+                    };
+                    exposed(
+                        (owner, s),
+                        footing,
+                        around,
+                        &mut self.covers,
+                        &mut self.placed_faces,
+                    );
+                }
             }
         }
         join_runs(&mut self.held_faces);
@@ -302,69 +327,76 @@ impl SideFlush {
     }
 }
 
-fn merged(kept: Option<Footing>, b: CellBox) -> Footing {
-    match kept {
-        None => Footing {
-            plan: b.plan,
-            bottom: b.bottom,
-            top: b.top,
-        },
-        Some(k) => Footing {
-            plan: [
-                k.plan[0].min(b.plan[0]),
-                k.plan[1].min(b.plan[1]),
-                k.plan[2].max(b.plan[2]),
-                k.plan[3].max(b.plan[3]),
-            ],
-            bottom: k.bottom.min(b.bottom),
-            top: k.top.max(b.top),
-        },
+fn footing(b: CellBox) -> Footing {
+    Footing {
+        plan: b.plan,
+        bottom: b.bottom,
+        top: b.top,
     }
 }
 
-fn union(k: Footing, f: Footing) -> Footing {
-    merged(
-        Some(k),
-        CellBox {
-            plan: f.plan,
-            bottom: f.bottom,
-            top: f.top,
-        },
-    )
+fn hides(side: Side, footing: Footing, other: Footing) -> bool {
+    side.inward(other.plan) <= side.outward(footing.plan)
+        && side.outward(other.plan) > side.outward(footing.plan)
+        && overlaps(footing.bottom, footing.top, other.bottom, other.top)
 }
 
-fn exposed(owner: i32, s: usize, footing: Footing, next: Option<Footing>, faces: &mut Vec<Face>) {
+struct Around<'a> {
+    same: &'a [Footing],
+    at: usize,
+    next: &'a [Footing],
+}
+
+fn exposed(
+    (owner, s): (i32, usize),
+    footing: Footing,
+    around: Around<'_>,
+    covers: &mut Vec<(i32, i32)>,
+    faces: &mut Vec<Face>,
+) {
+    let Around { same, at, next } = around;
     let side = SIDES[s];
     let along = side.along();
     let (from, to) = (footing.plan[along], footing.plan[along + 2]);
-    let (cover_from, cover_to) = match next {
-        Some(next)
-            if side.inward(next.plan) <= side.outward(footing.plan)
-                && overlaps(footing.bottom, footing.top, next.bottom, next.top) =>
-        {
-            (next.plan[along].max(from), next.plan[along + 2].min(to))
+    covers.clear();
+    let others = same
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| *k != at)
+        .map(|(_, o)| *o)
+        .chain(next.iter().copied());
+    for other in others {
+        if !hides(side, footing, other) {
+            continue;
         }
-        _ => (to, to),
-    };
-    let open = if cover_from < cover_to {
-        [(from, cover_from), (cover_to, to)]
-    } else {
-        [(from, to), (to, to)]
-    };
-    for (from, to) in open.into_iter().filter(|(from, to)| from < to) {
-        faces.push(Face {
-            owner,
-            side: s,
-            plane: side.outward(footing.plan),
-            from,
-            to,
-            bottom: footing.bottom,
-            top: footing.top,
-            run_from: 0,
-            run_to: 0,
-            run: 0,
-        });
+        let (c0, c1) = (other.plan[along].max(from), other.plan[along + 2].min(to));
+        if c0 < c1 {
+            covers.push((c0, c1));
+        }
     }
+    covers.sort_unstable();
+    let mut open = from;
+    let mut push = |from: i32, to: i32| {
+        if from < to {
+            faces.push(Face {
+                owner,
+                side: s,
+                plane: side.outward(footing.plan),
+                from,
+                to,
+                bottom: footing.bottom,
+                top: footing.top,
+                run_from: 0,
+                run_to: 0,
+                run: 0,
+            });
+        }
+    };
+    for &(c0, c1) in covers.iter() {
+        push(open, c0);
+        open = open.max(c1);
+    }
+    push(open, to);
 }
 
 fn join_runs(faces: &mut [Face]) {
@@ -516,6 +548,25 @@ mod tests {
         let held = volumes(&[(0, 0, [0, half, STUD_SIXTEENTHS, STUD_SIXTEENTHS], [0, 64])]);
         let poses = ranked(held, placed, (40, 0));
         assert_eq!(poses.first(), Some(&(20, 0)));
+    }
+
+    #[test]
+    fn an_overhang_whose_foot_lies_far_away_is_no_flush_edge() {
+        let full = [0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS];
+        let mut cantilever = vec![(0, 0, full, [0, 128])];
+        cantilever.extend((0..14).map(|x| (x, 0, full, [128, 256])));
+        let held = volumes(&[(0, 0, full, [0, 384])]);
+        assert!(ranked(held, volumes(&cantilever), (300, 0)).is_empty());
+    }
+
+    #[test]
+    fn a_gap_between_two_parts_in_one_cell_is_no_flush_edge() {
+        let placed = volumes(&[
+            (0, 0, [0, 0, STUD_SIXTEENTHS, 80], [0, 64]),
+            (0, 0, [0, 240, STUD_SIXTEENTHS, STUD_SIXTEENTHS], [0, 64]),
+        ]);
+        let held = volumes(&[(0, 0, [0, 120, STUD_SIXTEENTHS, 200], [0, 64])]);
+        assert!(ranked(held, placed, (40, 0)).is_empty());
     }
 
     #[test]

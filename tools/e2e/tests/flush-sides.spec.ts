@@ -36,6 +36,79 @@ const NOTCHED_MODULE = {
   ].join("\n"),
 };
 
+const ALONG_X = "0 1 0 -1 0 0 0 0 1";
+
+const CANTILEVER = {
+  file: "my-cantilever.ldr",
+  text: [
+    "0 My cantilever",
+    "0 Name: my-cantilever.ldr",
+    "0 Author: Brick Railroad e2e",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    "1 1 120 -8 0 1 0 0 0 1 0 0 0 1 3832.dat",
+    "",
+  ].join("\n"),
+};
+
+const BRICK = {
+  file: "my-brick.ldr",
+  text: [
+    "0 My brick",
+    "0 Name: my-brick.ldr",
+    "0 Author: Brick Railroad e2e",
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\n"),
+};
+
+const BAR_PAIR = {
+  file: "my-bar-pair.ldr",
+  text: [
+    "0 My bar pair",
+    "0 Name: my-bar-pair.ldr",
+    "0 Author: Brick Railroad e2e",
+    `1 4 -30 -4 1 ${ALONG_X} 87994.dat`,
+    `1 4 -30 -4 19 ${ALONG_X} 87994.dat`,
+    "",
+  ].join("\n"),
+};
+
+const BAR = {
+  file: "my-bar.ldr",
+  text: [
+    "0 My bar",
+    "0 Name: my-bar.ldr",
+    "0 Author: Brick Railroad e2e",
+    `1 1 -30 -4 10 ${ALONG_X} 87994.dat`,
+    "",
+  ].join("\n"),
+};
+
+async function staysAtCursor(
+  editor: EditorPage,
+  placedItem: string,
+  heldItem: string,
+  cursors: ReadonlyArray<readonly [number, number]>,
+): Promise<void> {
+  await editor.placeAt(placedItem, { x: 0, z: 0 });
+  const [placed] = await editor.poses();
+  if (!placed) throw new Error(`${placedItem} wasn't placed`);
+  for (const [dx, dz] of cursors) {
+    await editor.hoverPlacementAt(heldItem, { x: placed.x + dx * STUD, z: placed.z + dz * STUD });
+    const hover = await editor.hoverIn("assist");
+    const label = `${heldItem} ${dx}, ${dz} studs from ${placedItem}`;
+    expect(hover.placement?.accepted, `${label} is accepted`).toBe(true);
+    expect(hover.placement?.joints, `${label} counts no join`).toBe(0);
+    expect(
+      [hover.placement?.pose.x, hover.placement?.pose.z],
+      `${label} stays at the cursor`,
+    ).toEqual([hover.x, hover.z]);
+  }
+  await editor.escape();
+  await editor.undo();
+  expect(await editor.poses()).toEqual([]);
+}
+
 async function importModel(
   editor: EditorPage,
   model: { readonly file: string; readonly text: string },
@@ -151,4 +224,23 @@ test("a user's own holed module brought beside another, and into an L-shaped mod
     expect(hover.placement?.accepted, `${label} is accepted`).toBe(true);
     expect(hover.placement?.pose, `${label} snaps flush into it`).toEqual(notch);
   }
+});
+
+test("a user's own cantilever's overhang and the gap between two bars in one stud cell give no flush edge", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const cantilever = await importModel(editor, CANTILEVER);
+  const brick = await importModel(editor, BRICK);
+  await staysAtCursor(editor, cantilever, brick, [
+    [15, 0],
+    [16, 0],
+  ]);
+  const pair = await importModel(editor, BAR_PAIR);
+  const bar = await importModel(editor, BAR);
+  await staysAtCursor(editor, pair, bar, [
+    [4, 0],
+    [5, 0],
+  ]);
 });
