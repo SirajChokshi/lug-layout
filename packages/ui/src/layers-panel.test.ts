@@ -209,3 +209,27 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
     afterLeaving: { rows: ["Scenery (Parts) shown open adds"], renaming: false, steps: 2 },
   });
 });
+
+it("closes a rename in progress, keeping the name, when the world turns read-only", () => {
+  const { editor, layers } = services();
+  const panel = (readOnly: boolean) =>
+    createElement(LayersPanel, {
+      layers,
+      readOnly,
+      opening: true,
+      open: true,
+      onOpenChange: () => undefined,
+      revealed: 0,
+    });
+  const { container: root, rerender } = render(panel(false));
+  const depth = editor.snapshot().history.undoDepth;
+  fireEvent.keyDown(partsLabel(), { key: "F2" });
+  fireEvent.change(focusedField(), { target: { value: "Track bed" } });
+  rerender(panel(true));
+
+  expect({
+    field: root.querySelector("input") !== null,
+    rows: shownRows(root),
+    steps: editor.snapshot().history.undoDepth - depth,
+  }).toEqual({ field: false, rows: ["Parts (Parts) shown open adds"], steps: 0 });
+});

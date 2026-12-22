@@ -37,6 +37,7 @@ import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -510,9 +511,21 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [library, setLibrary] = useState<KitLibrary>("personal");
+  const opener = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (open || !refocus.current) return;
+    refocus.current = false;
+    opener.current?.focus();
+  }, [open]);
+  const close = (byKey: boolean): void => {
+    refocus.current = byKey;
+    setOpen(false);
+  };
   if (!open) {
     return (
       <button
+        ref={opener}
         type="button"
         className="selection-kit-open"
         data-action="save-kit-open"
@@ -540,7 +553,10 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
       aria-label="Save selection as kit"
       onSubmit={onSave}
       onKeyDown={(event) => {
-        if (event.key === "Escape") setOpen(false);
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
       }}
     >
       <input
@@ -562,7 +578,7 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         <option value="personal">Personal</option>
         <option value="club">Club</option>
       </select>
-      <button type="button" onClick={() => setOpen(false)}>
+      <button type="button" onClick={(event) => close(event.detail === 0)}>
         Cancel
       </button>
       <button

@@ -307,3 +307,32 @@ it("offers the selection panel's position, rotation and grouping only when the a
     },
   });
 });
+
+it("closes the kit form on Esc without passing the key to the editor, and gives focus back to Save as kit", () => {
+  const { editor, play, roster } = services();
+  const reached: string[] = [];
+  const onKey = (event: KeyboardEvent): void => {
+    reached.push(event.key);
+  };
+  window.addEventListener("keydown", onKey);
+  render(
+    createElement(SelectionPanel, {
+      editor,
+      snapshot: { ...editableSnapshot(editor), mode: "select" },
+      play,
+      roster,
+      onEditorAction: () => {},
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save as kit…" }));
+  const typedIn = document.activeElement === screen.getByLabelText("Kit name");
+  fireEvent.keyDown(screen.getByLabelText("Kit name"), { key: "Escape" });
+  window.removeEventListener("keydown", onKey);
+
+  expect({
+    typedIn,
+    formOpen: screen.queryByRole("form", { name: "Save selection as kit" }) !== null,
+    focusBack: document.activeElement === screen.getByRole("button", { name: "Save as kit…" }),
+    reached,
+  }).toEqual({ typedIn: true, formOpen: false, focusBack: true, reached: [] });
+});

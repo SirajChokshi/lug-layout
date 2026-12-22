@@ -113,7 +113,7 @@ function LayerRowView({ row, layers, readOnly, renaming, onRenaming, report }: L
       >
         <Icon name={row.locked ? "lock" : "unlock"} />
       </button>
-      {renaming ? (
+      {renaming && !readOnly ? (
         <LayerName
           row={row}
           onRename={(name) => report(layers.rename(row.id, name))}
