@@ -143,6 +143,7 @@ class SheetJob {
 const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
+const NOTES_LEAST_WIDTH_MM = 40;
 const PAGE_FOOTER_LINES = 3;
 const TILE_NAME_ROW_LINES = 2;
 const FOOTER_PAD_MM = 2;
@@ -1036,7 +1037,7 @@ export class SheetComposer implements ISheetComposer {
       let placedHere = false;
       for (let at = 0; at < regions.length && !placedHere; at++) {
         const region = regions[at];
-        if (!region) continue;
+        if (!region || region.box.width < NOTES_LEAST_WIDTH_MM) continue;
         const block = make(region.box.width);
         if (block === null || block.height > region.box.height) continue;
         region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));

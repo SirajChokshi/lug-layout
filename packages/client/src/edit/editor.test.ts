@@ -13578,11 +13578,22 @@ async function skippedModelsIn(name: string, parts: ReadonlyArray<string>) {
     320,
     960,
   );
-  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
-  return {
-    skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
-    notMade: planCoverage(plans, planId).notMade.length,
+  const read = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
+      notMade: planCoverage(plans, planId).notMade.length,
+    };
   };
+  const placed = await read();
+  selectAt(editor, backend, 320, 960);
+  editor.deleteSelection(0);
+  const removed = await read();
+  editor.undo(0);
+  const undone = await read();
+  editor.redo(0);
+  const redone = await read();
+  return { placed, removed, undone, redone };
 }
 
 async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
@@ -13643,10 +13654,35 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
       "1 16 -50 -24 0 0 -1 0 1 0 0 0 0 1 3022.dat",
       "1 4 50 -24 0 0 1 0 -1 0 0 0 0 1 3022.dat",
     ]),
+    snotWall: await skippedModelsIn("my-snot-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 0 0 -20 1 0 0 0 0 -1 0 1 0 87079.dat",
+    ]),
   }).toEqual({
-    tiltedTile: { skippedModels: 1, notMade: 3 },
-    tiltedStuddedPlate: { skippedModels: 0, notMade: 2 },
-    sidewaysStuddedPlates: { skippedModels: 0, notMade: 2 },
+    snotWall: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedTile: {
+      placed: { skippedModels: 1, notMade: 3 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 1, notMade: 3 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedStuddedPlate: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    sidewaysStuddedPlates: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
   });
 
   const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
