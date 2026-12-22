@@ -2920,6 +2920,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const row = this.ghostStudRows[i];
       if (row) row.mesh.visible = shown && row.active;
     }
+    if (this.ghostStreets) this.ghostStreets.visible = shown;
     this.showGhostFootprint();
   }
 
