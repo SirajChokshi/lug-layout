@@ -129,8 +129,11 @@ footer {
   top: calc(100% + var(--space-2));
   left: 0;
   z-index: var(--layer-overlay);
+  box-sizing: border-box;
   min-width: 232px;
+  max-height: calc(100dvh - var(--menubar-height) - 2 * var(--space-2));
   margin: 0;
+  overflow-y: auto;
   padding: var(--space-2);
   border-radius: var(--radius-lg);
   background: var(--surface-panel-solid);
@@ -516,10 +519,6 @@ button.world-flag {
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
 .editor[data-layout="narrow"][data-drawer] .canvas-key {
   display: none;
-}
-
-.editor[data-layout="narrow"] .brand {
-  width: auto;
 }
 
 .drawer-toggles {

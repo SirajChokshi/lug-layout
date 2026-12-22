@@ -9,7 +9,6 @@ import {
   type ModelImportView,
   type ReportedOutcome,
   type UnloadedView,
-  type WorldFileView,
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
@@ -26,23 +25,6 @@ interface WorldMenuProps {
 
 function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
-}
-
-function saveText(world: WorldFileView): string {
-  switch (world.save) {
-    case "saving":
-      return "Saving…";
-    case "failed":
-      return "Not saved";
-    case "off":
-      return "Not saved";
-    case "saved":
-      return `Saved in this browser · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
-    default: {
-      const unhandled: never = world.save;
-      throw new Error(`unhandled ${String(unhandled)}`);
-    }
-  }
 }
 
 function settledOutcome(view: ModelImportView): ReportedOutcome | null {
@@ -255,7 +237,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
       </summary>
       {world && failedSave && (
         <p className="world-name" data-world-id={world.id ?? ""} data-save={world.save}>
-          <span>{saveText(world)}</span>
+          <span>Not saved</span>
           {storageError === null && (
             <button
               type="button"

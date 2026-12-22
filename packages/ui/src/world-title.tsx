@@ -51,11 +51,11 @@ function BackupFlag({ editor, narrow }: { readonly editor: IEditor; readonly nar
         type="button"
         className="world-flag world-not-kept"
         data-storage="best-effort"
-        aria-label="Not backed up, download a copy"
+        aria-label="This browser may clear this world, download a copy"
         popoverTarget={noteId}
       >
         <Icon name="alert" />
-        <span className={narrow ? "visually-hidden" : undefined}>Not backed up</span>
+        <span className={narrow ? "visually-hidden" : undefined}>Browser may clear it</span>
       </button>
       <div
         ref={note}
@@ -63,7 +63,7 @@ function BackupFlag({ editor, narrow }: { readonly editor: IEditor; readonly nar
         className="world-backup-note"
         popover="auto"
         role="dialog"
-        aria-label="Not backed up"
+        aria-label="Browser may clear it"
       >
         <p>
           This browser can clear saved worlds when it runs low on space. Download a .brr.zip copy to

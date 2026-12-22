@@ -640,6 +640,26 @@ for (const pointer of POINTERS) {
         });
       }
 
+      if (pointer.name === "coarse") {
+        test("the open File menu stays on screen, and its last item scrolls into view inside the list", async ({
+          page,
+        }) => {
+          await openEditor(page);
+          await page.locator(".menubar .menu-button", { hasText: "File" }).click();
+          const placement = await page.locator(".menu-list").evaluate((list) => {
+            const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
+            last?.scrollIntoView({ block: "nearest" });
+            const box = list.getBoundingClientRect();
+            const end = last?.getBoundingClientRect();
+            return {
+              listOnScreen: box.top >= 0 && box.bottom <= window.innerHeight,
+              lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+            };
+          });
+          expect(placement).toEqual({ listOnScreen: true, lastInList: true });
+        });
+      }
+
       test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {

@@ -33,10 +33,39 @@ test("the Worlds dialog gives focus back to the File menu when Esc or Close clos
   await expect(file).toBeFocused();
 });
 
+test("the File menu opens from the keyboard and moves by arrows, Home, End and a letter, and Esc closes it back to File", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const file = page.locator(".menubar .menu-button", { hasText: "File" });
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("data-action") ?? null);
+  await file.focus();
+  await page.keyboard.press("Enter");
+  const seen = [await focused()];
+  for (const key of ["ArrowDown", "ArrowUp", "ArrowUp", "Home", "End", "e"]) {
+    await page.keyboard.press(key);
+    seen.push(await focused());
+  }
+  await page.keyboard.press("Escape");
+
+  expect(seen).toEqual([
+    "new-world",
+    "open-world",
+    "new-world",
+    "save-picture-2x",
+    "new-world",
+    "save-picture-2x",
+    "export-world",
+  ]);
+  await expect(file).toBeFocused();
+  await expect(file).toHaveAttribute("aria-expanded", "false");
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
 
-  test("with the world not backed up, the menubar shows the world's whole name and an icon named for what it does, and a tap explains and downloads a copy", async ({
+  test("when the browser may clear the world, the menubar shows the world's whole name and an icon named for what it does, and a tap explains and downloads a copy", async ({
     page,
   }) => {
     await page.addInitScript(storageNotPersisted);
@@ -44,7 +73,9 @@ test.describe("on a phone", () => {
     await editor.placeAt(BASEPLATE, { x: 320, z: 320 });
     await editor.escape();
     await editor.saved();
-    const flag = page.getByRole("button", { name: "Not backed up, download a copy" });
+    const flag = page.getByRole("button", {
+      name: "This browser may clear this world, download a copy",
+    });
     await expect(flag).toBeVisible();
     const name = page.locator(".menubar .world-title-name");
     await page.screenshot({ path: test.info().outputPath("phone-menubar.png") });
@@ -55,7 +86,7 @@ test.describe("on a phone", () => {
     ).toBeLessThanOrEqual(PHONE.width);
 
     await flag.tap();
-    const note = page.getByRole("dialog", { name: "Not backed up" });
+    const note = page.getByRole("dialog", { name: "Browser may clear it" });
     await expect(note).toBeVisible();
     await expect(note).toContainText("This browser can clear saved worlds");
     const box = await note.boundingBox();
