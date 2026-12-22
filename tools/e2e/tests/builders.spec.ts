@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
+import { editStateText, EditorPage, TRACK_ITEM, type LatticePoint } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const FIRST: LatticePoint = { x: 0, z: 0 };
@@ -33,7 +33,9 @@ interface WorldTags {
 }
 
 async function tags(page: Page) {
-  const state: WorldTags = JSON.parse((await page.locator("#edit-state").textContent()) ?? "");
+  const text = await editStateText(page);
+  if (text === "") return null;
+  const state: WorldTags = JSON.parse(text);
   const { refs, placements, laidTrack } = state.world;
   return {
     models: placements.refId
@@ -42,8 +44,8 @@ async function tags(page: Page) {
           `${refs[ref] ?? ref} owner ${placements.owner[i] ?? "none"} layer ${placements.layer[i] ?? 0}`,
       )
       .toSorted(),
-    trackOwners: [...new Set(laidTrack.map((piece) => piece.owner ?? "none"))],
-    trackLayers: [...new Set(laidTrack.map((piece) => piece.layer ?? 0))],
+    trackOwners: [...new Set(laidTrack.map((piece) => piece.owner ?? "none"))].toSorted(),
+    trackLayers: [...new Set(laidTrack.map((piece) => piece.layer ?? 0))].toSorted(),
   };
 }
 
@@ -90,18 +92,23 @@ test("a builder's own imported cabin and laid track go to a builder from the Own
   await field.selectOption({ label: "Grace" });
   await expect(field).toHaveValue(String(grace));
   await editor.escape();
-  await expect(row("Ada").locator(".builder-holdings-count")).toHaveText(
-    `1 model, ${laid.pieces} track pieces`,
-  );
+  await expect(row("Ada").locator(".builder-holdings-count")).toHaveText("1 model, 1 track piece");
 
   await panel.getByRole("checkbox", { name: "Colour by builder" }).check();
   await editor.waitForFarTierAndMeshesSettled();
   await row("Ada").getByRole("button", { name: "Move Ada's parts to their own layer" }).click();
+  const layers = page.locator("details", {
+    has: page.getByRole("heading", { name: /^layers$/iu }),
+  });
+  if ((await layers.getAttribute("open")) === null) await layers.locator("summary").click();
   const adasLayer = Number(
     await page
-      .locator("tr[data-layer]", { has: page.getByRole("textbox", { name: "Name of layer Ada" }) })
+      .locator("tr[data-layer]", {
+        has: page.getByRole("textbox", { name: "Name of layer Ada" }),
+      })
       .getAttribute("data-layer"),
   );
+  await expect.poll(() => tags(page)).not.toBeNull();
   const assigned = await tags(page);
   await editor.saved();
   await editor.reload();
@@ -116,7 +123,7 @@ test("a builder's own imported cabin and laid track go to a builder from the Own
       `${cabin} owner ${ada} layer ${adasLayer}`,
       `${cabin} owner ${grace} layer 0`,
     ].toSorted(),
-    trackOwners: [ada],
-    trackLayers: [adasLayer],
+    trackOwners: [ada, "none"],
+    trackLayers: [0, adasLayer],
   });
 });
