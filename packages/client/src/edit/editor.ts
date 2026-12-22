@@ -14574,7 +14574,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.movedSeat(
       train.seat,
       move,
-      newTrain ? liftedPlates(edit, train, targets) * PLATE_LDU : 0,
+      liftedPlates(edit, train, targets) * PLATE_LDU,
     );
     const meetsTrack =
       track !== null &&
@@ -14590,9 +14590,27 @@ export class Editor implements IEditor, IEditedWorld {
         this.partClashes(),
         this.copiedTrainClash,
       );
-      if (standing !== null && this.copiedTrainClash.kind !== "clear") {
-        if (this.copiedTrainClash.kind === "waiting") this.solidsAwaited = true;
-        return this.seatRefusal(refId, seat, `${train.label} would run into ${standing}.`);
+      if (standing !== null) {
+        const { kind, part } = this.copiedTrainClash;
+        switch (kind) {
+          case "clear":
+            break;
+          case "clash":
+            return this.seatRefusal(refId, seat, `${train.label} would run into ${standing}.`);
+          case "waiting":
+            this.solidsAwaited = true;
+            return this.seatRefusal(refId, seat, shapesWaitText(train.label, standing));
+          case "missing":
+            return this.seatRefusal(
+              refId,
+              seat,
+              `${train.label} can't be checked against ${standing}: ${this.partTitle(part)}'s shape didn't load.`,
+            );
+          default: {
+            const unhandled: never = kind;
+            throw new Error(`unhandled ${String(unhandled)}`);
+          }
+        }
       }
     }
     const model = this.modelMeetingSeat(seat, edit.exempt);
