@@ -144,8 +144,6 @@ import {
   NO_TRACK_INSTANCE,
   ObstacleSkips,
   type NetworkMember,
-  setClearing,
-  type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
   type KernelEndMiss,
@@ -220,7 +218,6 @@ import {
   type LiftRefusalOf,
   type NamedPieceCount,
   type PieceCount,
-  type ClearAtEnd,
   type RailMismatch,
   type SmartPieces,
   type SmartSkip,
@@ -2152,6 +2149,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   modelSolidsChanged(): void {
+    this.bands.clear();
     this.endsChanged();
   }
 
@@ -2786,40 +2784,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private clearedBlock(field: DragField, yPlates: number): void {
-    if (!this.modelMeets || field.clearAtEnd) return;
-    const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
-      this.clearsModel(
+    if (!this.modelMeets || field.support.clears) return;
+    const skips = new ObstacleSkips();
+    field.support.clears = (blocker, frame, end) => {
+      const placed = layMoves(end, [frame.move]).placed[0]?.placement;
+      if (!placed) return false;
+      const studs = this.placementStuds(placed);
+      skips.clear();
+      return this.clearsModel(
         field,
         blocker,
-        this.movePart(move),
-        placementStuds[0] ?? 0,
-        placementStuds[1] ?? 0,
-        heading,
+        this.movePart(frame.move),
+        studs[0] ?? 0,
+        studs[1] ?? 0,
+        placed.heading,
         yPlates,
         skips,
       );
-    setClearing(field.clearance, cleared);
-    field.clearAtEnd = this.clearingAtEnd(cleared);
-  }
-
-  private clearingAtEnd(cleared: ClearedBlock): ClearAtEnd {
-    const skips = new ObstacleSkips();
-    const siblings = new ObstacleSkips();
-    const studs = new Float64Array(2);
-    let lastPlacement: Pose16 | null = null;
-    return (blocker, frame, end) => {
-      const placed = layMoves(end, [frame.move]).placed[0]?.placement;
-      if (!placed) return false;
-      if (lastPlacement && pose16Equals(lastPlacement, placed)) {
-        for (let i = 0; i < siblings.length; i++) if (siblings.ids[i] === blocker) return true;
-      }
-      zeta16StudsInto(placed.position, null, studs, studs);
-      skips.clear();
-      if (!cleared(blocker, frame.move, studs, placed.heading, skips)) return false;
-      siblings.clear();
-      siblings.pushAll(skips.ids.subarray(0, skips.length));
-      lastPlacement = placed;
-      return true;
     };
   }
 

@@ -7,6 +7,7 @@ import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
 export interface SupportSite {
   readonly studlessTops: TrackClearance;
   supported(frame: MoveFrame, pose: Pose16): boolean;
+  clears?: ((blocker: number, frame: MoveFrame, end: Pose16) => boolean) | null;
 }
 
 export interface ClosureSite {
@@ -28,16 +29,13 @@ export interface AlgebraicClosure {
   readonly withinTurns: ReadonlyArray<TrackRun>;
 }
 
-const SETTLING_WORK = Number.MAX_SAFE_INTEGER;
-const ONLY_THE_CANDIDATES = Number.POSITIVE_INFINITY;
-
 export function settled<Result>(job: {
   advance(work: number): Result | null;
   drop(): void;
 }): Result {
   try {
     for (;;) {
-      const result = job.advance(SETTLING_WORK);
+      const result = job.advance(Number.MAX_SAFE_INTEGER);
       if (result !== null) return result;
     }
   } finally {
@@ -56,7 +54,7 @@ export function shortClearClosure(
   const result = settled(
     clear.begin(kit, start, goal, site, {
       run: null,
-      fewestPieces: ONLY_THE_CANDIDATES,
+      fewestPieces: Number.POSITIVE_INFINITY,
       withinTurns: closuresWithinTurns(kit, start, goal, maxPieces),
     }),
   );

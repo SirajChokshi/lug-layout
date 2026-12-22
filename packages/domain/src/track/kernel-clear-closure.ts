@@ -8,12 +8,12 @@ import {
   type Pose16,
 } from "@brr/math";
 import {
-  clearingOf,
+  CLEAR_QUERY_BLOCKER,
+  CLEAR_QUERY_WORDS,
   MAX_CLOSURE_WORK,
   SUPPORT_QUERY_COEFFICIENTS,
   SUPPORT_QUERY_FRAME,
   SUPPORT_QUERY_HEADING,
-  SUPPORT_QUERY_WORDS,
   SUPPORT_QUERY_WORK_LEFT,
   type KernelClosureBegin,
   type LayoutKernel,
@@ -106,7 +106,8 @@ class KernelClosureJob implements ClearClosureJob {
       const status = kernel.closureAdvance(handle, call, query);
       switch (status) {
         case "support":
-          kernel.closureAnswer(handle, this.supported());
+        case "clearing":
+          kernel.closureAnswer(handle, this.answered(status === "clearing"));
           left -= call - (query[SUPPORT_QUERY_WORK_LEFT] ?? 0);
           if (left <= 0) return null;
           break;
@@ -114,8 +115,12 @@ class KernelClosureJob implements ClearClosureJob {
           left -= call;
           if (left <= 0) return null;
           break;
-        case "exact":
-          return this.exact();
+        case "exact": {
+          const kit = this.kit;
+          const { frames } = this.site.outlines;
+          const moves = kernel.closureRun().map((i) => frames[i]?.move ?? kit.straight);
+          return { kind: "exact", run: runOfMoves(kit, moves) };
+        }
         case "blocked":
           return { kind: "blocked", blocker: kernel.closureBlocker() };
         case "limit":
@@ -128,31 +133,18 @@ class KernelClosureJob implements ClearClosureJob {
     }
   }
 
-  private exact(): ClearClosureResult {
-    const {
-      kit,
-      owner: { kernel },
-    } = this;
-    const { frames } = this.site.outlines;
-    return {
-      kind: "exact",
-      run: runOfMoves(
-        kit,
-        kernel.closureRun().map((index) => frames[index]?.move ?? kit.straight),
-      ),
-    };
-  }
-
-  private supported(): boolean {
-    const { start, site, owner } = this;
-    const { query } = owner;
-    const index = query[SUPPORT_QUERY_FRAME] ?? 0;
-    const frame = site.outlines.frames[index];
-    if (!frame) throw new RangeError(`the layout module asked about frame ${index}`);
+  private answered(clearing: boolean): boolean {
+    const { query } = this.owner;
+    const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
+    if (!frame)
+      throw new RangeError(`the layout module asked about frame ${query[SUPPORT_QUERY_FRAME]}`);
     const coefficients = query.subarray(SUPPORT_QUERY_COEFFICIENTS, SUPPORT_QUERY_WORK_LEFT);
     const offset = zeta16(Array.from(coefficients, (c) => BigInt(c)));
-    const pose = pose16(addZeta16(start.position, offset), query[SUPPORT_QUERY_HEADING] ?? 0);
-    return site.support.supported(frame, pose);
+    const pose = pose16(addZeta16(this.start.position, offset), query[SUPPORT_QUERY_HEADING] ?? 0);
+    const { support } = this.site;
+    return clearing
+      ? (support.clears?.(query[CLEAR_QUERY_BLOCKER] ?? -1, frame, pose) ?? false)
+      : support.supported(frame, pose);
   }
 
   drop(): void {
@@ -166,7 +158,7 @@ export class KernelClearClosure implements ResumableClearClosure {
   private readonly kits = new WeakMap<KitOutlines, number>();
   readonly mirrors: ClearanceMirrors;
   private readonly releasedKits: FinalizationRegistry<number>;
-  readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
+  readonly query = new Int32Array(CLEAR_QUERY_WORDS);
 
   constructor(readonly kernel: LayoutKernel) {
     this.mirrors = new ClearanceMirrors(kernel);
@@ -212,7 +204,7 @@ export class KernelClearClosure implements ResumableClearClosure {
       run: algebraic.run ? runFrames(algebraic.run) : null,
       fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
-      asksClearing: clearingOf(site.clearance) !== undefined,
+      asksClearing: Boolean(site.support.clears),
     };
     return new KernelClosureJob(this, [clearance, studlessTops], begin, kit, start, site);
   }

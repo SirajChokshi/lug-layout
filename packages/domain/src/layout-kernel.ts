@@ -363,25 +363,8 @@ export const SUPPORT_QUERY_HEADING = 1;
 export const SUPPORT_QUERY_COEFFICIENTS = 2;
 export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
 export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
-const CLEAR_QUERY_BLOCKER = SUPPORT_QUERY_WORDS;
-
-const clearings = new WeakMap<object, unknown>();
-
-export function setClearing<Clearing>(clearance: object, clearing: Clearing): void {
-  clearings.set(clearance, clearing);
-}
-
-export function clearingOf<Clearing>(clearance: object): Clearing | undefined {
-  return clearings.get(clearance) as Clearing | undefined;
-}
-
-let clearingAsked: number | null = null;
-
-export function takeClearingAsked(): number | null {
-  const asked = clearingAsked;
-  clearingAsked = null;
-  return asked;
-}
+export const CLEAR_QUERY_BLOCKER = SUPPORT_QUERY_WORDS;
+export const CLEAR_QUERY_WORDS = CLEAR_QUERY_BLOCKER + 1;
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
 const ENVELOPE_UNSURE = 2;
@@ -1098,7 +1081,13 @@ export interface KernelClosureBegin {
   readonly asksClearing: boolean;
 }
 
-export type KernelClosureStatus = "exact" | "blocked" | "limit" | "support" | "pending";
+export type KernelClosureStatus =
+  | "exact"
+  | "blocked"
+  | "limit"
+  | "support"
+  | "clearing"
+  | "pending";
 
 export interface KernelTrackPose {
   readonly coefficients: ArrayLike<number>;
@@ -1845,17 +1834,23 @@ export class LayoutKernel {
       case CLOSURE_PENDING:
         return "pending";
       case CLOSURE_NEEDS_SUPPORT:
-      case CLOSURE_NEEDS_CLEARING: {
-        const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
-        const words = this.memoryInts();
-        for (let w = 0; w < SUPPORT_QUERY_WORDS; w++) query[w] = words[at + w] ?? 0;
-        clearingAsked =
-          status === CLOSURE_NEEDS_CLEARING ? (words[at + CLEAR_QUERY_BLOCKER] ?? -1) : null;
+        this.readClosureQuery(query, SUPPORT_QUERY_WORDS);
         return "support";
-      }
+      case CLOSURE_NEEDS_CLEARING:
+        this.readClosureQuery(query, CLEAR_QUERY_WORDS);
+        return "clearing";
       default:
         throw this.failure(status);
     }
+  }
+
+  private readClosureQuery(query: Int32Array, length: number): void {
+    if (query.length < length) {
+      throw new RangeError(`a clearing query needs ${length} words, not ${query.length}`);
+    }
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    for (let w = 0; w < length; w++) query[w] = words[at + w] ?? 0;
   }
 
   closureRun(): number[] {

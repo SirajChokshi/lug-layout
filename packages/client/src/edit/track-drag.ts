@@ -5,7 +5,6 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
-  takeClearingAsked,
   type ClosureResult,
   type ObstacleSkips,
   type ClosureSite,
@@ -194,8 +193,6 @@ const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
 const LOOP_BACK_PIECES = 4;
 
-export type ClearAtEnd = (blocker: number, frame: MoveFrame, end: Pose16) => boolean;
-
 export type SupportedPiece = (
   frame: MoveFrame,
   pose: Pose16,
@@ -226,12 +223,8 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
-      supported: (frame, pose) => {
-        const blocker = takeClearingAsked();
-        return blocker === null
-          ? supported(frame, pose, studlessTops)
-          : (this.clearAtEnd?.(blocker, frame, pose) ?? false);
-      },
+      clears: null,
+      supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
     const placementOfId: number[] = [];
@@ -272,8 +265,6 @@ export class DragField {
       );
     }
   }
-
-  clearAtEnd: ClearAtEnd | null = null;
 
   pieceOwner(placement: number | undefined): number {
     return placement === undefined ? NO_OBSTACLE : (this.pieceIds[placement] ?? NO_OBSTACLE);
