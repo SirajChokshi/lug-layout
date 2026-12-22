@@ -2201,7 +2201,7 @@ describe("a world the user deleted", () => {
     });
   });
 
-  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, and the world doesn't come back after either tab's reload", async () => {
+  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, says that happened and drops the world from the list, and the world doesn't come back after either tab's reload", async () => {
     vi.stubGlobal("navigator", {});
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
@@ -2219,6 +2219,13 @@ describe("a world the user deleted", () => {
     await deleting.session.deleteWorld(id);
     const stillOnTheDeletedWorld = deleting.session.view().world?.id === id;
     const unsavedAfterDelete = deleting.session.view().unsavedEdits;
+    const told = deleting.session.view().fileError;
+    const listedInTab = deleting.session.view().worlds.map((world) => world.id);
+    const reopenedDeleted = await deleting.session.openWorld(id);
+    const toldOnReopening = deleting.session.view().fileError;
+    await deleting.session.deleteWorld(id);
+    const leftAfterDeletingAgain = deleting.session.view().world?.id !== id;
+    const toldOnDeletingAgain = deleting.session.view().fileError;
     save.mockRestore();
     const left = await deleting.session.newWorld("Elsewhere");
     const afterTheDeletingTabsReload = (
@@ -2238,6 +2245,12 @@ describe("a world the user deleted", () => {
     expect({
       stillOnTheDeletedWorld,
       unsavedAfterDelete,
+      told,
+      listedInTab,
+      reopenedDeleted,
+      toldOnReopening,
+      leftAfterDeletingAgain,
+      toldOnDeletingAgain,
       left,
       on: deleting.session.view().world?.name,
       afterTheDeletingTabsReload,
@@ -2245,6 +2258,13 @@ describe("a world the user deleted", () => {
     }).toEqual({
       stillOnTheDeletedWorld: true,
       unsavedAfterDelete: false,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listedInTab: [],
+      reopenedDeleted: false,
+      toldOnReopening:
+        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      leftAfterDeletingAgain: true,
+      toldOnDeletingAgain: null,
       left: true,
       on: "Elsewhere",
       afterTheDeletingTabsReload: false,
