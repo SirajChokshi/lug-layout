@@ -3626,17 +3626,44 @@ function overheadAt(x: number, z: number): Camera {
   return camera;
 }
 
-it("draws a vehicle's rows where its pose moves and turns them, not where its model was built", () => {
+const OFFSET_BODY_LDU = 600;
+
+it("draws a vehicle's rows where its pose moves and turns them, not where its model was built, and a quarter-turned body far from the vehicle's origin exactly where three.js's own culling draws it", () => {
   const backend = untieredBackend();
   backend.setVehicle(1, studsAndPartsAt(AS_PLACED));
   backend.setVehiclePose(1, 2 * CHUNK_LDU, 8, CHUNK_LDU, 0.7);
+  backend.setVehicle(2, {
+    ...chunkOf(0),
+    matrices: Float32Array.from(translatedX(IDENTITY, OFFSET_BODY_LDU)),
+  });
+  backend.setVehiclePose(2, 4 * CHUNK_LDU, 8, CHUNK_LDU, Math.PI / 2);
   const vehicles: Map<number, { body: { group: Object3D } }> = backend["vehicles"];
-  const rows = new Set(vehicles.get(1)?.body.group.children.map((row) => row.id));
-  const rowsDrawnFrom = (camera: Camera): number =>
-    projected(new ChunkCullingPipeline(), backend, camera).filter((id) => rows.has(id)).length;
+  const rowsOf = (vehicle: number): Set<number> =>
+    new Set(vehicles.get(vehicle)?.body.group.children.map((row) => row.id));
+  const rowsDrawn = (
+    pipeline: StandardDrawingPipeline,
+    vehicle: number,
+    x: number,
+    z: number,
+  ): number => {
+    const rows = rowsOf(vehicle);
+    return projected(pipeline, backend, overheadAt(x, z)).filter((id) => rows.has(id)).length;
+  };
+  const bothCullings = (x: number, z: number) => ({
+    chunkCulling: rowsDrawn(new ChunkCullingPipeline(), 2, x, z),
+    threeJs: rowsDrawn(new StandardDrawingPipeline(), 2, x, z),
+  });
+  const turnedBodyRows = rowsOf(2).size;
 
   expect({
-    atPose: rowsDrawnFrom(overheadAt(2 * CHUNK_LDU, CHUNK_LDU)),
-    atModelOrigin: rowsDrawnFrom(overheadAt(0, 0)),
-  }).toEqual({ atPose: rows.size, atModelOrigin: 0 });
+    atPose: rowsDrawn(new ChunkCullingPipeline(), 1, 2 * CHUNK_LDU, CHUNK_LDU),
+    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(), 1, 0, 0),
+    overTurnedBody: bothCullings(4 * CHUNK_LDU, CHUNK_LDU + OFFSET_BODY_LDU),
+    overEmptyGround: bothCullings(4 * CHUNK_LDU + OFFSET_BODY_LDU, CHUNK_LDU),
+  }).toEqual({
+    atPose: rowsOf(1).size,
+    atModelOrigin: 0,
+    overTurnedBody: { chunkCulling: turnedBodyRows, threeJs: turnedBodyRows },
+    overEmptyGround: { chunkCulling: 0, threeJs: 0 },
+  });
 });
