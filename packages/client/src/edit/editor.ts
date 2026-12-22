@@ -1216,7 +1216,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectedPlacements(): ReadonlyArray<PlacementKey>;
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
-  pressMovesSelection(ndcX: number, ndcY: number): boolean;
+  layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1294,6 +1294,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   removeUnloaded(id: string): void;
   dump(): EditorDump;
 }
+
+export type LayoutEditIntent = "none" | "now" | "drag";
 
 const GESTURE_SETTLE_POLL_MS = 50;
 const GESTURE_SETTLE_LIMIT_MS = 3000;
@@ -12671,9 +12673,13 @@ export class Editor implements IEditor, IEditedWorld {
     return this.selection.has(grabbed) || grabbedSet;
   }
 
-  pressMovesSelection(ndcX: number, ndcY: number): boolean {
-    if (this.state.mode !== "select" || this.state.pendingItem !== null) return false;
-    return this.grabsMovable(this.pickAt(ndcX, ndcY)) && this.groundHit(ndcX, ndcY);
+  layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent {
+    const { mode } = this.state;
+    if (mode === "track" || mode === "table" || noteToolOf(mode) !== null) return "now";
+    if (mode !== "select" || this.state.pendingItem !== null) return "none";
+    const grabbed = this.pickAt(ndcX, ndcY);
+    if (grabbed?.kind === "train" && this.trainChosenAlone(grabbed.train)) return "drag";
+    return this.grabsMovable(grabbed) && this.groundHit(ndcX, ndcY) ? "drag" : "none";
   }
 
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
@@ -16090,20 +16096,32 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.takeEditing();
   }
 
+  giveBackEditing(): void {
+    this.session.giveBackEditing();
+  }
+
   holdPointer(pressed: boolean): void {
     this.pointerPressed = pressed;
   }
 
-  async settleGesture(): Promise<void> {
+  async settleGesture(): Promise<boolean> {
     const deadline = performance.now() + GESTURE_SETTLE_LIMIT_MS;
-    while (this.gesture !== null || this.pointerPressed) {
-      if (performance.now() > deadline) {
-        this.pointerPressed = false;
-        this.cancelGesture();
-        return;
-      }
+    while (this.editPending()) {
+      if (performance.now() > deadline) return false;
       await new Promise((resolve) => setTimeout(resolve, GESTURE_SETTLE_POLL_MS));
     }
+    return true;
+  }
+
+  private editPending(): boolean {
+    return (
+      this.gesture !== null ||
+      this.pointerPressed ||
+      this.railDragging ||
+      this.tracks.dragging() ||
+      this.tracks.piering() ||
+      this.clickQueued()
+    );
   }
 
   keepStoredWorld(): Promise<void> {

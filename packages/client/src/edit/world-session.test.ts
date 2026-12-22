@@ -261,8 +261,8 @@ class BaseplateWorld implements IEditedWorld {
     return this.load(stored);
   }
 
-  settleGesture(): Promise<void> {
-    return Promise.resolve();
+  settleGesture(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   async addArrived(): Promise<ReadonlyArray<Issue>> {

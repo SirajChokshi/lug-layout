@@ -8,6 +8,8 @@ import {
   type KeyPress,
 } from "@brr/client";
 import { useEffect } from "react";
+import { carriesFiles } from "./model-files.ts";
+import { carriesPaletteItem } from "./palette-drag.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const INPUT_ROLES: Readonly<Record<string, ControlRole>> = {
@@ -148,6 +150,16 @@ function nextPaint(): Promise<void> {
 }
 
 function replayed(event: Event): Event {
+  if (event instanceof DragEvent) {
+    return new DragEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      dataTransfer: keptTransfer(event.dataTransfer),
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  }
   if (event instanceof PointerEvent) {
     return new PointerEvent(event.type, {
       bubbles: event.bubbles,
@@ -204,16 +216,6 @@ function replayed(event: Event): Event {
       altKey: event.altKey,
     });
   }
-  if (event instanceof DragEvent) {
-    return new DragEvent(event.type, {
-      bubbles: event.bubbles,
-      cancelable: event.cancelable,
-      composed: event.composed,
-      dataTransfer: keptTransfer(event.dataTransfer),
-      clientX: event.clientX,
-      clientY: event.clientY,
-    });
-  }
   return new Event(event.type, { bubbles: event.bubbles, cancelable: event.cancelable });
 }
 
@@ -232,9 +234,24 @@ interface HeldEvent {
   readonly event: Event;
 }
 
+const DRAG_START_PX = 4;
+
+function over(element: Element, x: number, y: number): boolean {
+  const box = element.getBoundingClientRect();
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+function focusField(control: Element): void {
+  if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)) return;
+  if (control.disabled) return;
+  control.focus({ preventScroll: true });
+}
+
 class EditHandoff {
   private held: HeldEvent[] | null = null;
   private control: Element | null = null;
+  private canvas: Element | null = null;
+  private undecided: { readonly x: number; readonly y: number } | null = null;
   private replaying = false;
 
   constructor(private readonly input: IInputController) {}
@@ -243,6 +260,7 @@ class EditHandoff {
     if (this.replaying) return;
     if (this.held !== null) {
       this.hold(event);
+      if (this.undecided !== null) this.decide(event);
       return;
     }
     if (event.type !== "pointerdown" || !(event instanceof PointerEvent) || event.button !== 0) {
@@ -253,24 +271,70 @@ class EditHandoff {
     const layout = target.closest(`#${LAYOUT_ID}`);
     const locked = target.closest(LOCKED_CONTROL);
     const rect = layout?.getBoundingClientRect();
-    const wants = this.input.pressWantsEditing({
-      onLayout: layout !== null && target === layout,
+    const onLayout = layout !== null && target === layout;
+    const intent = this.input.pressIntent({
+      onLayout,
       onLockedControl: locked !== null && locked.closest(".editor") !== null,
+      additive: event.shiftKey || event.ctrlKey || event.metaKey,
       ndcX: rect ? ((event.clientX - rect.left) / rect.width) * 2 - 1 : 0,
       ndcY: rect ? 1 - ((event.clientY - rect.top) / rect.height) * 2 : 0,
     });
-    if (!wants) return;
-    this.control = locked;
-    this.begin(event, true);
+    switch (intent) {
+      case "none":
+        return;
+      case "now":
+        this.control = locked;
+        this.canvas = onLayout ? layout : null;
+        this.begin(event, true);
+        return;
+      case "drag":
+        this.canvas = layout;
+        this.held = [];
+        this.undecided = { x: event.clientX, y: event.clientY };
+        this.hold(event);
+        return;
+      default: {
+        const unhandled: never = intent;
+        throw new Error(`unhandled ${String(unhandled)}`);
+      }
+    }
   };
+
+  private decide(event: Event): void {
+    const start = this.undecided;
+    if (start === null || !(event instanceof PointerEvent)) return;
+    if (event.type === "pointermove") {
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_START_PX) return;
+      this.undecided = null;
+      this.take(true);
+      return;
+    }
+    if (event.type === "pointerup") {
+      this.undecided = null;
+      queueMicrotask(() => this.release());
+      return;
+    }
+    if (event.type === "pointercancel") {
+      this.undecided = null;
+      this.release();
+    }
+  }
+
+  private release(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    this.canvas = null;
+    this.deliver(held);
+  }
 
   readonly key = (event: KeyboardEvent, press: KeyPress): boolean => {
     if (this.replaying) return false;
+    if (this.undecided !== null) return false;
     if (this.held !== null) {
       this.hold(event);
       return true;
     }
-    if (!this.input.keyWantsEditing(press)) return false;
+    if (event.type !== "keydown" || !this.input.keyWantsEditing(press)) return false;
     this.begin(event, false);
     return true;
   };
@@ -281,8 +345,9 @@ class EditHandoff {
       this.hold(event);
       return;
     }
-    if (!this.input.followingOtherTab()) return;
-    if (event.target instanceof Element && event.target.closest(".editor") === null) return;
+    if (!this.input.followingOtherTab() || !(event instanceof DragEvent)) return;
+    if (!(event.target instanceof Element) || event.target.id !== LAYOUT_ID) return;
+    if (!carriesFiles(event) && !carriesPaletteItem(event)) return;
     this.begin(event, false);
   };
 
@@ -295,35 +360,57 @@ class EditHandoff {
   private begin(event: Event, pointer: boolean): void {
     this.held = [];
     this.hold(event);
+    this.take(pointer);
+  }
+
+  private deliver(held: ReadonlyArray<HeldEvent>, canvas: Element | null = null): void {
+    this.replaying = true;
+    try {
+      for (const each of held) {
+        const target = canvas !== null && each.event instanceof PointerEvent ? canvas : each.target;
+        try {
+          target.dispatchEvent(each.event);
+        } catch {
+          continue;
+        }
+      }
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  private take(pointer: boolean): void {
     void this.input.takeEditing().then(async (taken) => {
       await nextPaint();
       const held = this.held ?? [];
-      this.held = null;
       const control = this.control;
+      const canvas = this.canvas;
+      this.held = null;
       this.control = null;
+      this.canvas = null;
       if (!taken) return;
-      this.replaying = true;
-      try {
-        for (const each of held) each.target.dispatchEvent(each.event);
-        if (pointer && control !== null && !held.some((each) => each.event.type === "click")) {
-          const up = held.find((each) => each.event.type === "pointerup");
-          if (up && up.event instanceof PointerEvent) {
-            control.dispatchEvent(
-              new MouseEvent("click", {
-                bubbles: true,
-                cancelable: true,
-                composed: true,
-                clientX: up.event.clientX,
-                clientY: up.event.clientY,
-                button: 0,
-                detail: 1,
-              }),
-            );
-          }
-        }
-      } finally {
-        this.replaying = false;
+      if (control !== null && control.matches(LOCKED_CONTROL)) {
+        this.input.giveBackEditing();
+        return;
       }
+      this.deliver(held, canvas);
+      if (!pointer || control === null) return;
+      focusField(control);
+      if (held.some((each) => each.event.type === "click")) return;
+      const up = held.find((each) => each.event.type === "pointerup");
+      if (!up || !(up.event instanceof PointerEvent)) return;
+      if (!over(control, up.event.clientX, up.event.clientY)) return;
+      control.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          clientX: up.event.clientX,
+          clientY: up.event.clientY,
+          button: 0,
+          detail: 1,
+        }),
+      );
     });
   }
 }
@@ -362,6 +449,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     const held = { capture: true } as const;
     for (const type of POINTER_EVENTS) window.addEventListener(type, handoff.pointer, held);
     window.addEventListener("keydown", onHandoffKey, held);
+    window.addEventListener("keyup", onHandoffKey, held);
     window.addEventListener("drop", handoff.transfer, held);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
@@ -375,6 +463,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     return () => {
       for (const type of POINTER_EVENTS) window.removeEventListener(type, handoff.pointer, held);
       window.removeEventListener("keydown", onHandoffKey, held);
+      window.removeEventListener("keyup", onHandoffKey, held);
       window.removeEventListener("drop", handoff.transfer, held);
       document.removeEventListener("pointerdown", origins.pressStart, true);
       document.removeEventListener("pointerup", origins.pressEnd, true);

@@ -412,7 +412,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
-  settleGesture(): Promise<void>;
+  settleGesture(): Promise<boolean>;
   addArrived(
     worldName: string,
     notes: Pick<StoredContents, "notes" | "document"> | null,
@@ -444,6 +444,7 @@ export interface IWorldFiles {
   deleteWorld(id: string): Promise<boolean>;
   retrySave(): Promise<void>;
   takeEditing(): Promise<boolean>;
+  giveBackEditing(): void;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
@@ -1084,6 +1085,7 @@ export class WorldSession implements IWorldSession {
   private stopHearing: () => void = NOT_FOLLOWING;
   private grantTimer: ReturnType<typeof setTimeout> | null = null;
   private grantedTab: string | null = null;
+  private handedTo: string | null = null;
   private taking: Promise<boolean> | null = null;
   private tookOver = false;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
@@ -2026,6 +2028,10 @@ export class WorldSession implements IWorldSession {
 
   private heard(id: string, lease: WorldLease, notice: WorldNotice, tab: string): void {
     if (this.lease !== lease) return;
+    if (notice === "edit-returned") {
+      if (this.state.readOnly && this.handedTo === tab) void this.takeEditing();
+      return;
+    }
     if (notice === "edit-wanted") {
       if (!lease.exclusive) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
@@ -2034,7 +2040,7 @@ export class WorldSession implements IWorldSession {
       }
       return;
     }
-    if (tab === this.tab) this.seizeTurn(lease);
+    if (tab === this.tab && this.taking !== null) this.seizeTurn(lease);
   }
 
   private watchLoss(id: string, lease: WorldLease): void {
@@ -2055,10 +2061,10 @@ export class WorldSession implements IWorldSession {
   private async yieldEditing(id: string, lease: WorldLease, tab: string): Promise<void> {
     await this.inFileQueue(async () => {
       if (this.lease !== lease || this.state.readOnly) return;
-      await this.editedWorld().settleGesture();
+      if (!(await this.editedWorld().settleGesture())) return;
       await this.saveNow();
-      await this.lastSheetSetWrite;
-      if (this.unsavedContent() || this.saveFailed) return;
+      await this.storeUnstoredSheetSets();
+      if (!this.safelyStored()) return;
       this.stopWatchingStoredCopy();
       this.update({ readOnly: true });
       this.stopFollowingSaves();
@@ -2066,11 +2072,30 @@ export class WorldSession implements IWorldSession {
         if (this.lease === lease) this.otherTabSaved(id, lease);
       });
       this.grantedTab = tab;
+      this.handedTo = tab;
       this.saves.tell(id, "edit-granted", tab);
       this.grantTimer = setTimeout(() => {
         if (this.lease === lease && lease.exclusive && this.state.readOnly) lease.handBack();
       }, GRANT_WAIT_MS);
     });
+  }
+
+  private safelyStored(): boolean {
+    return (
+      this.canSave() &&
+      this.allStored() &&
+      !this.unsavedContent() &&
+      !this.contentSaving &&
+      !this.unstoredContent() &&
+      !this.sheetSetsUnsaved() &&
+      !this.copyLost
+    );
+  }
+
+  giveBackEditing(): void {
+    const id = this.current?.id;
+    if (id === undefined || id === null || this.state.readOnly) return;
+    this.saves.tell(id, "edit-returned", this.tab);
   }
 
   private seizeTurn(lease: WorldLease): void {

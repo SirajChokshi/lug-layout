@@ -28,7 +28,7 @@ import {
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -50,6 +50,7 @@ export type KeyRoute = "editor" | "native" | "native-then-layout";
 export interface EditPress {
   readonly onLayout: boolean;
   readonly onLockedControl: boolean;
+  readonly additive: boolean;
   readonly ndcX: number;
   readonly ndcY: number;
 }
@@ -109,8 +110,9 @@ export interface IInputController {
   setShell(shell: InputShell | null): void;
   followingOtherTab(): boolean;
   keyWantsEditing(press: KeyPress): boolean;
-  pressWantsEditing(press: EditPress): boolean;
+  pressIntent(press: EditPress): LayoutEditIntent;
   takeEditing(): Promise<boolean>;
+  giveBackEditing(): void;
   keyDown(press: KeyPress): KeyRoute;
   keyUp(press: KeyPress): boolean;
   pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
@@ -281,10 +283,16 @@ export class InputController implements IInputController {
     return this.editor.takeEditing();
   }
 
-  pressWantsEditing(press: EditPress): boolean {
-    if (!this.followingOtherTab()) return false;
-    if (press.onLockedControl) return true;
-    return press.onLayout && this.editor.pressMovesSelection(press.ndcX, press.ndcY);
+  giveBackEditing(): void {
+    this.editor.giveBackEditing();
+  }
+
+  pressIntent(press: EditPress): LayoutEditIntent {
+    if (!this.followingOtherTab()) return "none";
+    if (press.onLockedControl) return "now";
+    if (!press.onLayout || press.additive || this.state.spaceHeld || this.playing()) return "none";
+    if (this.viewing()) return "none";
+    return this.editor.layoutEditIntent(press.ndcX, press.ndcY);
   }
 
   keyWantsEditing(press: KeyPress): boolean {
@@ -298,10 +306,9 @@ export class InputController implements IInputController {
       commandEnabled(id, editing, play, this.viewing()),
     );
     if (match === null) return false;
-    return (
-      commandBlocker(match.id, snapshot, play, this.viewing()) !== null &&
-      commandBlocker(match.id, editing, play, this.viewing()) === null
-    );
+    if (commandBlocker(match.id, editing, play, this.viewing()) !== null) return false;
+    if (commandBlocker(match.id, snapshot, play, this.viewing()) !== null) return true;
+    return match.id === "delete" && (snapshot.noteTool !== null || snapshot.mode === "table");
   }
 
   keyDown(press: KeyPress): KeyRoute {

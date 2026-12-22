@@ -1,6 +1,6 @@
 import { injectable } from "inversify";
 
-export type WorldNotice = "edit-wanted" | "edit-granted";
+export type WorldNotice = "edit-wanted" | "edit-granted" | "edit-returned";
 
 export interface IWorldSaves {
   announce(id: string): void;
@@ -42,7 +42,9 @@ function noticeOf(data: unknown): WorldMessage | null {
   }
   const { notice, tab } = data;
   if (typeof tab !== "string") return null;
-  if (notice === "edit-wanted" || notice === "edit-granted") return { notice, tab };
+  if (notice === "edit-wanted" || notice === "edit-granted" || notice === "edit-returned") {
+    return { notice, tab };
+  }
   return null;
 }
 
