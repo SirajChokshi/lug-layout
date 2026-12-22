@@ -7,18 +7,15 @@ import { groupGhost, type GhostMember } from "./group-ghost.ts";
 
 export interface IWorldPictures {
   picture(id: string): Promise<string | null>;
-  keep(id: string, savedAt: number, members: ReadonlyArray<GhostMember>): void;
-  keepUnlessKept(
-    id: string,
-    savedAt: number,
-    members: () => ReadonlyArray<GhostMember>,
-    now?: boolean,
-  ): void;
+  keep(id: string, savedAt: number, members: PictureMembers): void;
+  keepUnlessKept(id: string, savedAt: number, members: PictureMembers, now?: boolean): void;
   flush(): void;
   carry(id: string, from: number, to: number): void;
   forget(id: string): void;
   subscribe(listener: (id: string) => void): () => void;
 }
+
+export type PictureMembers = () => ReadonlyArray<GhostMember> | null;
 
 interface StoredPicture {
   readonly savedAt: number;
@@ -27,9 +24,11 @@ interface StoredPicture {
 
 interface PendingPicture {
   savedAt: number;
-  readonly members: ReadonlyArray<GhostMember>;
+  readonly members: PictureMembers;
+  snapshot: ReadonlyArray<GhostMember> | null;
   readonly url: Promise<string | null>;
   readonly start: () => void;
+  started: boolean;
   cancelled: boolean;
 }
 
@@ -50,6 +49,7 @@ function storedPicture(value: unknown): StoredPicture | null {
 @injectable()
 export class WorldPictures implements IWorldPictures {
   private readonly pending = new Map<string, PendingPicture>();
+  private readonly keptAt = new Map<string, number>();
   private readonly listeners = new Set<(id: string) => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -74,14 +74,21 @@ export class WorldPictures implements IWorldPictures {
     return storedPicture(await this.repository.picture(id).catch(() => null))?.url ?? null;
   }
 
-  keep(id: string, savedAt: number, members: ReadonlyArray<GhostMember>): void {
+  keep(id: string, savedAt: number, members: PictureMembers): void {
     const earlier = this.pending.get(id);
     if (earlier) earlier.cancelled = true;
     const started = Promise.withResolvers<void>();
     const pending: PendingPicture = {
       savedAt,
       members,
-      start: started.resolve,
+      snapshot: null,
+      start: () => {
+        if (pending.started) return;
+        pending.started = true;
+        if (!pending.cancelled) pending.snapshot = pending.members();
+        started.resolve();
+      },
+      started: false,
       cancelled: false,
       url: started.promise.then(() => {
         const drawn = this.queue.then(() => this.draw(id, pending));
@@ -97,20 +104,23 @@ export class WorldPictures implements IWorldPictures {
     this.timer = setTimeout(() => this.flush(), PICTURE_SETTLE_MS);
   }
 
-  keepUnlessKept(
-    id: string,
-    savedAt: number,
-    members: () => ReadonlyArray<GhostMember>,
-    now = false,
-  ): void {
+  keepUnlessKept(id: string, savedAt: number, members: PictureMembers, now = false): void {
     const earlier = this.pending.get(id);
-    if (earlier?.savedAt === savedAt) return;
-    const snapshot = members();
+    if (earlier?.savedAt === savedAt) {
+      if (now) this.flush();
+      return;
+    }
+    if (now) {
+      if (this.keptAt.get(id) === savedAt) return;
+      this.keep(id, savedAt, members);
+      this.flush();
+      return;
+    }
     this.queue = this.queue.then(async () => {
       const kept = storedPicture(await this.repository.picture(id).catch(() => null));
+      if (kept !== null) this.keptAt.set(id, kept.savedAt);
       if (kept?.savedAt === savedAt || this.pending.get(id) !== earlier) return;
-      this.keep(id, savedAt, snapshot);
-      if (now) this.flush();
+      this.keep(id, savedAt, members);
     });
   }
 
@@ -121,6 +131,7 @@ export class WorldPictures implements IWorldPictures {
   }
 
   carry(id: string, from: number, to: number): void {
+    if (this.keptAt.get(id) === from) this.keptAt.set(id, to);
     const pending = this.pending.get(id);
     if (pending?.savedAt === from) {
       pending.savedAt = to;
@@ -130,6 +141,7 @@ export class WorldPictures implements IWorldPictures {
       const kept = storedPicture(await this.repository.picture(id).catch(() => null));
       if (kept?.savedAt === from) {
         await this.repository.putPicture(id, { savedAt: to, url: kept.url }).catch(() => undefined);
+        this.keptAt.set(id, to);
       }
     });
   }
@@ -138,6 +150,7 @@ export class WorldPictures implements IWorldPictures {
     const pending = this.pending.get(id);
     if (pending) pending.cancelled = true;
     this.pending.delete(id);
+    this.keptAt.delete(id);
     pending?.start();
   }
 
@@ -149,9 +162,10 @@ export class WorldPictures implements IWorldPictures {
   }
 
   private async draw(id: string, pending: PendingPicture): Promise<string | null> {
-    if (pending.cancelled) return null;
+    const snapshot = pending.snapshot;
+    if (pending.cancelled || snapshot === null) return null;
     try {
-      const scene = groupGhost(pending.members, ORIGIN);
+      const scene = groupGhost(snapshot, ORIGIN);
       if (scene.count === 0) return null;
       const instances =
         scene.count <= STUDS_UP_TO_PARTS
@@ -171,6 +185,7 @@ export class WorldPictures implements IWorldPictures {
       await this.repository
         .putPicture(id, { savedAt: pending.savedAt, url })
         .catch(() => undefined);
+      this.keptAt.set(id, pending.savedAt);
       for (const listener of this.listeners) listener(id);
       return url;
     } catch {

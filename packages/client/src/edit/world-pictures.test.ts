@@ -380,3 +380,18 @@ it("draws a world's picture only once its late imports have arrived, so the pict
     { timeout: 30_000 },
   );
 }, 120_000);
+
+it("takes a world's picture scene only when its picture is drawn, not on every save", async () => {
+  const on = await tab(new IDBFactory());
+  expect(await on.editor.newWorld("Garden")).toBe(true);
+  const garden = await saved(on, "Garden");
+  await on.editor.worldPicture(garden.id);
+  const snapshots = vi.spyOn(on.editor, "pictureMembers");
+  await place(on, "ldraw:3811@2", 0, 0);
+  await saved(on, "Garden");
+  await place(on, "ldraw:3811@2", 640, 0);
+  const latest = await saved(on, "Garden");
+  expect(snapshots).not.toHaveBeenCalled();
+  expect(await on.editor.worldPicture(latest.id)).not.toBeNull();
+  expect(snapshots).toHaveBeenCalledTimes(1);
+}, 120_000);

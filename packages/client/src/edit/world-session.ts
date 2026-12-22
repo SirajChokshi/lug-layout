@@ -2773,13 +2773,16 @@ export class WorldSession implements IWorldSession {
 
   private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
     if (id === null || this.pictureHeld) return;
-    const members = (): ReadonlyArray<GhostMember> => this.editedWorld().pictureMembers();
+    const members = (): ReadonlyArray<GhostMember> | null =>
+      this.current?.id === id && this.openingModels === null && !this.pictureHeld
+        ? this.editedWorld().pictureMembers()
+        : null;
     const capture = (): void => {
       if (this.current?.id !== id || this.openingModels !== null || this.pictureHeld) return;
       const entry = this.state.worlds.find((world) => world.id === id);
       if (!entry) return;
       if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);
-      else this.pictures.keep(id, entry.savedAt, members());
+      else this.pictures.keep(id, entry.savedAt, members);
     };
     if (this.openingModels === null) capture();
     else void this.modelsIn.then(capture);
