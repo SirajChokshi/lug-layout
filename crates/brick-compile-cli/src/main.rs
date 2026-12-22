@@ -234,7 +234,12 @@ fn part_cells<'s, L: Library>(
         .lattice(&baked.instances, &drawn_shapes)
         .map_err(|e| format!("{reference}: {e}"))?;
     let cover = baker
-        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &baked.instances,
+            &drawn_shapes,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .map_err(|e| format!("{reference}: {e}"))?;
     Ok(cover_json(&cover)["cells"].clone())
 }
@@ -1094,7 +1099,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some(cached) => (cached["file"].clone(), cached["summary"].clone()),
             None => {
                 let cover = baker
-                    .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+                    .cover(&drawn, &drawn_shapes, lattice.as_ref(), CoverShard::WHOLE)
                     .map_err(|e| format!("{file}: {e}"))?;
                 let pair = (cover_json(&cover), cover_summary(&cover));
                 if let (Some(path), Lod::Standard) = (&cached, args.lod) {

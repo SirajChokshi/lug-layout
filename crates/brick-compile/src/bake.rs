@@ -643,10 +643,35 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn cover(
         &mut self,
         drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
         lattice: Option<&ModelLattice>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
-        self.cover_resting_on(drawn, lattice, None, shard)
+        self.cover_resting_on(drawn, shapes, lattice, None, shard)
+    }
+
+    fn underside_receptors(
+        &self,
+        drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> ReceptorSeats {
+        let seating: Vec<Vec<AxisPose>> = shapes
+            .iter()
+            .map(|shape| self.stud_fit.seated(&shape.receptors))
+            .collect();
+        let instances: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .zip(&seating)
+            .map(|((instance, shape), receptors)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors,
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        ReceptorSeats::of(&instances)
     }
 
     pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
@@ -661,11 +686,13 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn cover_resting_on(
         &mut self,
         drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
         lattice: Option<&ModelLattice>,
         underside: Option<f64>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
         let slots = self.slots(drawn)?;
+        let receptors = lattice.map(|_| self.underside_receptors(drawn, shapes));
         let instances: Vec<CoverInstance> = drawn
             .iter()
             .zip(&slots)
@@ -681,6 +708,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             solids: &self.solids,
             opacity: &self.opacity,
             stud: self.stud_shape,
+            receptors: receptors.as_ref(),
         };
         model_cover_resting_on(
             &model,
