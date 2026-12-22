@@ -109,7 +109,7 @@
   "multi-select.spec.ts › an imported model drags flush beside a baseplate and, dragged one stud in, replaces the plate as a click there does, the arrows nudge it, and a box-selected group moves, turns, pastes and deletes, each one undo step": 66,
   "multi-select.spec.ts › Copy says in the HUD how many it copied": 29,
   "multi-select.spec.ts › Ctrl+D with two copies of one model selected holds another like them, and with a mix of models refuses and says why": 36,
-  "muted-contrast.spec.ts › muted text reads at 4.5:1 or more wherever it shows: the welcome card, the library and a highlighted command palette result": 8,
+  "muted-contrast.spec.ts › quiet editor text reads at 4.5:1 or more: the welcome card, the library, Find, a highlighted menu shortcut and the idle status detail": 8,
   "new-world-reload.spec.ts › reopens the world New world just made after a reload, when the world it left was saved in the same millisecond": 24,
   "note-tools.spec.ts › zone, label and ruler tools draw notes through the UI in 3D and the 2D plan of a fresh world, and a ruler drawn onto a user's own model follows it": 48,
   "omr-sets.spec.ts › a set the palette doesn't carry is found by its number and refused unless its download is the pinned file, and a set with no model takes the builder's own file": 11,
