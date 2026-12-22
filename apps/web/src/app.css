@@ -3283,8 +3283,8 @@ footer a {
 }
 
 .play-switch-lever {
-  width: 14px;
-  height: 16px;
+  width: calc(var(--control-min-size) * 7 / 12);
+  height: calc(var(--control-min-size) * 2 / 3);
   overflow: visible;
   fill: none;
   stroke: currentColor;
