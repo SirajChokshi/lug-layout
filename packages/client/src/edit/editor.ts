@@ -11544,6 +11544,7 @@ export class Editor implements IEditor, IEditedWorld {
       refused = 0;
       dropped = 0;
       const rejects: number[] = [];
+      const blocks: number[] = [];
       for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
         const plate = plates[cover.tiles[t] ?? -1];
         if (!plate) continue;
@@ -11574,11 +11575,8 @@ export class Editor implements IEditor, IEditedWorld {
           const left = x - plate.offsetX;
           const top = z - plate.offsetZ;
           dropped += plate.wide * plate.deep;
-          for (let k = 0; k < plates.length; k++) {
-            const same = plates[k];
-            if (same && same.wide === plate.wide && same.deep === plate.deep) {
-              rejects.push(left, top, k);
-            }
+          if (!this.banRefusedAt(plates, plate, left, top, rejects)) {
+            blocks.push(left, top, left + STUD_LDU, top + STUD_LDU);
           }
           continue;
         }
@@ -11598,8 +11596,9 @@ export class Editor implements IEditor, IEditedWorld {
           },
         });
       }
-      if (rejects.length === 0) break;
+      if (rejects.length === 0 && blocks.length === 0) break;
       for (const word of rejects) excluded.push(word);
+      for (const word of blocks) blocked.push(word);
     }
     const there = this.platesAlreadyOn(tables);
     const result: FillResult = {
@@ -11617,6 +11616,36 @@ export class Editor implements IEditor, IEditedWorld {
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
     else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
+  }
+
+  private banRefusedAt(
+    plates: ReadonlyArray<TilingPlate>,
+    refusedPlate: TilingPlate,
+    left: number,
+    top: number,
+    bans: number[],
+  ): boolean {
+    let open = false;
+    for (let k = 0; k < plates.length; k++) {
+      const plate = plates[k];
+      if (!plate || plate.wide > refusedPlate.wide || plate.deep > refusedPlate.deep) continue;
+      const x = left + plate.offsetX;
+      const z = top + plate.offsetZ;
+      const check = this.checkPlacement(
+        plate.placeable,
+        x,
+        z,
+        plate.rot,
+        this.downRayAt(x, z),
+        this.placedRoads,
+      );
+      if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
+        bans.push(left, top, k);
+      } else {
+        open = true;
+      }
+    }
+    return open;
   }
 
   private platesAlreadyOn(tables: ReadonlyArray<LduRect>): number {
