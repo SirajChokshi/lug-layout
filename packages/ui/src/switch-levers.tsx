@@ -32,6 +32,8 @@ const PAIRED_RADIUS_PX = 17;
 const STEM_HIT_RADIUS_PX = 4;
 const CALLOUT_WIDTH_PX = 220;
 const CALLOUT_HALF_HEIGHT_PX = 10;
+const RING_STROKE_HALF_PX = 1.5;
+const RING_OUTER_PX = LEVER_LOCK_RADIUS_PX + RING_STROKE_HALF_PX;
 
 interface LayerBox {
   left: number;
@@ -117,7 +119,9 @@ function onLever(
   view: PlaySwitchView | undefined,
 ): boolean {
   const head = dy + LEVER_RISE_PX;
-  if (dx * dx + head * head <= hitRadius * hitRadius) return true;
+  const ringed = view?.lockedBy != null || view?.setByTrain === true;
+  const reach = ringed ? Math.max(hitRadius, RING_OUTER_PX) : hitRadius;
+  if (dx * dx + head * head <= reach * reach) return true;
   if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
   const tilt = ((view?.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
   const knobX = LEVER_ARM_PX * Math.sin(tilt);
