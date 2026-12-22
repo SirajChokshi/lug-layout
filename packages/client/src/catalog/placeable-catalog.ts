@@ -2,6 +2,7 @@ import {
   BUNDLE_BASE_URL,
   INHERIT_COLOR,
   PART_BUNDLE_LOADER,
+  directColorCode,
   undrawnPart,
   type IPartBundleLoader,
   type ModelRecord,
@@ -277,8 +278,6 @@ export interface ICatalogAssets {
   startFarTier(): Promise<void>;
   claimFarModel(placeable: Placeable): Promise<number | null>;
 }
-
-const DIRECT_COLOR_BASE = 0x2000000;
 
 export interface IPlaceableCatalog extends ICatalogAssets {
   start(index: BundleIndex): Promise<StartedCatalog>;
@@ -901,7 +900,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch> {
     const colors = this.colors();
     const swatches = srgbs.map((srgb) => {
-      const code = DIRECT_COLOR_BASE + srgb;
+      const code = directColorCode(srgb);
       return { index: colors.indexOfCode(code), code };
     });
     if (this.installedColors !== 0 && colors.size !== this.installedColors) {

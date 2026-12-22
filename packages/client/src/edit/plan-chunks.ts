@@ -45,7 +45,8 @@ export class PlanChunks {
   private readonly byKey = new Map<number, Set<PlanPlacement>>();
   private readonly dirty = new Set<number>();
   private readonly sprites = new Map<string, PlanSpriteRef>();
-  private readonly paintedSprites = new Map<string, PlanSpriteRef>();
+  private readonly paintedSprites = new Map<Placeable, Map<number, PlanSpriteRef>>();
+  private paintedCount = 0;
   private paint = new BuilderPaint();
 
   constructor(private readonly plan: IPlanSceneBackend) {}
@@ -126,20 +127,25 @@ export class PlanChunks {
     if (swatch === null) return this.spriteOf(placeable);
     const own = this.spriteOf(placeable);
     if (!own || !placeable.glyph) return own;
-    const key = `${placeable.id} ${swatch.code}`;
-    const known = this.paintedSprites.get(key);
+    let bySwatch = this.paintedSprites.get(placeable);
+    const known = bySwatch?.get(swatch.code);
     if (known) return known;
     const decoded = decodePlanGlyph(placeable.glyph);
     if (!decoded.ok) return own;
+    if (!bySwatch) {
+      bySwatch = new Map();
+      this.paintedSprites.set(placeable, bySwatch);
+    }
     const colors = new Uint32Array(decoded.value.colors.length).fill(swatch.code);
-    const ref = { id: this.sprites.size + this.paintedSprites.size, topLdu: own.topLdu };
+    const ref = { id: this.sprites.size + this.paintedCount, topLdu: own.topLdu };
     this.plan.setSprite(ref.id, {
       glyph: { ...decoded.value, colors },
       inheritedColor: swatch.code,
       shiftX: placeable.frameShift[0],
       shiftZ: placeable.frameShift[2],
     });
-    this.paintedSprites.set(key, ref);
+    bySwatch.set(swatch.code, ref);
+    this.paintedCount++;
     return ref;
   }
 
@@ -153,7 +159,7 @@ export class PlanChunks {
       throw new Error(`${placeable.label}'s plan glyph doesn't decode: ${reasons}`);
     }
     const ref = {
-      id: this.sprites.size + this.paintedSprites.size,
+      id: this.sprites.size + this.paintedCount,
       topLdu: bodyTop(placeable),
     };
     this.plan.setSprite(ref.id, {

@@ -1269,7 +1269,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setShowJoins(show: boolean): void;
   setShadows(on: boolean): void;
   setColourByBuilder(on: boolean): void;
-  builderHoldings(builder: number): BuilderHoldings;
+  builderHoldings(): ReadonlyMap<number, BuilderHoldings>;
   selectBuilder(builder: number): void;
   moveBuilderToOwnLayer(builder: number, eventTimeMs: number): void;
   setSmartTrack(on: boolean): void;
@@ -3247,29 +3247,20 @@ function owningGroups(
   table: GroupTable,
   chosen: ReadonlySet<number>,
   owner: number | null,
-  renamed: { readonly id: number; readonly name: string } | null,
 ): Decoded<GroupTableChange | null> {
   let after = table;
   const changed: number[] = [];
   for (const group of table.groups) {
     const root = table.outermost(group.id);
     if (root === undefined || !chosen.has(root)) continue;
-    const name = renamed?.id === group.id && renamed.name !== "" ? renamed.name : group.name;
-    if ((group.owner ?? null) === owner && name === group.name) continue;
-    const next = after.relabelled(group.id, { name, owner });
+    if ((group.owner ?? null) === owner) continue;
+    const next = after.relabelled(group.id, { name: group.name, owner });
     if (!next.ok) return next;
     after = next.value;
     changed.push(group.id);
   }
   if (changed.length === 0) return { ok: true, value: null };
   return { ok: true, value: { action: "label", groups: changed, before: table, after } };
-}
-
-function mergedTrack(a: TrackChange, b: TrackChange): TrackChange {
-  return {
-    lift: [...a.lift, ...b.lift].toSorted(byIndex),
-    lay: [...a.lay, ...b.lay].toSorted(byIndex),
-  };
 }
 
 export interface BuilderHoldings {
@@ -3673,6 +3664,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
   private worldsForgotten = 0;
+  private holdingsCache: {
+    readonly revision: number;
+    readonly holdings: ReadonlyMap<number, BuilderHoldings>;
+  } | null = null;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -11800,9 +11795,31 @@ export class Editor implements IEditor, IEditedWorld {
     this.placed.usePaint(this.paint);
   }
 
-  builderHoldings(builder: number): BuilderHoldings {
-    const { models, pieces } = this.holdingsOf(builder);
-    return { models: models.length, track: pieces.length };
+  builderHoldings(): ReadonlyMap<number, BuilderHoldings> {
+    const cached = this.holdingsCache;
+    if (cached !== null && cached.revision === this.partsRevision) return cached.holdings;
+    this.paint.follow(this.groupTable.groups);
+    const holdings = new Map<number, { models: number; track: number }>();
+    const entry = (builder: number) => {
+      const known = holdings.get(builder);
+      if (known) return known;
+      const fresh = { models: 0, track: 0 };
+      holdings.set(builder, fresh);
+      return fresh;
+    };
+    for (const model of this.placed.models()) {
+      const holder = this.paint.holder(model.handle.owner, model.handle.group);
+      if (holder !== null) entry(holder).models++;
+    }
+    const drawing = this.trackWorld.drawing();
+    if (drawing) {
+      for (let piece = 0; piece < drawing.pieceCount; piece++) {
+        const holder = this.paint.holder(drawing.pieceOwner(piece), drawing.pieceGroup(piece));
+        if (holder !== null) entry(holder).track++;
+      }
+    }
+    this.holdingsCache = { revision: this.partsRevision, holdings };
+    return holdings;
   }
 
   selectBuilder(builder: number): void {
@@ -11842,6 +11859,24 @@ export class Editor implements IEditor, IEditedWorld {
       : [];
     const track = { lift, lay: lift.map((at) => ({ ...at, layer })) };
     if (requests.length === 0 && lift.length === 0 && before === after) return;
+    if (after.layer(layer)?.locked) {
+      this.update({
+        selectionRefusal: `Layer "${held.name}" is locked, so nothing can be moved onto it.`,
+      });
+      return;
+    }
+    const lockedFrom =
+      models.find((model) => this.layerLocks.isLocked(model.handle.layer))?.handle.layer ??
+      (drawing ? pieces.map((piece) => drawing.pieceLayer(piece)) : []).find((from) =>
+        this.layerLocks.isLocked(from),
+      );
+    if (lockedFrom !== undefined) {
+      const lockedName = before.layer(lockedFrom)?.name ?? "";
+      this.update({
+        selectionRefusal: `Some of ${held.name}'s parts are on locked layer "${lockedName}". Unlock it first.`,
+      });
+      return;
+    }
     const edit = this.history.commit("layer", requests, track, null, null, null, [], {
       notes: null,
       layers: before === after ? null : { action: "create", layer, before, after },
@@ -12369,11 +12404,17 @@ export class Editor implements IEditor, IEditedWorld {
         brought.set(key, { name, model, quantity: sofar + 1 });
       }
     }
+    const drawing = this.trackWorld.drawing();
+    for (const piece of drawing?.piecesIn(null) ?? []) {
+      if (
+        !drawing ||
+        builderOf(drawing.pieceOwner(piece), drawing.pieceGroup(piece), this.groupTable) !== builder
+      )
+        continue;
+      contents.addPiece(piece);
+      placements++;
+    }
     if (builder === null) {
-      for (const piece of this.trackWorld.drawing()?.piecesIn(null) ?? []) {
-        contents.addPiece(piece);
-        placements++;
-      }
       for (const handle of this.consists.consists()) {
         placements += this.countTrain(handle, counter, contents);
       }
@@ -13125,74 +13166,36 @@ export class Editor implements IEditor, IEditedWorld {
     const labels = this.state.selection?.labels;
     if (!labels) return;
     const [groupId] = this.grouping.summary(this.selection.members).groupIds;
-    const ownedGroup = labels.target === "group" && patch.owner !== undefined ? groupId : undefined;
-    if (labels.target === "group" && groupId !== undefined && ownedGroup === undefined) {
+    if (labels.target === "group" && groupId !== undefined) {
       this.relabelGroup(groupId, patch, eventTimeMs);
       return;
     }
-    const memberPatch: SelectionLabelPatch =
-      ownedGroup === undefined ? patch : { owner: patch.owner ?? null };
-    const grouped = new Set(this.grouping.whollySelected(this.selection.members));
-    if (ownedGroup !== undefined) grouped.add(ownedGroup);
     const owner = patch.owner;
-    let groups: GroupTableChange | null = null;
-    if (grouped.size > 0 && owner !== undefined) {
-      const change = owningGroups(
-        this.groupTable,
-        grouped,
-        owner,
-        ownedGroup === undefined ? null : { id: ownedGroup, name: patch.name?.trim() ?? "" },
-      );
-      if (!change.ok) {
-        this.update({ selectionRefusal: issueText(change.issues) });
-        return;
-      }
-      groups = change.value;
+    const groups =
+      owner === undefined
+        ? null
+        : owningGroups(
+            this.groupTable,
+            this.grouping.whollySelected(this.selection.members),
+            owner,
+          );
+    if (groups !== null && !groups.ok) {
+      this.update({ selectionRefusal: issueText(groups.issues) });
+      return;
     }
-    const table = this.groupTable;
-    const ownedByGroup = (group: number | null): boolean => {
-      const root = group === null ? undefined : table.outermost(group);
-      return owner !== undefined && root !== undefined && grouped.has(root);
-    };
+    const groupChange = groups?.value ?? null;
     const requests = this.selection.models.flatMap((model) => {
       const before = labelsOf(model.handle);
-      const after = patchedLabels(
-        before,
-        ownedByGroup(model.handle.group) && (before.owner ?? null) !== owner
-          ? { ...memberPatch, owner: null }
-          : ownedByGroup(model.handle.group)
-            ? memberPatch.name === undefined
-              ? {}
-              : { name: memberPatch.name }
-            : memberPatch,
-      );
+      const after = patchedLabels(before, patch);
       return before.name === after.name && before.owner === after.owner
         ? []
         : [{ placement: model.placement, labels: after }];
     });
-    const drawing = this.trackWorld.drawing();
-    const pieces = this.selection.pieces;
     const track =
-      owner === undefined || !drawing
+      owner === undefined || !this.trackWorld.drawing()
         ? NO_TRACK_CHANGE
-        : mergedTrack(
-            this.ownedTrack(
-              pieces.filter((piece) => !ownedByGroup(drawing.pieceGroup(piece))),
-              owner,
-            ),
-            this.ownedTrack(
-              pieces.filter(
-                (piece) =>
-                  ownedByGroup(drawing.pieceGroup(piece)) && drawing.pieceOwner(piece) !== owner,
-              ),
-              null,
-            ),
-          );
-    if (requests.length === 0 && track.lay.length === 0 && groups === null) return;
-    if (ownedGroup !== undefined && requests.length === 0 && track.lay.length === 0) {
-      this.relabelGroup(ownedGroup, patch, eventTimeMs);
-      return;
-    }
+        : this.ownedTrack(this.selection.pieces, owner);
+    if (requests.length === 0 && track.lay.length === 0 && groupChange === null) return;
     const pivot = this.selection.rememberedPivot;
     const unchanged = this.selection.models
       .filter((model) => !requests.some((request) => request.placement === model.placement))
@@ -13200,7 +13203,7 @@ export class Editor implements IEditor, IEditedWorld {
     const keptTrack = this.selection.pieces
       .filter((piece) => !track.lay.some((at) => at.index === piece))
       .map((placement): SelectionMember => ({ kind: "track", placement }));
-    const { added } = this.show(this.history.relabel(requests, track, groups), eventTimeMs);
+    const { added } = this.show(this.history.relabel(requests, track, groupChange), eventTimeMs);
     this.select([...restoredMembers(added, track), ...unchanged, ...keptTrack], pivot);
   }
 

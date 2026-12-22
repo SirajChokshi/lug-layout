@@ -7,7 +7,7 @@ import {
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { InspectorSection } from "./inspector-section.tsx";
-import { useEditorSnapshot } from "./use-editor.ts";
+import { useShellSnapshot } from "./use-editor.ts";
 
 const NO_OWNER = "";
 const NEW_BUILDER = "new";
@@ -130,12 +130,14 @@ interface BuilderRowProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
   readonly editor: IEditor;
+  readonly holdings: BuilderHoldings;
   readonly disabled: boolean;
 }
 
-function BuilderRow({ builder, roster, editor, disabled }: BuilderRowProps) {
+const NOTHING_HELD: BuilderHoldings = { models: 0, track: 0 };
+
+function BuilderRow({ builder, roster, editor, holdings, disabled }: BuilderRowProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const holdings = editor.builderHoldings(builder.id);
   const holds = holdings.models + holdings.track > 0;
   return (
     <li className="builder-row" data-builder={builder.id}>
@@ -143,9 +145,15 @@ function BuilderRow({ builder, roster, editor, disabled }: BuilderRowProps) {
         <input
           type="color"
           aria-label={`Colour of ${builder.name}`}
-          value={builder.color}
+          key={builder.color}
+          defaultValue={builder.color}
           disabled={disabled}
-          onChange={(event) => roster.update(builder.id, { color: event.currentTarget.value })}
+          ref={(input) => {
+            if (!input) return;
+            const commit = () => roster.update(builder.id, { color: input.value });
+            input.addEventListener("change", commit);
+            return () => input.removeEventListener("change", commit);
+          }}
         />
         <input
           type="text"
@@ -196,7 +204,8 @@ interface BuildersPanelProps {
 
 export function BuildersPanel({ roster, editor, readOnly }: BuildersPanelProps) {
   const builders = useRoster(roster);
-  const snapshot = useEditorSnapshot(editor);
+  const snapshot = useShellSnapshot(editor);
+  const holdings = editor.builderHoldings();
   const [name, setName] = useState("");
   const [issue, setIssue] = useState<string | null>(null);
   const onAdd = (event: FormEvent<HTMLFormElement>): void => {
@@ -231,6 +240,7 @@ export function BuildersPanel({ roster, editor, readOnly }: BuildersPanelProps) 
               builder={builder}
               roster={roster}
               editor={editor}
+              holdings={holdings.get(builder.id) ?? NOTHING_HELD}
               disabled={readOnly}
             />
           ))}

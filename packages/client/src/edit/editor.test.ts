@@ -8,6 +8,7 @@ import {
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
+  directColorCode,
   type BricklinkPartCandidates,
   type CatalogCrosswalk,
   type CompiledPartGlb,
@@ -43349,7 +43350,7 @@ describe("names and owners", () => {
             const sprite = plan.sprites.get(instances.sprite[i] ?? -1);
             return (
               sprite !== undefined &&
-              [...sprite.glyph.colors].every((c) => c === 0x2000000 + swatch)
+              [...sprite.glyph.colors].every((c) => c === directColorCode(swatch))
             );
           }),
         )
@@ -43365,7 +43366,7 @@ describe("names and owners", () => {
     selectAt(editor, backend, 0, 0);
     editor.labelSelection({ owner: ada.value }, 0);
     const assigned = owners();
-    const holdings = editor.builderHoldings(ada.value);
+    const holdings = editor.builderHoldings().get(ada.value);
     editor.setColourByBuilder(true);
     const coloured = {
       allDrawn: [...drawnSwatches()],
@@ -43374,6 +43375,19 @@ describe("names and owners", () => {
     };
     editor.setColourByBuilder(false);
     const plain = [...drawnSwatches()];
+    const layerService = container.get(LAYER_SERVICE);
+    const baseName = layerService.table().layer(0)?.name ?? "";
+    layerService.setLocked(0, true);
+    editor.moveBuilderToOwnLayer(ada.value, 0);
+    const lockedSource = editor.snapshot().selectionRefusal;
+    layerService.setLocked(0, false);
+    const spare = layerService.create("Ada", "parts");
+    if (!spare.ok) throw new Error("Ada's layer wasn't made");
+    layerService.setLocked(spare.value, true);
+    editor.moveBuilderToOwnLayer(ada.value, 0);
+    const lockedTarget = editor.snapshot().selectionRefusal;
+    layerService.setLocked(spare.value, false);
+    layerService.rename(spare.value, "Spare");
     editor.moveBuilderToOwnLayer(ada.value, 0);
     const layerOfAda = container
       .get(LAYER_SERVICE)
@@ -43402,6 +43416,7 @@ describe("names and owners", () => {
       holdings,
       coloured,
       plain,
+      locked: [lockedSource, lockedTarget],
       layered,
       unlayered,
       reopened,
@@ -43415,6 +43430,10 @@ describe("names and owners", () => {
       holdings: { models: 1, track: editor.dump().laidTrack.length },
       coloured: { allDrawn: [true, false], plan: [false, true], mode: true },
       plain: [false],
+      locked: [
+        `Some of Ada's parts are on locked layer "${baseName}". Unlock it first.`,
+        'Layer "Ada" is locked, so nothing can be moved onto it.',
+      ],
       layered: {
         models: [0, layerOfAda?.id].toSorted(),
         track: [layerOfAda?.id],
