@@ -509,9 +509,11 @@ function selectionMeta(selection: SelectionView, size: string, items: string): s
 
 function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly disabled: boolean }) {
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const [library, setLibrary] = useState<KitLibrary>("personal");
   const opener = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const refocus = useRef(false);
   useEffect(() => {
     if (open || !refocus.current) return;
@@ -520,6 +522,8 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   }, [open]);
   const close = (byKey: boolean): void => {
     refocus.current = byKey;
+    setName("");
+    setLibrary("personal");
     setOpen(false);
   };
   if (!open) {
@@ -538,17 +542,23 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   }
   const onSave = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    void editor.saveKit(name, library).then((file) => {
-      if (!file) return;
-      setName("");
-      setOpen(false);
-      if (library === "club") {
-        downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: "application/zip" }));
-      }
-    });
+    if (saving) return;
+    setSaving(true);
+    void editor
+      .saveKit(name, library)
+      .then((file) => {
+        if (!file) return;
+        const focus = document.activeElement;
+        close(focus === document.body || form.current?.contains(focus) === true);
+        if (library === "club") {
+          downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: "application/zip" }));
+        }
+      })
+      .finally(() => setSaving(false));
   };
   return (
     <form
+      ref={form}
       className="selection-kit"
       aria-label="Save selection as kit"
       onSubmit={onSave}
@@ -585,7 +595,7 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         type="submit"
         className="button-primary"
         data-action="save-kit"
-        disabled={disabled || name.trim() === ""}
+        disabled={disabled || saving || name.trim() === ""}
       >
         Save kit
       </button>

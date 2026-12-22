@@ -11,10 +11,10 @@ import {
   type PlaySnapshot,
   type ModelSelectionView,
 } from "@brr/client";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 
 const STUD_LDU = 20;
@@ -308,13 +308,8 @@ it("offers the selection panel's position, rotation and grouping only when the a
   });
 });
 
-it("closes the kit form on Esc without passing the key to the editor, and gives focus back to Save as kit", () => {
+function renderKitForm() {
   const { editor, play, roster } = services();
-  const reached: string[] = [];
-  const onKey = (event: KeyboardEvent): void => {
-    reached.push(event.key);
-  };
-  window.addEventListener("keydown", onKey);
   render(
     createElement(SelectionPanel, {
       editor,
@@ -325,14 +320,73 @@ it("closes the kit form on Esc without passing the key to the editor, and gives 
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Save as kit…" }));
+  return editor;
+}
+
+it("closes the kit form on Esc without passing the key to the editor, gives focus back to Save as kit, and opens it next time with no name", () => {
+  const reached: string[] = [];
+  const onKey = (event: KeyboardEvent): void => {
+    reached.push(event.key);
+  };
+  window.addEventListener("keydown", onKey);
+  renderKitForm();
   const typedIn = document.activeElement === screen.getByLabelText("Kit name");
+  fireEvent.change(screen.getByLabelText("Kit name"), { target: { value: "Yard" } });
   fireEvent.keyDown(screen.getByLabelText("Kit name"), { key: "Escape" });
   window.removeEventListener("keydown", onKey);
+  const formOpen = screen.queryByRole("form", { name: "Save selection as kit" }) !== null;
+  const focusBack = document.activeElement === screen.getByRole("button", { name: "Save as kit…" });
+  fireEvent.click(screen.getByRole("button", { name: "Save as kit…" }));
 
   expect({
     typedIn,
+    formOpen,
+    focusBack,
+    reached,
+    reopenedName: screen.getByLabelText("Kit name").getAttribute("value"),
+  }).toEqual({ typedIn: true, formOpen: false, focusBack: true, reached: [], reopenedName: "" });
+});
+
+it("saves a kit once when Save kit is pressed twice while saving, then closes the form and gives focus back to Save as kit", async () => {
+  const editor = renderKitForm();
+  const saved: string[] = [];
+  const pending: Array<(file: null) => void> = [];
+  vi.spyOn(editor, "saveKit").mockImplementation((name) => {
+    saved.push(name);
+    return new Promise((resolve) => {
+      pending.push(resolve);
+    });
+  });
+  fireEvent.change(screen.getByLabelText("Kit name"), { target: { value: "Yard" } });
+  const save = screen.getByRole("button", { name: "Save kit" });
+  act(() => save.focus());
+  fireEvent.click(save, { detail: 0 });
+  fireEvent.click(save, { detail: 0 });
+  const whileSaving = save.hasAttribute("disabled");
+  await act(async () => {
+    for (const resolve of pending) resolve(null);
+  });
+  const afterFailure = screen.queryByRole("form", { name: "Save selection as kit" }) !== null;
+  vi.spyOn(editor, "saveKit").mockResolvedValue({
+    fileName: "Yard.brr.zip",
+    bytes: new Uint8Array(),
+  });
+  act(() => screen.getByRole("button", { name: "Save kit" }).focus());
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save kit" }), { detail: 0 });
+  });
+
+  expect({
+    saved,
+    whileSaving,
+    afterFailure,
     formOpen: screen.queryByRole("form", { name: "Save selection as kit" }) !== null,
     focusBack: document.activeElement === screen.getByRole("button", { name: "Save as kit…" }),
-    reached,
-  }).toEqual({ typedIn: true, formOpen: false, focusBack: true, reached: [] });
+  }).toEqual({
+    saved: ["Yard"],
+    whileSaving: true,
+    afterFailure: true,
+    formOpen: false,
+    focusBack: true,
+  });
 });
