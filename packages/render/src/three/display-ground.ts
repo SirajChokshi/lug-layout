@@ -37,6 +37,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
 import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
@@ -45,7 +46,6 @@ import {
 } from "./render-orders.ts";
 
 const TABLE_TOP_COLOR = 0x2e3b52;
-const PLAN_TABLE_TOP_COLOR = 0xe6e9ee;
 const TABLE_EDGE_COLOR = 0x8a96a8;
 const SKIRT_COLOR = 0x3e485a;
 const TABLE_UNDERSIDE_COLOR = 0x10141c;
@@ -269,7 +269,7 @@ export class DisplayGround {
     const top = vec4(
       mix(
         gridded(TABLE_TOP_COLOR, this.gridShown),
-        gridded(PLAN_TABLE_TOP_COLOR, this.gridShown),
+        gridded(PLAN_GROUND_SRGB, this.gridShown),
         this.planView,
       ),
       1,
@@ -287,7 +287,7 @@ export class DisplayGround {
   planTableTop(tableSrgb: number): Node<"vec3"> {
     const stage = (base: number): Node<"vec3"> =>
       gridded(new Color(base).lerp(new Color(tableSrgb), PLAN_TABLE_TINT).getHex(), this.gridShown);
-    return mix(stage(TABLE_TOP_COLOR), stage(PLAN_TABLE_TOP_COLOR), this.planView);
+    return mix(stage(TABLE_TOP_COLOR), stage(PLAN_GROUND_SRGB), this.planView);
   }
 
   configure(settings: GroundSettings | null): void {

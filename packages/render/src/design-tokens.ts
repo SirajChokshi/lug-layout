@@ -15,3 +15,4 @@ export const CUE_INK_SRGB = 0x1e1e1e;
 export const CUE_FITS_SRGB = 0x2e7d32;
 export const CUE_REFUSED_SRGB = 0xc42b2b;
 export const CUE_WARNS_SRGB = 0x9a5b00;
+export const PLAN_GROUND_SRGB = 0xe6e9ee;

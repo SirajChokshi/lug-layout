@@ -38,6 +38,7 @@
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
   --ref-sky: #d9e6f2;
+  --ref-plan-ground: #e6e9ee;
 
   --surface-canvas: var(--ref-sky);
   --surface-chrome: var(--ref-gray-75);
@@ -117,6 +118,8 @@
   --cue-fits: var(--status-ok);
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
+
+  --plan-ground: var(--ref-plan-ground);
 
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
