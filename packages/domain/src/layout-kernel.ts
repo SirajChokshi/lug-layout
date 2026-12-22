@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 24;
+export const LAYOUT_PROTOCOL = 25;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
