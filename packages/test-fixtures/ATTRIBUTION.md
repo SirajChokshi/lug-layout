@@ -2391,6 +2391,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-mixed-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-turned-r40-run.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seam-run-and-turned-spur.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-repeated-straight.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |

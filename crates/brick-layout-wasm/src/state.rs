@@ -526,6 +526,24 @@ impl State {
         self.words.as_mut_ptr() as usize
     }
 
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        #[cfg(feature = "track")]
+        let Some(answer) = lug_engine::track::run_frame::judge(input) else {
+            return REFUSED;
+        };
+        #[cfg(not(feature = "track"))]
+        let answer: Vec<f64> = {
+            let _ = input;
+            return NO_SUCH_PLUGIN;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
     pub fn floats(&mut self, length: usize) -> usize {
         if self.floats.len() < length {
             self.floats.resize(length, 0.0);

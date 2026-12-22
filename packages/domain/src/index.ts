@@ -755,3 +755,16 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  addRunIssues,
+  carriedRuns,
+  decodeRunVerdict,
+  encodeRunInput,
+  runScene,
+  type CarriedRuns,
+  type RunFrameInput,
+  type RunFrameLookup,
+  type RunMove,
+  type RunScene,
+  type RunVerdict,
+} from "./plan/carried-runs.ts";

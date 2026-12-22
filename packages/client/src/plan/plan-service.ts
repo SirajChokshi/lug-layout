@@ -1,3 +1,4 @@
+import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreePlanName,
@@ -525,6 +526,10 @@ export class PlanService implements IPlanService {
   private readonly view: PlanPlacementsView;
 
   constructor(@inject(SCENE_BACKEND) private readonly backend: ISceneBackend) {
+    runJudge.subscribe(() => {
+      this.evaluation.resetChanges();
+      if (this.evaluation.recountRuns()) this.afterChange(false);
+    });
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),
@@ -609,7 +614,11 @@ export class PlanService implements IPlanService {
 
   unmeasuredCount(planId: string): number {
     const index = this.indexOf(planId);
-    return this.evaluation.unchecked() ? 0 : this.evaluation.unmeasuredCount(index);
+    return this.evaluation.unchecked()
+      ? 0
+      : this.evaluation.unmeasuredCount(index) +
+          this.evaluation.pendingRuns() +
+          (runJudge.busy() ? 1 : 0);
   }
 
   customParts(planId: string): number {

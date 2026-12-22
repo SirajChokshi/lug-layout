@@ -1,3 +1,4 @@
+import { runJudge } from "./edit/run-frame-judge.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -141,6 +142,7 @@ import {
   ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
+  RUN_FRAME_JUDGE,
   CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
@@ -353,6 +355,7 @@ export interface MainThreadConfig {
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
+  readonly startPlanWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -379,6 +382,17 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
+    bind(RUN_FRAME_JUDGE)
+      .toDynamicValue((context) => {
+        const start = config.startPlanWorker;
+        if (start)
+          runJudge.prepare(() => ({
+            port: start(),
+            layout: context.get(ENGINE_MODULES).module("layout"),
+          }));
+        return runJudge;
+      })
+      .inSingletonScope();
     bind(SIM_WORKER_PORT)
       .toDynamicValue(() => {
         if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");

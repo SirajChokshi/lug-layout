@@ -45588,3 +45588,70 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it("judges a user's own run-frame track by its outlines: a turned R40 run across a seam is track across it, a copy clear of it has no row, and a seam move never takes an on-table piece of a turned spur off the tables", async () => {
+  const { editor, backend, container } = await startEditorImportingInThread();
+  const plans = container.get(PLAN_SERVICE);
+  const place = settledPlacer(editor, backend);
+  const file = async (name: string) =>
+    importUserFile(
+      editor,
+      name,
+      await readFile(new URL(`../../../import/test-data/${name}`, import.meta.url)),
+    );
+  const run = await file("my-turned-r40-run.ldr");
+  const spur = await file("my-seam-run-and-turned-spur.ldr");
+  const plan = (tables: ReadonlyArray<LduRect>) => {
+    const planId = plans.createPlan({
+      name: "Tables",
+      roomWidthMm: 6000,
+      roomDepthMm: 6000,
+      originChunkX: -5,
+      originChunkZ: -5,
+    });
+    plans.activatePlan(planId);
+    plans.updatePlan(planId, { maxReachMm: 6000 });
+    for (const table of tables) plans.drawTable(table);
+    return planId;
+  };
+  const rows = async (planId: string) => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => ["trackSeam", "trackOffTable", "fit", "seam"].includes(issue.rule))
+      .map((issue) => `${issue.rule}: ${issue.message}`);
+  };
+  const r40Plan = plan([
+    { minX: -2560, minZ: -2240, maxX: 320, maxZ: 640 },
+    { minX: 320, minZ: -2240, maxX: 1600, maxZ: 640 },
+    { minX: -1280, minZ: 1280, maxX: -960, maxZ: 1440 },
+  ]);
+  await place(run, 320, -180);
+  await place(run, -1280, -180);
+  editor.chooseItem(null);
+  const curved = await rows(r40Plan);
+  const curvedPieces = editor.snapshot().track?.runFramePieces;
+  editor.undo(0);
+  editor.undo(0);
+  plans.removePlan(r40Plan);
+
+  const spurPlan = plan([
+    { minX: -800, minZ: -1280, maxX: 960, maxZ: 1120 },
+    { minX: 960, minZ: -1280, maxX: 1440, maxZ: 1120 },
+    { minX: -2880, minZ: 1120, maxX: -2720, maxZ: 1280 },
+  ]);
+  await place(spur, 60, 0);
+  editor.chooseItem(null);
+  const spurred = await rows(spurPlan);
+
+  expect({ curvedPieces, curved, spurred }).toEqual({
+    curvedPieces: 16,
+    curved: [
+      'trackSeam: Track carried by my-turned-r40-run.ldr at stud 16, -9 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+    ],
+    spurred: [
+      "trackOffTable: Track carried by my-seam-run-and-turned-spur.ldr at stud 3, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
+      'trackSeam: Track carried by my-seam-run-and-turned-spur.ldr at stud 3, 0 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move 8 studs toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
+    ],
+  });
+}, 240_000);

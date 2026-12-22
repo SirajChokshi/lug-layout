@@ -1,3 +1,4 @@
+import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
@@ -306,6 +307,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
+  private readonly runInputs = new Map<string, ReturnType<typeof carriedRunInput>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
   private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
@@ -676,12 +678,12 @@ export class TrackWorld implements ITrackWorld {
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
     const carried = this.modelTrack(placeable);
-    if (!this.track || !carried || carried.pieces.length === 0) return null;
+    if (!this.track || !carried || carried.pieces.length + carried.runs.length === 0) return null;
     const known = this.exactTrackParts.get(placeable.id);
     if (known) return known;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const instances = new Set<number>();
-    for (const piece of carried.pieces) {
+    for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
     }
     if (instances.size === 0) return null;
@@ -700,9 +702,20 @@ export class TrackWorld implements ITrackWorld {
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
+    const key = `${placeable.id}:${frame.position.join(",")}:${frame.heading}`;
+    let runs = this.runInputs.get(key);
+    if (runs === undefined) {
+      runs = attachRunJudge(
+        carriedRunInput(frame, carried.runs, (catalogIndex) =>
+          catalogIndex < catalogSize ? drawing.runPieceSource(catalogIndex) : null,
+        ),
+      );
+      this.runInputs.set(key, runs);
+    }
     return {
       instances,
       outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
+      runs,
     };
   }
 

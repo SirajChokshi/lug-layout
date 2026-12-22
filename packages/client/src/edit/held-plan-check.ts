@@ -1,3 +1,4 @@
+import { addRunIssues, runScene } from "@brr/domain";
 import {
   BOX_STRIDE,
   CoverageScratch,
@@ -256,20 +257,13 @@ export class HeldPlanCheck {
       writePosedBox(this.localBody, x, z, yLdu, rot, body);
     }
     const shape = this.shapes.of(placeable, rot, parts ?? NO_INSTANCES);
+    const runBound = parts !== null && (this.carriedTrack(placeable, pose)?.runs ?? null) !== null;
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
       if (region === undefined) continue;
-      const decided = heldPlanFacts(
-        region,
-        this.box,
-        shape,
-        body,
-        parts !== null,
-        x,
-        z,
-        this.scratch,
-        facts,
-      );
+      const decided =
+        !runBound &&
+        heldPlanFacts(region, this.box, shape, body, parts !== null, x, z, this.scratch, facts);
       if (!decided) this.measureExactly(placeable, region);
     }
     this.tally.addFacts(facts);
@@ -293,18 +287,17 @@ export class HeldPlanCheck {
     const { x, z } = pose;
     const box = posedBox(placeable.box, x, z, pose.yPlates * PLATE_LDU, pose.rot);
     const { shape, carried } = planFootprint(placeable, pose, this.carriedTrack, this.shapes);
-    placementIssues(
-      region,
-      {
-        key: HELD_KEY,
-        ref: placeable.id,
-        label: HELD_LABEL,
-        box,
-        shape,
-        carried,
-        anchor: { x, z },
-      },
-      this.issues,
-    );
+    const placement = {
+      key: HELD_KEY,
+      ref: placeable.id,
+      label: HELD_LABEL,
+      box,
+      shape,
+      carried,
+      anchor: { x, z },
+    };
+    runScene(region);
+    placementIssues(region, placement, this.issues);
+    addRunIssues(region, placement, this.issues);
   }
 }

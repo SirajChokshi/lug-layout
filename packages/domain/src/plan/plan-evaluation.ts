@@ -1,3 +1,4 @@
+import { addRunIssues, runIssueCount, runScene, type CarriedRuns } from "./carried-runs.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
@@ -299,7 +300,10 @@ class RegionState {
         continue;
       }
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
+      const placement = placementOf(rows, row, runOf(row), connections, describe);
+      runScene(this.ctx);
+      placementIssues(this.ctx, placement, issues);
+      addRunIssues(this.ctx, placement, issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -348,7 +352,10 @@ class RegionState {
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
+    const placement = placementOf(rows, row, null, connections, describe);
+    runScene(this.ctx);
+    placementIssues(this.ctx, placement, issues);
+    addRunIssues(this.ctx, placement, issues);
     return { issues, written };
   }
 }
@@ -659,7 +666,10 @@ export class PlanEvaluation {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (rows.boxState[row] === BOX_PLAN_UNREADABLE || (this.regionsIn[row] ?? 0) > 0) continue;
       if (!sandboxFlagged(rows, row)) continue;
-      placementIssues(SANDBOX, placementOf(rows, row, null, null, null), found);
+      const placement = placementOf(rows, row, null, null, null);
+      runScene(SANDBOX);
+      placementIssues(SANDBOX, placement, found);
+      addRunIssues(SANDBOX, placement, found);
     }
     const track = this.trackIssues;
     for (let i = 0; i < track.count; i++) {
@@ -1433,8 +1443,38 @@ export class PlanEvaluation {
     if (regionsIn === 0) this.sandboxCount++;
   }
 
+  recountRuns(): boolean {
+    let changed = false;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      if ((this.rows.carried[row] ?? null)?.runs == null) continue;
+      const wasUnreadable = this.beginRewrite(row);
+      this.endRewrite(row, wasUnreadable);
+      changed = true;
+    }
+    if (changed) this.version++;
+    return changed;
+  }
+
+  pendingRuns(): number {
+    let pending = 0;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      const runs = (this.rows.carried[row] ?? null)?.runs as CarriedRuns | null | undefined;
+      if (!runs) continue;
+      for (const state of this.regions) {
+        if (state.inside[row] !== 1) continue;
+        if (runs.lookup === null || runs.lookup.verdict(runScene(state.ctx), []) === null)
+          pending++;
+      }
+    }
+    return pending;
+  }
+
   private issueCountOf(state: RegionState, row: number): number {
-    return placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    const carried = this.rows.carried[row] ?? null;
+    return (
+      placementIssueCount(state.ctx, this.rows, row, this.scratch) +
+      runIssueCount(state.ctx, carried?.runs)
+    );
   }
 
   private withdraw(row: number): void {

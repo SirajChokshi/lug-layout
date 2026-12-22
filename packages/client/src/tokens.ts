@@ -303,3 +303,5 @@ export const STARTER_WORLDS: ServiceIdentifier<IStarterWorlds> = Symbol.for(
   "brr.client.StarterWorlds",
 );
 export const SHOWCASE: ServiceIdentifier<IShowcase> = Symbol.for("brr.client.Showcase");
+
+export const RUN_FRAME_JUDGE: ServiceIdentifier<unknown> = Symbol.for("brr.client.RunFrameJudge");
