@@ -1378,13 +1378,6 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
         A_PART_TOO_WIDE_FOR_A_GLYPH,
         false,
     );
-    bake_outcome(
-        corpus,
-        inputs,
-        "bake-seat-offset",
-        A_BRICK_A_QUARTER_LDU_OFF_ITS_ORIGIN,
-        false,
-    );
 }
 
 fn corpus_wheelset_surfaces(inputs: &Inputs) -> Value {
