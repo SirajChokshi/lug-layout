@@ -8578,19 +8578,21 @@ async function leftOutGaps({
   };
 }
 
-function startServedEditor(storage: IDBFactory) {
+function startServedEditor(storage: IDBFactory, locks?: IWorldLocks) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(INDEXED_DB).toConstantValue(storage);
+    if (locks) bound.rebind(WORLD_LOCKS).toConstantValue(locks);
   });
 }
 
 it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
   const storage = new IDBFactory();
-  const saving = await startServedEditor(storage);
+  const locks = new SharedWorldLocks();
+  const saving = await startServedEditor(storage, locks);
   const repository = saving.container.get(WORLD_REPOSITORY);
   const storedLeftOut = async () => {
     const [stored] = await repository.list();
@@ -8615,7 +8617,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     timeout: 60_000,
   });
   const records = await storedLeftOut();
-  const reopened = await startServedEditor(storage);
+  const reopened = await startServedEditor(storage, locks);
   const opened = shownNotice(reopened.editor);
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
   const gaps = await leftOutGaps(saving);
