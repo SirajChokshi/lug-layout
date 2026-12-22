@@ -2,11 +2,8 @@ import {
   HALF_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER,
-  addZeta16,
   normalizeHeading16,
-  pose16,
   subtractZeta16,
-  zeta16,
   type Pose16,
 } from "@brr/math";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
@@ -134,6 +131,7 @@ export class StrokeRouter {
   private lastScanGoalOwner = NO_OBSTACLE;
   private lastScanClosesRun = false;
   private readonly retrySkips = new ObstacleSkips();
+  private readonly retryEnd = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
@@ -146,11 +144,6 @@ export class StrokeRouter {
     this.windowLdu = 2 * outlines.maxLengthLdu;
     this.tangentSpanLdu = outlines.maxLengthLdu / 2;
     this.headingWeightLdu = HEADING_WEIGHT_PIECES_PER_RADIAN * outlines.maxLengthLdu;
-  }
-
-  private endAt(start: Pose16, heading: number): Pose16 {
-    const offset = zeta16(Array.from(this.coefficients, (c) => BigInt(c)));
-    return pose16(addZeta16(start.position, offset), heading);
   }
 
   follow(
@@ -196,11 +189,13 @@ export class StrokeRouter {
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
         const clears = site.support.clears;
         if (hit !== NO_OBSTACLE && hit < mark && clears) {
-          const { retrySkips } = this;
-          const end = this.endAt(start, heading);
+          const { retrySkips, retryEnd } = this;
+          for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++)
+            retryEnd.position[k] = (start.position[k] ?? 0n) + BigInt(coefficients[k] ?? 0);
+          retryEnd.heading = heading;
+          const end = retryEnd as unknown as Pose16;
           retrySkips.clear();
-          while (hit !== NO_OBSTACLE && hit < mark && clears(hit, frame, end)) {
-            retrySkips.push(hit);
+          while (hit !== NO_OBSTACLE && hit < mark && clears(hit, frame, end, retrySkips)) {
             hit = outlines.blocker(
               clearance,
               frame,

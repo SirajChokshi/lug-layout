@@ -1,19 +1,9 @@
-import {
-  HALF_TURN_16,
-  addZeta16,
-  normalizeHeading16,
-  pose16,
-  subtractZeta16,
-  zeta16,
-  type Pose16,
-} from "@brr/math";
+import { HALF_TURN_16, normalizeHeading16, pose16, subtractZeta16, type Pose16 } from "@brr/math";
 import {
   CLEAR_QUERY_BLOCKER,
   CLEAR_QUERY_WORDS,
   MAX_CLOSURE_WORK,
-  SUPPORT_QUERY_COEFFICIENTS,
   SUPPORT_QUERY_FRAME,
-  SUPPORT_QUERY_HEADING,
   SUPPORT_QUERY_WORK_LEFT,
   type KernelClosureBegin,
   type LayoutKernel,
@@ -22,15 +12,10 @@ import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
 import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
-import { poseLdu, type TrackClearance } from "./track-clearance.ts";
-import type { TrackMove } from "./track-pose.ts";
+import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
-
-function framesOf(outlines: KitOutlines, moves: ReadonlyArray<TrackMove>): number[] {
-  return moves.map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
-}
 
 interface MirrorTarget {
   readonly clearance: TrackClearance;
@@ -40,9 +25,7 @@ interface MirrorTarget {
 
 class ClearanceMirrors {
   private readonly handles = new WeakMap<TrackClearance, number>();
-  private readonly released = new FinalizationRegistry<number>((handle) =>
-    this.kernel.clearanceDrop(handle),
-  );
+  private readonly released = new FinalizationRegistry<number>((h) => this.kernel.clearanceDrop(h));
 
   constructor(private readonly kernel: LayoutKernel) {}
 
@@ -71,7 +54,7 @@ class ClearanceMirrors {
     return work - Math.ceil((to - from) / MIRRORED_OUTLINES_PER_WORK);
   }
 
-  complete({ handle, count }: MirrorTarget): boolean {
+  complete({ handle, count }: MirrorTarget) {
     return this.kernel.clearanceCount(handle) === count;
   }
 }
@@ -107,7 +90,7 @@ class KernelClosureJob implements ClearClosureJob {
       switch (status) {
         case "support":
         case "clearing":
-          kernel.closureAnswer(handle, this.answered(status === "clearing"));
+          kernel.closureAnswer(handle, this.answered(status === "clearing"), this.owner.skips);
           left -= call - (query[SUPPORT_QUERY_WORK_LEFT] ?? 0);
           if (left <= 0) return null;
           break;
@@ -134,23 +117,21 @@ class KernelClosureJob implements ClearClosureJob {
   }
 
   private answered(clearing: boolean): boolean {
-    const { query } = this.owner;
+    const { query, skips } = this.owner;
     const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
-    if (!frame)
-      throw new RangeError(`the layout module asked about frame ${query[SUPPORT_QUERY_FRAME]}`);
-    const coefficients = query.subarray(SUPPORT_QUERY_COEFFICIENTS, SUPPORT_QUERY_WORK_LEFT);
-    const offset = zeta16(Array.from(coefficients, (c) => BigInt(c)));
-    const pose = pose16(addZeta16(this.start.position, offset), query[SUPPORT_QUERY_HEADING] ?? 0);
-    const { support } = this.site;
-    return clearing
-      ? (support.clears?.(query[CLEAR_QUERY_BLOCKER] ?? -1, frame, pose) ?? false)
-      : support.supported(frame, pose);
+    if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
+    const pose = this.owner.kernel.closureEnd(this.start, query);
+    skips.clear();
+    if (!clearing)
+      return this.site.support.supported(frame, pose16([...pose.position], pose.heading));
+    return (
+      this.site.support.clears?.(query[CLEAR_QUERY_BLOCKER] ?? -1, frame, pose, skips) ?? false
+    );
   }
 
   drop(): void {
-    if (this.dropped) return;
+    if (!this.dropped && this.handle !== null) this.owner.kernel.closureDrop(this.handle);
     this.dropped = true;
-    if (this.handle !== null) this.owner.kernel.closureDrop(this.handle);
   }
 }
 
@@ -159,10 +140,11 @@ export class KernelClearClosure implements ResumableClearClosure {
   readonly mirrors: ClearanceMirrors;
   private readonly releasedKits: FinalizationRegistry<number>;
   readonly query = new Int32Array(CLEAR_QUERY_WORDS);
+  readonly skips = new ObstacleSkips();
 
   constructor(readonly kernel: LayoutKernel) {
     this.mirrors = new ClearanceMirrors(kernel);
-    this.releasedKits = new FinalizationRegistry((handle) => kernel.trackKitDrop(handle));
+    this.releasedKits = new FinalizationRegistry<number>((h) => kernel.trackKitDrop(h));
   }
 
   prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean {
@@ -186,7 +168,8 @@ export class KernelClearClosure implements ResumableClearClosure {
     algebraic: AlgebraicClosure,
   ): ClearClosureJob {
     const { outlines } = site;
-    const runFrames = (run: TrackRun): number[] => framesOf(outlines, runMoves(kit, run));
+    const runFrames = (run: TrackRun) =>
+      runMoves(kit, run).map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
     const origin = poseLdu(start);
     const clearance = this.mirrors.target(site.clearance);
     const studlessTops = this.mirrors.target(site.support.studlessTops);

@@ -482,7 +482,10 @@ impl State {
         }
     }
 
-    pub fn closure_answer(&mut self, handle: u32, supported: bool) -> i32 {
+    pub fn closure_answer(&mut self, handle: u32, supported: bool, skips: usize) -> i32 {
+        let Some(staged) = self.words.get(..skips) else {
+            return BAD_TRACK_STAGING;
+        };
         match self
             .tracks
             .jobs
@@ -491,7 +494,7 @@ impl State {
         {
             None => UNKNOWN_CLOSURE,
             Some(job) => {
-                if job.closure.answer(supported) {
+                if job.closure.answer(supported, staged) {
                     0
                 } else {
                     NOTHING_ASKED
@@ -674,8 +677,8 @@ pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32, skips: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0, skips))
 }
 
 #[allow(unsafe_code)]

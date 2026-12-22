@@ -365,6 +365,7 @@ export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFIC
 export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
 export const CLEAR_QUERY_BLOCKER = SUPPORT_QUERY_WORDS;
 export const CLEAR_QUERY_WORDS = CLEAR_QUERY_BLOCKER + 1;
+const NO_CLOSURE_SKIPS = { ids: new Int32Array(0), length: 0 };
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
 const ENVELOPE_UNSURE = 2;
@@ -1866,8 +1867,29 @@ export class LayoutKernel {
     return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
   }
 
-  closureAnswer(handle: number, supported: boolean): void {
-    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0);
+  closureEnd(start: Pose16, query: Int32Array): Pose16 {
+    const { end } = this;
+    for (let k = 0; k < end.position.length; k++)
+      end.position[k] =
+        (start.position[k] ?? 0n) + BigInt(query[SUPPORT_QUERY_COEFFICIENTS + k] ?? 0);
+    end.heading = query[SUPPORT_QUERY_HEADING] ?? 0;
+    return end as unknown as Pose16;
+  }
+
+  private readonly end = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
+
+  closureAnswer(
+    handle: number,
+    supported: boolean,
+    skips: { readonly ids: Int32Array; readonly length: number } = NO_CLOSURE_SKIPS,
+  ): void {
+    const count = supported ? skips.length : 0;
+    if (count > 0) {
+      const at = this.exports.brr_layout_words(count) >>> WORD_SHIFT;
+      const memory = this.memoryInts();
+      for (let k = 0; k < count; k++) memory[at + k] = skips.ids[k] ?? -1;
+    }
+    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0, count);
     if (status < 0) throw this.failure(status);
   }
 

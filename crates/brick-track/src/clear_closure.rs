@@ -802,7 +802,7 @@ impl ClearClosure {
         self.clears.get_or_insert_with(FxHashMap::default);
     }
 
-    pub fn answer(&mut self, yes: bool) -> bool {
+    pub fn answer(&mut self, yes: bool, skips: &[u32]) -> bool {
         match self.asked.take() {
             Some(Asked::Support(query)) => {
                 self.answers.insert(query, yes);
@@ -811,6 +811,12 @@ impl ClearClosure {
             Some(Asked::Clearing(query)) => {
                 if let Some(clears) = self.clears.as_mut() {
                     clears.insert(query, yes);
+                    if yes {
+                        for &blocker in skips {
+                            let blocker = blocker as i32;
+                            clears.insert(ClearQuery { blocker, ..query }, true);
+                        }
+                    }
                 }
                 true
             }
