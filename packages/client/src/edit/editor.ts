@@ -6204,9 +6204,29 @@ export class Editor implements IEditor, IEditedWorld {
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
     const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
+    const previous = this.state.world?.id ?? null;
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
     }
+    const created = this.state.world?.id ?? null;
+    try {
+      return await this.filledBlueBrick(file, layout);
+    } catch (error) {
+      await this.abandonWorld(created, previous);
+      throw error;
+    }
+  }
+
+  private async abandonWorld(created: string | null, previous: string | null): Promise<void> {
+    if (previous !== null && previous !== created) await this.openWorld(previous);
+    if (created !== null && created !== previous) await this.deleteWorld(created);
+    if (previous !== null && this.state.world?.id !== previous) await this.openWorld(previous);
+  }
+
+  private async filledBlueBrick(
+    file: ModelFileInput,
+    layout: BlueBrickLayout,
+  ): Promise<{ readonly reason: string | null }> {
     const { group, reason, leftOut } = await this.blueBrickGroup(file, layout);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(

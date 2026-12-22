@@ -41080,7 +41080,7 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
 async function blueBrickRefusal(name: string, edited: string) {
   const { editor } = await startImportingEditor();
-  const before = editor.snapshot().world?.name;
+  const before = editor.snapshot().world?.id;
   const worlds = editor.snapshot().worlds.length;
   const opened = await editor.openBlueBrickFile({ name, bytes: new TextEncoder().encode(edited) });
   const { modelImport } = editor.snapshot();
@@ -41088,7 +41088,7 @@ async function blueBrickRefusal(name: string, edited: string) {
     opened,
     status: modelImport?.status,
     reason: modelImport?.reason,
-    world: editor.snapshot().world?.name === before,
+    world: before !== undefined && editor.snapshot().world?.id === before,
     worlds: editor.snapshot().worlds.length - worlds,
   };
 }
@@ -41324,7 +41324,24 @@ describe("BlueBrick maps", () => {
     };
 
     const straight = "<PartNumber>2865.8</PartNumber>\n          <Orientation>0</Orientation>";
+    const kept = async (x: string) => {
+      const outcome = await blueBrickRefusal(
+        `club-square-at-${x}.bbm`,
+        text.replace("<X>36</X>", `<X>${x}</X>`),
+      );
+      return {
+        opened: outcome.opened,
+        status: outcome.status,
+        world: outcome.world,
+        worlds: outcome.worlds,
+      };
+    };
+    const keptOpen = { opened: false, status: "refused", world: true, worlds: 0 };
     expect({
+      atHundredMillion: await kept("100000000"),
+      atHundredTenMillion: await kept("110000000"),
+      atTrillion: await kept("1000000000000"),
+
       leftOut: await blueBrickRefusal(
         "club-square-lost-shed.bbm",
         text
@@ -41343,6 +41360,9 @@ describe("BlueBrick maps", () => {
         ),
       ),
     }).toEqual({
+      atHundredMillion: keptOpen,
+      atHundredTenMillion: keptOpen,
+      atTrillion: keptOpen,
       leftOut: refused,
       placed: refused,
       turned: { ...refused, reason: 'brick 1 on layer "Track" is drawn too far out to place' },
