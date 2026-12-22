@@ -519,7 +519,30 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
+  it("skips an edge marker tile while its widest edge is under a pixel, and draws it again once the plan zooms in", () => {
+    const backend = backendWithPalette();
+    backend.setMarkers([
+      { box: markerBox(0), kind: "joined" },
+      { box: { ...markerBox(3 * CHUNK_LDU), maxX: 3 * CHUNK_LDU + 16 }, kind: "ramp" },
+    ]);
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
+    const shown = () => (markers?.children ?? []).map((mesh) => mesh.visible);
+    backend.plan.prepare(planScale(1, 8));
+    const farOut = shown();
+    backend.plan.prepare(planScale(4, 4));
+    const closer = shown();
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 0.5));
+    const near = shown();
+
+    expect({ farOut, closer, near }).toEqual({
+      farOut: [false, true],
+      closer: [true, true],
+      near: [true, true],
+    });
+  });
+
+  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },

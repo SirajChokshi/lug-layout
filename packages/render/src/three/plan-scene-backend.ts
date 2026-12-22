@@ -117,6 +117,7 @@ const OUTLINES = 1;
 const FULL_DETAIL = 2;
 const DOT_RING_INNER = 0.7;
 const LEAST_MARKER_PX = 3;
+const SUBPIXEL_PX = 1;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
@@ -373,6 +374,7 @@ interface MarkerTile {
   readonly geometry: InstancedBufferGeometry;
   readonly bounds: Bounds;
   readonly markers: ReadonlyArray<EdgeMarker>;
+  readonly widestLdu: number;
 }
 
 function holdsMarkers(
@@ -613,9 +615,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const color = new Float32Array(tile.length * VEC4);
     const rhythm = new Float32Array(tile.length * VEC4);
     const bounds = new Bounds();
+    let widestLdu = 0;
     tile.forEach((index, m) => {
       const marker = markers[index];
       if (!marker) return;
+      widestLdu = Math.max(
+        widestLdu,
+        Math.min(marker.box.maxX - marker.box.minX, marker.box.maxZ - marker.box.minZ),
+      );
       const o = m * VEC4;
       box[o] = marker.box.minX - anchorX;
       box[o + 1] = marker.box.minZ - anchorZ;
@@ -642,12 +649,20 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     mesh.position.set(anchorX, 0, anchorZ);
     mesh.updateMatrix();
     this.markerGroup.add(mesh);
-    return { mesh, geometry, bounds, markers: tile.map((index) => markers[index] ?? head) };
+    return {
+      mesh,
+      geometry,
+      bounds,
+      markers: tile.map((index) => markers[index] ?? head),
+      widestLdu,
+    };
   }
 
   private padMarkerTiles(): void {
-    const margin = (LEAST_MARKER_PX * this.lduPerPx.value.x) / 2;
+    const lduPerPx = this.lduPerPx.value.x;
+    const margin = (LEAST_MARKER_PX * lduPerPx) / 2;
     for (const tile of this.markerTiles.values()) {
+      tile.mesh.visible = tile.widestLdu >= SUBPIXEL_PX * lduPerPx;
       tile.bounds.sphereOf(tile.geometry);
       const sphere = tile.geometry.boundingSphere;
       if (sphere) sphere.radius += margin;
