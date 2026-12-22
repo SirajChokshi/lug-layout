@@ -1059,6 +1059,14 @@ export interface TrackEndView {
   readonly headingRadians: number;
 }
 
+export interface TrackJoinView {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly yPlates: number;
+  readonly headingRadians: number;
+  readonly widthLdu: number | null;
+}
+
 export interface TrackRouteView {
   readonly from: TrackEndView;
   readonly to: TrackEndView;
@@ -1729,6 +1737,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private joinViews: { readonly graph: TrackGraph | null; readonly joins: TrackJoinView[] } = {
+    graph: null,
+    joins: [],
+  };
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
@@ -2441,6 +2453,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   openEndWidths(): ReadonlyArray<number | null> {
     return this.openEndWidthList;
+  }
+
+  trackJoins(): ReadonlyArray<TrackJoinView> {
+    if (this.joinViews.graph === this.graph) return this.joinViews.joins;
+    const { endPlacement, endConnector, endPartner, endXLdu, endZLdu, endHeading, endYPlates } =
+      this.graph;
+    const joins: TrackJoinView[] = [];
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      const placement = endPlacement[end] ?? 0;
+      joins.push({
+        xLdu: endXLdu[end] ?? 0,
+        zLdu: endZLdu[end] ?? 0,
+        yPlates: endYPlates[end] ?? GROUND_PLATES,
+        headingRadians: (endHeading[end] ?? 0) * HEADING_RADIANS,
+        widthLdu: this.trackWidthAt(placement, endConnector[end] ?? 0),
+      });
+    }
+    this.joinViews = { graph: this.graph, joins };
+    return joins;
   }
 
   private trackWidthAt(placement: number, connector: number): number | null {

@@ -1991,7 +1991,10 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    this.backend.setTrackEnds(this.endMarkers.show(track, targets, misses, joinables));
+    this.backend.setTrackEnds(
+      this.endMarkers.show(track, targets, misses, joinables),
+      this.endMarkers.shownJoins(),
+    );
   }
 
   private targetTrackEnds(

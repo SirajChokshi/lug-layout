@@ -34,6 +34,7 @@ export type {
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
+  TrackJoinMarker,
   WorldBox,
 } from "./scene-backend.ts";
 export {

@@ -1,5 +1,5 @@
 import { ZETA16_ORDER } from "@brr/math";
-import type { TrackEndKind, TrackEndMarker } from "@brr/render";
+import type { TrackEndKind, TrackEndMarker, TrackJoinMarker } from "@brr/render";
 import type { TrackDrawing, TrackEndView } from "./track-drawing.ts";
 import { sameNumbers } from "./track-obstacles.ts";
 
@@ -45,6 +45,7 @@ function kindOf(
 export class TrackEndMarkers {
   private drawing: TrackDrawing | null = null;
   private version = -1;
+  private joins: ReadonlyArray<TrackJoinMarker> = [];
   private byKind: Array<TrackEndMarker | null> = [];
   private shown = noEndsShown();
   private spare = noEndsShown();
@@ -62,6 +63,20 @@ export class TrackEndMarkers {
     if (track !== this.drawing || track.version !== this.version) {
       this.drawing = track;
       this.version = track.version;
+      const joins = track.trackJoins();
+      const shown: TrackJoinMarker[] = [];
+      for (let j = 0; j < joins.length; j++) {
+        const join = joins[j];
+        if (!join) continue;
+        shown.push({
+          xLdu: join.xLdu,
+          yLdu: track.bandBottomLdu(join.yPlates),
+          zLdu: join.zLdu,
+          headingRadians: join.headingRadians,
+          widthLdu: join.widthLdu,
+        });
+      }
+      this.joins = shown;
       this.byKind = Array.from(
         { length: track.openEnds().length * KINDS_PER_END },
         (): TrackEndMarker | null => null,
@@ -75,6 +90,10 @@ export class TrackEndMarkers {
       this.fill(next, track, targets, misses, joinables);
     }
     return next.markers;
+  }
+
+  shownJoins(): ReadonlyArray<TrackJoinMarker> {
+    return this.joins;
   }
 
   private holds(

@@ -91,6 +91,7 @@ import {
   type SceneBackendConfig,
   type IShowcaseRenderer,
   type TrackEndMarker,
+  type TrackJoinMarker,
   type WorldBox,
 } from "../scene-backend.ts";
 import {
@@ -1230,6 +1231,7 @@ class ChunkRecord {
 }
 
 const VEHICLE_EULER_ORDER = "YZX";
+const NO_TRACK_JOINS: ReadonlyArray<TrackJoinMarker> = [];
 
 class VehicleRecord {
   x = 0;
@@ -1510,6 +1512,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.measureTrackEndScale(marker, out),
   );
   private trackEnds: ReadonlyArray<TrackEndMarker> = [];
+  private trackJoins: ReadonlyArray<TrackJoinMarker> = NO_TRACK_JOINS;
   private planObjects: Anchored[] = [];
   private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
@@ -2985,7 +2988,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.setMarkers(markers);
   }
 
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins: ReadonlyArray<TrackJoinMarker> = NO_TRACK_JOINS,
+  ): void {
+    if (joins !== this.trackJoins) {
+      this.changed = true;
+      this.trackJoins = joins;
+      this.plan.setTrackJoins(joins);
+    }
     if (markers === this.trackEnds) return;
     this.changed = true;
     this.trackEnds = markers;
