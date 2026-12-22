@@ -41089,6 +41089,13 @@ async function openedBlueBrickMap(map: ModelFileInput) {
   return { ...started, notice: started.editor.snapshot().modelImport };
 }
 
+async function leftOutListed({
+  editor,
+  container,
+}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+  return (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" })).leftOut;
+}
+
 function leftOutLine(layout: string, name: string, reason: string, quantity = 1) {
   return { layout, name, reason, quantity };
 }
@@ -41224,11 +41231,6 @@ describe("BlueBrick maps", () => {
     const [blankStored] = await blankRepository.list();
     const blankRead = await blankRepository.read(blankStored?.id ?? "");
     if (!blankRead.ok) throw new Error(issueText(blankRead.issues));
-    const listed = async ({
-      editor,
-      container,
-    }: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) =>
-      (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" })).leftOut;
     const twinBom = await twin.container
       .get(BOM_SERVICE)
       .billOfMaterials(twin.editor, { kind: "world" });
@@ -41240,11 +41242,11 @@ describe("BlueBrick maps", () => {
         .map(({ part, ldrawColor, quantity }) => ({ part, ldrawColor, quantity })),
       redLaid: laidTrackColors(red.editor),
       redReport: red.notice?.reason,
-      squareLeftOut: await listed(square),
-      redLeftOut: (await listed(red)).toSorted(byName),
-      gappedLeftOut: (await listed(gapped)).toSorted(byName),
+      squareLeftOut: await leftOutListed(square),
+      redLeftOut: (await leftOutListed(red)).toSorted(byName),
+      gappedLeftOut: (await leftOutListed(gapped)).toSorted(byName),
       twinLeftOut: twinBom.leftOut.toSorted(byName),
-      blankLeftOut: (await listed(blank)).toSorted(byName),
+      blankLeftOut: (await leftOutListed(blank)).toSorted(byName),
       blankStored: blankRead.value.manifest.leftOut
         ?.map(({ name, reason }) => ({ name, reason }))
         .toSorted(byName),
