@@ -1,14 +1,4 @@
-import {
-  commandEnabled,
-  commandSpec,
-  newWorldName,
-  type EditorSnapshot,
-  type FileCommandId,
-  type IEditor,
-  type IStarterWorlds,
-  type PlaySnapshot,
-  type ShowcaseCommandId,
-} from "@brr/client";
+import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -22,11 +12,10 @@ import {
   type ReactNode,
 } from "react";
 import { downloadBlob } from "./download.ts";
-import { shortcutText } from "./keys.tsx";
-import { Menu, type MenuItem } from "./menu.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
+import type { ShellSnapshot } from "./use-editor.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -85,7 +74,7 @@ function useStoredWorldCheck(editor: IEditor): void {
 
 export function useFileCommands(
   editor: IEditor,
-  snapshot: EditorSnapshot,
+  snapshot: ShellSnapshot,
   starters: IStarterWorlds,
   picker: ModelFilePicker,
 ): FileCommands {
@@ -204,52 +193,6 @@ export function useFileCommands(
   return { run, dialogOpen: worlds !== null, closeDialog, elements };
 }
 
-export function FileMenu({
-  snapshot,
-  play,
-  onFileCommand,
-  onShowcaseCommand,
-}: {
-  readonly snapshot: EditorSnapshot;
-  readonly play: PlaySnapshot;
-  readonly onFileCommand: (id: FileCommandId) => void;
-  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
-}) {
-  const item = (
-    id: FileCommandId | ShowcaseCommandId,
-    run: () => void,
-    separatorBefore = false,
-  ): MenuItem => ({
-    action: id,
-    label: commandSpec(id).title,
-    ...(shortcutText(id) === "" ? {} : { shortcut: shortcutText(id) }),
-    separatorBefore,
-    disabled: !commandEnabled(id, snapshot, play),
-    onSelect: run,
-  });
-  const file = (id: FileCommandId, separatorBefore = false): MenuItem =>
-    item(id, () => onFileCommand(id), separatorBefore);
-  const picture = (id: ShowcaseCommandId): MenuItem => item(id, () => onShowcaseCommand(id));
-  return (
-    <Menu
-      label="File"
-      items={[
-        file("new-world"),
-        file("open-world"),
-        file("show-starters"),
-        file("import-model", true),
-        file("import-layout"),
-        file("import-bluebrick"),
-        file("add-to-world"),
-        file("import-world"),
-        file("export-world", true),
-        picture("save-picture"),
-        picture("save-picture-2x"),
-      ]}
-    />
-  );
-}
-
 function WorldRow({
   editor,
   item,
@@ -301,7 +244,7 @@ function WorldsDialog({
   onClose,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly focus: WorldsFocus;
   readonly onClose: () => void;
 }) {

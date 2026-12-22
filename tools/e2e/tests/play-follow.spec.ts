@@ -83,7 +83,8 @@ async function zoomInThenFitAll(
   rested: (page: Page) => Promise<number>,
 ): Promise<{ close: number; framed: number }> {
   for (let press = 0; press < ZOOM_IN_PRESSES; press++) {
-    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.getByRole("button", { name: "Zoom", exact: true }).click();
+    await page.locator('.menu-list [data-action="zoom-in"]').click();
   }
   const close = await rested(page);
   await page.locator('[data-action="fit-all"]').click();

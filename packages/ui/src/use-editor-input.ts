@@ -29,9 +29,9 @@ const ARIA_ROLES: Readonly<Record<string, ControlRole>> = {
   link: "link",
   checkbox: "toggle",
   switch: "toggle",
-  menuitemcheckbox: "toggle",
+  menuitemcheckbox: "button",
   radio: "radio",
-  menuitemradio: "radio",
+  menuitemradio: "button",
   slider: "slider",
   tab: "tab",
 };
@@ -61,6 +61,11 @@ function keyFocus(target: EventTarget | null, origin: FocusOrigin): KeyFocus {
   }
   const role = controlRole(target);
   return role === null ? LAYOUT_FOCUS : { kind: "control", role, origin, inDialog };
+}
+
+function popupOf(control: Element): Element | null {
+  const id = control.getAttribute("aria-controls");
+  return id === null ? null : document.getElementById(id);
 }
 
 const FOCUS_ORIGINS = new WeakMap<Element, FocusOrigin>();
@@ -96,7 +101,7 @@ class FocusOrigins {
   private pressedOn(target: Element): boolean {
     const pressed = this.pressed;
     if (pressed === null) return false;
-    if (target.contains(pressed)) return true;
+    if (target.contains(pressed) || popupOf(target)?.contains(pressed) === true) return true;
     const label = pressed instanceof Element ? pressed.closest("label") : null;
     return label !== null && label.control === target;
   }

@@ -1,5 +1,6 @@
 import {
   BUNDLE_BASE_URL,
+  INHERIT_COLOR,
   PART_BUNDLE_LOADER,
   undrawnPart,
   type IPartBundleLoader,
@@ -244,6 +245,10 @@ export type PieceOutcome =
   | { readonly kind: "refused"; readonly reason: string };
 
 const DOWNLOADABLE_PROTOCOLS = new Set(["https:", "http:"]);
+
+function drawnModel(...args: Parameters<typeof modelPlaceable>): Placeable & FileColored {
+  return { ...modelPlaceable(...args), inheritedColor: INHERIT_COLOR };
+}
 
 function pinnedSource(entry: BundleModelEntry): ModelSource | null {
   if (!URL.canParse(entry.source)) return null;
@@ -964,7 +969,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const parts = record.parts.map(undrawnPart);
     const merged = palette.remap(model, parts);
     for (const part of record.parts) this.meshes?.register(palette.indexOf(part.id), part.meshFile);
-    const placeable = modelPlaceable(
+    const placeable = drawnModel(
       `${entry.origin}:${entry.name}`,
       entry.name,
       modelLabel(entry),
@@ -1612,7 +1617,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     credit: ModelCredit,
   ): Placeable {
     const palette = this.requirePalette();
-    const placeable = modelPlaceable(
+    const placeable = drawnModel(
       id,
       name,
       name,
@@ -1900,7 +1905,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     const placeable = withFileColorCodes(
-      modelPlaceable(
+      drawnModel(
         ref,
         label,
         label,

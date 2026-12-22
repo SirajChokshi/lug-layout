@@ -71,6 +71,7 @@ import {
   type GeometrySet,
   type GhostGlyphs,
   type GhostSideMarks,
+  type GhostStreetSide,
   type GhostTone,
   type GhostVerdict,
   type FrameStats,
@@ -104,6 +105,7 @@ import {
 } from "@brr/catalog";
 import { CHUNK_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB } from "../design-tokens.ts";
+import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -156,6 +158,7 @@ import {
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { streetArrowMaterial, streetArrowMesh } from "./ghost-street-arrows.ts";
 import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
@@ -993,6 +996,16 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
 
 type DrawnState = Exclude<ShownState, "hidden">;
 
+const sphereScratch = new Float64Array(SPHERE_DOUBLES);
+
+function sphereValues(sphere: Sphere): Float64Array {
+  sphereScratch[0] = sphere.center.x;
+  sphereScratch[1] = sphere.center.y;
+  sphereScratch[2] = sphere.center.z;
+  sphereScratch[3] = sphere.radius;
+  return sphereScratch;
+}
+
 class SwapColumns {
   readonly nearGeometry: Array<BufferGeometry | null> = [];
   readonly nearMaterial: Array<Material | null> = [];
@@ -1042,6 +1055,12 @@ class SwapColumns {
       this.shellGeometry[row] = geometry;
       this.shellMaterial[row] = material;
     }
+  }
+
+  holdSpheres(row: number, group: ChunkGroup): void {
+    const at = row * MESH_SPHERE_DOUBLES;
+    if (this.nearGeometry[row]) group.holdSphere(this.boundingSpheres, at);
+    if (this.shellGeometry[row]) group.holdSphere(this.boundingSpheres, at + SPHERE_DOUBLES);
   }
 
   show(row: number, mesh: Mesh, sphere: Sphere | null, tier: ChunkTier, studs: boolean): void {
@@ -1130,7 +1149,7 @@ class ChunkRecord {
   minZ = 0;
   maxZ = 0;
   swaps: SwapColumns | undefined = undefined;
-  readonly group = new Group();
+  readonly group = new ChunkGroup();
   readonly rows = new PooledMeshRows();
   readonly meshes: Array<ColorIndexedMesh | StudMesh> = [];
   readonly swapColumns = new SwapColumns();
@@ -1186,6 +1205,21 @@ class ChunkRecord {
 
   dispose(): void {
     for (let row = 0; row < this.meshCount; row++) this.meshes[row]?.dispose();
+  }
+
+  boxRows(): void {
+    const group = this.group;
+    group.rowBox.makeEmpty();
+    for (let row = 0; row < this.meshCount; row++) {
+      const mesh = this.meshes[row];
+      const sphere = mesh?.boundingSphere;
+      if (!mesh?.frustumCulled || (!this.swaps && !sphere)) {
+        group.rowBox.makeEmpty();
+        return;
+      }
+      if (this.swaps) this.swaps.holdSpheres(row, group);
+      else if (sphere) group.holdSphere(sphereValues(sphere), 0);
+    }
   }
 
   retireRows(retired: RetiredRows): void {
@@ -1509,6 +1543,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private neededMeshListener: NeededMeshListener | null = null;
   private readonly rebuildKeys: number[] = [];
   private ghostModel: ChunkInstances | null = null;
+  private ghostStreets: Mesh | null = null;
+  private readonly ghostStreetMaterial = streetArrowMaterial();
   private readonly ghostPose = new Float64Array(4);
   private ghostPosed = false;
   private forcedTier: number | null = null;
@@ -1582,6 +1618,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
+    renderer.drawingPipeline = new ChunkCullingPipeline();
     this.renderer = renderer;
     this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
@@ -2439,6 +2476,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model === this.ghostModel) return;
     this.ghostModel = model;
     this.changed = true;
+    this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
     this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
@@ -2454,6 +2492,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
     }
     return this.ghostMarks;
+  }
+
+  private holdStreets(streets: ReadonlyArray<GhostStreetSide> | null): void {
+    const shown = this.ghostStreets;
+    if (shown) {
+      shown.removeFromParent();
+      shown.geometry.dispose();
+    }
+    this.ghostStreets = streets ? streetArrowMesh(streets, this.ghostStreetMaterial) : null;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -2476,6 +2523,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.fillGhostRows(holder, page);
     this.ghostBodyShown = true;
     this.outlineGhost(holder, page);
+    if (this.ghostStreets) holder.add(this.ghostStreets);
     this.orderGhostChildren(holder);
     this.ghost = holder;
     if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
@@ -2525,6 +2573,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     if (this.ghostOutline.parent === holder) children[at++] = this.ghostOutline;
     if (this.ghostFootprint.parent === holder) children[at++] = this.ghostFootprint;
+    if (this.ghostStreets?.parent === holder) children[at++] = this.ghostStreets;
     if (at !== children.length) {
       throw new Error(`the ghost holds ${children.length} children but ordered ${at}`);
     }
@@ -2921,6 +2970,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const row = this.ghostStudRows[i];
       if (row) row.mesh.visible = shown && row.active;
     }
+    if (this.ghostStreets) this.ghostStreets.visible = shown;
     this.showGhostFootprint();
   }
 
@@ -3349,6 +3399,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.showRows();
     if (!swaps) writeNearEdgeIds(record);
     writePageExtent(record, page, this.partBounds);
+    record.boxRows();
     record.group.updateMatrixWorld(true);
   }
 

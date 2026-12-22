@@ -55,6 +55,7 @@ export interface IEditorCamera {
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
@@ -269,6 +270,10 @@ export class EditorCamera implements IEditorCamera {
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
     return this.view.groundDirection(rightPx, downPx);
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
+    this.view.groundDirectionInto(rightPx, downPx, out, at);
   }
 
   wheel(input: WheelInput, anchor: Float64Array | null): void {

@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 30;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -55,6 +55,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) solvers: crate::solver::Solvers,
+    pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
     #[cfg(feature = "rolling")]
@@ -62,6 +63,7 @@ pub struct State {
     #[cfg(feature = "track")]
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
+    pub(crate) support: brick_layout::support::SupportChains,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
@@ -197,6 +199,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             solvers: crate::solver::Solvers::default(),
+            seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),
             #[cfg(feature = "rolling")]
@@ -204,6 +207,7 @@ impl State {
             #[cfg(feature = "track")]
             network: Network::default(),
             rests: crate::rest::Rests::default(),
+            support: brick_layout::support::SupportChains::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
