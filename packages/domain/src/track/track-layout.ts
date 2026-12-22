@@ -11,11 +11,6 @@ import { isGroupTag } from "../world.ts";
 import { WORLD_TRACK_FRAME, type TrackFrame } from "./end-gaps.ts";
 import { endYPlatesOf, type PiecePlacement } from "./piece-ends.ts";
 
-function grown<T extends { set(from: T): void }>(into: T, from: T): T {
-  into.set(from);
-  return into;
-}
-
 export interface TrackRoute {
   readonly from: number;
   readonly to: number;
@@ -289,13 +284,6 @@ export class TrackLayout {
     return true;
   }
 
-  copyPosition(placement: number, out: bigint[]): number {
-    this.checkPlacement(placement);
-    const offset = placement * ZETA16_COEFFICIENT_COUNT;
-    for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) out[k] = this.positionOf[offset + k] ?? 0n;
-    return this.headingOf[placement] ?? 0;
-  }
-
   pose(placement: number): Pose16 {
     this.checkPlacement(placement);
     const offset = placement * ZETA16_COEFFICIENT_COUNT;
@@ -319,18 +307,35 @@ export class TrackLayout {
 
   private grow(): void {
     this.capacity *= 2;
-    this.pieceOf = grown(new Uint32Array(this.capacity), this.pieceOf);
-    this.headingOf = grown(new Uint8Array(this.capacity), this.headingOf);
-    this.yPlatesOf = grown(new Int16Array(this.capacity), this.yPlatesOf);
-    this.riseOf = grown(new Int8Array(this.capacity), this.riseOf);
-    this.positionOf = grown(
-      new BigInt64Array(this.capacity * ZETA16_COEFFICIENT_COUNT),
-      this.positionOf,
-    );
-    this.frameOf = grown(new Uint32Array(this.capacity), this.frameOf);
-    this.layerOf = grown(new Uint16Array(this.capacity), this.layerOf);
-    this.groupedOf = grown(new Uint8Array(this.capacity), this.groupedOf);
-    this.groupOf = grown(new Uint32Array(this.capacity), this.groupOf);
-    this.colorOf = grown(new Int32Array(this.capacity), this.colorOf);
+    const pieceOf = new Uint32Array(this.capacity);
+    pieceOf.set(this.pieceOf);
+    this.pieceOf = pieceOf;
+    const headingOf = new Uint8Array(this.capacity);
+    headingOf.set(this.headingOf);
+    this.headingOf = headingOf;
+    const yPlatesOf = new Int16Array(this.capacity);
+    yPlatesOf.set(this.yPlatesOf);
+    this.yPlatesOf = yPlatesOf;
+    const riseOf = new Int8Array(this.capacity);
+    riseOf.set(this.riseOf);
+    this.riseOf = riseOf;
+    const positionOf = new BigInt64Array(this.capacity * ZETA16_COEFFICIENT_COUNT);
+    positionOf.set(this.positionOf);
+    this.positionOf = positionOf;
+    const frameOf = new Uint32Array(this.capacity);
+    frameOf.set(this.frameOf);
+    this.frameOf = frameOf;
+    const layerOf = new Uint16Array(this.capacity);
+    layerOf.set(this.layerOf);
+    this.layerOf = layerOf;
+    const groupedOf = new Uint8Array(this.capacity);
+    groupedOf.set(this.groupedOf);
+    this.groupedOf = groupedOf;
+    const groupOf = new Uint32Array(this.capacity);
+    groupOf.set(this.groupOf);
+    this.groupOf = groupOf;
+    const colorOf = new Int32Array(this.capacity);
+    colorOf.set(this.colorOf);
+    this.colorOf = colorOf;
   }
 }

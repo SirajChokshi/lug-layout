@@ -11,7 +11,11 @@ import { decodeTrackPosition, type PlacementRecordV2, type TrackRecordV2 } from 
 
 type Outline = ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 type ModelBox = readonly [number, number, number, number];
-type TrackPiece = { readonly piece: string; readonly outline: Outline };
+type TrackPiece = {
+  readonly piece: string;
+  readonly ownColor: number | null;
+  readonly outline: Outline;
+};
 
 export interface FootprintItems {
   track(piece: string, color: number | null): number;
@@ -27,6 +31,23 @@ const CHANGE_KINDS: ReadonlyArray<GuideKind> = ["added", "removed", "moved"];
 const COLOR_SPAN = 0x10000;
 const BOX_FLOATS = 4;
 const EMPTY: Outline = [];
+export const NO_RINGS: Outline = EMPTY;
+
+export function boxRing(shapes: FootprintShapes, item: number): Outline {
+  const minX = shapes.box(item, 0);
+  const minZ = shapes.box(item, 1);
+  const maxX = shapes.box(item, 2);
+  const maxZ = shapes.box(item, 3);
+  if (!(minX <= maxX && minZ <= maxZ)) return EMPTY;
+  return [
+    [
+      [minX, minZ],
+      [maxX, minZ],
+      [maxX, maxZ],
+      [minX, maxZ],
+    ],
+  ];
+}
 
 export const TRACK_OUTLINE_UNITS = OUTLINE_UNITS_PER_LDU;
 
@@ -39,10 +60,31 @@ export class VersionItems implements FootprintShapes {
   private readonly outlines: Outline[] = [];
   private count = 0;
 
+  private readonly trainItems = new Map<string, number>();
+
   constructor(
     private readonly modelBox: (ref: string, color: number) => ModelBox | null,
     private readonly piece: (ref: string) => TrackPiece | null,
+    private readonly current: (ref: string) => string,
   ) {}
+
+  train(vehicles: ReadonlyArray<readonly [string, number, boolean]>): number {
+    let key = "";
+    for (const [ref, color, reversed] of vehicles) {
+      key += `${this.model(ref, color)}/${reversed ? 1 : 0};`;
+    }
+    const lead = vehicles[0];
+    const leadItem = lead ? this.model(lead[0], lead[1]) : 0;
+    const known = this.trainItems.get(key);
+    if (known !== undefined) {
+      this.boxes.copyWithin(BOX_FLOATS * known, BOX_FLOATS * leadItem, BOX_FLOATS * (leadItem + 1));
+      return known;
+    }
+    const item = this.next();
+    this.boxes.copyWithin(BOX_FLOATS * item, BOX_FLOATS * leadItem, BOX_FLOATS * (leadItem + 1));
+    this.trainItems.set(key, item);
+    return item;
+  }
 
   private next(): number {
     const item = this.count++;
@@ -55,7 +97,8 @@ export class VersionItems implements FootprintShapes {
     return item;
   }
 
-  model(ref: string, color: number): number {
+  model(stored: string, color: number): number {
+    const ref = this.current(stored);
     let index = this.modelRefs.get(ref);
     if (index === undefined) {
       index = this.modelRefs.size;
@@ -87,7 +130,9 @@ export class VersionItems implements FootprintShapes {
       }
       this.trackRefs.set(ref, index);
     }
-    const key = index * COLOR_SPAN + ((color ?? -1) + 1);
+    const own = this.piece(ref)?.ownColor ?? null;
+    const chosen = color === own ? null : color;
+    const key = index * COLOR_SPAN + ((chosen ?? -1) + 1);
     const known = this.trackItems.get(key);
     if (known !== undefined) return known;
     const item = this.next();

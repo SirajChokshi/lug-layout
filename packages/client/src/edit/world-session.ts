@@ -74,6 +74,7 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
+  MOST_VERSIONS,
   ASSET_CACHE,
   BAKE_CACHE,
   PERSISTENCE_REQUESTS,
@@ -453,6 +454,7 @@ export interface IEditedWorld extends IPlanSheetSource {
 
 export interface IWorldFiles {
   readonly worldNameMaxLength: number;
+  readonly versionsLimit: number;
   worldNameIssue(name: string): string | null;
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
@@ -1057,6 +1059,7 @@ class ViewRecord implements SavedViewV1 {
 @injectable()
 export class WorldSession implements IWorldSession {
   readonly worldNameMaxLength = WORLD_NAME_MAX_LENGTH;
+  readonly versionsLimit = MOST_VERSIONS;
   private readonly listeners = new Set<() => void>();
   private state: WorldSessionView = {
     world: null,

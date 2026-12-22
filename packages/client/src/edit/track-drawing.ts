@@ -1605,7 +1605,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private pieceBoxes = new Float64Array(0);
   private pieceCentres = new Float64Array(0);
   private pieceKeys = new Float64Array(0);
-  private readonly footprintPosition: bigint[] = [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
   private pieceOutlines: ReadonlyArray<Float64Array> = [];
   private pieceOutlineBoxes = new Float64Array(0);
   private failedEnds = new Uint8Array(0);
@@ -7622,26 +7621,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   pieceOutline(ref: string): {
     readonly piece: string;
+    readonly ownColor: number | null;
     readonly outline: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
   } | null {
     const part = this.pieceByRef(ref);
     const shape = part && this.crossingShapes.get(part.catalogIndex);
-    return part && shape ? { piece: part.piece.id, outline: shape.planOutline } : null;
+    return part && shape
+      ? {
+          piece: part.piece.id,
+          ownColor: this.colors.codeAt(part.color) ?? null,
+          outline: shape.planOutline,
+        }
+      : null;
   }
 
   writeLaidFootprints(columns: FootprintColumns, items: FootprintItems, unitsPerLdu: number): void {
     const layout = this.layout;
-    const position = this.footprintPosition;
     for (let index = 0; index < layout.count; index++) {
       const catalogIndex = layout.piece(index);
       const part = this.byCatalogIndex.get(catalogIndex);
       const shape = this.crossingShapes.get(catalogIndex);
       if (!part || !shape) continue;
-      const heading = layout.copyPosition(index, position);
+      const pose = this.placements.at(index).pose;
       columns.field(
         items.track(part.piece.id, layout.color(index)),
-        position,
-        heading,
+        pose.position,
+        pose.heading,
         layout.yPlates(index),
         layout.rise(index),
         unitsPerLdu,

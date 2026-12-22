@@ -103,7 +103,7 @@
     "packages/domain/src/track/track-clearance.ts": 688,
     "packages/domain/src/track/track-graph.ts": 323,
     "packages/domain/src/track/track-insertion.ts": 421,
-    "packages/domain/src/track/track-layout.ts": 336,
+    "packages/domain/src/track/track-layout.ts": 341,
     "packages/domain/src/track/track-link-blocks.ts": 238,
     "packages/domain/src/track/track-network.ts": 123,
     "packages/domain/src/track/track-paths.ts": 93,

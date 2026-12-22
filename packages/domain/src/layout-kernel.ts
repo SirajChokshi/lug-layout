@@ -1338,7 +1338,7 @@ function checkWindow(window: KernelSnapWindow): void {
 
 const FOOTPRINT_LATTICE = 0;
 const FOOTPRINT_FIELD = 1;
-const FOOTPRINT_HEADER_WORDS = 23;
+const FOOTPRINT_HEADER_WORDS = 26;
 const FIELD_Z_WORD = 2 + 4 * 2;
 const CHANGE_SEGMENT_FLOATS = 7;
 const BAD_CHANGES_STAGING = -200;
@@ -1400,7 +1400,7 @@ export class FootprintColumns {
     words[at + 19] = yPlates;
     words[at + 20] = risePlates;
     words[at + 21] = unitsPerLdu;
-    this.ringsAt = at + 22;
+    this.ringsAt = at + 25;
     this.wordCount = at + FOOTPRINT_HEADER_WORDS;
     words[0] = (words[0] ?? 0) + 1;
     return at;
@@ -1448,6 +1448,26 @@ export class FootprintColumns {
     const high = Math.floor(value / LONG_SPAN);
     this.words[at] = value - high * LONG_SPAN;
     this.words[at + 1] = high;
+  }
+
+  seat(offsetLdu: number, seat: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 22] = offsetLdu;
+    this.words[at + 23] = seat;
+  }
+
+  placed(outlines: Float64Array, stride: number, count: number): void {
+    const at = this.ringsAt - 25;
+    this.words[at + 21] = 1;
+    this.words[at + 24] = 1;
+    this.room(count, count * stride);
+    const words = this.words;
+    const floats = this.floats;
+    words[this.ringsAt] = count;
+    for (let r = 0; r < count; r++) {
+      words[this.wordCount++] = stride / 2;
+      for (let k = 0; k < stride; k++) floats[this.floatCount++] = outlines[r * stride + k] ?? 0;
+    }
   }
 
   field(

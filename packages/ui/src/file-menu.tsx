@@ -400,9 +400,10 @@ function VersionsDialog({
     snapshot.status === "ready" && snapshot.world !== null && snapshot.storageError === null;
   const writable = stored && !snapshot.readOnly;
   const issue = editor.worldNameIssue(name);
+  const full = versions.length >= editor.versionsLimit;
   const onSave = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (issue !== null) return;
+    if (issue !== null || full) return;
     void editor.saveVersion(name).then((saved) => {
       if (saved) setName("");
     });
@@ -448,10 +449,19 @@ function VersionsDialog({
             disabled={!writable}
             onChange={(event) => setName(event.currentTarget.value)}
           />
-          <button type="submit" className="button-primary" disabled={!writable || issue !== null}>
+          <button
+            type="submit"
+            className="button-primary"
+            disabled={!writable || issue !== null || full}
+          >
             Save version
           </button>
           {issue !== null && <p className="world-name-issue">The name {issue}.</p>}
+          {full && (
+            <p className="world-name-issue">
+              This world keeps {editor.versionsLimit} versions. Delete one to save another.
+            </p>
+          )}
         </form>
         {versions.length === 0 ? (
           <p className="versions-empty">

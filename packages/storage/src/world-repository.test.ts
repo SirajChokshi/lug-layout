@@ -834,6 +834,15 @@ it("keeps each named version of a world as it was saved through later edits, del
   expect(saved.ok && saved.value.shards).toEqual(first);
   expect(await worlds.readVersion(id, 2)).toEqual(await worlds.read(id));
 
+  await new Promise<void>((resolve, reject) => {
+    const request = factory.deleteDatabase(worldDatabaseName(id));
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+  await worlds.restore(id, HEADER, later, []);
+  const kept = await worlds.readVersion(id, 1);
+  expect(kept.ok && kept.value.shards).toEqual(first);
+
   await worlds.removeVersion(id, 1);
   expect(await names()).toEqual([[2, "BW 2027 v2"]]);
   expect((await worlds.readVersion(id, 1)).ok).toBe(false);

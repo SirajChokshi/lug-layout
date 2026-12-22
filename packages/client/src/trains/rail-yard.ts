@@ -202,6 +202,7 @@ export interface IRailYard {
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
   anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null;
+  seatOnRails(members: ReadonlyArray<TrainMember>, anchor: ConsistAnchor): RailSeat | null;
   trial(
     members: ReadonlyArray<TrainMember>,
     anchor: ConsistAnchor,
@@ -855,6 +856,18 @@ export class RailYard implements IRailYard {
     if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
     const next = network.successor(edge);
     return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
+  }
+
+  seatOnRails(members: ReadonlyArray<TrainMember>, anchor: ConsistAnchor): RailSeat | null {
+    const rails = this.track;
+    if (!rails) return null;
+    const head = rails.headOf(anchor);
+    if (!head) return null;
+    const label = trainLabel(members);
+    const prepared = this.prepare(members, rails);
+    if (typeof prepared === "string") return null;
+    const stood = this.stand(label, prepared, rails, head);
+    return typeof stood === "string" ? null : stood;
   }
 
   trial(

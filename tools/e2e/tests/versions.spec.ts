@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { chooseFromFileMenu, EditorPage, STUD, TRACK_ITEM } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
@@ -85,4 +86,38 @@ test("a named version compared in the 2D plan marks a user's own model moved, a 
   await chooseFromFileMenu(page, "world-versions");
   await dialog.getByRole("button", { name: "Delete version BW 2027 v1" }).click();
   await expect(dialog.locator("[data-version]")).toHaveCount(0);
+});
+
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
+
+test("comparing a version marks a user's own train set on the track as added and taken off as nothing once undone", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.locator('.view-controls [data-action="view-plan"]').click();
+  await editor.zoom(400);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: 0, z: 0 }, { x: 6 * STRAIGHT_LDU, z: 0 });
+  await editor.escape();
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+
+  await chooseFromFileMenu(page, "world-versions");
+  const dialog = page.getByRole("dialog", { name: "Versions" });
+  await dialog.getByRole("button", { name: "Save version" }).click();
+  await expect(dialog.locator("[data-version]")).toHaveCount(1);
+  await dialog.locator("[data-version]").getByRole("button", { name: "Compare" }).click();
+  const legend = page.locator(".version-legend");
+  await expect.poll(() => changes(legend)).toEqual({ added: "0", removed: "0", moved: "0" });
+
+  await editor.placeAt(wagons.item, { x: 3 * STRAIGHT_LDU, z: 0 });
+  expect(await editor.trainsOnRails()).toBe(1);
+  await editor.escape();
+  await expect.poll(() => changes(legend)).toEqual({ added: "1", removed: "0", moved: "0" });
+
+  await editor.undo();
+  await expect.poll(() => changes(legend)).toEqual({ added: "0", removed: "0", moved: "0" });
 });

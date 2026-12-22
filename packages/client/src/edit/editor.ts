@@ -144,6 +144,8 @@ import {
 import { FootprintColumns } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
+  boxRing,
+  NO_RINGS,
   TRACK_OUTLINE_UNITS,
   VersionItems,
   versionMarks,
@@ -6474,11 +6476,14 @@ export class Editor implements IEditor, IEditedWorld {
         return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
       },
       (ref) => this.trackWorld.drawing()?.pieceOutline(ref) ?? null,
+      (ref) => this.currentRef(ref),
     );
     const held = new FootprintColumns();
     held.reset();
     for (const shard of stored.shards)
       writeRecordFootprints(held, items, shard.placements, shard.track);
+    const trains = this.restoredConsists(stored.consists);
+    if (trains.ok) this.writeTrainFootprints(held, items, trains.value.poses);
     (this.layoutKernel.kernel ?? layoutEngineMissing()).holdFootprints(held);
     this.compared = {
       version: compared.version,
@@ -6489,6 +6494,86 @@ export class Editor implements IEditor, IEditedWorld {
     this.versionStale = true;
     this.showGuides();
   }
+
+  private writeTrainFootprints(
+    columns: FootprintColumns,
+    items: VersionItems,
+    poses: ReadonlyArray<ConsistPose>,
+  ): void {
+    for (let i = 0; i < poses.length; i++) {
+      const pose = poses[i];
+      if (pose) this.writeTrainFootprint(columns, items, pose, null);
+    }
+  }
+
+  private writeTrainFootprint(
+    columns: FootprintColumns,
+    items: VersionItems,
+    pose: ConsistPose,
+    standing: RailSeat | null,
+  ): void {
+    const refs = this.catalog.refs();
+    const vehicles: Array<readonly [string, number, boolean]> = [];
+    for (const member of consistMembers(pose)) {
+      vehicles.push([refs[member.refId] ?? "", member.colorId, member.reversed]);
+    }
+    const item = items.train(vehicles);
+    const { anchor } = pose;
+    const track = anchor.track;
+    const members = this.trainMembers(pose);
+    const seat = standing ?? (members ? this.railYard.seatOnRails(members, anchor) : null);
+    let count = 0;
+    if (seat) {
+      for (let v = 0; v < seat.consist.vehicles.length; v++) {
+        this.railYard.footprintInto(seat, v, this.ridingFootprint);
+        if ((count + 1) * FOOTPRINT_OUTLINE_FLOATS > this.trainOutlines.length) {
+          const grown = new Float64Array(this.trainOutlines.length * 2);
+          grown.set(this.trainOutlines);
+          this.trainOutlines = grown;
+        }
+        this.trainOutlines.set(this.ridingFootprint.outline, count * FOOTPRINT_OUTLINE_FLOATS);
+        count++;
+      }
+    }
+    switch (track.kind) {
+      case "laid":
+        columns.field(
+          item,
+          track.placement.position,
+          track.placement.heading,
+          track.yPlates,
+          0,
+          1,
+          count > 0 ? NO_RINGS : boxRing(items, item),
+        );
+        break;
+      case "carried": {
+        const { carrier } = track;
+        const lead = count > 0;
+        columns.lattice(
+          item,
+          carrier.x,
+          carrier.z,
+          carrier.yPlates,
+          carrier.rot,
+          lead ? 0 : items.box(item, 0),
+          lead ? 0 : items.box(item, 1),
+          lead ? -1 : items.box(item, 2),
+          lead ? -1 : items.box(item, 3),
+        );
+        break;
+      }
+      default: {
+        const unknown: never = track;
+        throw new Error(`unknown train anchor ${String(unknown)}`);
+      }
+    }
+    const bits = (anchor.route << 2) | (anchor.reversed ? 1 : 0) | (pose.leadReversed ? 2 : 0);
+    columns.seat(anchor.offsetLdu, bits | (track.kind === "carried" ? track.piece << 16 : 0));
+    if (count > 0) columns.placed(this.trainOutlines, FOOTPRINT_OUTLINE_FLOATS, count);
+  }
+
+  private trainOutlines = new Float64Array(FOOTPRINT_OUTLINE_FLOATS * 16);
 
   private markVersionStale(): void {
     if (this.compared === null || this.versionStale) return;
@@ -6508,6 +6593,12 @@ export class Editor implements IEditor, IEditedWorld {
     writeWorldFootprints(columns, items, this.world, this.catalog.refs());
     writeRecordFootprints(columns, items, this.unresolved, this.unresolvedTrack);
     this.trackWorld.drawing()?.writeLaidFootprints(columns, items, TRACK_OUTLINE_UNITS);
+    const handles = this.consists.consists();
+    for (let i = 0; i < handles.length; i++) {
+      const handle = handles[i];
+      if (handle)
+        this.writeTrainFootprint(columns, items, handle.pose, this.railYard.seatOf(handle));
+    }
     const marks = versionMarks(kernel.compareFootprints(columns, this.guideY));
     this.versionGuides = marks.guides;
     this.update({
@@ -15852,7 +15943,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.update(this.unloadedState());
       return [];
     }
-    this.markVersionStale();
     const arrived = { shards: worldShards(placements, []), consists };
     await this.ensureStoredPlaceables(arrived);
     const trains = this.restoredConsists(consists);
@@ -15897,6 +15987,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(delta);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
+    this.markVersionStale();
     const noteIssues =
       notes === null
         ? []
@@ -16151,6 +16242,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   get worldNameMaxLength(): number {
     return this.session.worldNameMaxLength;
+  }
+
+  get versionsLimit(): number {
+    return this.session.versionsLimit;
   }
 
   worldNameIssue(name: string): string | null {

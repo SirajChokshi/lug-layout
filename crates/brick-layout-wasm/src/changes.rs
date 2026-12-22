@@ -8,7 +8,7 @@ use crate::STATE;
 pub const BAD_CHANGES_STAGING: i32 = -200;
 const LATTICE: u32 = 0;
 const FIELD: u32 = 1;
-const ITEM_WORDS: usize = 2 + 2 * COEFFICIENTS + 5;
+const ITEM_WORDS: usize = 2 + 2 * COEFFICIENTS + 8;
 const SEGMENT_FLOATS: usize = 7;
 
 struct Words<'a> {
@@ -78,6 +78,14 @@ fn footprint(words: &mut Words<'_>, floats: &mut Floats<'_>) -> Option<Footprint
         FIELD => Footing::in_field(position, i64::from(turn), y_plates, rise_plates)?,
         _ => return None,
     };
+    let mut footing = footing;
+    footing.along_ldu = words.signed()?;
+    footing.seat = words.next()?;
+    let placed = match words.next()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
     let ring_count = words.next()? as usize;
     if ring_count > words.words.len() - words.at {
         return None;
@@ -97,6 +105,7 @@ fn footprint(words: &mut Words<'_>, floats: &mut Floats<'_>) -> Option<Footprint
         item,
         footing,
         rings,
+        placed,
     })
 }
 

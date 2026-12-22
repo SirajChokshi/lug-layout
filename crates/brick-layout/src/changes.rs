@@ -20,7 +20,11 @@ pub struct Footing {
     pub heading: i64,
     pub y_plates: i32,
     pub rise_plates: i32,
+    pub along_ldu: i32,
+    pub seat: u32,
 }
+
+pub const SEAT_BACKWARD: u32 = 1;
 
 impl Footing {
     pub fn on_lattice(x: i32, z: i32, turn: QuarterTurn, y_plates: i32) -> Self {
@@ -32,6 +36,8 @@ impl Footing {
             heading: normalize_heading(-QUARTER_STEPS * i64::from(turn.index())),
             y_plates,
             rise_plates: 0,
+            along_ldu: 0,
+            seat: 0,
         }
     }
 
@@ -46,6 +52,8 @@ impl Footing {
             heading: normalize_heading(heading),
             y_plates,
             rise_plates,
+            along_ldu: 0,
+            seat: 0,
         })
     }
 
@@ -60,6 +68,7 @@ pub struct Footprint {
     pub item: u32,
     pub footing: Footing,
     pub rings: Vec<Vec<[f64; 2]>>,
+    pub placed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,9 +99,25 @@ impl Posed<'_> {
 }
 
 fn pose(footprint: &Footprint) -> Posed<'_> {
-    let (ox, oz) = footprint.footing.origin();
+    let (mut ox, mut oz) = footprint.footing.origin();
     let along = direction(footprint.footing.heading);
     let aside = direction(footprint.footing.heading + QUARTER_STEPS);
+    let sign = if footprint.footing.seat & SEAT_BACKWARD != 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let shift = sign * f64::from(footprint.footing.along_ldu);
+    ox += shift * along.x;
+    oz += shift * along.z;
+    if footprint.placed {
+        let rings = footprint.rings.clone();
+        return Posed {
+            footprint,
+            centre: centre_of(&rings).unwrap_or([ox, oz]),
+            rings,
+        };
+    }
     let rings: Vec<Vec<[f64; 2]>> = footprint
         .rings
         .iter()
@@ -107,22 +132,23 @@ fn pose(footprint: &Footprint) -> Posed<'_> {
                 .collect()
         })
         .collect();
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for &[x, z] in rings.iter().flatten() {
-        low = [low[0].min(x), low[1].min(z)];
-        high = [high[0].max(x), high[1].max(z)];
-    }
-    let centre = if rings.iter().any(|ring| !ring.is_empty()) {
-        [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0]
-    } else {
-        [ox, oz]
-    };
+    let centre = centre_of(&rings).unwrap_or([ox, oz]);
     Posed {
         footprint,
         rings,
         centre,
     }
+}
+
+fn centre_of(rings: &[Vec<[f64; 2]>]) -> Option<[f64; 2]> {
+    let mut points = rings.iter().flatten();
+    let &[x, z] = points.next()?;
+    let (mut low, mut high) = ([x, z], [x, z]);
+    for &[x, z] in points {
+        low = [low[0].min(x), low[1].min(z)];
+        high = [high[0].max(x), high[1].max(z)];
+    }
+    Some([(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0])
 }
 
 fn outline(posed: &Posed<'_>, change: Change, out: &mut Vec<Segment>) {
@@ -239,6 +265,7 @@ mod tests {
         Footprint {
             item,
             footing: Footing::on_lattice(x, z, turn, 0),
+            placed: false,
             rings: vec![vec![
                 [-STUD, -2.0 * STUD],
                 [STUD, -2.0 * STUD],
@@ -255,6 +282,7 @@ mod tests {
         Footprint {
             item,
             footing: Footing::in_field(position, heading, 0, 0).unwrap(),
+            placed: false,
             rings: vec![vec![
                 [-3.0 * STUD, 0.0],
                 [3.0 * STUD, 0.0],

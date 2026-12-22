@@ -816,6 +816,17 @@
   width: min(560px, 100%);
 }
 
+.versions-dialog .world-row {
+  display: flex;
+  flex-wrap: wrap;
+  padding-block: var(--space-2);
+}
+
+.versions-dialog .world-row-name {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
 .versions-empty {
   margin: 0;
   color: var(--text-secondary);
