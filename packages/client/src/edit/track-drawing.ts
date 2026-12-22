@@ -1530,11 +1530,6 @@ function framedOutlineInto(
   return placed;
 }
 
-interface StudlessMirror {
-  readonly kernel: LayoutKernel;
-  readonly handle: number;
-}
-
 export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
@@ -1692,10 +1687,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private crossingPieceList: ReadonlyArray<PlacedTrackPiece> | null = null;
   private readonly collisionBox = new Float64Array(OUTLINE_BOX_FLOATS);
   private studCells = new Uint32Array(0);
-  private readonly studlessMirrors = new WeakMap<TrackClearance, StudlessMirror>();
-  private readonly studlessReleased = new FinalizationRegistry<StudlessMirror>(
-    ({ kernel, handle }) => kernel.clearanceDrop(handle),
-  );
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
   private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
@@ -3297,29 +3288,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     if (studs === 0) return false;
-    const kernel = this.kernel();
-    const tops = this.studlessTopsIn(kernel, band.field.support.studlessTops);
-    return kernel.trackStuddedRest(tops, placed, cells, studs);
-  }
-
-  private studlessTopsIn(kernel: LayoutKernel, tops: TrackClearance): number {
-    const known = this.studlessMirrors.get(tops);
-    if (known?.kernel === kernel && kernel.clearanceCount(known.handle) === tops.count) {
-      return known.handle;
-    }
-    if (known) {
-      this.studlessReleased.unregister(tops);
-      known.kernel.clearanceDrop(known.handle);
-    }
-    const handle = kernel.clearanceNew();
-    kernel.clearanceAdd(
-      handle,
-      Array.from({ length: tops.count }, (_, id) => tops.outlineAt(id)),
-    );
-    const mirror = { kernel, handle };
-    this.studlessMirrors.set(tops, mirror);
-    this.studlessReleased.register(tops, mirror, tops);
-    return handle;
+    const tops = this.kernelClosures().mirrored(band.field.support.studlessTops);
+    return this.kernel().trackStuddedRest(tops, placed, cells, studs);
   }
 
   private rampRests(

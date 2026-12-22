@@ -1,7 +1,8 @@
 import type { WorldBox } from "@brr/render";
 import {
   posedPartBoxes,
-  posedSeatsStudAt,
+  posedStudAt,
+  type StudSet,
   writeFlatTopsAt,
   writePosedWorldBox,
   type MutableWorldBox,
@@ -173,8 +174,8 @@ export class HeldSupport implements SupportModel {
     return this.studAt(cellX, cellZ, baseLdu, "seats");
   }
 
-  studAt(cellX: number, cellZ: number, baseLdu: number, studs: "seats" | "tops"): boolean {
-    return posedSeatsStudAt(
+  studAt(cellX: number, cellZ: number, baseLdu: number, studs: StudSet): boolean {
+    return posedStudAt(
       this.placeable,
       this.x,
       this.z,

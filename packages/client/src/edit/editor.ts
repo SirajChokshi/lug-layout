@@ -456,7 +456,7 @@ import {
   posedBoxInto,
   writePosedWorldBox,
   type MutableWorldBox,
-  posedSeatsStudAt,
+  posedStudAt,
   writePosedPartBoxes,
   NO_PART_HIT,
   topBoxesOf,
@@ -3949,7 +3949,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { placeable, x, z, rot, yPlates } = this.solidProbe;
     return (
       placeable !== null &&
-      posedSeatsStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu)
+      posedStudAt(placeable, x, z, rot, yPlates * PLATE_LDU, cellX, cellZ, baseLdu, "seats")
     );
   };
   private readonly probeTakesStud: StudTakeProbe = (x16, z16, y16, maleShape) => {

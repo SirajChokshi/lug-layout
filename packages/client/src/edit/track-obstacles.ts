@@ -5,13 +5,13 @@ import { BOX_FLOATS } from "./local-box.ts";
 import {
   posedBox,
   posedPartBoxes,
-  posedSeatsStudAt,
+  posedStudAt,
   writeFlatTopsAt,
   type PlacedModel,
+  type StudSet,
 } from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
 
-type StudSet = "seats" | "tops";
 const CELL_KEY_STRIDE = 2 ** 26;
 const CELL_KEY_OFFSET = 2 ** 25;
 const HALF_STUD_LDU = STUD_LDU / 2;
@@ -36,7 +36,7 @@ export function supportModelAt(
     placeable,
     box: posedBox(placeable.box, x, z, yLdu, rot),
     studAt: (cellX, cellZ, baseLdu, studs) =>
-      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, studs),
+      posedStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, studs),
     flatTopsAt: (baseLdu, out) => writeFlatTopsAt(placeable, x, z, rot, yLdu, baseLdu, out),
     worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
   };
