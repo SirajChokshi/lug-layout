@@ -14205,11 +14205,8 @@ async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
   };
 }
 
-it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a street whose road plate is mirrored lists a road check not made yet", async () => {
-  const file = "my-street-with-a-car.ldr";
-  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
-
-  expect(await streetChecksOf(file, USERS_STREET)).toEqual({
+function streetChecked(file: string) {
+  return {
     joinedMatching: true,
     coverageMatching: "ok",
     mismatchedWider: 4,
@@ -14218,7 +14215,17 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     notMade: 2,
     roadChecksNotMade: [],
     verdict: expect.stringContaining("2 checks not made yet"),
-  });
+  };
+}
+
+it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a road part off the studs' angles lists a road check not made yet", async () => {
+  const file = "my-street-with-a-car.ldr";
+  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
+
+  expect(await streetChecksOf(file, USERS_STREET)).toEqual(streetChecked(file));
+  expect(await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET)).toEqual(
+    streetChecked(mirroredFile),
+  );
 
   const H = Math.SQRT1_2;
   const TILTED = `${H} 0 ${H} 0 1 0 ${-H} 0 ${H}`;
@@ -14262,21 +14269,6 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
       undone: { skippedModels: 0, notMade: 2 },
       redone: { skippedModels: 0, notMade: 2 },
     },
-  });
-
-  const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
-  expect({
-    ...mirrored,
-    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
-  }).toEqual({
-    joinedMatching: false,
-    coverageMatching: "notChecked",
-    mismatchedWider: 0,
-    coverageWider: "notChecked",
-    namedWider: [],
-    notMade: 3,
-    roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
-    verdict: true,
   });
 }, 300_000);
 
