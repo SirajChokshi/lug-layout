@@ -335,17 +335,18 @@ export class SheetBlocks {
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  leastNotesWidth(title: string, notes: ReadonlyArray<string>): number {
+  leastNotesWidth(titleWords: ReadonlyArray<string>, notes: ReadonlyArray<string>): number {
     const { type } = this;
-    const indentMm = this.typeface.widthMm(`·${NOTE_INDENT}`, type.smallMm);
-    const widest = (lines: ReadonlyArray<string>, sizeMm: number) =>
-      Math.max(
-        0,
-        ...lines.flatMap((line) =>
-          line.split(" ").map((word) => this.typeface.widthMm(word, sizeMm)),
-        ),
-      );
-    return Math.max(widest([title], type.textMm), widest(notes, type.smallMm) + indentMm);
+    const indentMm = this.typeface.widthMm(`· `, type.smallMm);
+    const widest = (words: ReadonlyArray<string>, sizeMm: number) =>
+      Math.max(0, ...words.map((word) => this.typeface.widthMm(word, sizeMm)));
+    return Math.max(
+      widest(titleWords, type.textMm),
+      widest(
+        notes.flatMap((note) => note.split(" ")),
+        type.smallMm,
+      ) + indentMm,
+    );
   }
 
   private problemLines(verdict: SheetVerdict): string[] {
@@ -369,7 +370,7 @@ export class SheetBlocks {
   }
 
   problemNotesLeastWidth(verdict: SheetVerdict, title: string): number {
-    return this.leastNotesWidth(title, this.problemLines(verdict));
+    return this.leastNotesWidth([title], this.problemLines(verdict));
   }
 
   uncheckedNotes(verdict: SheetVerdict, widthMm: number): Block | null {
@@ -377,7 +378,7 @@ export class SheetBlocks {
   }
 
   uncheckedNotesLeastWidth(verdict: SheetVerdict): number {
-    return this.leastNotesWidth("Not checked yet", verdict.notChecked);
+    return this.leastNotesWidth(["Not checked yet"], verdict.notChecked);
   }
 
   private leftOffLines(leftOff: ReadonlyArray<LeftOffNote>): string[] {
@@ -396,7 +397,7 @@ export class SheetBlocks {
   }
 
   leftOffNotesLeastWidth(leftOff: ReadonlyArray<LeftOffNote>): number {
-    return this.leastNotesWidth(LEFT_OFF_TITLE, this.leftOffLines(leftOff));
+    return this.leastNotesWidth(LEFT_OFF_TITLE.split(" "), this.leftOffLines(leftOff));
   }
 
   footerLines(lines: ReadonlyArray<string>, widthMm: number, style: TextStyle = this.small): Block {
