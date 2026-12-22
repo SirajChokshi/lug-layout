@@ -16,6 +16,8 @@ const PILL_RADIUS_PX = 10;
 const SCREEN_FLOATS_PER_LABEL = 2;
 const PILL_FLOATS_PER_LABEL = 4;
 const PILL_GAP_PX = 2;
+const DODGE_STEPS = 4;
+const DODGING_LABEL_PREFIX = "height-run:";
 
 export interface PlacedLabel {
   readonly node: SVGGElement;
@@ -49,6 +51,22 @@ function overlapsShown(
     }
   }
   return false;
+}
+
+function clearLift(
+  taken: Float64Array,
+  takenCount: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): number {
+  const step = maxY - minY + PILL_GAP_PX;
+  for (let dodge = 0; dodge <= DODGE_STEPS; dodge++) {
+    const lift = dodge * step;
+    if (!overlapsShown(taken, takenCount, minX, minY - lift, maxX, maxY - lift)) return lift;
+  }
+  return Number.NaN;
 }
 
 function placeLabels(
@@ -85,26 +103,35 @@ function placeLabels(
     const minY = y + (pills[p + 1] ?? 0);
     const maxX = minX + (pills[p + 2] ?? 0);
     const maxY = minY + (pills[p + 3] ?? 0);
-    const visible = inView && !overlapsShown(taken, takenCount, minX, minY, maxX, maxY);
+    const dodges = label.node.dataset["label"]?.startsWith(DODGING_LABEL_PREFIX) === true;
+    const lift = !inView
+      ? Number.NaN
+      : dodges
+        ? clearLift(taken, takenCount, minX, minY, maxX, maxY)
+        : overlapsShown(taken, takenCount, minX, minY, maxX, maxY)
+          ? Number.NaN
+          : 0;
+    const visible = !Number.isNaN(lift);
     if ((label.node.getAttribute("visibility") === "visible") !== visible) {
       label.node.setAttribute("visibility", visible ? "visible" : "hidden");
     }
     if (!visible) continue;
     const t = takenCount * PILL_FLOATS_PER_LABEL;
     taken[t] = minX;
-    taken[t + 1] = minY;
+    taken[t + 1] = minY - lift;
     taken[t + 2] = maxX;
-    taken[t + 3] = maxY;
+    taken[t + 3] = maxY - lift;
     takenCount++;
+    const liftedY = y - lift;
     if (
       Math.abs(x - (shown[s] ?? Number.NaN)) < LABEL_MOVE_PX &&
-      Math.abs(y - (shown[s + 1] ?? Number.NaN)) < LABEL_MOVE_PX
+      Math.abs(liftedY - (shown[s + 1] ?? Number.NaN)) < LABEL_MOVE_PX
     ) {
       continue;
     }
     shown[s] = x;
-    shown[s + 1] = y;
-    label.translate.setTranslate(x, y);
+    shown[s + 1] = liftedY;
+    label.translate.setTranslate(x, liftedY);
   }
 }
 

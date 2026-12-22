@@ -182,7 +182,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
-import { sizeText } from "./size-labels.ts";
+import { heightText, sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -36662,14 +36662,82 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   expect(raisedLabels.length).toBeGreaterThan(0);
   expect(raisedLabels.every((label) => label.text.startsWith(`${PIER_PLATES} plates`))).toBe(true);
   expect(removed).toMatchObject({ kind: "model", item: pierRef });
+
   expect(afterRemoval).toBe(1);
   expect(pierBack).toBe(0);
   expect(undone).toEqual({ laid: laid - 1, piers: laid - 1 });
   expect(layoutState(editor)).toEqual(before);
 }, 180_000);
 
+const MY_RAISED_BRIDGE = "my-raised-bridge.ldr";
+const BRIDGE_AT = { x: 0, z: 20 * STUD };
+const STATION_AT = { x: 0, z: 20 * STUD + 12 * STUD };
+
+it("shows one height label on each raised run, laid or a user's own raised bridge, while selecting, holding a model and measuring, none on ground track, and follows an undo", async () => {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const { editor, backend } = started;
+  const place = placer(editor, backend);
+  for (const x of [-32, 0, 32]) {
+    for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-32 * STUD, -20 * STUD], [16 * STUD, -20 * STUD]);
+  editor.raiseTrack(-PIER_PLATES);
+  dragTrack(editor, backend, [-32 * STUD, -40 * STUD], [16 * STUD, -40 * STUD]);
+  const bridge = await importUserFile(
+    editor,
+    MY_RAISED_BRIDGE,
+    usersBricks(MY_RAISED_BRIDGE, [
+      ...[-300, -100, 100, 300].flatMap((x) => [
+        `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
+        `1 4 ${x} -24 0 0 0 1 0 1 0 -1 0 0 3001.dat`,
+      ]),
+      "1 72 -160 -32 0 1 0 0 0 1 0 0 0 1 53401.dat",
+      "1 72 160 -32 0 1 0 0 0 1 0 0 0 1 53401.dat",
+    ]),
+  );
+  await place(bridge, BRIDGE_AT.x, BRIDGE_AT.z);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const bridgeEnds = editor
+    .dump()
+    .trackEnds.filter((end) => Math.abs(end.zLdu - BRIDGE_AT.z) < 4 * STUD);
+  const bridgePlates = bridgeEnds[0]?.yPlates ?? 0;
+  const heightLabels = () =>
+    editor
+      .snapshot()
+      .labels.filter((label) => label.kind === "height")
+      .map((label) => label.text)
+      .toSorted();
+  editor.chooseItem(null);
+  const selecting = heightLabels();
+  await chosen(editor, BASEPLATE);
+  backend.aim(STATION_AT.x, STATION_AT.z);
+  editor.pointerMove(0, 0);
+  const holding = heightLabels();
+  editor.chooseItem(null);
+  editor.undo(0);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const afterUndo = heightLabels();
+
+  expect(bridgeEnds.length).toBeGreaterThan(1);
+  expect(bridgePlates).toBeGreaterThan(0);
+  expect(bridgeEnds.every((end) => end.yPlates === bridgePlates)).toBe(true);
+  expect(selecting).toEqual(
+    [heightText(bridgePlates * PLATE_LDU), heightText(PIER_PLATES * PLATE_LDU)].toSorted(),
+  );
+  expect(holding).toEqual(selecting);
+  expect(afterUndo).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
+}, 180_000);
+
 it.each([
   { end: "on the ground, laid at once", plates: 0 },
+
   { end: "raised on piers prepared ahead, laid at once with its pier", plates: PIER_PLATES },
 ])(
   "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported once every slot is taken takes the least recently used slot and the switch keeps its own",
