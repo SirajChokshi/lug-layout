@@ -4114,8 +4114,9 @@ export class Editor implements IEditor, IEditedWorld {
     readonly anchor: CarriedModel;
     readonly members: ReadonlyArray<CarriedModel>;
   } | null = null;
-  private readonly groupPins = new Set<PlacementRef>();
+  private readonly groupPins = new WeakSet<PlacementRef>();
   private awaitedTables: ReadonlyArray<ModelMember> | null = null;
+  private failedTables: ReadonlyArray<ModelMember> | null = null;
   private pinDrop: (() => void) | null = null;
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
@@ -9210,7 +9211,10 @@ export class Editor implements IEditor, IEditedWorld {
         this.replayOrRehover();
       },
       (error: unknown) => {
+        this.awaitedTables = null;
+        this.failedTables = held.models;
         this.update({ catalogError: errorText(error) });
+        this.replayOrRehover();
       },
     );
   }
@@ -9223,6 +9227,7 @@ export class Editor implements IEditor, IEditedWorld {
     const target = held.frameModel === null ? undefined : placement.modelPoses[held.frameModel];
     if (!frame || !target || held.landing !== null) return NO_PIN_OFFERS;
     if (!this.heldTablesLoaded(held)) {
+      if (this.failedTables === held.models) return NO_PIN_OFFERS;
       this.awaitHeldTables(held);
       return PINS_STARTING;
     }
@@ -14450,22 +14455,21 @@ export class Editor implements IEditor, IEditedWorld {
   private replayQueuedGroup(): void {
     const queued = this.queuedGroup;
     if (!queued) return;
-    this.queuedGroup = null;
-    if (!this.state.readOnly && !this.gesture) {
-      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
+    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
+    if (this.state.readOnly || this.gesture) {
+      this.queuedGroup = null;
+    } else {
       const placement = this.placeGroup(edit, targets, false);
       const pins =
         pinFrame === null
           ? NO_PIN_OFFERS
           : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       if (pins.waiting) {
-        this.pinDrop = () => {
-          this.queuedGroup = queued;
-          this.replayQueuedGroup();
-        };
+        this.pinDrop = () => this.replayQueuedGroup();
         return;
       }
       this.pinDrop = null;
+      this.queuedGroup = null;
       this.commitGroup(
         kind,
         edit,
@@ -14983,9 +14987,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const view = this.show(applied, eventTimeMs);
     const seatedPins = new Set(
-      applied.changes
-        .slice(applied.changes.length - pins.length)
-        .map((seated) => seated.placement),
+      applied.changes.slice(applied.changes.length - pins.length).map((seated) => seated.placement),
     );
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
