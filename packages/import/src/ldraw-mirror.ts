@@ -71,16 +71,17 @@ export class LdrawMirror {
   }
 
   async file(path: string): Promise<string | undefined> {
-    if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
-    this.files.asked(1);
+    const progress = this.files;
+    progress.asked(1);
     try {
       return await this.fetched(path);
     } finally {
-      this.files.settled();
+      progress.settled();
     }
   }
 
   private async fetched(path: string): Promise<string | undefined> {
+    if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const url = this.url(path);
     this.requests++;
     const response = await this.fetchUrl(url).catch((error: unknown) => {
@@ -129,10 +130,7 @@ export class LdrawMirror {
     const worker = async (): Promise<void> => {
       for (let group = queue.shift(); group; group = queue.shift()) {
         for (const path of group) {
-          const text =
-            this.listing !== null && !(await this.lists(this.listing, path))
-              ? undefined
-              : await this.fetched(path);
+          const text = await this.fetched(path);
           if (text === undefined) {
             absent.push(path);
             continue;
