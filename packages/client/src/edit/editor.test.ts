@@ -8174,6 +8174,58 @@ describe("replacing an updated module", () => {
     );
   }, 240_000);
 
+  it("keeps the remaining copies of a hanging chain, saying why, when no single copy can be blamed for the stranding", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    Object.assign(editor, { strandingReplacement: () => null });
+    editor.replacePlacedCopies(updated, 0);
+
+    const floating = expect.stringContaining("wouldn't hold");
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 1,
+      kept: [
+        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+      ],
+    });
+  }, 240_000);
+
   it("keeps the stud check's failure in the import's line when its placed copies were replaced while the studs were still being checked", async () => {
     const { editor, backend, container } = await startModuleEditor();
     const importer = container.get(MODEL_IMPORTER);

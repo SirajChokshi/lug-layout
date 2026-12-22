@@ -5037,21 +5037,76 @@ export class Editor implements IEditor, IEditedWorld {
       );
       if (stranding.kind === "none") return;
       const culprit = this.strandingReplacement(stranding.rider, replaced, trialOf);
-      if (culprit === null) return;
-      const trial = trialOf.get(culprit);
-      if (trial !== undefined) {
-        this.search.remove(trial);
-        riders.delete(trial);
-        standing.delete(culprit);
+      const strandingCopies =
+        culprit === null
+          ? this.involvedReplacements(stranding.rider, replaced, standing)
+          : [culprit];
+      const reason = riderLost(stranding.rider.placeable.label, fresh);
+      for (const copy of strandingCopies) {
+        const trial = trialOf.get(copy);
+        if (trial !== undefined) {
+          this.search.remove(trial);
+          riders.delete(trial);
+          standing.delete(copy);
+        }
+        replaced.splice(replaced.indexOf(copy), 1);
+        kept.push({
+          label: copy.placeable.label,
+          x: copy.handle.x,
+          z: copy.handle.z,
+          reason,
+        });
       }
-      replaced.splice(replaced.indexOf(culprit), 1);
-      kept.push({
-        label: culprit.placeable.label,
-        x: culprit.handle.x,
-        z: culprit.handle.z,
-        reason: riderLost(stranding.rider.placeable.label, fresh),
-      });
     }
+  }
+
+  private involvedReplacements(
+    rider: SupportRider,
+    replaced: ReadonlyArray<PlacedModel>,
+    standing: ReadonlyMap<PlacedModel, SupportRider>,
+  ): ReadonlyArray<PlacedModel> {
+    const { x, z, yPlates, rot } = rider.pose;
+    const region = [posedBox(rider.placeable.box, x, z, yPlates * PLATE_LDU, rot)];
+    const bodies = [
+      ...this.placed
+        .models()
+        .filter(
+          (model) =>
+            !replaced.includes(model) && !lowestOnTable(model.placeable, model.handle.yPlates),
+        )
+        .map((model) => ({ copy: null, boxes: [model.box] })),
+      ...replaced.map((copy) => {
+        const trial = standing.get(copy);
+        return {
+          copy,
+          boxes: trial
+            ? [
+                copy.box,
+                posedBox(
+                  trial.placeable.box,
+                  trial.pose.x,
+                  trial.pose.z,
+                  trial.pose.yPlates * PLATE_LDU,
+                  trial.pose.rot,
+                ),
+              ]
+            : [copy.box],
+        };
+      }),
+    ];
+    const open = new Set(bodies);
+    const involved: PlacedModel[] = [];
+    for (let reached = 0; reached < region.length; reached++) {
+      const near = region[reached];
+      if (!near) continue;
+      for (const body of open) {
+        if (!body.boxes.some((box) => boxesTouch(box, near))) continue;
+        open.delete(body);
+        region.push(...body.boxes);
+        if (body.copy) involved.push(body.copy);
+      }
+    }
+    return involved.length > 0 ? involved : [...replaced];
   }
 
   private strandingReplacement(
