@@ -363,16 +363,15 @@ it("counts the files a builder's import fetches from its first request, the libr
       counts.push([resolved, total]);
     },
   );
-  const firstCount = timeline.indexOf("count");
   const [resolved, total] = counts.at(-1) ?? [0, 0];
 
   expect({
-    shownBeforeTheIndexIsAskedFor: firstCount < timeline.indexOf("library bake index"),
-    shownBeforeAnyLdrawFile: firstCount < timeline.indexOf("LDraw file"),
+    firstEvent: timeline[0],
+    askedTheIndex: timeline.includes("library bake index"),
     allCounted: total > 0 && resolved === total,
   }).toEqual({
-    shownBeforeTheIndexIsAskedFor: true,
-    shownBeforeAnyLdrawFile: true,
+    firstEvent: "count",
+    askedTheIndex: true,
     allCounted: true,
   });
 });
