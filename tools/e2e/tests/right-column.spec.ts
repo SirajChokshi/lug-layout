@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const FOLDING_SECTIONS = [".world-menu", ".select-filter", ".minimap"] as const;
+const FOLDING_SECTIONS = [".layers-panel", ".select-filter", ".minimap"] as const;
 const FOLDED_HEADING = "details:not([open]), section:has(> details:only-child:not([open]))";
 
 interface CanvasSpan {
@@ -73,7 +73,7 @@ test.describe("in the compact layout", () => {
     page,
   }) => {
     const editor = await EditorPage.open(page);
-    await setSectionOpen(page, ".world-menu", true);
+    await setSectionOpen(page, ".layers-panel", true);
     const open = await canvasBelowFoldedStrip(page);
     expect(open.right).toBeLessThan(COMPACT.width);
 
@@ -90,7 +90,7 @@ test.describe("in the compact layout", () => {
 
     await dock.click();
     await expect(dock).toHaveAttribute("aria-expanded", "true");
-    await setSectionOpen(page, ".world-menu", true);
+    await setSectionOpen(page, ".layers-panel", true);
     expect(await canvasBelowFoldedStrip(page)).toEqual(open);
   });
 
@@ -118,17 +118,17 @@ test.describe("in the compact layout", () => {
     await EditorPage.open(page);
     for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
 
-    const opened = await page.evaluate(clickWorldAndMeasureCanvas, FOLDED_HEADING);
-    const folded = await page.evaluate(clickWorldAndMeasureCanvas, FOLDED_HEADING);
+    const opened = await page.evaluate(clickLayersAndMeasureCanvas, FOLDED_HEADING);
+    const folded = await page.evaluate(clickLayersAndMeasureCanvas, FOLDED_HEADING);
 
     expect(opened.left).toBeLessThan(COMPACT.width);
-    expect(opened.unfolded).toEqual(["world-menu"]);
+    expect(opened.unfolded).toEqual(["layers-panel"]);
     expect(folded).toEqual({ left: COMPACT.width, unfolded: [] });
   });
 });
 
-function clickWorldAndMeasureCanvas(folded: string): ColumnAfterClick {
-  document.querySelector<HTMLElement>(".side-panel .world-menu > summary")?.click();
+function clickLayersAndMeasureCanvas(folded: string): ColumnAfterClick {
+  document.querySelector<HTMLElement>(".side-panel .layers-panel > summary")?.click();
   const y =
     (document.querySelector(".library")?.getBoundingClientRect().bottom ?? window.innerHeight) - 1;
   const rect = document.querySelector(".side-panel")?.getBoundingClientRect();
