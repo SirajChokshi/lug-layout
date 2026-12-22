@@ -49,6 +49,10 @@ import {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   PLAN_SCENE_BACKEND,
+  PROJECTED_IN_VIEW,
+  PROJECTED_NDC_X,
+  PROJECTED_NDC_Y,
+  PROJECTION_FLOATS,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -208,7 +212,7 @@ import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { replaceChoices } from "./replace-choices.ts";
-import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
+import { DEFAULT_NOTE_STYLE, NOTE_COVER_FLOATS } from "../notes/note-edit-session.ts";
 import type {
   BlueBrickLayout,
   BlueBrickPartPlacements,
@@ -3452,6 +3456,10 @@ describe("notes", () => {
 });
 
 const NOTE_VIEW_HALF_WIDTH_LDU = 400;
+const LOW_CAMERA_Z = 300;
+const LOW_CAMERA_Y = 120;
+const LOW_CAMERA_DIP = 0.25;
+const LOW_CAMERA_NEAR = 10;
 
 function notePress(editor: IEditor, backend: AimedBackend, [x, z]: Ground): boolean {
   backend.aim(x, z);
@@ -3731,6 +3739,87 @@ describe("note tools", () => {
       steps: 1,
       tone: "place",
     });
+  }, 240_000);
+
+  it("reserves only the part of a label or legend in front of a low 3D camera when the note runs on behind the camera", async () => {
+    const { backend, annotations, notes } = await noteToolEditor();
+    backend.projectToNdc = (x, y, z, out, offset) => {
+      const ahead = LOW_CAMERA_Z - z;
+      const rise = y - LOW_CAMERA_Y;
+      const depth = ahead * Math.cos(LOW_CAMERA_DIP) - rise * Math.sin(LOW_CAMERA_DIP);
+      const up = ahead * Math.sin(LOW_CAMERA_DIP) + rise * Math.cos(LOW_CAMERA_DIP);
+      out[offset + PROJECTED_NDC_X] = x / depth;
+      out[offset + PROJECTED_NDC_Y] = up / depth;
+      out[offset + PROJECTED_IN_VIEW] = depth > LOW_CAMERA_NEAR ? 1 : 0;
+    };
+    const probe = new Float64Array(PROJECTION_FLOATS);
+    const out = new Float64Array(NOTE_COVER_FLOATS);
+    const reserves = (x: number, z: number): boolean => {
+      backend.projectToNdc(x, 0, z, probe, 0);
+      const [px = 0, py = 0] = probe;
+      const count = notes.projectCover(out);
+      return (
+        count === 1 &&
+        px >= (out[0] ?? 0) &&
+        px <= (out[2] ?? 0) &&
+        py >= (out[1] ?? 0) &&
+        py <= (out[3] ?? 0)
+      );
+    };
+    const sight = (x: number, z: number): boolean => {
+      backend.projectToNdc(x, 0, z, probe, 0);
+      return probe[PROJECTED_IN_VIEW] === 1;
+    };
+    const far: Ground = [-2000, -6000];
+    const seen = async (
+      note: Parameters<IAnnotationService["add"]>[0],
+      inside: Ground,
+      tail: Ground,
+    ) => {
+      const added = annotations.add(note);
+      if (!added.ok) throw new Error(issueText(added.issues));
+      const result = {
+        tailBehindCamera: !sight(...tail),
+        farInFront: sight(...far),
+        insideReserved: reserves(...inside),
+        farReserved: reserves(...far),
+      };
+      annotations.remove(added.value);
+      return result;
+    };
+
+    const legend = await seen(
+      {
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: -100,
+        z: -1000,
+        entries: Array.from({ length: 30 }, (_, i) => ({ color: "#2e7d32", label: `Siding ${i}` })),
+      },
+      [0, -900],
+      [-100, 2000],
+    );
+    const label = await seen(
+      {
+        kind: "text",
+        layer: NOTES_LAYER.id,
+        text: Array.from({ length: 30 }, () => "Goods yard").join("\n"),
+        x: 0,
+        z: 0,
+        rot: 0,
+        heightStuds: 3,
+        color: "#16222c",
+      },
+      [0, 100],
+      [0, 1500],
+    );
+    const expected = {
+      tailBehindCamera: true,
+      farInFront: true,
+      insideReserved: true,
+      farReserved: false,
+    };
+    expect({ legend, label }).toEqual({ legend: expected, label: expected });
   }, 240_000);
 });
 
@@ -42869,6 +42958,21 @@ function boxOf(x: number, y: number, width: number, height: number): SheetBox {
   return { minX: x, minY: y, maxX: x + width, maxY: y + height };
 }
 
+const LEGEND_CARD =
+  /<rect class="note legend" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/gu;
+const LEGEND_CLIP =
+  /<clipPath id="[^"]+"><rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"\/><\/clipPath>\s*<g class="note-legends"/gu;
+
+function sheetBoxHolds(outer: SheetBox, inner: SheetBox): boolean {
+  const slop = 0.01;
+  return (
+    inner.minX >= outer.minX - slop &&
+    inner.minY >= outer.minY - slop &&
+    inner.maxX <= outer.maxX + slop &&
+    inner.maxY <= outer.maxY + slop
+  );
+}
+
 function svgRects(pattern: RegExp, text: string): SheetBox[] {
   return [...text.matchAll(pattern)].map((match) => {
     const [x, y, width, height] = match.slice(1, 5).map(Number) as [number, number, number, number];
@@ -43024,7 +43128,7 @@ describe("notes on sheets", () => {
     }).toEqual({ legend: true, sizes: 2, overLegend: [] });
   }, 240_000);
 
-  it("keeps a model's number off a legend drawn over a user's own cottage and prints a legend by the table's edge whole", async () => {
+  it("keeps a model's number and a table's number off a legend drawn over a user's own cottage and prints a legend by the table's edge whole", async () => {
     const { editor, backend, container } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -43067,14 +43171,32 @@ describe("notes on sheets", () => {
     ];
     const pages = await setPages(container, editor, planId, "Main plan", { kind: "whole" });
     const svg = pages.map((page) => page.svg).join("\n");
-    const cards = svgRects(
-      /<rect class="note legend" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/gu,
-      svg,
+    const cards = svgRects(LEGEND_CARD, svg);
+    const [drawing] = svgRects(LEGEND_CLIP, svg);
+    const tablePlan = container
+      .get(SHEET_SETS)
+      .sets(planId)
+      .find((set) => set.name === "Table plan");
+    if (!tablePlan) throw new Error("a plan has a table plan sheet set");
+    const { layout: _layout, ...tablePlanSelection } = tablePlan;
+    const numbered = new TextDecoder().decode(
+      written(
+        await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+          selection: { ...tablePlanSelection, layers: [...tablePlanSelection.layers, "notes"] },
+          layout: { kind: "whole" },
+          format: "svg",
+        }),
+      ).bytes,
     );
-    const [drawing] = svgRects(
-      /<clipPath id="[^"]+"><rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"\/><\/clipPath>\s*<g class="note-legends"/gu,
-      svg,
-    );
+    const numberedCards = svgRects(LEGEND_CARD, numbered);
+    const tableNumbers = [
+      ...numbered.matchAll(
+        /<circle class="table-number" cx="(-?[\d.]+)" cy="(-?[\d.]+)" r="([\d.]+)"/gu,
+      ),
+    ].map((match) => {
+      const [cx, cy, r] = match.slice(1, 4).map(Number) as [number, number, number];
+      return boxOf(cx - r, cy - r, 2 * r, 2 * r);
+    });
     const numbers = /<g class="layer-numbers">([\s\S]*?)<\/g>\s*<\/g>/u.exec(svg)?.[1] ?? "";
     const marks = [
       ...[
@@ -43100,16 +43222,89 @@ describe("notes on sheets", () => {
       added: added.map((note) => note.ok),
       cards: cards.length,
       marks: marks.length > 0,
-      clipped: cards.filter(
-        (card) =>
-          drawing === undefined ||
-          card.minX < drawing.minX - 0.01 ||
-          card.minY < drawing.minY - 0.01 ||
-          card.maxX > drawing.maxX + 0.01 ||
-          card.maxY > drawing.maxY + 0.01,
-      ),
+      clipped: cards.filter((card) => drawing === undefined || !sheetBoxHolds(drawing, card)),
       overLegend: marks.filter((mark) => cards.some((card) => sheetBoxesOverlap(mark, card))),
-    }).toEqual({ added: [true, true], cards: 2, marks: true, clipped: [], overLegend: [] });
+      tableNumbers: tableNumbers.length,
+      tableNumbersOverLegend: tableNumbers.filter((number) =>
+        numberedCards.some((card) => sheetBoxesOverlap(number, card)),
+      ),
+    }).toEqual({
+      added: [true, true],
+      cards: 2,
+      marks: true,
+      clipped: [],
+      overLegend: [],
+      tableNumbers: 1,
+      tableNumbersOverLegend: [],
+    });
+  }, 240_000);
+
+  it("moves a legend hanging past its table's setup sheet back inside and leaves off a legend too big for that sheet, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 1280, minZ: -640, maxX: 2560, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, -300, -300);
+    await place(cottage, 1920, 0);
+    editor.chooseItem(null);
+    const added = [
+      annotations.add({
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: 560,
+        z: 520,
+        title: "Hanging key",
+        entries: [{ color: "#2e7d32", label: "Goods yard and sidings" }],
+      }),
+      annotations.add({
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: 1300,
+        z: -600,
+        title: "Oversized key",
+        entries: Array.from({ length: 120 }, (_, i) => ({
+          color: "#1565c0",
+          label: `Siding ${i}`,
+        })),
+      }),
+    ];
+    const pages = await setPages(container, editor, planId, "Table setup sheets", {
+      kind: "whole",
+    });
+    const sheets = pages.map((page) => {
+      const [drawing] = svgRects(LEGEND_CLIP, page.svg);
+      const cards = svgRects(LEGEND_CARD, page.svg);
+      const read = page.texts.join(" ").replaceAll(/\s+/gu, " ");
+      return {
+        table: page.table,
+        cards: cards.length,
+        clipped: cards.filter((card) => drawing === undefined || !sheetBoxHolds(drawing, card)),
+        leftOff: /· Legend "([^"]*)", too big to print/u.exec(read)?.[1] ?? null,
+      };
+    });
+
+    expect({ added: added.map((note) => note.ok), sheets }).toEqual({
+      added: [true, true],
+      sheets: [
+        { table: "Table 1", cards: 1, clipped: [], leftOff: null },
+        { table: "Table 2", cards: 0, clipped: [], leftOff: "Oversized key" },
+      ],
+    });
   }, 240_000);
 
   it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {
