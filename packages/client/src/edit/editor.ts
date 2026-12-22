@@ -209,15 +209,14 @@ import {
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
-import {
-  blueBrickTooFar,
-  type AuthoredPlacement,
-  type BlueBrickLayout,
-  type BlueBrickPartTarget,
-  type BlueBrickNotes,
-  type ImportReport,
-  type LayoutPart,
-  type StudioReport,
+import type {
+  AuthoredPlacement,
+  BlueBrickLayout,
+  BlueBrickPartTarget,
+  BlueBrickNotes,
+  ImportReport,
+  LayoutPart,
+  StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
 import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
@@ -225,6 +224,7 @@ import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
   blueBrickReport,
+  blueBrickTooFar,
   brickKey,
   blueBrickLeftOutPieces,
   framedPlan,
@@ -455,7 +455,7 @@ import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
 import { MovedTrackEnds } from "./moved-track-ends.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
-import { BOX_FLOATS } from "./local-box.ts";
+import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import {
   NO_MODELS,
   ON_TOP_FACE,
@@ -2785,8 +2785,20 @@ function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): s
   return notes.length === 0 ? null : notes.join(" ");
 }
 
-function pastReach({ x, z }: { readonly x: number; readonly z: number }): boolean {
-  return !isWithinReachLdu(x) || !isWithinReachLdu(z);
+function boxPastReach(
+  { min, max }: LocalBox,
+  { x, z, rot }: Pick<PlacementPose, "x" | "z" | "rot">,
+): boolean {
+  if (!isRot90(rot)) return true;
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  return [min[0], max[0]].some((localX) =>
+    [min[2], max[2]].some(
+      (localZ) =>
+        !isWithinReachLdu(x + cos * localX + sin * localZ) ||
+        !isWithinReachLdu(z - sin * localX + cos * localZ),
+    ),
+  );
 }
 
 function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
@@ -6229,7 +6241,7 @@ export class Editor implements IEditor, IEditedWorld {
     file: ModelFileInput,
     layout: BlueBrickLayout,
   ): Promise<void> {
-    if (!layout.sites.some((site) => site.pastReach || pastReach(site))) return;
+    if (!layout.sites.some((site) => site.beyondReach)) return;
     const siteOf = new Map(layout.sites.map((site) => [brickKey(site.brick), site]));
     const tooFar = (brick: BlueBrickBrickRef): never => {
       throw new Error(blueBrickTooFar(siteOf.get(brickKey(brick))?.drawnAs ?? "a brick"));
@@ -6240,39 +6252,29 @@ export class Editor implements IEditor, IEditedWorld {
       const offered =
         outcome?.kind === "part" &&
         (drawing?.brushColor(piece.catalogIndex, outcome.color).offered ?? true);
-      const site = siteOf.get(brickKey(piece.brick));
-      if (offered && site && (site.pastReach || pastReach(site))) tooFar(piece.brick);
+      if (offered && siteOf.get(brickKey(piece.brick))?.beyondReach) tooFar(piece.brick);
     }
     const targets = new Map<number, Placeable | null>();
     const planning: BlueBrickPartTarget[] = [];
+    const placeableOf = new Map<string, Placeable>();
     for (const { brick, entry } of layout.parts) {
-      const site = siteOf.get(brickKey(brick));
-      if (!targets.has(entry))
-        targets.set(entry, await this.blueBrickKnownPlaceable(layout, entry));
+      const key = brickKey(brick);
+      if (!siteOf.get(key)?.beyondReach) continue;
+      if (!targets.has(entry)) targets.set(entry, await this.blueBrickPreflight(layout, entry));
       const placeable = targets.get(entry);
-      if (placeable === undefined) continue;
-      if (placeable === null) {
-        if (site?.pastReach && this.blueBrickLibraryPart(layout, entry)) tooFar(brick);
-        continue;
-      }
+      if (!placeable) continue;
+      placeableOf.set(key, placeable);
       planning.push({ brick, plan: framedPlan(placeable) });
     }
     if (planning.length === 0) return;
     const placed = await this.catalog.blueBrickParts(file.bytes, planning);
-    for (const { brick, x, z } of placed.placements) {
-      if (siteOf.get(brickKey(brick))?.pastReach || pastReach({ x, z })) tooFar(brick);
+    for (const placement of placed.placements) {
+      const placeable = placeableOf.get(brickKey(placement.brick));
+      if (placeable && boxPastReach(placeable.box, placement)) tooFar(placement.brick);
     }
   }
 
-  private blueBrickLibraryPart(layout: BlueBrickLayout, entry: number): boolean {
-    const outcome = layout.mapping[entry]?.outcome;
-    return (
-      outcome?.kind === "model" ||
-      (outcome?.kind === "part" && !this.catalog.offersPart(`ldraw:${outcome.part}`))
-    );
-  }
-
-  private async blueBrickKnownPlaceable(
+  private async blueBrickPreflight(
     layout: BlueBrickLayout,
     entry: number,
   ): Promise<Placeable | null> {
@@ -6282,8 +6284,14 @@ export class Editor implements IEditor, IEditedWorld {
       return refId === null ? null : this.catalog.load(refId);
     }
     if (outcome?.kind !== "part") return null;
-    const palette = this.catalog.resolveRef(`ldraw:${outcome.part}`, outcome.color);
-    return palette ? this.catalog.load(palette.refId) : null;
+    const ref = `ldraw:${outcome.part}`;
+    const palette = this.catalog.resolveRef(ref, outcome.color);
+    if (palette) return this.catalog.load(palette.refId);
+    if (this.catalog.offersPart(ref)) return null;
+    return this.catalog.detachedPlaceable(
+      `${outcome.part} in ${this.catalog.colorName(outcome.color)}.ldr`,
+      libraryPartBytes(outcome.part, outcome.color),
+    );
   }
 
   private async abandonWorld(created: string | null, previous: string | null): Promise<void> {

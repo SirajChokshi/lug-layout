@@ -85,6 +85,10 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+export function blueBrickTooFar(drawnAs: string): string {
+  return `${drawnAs} is drawn too far out to place`;
+}
+
 function unmappedReason(entry: BlueBrickIdMapping): string | null {
   const { outcome } = entry;
   switch (outcome.kind) {

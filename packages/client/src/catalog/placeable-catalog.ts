@@ -295,6 +295,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
+  detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
@@ -1245,6 +1246,44 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.nextPrepared = null;
       if (next !== null) this.prepareImport(next);
     });
+  }
+
+  async detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
+    const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const known = this.itemRefId(importRef(sha256));
+    if (known !== null) return this.load(known);
+    const file = { sha256, name, bytes };
+    const result = await this.importedResult(file, () => undefined).catch(() => null);
+    const bake = result?.bake;
+    if (!result || !bake || bake.lattice === null || bake.cells === null) return null;
+    const set = await this.loader.loadPartSet(this.lod, result.partIds, result.compiled);
+    const palette = this.requirePalette();
+    const before = palette.parts.length;
+    const model = inFileColors(
+      {
+        ...placedModel({ ...result, sections: result.report.sections, bake }),
+        studCover: bake.studCover,
+      },
+      fileColorCodes(result.fileColors, this.colors()),
+    );
+    const remapped = palette.remap(model, set.parts);
+    for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
+    const variantOffset = originFramedOffsetLdu(new TextDecoder().decode(bytes));
+    return withFileColorCodes(
+      drawnModel(
+        importRef(sha256),
+        name,
+        name,
+        remapped,
+        { name, source: `${IMPORTED_SOURCE} ${name}`, sections: model.sections },
+        palette.parts,
+        this.colors(),
+        null,
+        variantOffset ?? NO_VARIANT_OFFSET,
+      ),
+      remapped,
+    );
   }
 
   private startImport(file: ImportedFile): StartedImport {

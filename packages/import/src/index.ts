@@ -71,7 +71,6 @@ export {
 export {
   blueBrickLayout,
   blueBrickParts,
-  blueBrickTooFar,
   type BlueBrickBundle,
   type BlueBrickLaidPiece,
   type BlueBrickLayout,

@@ -16,6 +16,7 @@ import {
   type BlueBrickIdMapping,
 } from "./bluebrick-mapping.ts";
 import {
+  blueBrickAreaBeyondReach,
   blueBrickAreaInRange,
   blueBrickAreaPastReach,
   blueBrickCentre,
@@ -28,7 +29,7 @@ import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
 import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
 
-export function blueBrickTooFar(drawnAs: string): string {
+function blueBrickTooFar(drawnAs: string): string {
   return `${drawnAs} is drawn too far out to place`;
 }
 
@@ -71,6 +72,7 @@ export interface BlueBrickSite {
   readonly entry: number;
   readonly x: number;
   readonly z: number;
+  readonly beyondReach: boolean;
   readonly pastReach: boolean;
   readonly drawnAs: string;
 }
@@ -184,6 +186,7 @@ function sortedBricks(
         brick: at,
         entry,
         ...blueBrickCentre(brick.area),
+        beyondReach: blueBrickAreaBeyondReach(brick.area),
         pastReach: blueBrickAreaPastReach(brick.area),
         drawnAs: `brick ${brickIndex + 1} on layer "${layer.name}"`,
       });

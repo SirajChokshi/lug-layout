@@ -41350,6 +41350,8 @@ describe("BlueBrick maps", () => {
     expect({
       farShedListed,
       atHundredMillion: await kept("100000000"),
+      crossingReach: await kept("3355442"),
+      crossingNegativeReach: await kept("-3355446"),
       atHundredTenMillion: await kept("110000000"),
       atTrillion: await kept("1000000000000"),
 
@@ -41373,6 +41375,8 @@ describe("BlueBrick maps", () => {
     }).toEqual({
       farShedListed: ["3811.14", "my-missing-shed.4"],
       atHundredMillion: refused,
+      crossingReach: refused,
+      crossingNegativeReach: refused,
       atHundredTenMillion: refused,
       atTrillion: refused,
       leftOut: refused,

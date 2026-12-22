@@ -1,6 +1,7 @@
 import {
   REACH_LDU,
   STUD_LDU,
+  isWithinReachLdu,
   addExactRational,
   divideExactRational,
   exactRational,
@@ -427,6 +428,15 @@ function pastReachOn(start: BlueBrickDecimal, size: BlueBrickDecimal): boolean {
   const from = inLdu(exact(start), STUD_LDU).value;
   const to = inLdu(addExactRational(exact(start), exact(size)), STUD_LDU).value;
   return (from > REACH_LDU && to > REACH_LDU) || (from < -REACH_LDU && to < -REACH_LDU);
+}
+
+export function blueBrickAreaBeyondReach({ x, y, width, height }: BlueBrickArea): boolean {
+  return [
+    exact(x),
+    addExactRational(exact(x), exact(width)),
+    exact(y),
+    addExactRational(exact(y), exact(height)),
+  ].some((edge) => !isWithinReachLdu(inLdu(edge, STUD_LDU).value));
 }
 
 export function blueBrickAreaPastReach({ x, y, width, height }: BlueBrickArea): boolean {
