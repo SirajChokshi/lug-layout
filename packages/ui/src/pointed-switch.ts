@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
 
 type Pointer = "hover" | "focus";
 
@@ -27,9 +27,14 @@ export function forgetPointedSwitch(): void {
 
 export function switchPointer(index: number) {
   return {
-    onPointerEnter: () => point("hover", index, index),
+    onPointerEnter: (event: PointerEvent) => {
+      if (event.pointerType !== "touch") point("hover", index, index);
+    },
     onPointerLeave: () => point("hover", null, index),
-    onFocus: () => point("focus", index, index),
+    onPointerDown: () => point("focus", null, index),
+    onFocus: (event: FocusEvent<Element>) => {
+      if (event.currentTarget.matches(":focus-visible")) point("focus", index, index);
+    },
     onBlur: () => point("focus", null, index),
   };
 }

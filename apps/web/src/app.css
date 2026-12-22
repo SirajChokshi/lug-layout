@@ -3293,8 +3293,7 @@ footer a {
 }
 
 .play-switch[data-paired="true"] {
-  outline: 2px solid var(--route-set);
-  outline-offset: 1px;
+  box-shadow: inset 0 0 0 2px var(--route-set);
 }
 
 .play-switch[data-paired="true"] .play-switch-number {
@@ -3379,19 +3378,17 @@ footer a {
   stroke-width: 3;
 }
 
-.switch-lever-number circle {
+.switch-lever-number {
   fill: var(--surface-panel-solid);
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
-.switch-lever-number text {
-  fill: currentColor;
   font-size: var(--text-small);
   font-weight: var(--weight-strong);
   text-anchor: middle;
   dominant-baseline: central;
   font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
   pointer-events: none;
 }
 
@@ -3399,15 +3396,15 @@ footer a {
   fill: none;
   stroke: var(--route-set);
   stroke-width: 3;
+  pointer-events: none;
 }
 
-.switch-lever[data-paired="true"] .switch-lever-number circle {
+.switch-lever[data-paired="true"] .switch-lever-base {
   fill: var(--route-set);
-  stroke: var(--route-set);
 }
 
-.switch-lever[data-paired="true"] .switch-lever-number text {
-  fill: var(--surface-panel-solid);
+.switch-lever[data-paired="true"] .switch-lever-number {
+  stroke: var(--route-set);
 }
 
 .switch-lever-lock {

@@ -19,8 +19,6 @@ const LEVER_HIT_RADIUS_PX = 18;
 const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
-const NUMBER_GAP_PX = 22;
-const NUMBER_RADIUS_PX = 9;
 const PAIRED_RADIUS_PX = 17;
 
 function placeLevers(
@@ -106,13 +104,6 @@ function Lever({
       {paired && <circle className="switch-lever-pair" cy={-LEVER_RISE_PX} r={PAIRED_RADIUS_PX} />}
       <circle className="switch-lever-hit" cy={-LEVER_RISE_PX} r={LEVER_HIT_RADIUS_PX} />
       <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
-      <g
-        className="switch-lever-number"
-        transform={`translate(${-NUMBER_GAP_PX} ${-LEVER_RISE_PX})`}
-      >
-        <circle r={NUMBER_RADIUS_PX} />
-        <text>{view.index + 1}</text>
-      </g>
       {view.setByTrain && (
         <circle
           key={setText(view)}
@@ -129,6 +120,9 @@ function Lever({
         <line className="switch-lever-arm" y2={-LEVER_ARM_PX} />
         <circle className="switch-lever-knob" cy={-LEVER_ARM_PX} r={LEVER_KNOB_RADIUS_PX} />
       </g>
+      <text className="switch-lever-number" y={-LEVER_RISE_PX}>
+        {view.index + 1}
+      </text>
       {view.lockedBy !== null && (
         <circle className="switch-lever-lock" cy={-LEVER_RISE_PX} r={LEVER_LOCK_RADIUS_PX} />
       )}

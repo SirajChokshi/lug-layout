@@ -128,7 +128,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   const flipped = before === "true" ? "false" : "true";
   await expect(switchButton).toHaveAttribute("aria-pressed", before ?? "");
   await expect(lever).toHaveAttribute("data-locked", "false");
-  await expect(lever.locator(".switch-lever-number text")).toHaveText(
+  await expect(lever.locator(".switch-lever-number")).toHaveText(
     (await switchButton.locator(".play-switch-number").textContent()) ?? "",
   );
   await expect(switchButton.locator(".play-switch-lever")).toHaveAttribute(
