@@ -860,34 +860,33 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
           const top = this.partLines[part]?.topY ?? 0;
+          const xx = e[m] ?? 0;
+          const xz = e[m + 2] ?? 0;
+          const zx = e[m + 8] ?? 0;
+          const zz = e[m + 10] ?? 0;
+          const x = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
+          const y = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
+          const z = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
           const o = k * VEC4;
           box[o] = slot.minX;
           box[o + 1] = slot.minZ;
           box[o + 2] = slot.maxX;
           box[o + 3] = slot.maxZ;
-          axes[o] = e[m] ?? 0;
-          axes[o + 1] = e[m + 8] ?? 0;
-          axes[o + 2] = e[m + 2] ?? 0;
-          axes[o + 3] = e[m + 10] ?? 0;
-          at[o] = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
-          at[o + 1] = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
-          at[o + 2] = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
+          axes[o] = xx;
+          axes[o + 1] = zx;
+          axes[o + 2] = xz;
+          axes[o + 3] = zz;
+          at[o] = x;
+          at[o + 1] = y;
+          at[o + 2] = z;
           rect[o] = slot.texelX;
           rect[o + 1] = slot.texelY;
           rect[o + 2] = slot.width;
           rect[o + 3] = slot.depth;
-          for (const [x, z] of [
-            [slot.minX, slot.minZ],
-            [slot.maxX, slot.maxZ],
-            [slot.minX, slot.maxZ],
-            [slot.maxX, slot.minZ],
-          ] as const) {
-            bounds.add(
-              (axes[o] ?? 0) * x + (axes[o + 1] ?? 0) * z + (at[o] ?? 0),
-              at[o + 1] ?? 0,
-              (axes[o + 2] ?? 0) * x + (axes[o + 3] ?? 0) * z + (at[o + 2] ?? 0),
-            );
-          }
+          bounds.add(x + xx * slot.minX + zx * slot.minZ, y, z + xz * slot.minX + zz * slot.minZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.minZ, y, z + xz * slot.maxX + zz * slot.minZ);
+          bounds.add(x + xx * slot.minX + zx * slot.maxZ, y, z + xz * slot.minX + zz * slot.maxZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.maxZ, y, z + xz * slot.maxX + zz * slot.maxZ);
           k++;
         }
       }
