@@ -155,7 +155,6 @@ export function WorldTitle({
         >
           {savedElsewhere ? "Not saved: another tab saved newer work" : "Following another tab"}
         </span>
-        </span>
       )}
       {storageError !== null && (
         <span className="world-flag" data-storage="unavailable" title={storageError}>

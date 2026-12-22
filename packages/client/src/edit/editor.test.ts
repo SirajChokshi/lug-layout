@@ -13598,6 +13598,7 @@ class HeldElsewhereLocks implements IWorldLocks {
   async hold(id: string): Promise<WorldLease> {
     return {
       exclusive: !this.held.has(id),
+      canHandOver: true,
       whenExclusive: new Promise<void>(() => undefined),
       whenLost: new Promise<void>(() => undefined),
       handBack: () => undefined,
@@ -35731,6 +35732,9 @@ class LeaseWatch implements IWorldLocks {
       get exclusive() {
         return lease.exclusive;
       },
+      get canHandOver() {
+        return lease.canHandOver;
+      },
       get whenExclusive() {
         return lease.whenExclusive;
       },
@@ -35798,6 +35802,7 @@ class SharedWorldLocks implements IWorldLocks {
       get exclusive() {
         return state === "holding";
       },
+      canHandOver: true,
       get whenExclusive() {
         return granted;
       },

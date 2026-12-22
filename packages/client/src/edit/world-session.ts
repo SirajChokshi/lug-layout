@@ -1629,6 +1629,7 @@ export class WorldSession implements IWorldSession {
     const lease = this.lease;
     if (id === undefined || id === null || lease === null) return Promise.resolve(false);
     if (!this.state.readOnly) return Promise.resolve(true);
+    if (!lease.canHandOver || this.state.savedElsewhere) return Promise.resolve(false);
     if (this.taking !== null) return this.taking;
     this.tookOver = true;
     const ask = (): void => this.saves.tell(id, "edit-wanted", this.tab);
@@ -1654,7 +1655,10 @@ export class WorldSession implements IWorldSession {
       const done = (taken: boolean): void => {
         clearInterval(again);
         this.taking = null;
-        if (!taken) this.tookOver = false;
+        if (!taken) {
+          this.tookOver = false;
+          reportRefused(this.outcomes, SAVE, reasonFor(REASON.otherTabKeptEditing), "document");
+        }
         resolve(taken);
       };
       poll();
@@ -2065,7 +2069,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     if (notice === "edit-wanted") {
-      if (!lease.exclusive) return;
+      if (!lease.exclusive || !lease.canHandOver) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
       else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
       return;
@@ -2107,7 +2111,7 @@ export class WorldSession implements IWorldSession {
 
   private async yieldEditing(id: string, lease: WorldLease, tab: string): Promise<void> {
     await this.inFileQueue(async () => {
-      if (this.lease !== lease || this.state.readOnly) return;
+      if (this.lease !== lease || this.state.readOnly || !lease.canHandOver) return;
       if (!(await this.editedWorld().settleGesture())) return;
       await this.saveNow();
       await this.storeUnstoredSheetSets();

@@ -276,7 +276,7 @@ export class InputController implements IInputController {
 
   followingOtherTab(): boolean {
     const snapshot = this.editor.snapshot();
-    return snapshot.readOnly && snapshot.opening === null;
+    return snapshot.readOnly && snapshot.opening === null && !snapshot.savedElsewhere;
   }
 
   takeEditing(): Promise<boolean> {

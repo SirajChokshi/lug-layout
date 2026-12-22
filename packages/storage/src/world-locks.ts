@@ -2,6 +2,7 @@ import { injectable } from "inversify";
 
 export interface WorldLease {
   readonly exclusive: boolean;
+  readonly canHandOver: boolean;
   readonly whenExclusive: Promise<void>;
   readonly whenLost: Promise<void>;
   handBack(): void;
@@ -25,6 +26,7 @@ class Signal {
 
 class LocalLease implements WorldLease {
   readonly exclusive = true;
+  readonly canHandOver = false;
   readonly whenExclusive = Promise.resolve();
   readonly whenLost = new Promise<void>(() => undefined);
   private readonly held = new Signal();
@@ -38,6 +40,7 @@ class LocalLease implements WorldLease {
 
 class BrowserLease implements WorldLease {
   exclusive = false;
+  readonly canHandOver = true;
   private granted = new Signal();
   private lost = new Signal();
   private holding: Signal | null = null;
