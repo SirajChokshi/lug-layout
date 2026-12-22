@@ -31,6 +31,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
+import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
@@ -94,19 +95,47 @@ function ToolButton({
   );
 }
 
-function clearRulersText(rulers: number): string {
-  return `Clear ${rulers} ${rulers === 1 ? "ruler" : "rulers"}`;
-}
-
-const NOTE_TOOL_BUTTONS: ReadonlyArray<{
-  readonly id: EditorActionId;
-  readonly label: string;
-  readonly icon: IconName;
-}> = [
-  { id: "zone-tool", label: "Zone", icon: "plan" },
-  { id: "label-tool", label: "Label", icon: "text" },
-  { id: "ruler-tool", label: "Ruler", icon: "ruler" },
+const ANNOTATE_TOOLS: ReadonlyArray<{ readonly id: EditorActionId; readonly icon: IconName }> = [
+  { id: "zone-tool", icon: "plan" },
+  { id: "label-tool", icon: "text" },
+  { id: "ruler-tool", icon: "ruler" },
 ];
+
+function AnnotateMenu({
+  snapshot,
+  play,
+  onEditorAction,
+}: {
+  readonly snapshot: EditorSnapshot;
+  readonly play: PlaySnapshot;
+  readonly onEditorAction: (id: EditorActionId, eventTimeMs: number) => void;
+}) {
+  const active = ANNOTATE_TOOLS.find(({ id }) => commandActive(id, snapshot));
+  return (
+    <Menu
+      label="Annotate"
+      trigger={{
+        title: "Annotate: zones, labels and rulers",
+        active: active !== undefined,
+        content: (
+          <>
+            <Icon name={active?.icon ?? "text"} />
+            <span className="tool-label">Annotate</span>
+            <Icon name="chevron" />
+          </>
+        ),
+      }}
+      items={ANNOTATE_TOOLS.map(({ id }) => ({
+        action: id,
+        label: commandSpec(id).title,
+        shortcut: shortcutText(id),
+        checked: active?.id === id,
+        disabled: !commandEnabled(id, snapshot, play),
+        onSelect: () => onEditorAction(id, performance.now()),
+      }))}
+    />
+  );
+}
 
 export function PlacementToolbar({
   editor,
@@ -154,30 +183,7 @@ export function PlacementToolbar({
             disabled={!commandEnabled("measure", snapshot, play)}
             onClick={(event) => onEditorAction("measure", event.timeStamp)}
           />
-          {NOTE_TOOL_BUTTONS.map(({ id, label, icon }) => (
-            <ToolButton
-              key={id}
-              icon={icon}
-              label={label}
-              command={id}
-              data-action={id}
-              aria-pressed={commandActive(id, snapshot)}
-              disabled={!commandEnabled(id, snapshot, play)}
-              onClick={(event) => onEditorAction(id, event.timeStamp)}
-            />
-          ))}
-          {snapshot.rulers > 0 && (
-            <button
-              type="button"
-              className="tool-button"
-              data-action="clear-rulers"
-              aria-label={clearRulersText(snapshot.rulers)}
-              onClick={() => editor.clearRulers()}
-            >
-              <Icon name="ruler" />
-              <span className="tool-label">{clearRulersText(snapshot.rulers)}</span>
-            </button>
-          )}
+          <AnnotateMenu snapshot={snapshot} play={play} onEditorAction={onEditorAction} />
           <span className="toolbar-divider" />
           <ToolButton
             icon="rotate"
@@ -226,20 +232,8 @@ export function PlacementToolbar({
         data-action="open-palette"
         onClick={() => onShellCommand("open-palette")}
       />
-      <ToolButton
-        icon="keyboard"
-        label="Shortcuts"
-        command="show-shortcuts"
-        data-action="show-shortcuts"
-        onClick={() => onShellCommand("show-shortcuts")}
-      />
     </div>
   );
-}
-
-function switchState(precise: boolean, held: boolean, alt: string): string {
-  const state = precise ? "On" : "Off";
-  return held ? `${state} (${alt})` : state;
 }
 
 function PlacementModeSwitch({
@@ -275,10 +269,6 @@ function PlacementModeSwitch({
       onClick={(event) => onEditorAction("toggle-placement-mode", event.timeStamp)}
     >
       <Icon name="precise" />
-      <span className="tool-label">Precise</span>
-      <span className="placement-mode-state" aria-hidden="true">
-        {switchState(effective === "precise", held, alt)}
-      </span>
       {held && (
         <span id={heldId} hidden>
           {effective === "precise" ? "Temporarily on" : "Temporarily off, magnetic"} while {alt} is

@@ -42,6 +42,7 @@ export type EditorActionId =
   | "zone-tool"
   | "label-tool"
   | "ruler-tool"
+  | "clear-rulers"
   | "close-zone"
   | "cycle-fill-grid"
   | "rotate"
@@ -534,6 +535,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "Delete" }, { key: "Backspace" }],
     keywords: "remove erase",
+  },
+  {
+    id: "clear-rulers",
+    title: "Clear rulers",
+    group: "Edit",
+    keys: [],
+    keywords: "measure measurements",
   },
   {
     id: "select-all",
@@ -1478,6 +1486,8 @@ export function commandBlocker(
       return closeLoopBlocker(snapshot);
     case "delete":
       return deleteBlocker(snapshot);
+    case "clear-rulers":
+      return snapshot.rulers > 0 ? null : nothingToDo(REASON.noRulers);
     case "select-all":
       return selectModeBlocker(snapshot);
     case "pick-track-only":
@@ -1744,6 +1754,9 @@ export function runEditorAction(
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);
+      return;
+    case "clear-rulers":
+      editor.clearRulers();
       return;
     case "select-all":
       editor.selectAll();

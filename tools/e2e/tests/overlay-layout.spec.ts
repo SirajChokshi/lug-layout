@@ -162,7 +162,8 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(page.locator(".scale-bar")).toBeVisible();
       return;
     case "notes":
-      await page.locator('.toolbar [data-action="zone-tool"]').click();
+      await page.getByRole("button", { name: "Annotate", exact: true }).click();
+      await page.locator('.menu-list [data-action="zone-tool"]').click();
       await expect(page.locator(".note-panel")).toHaveAttribute("data-note-tool", "zone");
       return;
     default: {

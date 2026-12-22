@@ -102,6 +102,7 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
+import { EditMenu, HelpMenu } from "./command-menus.tsx";
 import { FileMenu, useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
@@ -557,6 +558,12 @@ function EditorShell({
             onFileCommand={runShellCommand}
             onShowcaseCommand={runShowcase}
           />
+          {!narrow && (
+            <>
+              <EditMenu snapshot={snapshot} play={playSnapshot} input={input} />
+              <HelpMenu snapshot={snapshot} play={playSnapshot} input={input} />
+            </>
+          )}
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
           <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </div>
