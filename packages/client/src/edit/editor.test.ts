@@ -4664,6 +4664,7 @@ describe("groups", () => {
     };
     hoverAt([0, 0]);
     const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    await Promise.resolve();
     const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
       for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
     });
@@ -21351,6 +21352,170 @@ it.each(["lands", "fails"] as const)(
       settled: /Adds 6 × /u.test(settled),
       pins: pinsIn(dropped, module, grip),
       grip: dropped.includes(`${grip} 640,600 y0`),
+    }).toEqual({
+      whileHeld: false,
+      settled: outcome === "lands",
+      pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
+      grip: true,
+    });
+  },
+  120_000,
+);
+
+it.each(["lands", "fails"] as const)(
+  "a group whose member's connectors are unread at drag start keeps finding pins (%s), and the drop adds the pins only when those reads load",
+  async (outcome) => {
+    const holder: { held: HeldConnectors | null; imports: HeldConnectors | null } = {
+      held: null,
+      imports: null,
+    };
+    const { editor, backend, frame, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const open = new ModelSubsetLoader(bound.get(PART_BUNDLE_LOADER), []);
+        holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), []);
+        holder.imports = new HeldConnectors(open, []);
+        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(holder.held);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(holder.imports, servedConnectors(holder.imports)),
+          );
+        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+      },
+    );
+    const held = holder.held;
+    const imports = holder.imports;
+    if (!held || !imports) throw new Error("the editor has no bundle loader");
+    const module = await importUserFile(
+      editor,
+      PIN_HOLE_MODULE,
+      new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+    );
+    const layout = [
+      "0 FILE my-layout.ldr",
+      "0 A user's layout",
+      "0 Author: Brick Railroad tests",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 set-module.ldr",
+      "1 16 0 0 600 1 0 0 0 1 0 0 0 1 set-grip.ldr",
+      "0 FILE set-grip.ldr",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE set-module.ldr",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "1 0 -310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "",
+    ].join("\n");
+    const set = await importUserFile(
+      editor,
+      "my-module-and-grip.ldr",
+      new TextEncoder().encode(
+        layout
+          .replace("0 FILE my-layout.ldr", "0 FILE my-module-and-grip.ldr")
+          .replace("1 4 0 -24 0", "1 4 0 0 0"),
+      ),
+    );
+    await placer(editor, backend)(module, 0, 0);
+    editor.chooseItem(null);
+    const parts = await container.get(MODEL_IMPORTER).layoutParts("my-layout.ldr", layout);
+    const modulePart = parts.find((part) => part.name === "set-module.ldr");
+    const gripPart = parts.find((part) => part.name === "set-grip.ldr");
+    if (!modulePart || !gripPart) throw new Error("the layout has no module and grip");
+    await importUserFile(editor, modulePart.name, new TextEncoder().encode(modulePart.text));
+    editor.chooseItem(null);
+    held.hold();
+    await editor.pickSetPiece(set, "set-grip.ldr");
+    editor.chooseItem(null);
+    const gripBytes = new TextEncoder().encode(gripPart.text);
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const adopting = editor.addImportedModel(
+      {
+        sha256: await contentSha256(gripBytes),
+        name: gripPart.name,
+        bytes: gripBytes,
+        number: 1,
+      },
+      "quiet",
+    );
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const tables = container.get(CONNECTOR_TABLES);
+    const grip = await vi.waitFor(
+      async () => {
+        await frame();
+        const found = catalog
+          .placeables()
+          .find((placeable) => placeable?.label.startsWith("set-grip.ldr"));
+        if (!found) throw new Error("the layout's grip is not in the library");
+        return found;
+      },
+      { timeout: 30_000 },
+    );
+    await editor.importLayoutFile({
+      name: "my-layout.ldr",
+      bytes: new TextEncoder().encode(layout),
+    });
+    expect(tables.loaded(grip)).toBeNull();
+    expect(editor.snapshot().gesture?.kind).toBe("paste");
+    const depth = editor.snapshot().history.undoDepth;
+    const aim = async () => {
+      backend.aim(660, -140);
+      editor.pointerMove(0, 0);
+      await frame();
+      return shownHint(editor.snapshot()).detail ?? "";
+    };
+    const whileHeld = await vi.waitFor(
+      async () => {
+        const shown = await aim();
+        expect(shown).toContain(`Finding pins to join ${PIN_HOLE_MODULE}`);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    expect(tables.loaded(grip)).toBeNull();
+    if (outcome === "lands") held.release();
+    else {
+      imports.fail("the bundle's connectors didn't load");
+      held.fail("the bundle's connectors didn't load");
+    }
+    await adopting;
+    const settled = await vi.waitFor(
+      async () => {
+        const shown = await aim();
+        expect(tables.loaded(grip)).not.toBeNull();
+        expect(shown).not.toContain("Finding pins");
+        expect(shown).toContain(PIN_HOLE_MODULE);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    backend.aim(660, -140);
+    editor.click(0, 0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(editor.snapshot().gesture).toBeNull();
+        expect(editor.snapshot().history.undoDepth).toBe(depth + 1);
+      },
+      { timeout: 30_000 },
+    );
+    const dropped = posesOf(editor);
+    const layoutModule = catalog
+      .placeables()
+      .find((placeable) => placeable?.label.startsWith("set-module.ldr"));
+    expect({
+      whileHeld: /Adds \d+ × /u.test(whileHeld),
+      settled: /Adds 6 × /u.test(settled),
+      pins: dropped.filter(
+        (line) =>
+          !line.startsWith(module) &&
+          !line.startsWith(grip.id) &&
+          !line.startsWith(`${layoutModule?.id} `),
+      ).length,
+      grip: dropped.some((line) => line.startsWith(`${grip.id} `)),
     }).toEqual({
       whileHeld: false,
       settled: outcome === "lands",

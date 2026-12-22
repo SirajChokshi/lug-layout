@@ -9246,12 +9246,14 @@ export class Editor implements IEditor, IEditedWorld {
       () => {
         this.awaitedTables = null;
         this.search.bridgesChanged();
+        this.replayShapesWaits();
         this.replayOrRehover();
       },
       (error: unknown) => {
         this.awaitedTables = null;
         this.failedTables = held.models;
         this.update({ catalogError: errorText(error) });
+        this.replayShapesWaits();
         this.replayOrRehover();
       },
     );
@@ -13290,7 +13292,7 @@ export class Editor implements IEditor, IEditedWorld {
       joined ??
         (subject
           ? this.proposeGroup(held, subject, cursor)
-          : this.placeGroup(held, this.shiftedTargets(held, cursor), this.snapsGroupToRoads())),
+          : this.heldGroupAt(held, this.shiftedTargets(held, cursor))),
       cursor,
     );
     this.showHeld(held, placement, cursor);
@@ -13623,10 +13625,7 @@ export class Editor implements IEditor, IEditedWorld {
       performance.now(),
     );
     if (this.query.searching) this.betweenFrames.continueIfSlow();
-    return (
-      this.query.group ??
-      this.placeGroup(held, this.shiftedTargets(held, cursor), this.snapsGroupToRoads())
-    );
+    return this.query.group ?? this.heldGroupAt(held, this.shiftedTargets(held, cursor));
   }
 
   private queriedGroupAt(pose: LatticePose): GroupVerdict<GroupPlacement> {
@@ -13641,7 +13640,7 @@ export class Editor implements IEditor, IEditedWorld {
       dyPlates: held.pieces.length > 0 ? 0 : pose.yPlates - frame.pose.yPlates,
     };
     const targets = this.shiftedTargets(held, shift);
-    const placed = this.placeGroup(held, targets, this.snapsGroupToRoads());
+    const placed = this.heldGroupAt(held, targets);
     const placement = this.withGroupLift(held, targets, placed);
     const target = placement.modelPoses[held.frameModel] ?? frame.pose;
     return {
@@ -13663,7 +13662,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let k = 0; k < this.joinShiftCount; k++) {
       const dx = this.joinShiftDx[k] ?? 0;
       const dz = this.joinShiftDz[k] ?? 0;
-      const placement = this.placeGroup(held, shiftedTargets(held, dx, dz), false);
+      const placement = this.heldGroupAt(held, shiftedTargets(held, dx, dz), false);
       if (placement.refusal === null || placement.waits) {
         this.joinedDx = dx;
         this.joinedDz = dz;
@@ -14472,6 +14471,18 @@ export class Editor implements IEditor, IEditedWorld {
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
+  }
+
+  private heldGroupAt(
+    held: HeldGroup,
+    targets: GroupTargets,
+    snap = this.snapsGroupToRoads(),
+  ): GroupPlacement {
+    if (this.heldTablesLoaded(held) || this.failedTables === held.models) {
+      return this.placeGroup(held, targets, snap);
+    }
+    this.awaitHeldTables(held);
+    return { ...targets, refusal: null, waits: true };
   }
 
   private placeGroup(edit: GroupEdit, targets: GroupTargets, snap: boolean): GroupPlacement {
