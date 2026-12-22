@@ -51,7 +51,7 @@ use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, OriginFrame, PartOutcome, Reply, SeatRefusal, Section,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
     colour_table, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -425,7 +425,7 @@ impl Session {
                     ..
                 } = &mut reply
                 {
-                    *reported = origin_frame.map(|offset| OriginFrame { offset });
+                    *reported = origin_frame;
                 }
                 if *omr_authoring_identification {
                     if let Reply::Baked {
@@ -807,7 +807,7 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
 struct Drawn {
     instances: Vec<ModelInstance>,
     framed_by_origin: bool,
-    origin_frame: Option<[f64; 3]>,
+    origin_frame: Option<brick_compile::layout_frames::OriginFrame>,
     file_colours: Vec<FileColour>,
 }
 
@@ -822,7 +822,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
-        origin_frame: model.origin_frame,
+        origin_frame: brick_compile::layout_frames::origin_frame_record(source, &model),
         file_colours: model.file_colours,
         instances: model
             .instances

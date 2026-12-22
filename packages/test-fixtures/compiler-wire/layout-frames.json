@@ -21,7 +21,7 @@
         {"kind":"plain","offGrid":[0.25,0.0],"pose":[0,0,0]},
         {"kind":"out"}
       ],
-      "originFrames": [null,null,null,[0.25,0.0,0.0],null]
+      "originFrames": [null,null,null,{"offset":[0.25,0.0,0.0],"wrapper":true},null]
     },
     "status": "framed"
   },
@@ -56,7 +56,7 @@
           "name": "lamp.ldr",
           "plain": {"parts":1,"shift":[0.0,8.0,0.0]},
           "plainOffLattice": false,
-          "text": "0 FILE brr-frame-lamp.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-lamp.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
+          "text": "0 FILE brr-frame-1a-4_0_0.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-1a-4_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"
         },
         {
           "framed": null,

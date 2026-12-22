@@ -67,7 +67,77 @@ pub enum Member {
 pub struct Layout {
     pub anchor: Option<usize>,
     pub members: Vec<Member>,
-    pub origin_frames: Vec<Option<Vec3>>,
+    pub origin_frames: Vec<Option<OriginFrame>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OriginFrame {
+    pub offset: Vec3,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrapper: bool,
+}
+
+const WRAPPER_PREFIX: &str = "brr-frame-";
+const WRAPPER_OFFSET_SUFFIX: &str = " LDU from its own origin";
+
+fn wrapper_file(line: &str) -> bool {
+    let Some(name) = file_name(line) else {
+        return false;
+    };
+    let Some(rest) = name
+        .strip_prefix(WRAPPER_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".ldr"))
+    else {
+        return false;
+    };
+    let Some((tag, counts)) = rest.split_once('-') else {
+        return false;
+    };
+    !tag.is_empty()
+        && tag
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && !counts.is_empty()
+        && !counts.contains(char::is_whitespace)
+}
+
+fn wrapper_offset_line(line: &str) -> bool {
+    let Some(comment) = line.trim().strip_prefix('0') else {
+        return false;
+    };
+    if !comment.starts_with([' ', '\t']) {
+        return false;
+    }
+    let Some(described) = comment.trim_start().strip_suffix(WRAPPER_OFFSET_SUFFIX) else {
+        return false;
+    };
+    let Some((name, offset)) = described.rsplit_once(", ") else {
+        return false;
+    };
+    let axes: Vec<&str> = offset.split(' ').collect();
+    !name.is_empty()
+        && axes.len() == 3
+        && axes
+            .iter()
+            .all(|axis| axis.parse::<f64>().is_ok_and(f64::is_finite))
+}
+
+pub fn generated_wrapper(text: &str) -> bool {
+    let mut head = text.lines();
+    let (Some(file), Some(offset), Some(_), Some(meta)) =
+        (head.next(), head.next(), head.next(), head.next())
+    else {
+        return false;
+    };
+    wrapper_file(file) && meta.trim() == FRAME_META && wrapper_offset_line(offset)
+}
+
+pub fn origin_frame_record(text: &str, model: &BakedModel) -> Option<OriginFrame> {
+    model.origin_frame.map(|offset| OriginFrame {
+        offset,
+        wrapper: generated_wrapper(text),
+    })
 }
 
 fn steps() -> Vec3 {
@@ -379,7 +449,7 @@ pub fn layout_frames(pieces: &[Piece]) -> Layout {
         .map(|piece| {
             bake_model(&piece.text)
                 .ok()
-                .and_then(|model| model.origin_frame)
+                .and_then(|model| origin_frame_record(&piece.text, &model))
         })
         .collect();
     let Some(anchor) = anchor_of(pieces) else {
@@ -496,6 +566,53 @@ mod tests {
         assert_eq!(
             [loose, turned, empty, refused].each_ref().map(frameable),
             [true, true, false, false]
+        );
+    }
+
+    #[test]
+    fn only_a_generated_wrapper_is_marked_as_one() {
+        let authored =
+            format!("0 FILE shed.ldr\n{FRAME_META}\n1 16 100 0 60 1 0 0 0 1 0 0 0 1 3001.dat\n");
+        let wrapped = origin_frame(
+            "shed.ldr",
+            &format!("0 FILE shed.ldr\n{BRICK}"),
+            [-0.5, 0.0, 0.25],
+        );
+        let record = |text: &str| {
+            let model = bake_model(text).expect("bakes");
+            origin_frame_record(text, &model)
+        };
+        assert_eq!(
+            record(&authored),
+            Some(OriginFrame {
+                offset: [100.0, 0.0, -60.0],
+                wrapper: false,
+            })
+        );
+        assert_eq!(
+            record(&wrapped),
+            Some(OriginFrame {
+                offset: [-0.5, 0.0, 0.25],
+                wrapper: true,
+            })
+        );
+        let layout = layout_frames(&[
+            Piece {
+                text: authored,
+                ..piece(None, None)
+            },
+            Piece {
+                text: wrapped,
+                ..piece(None, None)
+            },
+        ]);
+        assert_eq!(
+            layout
+                .origin_frames
+                .iter()
+                .map(|frame| frame.map(|frame| frame.wrapper))
+                .collect::<Vec<_>>(),
+            [Some(false), Some(true)]
         );
     }
 

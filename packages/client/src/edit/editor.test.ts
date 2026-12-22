@@ -43953,6 +43953,41 @@ it("keeps today's pivot for a user's 1 x 6 x 5 wall turned half round, whose foo
   });
 }, 120_000);
 
+const ORIGIN_FRAMED_SHIFT = { x: 100, z: -60 };
+
+it("keeps a user's own origin-framed file pivoting on its drawn brick when its one line sits away from the file's origin", async () => {
+  const { editor, backend } = await startStoringConnectingEditor();
+  const atOrigin = await importUserFile(
+    editor,
+    "my-origin-frame.ldr",
+    moduleFile("my-origin-frame.ldr", [
+      "0 !BRR FRAME ORIGIN",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const away = await importUserFile(
+    editor,
+    "my-origin-frame-away.ldr",
+    moduleFile("my-origin-frame-away.ldr", [
+      "0 !BRR FRAME ORIGIN",
+      `1 4 ${ORIGIN_FRAMED_SHIFT.x} 0 ${-ORIGIN_FRAMED_SHIFT.z} 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const place = placer(editor, backend);
+  expect((await place(atOrigin, WALL_POSE.x, WALL_POSE.z)).reason).toBeNull();
+  expect((await place(away, WALL_POSE.x + 200, WALL_POSE.z)).reason).toBeNull();
+  const { covers, frameShifts } = editor.dump();
+  const shiftOf = (id: string) => frameShifts[covers.findIndex((cover) => cover.id === id)];
+  const near = shiftOf(atOrigin);
+  const far = shiftOf(away);
+  if (!near || !far) throw new Error("both origin-framed files are placed");
+  expect([far[0] - near[0], far[1] - near[1], far[2] - near[2]]).toEqual([
+    -ORIGIN_FRAMED_SHIFT.x,
+    0,
+    -ORIGIN_FRAMED_SHIFT.z,
+  ]);
+}, 120_000);
+
 it("reopens a world saved before unenclosed cells joined the footprint with a user's turned 1 x 6 x 5 wall, and the user's cap seated on its studs, every brick where it stood", async () => {
   const saving = await startStoringConnectingEditor();
   const wall = await importUserFile(saving.editor, MY_WALL_TURNED_FILE, MY_WALL_TURNED);

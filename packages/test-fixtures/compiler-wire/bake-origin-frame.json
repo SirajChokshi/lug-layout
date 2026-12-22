@@ -28,7 +28,7 @@
       "phaseLayerStuds": 0,
       "phaseLayerY": 0.0
     },
-    "originFrame": {"offset":[0.5,0.0,0.0]},
+    "originFrame": {"offset":[0.5,0.0,0.0],"wrapper":true},
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 1,
     "resumedParts": 0,
