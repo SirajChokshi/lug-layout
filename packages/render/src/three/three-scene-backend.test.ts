@@ -250,6 +250,29 @@ function tieredBackend(): { backend: ThreeSceneBackend; listener: RecordingListe
   return { backend, listener };
 }
 
+it("asks for no part meshes while the 2D plan is shown, and asks for them once the 3D view is shown again", () => {
+  const { backend, listener } = tieredBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend["renderer"] = {} as unknown as WebGPURenderer;
+  viewDownOn(backend, 0);
+  backend.forceTier("near");
+  backend.setChunk(1, MIXED);
+  const in3D = listener.take();
+  showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const enteredPlan = listener.take();
+  backend.setChunk(2, GROWN);
+  const placedInPlan = listener.take();
+  viewDownOn(backend, 0);
+  const backIn3D = listener.take();
+
+  expect({ in3D, enteredPlan, placedInPlan, backIn3D }).toEqual({
+    in3D: [hold(MIXED_NEAR)],
+    enteredPlan: [release(MIXED_NEAR)],
+    placedInPlan: [],
+    backIn3D: [hold(MIXED_NEAR), hold({ detailed: [0, 1, 4], far: [] })],
+  });
+});
+
 it("has each chunk hold the part meshes its tier draws, claiming the new lists before releasing the old", () => {
   const { backend, listener } = tieredBackend();
 

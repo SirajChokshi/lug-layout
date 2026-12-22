@@ -82,6 +82,7 @@ export type PaletteLevel = "detailed" | "far";
 export interface NeededMeshListener {
   hold(detailedIndices: Uint32Array, farIndices: Uint32Array): void;
   release(detailedIndices: Uint32Array, farIndices: Uint32Array): void;
+  setWaiting?(waiting: boolean): void;
 }
 
 export interface PartMeshUpdate {

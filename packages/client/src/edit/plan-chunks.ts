@@ -34,6 +34,17 @@ function bodyTop(placeable: Placeable): number {
   return Number.isFinite(top) ? top : placeable.box.max[1];
 }
 
+function distinctParts(placeable: Placeable, into: number[]): void {
+  const { count, partIndex } = placeable.parts;
+  const seen = new Set<number>();
+  for (let n = 0; n < count; n++) {
+    const part = partIndex[n] ?? 0;
+    if (seen.has(part)) continue;
+    seen.add(part);
+    into.push(part);
+  }
+}
+
 function keyOf(placement: PlanPlacement): number {
   return chunkKey(chunkOf(placement.x), chunkOf(placement.z));
 }
@@ -91,6 +102,9 @@ export class PlanChunks {
     }
     const sprite = new Uint32Array(count);
     const pose = new Float32Array(count * PLAN_POSE_FLOATS);
+    const rest = new Float32Array(count);
+    const partStarts = new Uint32Array(count + 1);
+    const partList: number[] = [];
     let i = 0;
     for (const placement of placements) {
       const ref = this.spriteOf(placement.placeable);
@@ -101,9 +115,21 @@ export class PlanChunks {
       pose[p + PLAN_POSE_Z] = placement.z - originZ;
       pose[p + PLAN_POSE_Y] = placement.yLdu + ref.topLdu;
       pose[p + PLAN_POSE_ROT] = placement.rot;
+      rest[i] = placement.yLdu;
+      distinctParts(placement.placeable, partList);
+      partStarts[i + 1] = partList.length;
       i++;
     }
-    this.plan.setPlacements(key, { originX, originZ, count, sprite, pose });
+    this.plan.setPlacements(key, {
+      originX,
+      originZ,
+      count,
+      sprite,
+      pose,
+      rest,
+      partStarts,
+      parts: Uint32Array.from(partList),
+    });
   }
 
   sprite(placeable: Placeable): number | null {

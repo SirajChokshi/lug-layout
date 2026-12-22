@@ -180,7 +180,16 @@ function palette(): PartPalette {
 function placements(originX: number, originZ: number, sprite: number): PlanInstances {
   const pose = new Float32Array(PLAN_POSE_FLOATS);
   pose.set([10, 10, 8, 1]);
-  return { originX, originZ, count: 1, sprite: Uint32Array.of(sprite), pose };
+  return {
+    originX,
+    originZ,
+    count: 1,
+    sprite: Uint32Array.of(sprite),
+    pose,
+    rest: Float32Array.of(0),
+    partStarts: Uint32Array.of(0, 1),
+    parts: Uint32Array.of(0),
+  };
 }
 
 function chunkWithStuds(originX: number, studMatrices: ReadonlyArray<number>): ChunkInstances {
@@ -834,6 +843,46 @@ describe("the plan scene", () => {
     expect({ missingOne: drawnWith([0, 1]), allDrawn: drawnWith([0]) }).toEqual({
       missingOne: { drawsHeld: false, visible: false },
       allDrawn: { drawsHeld: true, visible: true },
+    });
+  });
+
+  it("stands in a placement's glyph for the 3D view while its parts have no mesh, and drops it once their meshes arrive", () => {
+    const backend = backendWithPalette();
+    const wagon = { ...trackPart(), id: "wagon" };
+    backend.addParts([wagon]);
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    backend.plan.setPlacements(0, {
+      ...placements(0, 0, 0),
+      partStarts: Uint32Array.of(0, 2),
+      parts: Uint32Array.of(0, 2),
+    });
+    const standIns = () =>
+      backend.plan.standIns.children.flatMap((batch) =>
+        batch.children.filter((child): child is Mesh => child instanceof Mesh),
+      );
+    backend.plan.prepareStandIns();
+    const waiting = standIns().length;
+    const mesh = {
+      positions: Float32Array.of(0, 0, 0, 20, 0, 0, 0, 0, 20),
+      normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
+      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
+    };
+    backend.setPartMeshes([{ index: 0, level: "detailed", part: { ...trackPart(), mesh } }]);
+    backend.plan.prepareStandIns();
+    const halfArrived = standIns().length;
+    backend.setPartMeshes([{ index: 2, level: "detailed", part: { ...wagon, mesh } }]);
+    const stillWaiting = backend.plan.prepareStandIns();
+
+    expect({ waiting, halfArrived, stillWaiting, after: standIns().length }).toEqual({
+      waiting: 1,
+      halfArrived: 1,
+      stillWaiting: false,
+      after: 0,
     });
   });
 });

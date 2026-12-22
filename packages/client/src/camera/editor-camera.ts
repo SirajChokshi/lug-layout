@@ -502,7 +502,6 @@ export class EditorCamera implements IEditorCamera {
 
   restoreView(view: SavedViewV1 | null): void {
     this.view.restore(view);
-    if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
   }
 

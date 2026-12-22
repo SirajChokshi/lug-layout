@@ -228,6 +228,32 @@ it("the 2D plan looks straight down at true scale with +x to the right and +z do
   expect((right[0] - centre[0]) / (centre[1] - top[1])).toBeCloseTo(WIDTH_PX / HEIGHT_PX, 6);
 });
 
+it.each<ViewMode>(["orbit", "plan"])(
+  "opening a saved view from the %s view keeps that view, and leaving the plan returns to the saved 3D angle",
+  (mode) => {
+    const camera = settledCamera(mode);
+    const saved = {
+      targetX: 400,
+      targetY: 0,
+      targetZ: -200,
+      distance: 1800,
+      yaw: 0.7,
+      pitch: 0.45,
+    };
+    const expected = settledCamera("orbit");
+    expected.restore(saved);
+    camera.restore(saved);
+    camera.step(SETTLED_MS * 2);
+
+    expect(camera.capture().mode).toBe(mode);
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    expect(camera.savedView().yaw).toBeCloseTo(expected.savedView().yaw, 9);
+    expect(camera.savedView().pitch).toBeCloseTo(expected.savedView().pitch, 9);
+  },
+);
+
 it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
   const camera = settledCamera("orbit");
   camera.orbit(140, -60);

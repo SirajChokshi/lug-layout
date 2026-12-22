@@ -1587,10 +1587,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
+    partDrawn: (partIndex) => this.partDrawn(partIndex),
     changed: () => {
       this.changed = true;
     },
   });
+
+  private partDrawn(partIndex: number): boolean {
+    const detailed = this.detailedLevel.parts[partIndex]?.source;
+    if (detailed && detailed.mesh.positions.length > 0) return true;
+    const far = this.farLevel.parts[partIndex]?.source;
+    return far !== undefined && far.mesh.positions.length > 0;
+  }
 
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
@@ -2114,6 +2122,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   addParts(parts: ReadonlyArray<PartAsset>): void {
     this.changed = true;
+    this.plan.meshesArrived();
     for (const part of parts) {
       const index = this.detailedLevel.parts.length;
       this.detailedLevel.parts.push(this.partGeometries(part, this.detailedLevel.studMeshes));
@@ -2144,6 +2153,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       }
     }
     if (changed.size === 0) return;
+    this.plan.meshesArrived();
+    this.changed = true;
     for (const [key, record] of Array.from(this.chunks)) {
       if (!usesAnyShape(record.page.partRuns, changed)) continue;
       if (
@@ -2275,19 +2286,29 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.page = page;
     record.tiered = this.tiered;
     record.needs = this.needsFor(record, page);
-    this.fillRecord(
-      record,
-      page,
-      this.tiered ? this.levelCounts().far : undefined,
-      this.materials,
-      this.shellMaterials,
-      this.retiredRows,
-    );
-    record.needsRebuild = false;
+    if (this.meshesWait()) {
+      record.showRows();
+      writePageExtent(record, page, this.partBounds);
+      record.boxRows();
+    } else {
+      this.fillRecord(
+        record,
+        page,
+        this.tiered ? this.levelCounts().far : undefined,
+        this.materials,
+        this.shellMaterials,
+        this.retiredRows,
+      );
+    }
+    const waiting = this.meshesWait();
+    record.needsRebuild = waiting;
     record.tier = TIER_UNSET;
-    this.measureStudPitch(record, this.camera === this.orthographic);
-    record.applyTier(this.tierOf(record), this.studsShownAt(record));
-    this.syncNeeds(record);
+    if (waiting) this.releaseHolds(record);
+    else {
+      this.measureStudPitch(record, false);
+      record.applyTier(this.tierOf(record), this.studsShownAt(record));
+      this.syncNeeds(record);
+    }
     this.placeGroup(record.group, page.originX, page.originZ);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -2415,6 +2436,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setNeededMeshListener(listener: NeededMeshListener | null): void {
     this.neededMeshListener = listener;
+    listener?.setWaiting?.(this.meshesWait());
   }
 
   private inheritHolds(record: ChunkRecord, replaced: ChunkRecord | undefined): void {
@@ -2425,6 +2447,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private syncNeeds(record: ChunkRecord): void {
     const held = record.heldNeeds;
+    if (record.storage && this.meshesWait()) {
+      this.releaseHolds(record);
+      return;
+    }
     if (held === record.needs && record.heldTier === record.tier) return;
     this.neededMeshListener?.hold(
       record.needs.detailedAt(record.tier),
@@ -2439,6 +2465,40 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (record.heldNeeds) this.release(record.heldNeeds, record.heldTier);
     record.heldNeeds = null;
     record.heldTier = TIER_UNSET;
+  }
+
+  private meshesWait(): boolean {
+    return this.renderer !== undefined && this.camera === this.orthographic;
+  }
+
+  private resumeMeshes(): void {
+    this.neededMeshListener?.setWaiting?.(false);
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (!record) continue;
+      if (record.needsRebuild) this.placeChunk(record.key, record.page);
+      else this.syncNeeds(record);
+    }
+    const ghost = this.ghostPage;
+    if (ghost && this.ghostNeeds === null) {
+      this.ghostNeeds = pageNeeds(ghost, false);
+      this.neededMeshListener?.hold(
+        this.ghostNeeds.detailedAt(TIER_NEAR),
+        this.ghostNeeds.farAt(TIER_NEAR),
+      );
+    }
+  }
+
+  private pauseMeshes(): void {
+    this.neededMeshListener?.setWaiting?.(true);
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (record) this.releaseHolds(record);
+    }
+    if (this.ghostNeeds) {
+      this.release(this.ghostNeeds, TIER_NEAR);
+      this.ghostNeeds = null;
+    }
   }
 
   private release(needs: ChunkNeeds, tier: number): void {
@@ -2511,6 +2571,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.outlineGhost(holder, page);
     this.orderGhostChildren(holder);
     this.ghost = holder;
+    if (this.meshesWait()) {
+      if (held) this.release(held, TIER_NEAR);
+      return;
+    }
     if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
       this.ghostNeeds = held;
       return;
@@ -3668,6 +3732,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.followEye();
     if (this.rebaseCount !== rebases) this.changed = true;
     this.camera = camera;
+    if (cameraChanged && this.renderer !== undefined) {
+      if (flat) this.pauseMeshes();
+      else this.resumeMeshes();
+    }
     if (halfHeightChanged) {
       view[VIEW_PLAN_HALF_HEIGHT] = halfHeight;
       this.fitOrthographic();
@@ -4030,6 +4098,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.envelope.ribbons,
     );
     this.scene.add(this.plan.root);
+    this.scene.add(this.plan.standIns);
   }
 
   private showLayersFor(flat: boolean): void {
@@ -4042,6 +4111,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.planSelection.show(flat);
     this.planBlockers.show(flat);
     this.plan.root.visible = flat;
+    this.plan.standIns.visible = !flat && this.plan.prepareStandIns();
     for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();

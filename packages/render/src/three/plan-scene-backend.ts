@@ -98,6 +98,7 @@ export interface PlanSceneSource {
   paletteColor(index: number): LdrawColor;
   linearColors(): Float32Array;
   studBases(): StudBasisTable;
+  partDrawn(partIndex: number): boolean;
   changed(): void;
 }
 
@@ -118,6 +119,8 @@ const DOT_RING_INNER = 0.7;
 const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
+const STAND_IN_FLAT_LDU = 8;
+const STAND_IN_LIFT_LDU = 4;
 const DOT_RENDER_ORDER = 1;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
@@ -369,9 +372,11 @@ function midY(lines: PlanPartLines): number {
 
 class PlanBatch {
   readonly group = new Group();
+  readonly standIn = new Group();
   readonly placements = new Map<number, PlanInstances>();
   readonly parts = new Map<number, InstancePage>();
   dirty = false;
+  standInDirty = false;
 
   constructor(
     readonly key: number,
@@ -379,6 +384,7 @@ class PlanBatch {
     readonly originZ: number,
   ) {
     this.group.matrixAutoUpdate = false;
+    this.standIn.matrixAutoUpdate = false;
   }
 
   get empty(): boolean {
@@ -408,6 +414,7 @@ function disposeChildren(group: Group): void {
 
 export class PlanSceneBackend implements IPlanSceneBackend {
   readonly root = new Group();
+  readonly standIns = new Group();
   private readonly atlas = new GlyphAtlas();
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
@@ -445,6 +452,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private filling: Group | null = null;
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
@@ -478,6 +486,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   constructor(private readonly source: PlanSceneSource) {
     this.root.matrixAutoUpdate = false;
     this.root.visible = false;
+    this.standIns.matrixAutoUpdate = false;
+    this.standIns.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
@@ -644,8 +654,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   place(renderOriginX: number, renderOriginZ: number): void {
     this.renderOriginX = renderOriginX;
     this.renderOriginZ = renderOriginZ;
-    for (const batch of this.batches.values())
+    for (const batch of this.batches.values()) {
       this.placeGroup(batch.group, batch.originX, batch.originZ);
+      this.placeGroup(batch.standIn, batch.originX, batch.originZ);
+    }
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
   }
@@ -798,7 +810,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       batch = new PlanBatch(key, batchX * BATCH_LDU, batchZ * BATCH_LDU);
       this.batches.set(key, batch);
       this.root.add(batch.group);
+      this.standIns.add(batch.standIn);
       this.placeGroup(batch.group, batch.originX, batch.originZ);
+      this.placeGroup(batch.standIn, batch.originX, batch.originZ);
     }
     return batch;
   }
@@ -811,9 +825,41 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private markDirty(batch: PlanBatch): void {
     this.source.changed();
+    batch.standInDirty = true;
     if (batch.dirty) return;
     batch.dirty = true;
     this.dirty.push(batch);
+  }
+
+  meshesArrived(): void {
+    for (const batch of this.batches.values()) batch.standInDirty = true;
+  }
+
+  prepareStandIns(): boolean {
+    if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
+    let waiting = false;
+    for (const batch of this.batches.values()) {
+      if (batch.standInDirty) {
+        batch.standInDirty = false;
+        this.rebuildStandIn(batch);
+      }
+      if (batch.standIn.children.length > 0) waiting = true;
+    }
+    return waiting;
+  }
+
+  private rebuildStandIn(batch: PlanBatch): void {
+    disposeChildren(batch.standIn);
+    if (batch.empty) {
+      this.standIns.remove(batch.standIn);
+      return;
+    }
+    if (batch.standIn.parent !== this.standIns) this.standIns.add(batch.standIn);
+    this.filling = batch.standIn;
+    this.addSprites(batch);
+    this.addPartGlyphs(batch);
+    this.filling = null;
+    batch.standIn.updateMatrixWorld(true);
   }
 
   private rebuild(batch: PlanBatch): void {
@@ -821,6 +867,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
+      disposeChildren(batch.standIn);
+      this.standIns.remove(batch.standIn);
       this.batches.delete(batch.key);
       return;
     }
@@ -829,6 +877,21 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.addDots(batch);
     this.addLines(batch);
     batch.group.updateMatrixWorld(true);
+  }
+
+  private placementWaits(instances: PlanInstances, i: number): boolean {
+    const end = instances.partStarts[i + 1] ?? 0;
+    for (let k = instances.partStarts[i] ?? 0; k < end; k++) {
+      if (!this.source.partDrawn(instances.parts[k] ?? 0)) return true;
+    }
+    return false;
+  }
+
+  private spriteY(instances: PlanInstances, i: number): number {
+    const top = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
+    if (!this.filling) return top;
+    const rest = instances.rest[i] ?? 0;
+    return top - rest <= STAND_IN_FLAT_LDU ? top : rest + STAND_IN_LIFT_LDU;
   }
 
   private slotOf(sprite: number): AtlasSlot | null {
@@ -852,9 +915,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       for (let i = 0; i < instances.count; i++) {
         const slot = this.slotOf(instances.sprite[i] ?? 0);
         if (!slot) continue;
+        if (this.filling && !this.placementWaits(instances, i)) continue;
         sourceOf[drawn] = s;
         instanceOf[drawn] = i;
-        heights[drawn] = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
+        heights[drawn] = this.spriteY(instances, i);
         perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
         drawn++;
       }
@@ -880,7 +944,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const p = i * PLAN_POSE_FLOATS;
         const x = instances.originX - batch.originX + (instances.pose[p + PLAN_POSE_X] ?? 0);
         const z = instances.originZ - batch.originZ + (instances.pose[p + PLAN_POSE_Z] ?? 0);
-        const y = instances.pose[p + PLAN_POSE_Y] ?? 0;
+        const y = this.spriteY(instances, i);
         const rot = instances.pose[p + PLAN_POSE_ROT] ?? 0;
         const o = at * VEC4;
         box[o] = slot.minX;
@@ -911,7 +975,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const perPage: number[] = [];
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
-        const slot = this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
+        const slot = this.laidStandInSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
         if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
       }
     }
@@ -932,7 +996,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const e = page.matrices;
         for (let n = 0; n < page.partCount; n++) {
           const part = page.shape[n] ?? 0;
-          const slot = this.laidGlyphSlot(part, page.colorIndex[n] ?? 0);
+          const slot = this.laidStandInSlot(part, page.colorIndex[n] ?? 0);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
           const top = this.partLines[part]?.topY ?? 0;
@@ -975,6 +1039,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       bounds.sphereOf(geometry);
       this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
     }
+  }
+
+  private laidStandInSlot(part: number, color: number): AtlasSlot | null {
+    if (this.filling && this.source.partDrawn(part)) return null;
+    return this.laidGlyphSlot(part, color);
   }
 
   private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
@@ -1047,8 +1116,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const mesh = new Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;
     mesh.renderOrder = renderOrder;
-    mesh.visible = this.shows(material);
-    batch.group.add(mesh);
+    mesh.visible = this.filling ? true : this.shows(material);
+    (this.filling ?? batch.group).add(mesh);
   }
 
   private addLines(batch: PlanBatch): void {

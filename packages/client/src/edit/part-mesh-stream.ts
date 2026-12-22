@@ -68,6 +68,9 @@ export class PartMeshStream implements NeededMeshListener {
   private undrawn: ReadonlyArray<UndrawnPart> = [];
   private heldLoadingCount = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private waiting = false;
+  private readonly waitingRequests = new Set<number>();
+  private resumedListeners: Array<() => void> = [];
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -102,9 +105,30 @@ export class PartMeshStream implements NeededMeshListener {
     };
   }
 
+  setWaiting(waiting: boolean): void {
+    this.waiting = waiting;
+    if (waiting) return;
+    const later = [...this.waitingRequests];
+    this.waitingRequests.clear();
+    this.request(later);
+    const resumed = this.resumedListeners;
+    this.resumedListeners = [];
+    for (const listener of resumed) listener();
+  }
+
+  whenResumed(listener: () => void): boolean {
+    if (!this.waiting) return false;
+    this.resumedListeners.push(listener);
+    return true;
+  }
+
   request(indices: Iterable<number>): void {
     let started = false;
     for (const index of indices) {
+      if (this.waiting) {
+        this.waitingRequests.add(index);
+        continue;
+      }
       if (this.want(this.detailed, index)) started = true;
       if (this.want(this.far, index)) started = true;
     }

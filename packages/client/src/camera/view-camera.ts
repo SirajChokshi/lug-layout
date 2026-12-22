@@ -521,8 +521,6 @@ export class ViewCamera {
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
     this.glideLog = 0;
-    this.mode = "orbit";
-    this.orthographic = false;
     const from = view ?? new Pose();
     this.pose.targetX = from.targetX;
     this.pose.targetY = from.targetY;
@@ -530,6 +528,15 @@ export class ViewCamera {
     this.pose.distance = from.distance;
     this.pose.yaw = from.yaw;
     this.pose.pitch = from.pitch;
+    if (this.mode !== "plan") {
+      this.orthographic = false;
+      return;
+    }
+    this.orbitAngles.copy(this.pose);
+    this.orthographic = true;
+    this.pose.yaw = NORTH_UP_YAW;
+    this.pose.pitch = PLAN_PITCH;
+    this.pose.targetY = 0;
   }
 
   place(view: SavedViewV1): void {
