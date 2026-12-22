@@ -38,6 +38,11 @@ class RunFrameJudge {
   private ready: Promise<boolean> | null = null;
   private readonly listeners = new Set<() => void>();
   private outstanding = 0;
+  private answers = 0;
+
+  revision(): number {
+    return this.answers;
+  }
 
   private starter: (() => PlanWorkerLink) | null = null;
 
@@ -89,6 +94,7 @@ class RunFrameJudge {
   }
 
   private changed(): void {
+    this.answers++;
     for (const listener of this.listeners) listener();
   }
 

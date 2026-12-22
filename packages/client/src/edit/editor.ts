@@ -266,6 +266,7 @@ import {
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import { runJudge } from "./run-frame-judge.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf } from "../scene/file-colors.ts";
@@ -4231,6 +4232,9 @@ export class Editor implements IEditor, IEditedWorld {
         void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
+    runJudge.subscribe(() => {
+      if (this.active && this.hovering) this.update({ hover: this.hoverView() });
+    });
     plans.onEdit((change) => this.planEdited(change));
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));

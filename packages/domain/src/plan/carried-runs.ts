@@ -62,6 +62,10 @@ export function carriedRuns(input: RunFrameInput): CarriedRuns {
       if (scene === undefined || runs.lookup === null) return false;
       return runs.lookup.verdict(scene, [{ axis, by: move }])?.moves[0] === true;
     },
+    judge(ctx, placement, out) {
+      runScene(ctx);
+      addRunIssues(ctx, placement, out);
+    },
   };
   return runs;
 }
@@ -107,6 +111,24 @@ function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVe
   }
   const reach = `${subject} overhangs the tables: part of its outline is more than ${ctx.region.maxOverhangMm} mm past the edge of every table.`;
   return verdict.entirelyOff ? `${reach} It is entirely off the tables.` : reach;
+}
+
+function bodyKeeps(ctx: PlanRegionContext, runs: CarriedRuns, axis: number, by: number): boolean {
+  if (!Number.isFinite(by)) return false;
+  return runs.bodyKeeps?.(ctx.coverage, axis, by) ?? true;
+}
+
+function keptByBody(
+  ctx: PlanRegionContext,
+  runs: CarriedRuns,
+  axis: number,
+  seam: RunSeamVerdict,
+): RunSeamVerdict {
+  return {
+    verdict: seam.verdict,
+    towardLow: bodyKeeps(ctx, runs, axis, seam.towardLow) ? seam.towardLow : Number.NaN,
+    towardHigh: bodyKeeps(ctx, runs, axis, seam.towardHigh) ? seam.towardHigh : Number.NaN,
+  };
 }
 
 function moveClause(seam: RunSeamVerdict, low: string, high: string): string {
@@ -162,10 +184,13 @@ export function addRunIssues(
     if (seamAt < 0) out.push(off);
     else out.splice(seamAt, 0, off);
   }
-  if (own.some((issue) => issue.rule === "trackSeam")) return;
+  const runs = runsOf(placement);
+  if (runs === null) return;
+  const reported = own.filter((issue) => issue.rule === "trackSeam");
   const { edges, pairs, sides } = ctx.seams;
   const crossed: string[] = [];
   const clauses: string[] = [];
+  let undecided = true;
   for (let k = 0; k < edges.length; k += SEAM_FLOATS) {
     const seam = verdict.seams[k / SEAM_FLOATS];
     if (seam === undefined || seam.verdict === RUN_CLEAR) continue;
@@ -173,8 +198,10 @@ export function addRunIssues(
     const pair = pairs[index];
     const side = sides[index];
     if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
+    if (reported.some((issue) => issue.message.includes(pair))) continue;
     crossed.push(pair);
-    clauses.push(moveClause(seam, side.low, side.high));
+    undecided &&= seam.verdict === RUN_UNDECIDED;
+    clauses.push(moveClause(keptByBody(ctx, runs, edges[k] ?? 0, seam), side.low, side.high));
   }
   if (crossed.length === 0) return;
   const moves =
@@ -185,7 +212,9 @@ export function addRunIssues(
     rule: "trackSeam",
     severity: "error",
     placements: [placement.key],
-    message: `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves} ${ONE_TOP}`,
+    message: undecided
+      ? `${subject} lies by the seam between tables ${crossed.join("; ")}. ${moves}`
+      : `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves} ${ONE_TOP}`,
     ...blank,
   });
 }

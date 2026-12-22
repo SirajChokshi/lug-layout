@@ -107,6 +107,7 @@ import {
 } from "./track-support.ts";
 
 const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
+const RUN_INPUTS_PER_MODEL = 256;
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -307,7 +308,10 @@ export class TrackWorld implements ITrackWorld {
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
-  private readonly runInputs = new Map<string, ReturnType<typeof carriedRunInput>>();
+  private readonly runInputs = new WeakMap<
+    ModelTrackEnds,
+    Map<string, ReturnType<typeof carriedRunInput>>
+  >();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
   private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
@@ -702,18 +706,24 @@ export class TrackWorld implements ITrackWorld {
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
-    const key =
-      carried.runs.length === 0
-        ? ""
-        : `${placeable.id}:${frame.position.join(",")}:${frame.heading}`;
-    let runs = carried.runs.length === 0 ? null : this.runInputs.get(key);
-    if (runs === undefined) {
-      runs = attachRunJudge(
-        carriedRunInput(frame, carried.runs, (catalogIndex) =>
-          catalogIndex < catalogSize ? drawing.runPieceSource(catalogIndex) : null,
-        ),
-      );
-      this.runInputs.set(key, runs);
+    let runs: ReturnType<typeof carriedRunInput> | undefined = null;
+    if (carried.runs.length > 0) {
+      let known = this.runInputs.get(carried);
+      if (known === undefined) {
+        known = new Map();
+        this.runInputs.set(carried, known);
+      }
+      const key = `${frame.position.join(",")}:${frame.heading}`;
+      runs = known.get(key);
+      if (runs === undefined && known.size >= RUN_INPUTS_PER_MODEL) known.clear();
+      if (runs === undefined) {
+        runs = attachRunJudge(
+          carriedRunInput(frame, carried.runs, (catalogIndex) =>
+            catalogIndex < catalogSize ? drawing.runPieceSource(catalogIndex) : null,
+          ),
+        );
+        known.set(key, runs);
+      }
     }
     return {
       instances,

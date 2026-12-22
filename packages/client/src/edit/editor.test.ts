@@ -45643,8 +45643,23 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
   await place(spur, 60, 0);
   editor.chooseItem(null);
   const spurred = await rows(spurPlan);
+  editor.undo(0);
+  await chosen(editor, spur);
+  backend.aim(60, 0);
+  editor.pointerMove(0, 0);
+  await queueSettled(editor);
+  const heldChips = async () =>
+    (placementFeedback(editor.snapshot())?.lines ?? [])
+      .filter(({ kind }) => kind === "plan")
+      .map(({ text }) => text);
+  await vi.waitFor(async () => expect((await heldChips()).join(" ")).toMatch(/table seam/), {
+    timeout: 60_000,
+  });
+  const held = await heldChips();
+  editor.chooseItem(null);
 
-  expect({ curvedPieces, curved, spurred }).toEqual({
+  expect({ curvedPieces, curved, spurred, held }).toEqual({
+    held: ["would stand off the tables and stand across a table seam"],
     curvedPieces: 16,
     curved: [
       'trackSeam: Track carried by my-turned-r40-run.ldr at stud 16, -9 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',

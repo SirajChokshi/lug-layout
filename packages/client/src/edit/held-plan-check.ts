@@ -1,5 +1,7 @@
-import { addRunIssues, runScene } from "@brr/domain";
+import { runJudge } from "./run-frame-judge.ts";
 import {
+  addRunIssues,
+  runScene,
   BOX_STRIDE,
   CoverageScratch,
   heldPlanFacts,
@@ -71,8 +73,14 @@ class HintTally {
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
-  add(issue: PlanIssue): void {
+  add(issue: PlanIssue, withTrack: boolean): void {
     switch (issue.rule) {
+      case "trackSeam":
+        if (withTrack) this.flags.set("seam", true);
+        break;
+      case "trackOffTable":
+        if (withTrack) this.offTables = true;
+        break;
       case "fit":
         if (!isOffTable(issue)) this.flags.set("obstacle", true);
         else if (issue.entirelyOffTables) this.offTables = true;
@@ -156,7 +164,9 @@ export class HeldPlanCheck {
   private bodyOf: Placeable | null = null;
   private bodyParts: ReadonlySet<number> | null = null;
   private localBody: Float64Array | null = null;
-  private bodyRuns = false;
+  private bodyRuns: boolean | null = null;
+  private readonly latticePose: HeldPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private judged = -1;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private before: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private readonly shownMm = new Float64Array(3);
@@ -178,6 +188,7 @@ export class HeldPlanCheck {
     if (
       this.placeable === placeable &&
       this.regions === regions &&
+      (this.bodyRuns !== true || this.judged === runJudge.revision()) &&
       pose.x === x &&
       pose.z === z &&
       pose.yPlates === yPlates &&
@@ -187,6 +198,7 @@ export class HeldPlanCheck {
     }
     this.placeable = placeable;
     this.regions = regions;
+    this.judged = runJudge.revision();
     pose.x = x;
     pose.z = z;
     pose.yPlates = yPlates;
@@ -217,8 +229,8 @@ export class HeldPlanCheck {
       pose.yPlates = at.yPlates;
       pose.rot = at.rot;
       this.collect(model.placeable, regions);
+      this.settleMember();
     }
-    this.tallyIssues();
     return this.recall();
   }
 
@@ -239,8 +251,13 @@ export class HeldPlanCheck {
     const { issues, tally } = this;
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i];
-      if (issue !== undefined) tally.add(issue);
+      if (issue !== undefined) tally.add(issue, this.bodyRuns === true);
     }
+  }
+
+  private settleMember(): void {
+    this.tallyIssues();
+    this.issues.length = 0;
   }
 
   private collect(placeable: Placeable, regions: ReadonlyArray<PlanRegionContext>): void {
@@ -258,7 +275,11 @@ export class HeldPlanCheck {
       writePosedBox(this.localBody, x, z, yLdu, rot, body);
     }
     const shape = this.shapes.of(placeable, rot, parts ?? NO_INSTANCES);
-    const runBound = parts !== null && this.bodyRuns;
+    if (parts !== null && this.bodyRuns === null) {
+      this.latticePose.rot = rot;
+      this.bodyRuns = (this.carriedTrack(placeable, this.latticePose)?.runs ?? null) !== null;
+    }
+    const runBound = parts !== null && this.bodyRuns === true;
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
       if (region === undefined) continue;
@@ -281,8 +302,7 @@ export class HeldPlanCheck {
     this.localBody = parts === null ? null : localBodyBox(placeable.partBoxes, parts);
     this.bodyOf = placeable;
     this.bodyParts = parts;
-    this.bodyRuns =
-      parts !== null && (this.carriedTrack(placeable, this.pose)?.runs ?? null) !== null;
+    this.bodyRuns = null;
   }
 
   private measureExactly(placeable: Placeable, region: PlanRegionContext): void {
