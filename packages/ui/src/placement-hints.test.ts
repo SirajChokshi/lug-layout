@@ -138,7 +138,6 @@ function hintScene(
       Fragment,
       null,
       createElement(ToolStatus, {
-        editor,
         snapshot,
         play,
         shellMode: "build",

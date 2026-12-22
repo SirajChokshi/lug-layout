@@ -670,6 +670,11 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
+import {
+  moduleUpdatedBy,
+  type ModuleMatch,
+  type ModuleUpdate,
+} from "./module-update.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
@@ -963,10 +968,16 @@ export interface NotRunningModelView {
   readonly placed: number;
 }
 
-export interface ReplaceOfferView {
-  readonly name: string;
+export interface ModuleUpdateView {
+  readonly item: string;
+  readonly file: string;
+  readonly earlier: ReadonlyArray<string>;
+  readonly earlierName: string;
+  readonly earlierAuthor: string;
+  readonly match: ModuleMatch;
   readonly copies: number;
-  readonly authorStated: boolean;
+  readonly dismissed: boolean;
+  readonly replaced: ReplacedCopiesView | null;
 }
 
 export interface KeptCopyView {
@@ -982,13 +993,6 @@ export interface ReplacedCopiesView {
   readonly kept: ReadonlyArray<KeptCopyView>;
 }
 
-export interface NoReplaceView {
-  readonly item: string;
-  readonly label: string;
-  readonly why: "author" | "name";
-  readonly placedAuthor: string;
-}
-
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
@@ -1000,9 +1004,7 @@ export interface ModelImportView {
   readonly offLattice: ReadonlyArray<OffLatticePart>;
   readonly restTie: RestTie | null;
   readonly numbered?: NumberedName;
-  readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
-  readonly noReplace?: NoReplaceView;
   readonly realElements?: RealElementsView;
   readonly realSetUnread?: RealSetUnread;
   readonly outcome?: ReportedOutcome;
@@ -1083,6 +1085,8 @@ export interface EditorSnapshot
   readonly unloadedParts: Reason | null;
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly modelImport: ModelImportView | null;
+  readonly moduleUpdate: ModuleUpdateView | null;
+  readonly placedModels: ReadonlyMap<string, number>;
   readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -1288,6 +1292,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
   replacePlacedCopies(item: string, eventTimeMs: number): void;
+  dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
   removeUnloaded(id: string): void;
   dump(): EditorDump;
@@ -1330,24 +1335,32 @@ function footprintsOverlap(a: Float64Array, b: Float64Array): boolean {
   );
 }
 
-function mainAuthor(credit: ModelCredit): string {
-  const main = credit.sections.find((section) => section.name === credit.name);
-  return (main ?? credit.sections[0])?.author.trim() ?? "";
+function placedModelCounts(
+  models: ReadonlyArray<PlacedModel>,
+  shown: ReadonlyMap<string, number>,
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const { placeable } of models) {
+    if (importedSha256(placeable.id) === null) continue;
+    counts.set(placeable.id, (counts.get(placeable.id) ?? 0) + 1);
+  }
+  if (counts.size === shown.size) {
+    let same = true;
+    for (const [key, count] of counts) if (shown.get(key) !== count) same = false;
+    if (same) return shown;
+  }
+  return counts;
 }
 
-function sameFile(a: ModelCredit, b: ModelCredit): boolean {
-  return a.name === b.name && mainAuthor(a) === mainAuthor(b);
-}
-
-function mainTitle(credit: ModelCredit): string {
-  const main = credit.sections.find((section) => section.name === credit.name);
-  return (main ?? credit.sections[0])?.title.trim() ?? "";
-}
-
-function lookAlike(placed: ModelCredit, fresh: ModelCredit): NoReplaceView["why"] | null {
-  if (placed.name === fresh.name) return mainAuthor(placed) === mainAuthor(fresh) ? null : "author";
-  const title = mainTitle(fresh);
-  return title !== "" && mainTitle(placed) === title ? "name" : null;
+function moduleUpdateNow(
+  standing: ModuleUpdateView | null,
+  placed: ReadonlyMap<string, number>,
+): ModuleUpdateView | null {
+  if (standing === null) return null;
+  let copies = 0;
+  for (const id of standing.earlier) copies += placed.get(id) ?? 0;
+  if (copies === standing.copies) return standing;
+  return { ...standing, copies, replaced: copies > standing.copies ? null : standing.replaced };
 }
 
 function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): TaggedPose | null {
@@ -3098,11 +3111,28 @@ function fillSkips(
   return { changes: skipped, reasons };
 }
 
+function studCount(ldu: number): string {
+  const n = Math.round(Math.abs(ldu) / STUD_LDU);
+  return `${n} ${n === 1 ? "stud" : "studs"}`;
+}
+
+function besideCopy(
+  copy: { readonly x: number; readonly z: number },
+  other: { readonly x: number; readonly z: number },
+): string {
+  const dx = other.x - copy.x;
+  const dz = other.z - copy.z;
+  if (dx === 0 && dz === 0) return "in the same spot";
+  const steps = [
+    dx === 0 ? null : `${studCount(dx)} to the ${dx > 0 ? "right" : "left"}`,
+    dz === 0 ? null : `${studCount(dz)} ${dz > 0 ? "in front" : "behind"}`,
+  ].filter((step) => step !== null);
+  return `beside it, ${steps.join(" and ")}`;
+}
+
 function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
   return {
-    reasons: kept.map(({ label, x, z, reason }) =>
-      explained(`${label} at ${studsAt(x, z)}: ${reason}`),
-    ),
+    reasons: kept.map(({ x, z, reason }) => explained(`The copy at ${studsAt(x, z)}: ${reason}`)),
     changes: kept.map((_, index) => ({
       kind: "skipped",
       subject: { kind: SUBJECT.placement, id: `kept ${index}` },
@@ -3544,6 +3574,8 @@ export class Editor implements IEditor, IEditedWorld {
     unloaded: [],
     coldStartMs: null,
     modelImport: null,
+    moduleUpdate: null,
+    placedModels: new Map(),
     importReports: new Map(),
     studChecks: 0,
     engine: { layout: { state: "loading" } },
@@ -4321,7 +4353,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return;
     }
-    const merged = { ...before, ...patch };
+    const merged = { ...before, ...patch, ...this.placedModelState(before, patch) };
     const ghostSettled = ghostSettles(before, merged, this.dropping);
     const next = merged.ghostSettled === ghostSettled ? merged : { ...merged, ghostSettled };
     this.state =
@@ -4739,9 +4771,10 @@ export class Editor implements IEditor, IEditedWorld {
         offLattice: NO_OFF_LATTICE_PARTS,
         restTie: pending?.restTie ?? null,
         ...(listed ? listedAs(listed) : {}),
-        ...(pending ? this.replaceOffer(pending) : {}),
       },
     });
+    const moduleUpdate = this.moduleUpdateOffer(item);
+    if (moduleUpdate) this.update({ moduleUpdate });
   }
 
   private showAlreadyImported(file: LibraryImport, item: string): void {
@@ -4793,7 +4826,6 @@ export class Editor implements IEditor, IEditedWorld {
         const reported: ModelImportView = {
           ...importing,
           ...listedAs(outcome.item),
-          ...(imported ? this.replaceOffer(imported) : {}),
           report: outcome.report,
           studio: outcome.studio,
           status: "placeable",
@@ -4823,7 +4855,6 @@ export class Editor implements IEditor, IEditedWorld {
         const checking: ModelImportView = {
           ...importing,
           ...listedAs(outcome.item),
-          ...this.replaceOffer(outcome.pending),
           status: "checking",
           item: outcome.item.id,
           restTie: outcome.pending.restTie,
@@ -4857,55 +4888,78 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private replaceOffer(fresh: Placeable): Pick<ModelImportView, "replaces" | "noReplace"> {
-    const credit = fresh.credit;
-    if (credit === null || importedSha256(fresh.id) === null) return {};
-    const copies = this.olderCopies(fresh);
-    if (copies.length > 0) {
-      const authorStated = mainAuthor(credit) !== "";
-      return { replaces: { name: credit.name, copies: copies.length, authorStated } };
-    }
-    const noReplace = this.lookAlikeCopy(fresh, credit);
-    return noReplace === null ? {} : { noReplace };
+  private moduleUpdatedBy(fresh: Placeable): ModuleUpdate | null {
+    if (fresh.credit === null || importedSha256(fresh.id) === null) return null;
+    const earlier = this.placed
+      .models()
+      .map(({ placeable }) => placeable)
+      .filter((placeable) => importedSha256(placeable.id) !== null);
+    const order = this.state.catalog;
+    return moduleUpdatedBy(fresh, earlier, (id) => order.findIndex((entry) => entry.id === id));
   }
 
-  private lookAlikeCopy(fresh: Placeable, credit: ModelCredit): NoReplaceView | null {
-    for (const { placeable } of this.placed.models()) {
-      const placed = placeable.credit;
-      if (placeable.id === fresh.id || placed === null || importedSha256(placeable.id) === null) {
-        continue;
-      }
-      const why = lookAlike(placed, credit);
-      if (why === null) continue;
-      return { item: placeable.id, label: placeable.label, why, placedAuthor: mainAuthor(placed) };
-    }
-    return null;
-  }
-
-  private olderCopies(fresh: Placeable): ReadonlyArray<PlacedModel> {
-    const credit = fresh.credit;
-    if (credit === null || importedSha256(fresh.id) === null) return NO_LIFTED;
+  private olderCopies(earlier: ReadonlyArray<string>): ReadonlyArray<PlacedModel> {
     return this.placed
       .models()
-      .filter(
-        ({ placeable }) =>
-          placeable.id !== fresh.id &&
-          importedSha256(placeable.id) !== null &&
-          placeable.credit !== null &&
-          sameFile(placeable.credit, credit),
-      )
+      .filter(({ placeable }) => earlier.includes(placeable.id))
       .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
+  }
+
+  private moduleUpdateOffer(item: string): ModuleUpdateView | null {
+    const refId = this.catalog.itemRefId(item);
+    const fresh = refId === null ? null : this.catalog.placeables()[refId];
+    if (!fresh || fresh.credit === null) return null;
+    const updated = this.moduleUpdatedBy(fresh);
+    if (updated === null) return null;
+    return {
+      item,
+      file: fresh.label,
+      earlier: updated.earlier,
+      earlierName: updated.earlierName,
+      earlierAuthor: updated.earlierAuthor,
+      match: updated.match,
+      copies: this.olderCopies(updated.earlier).length,
+      dismissed: false,
+      replaced: null,
+    };
+  }
+
+  private placedModelState(
+    before: EditorSnapshot,
+    patch: Partial<EditorSnapshot>,
+  ): Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> {
+    if (patch.placements === undefined && patch.moduleUpdate === undefined) return {};
+    const placedModels = placedModelCounts(this.placed.models(), before.placedModels);
+    const standing = patch.moduleUpdate === undefined ? before.moduleUpdate : patch.moduleUpdate;
+    const moduleUpdate = moduleUpdateNow(standing, placedModels);
+    return {
+      ...(placedModels === before.placedModels ? {} : { placedModels }),
+      ...(moduleUpdate === before.moduleUpdate ? {} : { moduleUpdate }),
+    };
+  }
+
+  dismissModuleUpdate(): void {
+    const standing = this.state.moduleUpdate;
+    if (standing !== null && !standing.dismissed) {
+      this.update({ moduleUpdate: { ...standing, dismissed: true } });
+    }
   }
 
   replacePlacedCopies(item: string, eventTimeMs: number): void {
     const fresh = this.importedPlaceable(item);
     if (fresh === null || fresh.credit === null) return;
-    const done = this.replaceCopies(this.olderCopies(fresh), fresh, eventTimeMs);
+    const standing = this.state.moduleUpdate;
+    const earlier =
+      standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
+    const done = this.replaceCopies(this.olderCopies(earlier), fresh, eventTimeMs);
+    if (done === null) return;
+    const name = standing?.item === item ? standing.earlierName : fresh.credit.name;
+    const replaced = { name, ...done };
+    const after = this.state.moduleUpdate;
+    if (after?.item === item) this.update({ moduleUpdate: { ...after, replaced } });
     const current = this.state.modelImport;
-    if (done === null || current?.item !== item) return;
-    const { replaces: _offered, ...report } = current;
-    const replaced = { name: fresh.credit.name, ...done };
-    this.update({ modelImport: { ...report, ...this.replaceOffer(fresh), replaced } });
+    if (current?.item !== item) return;
+    this.update({ modelImport: { ...current, replaced } });
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
@@ -5054,8 +5108,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (refused === null) return null;
     const { overlapped } = refused;
     if (overlapped === undefined) return refused.reason;
-    const { x, z } = overlapped.pose;
-    return `the new ${fresh.label} would overlap the ${overlapped.label} at ${studsAt(x, z)}`;
+    const beside = besideCopy(copy.handle, overlapped.pose);
+    return `the new version would overlap the ${overlapped.label} ${beside}`;
   }
 
   private async reportRealElements(placeable: Placeable): Promise<void> {
@@ -5074,7 +5128,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private recordReport(view: ModelImportView): void {
     if (view.item === null) return;
-    const { replaces: _offered, replaced: _done, outcome: _told, ...report } = view;
+    const { replaced: _done, outcome: _told, ...report } = view;
     const reports = new Map(this.state.importReports);
     reports.set(view.item, report);
     this.update({ importReports: reports });
@@ -5109,9 +5163,11 @@ export class Editor implements IEditor, IEditedWorld {
     modelImport: ModelImportView | null,
   ): void {
     const credits = this.state.credits;
+    const moduleUpdate = modelImport ? this.moduleUpdateOffer(item.id) : null;
     this.update({
       catalog: [...this.state.catalog, item],
       ...(modelImport ? { modelImport } : {}),
+      ...(moduleUpdate ? { moduleUpdate } : {}),
       studChecks: this.studChecks.size,
       ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
     });
@@ -6004,13 +6060,11 @@ export class Editor implements IEditor, IEditedWorld {
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
     const view = this.state.modelImport;
     const ours = view?.item === added.item ? view : undefined;
-    const noReplace = ours?.noReplace;
     const realSetUnread = ours?.realSetUnread;
     const listed = {
       kind: "added",
       file: file.name,
       item: added.item,
-      ...(noReplace === undefined ? {} : { noReplace }),
       ...(realSetUnread === undefined ? {} : { realSetUnread }),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
@@ -15807,6 +15861,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteIssues.length > 0) return noteIssues;
     this.update({
       placements: this.world.size,
+      moduleUpdate: null,
       studs: this.placed.studTotals(),
       ...this.unloadedState(),
       ...this.tracks.view(),
