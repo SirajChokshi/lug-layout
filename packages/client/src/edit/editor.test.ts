@@ -38953,19 +38953,61 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
   const raisedPillar = await importUserFile(
     editor,
     "my-raised-pillar.ldr",
-    brickStackFile("my-raised-pillar.ldr", 3),
+    userRoadFile("my-raised-pillar.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 3} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ...[-100, 100].flatMap((x) => [
+        `1 4 ${x} ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+        `1 4 ${x} ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+        `1 2 ${x} ${-NEXT_PLATES * PLATE_LDU - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ]),
+    ]),
   );
   await place(raisedPillar, 0, -12 * STUD);
+  const tallBrick = await importUserFile(
+    editor,
+    "my-tall-brick.ldr",
+    brickStackFile("my-tall-brick.ldr", 3),
+  );
+  await place(tallBrick, 12 * STUD, -12 * STUD);
   heights.choose(MIDDLE_PLATES);
   await chosen(editor, brick);
-  const onPillar = await seatAt(0, -12 * STUD);
+  const onPillar = await seatAt(12 * STUD, -12 * STUD);
+  await seatAt(0, -12 * STUD);
+  const seating = editor as unknown as {
+    connectorsNearRay(reachLdu: number): number;
+    seatSeen(placed: number, x16: number, y16: number, z16: number): boolean;
+    readonly framePlaced: ReadonlyArray<{ readonly placeable: { readonly label: string } }>;
+  };
+  const pillarSeat = () => {
+    const count = seating.connectorsNearRay(0);
+    const at = seating.framePlaced
+      .slice(0, count)
+      .findIndex((placed) => placed.placeable.label === "my-raised-pillar.ldr");
+    expect(seating.framePlaced.slice(0, count).map((placed) => placed.placeable.label)).toContain(
+      "my-raised-pillar.ldr",
+    );
+    if (at < 0) return false;
+    const top = (MIDDLE_PLATES + 3) * PLATE_LDU * 16;
+    return seating.seatSeen(at, 0, top, -12 * STUD * 16);
+  };
+  const pillarSeatOnItsLevel = pillarSeat();
   heights.choose(NEXT_PLATES);
-  const abovePillar = await seatAt(0, -12 * STUD);
+  await seatAt(0, -12 * STUD);
+  const pillarSeatAbove = pillarSeat();
+  const abovePillar = await seatAt(12 * STUD, -12 * STUD);
 
   expect(onFloor).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
   expect(floorEnd).toBeGreaterThan(floorDepth);
   expect(floorEnd).toBeLessThan(Number.POSITIVE_INFINITY);
   expect(onPillar).toEqual({ y: MIDDLE_PLATES + 3, joints: 8, refusal: null });
+  expect({ pillarSeatOnItsLevel, pillarSeatAbove }).toEqual({
+    pillarSeatOnItsLevel: true,
+    pillarSeatAbove: false,
+  });
   expect(abovePillar.joints).toBe(0);
   expect(abovePillar.refusal).not.toBeNull();
 }, 180_000);
