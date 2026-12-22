@@ -268,6 +268,7 @@ import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import { inheritedColorOf } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
 import { ldrawColorOf, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
@@ -11611,7 +11612,7 @@ export class Editor implements IEditor, IEditedWorld {
       coloursOf: (id) => {
         const { placeable, handle, box } = modelOf(id);
         return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
-          ldrawColorOf(colours, code === INHERIT_COLOR ? placeable.worldColor : code),
+          ldrawColorOf(colours, code === INHERIT_COLOR ? inheritedColorOf(placeable) : code),
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),

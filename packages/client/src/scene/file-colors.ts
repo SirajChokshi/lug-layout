@@ -6,6 +6,11 @@ export type FileColorCodes = ReadonlyMap<number, number>;
 
 export interface FileColored {
   readonly fileColorCodes?: FileColorCodes;
+  readonly inheritedColor?: number;
+}
+
+export function inheritedColorOf(placeable: { readonly worldColor: number } & FileColored): number {
+  return placeable.inheritedColor ?? placeable.worldColor;
 }
 
 const HEX_RADIX = 16;
