@@ -19,36 +19,48 @@ function services() {
   return { editor: container.get(EDITOR), layers: container.get(LAYER_SERVICE) };
 }
 
-function control(label: string): HTMLInputElement {
-  const input = screen.getByLabelText(label);
-  if (!(input instanceof HTMLInputElement)) throw new Error(`${label} is not an input`);
-  return input;
+function focusedField(): HTMLInputElement {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLInputElement)) throw new Error("no name field has focus");
+  return field;
 }
 
 function shownRows(root: HTMLElement): ReadonlyArray<string> {
-  return Array.from(root.querySelectorAll("tbody tr"), (row) => {
-    const [name, shown, locked, active] = Array.from(row.querySelectorAll("input"));
+  return Array.from(root.querySelectorAll("li.layer-row"), (row) => {
+    const name =
+      row.querySelector(".layer-name")?.textContent ??
+      row.querySelector("input")?.getAttribute("value") ??
+      "";
     const kind = row.querySelector(".layer-kind")?.textContent ?? "";
+    const [shown, locked] = Array.from(
+      row.querySelectorAll(".layer-toggle"),
+      (toggle) => toggle.getAttribute("aria-pressed") === "true",
+    );
     const flags = [
-      shown?.checked ? "shown" : "hidden",
-      locked?.checked ? "locked" : "open",
-      ...(active?.checked ? ["adds"] : []),
+      shown ? "shown" : "hidden",
+      locked ? "locked" : "open",
+      ...(row.hasAttribute("data-current") ? ["adds"] : []),
     ];
-    return `${name?.value ?? ""} (${kind}) ${flags.join(" ")}`;
+    return `${name} (${kind}) ${flags.join(" ")}`;
   });
 }
 
-function typed(label: string, name: string): HTMLInputElement {
-  const input = control(label);
-  act(() => input.focus());
-  fireEvent.change(input, { target: { value: name } });
-  return input;
+function click(name: string): void {
+  fireEvent.click(screen.getByRole("button", { name }));
 }
 
-function addLayer(name: string, kind: string): void {
-  fireEvent.change(screen.getByLabelText("New layer kind"), { target: { value: kind } });
-  fireEvent.change(control("New layer name"), { target: { value: name } });
-  fireEvent.submit(screen.getByRole("form", { name: "Add a layer" }));
+function named(name: string, how: "Enter" | "Escape"): HTMLInputElement {
+  const field = focusedField();
+  fireEvent.change(field, { target: { value: name } });
+  fireEvent.keyDown(field, { key: how });
+  return field;
+}
+
+function addLayer(kind: string, name: string | null): void {
+  click("Add a layer");
+  fireEvent.click(screen.getByRole("menuitem", { name: `${kind} layer` }));
+  if (name === null) fireEvent.keyDown(focusedField(), { key: "Escape" });
+  else named(name, "Enter");
 }
 
 it("lists layers top first, and adds, hides, locks, renames, reorders and picks where new parts go, each edit one undo step", () => {
@@ -64,19 +76,18 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
       revealed: 0,
     }),
   );
-  const glance = () => root.querySelector(".layers-glance")?.textContent;
+  const glance = () => root.querySelector(".inspector-section-glance")?.textContent;
   const opened = shownRows(root);
 
-  addLayer("", "notes");
-  addLayer("  Scenery ", "parts");
+  addLayer("Notes", null);
+  addLayer("Parts", "Scenery");
   const added = shownRows(root);
-  fireEvent.click(control("Show Scenery"));
-  fireEvent.click(control("Lock Parts"));
-  const renamed = control("Name of layer Notes 1");
-  fireEvent.change(renamed, { target: { value: "Club areas" } });
-  fireEvent.blur(renamed);
-  fireEvent.click(screen.getByRole("button", { name: "Move Parts up" }));
-  fireEvent.click(control("Add new parts to Parts"));
+  click("Show Scenery");
+  click("Lock Parts");
+  click("Rename Notes 1");
+  named("Club areas", "Enter");
+  click("Move Parts up");
+  click("Add new parts to Parts");
   const edited = { rows: shownRows(root), glance: glance(), active: layers.activeLayer() };
   const steps = editor.snapshot().history.undoDepth - depth;
   const lastStep = editor.snapshot().history.undoLabel;
@@ -98,7 +109,7 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
       glance: "3 layers · 1 hidden · 1 locked",
       active: 0,
     },
-    steps: 6,
+    steps: 7,
     lastStep: 'reorder layer "Parts"',
     undone: [
       "Scenery (Parts) hidden open",
@@ -163,19 +174,32 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
     steps: editor.snapshot().history.undoDepth - depth,
   });
 
-  const cancelled = typed("Name of layer Parts", "Track bed");
-  fireEvent.keyDown(cancelled, { key: "Escape" });
-  const afterEscape = state(cancelled);
-  const entered = typed("Name of layer Parts", "Track bed");
-  fireEvent.keyDown(entered, { key: "Enter" });
-  const afterEnter = state(entered);
-  const left = typed("Name of layer Track bed", "Scenery");
+  const label = () => screen.getByRole("button", { name: /^Add new parts to/u });
+  fireEvent.keyDown(label(), { key: "F2" });
+  const cancelled = named("Track bed", "Escape");
+  const afterEscape = { ...state(cancelled), labelFocused: document.activeElement === label() };
+  fireEvent.keyDown(label(), { key: "F2" });
+  const entered = named("Track bed", "Enter");
+  const afterEnter = { ...state(entered), labelFocused: document.activeElement === label() };
+  fireEvent.doubleClick(label());
+  const left = focusedField();
+  fireEvent.change(left, { target: { value: "Scenery" } });
   act(() => left.blur());
   const afterLeaving = state(left);
 
   expect({ afterEscape, afterEnter, afterLeaving }).toEqual({
-    afterEscape: { rows: ["Parts (Parts) shown open adds"], renaming: false, steps: 0 },
-    afterEnter: { rows: ["Track bed (Parts) shown open adds"], renaming: false, steps: 1 },
+    afterEscape: {
+      rows: ["Parts (Parts) shown open adds"],
+      renaming: false,
+      steps: 0,
+      labelFocused: true,
+    },
+    afterEnter: {
+      rows: ["Track bed (Parts) shown open adds"],
+      renaming: false,
+      steps: 1,
+      labelFocused: true,
+    },
     afterLeaving: { rows: ["Scenery (Parts) shown open adds"], renaming: false, steps: 2 },
   });
 });

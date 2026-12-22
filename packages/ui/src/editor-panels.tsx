@@ -31,6 +31,7 @@ import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
@@ -292,12 +293,14 @@ interface StudDraft {
 
 export function StudField({
   label,
+  axis,
   value,
   owner,
   disabled,
   onCommit,
 }: {
   readonly label: string;
+  readonly axis?: string;
   readonly value: number;
   readonly owner: string;
   readonly disabled: boolean;
@@ -316,9 +319,12 @@ export function StudField({
   };
   return (
     <label className="selection-field">
-      <span className="selection-field-label">{label}</span>
+      <span className="selection-field-label" aria-hidden="true">
+        {axis ?? label}
+      </span>
       <input
         type="number"
+        aria-label={label}
         step={1}
         value={typed ?? String(value)}
         disabled={disabled}
@@ -501,13 +507,28 @@ function selectionMeta(selection: SelectionView, size: string, items: string): s
 }
 
 function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly disabled: boolean }) {
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [library, setLibrary] = useState<KitLibrary>("personal");
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="selection-kit-open"
+        data-action="save-kit-open"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        Save as kit…
+      </button>
+    );
+  }
   const onSave = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     void editor.saveKit(name, library).then((file) => {
       if (!file) return;
       setName("");
+      setOpen(false);
       if (library === "club") {
         downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: "application/zip" }));
       }
@@ -515,9 +536,12 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   };
   return (
     <form
-      className="selection-actions selection-kit"
+      className="selection-kit"
       aria-label="Save selection as kit"
       onSubmit={onSave}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
     >
       <input
         type="text"
@@ -525,6 +549,7 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         maxLength={editor.worldNameMaxLength}
         placeholder="Kit name"
         aria-label="Kit name"
+        autoFocus
         disabled={disabled}
         onChange={(event) => setName(event.currentTarget.value)}
       />
@@ -537,8 +562,16 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
         <option value="personal">Personal</option>
         <option value="club">Club</option>
       </select>
-      <button type="submit" data-action="save-kit" disabled={disabled || name.trim() === ""}>
-        Save as kit
+      <button type="button" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+      <button
+        type="submit"
+        className="button-primary"
+        data-action="save-kit"
+        disabled={disabled || name.trim() === ""}
+      >
+        Save kit
       </button>
     </form>
   );
@@ -660,6 +693,11 @@ function throwText(levers: ReadonlyArray<Lever>): string {
   return levers[0] === "branching" ? "Throw to straight" : "Throw to branching";
 }
 
+const GROUPING: ReadonlyArray<{ readonly id: EditorActionId; readonly icon: IconName }> = [
+  { id: "group", icon: "group" },
+  { id: "ungroup", icon: "ungroup" },
+];
+
 export function SelectionPanel({
   editor,
   snapshot,
@@ -675,6 +713,7 @@ export function SelectionPanel({
   if (!selection) return null;
   const { primary, members, tally, movable, pivotStuds } = selection;
   const single = members.length === 1;
+  const placed = movable && primary.kind !== "child";
   const poseEditable = commandEnabled("nudge-right", snapshot, play);
   const height = lowestPlates(members);
   const action = (id: EditorActionId, enabled = commandEnabled(id, snapshot, play)) => ({
@@ -687,12 +726,32 @@ export function SelectionPanel({
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
     : primary.item;
   const grouping = groupingText(selection);
+  const groupActions = placed
+    ? GROUPING.filter(({ id }) => commandEnabled(id, snapshot, play))
+    : [];
   const levers = members.flatMap((member) =>
     member.kind === "track" && member.lever !== null ? [member.lever] : [],
   );
+  const takesOut = primary.kind === "child";
   return (
-    <section className="inspector selection-panel" aria-label="Selection">
-      <h2>Selection</h2>
+    <InspectorSection
+      title="Selection"
+      className="inspector selection-panel"
+      actions={
+        groupActions.length > 0
+          ? groupActions.map(({ id, icon }) => (
+              <ToolButton
+                key={id}
+                icon={icon}
+                label={commandSpec(id).title}
+                command={id}
+                data-action={id}
+                onClick={(event) => onEditorAction(id, event.timeStamp)}
+              />
+            ))
+          : undefined
+      }
+    >
       {primary.kind === "train" && single ? (
         <TrainFacts train={primary} />
       ) : primary.kind === "vehicle" ? (
@@ -733,58 +792,63 @@ export function SelectionPanel({
           disabled={snapshot.readOnly || snapshot.status !== "ready" || snapshot.gesture !== null}
         />
       )}
-      {movable && pivotStuds && primary.kind !== "child" && (
-        <>
-          <div className="selection-fields">
-            <StudField
-              label="X studs"
-              value={pivotStuds.x}
-              owner={owner}
-              disabled={!poseEditable}
-              onCommit={(x, time) => editor.moveSelectionTo(x, pivotStuds.z, time)}
-            />
-            <StudField
-              label="Z studs"
-              value={pivotStuds.z}
-              owner={owner}
-              disabled={!poseEditable}
-              onCommit={(z, time) => editor.moveSelectionTo(pivotStuds.x, z, time)}
-            />
-            <label className="selection-field">
-              <span className="selection-field-label">Height</span>
-              <output>
-                {height} plate{height === 1 ? "" : "s"}
-              </output>
-            </label>
+      {placed && pivotStuds && (
+        <div className="selection-properties">
+          <div className="property-row">
+            <span className="property-label">Position</span>
+            <div className="selection-position">
+              <StudField
+                label="X studs"
+                axis="X"
+                value={pivotStuds.x}
+                owner={owner}
+                disabled={!poseEditable}
+                onCommit={(x, time) => editor.moveSelectionTo(x, pivotStuds.z, time)}
+              />
+              <StudField
+                label="Z studs"
+                axis="Z"
+                value={pivotStuds.z}
+                owner={owner}
+                disabled={!poseEditable}
+                onCommit={(z, time) => editor.moveSelectionTo(pivotStuds.x, z, time)}
+              />
+            </div>
           </div>
-          <span className="selection-field-label" aria-hidden="true">
-            Rotation
-          </span>
-          <div className="selection-segment" role="group" aria-label="Rotation">
-            {single && primary.kind === "model" ? (
-              QUARTER_TURNS.map((rot) => (
-                <button
-                  key={rot}
-                  type="button"
-                  aria-pressed={primary.rot === rot}
-                  disabled={!poseEditable}
-                  onClick={(event) => editor.turnSelectedModelTo(rot, event.timeStamp)}
-                >
-                  {degrees(rot)}
-                </button>
-              ))
-            ) : (
-              <>
-                <button type="button" {...action("rotate-back", poseEditable)}>
-                  Turn back <kbd>{shortcutText("rotate-back")}</kbd>
-                </button>
-                <button type="button" {...action("rotate", poseEditable)}>
-                  Turn <kbd>{shortcutText("rotate")}</kbd>
-                </button>
-              </>
-            )}
+          <div className="property-row">
+            <span className="property-label">Height</span>
+            <output aria-label="Height">
+              {height} plate{height === 1 ? "" : "s"}
+            </output>
           </div>
-        </>
+          <div className="property-row" role="group" aria-label="Rotation">
+            <span className="property-label">Rotation</span>
+            <div className="segmented">
+              {single && primary.kind === "model" ? (
+                QUARTER_TURNS.map((rot) => (
+                  <button
+                    key={rot}
+                    type="button"
+                    aria-pressed={primary.rot === rot}
+                    disabled={!poseEditable}
+                    onClick={(event) => editor.turnSelectedModelTo(rot, event.timeStamp)}
+                  >
+                    {degrees(rot)}
+                  </button>
+                ))
+              ) : (
+                <>
+                  <button type="button" {...action("rotate-back", poseEditable)}>
+                    Turn back <kbd>{shortcutText("rotate-back")}</kbd>
+                  </button>
+                  <button type="button" {...action("rotate", poseEditable)}>
+                    Turn <kbd>{shortcutText("rotate")}</kbd>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {single && (primary.kind === "train" || primary.kind === "vehicle") && (
         <div className="selection-actions" role="group" aria-label="Train">
@@ -833,53 +897,29 @@ export function SelectionPanel({
           </button>
         </div>
       )}
-      <div className="selection-actions">
-        {movable && primary.kind !== "child" && (
-          <button type="button" {...action("copy")}>
-            Copy <kbd>{shortcutText("copy")}</kbd>
-          </button>
-        )}
-        <button type="button" {...action("focus")}>
-          Frame <kbd>{shortcutText("focus")}</kbd>
-        </button>
-        {levers.length > 0 && (
-          <button type="button" data-action="throw-switch" {...action("throw-switch")}>
-            {throwText(levers)}
-          </button>
-        )}
-        {primary.kind === "child" && (
-          <button
-            type="button"
-            data-action="take-out"
-            disabled={snapshot.readOnly || snapshot.takingOut !== null}
-            onClick={(event) => void editor.takeOutSelected(event.timeStamp)}
-          >
-            Take out
-          </button>
-        )}
-        <button
-          type="button"
-          className="selection-delete"
-          data-action="delete"
-          {...action("delete")}
-        >
-          {primary.kind === "vehicle" ? "Take out" : "Delete"}
-        </button>
-      </div>
-      {movable && primary.kind !== "child" && (
-        <div className="selection-actions" role="group" aria-label="Grouping">
-          <button type="button" data-action="group" {...action("group")}>
-            Group <kbd>{shortcutText("group")}</kbd>
-          </button>
-          <button type="button" data-action="ungroup" {...action("ungroup")}>
-            Ungroup <kbd>{shortcutText("ungroup")}</kbd>
-          </button>
+      {(levers.length > 0 || takesOut) && (
+        <div className="selection-actions">
+          {levers.length > 0 && (
+            <button type="button" data-action="throw-switch" {...action("throw-switch")}>
+              {throwText(levers)}
+            </button>
+          )}
+          {takesOut && (
+            <button
+              type="button"
+              data-action="take-out"
+              disabled={snapshot.readOnly || snapshot.takingOut !== null}
+              onClick={(event) => void editor.takeOutSelected(event.timeStamp)}
+            >
+              Take out
+            </button>
+          )}
         </div>
       )}
       {single && primary.kind === "model" && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
-      {movable && primary.kind !== "child" && (
+      {placed && (
         <KitSaver
           editor={editor}
           disabled={snapshot.status !== "ready" || snapshot.storageError !== null}
@@ -888,7 +928,7 @@ export function SelectionPanel({
       {single && (primary.kind === "model" || primary.kind === "child") && primary.assembly && (
         <AssemblyChildren editor={editor} assembly={primary.assembly} />
       )}
-    </section>
+    </InspectorSection>
   );
 }
 

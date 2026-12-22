@@ -40,7 +40,10 @@ async function unfoldedInColumn(page: Page): Promise<ReadonlyArray<string>> {
     );
     return [...shown]
       .filter((element) => !element.matches(folded))
-      .map((element) => element.classList[0] ?? element.tagName);
+      .map(
+        (element) =>
+          [...element.classList].find((name) => name !== "inspector-section") ?? element.tagName,
+      );
   }, FOLDED_HEADING);
 }
 
@@ -140,6 +143,9 @@ function clickLayersAndMeasureCanvas(folded: string): ColumnAfterClick {
       rect && rect.height > 0 && rect.top <= y && rect.bottom >= y ? rect.left : window.innerWidth,
     unfolded: [...shown]
       .filter((element) => !element.matches(folded))
-      .map((element) => element.classList[0] ?? element.tagName),
+      .map(
+        (element) =>
+          [...element.classList].find((name) => name !== "inspector-section") ?? element.tagName,
+      ),
   };
 }

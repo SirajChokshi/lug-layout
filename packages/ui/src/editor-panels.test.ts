@@ -167,8 +167,9 @@ function panelOffers() {
     rotations: screen
       .getAllByRole("button", { name: /^(?:\d+°$|Turn)/u })
       .map((button) => !button.hasAttribute("disabled")),
-    actions: [/^Copy/u, /^Frame/u, /^Delete/u, /^Group/u, /^Ungroup/u].map(
-      (name) => !screen.getByRole("button", { name }).hasAttribute("disabled"),
+    grouping: Array.from(
+      document.querySelectorAll(".inspector-section-actions [data-action]"),
+      (button) => button.getAttribute("data-action"),
     ),
   };
 }
@@ -272,37 +273,37 @@ it("offers the selection panel's position, rotation and grouping only when the a
     editable: {
       fields: [true, true],
       rotations: [true, true, true, true],
-      actions: [true, true, true, false, false],
+      grouping: [],
     },
     running: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [false, true, false, false, false],
+      grouping: [],
     },
     readOnly: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [true, true, false, false, false],
+      grouping: [],
     },
     dragging: {
       fields: [false, false],
       rotations: [false, false, false, false],
-      actions: [true, true, false, false, false],
+      grouping: [],
     },
     group: {
       fields: [true, true],
       rotations: [true, true],
-      actions: [true, true, true, true, false],
+      grouping: ["group"],
     },
     oneGroup: {
       fields: [true, true],
       rotations: [true, true],
-      actions: [true, true, true, false, true],
+      grouping: ["ungroup"],
     },
     groupDragging: {
       fields: [false, false],
       rotations: [false, false],
-      actions: [true, true, false, false, false],
+      grouping: [],
     },
   });
 });

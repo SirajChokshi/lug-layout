@@ -11,7 +11,10 @@ import {
   type NewLayerKind,
 } from "@brr/client";
 import type { Issue } from "@brr/schema/decode";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Icon } from "./icons/icon.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
+import { Menu } from "./menu.tsx";
 
 function useLayers(layers: ILayerService) {
   const subscribe = (listener: () => void) => layers.subscribe(listener);
@@ -22,31 +25,40 @@ function useLayers(layers: ILayerService) {
 
 interface LayerNameProps {
   readonly row: LayerRow;
-  readonly disabled: boolean;
   readonly onRename: (name: string) => void;
+  readonly onDone: (byKey: boolean) => void;
 }
 
-function LayerName({ row, disabled, onRename }: LayerNameProps) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const cancelled = useRef(false);
+function LayerName({ row, onRename, onDone }: LayerNameProps) {
+  const [draft, setDraft] = useState(row.name);
+  const ended = useRef<"cancel" | "key" | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
   return (
     <input
       type="text"
-      className="layer-name"
+      className="layer-name-field"
       aria-label={`Name of layer ${row.name}`}
       maxLength={LAYER_NAME_MAX_LENGTH}
-      disabled={disabled}
-      value={draft ?? row.name}
+      value={draft}
+      ref={field}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onBlur={() => {
-        const kept = cancelled.current;
-        cancelled.current = false;
-        setDraft(null);
-        if (!kept && draft !== null && draft.trim() !== "" && draft !== row.name) onRename(draft);
+        const how = ended.current;
+        if (how !== "cancel" && draft.trim() !== "" && draft !== row.name) onRename(draft);
+        onDone(how !== null);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") cancelled.current = true;
-        if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+        if (event.key === "Escape") ended.current = "cancel";
+        if (event.key === "Enter") ended.current = "key";
+        if (event.key === "Enter" || event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }
       }}
     />
   );
@@ -56,126 +68,108 @@ interface LayerRowViewProps {
   readonly row: LayerRow;
   readonly layers: ILayerService;
   readonly readOnly: boolean;
-  readonly activeGroup: string;
+  readonly renaming: boolean;
+  readonly onRenaming: (renaming: boolean) => void;
   readonly report: (issues: ReadonlyArray<Issue>) => void;
 }
 
-function LayerRowView({ row, layers, readOnly, activeGroup, report }: LayerRowViewProps) {
+function LayerRowView({ row, layers, readOnly, renaming, onRenaming, report }: LayerRowViewProps) {
+  const label = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (renaming || !refocus.current) return;
+    refocus.current = false;
+    label.current?.focus();
+  }, [renaming]);
+  const parts = row.kind === "parts";
   return (
-    <tr
+    <li
+      className="layer-row"
       data-layer={row.id}
       data-kind={row.kind}
       data-hidden={row.visible ? undefined : ""}
       data-locked={row.locked ? "" : undefined}
+      data-current={row.active ? "" : undefined}
     >
-      <td className="layer-label">
+      <button
+        type="button"
+        className="layer-toggle"
+        aria-label={`Show ${row.name}`}
+        aria-pressed={row.visible}
+        title={row.visible ? "Shown" : "Hidden"}
+        disabled={readOnly}
+        onClick={() => report(layers.setVisible(row.id, !row.visible))}
+      >
+        <Icon name={row.visible ? "eye" : "eye-off"} />
+      </button>
+      <button
+        type="button"
+        className="layer-toggle"
+        aria-label={`Lock ${row.name}`}
+        aria-pressed={row.locked}
+        title={row.locked ? "Locked" : "Unlocked"}
+        disabled={readOnly}
+        onClick={() => report(layers.setLocked(row.id, !row.locked))}
+      >
+        <Icon name={row.locked ? "lock" : "unlock"} />
+      </button>
+      {renaming ? (
         <LayerName
           row={row}
-          disabled={readOnly}
           onRename={(name) => report(layers.rename(row.id, name))}
+          onDone={(byKey) => {
+            refocus.current = byKey;
+            onRenaming(false);
+          }}
         />
-        <span className="layer-kind">{row.kindLabel}</span>
-      </td>
-      <td>
-        <input
-          type="checkbox"
-          aria-label={`Show ${row.name}`}
-          checked={row.visible}
+      ) : (
+        <button
+          ref={label}
+          type="button"
+          className="layer-label"
+          aria-label={parts ? `Add new parts to ${row.name}` : `Rename ${row.name}`}
+          aria-pressed={parts ? row.active : undefined}
+          aria-keyshortcuts="F2"
+          title={parts ? "Add new parts here. Double-click or F2 to rename" : "Rename"}
           disabled={readOnly}
-          onChange={(event) => report(layers.setVisible(row.id, event.currentTarget.checked))}
-        />
-      </td>
-      <td>
-        <input
-          type="checkbox"
-          aria-label={`Lock ${row.name}`}
-          checked={row.locked}
-          disabled={readOnly}
-          onChange={(event) => report(layers.setLocked(row.id, event.currentTarget.checked))}
-        />
-      </td>
-      <td>
-        {row.kind === "parts" && (
-          <input
-            type="radio"
-            name={activeGroup}
-            aria-label={`Add new parts to ${row.name}`}
-            checked={row.active}
-            disabled={readOnly}
-            onChange={() => report(layers.setActiveLayer(row.id))}
-          />
-        )}
-      </td>
-      <td className="layer-order">
+          onClick={() => {
+            if (!parts) onRenaming(true);
+            else if (!row.active) report(layers.setActiveLayer(row.id));
+          }}
+          onDoubleClick={() => onRenaming(true)}
+          onKeyDown={(event) => {
+            if (event.key !== "F2") return;
+            event.preventDefault();
+            onRenaming(true);
+          }}
+        >
+          <span className="layer-name">{row.name}</span>
+          <span className="layer-kind">{row.kindLabel}</span>
+        </button>
+      )}
+      <span className="layer-order">
         <button
           type="button"
+          className="layer-up"
           aria-label={`Move ${row.name} up`}
           title="Draw above the layer over it"
           disabled={readOnly || row.onTop}
           onClick={() => report(layers.move(row.id, row.position + 1))}
         >
-          ↑
+          <Icon name="chevron" />
         </button>
         <button
           type="button"
+          className="layer-down"
           aria-label={`Move ${row.name} down`}
           title="Draw below the layer under it"
           disabled={readOnly || row.atBottom}
           onClick={() => report(layers.move(row.id, row.position - 1))}
         >
-          ↓
+          <Icon name="chevron" />
         </button>
-      </td>
-    </tr>
-  );
-}
-
-interface AddLayerProps {
-  readonly layers: ILayerService;
-  readonly readOnly: boolean;
-  readonly report: (issues: ReadonlyArray<Issue>) => void;
-}
-
-function AddLayer({ layers, readOnly, report }: AddLayerProps) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<NewLayerKind>("parts");
-  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    const typed = name.trim();
-    const created = layers.create(typed === "" ? newLayerName(layers.table(), kind) : typed, kind);
-    report(created.ok ? [] : created.issues);
-    if (created.ok) setName("");
-  };
-  return (
-    <form className="layer-add" aria-label="Add a layer" onSubmit={onSubmit}>
-      <input
-        type="text"
-        aria-label="New layer name"
-        placeholder={newLayerName(layers.table(), kind)}
-        maxLength={LAYER_NAME_MAX_LENGTH}
-        value={name}
-        disabled={readOnly}
-        onChange={(event) => setName(event.currentTarget.value)}
-      />
-      <select
-        aria-label="New layer kind"
-        value={kind}
-        disabled={readOnly}
-        onChange={(event) => {
-          const chosen = NEW_LAYER_KINDS.find((option) => option === event.currentTarget.value);
-          if (chosen) setKind(chosen);
-        }}
-      >
-        {NEW_LAYER_KINDS.map((option) => (
-          <option key={option} value={option}>
-            {LAYER_KIND_LABELS[option]}
-          </option>
-        ))}
-      </select>
-      <button type="submit" disabled={readOnly}>
-        Add layer
-      </button>
-    </form>
+      </span>
+    </li>
   );
 }
 
@@ -198,8 +192,8 @@ export function LayersPanel({
 }: LayersPanelProps) {
   const { table, active } = useLayers(layers);
   const [issue, setIssue] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<number | null>(null);
   const panel = useRef<HTMLDetailsElement>(null);
-  const activeGroup = useId();
   useEffect(() => {
     if (revealed === 0) return;
     const element = panel.current;
@@ -207,44 +201,50 @@ export function LayersPanel({
     element?.querySelector("summary")?.focus();
   }, [revealed]);
   const report = (issues: ReadonlyArray<Issue>): void => setIssue(layerIssueText(issues));
+  const add = (kind: NewLayerKind): void => {
+    const created = layers.create(newLayerName(layers.table(), kind), kind);
+    report(created.ok ? [] : created.issues);
+    if (created.ok) setRenaming(created.value);
+  };
   return (
-    <details
+    <InspectorSection
       ref={panel}
+      title="Layers"
       className="layers-panel"
-      aria-label="Layers"
+      glance={layersGlance(table)}
       open={open}
-      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+      onOpenChange={onOpenChange}
+      actions={
+        readOnly ? undefined : (
+          <Menu
+            label="Add a layer"
+            trigger={{ title: "Add a layer", content: <Icon name="plus" /> }}
+            items={() =>
+              NEW_LAYER_KINDS.map((kind) => ({
+                action: `add-${kind}-layer`,
+                label: `${LAYER_KIND_LABELS[kind]} layer`,
+                onSelect: () => add(kind),
+              }))
+            }
+          />
+        )
+      }
     >
-      <summary>
-        <h2>Layers</h2>
-        <span className="layers-glance">{layersGlance(table)}</span>
-      </summary>
       {open && (
         <>
-          <table className="layer-table">
-            <thead>
-              <tr>
-                <th scope="col">Layer</th>
-                <th scope="col">Shown</th>
-                <th scope="col">Locked</th>
-                <th scope="col">Add to</th>
-                <th scope="col">Order</th>
-              </tr>
-            </thead>
-            <tbody>
-              {layerRows(table, active).map((row) => (
-                <LayerRowView
-                  key={row.id}
-                  row={row}
-                  layers={layers}
-                  readOnly={readOnly}
-                  activeGroup={activeGroup}
-                  report={report}
-                />
-              ))}
-            </tbody>
-          </table>
-          <AddLayer layers={layers} readOnly={readOnly} report={report} />
+          <ul className="layer-list" aria-label="Layers, top first">
+            {layerRows(table, active).map((row) => (
+              <LayerRowView
+                key={row.id}
+                row={row}
+                layers={layers}
+                readOnly={readOnly}
+                renaming={renaming === row.id}
+                onRenaming={(on) => setRenaming(on ? row.id : null)}
+                report={report}
+              />
+            ))}
+          </ul>
           {issue !== null && (
             <p className="layers-issue" role="alert">
               {issue}
@@ -259,6 +259,6 @@ export function LayersPanel({
           )}
         </>
       )}
-    </details>
+    </InspectorSection>
   );
 }
