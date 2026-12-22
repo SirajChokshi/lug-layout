@@ -1098,6 +1098,11 @@ const BESIDE_SHORTFALL: HeldShortfall = { kind: "beside" };
 const CURVED_SHORTFALL: HeldShortfall = { kind: "curved" };
 const RAMP_SHORTFALL: HeldShortfall = { kind: "ramp" };
 
+export type PieceSwap =
+  | { readonly kind: "swap"; readonly before: TrackPieceAt; readonly after: TrackPieceAt }
+  | { readonly kind: "unmatched"; readonly before: TrackPieceAt }
+  | { readonly kind: "kept"; readonly before: TrackPieceAt; readonly block: TrackBlock };
+
 export interface SwitchThrow {
   readonly change: TrackChange;
   readonly lever: Lever;
@@ -6501,6 +6506,80 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     return best;
+  }
+
+  swaps(
+    laid: number,
+    fresh: number,
+    held: (placement: number) => TrackBlock | null,
+  ): ReadonlyArray<PieceSwap> {
+    const placements: number[] = [];
+    for (let p = 0; p < this.layout.count; p++) {
+      if (this.layout.piece(p) === laid) placements.push(p);
+    }
+    const from = this.pieceByIndex(laid);
+    const to = this.pieceByIndex(fresh);
+    const before = placements.map((placement) => this.laidPiece(placement));
+    const composed = this.kernel().trackSwap({
+      freshEnds: to.def.connectors,
+      laidEnds: from.def.connectors,
+      laid: before,
+    });
+    const swaps = before.map((old, k): PieceSwap => {
+      const block = held(old.index);
+      if (block !== null) return { kind: "kept", before: old, block };
+      const at = composed[k] ?? null;
+      if (at === null) return { kind: "unmatched", before: old };
+      const kept = old.color === null ? null : this.brushColor(fresh, old.color);
+      return {
+        kind: "swap",
+        before: old,
+        after: {
+          ...old,
+          piece: fresh,
+          pose: pose16(zeta16(at.pose.position), at.pose.heading),
+          yPlates: at.yPlates,
+          rise: at.rise,
+          color: kept?.offered ? kept.color : null,
+        },
+      };
+    });
+    this.judgeSwaps(swaps);
+    return swaps;
+  }
+
+  private judgeSwaps(swaps: PieceSwap[]): void {
+    for (;;) {
+      const swapping = swaps.flatMap((swap) => (swap.kind === "swap" ? [swap] : []));
+      if (swapping.length === 0) return;
+      const blocks = new Map<number, TrackBlock>();
+      this.applyTrack({
+        lift: swapping.map((swap) => swap.before),
+        lay: swapping.map((swap) => swap.after),
+      });
+      try {
+        for (const { after } of swapping) {
+          const block = this.pieceBlock(
+            after.piece,
+            after.pose,
+            after.yPlates,
+            after.rise,
+            new Set([after.index]),
+          );
+          if (block !== null) blocks.set(after.index, block);
+        }
+      } finally {
+        this.applyTrack({
+          lift: swapping.map((swap) => swap.after),
+          lay: swapping.map((swap) => swap.before),
+        });
+      }
+      if (blocks.size === 0) return;
+      swaps.forEach((swap, k) => {
+        const block = swap.kind === "swap" ? blocks.get(swap.after.index) : undefined;
+        if (block !== undefined) swaps[k] = { kind: "kept", before: swap.before, block };
+      });
+    }
   }
 
   switchThrow(placement: number): SwitchThrow | null {

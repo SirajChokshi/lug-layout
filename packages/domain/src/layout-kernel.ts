@@ -349,6 +349,27 @@ export interface KernelLaidPiece {
 
 const LADDER_PIECE_WORDS = 2 + ZETA_COEFFICIENTS;
 
+export interface KernelLaidAt {
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
+export interface KernelSwap {
+  readonly freshEnds: ReadonlyArray<Pose16>;
+  readonly laidEnds: ReadonlyArray<Pose16>;
+  readonly laid: ReadonlyArray<KernelLaidAt>;
+}
+
+export interface KernelSwapped {
+  readonly pose: KernelZetaPose;
+  readonly yPlates: number;
+  readonly rise: number;
+}
+
+const SWAP_WORDS = 1 + NETWORK_POSE_WORDS + 2;
+const SWAPPED = 1;
+
 export interface KernelFitMiss {
   readonly aside: number;
   readonly along: number;
@@ -417,6 +438,7 @@ export interface LayoutExports {
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
+  readonly brr_layout_track_swap: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -567,6 +589,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
+  "brr_layout_track_swap",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -741,6 +764,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
+    brr_layout_track_swap: take("brr_layout_track_swap"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1765,6 +1789,54 @@ export class LayoutKernel {
       return {
         piece: ints[first] ?? 0,
         placement: { position, heading: ints[first + 1 + ZETA_COEFFICIENTS] ?? 0 },
+      };
+    });
+  }
+
+  trackSwap({ freshEnds, laidEnds, laid }: KernelSwap): ReadonlyArray<KernelSwapped | null> {
+    const words = new Uint32Array(
+      3 +
+        (freshEnds.length + laidEnds.length) * NETWORK_POSE_WORDS +
+        laid.length * (NETWORK_POSE_WORDS + 2),
+    );
+    let at = 0;
+    const putEnds = (ends: ReadonlyArray<Pose16>): void => {
+      words[at++] = ends.length;
+      for (const end of ends) {
+        writeNetworkPose(words, at, end);
+        at += NETWORK_POSE_WORDS;
+      }
+    };
+    putEnds(freshEnds);
+    putEnds(laidEnds);
+    words[at++] = laid.length;
+    for (const { pose, yPlates, rise } of laid) {
+      writeNetworkPose(words, at, pose);
+      at += NETWORK_POSE_WORDS;
+      words[at++] = yPlates;
+      words[at++] = rise;
+    }
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_swap(words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const unsigned = this.memoryWords();
+    return Array.from({ length: count }, (_, k) => {
+      const first = out + k * SWAP_WORDS;
+      if ((unsigned[first] ?? 0) !== SWAPPED) return null;
+      const position = Array.from({ length: ZETA_COEFFICIENTS }, (_unused, c) => {
+        const low = first + 1 + NETWORK_COEFFICIENT_WORDS * c;
+        return BigInt.asIntN(
+          NETWORK_COEFFICIENT_BITS,
+          (BigInt(unsigned[low + 1] ?? 0) << NETWORK_WORD_BITS) | BigInt(unsigned[low] ?? 0),
+        );
+      });
+      const headingAt = first + NETWORK_POSE_WORDS;
+      return {
+        pose: { position, heading: ints[headingAt] ?? 0 },
+        yPlates: ints[headingAt + 1] ?? 0,
+        rise: ints[headingAt + 2] ?? 0,
       };
     });
   }
