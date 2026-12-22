@@ -8433,6 +8433,15 @@ describe("replacing a module after the first attempt", () => {
     await place(seated.item, 1200, 0);
     editor.setPlacementMode("assist");
     editor.chooseItem(null);
+    const nestedSeat = await session.addFrameVariant(seated.item, [0, 0, 16], null);
+    if (nestedSeat.kind !== "added") throw new Error("the twice-seated copy wasn't made");
+    await vi.waitFor(() =>
+      expect(editor.snapshot().catalog.some((c) => c.id === nestedSeat.item)).toBe(true),
+    );
+    editor.setPlacementMode("precise");
+    await place(nestedSeat.item, 2000, 0);
+    editor.setPlacementMode("assist");
+    editor.chooseItem(null);
     const seatedBefore = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const next = await importUserFile(
       editor,
@@ -8459,6 +8468,7 @@ describe("replacing a module after the first attempt", () => {
       editor.replacePlacedCopies(next, 0);
       expect(editor.snapshot().placedModels.get(seated.item)).toBeUndefined();
       expect(editor.snapshot().placedModels.get(laterSeat.item)).toBeUndefined();
+      expect(editor.snapshot().placedModels.get(nestedSeat.item)).toBeUndefined();
     });
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
@@ -8530,19 +8540,19 @@ describe("replacing a module after the first attempt", () => {
     await editor.newWorld("Another world");
     const afterNewWorld = editor.snapshot().moduleUpdate;
 
-    expect(withSeated?.earlier).toContain(seated.item);
+    expect(withSeated?.earlier).toEqual(expect.arrayContaining([seated.item, nestedSeat.item]));
     expect({ earlier: afterLaterSeat?.earlier, copies: afterLaterSeat?.copies }).toEqual({
-      earlier: expect.arrayContaining([old, seated.item, laterSeat.item]),
-      copies: 4,
+      earlier: expect.arrayContaining([old, seated.item, laterSeat.item, nestedSeat.item]),
+      copies: 5,
     });
-    expect(newVariants.length).toBe(2);
+    expect(newVariants.length).toBe(3);
     expect(
       newVariants
         .map((variant) =>
           Array.from(frameOffsetSixteenths(variant?.credit ?? null) ?? []).join(","),
         )
         .toSorted(),
-    ).toEqual(["0,0,8", "8,0,0"]);
+    ).toEqual(["0,0,8", "8,0,0", "8,0,16"]);
     expect(seatedBefore.filter((frame) => !seatedAfter.includes(frame))).toEqual([]);
     expect(afterSmall).toEqual(expect.objectContaining({ dismissed: true }));
     expect({

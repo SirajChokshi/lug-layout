@@ -1389,7 +1389,10 @@ function withLaterCopies(
     if (standing.earlier.includes(id) || standing.declined.includes(id)) continue;
     if (later.includes(id) || declined.includes(id)) continue;
     if (!listed.has(id)) continue;
-    const source = listed.get(id) ?? id;
+    let source = listed.get(id) ?? id;
+    for (let up = listed.get(source); up !== undefined && up !== source; up = listed.get(source)) {
+      source = up;
+    }
     const sourceOrder = order.get(source) ?? catalog.length;
     if (
       source === standing.item ||
@@ -5128,8 +5131,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private frameSourceOf(fresh: Placeable): string | null {
-    const known = this.frameVariants.sourceOf(fresh.id);
-    if (known !== fresh.id) return known;
+    let known = fresh.id;
+    for (let next = this.frameVariants.sourceOf(known); next !== known;) {
+      known = next;
+      next = this.frameVariants.sourceOf(known);
+    }
+    if (known !== fresh.id) {
+      const refId = this.catalog.itemRefId(known);
+      const source = refId === null ? null : this.catalog.placeables()[refId];
+      return source && frameSourceTag(source.credit) !== null ? this.frameSourceOf(source) : known;
+    }
     if (pieceOfRef(fresh.id) !== null) return null;
     const tag = frameSourceTag(fresh.credit);
     if (tag === null) return fresh.id;

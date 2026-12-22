@@ -68,19 +68,37 @@ interface ModuleIdentity {
 
 const NO_SHIFT: readonly [number, number, number] = [0, 0, 0];
 
+function wrapperOf(section: ModelCredit["sections"][number] | undefined) {
+  return section !== undefined && WRAPPER_SECTION.test(section.name)
+    ? WRAPPER_TITLE.exec(section.title.trim())?.groups
+    : undefined;
+}
+
 function moduleIdentity(credit: ModelCredit): ModuleIdentity {
   const wrapper = credit.sections[0];
-  const wrapped =
-    wrapper !== undefined && WRAPPER_SECTION.test(wrapper.name)
-      ? WRAPPER_TITLE.exec(wrapper.title.trim())?.groups
-      : undefined;
+  const wrapped = wrapperOf(wrapper);
   if (wrapped !== undefined) {
-    const inner = credit.sections[1];
+    let depth = 1;
+    let source = wrapped["source"] ?? credit.name;
+    const shift: [number, number, number] = [
+      Number(wrapped["x"]),
+      Number(wrapped["y"]),
+      Number(wrapped["z"]),
+    ];
+    for (let inner = wrapperOf(credit.sections[depth]); inner !== undefined;) {
+      source = inner["source"] ?? source;
+      shift[0] += Number(inner["x"]);
+      shift[1] += Number(inner["y"]);
+      shift[2] += Number(inner["z"]);
+      depth++;
+      inner = wrapperOf(credit.sections[depth]);
+    }
+    const inner = credit.sections[depth];
     return {
-      name: wrapped["source"] ?? credit.name,
+      name: source,
       title: inner?.title.trim() ?? "",
       author: inner?.author.trim() ?? "",
-      shift: [Number(wrapped["x"]), Number(wrapped["y"]), Number(wrapped["z"])],
+      shift,
     };
   }
   const main = credit.sections.find((section) => section.name === credit.name) ?? wrapper;
@@ -93,9 +111,12 @@ function moduleIdentity(credit: ModelCredit): ModuleIdentity {
 }
 
 export function frameSourceTag(credit: ModelCredit | null): string | null {
-  const wrapper = credit?.sections[0];
-  if (wrapper === undefined) return null;
-  return WRAPPER_SECTION.exec(wrapper.name)?.groups?.["tag"] ?? null;
+  let tag: string | null = null;
+  for (const section of credit?.sections ?? []) {
+    if (wrapperOf(section) === undefined) break;
+    tag = WRAPPER_SECTION.exec(section.name)?.groups?.["tag"] ?? tag;
+  }
+  return tag;
 }
 
 export function frameOffsetSixteenths(credit: ModelCredit | null): Int32Array | null {
