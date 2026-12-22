@@ -139,17 +139,10 @@ pub fn handles(query: &Value) -> bool {
     lug_engine::part_facts().is_ok_and(|facts| facts.iter().any(|extension| extension.op() == op))
 }
 
-#[derive(Default)]
-pub struct Remembered {
-    library: String,
-    known: Value,
-}
-
 pub fn measure(
     query: &Value,
     library: &TrackingLibrary,
     baked: &RecordShelf,
-    remembered: &mut Remembered,
 ) -> Result<Value, String> {
     let facts = lug_engine::part_facts().map_err(|error| error.to_string())?;
     let parsed: FactsQuery =
@@ -166,18 +159,7 @@ pub fn measure(
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
     };
-    if remembered.library != library.key() {
-        *remembered = Remembered {
-            library: library.key().to_string(),
-            known: Value::Null,
-        };
-    }
-    let known = if parsed.known.is_null() {
-        Value::Null
-    } else {
-        extension.remember(&parsed.known, &remembered.known)
-    };
-    let mut ledger = extension.ledger(&known)?;
+    let mut ledger = extension.ledger(&parsed.known)?;
     let mut refused: Vec<Value> = Vec::new();
     let mut resolved: Vec<(FactsRequest, String)> = Vec::new();
     for part in parsed.parts {
@@ -233,9 +215,6 @@ pub fn measure(
         }
     }
     let mut result = ledger.finish();
-    if !known.is_null() && !library.has_requested() {
-        remembered.known = extension.remember(&known, &result);
-    }
     if let Some(object) = result.as_object_mut() {
         object.insert("refused".to_string(), Value::Array(refused));
     }

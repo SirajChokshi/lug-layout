@@ -37,11 +37,6 @@ impl TrackingLibrary {
         &self.key
     }
 
-    #[cfg(feature = "plugins")]
-    pub fn has_requested(&self) -> bool {
-        !self.requested.borrow().is_empty()
-    }
-
     pub fn take_requested(&self) -> Vec<String> {
         std::mem::take(&mut *self.requested.borrow_mut())
             .into_iter()

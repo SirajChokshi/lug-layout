@@ -29,6 +29,7 @@ import {
   SHADOW_LIBRARY_BASE_URL,
 } from "../tokens.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
+import { LearnedPierRequests } from "./learned-pier-requests.ts";
 
 export interface IModelImporter {
   importText(
@@ -93,6 +94,8 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
 
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
+  private readonly piers = new LearnedPierRequests();
+
   constructor(
     @inject(IMPORT_WORKER_POOL) private readonly workers: IImportWorkerPool,
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -238,7 +241,7 @@ export class WorkerModelImporter implements IModelImporter {
       colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
-      track: context.track,
+      track: this.piers.track(context.track),
     };
   }
 
@@ -249,7 +252,7 @@ export class WorkerModelImporter implements IModelImporter {
     onPlaced: PlacementListener | undefined,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
-    return this.workers.run(
+    const result = await this.workers.run(
       {
         bundleBaseUrl: this.bundleBase().href,
         connectorIndexes: context.connectorIndexes,
@@ -273,7 +276,13 @@ export class WorkerModelImporter implements IModelImporter {
         input,
       },
       transfer,
-      onPlaced,
+      onPlaced &&
+        ((placed) => {
+          this.piers.learn(placed.pierCourses);
+          onPlaced(placed);
+        }),
     );
+    this.piers.learn(result.pierCourses);
+    return result;
   }
 }

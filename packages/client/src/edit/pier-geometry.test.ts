@@ -257,10 +257,21 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     before: [{ label, parts: 3 }],
     after: [{ label, parts: 1 }],
   });
+  const abandoned = editor.importModelFile({
+    name: "my-abandoned-brick.mpd",
+    bytes: new TextEncoder().encode(tall.replaceAll("my-tall-brick.dat", "my-abandoned-brick.dat")),
+  });
+  await vi.waitFor(() => expect(editor.cancelImport()).toBe(true));
+  await abandoned.catch(() => false);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   await importTall("my-library-named-brick.mpd", "3001.dat");
   const mixed = await pier(PIER_PLATES + BRICK_PLATES);
   expect(mixed.map(({ heights }) => heights)).toEqual([[BRICK_LDU, TALL_BRICK_LDU]]);
-  expect(summary(await pier(2 * PIER_PLATES))).toEqual([
-    { label: `Track pier 2 x 4, ${2 * PIER_PLATES} plates`, parts: 2 },
+  expect(await pier(2 * PIER_PLATES)).toEqual([
+    {
+      label: `Track pier 2 x 4, ${2 * PIER_PLATES} plates`,
+      parts: 2,
+      heights: [TALL_BRICK_LDU, TALL_BRICK_LDU],
+    },
   ]);
 }, 120_000);

@@ -36,6 +36,7 @@ import {
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
+import { LearnedPierRequests } from "./learned-pier-requests.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -494,6 +495,7 @@ type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
 
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
+  private readonly piers = new LearnedPierRequests();
 
   async warmCompiler(): Promise<void> {}
 
@@ -692,9 +694,10 @@ export class InThreadModelImporter implements IModelImporter {
       colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
-      track: context.track,
+      track: this.piers.track(context.track),
       ...piece,
     });
+    this.piers.learn(result.pierCourses);
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }
 

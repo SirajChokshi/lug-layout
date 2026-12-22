@@ -68,7 +68,6 @@ pub struct Session {
     records_offered: bool,
     decoded_since_bake: f64,
     kept: Option<KeptBake>,
-    remembered: crate::facts::Remembered,
 }
 
 struct KeptBake {
@@ -222,8 +221,7 @@ impl Session {
                 } else {
                     &NO_RECORDS
                 };
-                let result =
-                    crate::facts::measure(query, &self.library, baked, &mut self.remembered);
+                let result = crate::facts::measure(query, &self.library, baked);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
                     return Ok(Reply::Need { paths });
