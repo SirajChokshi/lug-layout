@@ -374,6 +374,7 @@ export class HolePins implements IHolePins {
 
   uncarry(): void {
     this.carrying = false;
+    this.unstage();
   }
 
   private groupFor(model: FaceColumns): boolean {
@@ -387,12 +388,14 @@ export class HolePins implements IHolePins {
     this.unstage();
     const anchor = this.keyOf(kernel, group.anchor.model);
     if (anchor === null) return false;
-    kernel.placePart(GROUP_FRAME, anchor, group.anchor.pose);
-    group.members.forEach(({ model, pose }, index) => {
-      const key = this.keyOf(kernel, model);
-      if (key !== null) kernel.placePart(GROUP_MEMBERS_TOP - index, key, pose);
-    });
+    const keys = group.members.map(({ model }) => this.keyOf(kernel, model));
+    if (keys.some((key) => key === null)) return false;
     group.staged = kernel;
+    kernel.placePart(GROUP_FRAME, anchor, group.anchor.pose);
+    group.members.forEach(({ pose }, index) => {
+      const key = keys[index];
+      if (key !== null && key !== undefined) kernel.placePart(GROUP_MEMBERS_TOP - index, key, pose);
+    });
     return true;
   }
 

@@ -1816,7 +1816,7 @@ interface QueuedGroupCommit {
   readonly refused: string;
   readonly pivot: LatticePoint | null;
   readonly kitName: string | null;
-  readonly pins: ReadonlyArray<PlacementPose>;
+  readonly pinFrame: number | null;
 }
 
 interface GroupTrack {
@@ -1898,6 +1898,8 @@ interface RulerAnchor {
   readonly end: "from" | "to";
   readonly member: number;
 }
+
+type FramedGroup = GroupEdit & { readonly frameModel: number | null };
 
 interface HeldLanding {
   readonly layers: Pick<BlueBrickNotes, "layers" | "layerIds">;
@@ -4112,6 +4114,8 @@ export class Editor implements IEditor, IEditedWorld {
     readonly anchor: CarriedModel;
     readonly members: ReadonlyArray<CarriedModel>;
   } | null = null;
+  private readonly groupPins = new Set<PlacementRef>();
+  private awaitedTables: ReadonlyArray<ModelMember> | null = null;
   private pinDrop: (() => void) | null = null;
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
@@ -9163,9 +9167,9 @@ export class Editor implements IEditor, IEditedWorld {
     return offers;
   }
 
-  private carryGroup(held: HeldGroup | null): void {
+  private carryGroup(held: FramedGroup | null): void {
     const frame = held?.frameModel === null ? undefined : held?.models[held.frameModel];
-    if (!held || !frame) {
+    if (!held || !frame || !this.heldTablesLoaded(held)) {
       this.holePins.uncarry();
       return;
     }
@@ -9186,10 +9190,42 @@ export class Editor implements IEditor, IEditedWorld {
     this.holePins.carry(kept.anchor, kept.members);
   }
 
-  private groupPinOffers(held: HeldGroup, placement: GroupTargets): PinOffers {
+  private heldTablesLoaded(held: GroupEdit): boolean {
+    for (const member of held.models) {
+      if (!this.connectorTables.loaded(member.placeable)) return false;
+    }
+    return true;
+  }
+
+  private awaitHeldTables(held: GroupEdit): void {
+    if (this.awaitedTables === held.models) return;
+    this.awaitedTables = held.models;
+    const missing = held.models
+      .map((member) => member.placeable)
+      .filter((placeable) => !this.connectorTables.loaded(placeable));
+    Promise.all(missing.map((placeable) => this.connectorTables.load(placeable))).then(
+      () => {
+        this.awaitedTables = null;
+        this.search.bridgesChanged();
+        this.replayOrRehover();
+      },
+      (error: unknown) => {
+        this.update({ catalogError: errorText(error) });
+      },
+    );
+  }
+
+  private groupPinOffers(
+    held: FramedGroup,
+    placement: GroupTargets & Pick<GroupPlacement, "lifts">,
+  ): PinOffers {
     const frame = held.frameModel === null ? undefined : held.models[held.frameModel];
     const target = held.frameModel === null ? undefined : placement.modelPoses[held.frameModel];
     if (!frame || !target || held.landing !== null) return NO_PIN_OFFERS;
+    if (!this.heldTablesLoaded(held)) {
+      this.awaitHeldTables(held);
+      return PINS_STARTING;
+    }
     if (
       held.models.some((member) =>
         this.holePins.startingFor(this.connectedOf(member.placeable).technic),
@@ -9197,9 +9233,10 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return PINS_STARTING;
     }
-    const poses = placement.modelPoses
-      .map(({ x, z, yPlates, rot }) => `${x},${z},${yPlates},${rot}`)
-      .join(" ");
+    const poses = [
+      ...placement.modelPoses.map(({ x, z, yPlates, rot }) => `${x},${z},${yPlates},${rot}`),
+      ...(placement.lifts ?? []).map((model) => `lift ${model.id}`),
+    ].join(" ");
     const worldRevision = this.search.revision() - this.pinGateBumps;
     const known = this.groupPinMemo;
     if (
@@ -9212,7 +9249,11 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const pose = { x: target.x, z: target.z, yPlates: target.yPlates, rot: target.rot };
     const connected = this.connectedOf(frame.placeable);
-    const exempt = this.heldSearchIds(held.exempt);
+    const { lifts } = placement;
+    const exempt =
+      lifts && lifts.length > 0
+        ? this.searchIdsOf(new Set([...held.exempt, ...lifts]))
+        : this.heldSearchIds(held.exempt);
     const pairs = this.search.withdrawn(exempt, () => {
       this.carryGroup(held);
       try {
@@ -9245,7 +9286,7 @@ export class Editor implements IEditor, IEditedWorld {
     return offers;
   }
 
-  private dropPins(held: HeldGroup, placement: GroupPlacement): PinOffers {
+  private dropPins(held: FramedGroup, placement: GroupPlacement): PinOffers {
     return placement.refusal === null && !placement.waits
       ? this.groupPinOffers(held, placement)
       : NO_PIN_OFFERS;
@@ -9451,7 +9492,7 @@ export class Editor implements IEditor, IEditedWorld {
         null,
         gesture.kitName,
         droppedLeftOut(gesture, placement),
-        pins.seated,
+        gesture.frameModel,
       );
       return;
     }
@@ -12995,7 +13036,7 @@ export class Editor implements IEditor, IEditedWorld {
       moved,
       null,
       NO_LEFT_OUT,
-      pins.seated,
+      gesture.frameModel,
     );
   }
 
@@ -14411,8 +14452,20 @@ export class Editor implements IEditor, IEditedWorld {
     if (!queued) return;
     this.queuedGroup = null;
     if (!this.state.readOnly && !this.gesture) {
-      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pins } = queued;
+      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
       const placement = this.placeGroup(edit, targets, false);
+      const pins =
+        pinFrame === null
+          ? NO_PIN_OFFERS
+          : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
+      if (pins.waiting) {
+        this.pinDrop = () => {
+          this.queuedGroup = queued;
+          this.replayQueuedGroup();
+        };
+        return;
+      }
+      this.pinDrop = null;
       this.commitGroup(
         kind,
         edit,
@@ -14422,7 +14475,7 @@ export class Editor implements IEditor, IEditedWorld {
         pivot,
         kitName,
         NO_LEFT_OUT,
-        pins,
+        pinFrame,
       );
     }
     this.settleQueuedClick();
@@ -14863,12 +14916,12 @@ export class Editor implements IEditor, IEditedWorld {
     pivot: LatticePoint | null,
     kitName: string | null = null,
     leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT,
-    pins: ReadonlyArray<PlacementPose> = NO_PIN_POSES,
+    pinFrame: number | null = null,
   ): void {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
     if (placement.waits) {
-      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pins };
+      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame };
     } else {
       this.dropQueuedGroup();
     }
@@ -14902,6 +14955,10 @@ export class Editor implements IEditor, IEditedWorld {
       const tagged = this.asNewPlacement(to, group);
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
+    const pins =
+      pinFrame === null || placement.refusal !== null
+        ? NO_PIN_POSES
+        : this.groupPinOffers({ ...edit, frameModel: pinFrame }, placement).seated;
     const pinned = pins.map((pin) => ({
       placement: null,
       to: { ...pin, layer: edit.models[0]?.pose.layer ?? this.layers.activeLayer(), group },
@@ -14914,20 +14971,28 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.pieceLayers ?? null,
     );
     const consists = this.ridingRequests(edit, placement);
-    const view = this.show(
-      this.history.commit(
-        kind,
-        requests,
-        change,
-        null,
-        grouping,
-        leftOutChange,
-        consists,
-        landed?.document ?? null,
-      ),
-      eventTimeMs,
+    const applied = this.history.commit(
+      kind,
+      requests,
+      change,
+      null,
+      grouping,
+      leftOutChange,
+      consists,
+      landed?.document ?? null,
     );
-    const [moved, other] = view.added;
+    const view = this.show(applied, eventTimeMs);
+    const seatedPins = new Set(
+      applied.changes
+        .slice(applied.changes.length - pins.length)
+        .map((seated) => seated.placement),
+    );
+    for (const seated of seatedPins) this.groupPins.add(seated);
+    const members =
+      pins.length === 0
+        ? view.added
+        : view.added.filter((model) => !seatedPins.has(model.placement));
+    const [moved, other] = members;
     if (child && moved?.placeable === child.model.placeable && !other) {
       this.select([{ kind: "child", model: moved, node: child.node }], pivot);
       return;
@@ -14935,7 +15000,7 @@ export class Editor implements IEditor, IEditedWorld {
     const selectedTrains = edit.trains.flatMap(({ ref, selected }) =>
       selected && ref.handle ? [ref.handle] : [],
     );
-    this.select(restoredMembers(view.added, change, selectedTrains), pivot);
+    this.select(restoredMembers(members, change, selectedTrains), pivot);
   }
 
   private landedDocument(
@@ -15042,7 +15107,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
     const restored = restoredMembers(
-      reselected(added, edit, direction),
+      reselected(
+        added.filter((model) => !this.groupPins.has(model.placement)),
+        edit,
+        direction,
+      ),
       edit.track,
       addedTrains(edit),
     );

@@ -21146,14 +21146,21 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
   const dropped = posesOf(editor);
   const moved = editor.snapshot().history.undoDepth;
+  const afterDrop = selectedItems(editor);
   editor.undo(0);
   const undone = posesOf(editor);
+  const afterUndo = selectedItems(editor);
+  editor.redo(0);
+  const afterRedo = selectedItems(editor);
 
   const pin = dropped
     .find((line) => !line.startsWith(module) && !line.startsWith(grip))
     ?.split(" ")[0];
-  expect({ selected, hint, dropped, moved, undone }).toEqual({
+  expect({ selected, afterDrop, afterUndo, afterRedo, hint, dropped, moved, undone }).toEqual({
     selected: [grip, module].toSorted(),
+    afterDrop: [grip, module].toSorted(),
+    afterUndo: [grip, module].toSorted(),
+    afterRedo: [grip, module].toSorted(),
     hint: expect.stringContaining(`to join ${PIN_HOLE_MODULE}`),
     dropped: [
       `${module} 0,0 y0`,
