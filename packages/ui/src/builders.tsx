@@ -216,7 +216,7 @@ function LeftOutLots({
         <tbody>
           {view.leftOut.map((line) => (
             <tr key={`${line.kind} ${line.part} ${line.color}`}>
-              <td>{line.part}</td>
+              <td>{line.part.slice(line.part.lastIndexOf("/") + 1)}</td>
               <td>{LEFT_OUT_KINDS[line.kind]}</td>
               <td>{line.quantity}</td>
             </tr>
