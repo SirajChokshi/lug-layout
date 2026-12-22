@@ -1,3 +1,5 @@
+import { MM_PER_STUD } from "@brr/math";
+
 const ISO_5455_MANTISSAS = [1, 2, 5] as const;
 const DECADE = 10;
 const LARGEST_DENOMINATOR = 10_000;
@@ -25,8 +27,6 @@ export function largestFittingScale(fits: (denominator: number) => boolean): num
   }
   return LARGEST_DENOMINATOR;
 }
-
-import { MM_PER_STUD } from "@brr/math";
 
 const MIN_GRID_GAP_MM = 3;
 const MAJOR_GRID_STUDS = 8;
