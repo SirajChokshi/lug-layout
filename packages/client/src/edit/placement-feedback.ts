@@ -566,7 +566,9 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     lines.push(...trackLines(placement));
   } else {
     if (placement.lifts.length > 0) {
-      lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}`));
+      const refills = placement.refills ?? 0;
+      const around = refills > 0 ? ` and lays ${plates(refills)} around it` : "";
+      lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}${around}`));
     }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
