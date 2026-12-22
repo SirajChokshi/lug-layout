@@ -38,7 +38,7 @@ struct Candidate {
     order: u32,
 }
 
-const FIRST_TRIED_SLOTS: usize = 1 << 10;
+const TRIED_SLOTS: usize = 1 << 13;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contact {
@@ -68,7 +68,7 @@ impl Default for TriedMemo {
     fn default() -> TriedMemo {
         TriedMemo {
             generation: 1,
-            slots: vec![TRIED_EMPTY; FIRST_TRIED_SLOTS],
+            slots: vec![TRIED_EMPTY; TRIED_SLOTS],
             used: 0,
         }
     }
@@ -120,18 +120,13 @@ impl TriedMemo {
         self.slots[at].generation == self.generation
     }
 
-    fn insert(&mut self, at: usize, tried: Tried) {
+    fn insert(&mut self, at: usize, tried: Tried) -> bool {
+        if (self.used + 1) * 2 > self.slots.len() {
+            return false;
+        }
         self.slots[at] = tried;
         self.used += 1;
-        if self.used * 2 > self.slots.len() {
-            let grown = vec![TRIED_EMPTY; self.slots.len() * 2];
-            let old = std::mem::replace(&mut self.slots, grown);
-            let generation = self.generation;
-            for kept in old.into_iter().filter(|t| t.generation == generation) {
-                let to = self.find(kept.x, kept.z, kept.rot);
-                self.slots[to] = kept;
-            }
-        }
+        true
     }
 }
 
@@ -375,8 +370,11 @@ fn consider(
     };
     let contact = contact_with
         .is_some_and(|placed| keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z));
-    let mut at = scratch.tried.find(at_x, at_z, *rot);
-    if !scratch.tried.holds(at) {
+    let at = scratch.tried.find(at_x, at_z, *rot);
+    let mut remembered = scratch.tried.holds(at);
+    let tried = if remembered {
+        scratch.tried.slots[at]
+    } else {
         let y_ldu = heights.resting_y_ldu(at_x, at_z);
         let probe = RoadPlacement {
             id: -1,
@@ -396,10 +394,9 @@ fn consider(
             fit,
             contact: Contact::Unjudged,
         };
-        scratch.tried.insert(at, judged);
-        at = scratch.tried.find(at_x, at_z, *rot);
-    }
-    let tried = scratch.tried.slots[at];
+        remembered = scratch.tried.insert(at, judged);
+        judged
+    };
     let y_ldu = tried.y_ldu;
     let fit = match tried.fit {
         Some(fit) => Some(fit),
@@ -416,7 +413,9 @@ fn consider(
                     surface: Rc::clone(query.surface),
                 };
                 let met = network.clean_contact(&probe)?;
-                scratch.tried.slots[at].contact = met.map_or(Contact::Missed, Contact::Met);
+                if remembered {
+                    scratch.tried.slots[at].contact = met.map_or(Contact::Missed, Contact::Met);
+                }
                 met
             }
         },
