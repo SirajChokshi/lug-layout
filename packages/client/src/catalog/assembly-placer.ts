@@ -1,5 +1,7 @@
 import { inject, injectable } from "inversify";
 import type { IEditor } from "../edit/editor.ts";
+import { errorText } from "../edit/error-text.ts";
+import type { ModelFileOutcome } from "../edit/world-session.ts";
 import { EDITOR } from "../tokens.ts";
 import type { SetAssemblyView } from "./set-assemblies.ts";
 
@@ -33,7 +35,9 @@ export class AssemblyPlacer implements IAssemblyPlacer {
   async place(assembly: SetAssemblyView): Promise<boolean> {
     if (this.state.pending !== null) return false;
     this.set({ pending: assembly.item, refused: null });
-    const outcome = await this.editor.pickSetPiece(assembly.set, assembly.name);
+    const outcome = await this.editor
+      .pickSetPiece(assembly.set, assembly.name)
+      .catch((error: unknown): ModelFileOutcome => ({ kind: "refused", reason: errorText(error) }));
     this.set({
       pending: null,
       refused: outcome.kind === "refused" ? { item: assembly.item, reason: outcome.reason } : null,

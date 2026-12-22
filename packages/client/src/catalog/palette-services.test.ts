@@ -2070,6 +2070,23 @@ describe("parts library", () => {
   }, 120_000);
 });
 
+const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "2150-1": ["ldraw:73435"],
+};
+
+async function pinnedSetFile(
+  set: string,
+): Promise<{ readonly source: string; readonly bytes: Buffer }> {
+  const palette = decodedOrThrow(
+    decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+    "palette",
+  );
+  const model = palette.models.find((entry) => `omr:${entry.name}` === set);
+  if (!model) throw new Error(`the palette pins no ${set}`);
+  declareOutsideParts(`${model.name}.mpd`, PINNED_SET_OUTSIDE_PARTS[model.name] ?? []);
+  return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
+}
+
 describe("assemblies from a set", () => {
   it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and holds one as a piece of the set's own pinned file, listed as that assembly, with the set's file listed as the set and nothing under Your models", async () => {
     const { container, editor } = await startEditor((loading) => {
@@ -2086,16 +2103,9 @@ describe("assemblies from a set", () => {
       );
     const [first] = found;
     if (first === undefined) throw new Error("no assembly of 2150-1 matched");
-    const palette = decodedOrThrow(
-      decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
-      "palette",
-    );
-    const station = palette.models.find((model) => `omr:${model.name}` === first.set);
-    if (!station) throw new Error(`the palette pins no ${first.set}`);
-    declareOutsideParts(`${station.name}.mpd`, ["ldraw:73435"]);
-    const setFile = await readFile(new URL(station.file, PINNED_OMR));
+    const setFile = await pinnedSetFile(first.set);
     vi.stubGlobal("fetch", async (url: string) =>
-      url === station.source ? new Response(setFile) : new Response(null, { status: 404 }),
+      url === setFile.source ? new Response(setFile.bytes) : new Response(null, { status: 404 }),
     );
 
     const placed = await container.get(ASSEMBLY_PLACER).place(first);
@@ -2126,6 +2136,46 @@ describe("assemblies from a set", () => {
       parts: first.parts,
       yours: 0,
       wholeFileListedAs: [first.set],
+    });
+  }, 120_000);
+
+  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+    const { container } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig 2");
+    const [minifig] = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    if (minifig === undefined) throw new Error("no assembly of 2150-1 matched");
+    const setFile = await pinnedSetFile(minifig.set);
+    let arrivesWhole = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      if (arrivesWhole) return new Response(setFile.bytes);
+      return new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("connection reset")),
+        }),
+      );
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
+
+    const brokenOff = await placer.place(minifig);
+    const refused = placer.view();
+    arrivesWhole = true;
+    const placed = await placer.place(minifig);
+
+    expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
+      brokenOff: false,
+      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      placed: true,
+      after: { pending: null, refused: null },
     });
   }, 120_000);
 
