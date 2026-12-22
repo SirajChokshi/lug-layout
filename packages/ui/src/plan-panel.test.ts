@@ -72,15 +72,6 @@ function planChecks(): HTMLElement {
   return screen.getByRole("region", { name: / checks$/u });
 }
 
-function shownAndHeardVerdict(): { shown: string | null; heard: string | null } {
-  const active = document.querySelector(".checks-glance")?.textContent?.split(": ")[0];
-  const checks = screen.getByRole("region", { name: `${active} checks` });
-  return {
-    shown: `Plan rules: ${checks.closest("li")?.querySelector("[data-plan-verdict-text]")?.textContent}`,
-    heard: within(checks).getByRole("status").textContent,
-  };
-}
-
 function verdictText(): string | null | undefined {
   return document.querySelector("[data-plan-verdict-text]")?.textContent;
 }
@@ -597,7 +588,7 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const heard = () => within(checks).getByRole("status").textContent;
   const opened = heard();
   act(() => plans.updatePlan(planId, { roomWidthMm: 100 }));
-  const shown = `Plan rules: ${verdictText()}`;
+  const shown = `Plan 1 rules: ${verdictText()}`;
   const atOnce = heard();
   act(() => vi.advanceTimersByTime(999));
   const justBefore = heard();
@@ -607,11 +598,11 @@ it("repeats a changed verdict line as polite status once it has held for a secon
 
   const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: `Plan rules: Nothing to fix · ${notMade}`,
-    shown: `Plan rules: 1 error · ${notMade}`,
-    atOnce: `Plan rules: Nothing to fix · ${notMade}`,
-    justBefore: `Plan rules: Nothing to fix · ${notMade}`,
-    held: `Plan rules: 1 error · ${notMade}`,
+    opened: `Plan 1 rules: Nothing to fix · ${notMade}`,
+    shown: `Plan 1 rules: 1 error · ${notMade}`,
+    atOnce: `Plan 1 rules: Nothing to fix · ${notMade}`,
+    justBefore: `Plan 1 rules: Nothing to fix · ${notMade}`,
+    held: `Plan 1 rules: 1 error · ${notMade}`,
   });
 });
 
@@ -837,7 +828,7 @@ it("warns under Tables to get for a library table placed more often than the clu
   });
 });
 
-it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
+it("names each plan in its own Checks status, and says the active plan's verdict at once without the hold a change within one plan waits out", () => {
   vi.useFakeTimers();
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -852,17 +843,17 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   });
   plans.activatePlan(annex);
   renderPanel(container);
-  const onAnnex = shownAndHeardVerdict();
+  const statusOf = (name: string): string | null =>
+    within(screen.getByRole("region", { name: `${name} checks` })).getByRole("status").textContent;
+  const onAnnex = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
   act(() => plans.activatePlan(crowded));
-  const switched = shownAndHeardVerdict();
+  const switched = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
   vi.useRealTimers();
 
-  expect({ onAnnex, switched }).toEqual({
-    onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
-    switched: {
-      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
-    },
-  });
-  expect(onAnnex.shown).not.toBe(switched.shown);
+  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
+  const both = {
+    annex: `Annex rules: Nothing to fix · ${notMade}`,
+    plan1: `Plan 1 rules: 1 error · ${notMade}`,
+  };
+  expect({ onAnnex, switched }).toEqual({ onAnnex: both, switched: both });
 });

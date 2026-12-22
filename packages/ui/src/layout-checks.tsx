@@ -163,14 +163,15 @@ export function LayoutChecks({
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
             const verdict = planVerdict(plans, plan.id);
+            const tally = planTally(plans, plan.id);
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
                 <div className="layout-checks-plan-head">
                   <span
                     className={verdictClass(verdict)}
                     data-plan-verdict={verdict.kind}
-                    data-plan-errors={planTally(plans, plan.id).errors}
-                    data-plan-warnings={planTally(plans, plan.id).warnings}
+                    data-plan-errors={tally.errors}
+                    data-plan-warnings={tally.warnings}
                   >
                     <span data-plan-name>{plan.name}</span>:{" "}
                     <span data-plan-verdict-text>{planVerdictText(verdict)}</span>

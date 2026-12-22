@@ -13,7 +13,8 @@ import {
   type SizeUnit,
 } from "@brr/client";
 import type { EventRecordV2 } from "@brr/schema/world";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useFocusFirstField } from "./use-focus-first-field.ts";
 
 type FieldInput = "text" | "date" | "comment";
 
@@ -135,7 +136,7 @@ function EventForm({
   readonly onClose: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
-  useEffect(() => form.current?.querySelector("input")?.focus(), []);
+  useFocusFirstField(form, true);
   const stored = useStoredEvent(events);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [refused, setRefused] = useState(false);

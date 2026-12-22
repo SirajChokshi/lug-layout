@@ -69,6 +69,7 @@ import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
+import { useFocusFirstField } from "./use-focus-first-field.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
@@ -682,12 +683,6 @@ function placedText(type: TableType, placed: number | null): string {
 }
 
 type ReportIssues = (issues: Parameters<typeof issuesText>[0]) => void;
-
-function useFocusFirstField(form: RefObject<HTMLElement | null>, opened: boolean): void {
-  useEffect(() => {
-    if (opened) form.current?.querySelector<HTMLInputElement>("input")?.focus();
-  }, [form, opened]);
-}
 
 function TableTypeRow({
   editor,
@@ -1867,7 +1862,7 @@ export function PlanChecks({
   const seams = plans.seamTally(planId);
   const reason = planVerdictReason(verdict);
   const announced = useSettledText(
-    `Plan rules: ${planVerdictText(verdict)}`,
+    `${plan.name} rules: ${planVerdictText(verdict)}`,
     VERDICT_HOLD_MS,
     planId,
   );
