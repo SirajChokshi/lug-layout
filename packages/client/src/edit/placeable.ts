@@ -85,6 +85,7 @@ export interface Placeable {
   readonly credit: ModelCredit | null;
   readonly road: RoadSurface | null;
   readonly flatTopSixteenths: number | null;
+  readonly skippedRoadParts: number;
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
   readonly restTie: RestTie | null;
@@ -756,7 +757,7 @@ export function modelPlaceable(
       ? noStudsOffered(studs.count)
       : studLattice(partTransforms, parts, cover, studs.count);
   const placedCells = modelCells(cells, shift, name);
-  const { road, flatTopSixteenths } = roadCells(partTransforms, partBoxes, placedCells, parts);
+  const roadRead = roadCells(partTransforms, partBoxes, placedCells, parts);
   return {
     id,
     label,
@@ -778,8 +779,7 @@ export function modelPlaceable(
     seatOffset: [lattice.seatOffset[0], 0, lattice.seatOffset[1]],
     farModel,
     credit,
-    road,
-    flatTopSixteenths,
+    ...roadRead,
     slabBoxes: belowRestPlane(local, partBoxes, rest.dipLdu),
     glyph: model.glyph ?? null,
     restTie: rest.tie,
@@ -852,13 +852,13 @@ export function partPlaceable(
   };
   const offeredStuds = studLattice(partTransforms, parts, undefined, studs.count);
   const placedCells = partCells(part, shift);
-  const { road, flatTopSixteenths } = roadCells(partTransforms, partBoxes, placedCells, parts);
+  const roadRead = roadCells(partTransforms, partBoxes, placedCells, parts);
   return {
     id: partItemId(part.id, ldrawColor),
     label: `${partTitle(part.id, part.title)}, ${colorName}`,
     group: part.id,
     groupLabel: partTitle(part.id, part.title),
-    kind: road ? "road-plate" : "baseplate",
+    kind: roadRead.road ? "road-plate" : "baseplate",
     worldColor: ldrawColor,
     parts: local,
     partTransforms,
@@ -874,8 +874,7 @@ export function partPlaceable(
     seatOffset: NO_SEAT_OFFSET_3D,
     farModel: null,
     credit: null,
-    road,
-    flatTopSixteenths,
+    ...roadRead,
     slabBoxes: belowRestPlane(local, partBoxes, NO_DIP_LDU),
     glyph: part.glyph ?? null,
     restTie: null,

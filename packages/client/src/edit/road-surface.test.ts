@@ -195,8 +195,12 @@ describe("roadCells", () => {
       cells: ["f", ".", "."],
       studs: [[0, 24, -20]],
     });
-    expect(onePart(rounded)).toEqual({ road: null, flatTopSixteenths: PLATE * SIXTEENTHS_PER_LDU });
-    expect(onePart(slope)).toEqual({ road: null, flatTopSixteenths: null });
+    expect(onePart(rounded)).toEqual({
+      road: null,
+      flatTopSixteenths: PLATE * SIXTEENTHS_PER_LDU,
+      skippedRoadParts: 0,
+    });
+    expect(onePart(slope)).toEqual({ road: null, flatTopSixteenths: null, skippedRoadParts: 0 });
   });
 
   it("reads each instance of a model through its own quarter turn, and a tile on a plate owns the cells it covers at its own top", () => {
@@ -259,7 +263,7 @@ describe("roadCells", () => {
 
   it("presents no road for a part without a top surface record", () => {
     const unread = part("unread", { min: [-10, 0, -10], max: [10, TILE, 10], cells: null });
-    expect(onePart(unread)).toEqual({ road: null, flatTopSixteenths: null });
+    expect(onePart(unread)).toEqual({ road: null, flatTopSixteenths: null, skippedRoadParts: 0 });
   });
 
   it("gives a cell no part covers no top, so it holds no surface", () => {
@@ -300,7 +304,7 @@ describe("roadCells", () => {
     const grid = gridOf([-10, 0, -10], [10, TILE, 10]);
     const at = (y: number) => read([tile], [{ part: 0, transform: turned(0, [0, y, 0]) }], grid);
     expect([...(at(0.25).road?.topSixteenths ?? [])]).toEqual([(TILE + 0.25) * SIXTEENTHS_PER_LDU]);
-    expect(at(0.1)).toEqual({ road: null, flatTopSixteenths: null });
+    expect(at(0.1)).toEqual({ road: null, flatTopSixteenths: null, skippedRoadParts: 0 });
   });
 
   it("leaves a cell unread when a part over a flat tile reaches a height that doesn't identify, rather than round it to the tile's top", () => {
@@ -319,7 +323,11 @@ describe("roadCells", () => {
         grid,
       );
     expect(rowsOf(stacked([tile]).road)).toEqual(["R"]);
-    expect(stacked([tile, sliver])).toEqual({ road: null, flatTopSixteenths: null });
+    expect(stacked([tile, sliver])).toEqual({
+      road: null,
+      flatTopSixteenths: null,
+      skippedRoadParts: 0,
+    });
   });
 });
 

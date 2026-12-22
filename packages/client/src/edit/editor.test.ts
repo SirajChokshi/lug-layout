@@ -360,6 +360,8 @@ import {
   buildableAsPlanned,
   issueTallyText,
   planTally,
+  planVerdict as coverageVerdict,
+  planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -13561,15 +13563,18 @@ const USERS_STREET = [
   "1 15 0 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
 ];
 
-it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and no check not made yet is about roads", async () => {
+const MIRRORED_USERS_STREET = [
+  "1 72 0 0 0 -1 0 0 0 1 0 0 0 1 44336p04.dat",
+  ...USERS_STREET.slice(1),
+];
+
+async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const planId = oneTableRoom(plans);
-  const file = "my-street-with-a-car.ldr";
   const place = placer(editor, backend);
   await place(ROAD_STRAIGHT, 320, 320);
-  const street = await importUserFile(editor, file, userRoadFile(file, USERS_STREET));
-  await place(street, 320, 960);
+  await place(await importUserFile(editor, file, userRoadFile(file, parts)), 320, 960);
   const roadsJoin = () =>
     planCoverage(plans, planId).rules.find((rule) => rule.rule === "roadJoin");
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
@@ -13578,25 +13583,51 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
   await place(DUAL_CARRIAGEWAY, 320, 1600);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
   const wider = roadsJoin();
-
-  expect({
+  const { notMade } = planCoverage(plans, planId);
+  return {
     joinedMatching: matching.roads.joinedCells > 0 && matching.roads.mismatchedCells === 0,
     coverageMatching: matching.coverage,
     mismatchedWider: editor.snapshot().roads.mismatchedCells,
     coverageWider: wider?.coverage.kind,
     namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
-    roadChecksNotMade: planCoverage(plans, planId)
-      .notMade.filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
-      .map((row) => row.label),
-  }).toEqual({
+    notMade: notMade.length,
+    roadChecksNotMade: notMade
+      .filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
+      .map((row) => `${row.label} · ${row.scope?.text ?? ""}`),
+    verdict: planVerdictText(coverageVerdict(plans, planId)),
+  };
+}
+
+it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a street whose road plate is mirrored lists a road check not made yet", async () => {
+  const file = "my-street-with-a-car.ldr";
+  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
+
+  expect(await streetChecksOf(file, USERS_STREET)).toEqual({
     joinedMatching: true,
     coverageMatching: "ok",
     mismatchedWider: 4,
     coverageWider: "failing",
     namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    notMade: 2,
     roadChecksNotMade: [],
+    verdict: expect.stringContaining("2 checks not made yet"),
   });
-}, 120_000);
+
+  const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
+  expect({
+    ...mirrored,
+    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
+  }).toEqual({
+    joinedMatching: false,
+    coverageMatching: "notChecked",
+    mismatchedWider: 0,
+    coverageWider: "notChecked",
+    namedWider: [],
+    notMade: 3,
+    roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
+    verdict: true,
+  });
+}, 180_000);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",

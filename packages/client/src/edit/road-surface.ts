@@ -30,17 +30,9 @@ const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const HALF_CELL_SIXTEENTHS = CELL_SIXTEENTHS / 2;
 const IDENTIFIED_SIXTEENTHS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU * SIXTEENTHS_PER_LDU;
 const HEIGHT_ONLY = ALL_COORDINATES & ~coordinatesAcross(AXIS_POS_Y);
-const OWN_TOP_ONLY = 1;
-const SHARED_TOP = 2;
-const FLAT_CELL = "f";
-const POCKET_CELL = "p";
-const NOT_ROAD = 0;
-const FLAT_TOP = 1;
-const POCKET = 2;
-const Y_COLUMN = 1;
-const STUD_X = 3;
-const STUD_Y = 7;
-const STUD_Z = 11;
+const [OWN_TOP_ONLY, SHARED_TOP, NOT_ROAD, FLAT_TOP, POCKET] = [1, 2, 0, 1, 2];
+const [FLAT_CELL, POCKET_CELL] = ["f", "p"];
+const [Y_COLUMN, STUD_X, STUD_Y, STUD_Z] = [1, 3, 7, 11];
 
 const Z_AXIS_OF_QUARTER_TURN: ReadonlyMap<number, number> = new Map([
   [AXIS_POS_X, AXIS_POS_Z],
@@ -59,6 +51,7 @@ export interface SurfaceGrid {
 export interface RoadCells {
   readonly road: RoadSurface | null;
   readonly flatTopSixteenths: number | null;
+  readonly skippedRoadParts: number;
 }
 
 function identifiedSixteenths(ldu: number): number | null {
@@ -166,15 +159,13 @@ class SurfaceBuilder {
     const minZ = edgeSixteenths(partBoxes[b + BOX_MIN_Z] ?? 0, -1) - this.originZ;
     const maxZ = edgeSixteenths(partBoxes[b + BOX_MAX_Z] ?? 0, 1) - this.originZ;
     const fromColumn = Math.max(0, Math.ceil((minX - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS));
-    const toColumn = Math.min(
-      this.columns - 1,
-      Math.floor((maxX - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS),
-    );
+    const lastColumn = Math.floor((maxX - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS);
+    const lastRow = Math.floor((maxZ - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS);
     const fromRow = Math.max(0, Math.ceil((minZ - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS));
-    const toRow = Math.min(
-      this.rows - 1,
-      Math.floor((maxZ - HALF_CELL_SIXTEENTHS) / CELL_SIXTEENTHS),
-    );
+    const [toColumn, toRow] = [
+      Math.min(this.columns - 1, lastColumn),
+      Math.min(this.rows - 1, lastRow),
+    ];
     for (let row = fromRow; row <= toRow; row++) {
       for (let column = fromColumn; column <= toColumn; column++) {
         visit(row * this.columns + column);
@@ -190,8 +181,17 @@ class SurfaceBuilder {
     return row * this.columns + column;
   }
 
+  skippedRoadParts = 0;
+
   readTopSurface(instance: number, transform: Float64Array, surface: PartTopSurface): void {
-    if (!uprightQuarterTurn(transform)) return;
+    if (!uprightQuarterTurn(transform)) {
+      const roadRows = surface.cells.filter(
+        (r) => r.includes(FLAT_CELL) || r.includes(POCKET_CELL),
+      );
+      if (roadRows.length > 0 && identifyDirection(transform, 0, 1, 0) === AXIS_POS_Y)
+        this.skippedRoadParts++;
+      return;
+    }
     const instanceTop = this.instanceTop[instance] ?? NO_TOP;
     if (instanceTop === NO_TOP) return;
     const [columns, rows] = surface.size;
@@ -233,12 +233,8 @@ class SurfaceBuilder {
       const sy = m[o + STUD_Y] ?? 0;
       const sz = m[o + STUD_Z] ?? 0;
       if (identifyPoint(transform, sx, sy, sz, ALL_COORDINATES, this.point)) {
-        this.placeStud(
-          instanceTop,
-          this.point.sixteenths[0] ?? 0,
-          this.point.sixteenths[1] ?? 0,
-          this.point.sixteenths[2] ?? 0,
-        );
+        const [px = 0, py = 0, pz = 0] = this.point.sixteenths;
+        this.placeStud(instanceTop, px, py, pz);
       } else {
         this.blockAround(transform, sx, sy, sz);
       }
@@ -256,7 +252,7 @@ class SurfaceBuilder {
     for (let row = Math.max(0, nearRow - 1); row <= Math.min(this.rows - 1, nearRow + 1); row++) {
       for (
         let column = Math.max(0, nearColumn - 1);
-        column <= Math.min(this.columns - 1, nearColumn + 1);
+        column <= nearColumn + 1 && column < this.columns;
         column++
       ) {
         const dx = x - (this.originX + column * CELL_SIXTEENTHS + HALF_CELL_SIXTEENTHS);
@@ -312,18 +308,14 @@ class SurfaceBuilder {
     );
   }
 
-  private isPlanCorner(cell: number): boolean {
-    const column = cell % this.columns;
-    const row = Math.floor(cell / this.columns);
-    return (column === 0 || column === this.columns - 1) && (row === 0 || row === this.rows - 1);
-  }
-
   flatTop(): number | null {
     const first = this.top[0] ?? NO_TOP;
     if (first === NO_TOP || !this.flat.includes(1)) return null;
     for (let cell = 0; cell < this.top.length; cell++) {
       if (this.top[cell] !== first || this.covered[cell] === 0) return null;
-      if (this.flat[cell] !== 1 && !this.isPlanCorner(cell)) return null;
+      const [c, r] = [cell % this.columns, Math.floor(cell / this.columns)];
+      const corner = (c === 0 || c === this.columns - 1) && (r === 0 || r === this.rows - 1);
+      if (this.flat[cell] !== 1 && !corner) return null;
     }
     return first;
   }
@@ -370,5 +362,9 @@ export function roadCells(
     const part = parts[instances.partIndex[i] ?? 0];
     if (part) builder.readStuds(i, transformOf(instances, i), part);
   }
-  return { road: builder.surface(), flatTopSixteenths: builder.flatTop() };
+  return {
+    road: builder.surface(),
+    flatTopSixteenths: builder.flatTop(),
+    skippedRoadParts: builder.skippedRoadParts,
+  };
 }
