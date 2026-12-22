@@ -18,6 +18,7 @@ const ACCEPTED = 0;
 const OVERLAP_FROM = 9;
 const OVERLAP_TO = 18;
 const PARITY_TIMEOUT_MS = 600_000;
+const FLUSHED_SEARCHES = 2;
 
 type RecordedCheck = readonly [string, unknown, unknown, ReadonlyArray<unknown>];
 
@@ -104,6 +105,7 @@ it(
       (scene) => scene.searches,
     );
     let flushed = 0;
+    const unflush: string[] = [];
     const matched = answers.map((scene, s) => ({
       ...scene,
       searches: scene.searches.map((search, k) => {
@@ -112,11 +114,13 @@ it(
         if (!was || JSON.stringify(now[3]) === JSON.stringify(was[3])) return search;
         if (!flushedBeside(now[1], now[3], was[3])) return search;
         flushed++;
+        if (scene.flush[k] !== true) unflush.push(`scene ${s} search ${k}`);
         return [now[0], now[1], now[2], was[3]] as unknown as typeof search;
       }),
     }));
     expect(answersText(matched)).toBe(recorded);
-    expect(flushed).toBeGreaterThan(0);
+    expect(unflush).toEqual([]);
+    expect(flushed).toBe(FLUSHED_SEARCHES);
     expect(answers.flatMap((scene) => scene.probed)).toEqual(recordedChecks);
   },
   PARITY_TIMEOUT_MS,

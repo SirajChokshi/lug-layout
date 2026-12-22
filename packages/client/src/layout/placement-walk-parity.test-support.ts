@@ -13,9 +13,11 @@ import {
   PARITY_SCENES,
   TABLE_Y_PLATES,
   bodyNamed,
+  neighboursOf,
   placedScene,
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
+import { flushBeside, type Neighbour } from "./flush-oracle.test-support.ts";
 
 export type Stepper = (search: IPlacementSearch, ticket: number, budget: number) => SearchStep;
 
@@ -24,6 +26,7 @@ export const WHOLE = -1;
 export interface WalkAnswers {
   readonly scene: string;
   readonly walks: ReadonlyArray<unknown>;
+  readonly flush?: ReadonlyArray<boolean>;
 }
 
 interface Aim {
@@ -188,7 +191,8 @@ function walkAim(
   editedBody: PlacementBody,
   out: PlacementChoice,
   stepper: Stepper,
-): unknown {
+  neighbours: ReadonlyArray<Neighbour>,
+): [unknown, boolean] {
   const { search } = placed;
   const body = bodyNamed(placed, aim.held);
   const during = <T>(run: () => T): T =>
@@ -205,8 +209,19 @@ function walkAim(
       steps.push([budget, step, choiceWords(out)]);
     }
   }
+  const around = search.has(EDITED_ID)
+    ? [...neighbours, { body: editedBody, pose: EDITED_AT }]
+    : neighbours;
+  const flush = flushBeside(
+    body,
+    { x: out.x, z: out.z, yPlates: out.yPlates, rot: out.rot },
+    around,
+  );
   if (search.has(EDITED_ID)) search.remove(EDITED_ID);
-  return [aim.held, aim.window, aim.moving, aim.withheld, aim.budgets, aim.edited, begun, steps];
+  return [
+    [aim.held, aim.window, aim.moving, aim.withheld, aim.budgets, aim.edited, begun, steps],
+    flush,
+  ];
 }
 
 async function sceneWalks(
@@ -218,9 +233,20 @@ async function sceneWalks(
   const editedBody = bodyNamed(placed, scene.held[0] ?? "");
   const out = placementChoice();
   const walks = aimsOf(scene, placed.ids, random).map((aim) =>
-    walkAim(placed, aim, editedBody, out, stepper),
+    walkAim(
+      placed,
+      aim,
+      editedBody,
+      out,
+      stepper,
+      neighboursOf(scene, placed, [aim.moving, ...aim.withheld]),
+    ),
   );
-  return { scene: scene.name, walks };
+  return {
+    scene: scene.name,
+    walks: walks.map(([walk]) => walk),
+    flush: walks.map(([, flush]) => flush),
+  };
 }
 
 export async function walkAnswers(stepper: Stepper): Promise<WalkAnswers[]> {
@@ -230,5 +256,9 @@ export async function walkAnswers(stepper: Stepper): Promise<WalkAnswers[]> {
 }
 
 export function walksText(answers: ReadonlyArray<WalkAnswers>): string {
-  return JSON.stringify(answers, null, 1);
+  return JSON.stringify(
+    answers.map(({ scene, walks }) => ({ scene, walks })),
+    null,
+    1,
+  );
 }

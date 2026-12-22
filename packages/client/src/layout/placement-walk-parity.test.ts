@@ -8,6 +8,7 @@ const RECORDED = new URL(
   import.meta.url,
 );
 const PARITY_TIMEOUT_MS = 600_000;
+const FLUSHED_WALKS = 4;
 
 interface Window {
   readonly x: number;
@@ -60,8 +61,13 @@ function flushedBeside(window: Window, now: ReadonlyArray<unknown>, was: Readonl
 function withoutFlush(
   recorded: ReadonlyArray<WalkAnswers>,
   answered: ReadonlyArray<WalkAnswers>,
-): { readonly flushed: number; readonly answers: WalkAnswers[] } {
+): {
+  readonly flushed: number;
+  readonly unflush: ReadonlyArray<string>;
+  readonly answers: WalkAnswers[];
+} {
   let flushed = 0;
+  const unflush: string[] = [];
   const answers = answered.map((scene, s) => ({
     scene: scene.scene,
     walks: scene.walks.map((entry, w) => {
@@ -74,11 +80,12 @@ function withoutFlush(
       if (JSON.stringify(step[2]) === JSON.stringify(before[2])) return entry;
       if (!flushedBeside(now.window, step[2], before[2])) return entry;
       flushed++;
+      if (scene.flush?.[w] !== true) unflush.push(`${scene.scene} walk ${w}`);
       const steps = now.steps.map((kept, k) => (k === last ? [kept[0], kept[1], before[2]] : kept));
       return (entry as unknown[]).map((field, k) => (k === 7 ? steps : field));
     }),
   }));
-  return { flushed, answers };
+  return { flushed, unflush, answers };
 }
 
 it(
@@ -90,9 +97,10 @@ it(
     const answers = await walkAnswers((search, ticket, budget) =>
       search.step(ticket, budget === WHOLE ? Number.POSITIVE_INFINITY : budget),
     );
-    const { flushed, answers: matched } = withoutFlush(recorded, answers);
+    const { flushed, unflush, answers: matched } = withoutFlush(recorded, answers);
     expect(matched).toEqual(recorded);
-    expect(flushed).toBeGreaterThan(0);
+    expect(unflush).toEqual([]);
+    expect(flushed).toBe(FLUSHED_WALKS);
   },
   PARITY_TIMEOUT_MS,
 );
