@@ -28290,6 +28290,85 @@ it("fills what smaller plates and an earlier offset plate leave on a table, and 
   expect(editor.snapshot().lastFill?.placed).toBe(0);
 }, 120_000);
 
+it.each([
+  { wide: 40, deep: 40 },
+  { wide: 40, deep: 8 },
+])(
+  "covers a $wide × $deep-stud table whose strips leave a corner no single smaller plate fills",
+  async ({ wide, deep }) => {
+    const { editor, catalog, container } = await startEditor([]);
+    const table = { minX: 0, minZ: 0, maxX: wide * STUD_LDU, maxZ: deep * STUD_LDU };
+    container.get(PLAN_SERVICE).drawTable(table);
+    await chosen(editor, BASEPLATE);
+
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+    expect(tableCover(editor, catalog, [table])).toMatchObject({ bare: 0, doubled: 0, outside: 0 });
+    expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(0);
+  },
+  120_000,
+);
+
+it("says how many studs stay bare on a 35 × 32-stud table whose 3-stud strip no baseplate fits", async () => {
+  const { editor, container } = await startEditor([]);
+  container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 0, minZ: 0, maxX: 35 * STUD_LDU, maxZ: 32 * STUD_LDU });
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const { title, detail } = toolHints(editor.snapshot());
+
+  expect({ title, detail }).toEqual({
+    title: expect.stringMatching(/^Filled 1 × 3811 /u),
+    detail: `${3 * 32} studs left bare`,
+  });
+}, 120_000);
+
+it("fills a table's strips with a builder's own smaller baseplate from an imported file", async () => {
+  const { editor, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const table = { minX: 0, minZ: 0, maxX: 32 * STUD_LDU, maxZ: 48 * STUD_LDU };
+  container.get(PLAN_SERVICE).drawTable(table);
+  const half = new TextEncoder().encode(
+    [
+      "0 my-half-baseplate.ldr",
+      "0 Name: my-half-baseplate.ldr",
+      "0 Author: lug-layout test",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3857.dat",
+      "",
+    ].join("\n"),
+  );
+  await editor.importModelFile({ name: "my-half-baseplate.ldr", bytes: half });
+  const own = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, own);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(tableCover(editor, catalog, [table])).toMatchObject({
+    bare: 0,
+    doubled: 0,
+    refs: [BASEPLATE, own].toSorted(),
+  });
+}, 120_000);
+
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";
   const { editor, catalog, container } = await startEditor([], new BundleDirectoryFetcher(), [

@@ -15,6 +15,7 @@ mod solver;
 mod sparse;
 mod state;
 mod support;
+mod tiling;
 #[cfg(feature = "track")]
 mod track;
 mod volumes;

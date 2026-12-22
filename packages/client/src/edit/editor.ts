@@ -95,8 +95,10 @@ import {
   type PlacementContents,
   type PlacementPose,
   type PlacementRegion,
+  TILING_TILE_WORDS,
   type LduRect,
   type PlacementRequest,
+  type TilingCover,
   type PlateHeights,
   type RoadEdgeSegment,
   type RoadJoinReport,
@@ -681,9 +683,7 @@ import {
   DEFAULT_FILL_GRID_STUDS,
   MAX_FILL_TILES,
   OWN_SIZE_FILL_STUDS,
-  TableGround,
   nextFillGrid,
-  turnedFrame,
   type FillAnchor,
   type FillView,
 } from "./fill-tool.ts";
@@ -884,38 +884,53 @@ export interface FillResult {
 }
 
 const QUARTER_TURN_COUNT = 4;
-const SETTLED_LOAD: Promise<void> = Promise.resolve();
+const TILING_ROUNDS = 8;
 
-interface LeftoverPlate {
+interface TilingPlate {
   readonly refId: number;
   readonly placeable: Placeable;
   readonly rot: number;
-  readonly frame: ReturnType<typeof turnedFrame>;
   readonly wide: number;
   readonly deep: number;
-}
-
-interface TableLeftovers {
-  readonly tables: ReadonlyArray<LduRect>;
-  readonly stock: ReadonlyArray<LeftoverPlate>;
-}
-
-interface LeftoverFill {
-  readonly requests: PlacementRequest[];
-  readonly held: number;
-  readonly other: number;
-  readonly bareStuds: number;
+  readonly offsetX: number;
+  readonly offsetZ: number;
+  readonly preference: number;
 }
 
 function isGroundPlate(placeable: Placeable): boolean {
   const { cells } = placeable;
-  if (placeable.road !== null || placeable.flatTopSixteenths === null) return false;
+  if (placeable.road !== null || placeable.cells.heightPlates > THINNEST_PLATES) return false;
   if (placeable.parts.count !== 1 || cells.width < 1 || cells.depth < 1) return false;
   return cells.footprintCells === cells.width * cells.depth;
 }
 
-function sameGroundHeight(a: Placeable, b: Placeable): boolean {
-  return a.flatTopSixteenths === b.flatTopSixteenths;
+function tilingPlate(
+  refId: number,
+  placeable: Placeable,
+  rot: number,
+  preference: number,
+): TilingPlate {
+  const { cellX0, cellZ0, width, depth } = placeable.cells;
+  const turned = posedBox(
+    {
+      min: [cellX0 * STUD_LDU, 0, cellZ0 * STUD_LDU],
+      max: [(cellX0 + width) * STUD_LDU, 0, (cellZ0 + depth) * STUD_LDU],
+    },
+    0,
+    0,
+    0,
+    rot,
+  );
+  return {
+    refId,
+    placeable,
+    rot,
+    wide: Math.round((turned.maxX - turned.minX) / STUD_LDU),
+    deep: Math.round((turned.maxZ - turned.minZ) / STUD_LDU),
+    offsetX: -turned.minX + 0,
+    offsetZ: -turned.minZ + 0,
+    preference,
+  };
 }
 
 export interface FillLeftovers {
@@ -3681,8 +3696,8 @@ export class Editor implements IEditor, IEditedWorld {
   private placed: PlacedChunks;
   private active: Placeable | null = null;
   private activeRefId = -1;
-  private readonly leftoverLoads = new Map<number, Promise<void>>();
-  private leftoverFillWaiting = false;
+  private readonly tableCover: TilingCover = { bare: 0, tiles: new Int32Array(0) };
+  private fillAwaited = false;
   private readonly selection = new Selection();
   private readonly movedEnds = new MovedTrackEnds();
   private readonly grouping = new GroupSelection({
@@ -6996,7 +7011,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (placeable) {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
-      if (isGroundPlate(placeable)) void this.unloadedLeftovers(placeable);
+      this.prepareRefill(placeable);
     }
     this.active = placeable;
     this.activeRefId = placeable && refId !== null ? refId : -1;
@@ -7827,6 +7842,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private refillLoaded(): void {
+    if (this.fillAwaited) {
+      this.fillAwaited = false;
+      this.fillTables(performance.now());
+    }
     if (!this.refillAwaited) return;
     this.refillAwaited = false;
     const gesture = this.gesture;
@@ -11349,105 +11368,37 @@ export class Editor implements IEditor, IEditedWorld {
     if (!fill || !placeable || this.state.readOnly || this.state.mode !== "place") return;
     if (planId === null || fill.drafting) return;
     const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
-    const stock = this.leftoverStock(placeable);
-    if (stock === null) return;
-    fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
-    this.commitFill(fill, placeable, eventTimeMs, stock.length > 0 ? { tables, stock } : null);
-  }
-
-  private unloadedLeftovers(held: Placeable): Promise<void> | null {
-    const color = this.groundColor(held);
-    const pending: Promise<void>[] = [];
-    for (const entry of this.state.catalog) {
-      if (entry.kind !== "baseplate" || entry.parts !== 1 || entry.color?.code !== color) continue;
-      const refId = this.catalog.itemRefId(entry.id);
-      if (refId === null) continue;
-      const placeable = this.catalog.placeables()[refId] ?? null;
-      if (placeable && this.connectorTables.loaded(placeable)) continue;
-      const known = this.leftoverLoads.get(refId);
-      if (known === SETTLED_LOAD) continue;
-      if (known) {
-        pending.push(known);
-        continue;
-      }
-      const loading = this.loadLeftover(refId).finally(() =>
-        this.leftoverLoads.set(refId, SETTLED_LOAD),
-      );
-      loading.catch(() => undefined);
-      this.leftoverLoads.set(refId, loading);
-      pending.push(loading);
+    const plates = this.tablePlates(placeable);
+    if (plates === null) return;
+    if (plates.length > 0) {
+      this.commitTableFill(tables, plates, placeable, eventTimeMs);
+      return;
     }
-    return pending.length > 0 ? Promise.allSettled(pending).then(() => undefined) : null;
+    fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    this.commitFill(fill, placeable, eventTimeMs);
   }
 
-  private groundColor(placeable: Placeable): number {
-    const index = placeable.parts.colorIndex[0];
-    return placeable.parts.count === 1 && index !== undefined
-      ? this.catalog.colors().codeAt(index)
-      : placeable.worldColor;
-  }
-
-  private async loadLeftover(refId: number): Promise<void> {
-    const placeable = this.catalog.placeables()[refId] ?? (await this.catalog.load(refId));
-    await this.connectorTables.load(placeable);
-  }
-
-  private leftoverStock(held: Placeable): ReadonlyArray<LeftoverPlate> | null {
+  private tablePlates(held: Placeable): ReadonlyArray<TilingPlate> | null {
     if (this.state.fillGridStuds !== OWN_SIZE_FILL_STUDS || !isGroundPlate(held)) return [];
-    const loading = this.unloadedLeftovers(held);
-    if (loading) {
-      if (this.leftoverFillWaiting) return null;
-      this.leftoverFillWaiting = true;
-      const heldId = held.id;
-      void loading.then(() => {
-        this.leftoverFillWaiting = false;
-        if (this.active?.id === heldId && this.state.mode === "place") {
-          this.fillTables(performance.now());
-        }
-      });
+    const gathered = this.refillPlatesOf(held);
+    if (gathered === null) {
+      this.fillAwaited = true;
       return null;
     }
-    const color = this.groundColor(held);
-    const stock: LeftoverPlate[] = [];
-    const seen = new Set<string>();
-    const add = (refId: number, placeable: Placeable) => {
+    const plates: TilingPlate[] = [];
+    const add = (refId: number, placeable: Placeable, rank: number) => {
       for (const turn of [0, 1]) {
         const rot = (this.ghostRot + turn) % QUARTER_TURN_COUNT;
-        const frame = turnedFrame(placeable.cells, rot, STUD_LDU);
-        const wide = frame.pitchX / STUD_LDU;
-        const deep = frame.pitchZ / STUD_LDU;
-        const key = `${wide}x${deep}`;
-        if (seen.has(key)) continue;
-        if (turn === 1 && wide === deep) continue;
-        seen.add(key);
-        stock.push({ refId, placeable, rot, frame, wide, deep });
+        plates.push(tilingPlate(refId, placeable, rot, rank + turn));
       }
     };
-    add(this.activeRefId, held);
-    const placeables = this.catalog.placeables();
-    for (const entry of this.state.catalog) {
-      if (entry.kind !== "baseplate" || entry.parts !== 1) continue;
-      const refId = this.catalog.itemRefId(entry.id);
-      if (refId === null || refId === this.activeRefId) continue;
-      const placeable = placeables[refId] ?? null;
-      if (!placeable || !this.connectorTables.loaded(placeable)) continue;
-      if (placeable.worldColor !== color) continue;
-      if (!isGroundPlate(placeable) || !sameGroundHeight(placeable, held)) continue;
-      add(refId, placeable);
+    add(this.activeRefId, held, 0);
+    for (const placeable of gathered.placeables) {
+      const refId = this.catalog.itemRefId(placeable.id);
+      if (refId === null || refId === this.activeRefId || !isGroundPlate(placeable)) continue;
+      add(refId, placeable, importedSha256(placeable.id) === null ? 4 : 2);
     }
-    const heldArea = held.cells.width * held.cells.depth;
-    const heldSide = Math.max(held.cells.width, held.cells.depth);
-    return stock
-      .filter(
-        (plate) =>
-          plate.wide * plate.deep <= heldArea && Math.max(plate.wide, plate.deep) <= heldSide,
-      )
-      .toSorted(
-        (a, b) =>
-          b.wide * b.deep - a.wide * a.deep ||
-          Number(a.refId !== this.activeRefId) - Number(b.refId !== this.activeRefId) ||
-          Number(a.rot !== this.ghostRot) - Number(b.rot !== this.ghostRot),
-      );
+    return plates;
   }
 
   private fillDragStart(ndcX: number, ndcY: number): boolean {
@@ -11531,100 +11482,143 @@ export class Editor implements IEditor, IEditedWorld {
     else this.placeGhost();
   }
 
-  private leftoverRequests(
-    fill: FillTool,
-    placeable: Placeable,
-    leftovers: TableLeftovers,
-    layer: number,
-  ): LeftoverFill {
-    const heldFrame = turnedFrame(placeable.cells, this.ghostRot, STUD_LDU);
-    const requests: PlacementRequest[] = [];
-    const grounds = leftovers.tables.map((table) => new TableGround(table));
-    const models = this.placed.models();
-    let held = 0;
-    let other = 0;
-    let bareStuds = 0;
-    for (const ground of grounds) {
-      for (let m = 0; m < models.length; m++) {
-        const model = models[m];
-        if (!model) continue;
-        const box = model.box;
-        if (model.handle.yPlates > RESTS_ON_TABLE_Y_PLATES + 1) continue;
-        ground.block(box.minX, box.minZ, box.maxX, box.maxZ);
-      }
-      for (let tile = 0; tile < fill.laid; tile++) {
-        if (fill.stateOf(tile) === "refused") continue;
-        const x = fill.xAt(tile) - heldFrame.offsetX;
-        const z = fill.zAt(tile) - heldFrame.offsetZ;
-        ground.block(x, z, x + heldFrame.pitchX, z + heldFrame.pitchZ);
-      }
-      for (let row = 0; row < ground.rows; row++) {
-        for (let column = 0; column < ground.columns; column++) {
-          if (!ground.isFree(column, row)) continue;
-          if (fill.laid + requests.length >= MAX_FILL_TILES) {
-            ground.take(column, row, 1, 1);
-            bareStuds++;
-            continue;
-          }
-          const chosen = this.leftoverAt(ground, leftovers.stock, column, row);
-          if (!chosen) {
-            ground.take(column, row, 1, 1);
-            bareStuds++;
-            continue;
-          }
-          const { plate, yPlates } = chosen;
-          ground.take(column, row, plate.wide, plate.deep);
-          requests.push({
-            placement: null,
-            to: {
-              refId: plate.refId,
-              colorId: plate.placeable.worldColor,
-              x: ground.minX + column * STUD_LDU + plate.frame.offsetX,
-              z: ground.minZ + row * STUD_LDU + plate.frame.offsetZ,
-              yPlates,
-              rot: plate.rot,
-              layer,
-              group: null,
-            },
-          });
-          if (plate.refId === this.activeRefId) held++;
-          else other++;
-        }
-      }
-    }
-    return { requests, held, other, bareStuds };
-  }
-
-  private leftoverAt(
-    ground: TableGround,
-    stock: ReadonlyArray<LeftoverPlate>,
-    column: number,
-    row: number,
-  ): { readonly plate: LeftoverPlate; readonly yPlates: number } | null {
-    for (const plate of stock) {
-      if (!ground.fits(column, row, plate.wide, plate.deep)) continue;
-      const x = ground.minX + column * STUD_LDU + plate.frame.offsetX;
-      const z = ground.minZ + row * STUD_LDU + plate.frame.offsetZ;
-      const check = this.checkPlacement(
-        plate.placeable,
-        x,
-        z,
-        plate.rot,
-        this.downRayAt(x, z),
-        this.placedRoads,
-      );
-      if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) continue;
-      return { plate, yPlates: check.yPlates };
-    }
-    return null;
-  }
-
-  private commitFill(
-    fill: FillTool,
-    placeable: Placeable,
+  private commitTableFill(
+    tables: ReadonlyArray<LduRect>,
+    plates: ReadonlyArray<TilingPlate>,
+    held: Placeable,
     eventTimeMs: number,
-    leftovers: TableLeftovers | null = null,
   ): void {
+    const kernel = this.layoutKernel.kernel;
+    const layerReason = this.layers.activeLayerReason();
+    if (!kernel || layerReason !== null) {
+      const why = layerReason ?? explained(layoutModuleError(this.layoutKernel.status));
+      this.update({
+        fillDraft: null,
+        lastFill: {
+          item: held.id,
+          placed: 0,
+          refused: 0,
+          alreadyThere: 0,
+          reason: reasonLine(why),
+        },
+      });
+      reportRefused(this.outcomes, FILL, why);
+      return;
+    }
+    const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
+    const blocked: number[] = [];
+    for (const model of this.placed.models()) {
+      if (model.handle.yPlates > RESTS_ON_TABLE_Y_PLATES + 1) continue;
+      const { minX, minZ, maxX, maxZ } = model.box;
+      blocked.push(minX, minZ, maxX, maxZ);
+    }
+    const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
+    const layer = this.layers.activeLayer();
+    const cover = this.tableCover;
+    let requests: PlacementRequest[] = [];
+    let heldCount = 0;
+    let other = 0;
+    let refused = 0;
+    let cause: Reason | null = null;
+    let refusal: string | null = null;
+    for (let round = 0; round < TILING_ROUNDS; round++) {
+      kernel.tilingFill(
+        {
+          held: [held.cells.width, held.cells.depth],
+          regions,
+          blocked,
+          plates: sizes,
+          limit: MAX_FILL_TILES,
+        },
+        cover,
+      );
+      requests = [];
+      heldCount = 0;
+      other = 0;
+      refused = 0;
+      const rejects: number[] = [];
+      for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
+        const plate = plates[cover.tiles[t] ?? -1];
+        if (!plate) continue;
+        const x = (cover.tiles[t + 1] ?? 0) + plate.offsetX;
+        const z = (cover.tiles[t + 2] ?? 0) + plate.offsetZ;
+        const check = this.checkPlacement(
+          plate.placeable,
+          x,
+          z,
+          plate.rot,
+          this.downRayAt(x, z),
+          this.placedRoads,
+        );
+        if (placementRefused(check, "refused") || check.yPlates !== RESTS_ON_TABLE_Y_PLATES) {
+          refused++;
+          if (refusal === null) {
+            const why = placementRefusal(check, "refused");
+            cause =
+              why !== null && typeof why !== "string"
+                ? ledBy(why, memberSubject(plate.placeable.label))
+                : null;
+            refusal = cause
+              ? reasonText(cause)
+              : typeof why === "string"
+                ? why
+                : "it doesn't fit there";
+          }
+          const left = x - plate.offsetX;
+          const top = z - plate.offsetZ;
+          rejects.push(left, top, left + plate.wide * STUD_LDU, top + plate.deep * STUD_LDU);
+          continue;
+        }
+        if (plate.refId === this.activeRefId) heldCount++;
+        else other++;
+        requests.push({
+          placement: null,
+          to: {
+            refId: plate.refId,
+            colorId: plate.placeable.worldColor,
+            x,
+            z,
+            yPlates: check.yPlates,
+            rot: plate.rot,
+            layer,
+            group: null,
+          },
+        });
+      }
+      if (rejects.length === 0) break;
+      for (const word of rejects) blocked.push(word);
+    }
+    const there = this.platesAlreadyOn(tables);
+    const result: FillResult = {
+      item: held.id,
+      placed: requests.length,
+      refused,
+      alreadyThere: there,
+      reason:
+        requests.length === 0 && there === 0
+          ? (refusal ?? `No whole ${held.label} fits there.`)
+          : refusal,
+      leftovers: { held: heldCount, other, bareStuds: cover.bare },
+    };
+    const extra = fillSkips(result, cause);
+    if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
+    else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    this.update({ fillDraft: null, lastFill: result });
+  }
+
+  private platesAlreadyOn(tables: ReadonlyArray<LduRect>): number {
+    let there = 0;
+    for (const model of this.placed.models()) {
+      if (!isGroundPlate(model.placeable) || model.handle.yPlates !== RESTS_ON_TABLE_Y_PLATES)
+        continue;
+      const { minX, minZ, maxX, maxZ } = model.box;
+      if (tables.some((t) => minX >= t.minX && maxX <= t.maxX && minZ >= t.minZ && maxZ <= t.maxZ))
+        there++;
+    }
+    return there;
+  }
+
+  private commitFill(fill: FillTool, placeable: Placeable, eventTimeMs: number): void {
     if (fill.overLimit) {
       const reason = `${fill.wanted.toLocaleString("en")} tiles is too many for one fill (at most ${MAX_FILL_TILES.toLocaleString("en")})`;
       fill.cancel();
@@ -11654,31 +11648,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const layer = this.layers.activeLayer();
     const requests = fill.requests(this.activeRefId, placeable.worldColor, this.ghostRot, layer);
-    const rest = leftovers ? this.leftoverRequests(fill, placeable, leftovers, layer) : null;
-    for (const request of rest?.requests ?? []) requests.push(request);
-    const covered = rest !== null && rest.bareStuds === 0;
     const result: FillResult = {
       item: placeable.id,
       placed: requests.length,
-      refused: covered ? 0 : fill.refused,
+      refused: fill.refused,
       alreadyThere: fill.alreadyThere,
-      reason: covered
-        ? null
-        : fill.laid === 0 && rest?.requests.length === 0
-          ? `No whole ${placeable.label} fits there.`
-          : refusal,
-      ...(rest
-        ? {
-            leftovers: {
-              held: rest.held + (requests.length - rest.requests.length),
-              other: rest.other,
-              bareStuds: rest.bareStuds,
-            },
-          }
-        : {}),
+      reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
     };
     fill.cancel();
-    const extra = fillSkips(result, covered ? null : cause);
+    const extra = fillSkips(result, cause);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
     else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
