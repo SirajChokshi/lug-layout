@@ -377,7 +377,7 @@ export function BomPanel({
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
-  const key = `${scopeKey} ${source.bomRevision()} ${scopeKind === "plan" ? planVersion : 0}`;
+  const key = `${scopeKey} ${source.bomRevision(scopeKind)} ${scopeKind === "plan" ? planVersion : 0}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(() => scopeOf(scopeKind, draft, planId), [scopeKind, draft, planId]);
   const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);

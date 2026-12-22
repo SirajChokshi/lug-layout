@@ -9595,7 +9595,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       tables: null,
       names: NO_PART_NAMES,
     }),
-    bomRevision: () => 0,
+    bomRevision: () => "0",
   };
 
   const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
@@ -23316,6 +23316,32 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
     ],
     plan: ["World-1.two-tables", 5, 5],
     world: [6, 6],
+  });
+  const revisions = () => ({
+    world: editor.bomRevision("world"),
+    plan: editor.bomRevision("plan"),
+    selection: editor.bomRevision("selection"),
+  });
+  const unselected = revisions();
+  selectAt(editor, backend, 300, 300);
+  const selected = revisions();
+  const selectedParts = editor.bomInput({ kind: "selection" }).placements;
+  await place(brick, -4000, 0);
+  const placedMore = revisions();
+  expect({
+    selectedParts,
+    worldAfterSelect: selected.world === unselected.world,
+    planAfterSelect: selected.plan === unselected.plan,
+    selectionAfterSelect: selected.selection === unselected.selection,
+    worldAfterPlace: placedMore.world === selected.world,
+    selectionAfterPlace: placedMore.selection === selected.selection,
+  }).toEqual({
+    selectedParts: 1,
+    worldAfterSelect: true,
+    planAfterSelect: true,
+    selectionAfterSelect: false,
+    worldAfterPlace: false,
+    selectionAfterPlace: false,
   });
 }, 120_000);
 
