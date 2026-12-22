@@ -2,7 +2,7 @@ import {
   SHELL_MODES,
   commandBlocker,
   enterShellMode,
-  isImportCommand,
+  isFileCommand,
   reportBlockedCommand,
   heldItem,
   leavePlayForTool,
@@ -36,6 +36,7 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IPlanTrackHeights,
   type IShowcase,
   type IStarterWorlds,
   type ISwitchRoutes,
@@ -103,7 +104,9 @@ import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
+import { FileMenu, useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
+import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
@@ -125,6 +128,7 @@ interface EditorAppProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
+  readonly trackHeights: IPlanTrackHeights;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -346,6 +350,7 @@ function EditorShell({
   editor,
   camera,
   scaleBar,
+  trackHeights,
   plans,
   annotations,
   notes,
@@ -395,11 +400,15 @@ function EditorShell({
     return () => window.removeEventListener("online", retry);
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
+  const files = useFileCommands(editor, snapshot, starters, picker);
+  const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
+    else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
-  }, [overlay, starters]);
+  }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, editor, camera, play);
@@ -422,7 +431,6 @@ function EditorShell({
     },
     [plans, chooseMode],
   );
-  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
   const [deferred, retryDeferred] = useDeferredPanels();
@@ -433,12 +441,11 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
-      if (isImportCommand(id)) {
+      if (isFileCommand(id)) {
         setOverlay(null);
-        const block = commandBlocker(id, editor.snapshot());
+        const block = commandBlocker(id, editor.snapshot(), play.snapshot());
         if (block !== null) reportBlockedCommand(outcomes, id, block);
-        else if (id === "import-model") picker.pickModels();
-        else picker.pickLayout();
+        else runFileCommand(id);
         return;
       }
       if (id === "show-layers") {
@@ -460,13 +467,24 @@ function EditorShell({
       chooseMode(next);
       if (id === "print-sheets") requestPrint();
     },
-    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase, requestPrint],
+    [
+      chooseMode,
+      editor,
+      runFileCommand,
+      mode,
+      narrow,
+      outcomes,
+      panels,
+      play,
+      showcase,
+      requestPrint,
+    ],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open;
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -553,7 +571,7 @@ function EditorShell({
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>
-            <CanvasKey snapshot={live} shellMode={mode} />
+            <CanvasKey snapshot={live} shellMode={mode} trackHeights={trackHeights} />
             <PlacementChip snapshot={live} />
           </>
         )}
@@ -563,10 +581,16 @@ function EditorShell({
         <div className="menubar">
           <h1 className="brand">
             <Icon name="track" size={20} />
-            Brick Railroad
+            <span className={narrow ? "visually-hidden" : undefined}>Brick Railroad</span>
           </h1>
+          <FileMenu
+            editor={editor}
+            play={playSnapshot}
+            onFileCommand={runShellCommand}
+            onShowcaseCommand={runShowcase}
+          />
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
-          <span className="menubar-title">{snapshot.world?.name}</span>
+          <WorldTitle editor={editor} snapshot={snapshot} showcase={showcase} narrow={narrow} />
         </div>
         <div className="toolstrip" onFocus={revealFocused}>
           {narrow && (
@@ -609,14 +633,7 @@ function EditorShell({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu
-            editor={editor}
-            snapshot={snapshot}
-            starters={starters}
-            outcomes={outcomes}
-            picker={picker}
-            showcase={showcase}
-          />
+          <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
@@ -772,6 +789,7 @@ function EditorShell({
         </LiveSnapshot>
       </EditorFooter>
       {fileInputs}
+      {files.elements}
       {welcome.open && (
         <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
       )}

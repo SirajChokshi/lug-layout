@@ -391,6 +391,7 @@ export {
   NOTICES,
   OUTCOMES,
   SCALE_BAR,
+  PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
@@ -476,6 +477,7 @@ export {
   commandEnabled,
   commandForKey,
   commandSpec,
+  isFileCommand,
   isHotbarCommand,
   isPlayCommand,
   isImportCommand,
@@ -497,6 +499,7 @@ export {
   type CommandId,
   type CommandSpec,
   type EditorActionId,
+  type FileCommandId,
   type PlayCommandId,
   type PointerGesture,
   type ShellCommandId,
@@ -615,6 +618,12 @@ export {
 } from "./commands/key-chord.ts";
 export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
+export type {
+  IPlanTrackHeights,
+  TrackHeightKeyView,
+  TrackHeightRow,
+  TrackHeightSwatch,
+} from "./edit/plan-track-heights.ts";
 export { overviewOf, type OverviewView } from "./camera/overview.ts";
 export {
   TwoFingerTouch,
@@ -738,6 +747,8 @@ export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
 export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
+export type { AssemblyPlacementView, IAssemblyPlacer } from "./catalog/assembly-placer.ts";
+export type { SetAssemblyHit, SetAssemblyView } from "./catalog/set-assemblies.ts";
 export type { IPaletteThumbnails, PaletteThumbnailsView } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";

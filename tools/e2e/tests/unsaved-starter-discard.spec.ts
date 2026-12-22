@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, type LatticePoint } from "./editor-page.ts";
+import { EditorPage, chooseFromFileMenu, type LatticePoint } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const SAVED_AT: LatticePoint = { x: 0, z: 0 };
@@ -27,12 +27,6 @@ async function refuseWorldWrites(page: Page, refuse: boolean): Promise<void> {
   }, refuse);
 }
 
-async function worldMenu(page: Page) {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  return menu;
-}
-
 test("the welcome card's Discard unsaved edits and open asks first, keeps the edits when declined, and when accepted goes back to the last save and opens the starter", async ({
   page,
 }) => {
@@ -41,12 +35,12 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   await editor.placeAt(BASEPLATE, SAVED_AT);
   await editor.escape();
   await editor.saved();
-  const worldOne = await page.locator(".world-name").getAttribute("data-world-id");
+  const worldOne = await page.locator(".world-title").getAttribute("data-world-id");
   await refuseWorldWrites(page, true);
   await editor.placeAt(BASEPLATE, UNSAVED_AT);
   await editor.escape();
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "failed");
-  await (await worldMenu(page)).locator('[data-action="show-starters"]').click();
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "failed");
+  await chooseFromFileMenu(page, "show-starters");
   await page.locator(`.welcome [data-starter="${TRAIN_LOOP}"]`).click();
   const discard = page.locator('[data-action="discard-unsaved-and-open"]');
   await expect(discard).toBeVisible();
@@ -66,14 +60,13 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   });
   await discard.click();
   await expect(page.locator(".welcome")).toHaveCount(0);
-  const opened = await page.locator(".world-name").getAttribute("data-world-id");
-  await (
-    await worldMenu(page)
-  )
-    .locator(`[data-world-row="${worldOne}"]`)
+  const opened = await page.locator(".world-title").getAttribute("data-world-id");
+  await chooseFromFileMenu(page, "open-world");
+  await page
+    .locator(`.worlds-dialog [data-world-row="${worldOne}"]`)
     .getByRole("button", { name: "Open" })
     .click();
-  await expect(page.locator(".world-name")).toHaveAttribute("data-world-id", worldOne ?? "");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-world-id", worldOne ?? "");
 
   expect(asked).toEqual([ASKED, ASKED]);
   expect(declined.map(({ x, z }) => ({ x, z }))).toEqual([SAVED_AT, UNSAVED_AT]);

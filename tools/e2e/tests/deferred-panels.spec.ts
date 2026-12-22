@@ -9,7 +9,7 @@ const TRY_AGAIN = '[data-action="retry-deferred-panels"]';
 const RELOAD = '[data-action="reload-page"]';
 const BUILD_UI = [
   ".library",
-  ".world-menu",
+  ".side-panel .layers-panel",
   ".minimap",
   '.toolbar [data-action="draw-track"]',
   ".editor canvas",

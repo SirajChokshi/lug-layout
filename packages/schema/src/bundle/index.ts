@@ -737,6 +737,12 @@ type BundleFarMesh = v.InferOutput<typeof BundleFarMesh>;
 
 const FileRef = v.object({ file: v.string() });
 
+export const BundleModelAssembly = v.strictObject({
+  name: v.pipe(v.string(), v.minLength(1)),
+  parts: v.pipe(Count, v.minValue(1)),
+});
+export type BundleModelAssembly = v.InferOutput<typeof BundleModelAssembly>;
+
 const SetMatchLine = v.strictObject({
   part: v.string(),
   color: Integer,
@@ -792,6 +798,7 @@ export const BundleModelEntry = v.object({
   errata: v.optional(v.array(ModelErratum)),
   farMesh: v.optional(v.nullable(BundleFarMesh)),
   glyph: v.optional(FileRef),
+  assemblies: v.optional(v.array(BundleModelAssembly)),
   realSet: v.optional(RealSetMatch),
 });
 export type BundleModelEntry = v.InferOutput<typeof BundleModelEntry>;

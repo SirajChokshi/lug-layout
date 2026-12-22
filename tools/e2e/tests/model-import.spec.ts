@@ -1,7 +1,13 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  byPosition,
+  chooseFromFileMenu,
+  openWorldSection,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -149,8 +155,7 @@ async function settledHoverOver(editor: EditorPage, item: string, at: LatticePoi
 }
 
 async function openImportReport(page: Page, file: string): Promise<Locator> {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator(`.model-import[data-file="${file}"] .model-import-report`);
   await report.locator("> summary").click();
   return report;
@@ -177,7 +182,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   await editor.escape();
   await expect(page.locator(".toast")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("custom-module-placed.png") });
-  await expect(page.locator(".world-name")).toHaveAttribute("data-save", "saved");
+  await expect(page.locator(".world-title")).toHaveAttribute("data-save", "saved");
 
   const reopened = await EditorPage.open(page);
   await expect
@@ -314,9 +319,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   page,
 }) => {
   const editor = await EditorPage.open(page);
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  await menu.locator('[data-action="show-starters"]').click();
+  await chooseFromFileMenu(page, "show-starters");
   const welcome = page.locator(".welcome");
   await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
 
@@ -337,7 +340,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   expect(fromFind.isMultiple()).toBe(true);
 });
 
-test("a model import that fails names its file in the World menu and in its notice", async ({
+test("a model import that fails names its file in the World section and in its notice", async ({
   page,
 }) => {
   const failing = test.info().outputPath(SELF_PLACING);
@@ -395,8 +398,7 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator('.model-import[data-file="custom-module.ldr"] .model-import-report');
   await report.locator("summary").click();
   const stats = page.locator('.editor-hud [aria-label="Last import"]');
@@ -427,8 +429,7 @@ test("a user's file with bricks 0.0004, 0.3 and 0.4 LDU off the lattice lists th
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator('.model-import[data-file="off-lattice.ldr"] .model-import-report');
   await report.locator("> summary").click();
   const offLattice = report.locator('[data-kind="offLattice"]');
@@ -456,8 +457,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
 
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  await openWorldSection(page);
   const report = page.locator(
     '.model-import[data-file="my-glowing-wall.ldr"] .model-import-report',
   );

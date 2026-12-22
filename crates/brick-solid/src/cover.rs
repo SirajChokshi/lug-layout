@@ -904,6 +904,7 @@ pub struct CellLattice {
     pub layer_y: f64,
     pub framed: bool,
     pub base_studs: Option<[u32; 2]>,
+    pub seats_at_underside: bool,
 }
 
 impl CellLattice {
@@ -913,6 +914,7 @@ impl CellLattice {
             layer_y,
             framed: false,
             base_studs: None,
+            seats_at_underside: false,
         }
     }
 }
@@ -923,7 +925,7 @@ fn column_floor_y(underside_y: f64, lattice: CellLattice, table_depth: f64) -> f
         return (underside / PLATE_LDU).floor() * PLATE_LDU + 0.0;
     }
     let on_table = underside_y + table_depth;
-    if (lattice.layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
+    if !lattice.seats_at_underside && (lattice.layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
         on_table
     } else {
         underside_y
@@ -2372,6 +2374,18 @@ mod tests {
             floor_and_tops(2, 0.0),
             (-8.0, vec![4, 4, 1, 1, 4, 4, 1, 1], all_cells),
             "studs a whole plate above the underside: the underside stays on the plate lattice"
+        );
+        let parts = [(0, OPAQUE, identity), (1, OPAQUE, identity)];
+        let seated = CellLattice {
+            seats_at_underside: true,
+            ..CellLattice::phased(PHASE, 0.0)
+        };
+        let cells = cover_of(&solids, &parts, &[], Some(seated))
+            .cells
+            .expect("a phase gives cells");
+        assert_eq!(
+            cells.bottom_y, -4.0,
+            "a model that seats on studs by a receptor at its underside puts that underside on the plate lattice, wherever its own studs sit"
         );
     }
 

@@ -1,5 +1,6 @@
 import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { importRef } from "@brr/schema/world";
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -91,6 +92,7 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
   }
   const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
   const bytes = await readFile(PALETTE_SET_FILE);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   const set = index.sets.number.length;
   const withPaletteSet: OmrSetsFile = {
     ...index,
@@ -104,7 +106,7 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
     models: {
       file: [...index.models.file, `${PALETTE_SET}.mpd`],
       variant: [...index.models.variant, ""],
-      sha256: [...index.models.sha256, createHash("sha256").update(bytes).digest("hex")],
+      sha256: [...index.models.sha256, sha256],
       bytes: [...index.models.bytes, bytes.length],
       set: [...index.models.set, set],
     },
@@ -133,11 +135,9 @@ test("the editor fetches the real-set inputs only once a More sets pick has down
 
   await editor.searchSets(PALETTE_SET);
   const refused = await editor.pickOmrModel(`${PALETTE_SET}.mpd`);
-  await expect(
-    page.locator('.palette-result[data-group^="import:"]', {
-      hasText: `${PALETTE_SET} Level Crossing (2010)`,
-    }),
-  ).toBeVisible({ timeout: IMPORTED_TIMEOUT_MS });
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", importRef(sha256), {
+    timeout: IMPORTED_TIMEOUT_MS,
+  });
 
   expect({ refused, inputRequests }).toEqual({
     refused: null,

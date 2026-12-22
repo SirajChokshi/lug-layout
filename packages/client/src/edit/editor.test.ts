@@ -47,6 +47,7 @@ import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
+  PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -255,6 +256,7 @@ import {
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  PLAN_TRACK_HEIGHTS,
   SHEET_SETS,
   RAIL_YARD,
   RUNNING_GEAR,
@@ -292,6 +294,8 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   declareOutsideParts,
+  declarePinnedSetParts,
+  PINNED_SET_OUTSIDE_PARTS,
   servedConnectors,
   type OutsidePart,
   wholeLibraryImporter,
@@ -358,7 +362,7 @@ import {
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { onePixelGlyph } from "./plan-scene.test-support.ts";
+import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
@@ -5895,7 +5899,7 @@ type ClubWorld = Awaited<ReturnType<typeof clubWorldWithItsModel>>;
 
 describe("a world whose stored copy the browser clears", () => {
   const restored = `This browser cleared the saved copy of Club layout. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
-  const gone = `"World 1" is no longer in this browser. If you exported it, bring it back with Import .brr.zip.`;
+  const gone = `"World 1" is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).`;
   const exitPaths = [
     {
       exit: "New world",
@@ -5919,7 +5923,7 @@ describe("a world whose stored copy the browser clears", () => {
       worlds: ["Club layout", "Club layout (2)"],
     },
     {
-      exit: "Import .brr.zip",
+      exit: "File > Import a world (.brr.zip)",
       leave: (club: ClubWorld) => club.editor.importWorld(club.exported),
       left: true,
       shown: restored,
@@ -6488,15 +6492,6 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
 }, 240_000);
 
 const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
-const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "2150-1": ["ldraw:73435"],
-  "10264-1": ["ldraw:30041", "ldraw:64798"],
-  "10218-1": ["ldraw:3852a"],
-};
-
-function declarePinnedSetParts(set: string): void {
-  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
-}
 const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
 const MY_GANTRY_YARD = "my-gantry-yard.mpd";
 const MY_FIGURE = "my-figure.ldr";
@@ -15541,7 +15536,7 @@ it("says what each world action did, saving, exporting once the file is handed o
       status: "applied",
       headline: `Saved "${first.name}" in this browser`,
       detail:
-        "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
+        "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
     },
     exported: {
       status: "applied",
@@ -31756,6 +31751,65 @@ it("turns a passing siding or a switch held over a user's own track end for end 
   });
 }, 120_000);
 
+it("drops a yard ladder into a run laid off a user's own track file as one undo step, a switch in place of a stretch of the run and each siding a dead end on the studs beside it, evenly apart and in line; ',' and '.' take a siding off and put one on, and X fans them out on the other side", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)(
+    [runStart, 0],
+    [runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+  );
+  const run = laidState(editor);
+  const over: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, 0];
+  const dropped = (key: "previous-track-choice" | "next-track-choice" | "mirror" | null) => {
+    editor.chooseItem(blueprintId("yard-ladder", TRACK_SYSTEM));
+    heldDetail(editor, backend, over);
+    if (key === "mirror") editor.mirrorPiece();
+    else if (key) runEditorAction(editor, camera, key, 0);
+    const detail = heldDetail(editor, backend, over);
+    const title = toolHints(editor.snapshot()).title;
+    const before = new Set(editor.dump().trackEnds.map((end) => JSON.stringify(end)));
+    editor.click(0, 0, 0);
+    const laid = laidState(editor);
+    const buffers = editor.dump().trackEnds.filter((end) => !before.has(JSON.stringify(end)));
+    editor.undo(0);
+    return {
+      title,
+      detail,
+      ends: laid.ends - run.ends,
+      undo: laid.undo,
+      headings: new Set(buffers.map((end) => end.heading)),
+      inLine: new Set(buffers.map((end) => end.xLdu)).size,
+      across: buffers.map((end) => end.zLdu).toSorted((a, b) => Math.abs(a) - Math.abs(b)),
+    };
+  };
+  const held = dropped(null);
+  const fewer = dropped("previous-track-choice");
+  const more = dropped("next-track-choice");
+  const mirrored = dropped("mirror");
+  const [spacing = 0] = held.across;
+
+  expect(held.title).toMatch(/^Holding Yard ladder · 3 sidings · \d+ studs long$/u);
+  expect(held.detail).toBe("replaces 2 pieces · 3 ends open");
+  expect(held.undo).toMatch(/^lay \d+ pieces in place of 2$/u);
+  expect(Math.abs(spacing) % STUD).toBe(0);
+  expect(spacing).not.toBe(0);
+  expect({ held, fewer, more, mirrored }).toMatchObject({
+    held: { ends: 3, inLine: 1, headings: new Set([ZETA16_ORDER / 2]) },
+    fewer: { ends: 2, inLine: 1, across: [spacing, 2 * spacing] },
+    more: { ends: 4, inLine: 1, across: [spacing, 2 * spacing, 3 * spacing, 4 * spacing] },
+    mirrored: { ends: 3, inLine: 1, across: [-spacing, -2 * spacing, -3 * spacing] },
+  });
+  expect(held.across).toEqual([spacing, 2 * spacing, 3 * spacing]);
+  expect(laidState(editor)).toEqual(run);
+}, 120_000);
+
 const TABLE_VIEW_HALF_WIDTH_LDU = 4_000;
 const CLOSE_VIEW_HALF_WIDTH_LDU = 640;
 
@@ -38411,6 +38465,50 @@ it("draws drags in flight, a held piece and the height readout at a drawing heig
   );
   expect(early.laid.some(([yPlates = 0, rise = 0]) => yPlates > 0 && rise > 0)).toBe(true);
   expect(late).toEqual(early);
+}, 180_000);
+
+const VIADUCT_PLATES = 8;
+const VIADUCT_RAMP_PLATES = 2;
+const MODULE_Z = 64 * STUD;
+
+async function viaductAndModule() {
+  const plan = new RecordingPlanScene();
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+  });
+  const { editor, backend } = started;
+  const place = placer(editor, backend);
+  for (const x of [-64, -32, 0, 32, 64, 96]) await place(BASEPLATE, x * STUD, 0);
+  await place(await milsModule(editor, MY_MILS_STRAIGHT), 0, MODULE_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(VIADUCT_RAMP_PLATES);
+  editor.raiseTrack(VIADUCT_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [96 * STUD, 0]);
+  return { ...started, plan };
+}
+
+it("gives the 2D plan every level raised track stands at, laid ramps and decks and a user's own module's track alike, and names them in the Key only while the plan shows", async () => {
+  const { container, frame, plan } = await viaductAndModule();
+  const heights = container.get(PLAN_TRACK_HEIGHTS);
+  await frame();
+  const keyOutsidePlan = heights.view();
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(heights.view()).not.toBeNull();
+  });
+
+  expect(keyOutsidePlan).toBeNull();
+  expect(Array.from(plan.trackLevels)).toEqual([4 * PLATE_LDU, VIADUCT_PLATES * PLATE_LDU]);
+  expect(heights.view()).toMatchObject({
+    rows: [{ text: "4 plates (12.8 mm)" }, { text: "8 plates (25.6 mm)" }],
+    rampFoot: expect.anything(),
+  });
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;

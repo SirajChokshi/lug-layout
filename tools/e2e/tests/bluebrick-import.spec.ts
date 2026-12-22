@@ -24,14 +24,14 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
-test("a BlueBrick map picked from the world menu opens as a new world named after its file, with its parts, track and notes where the map draws them, the map's event as the world's event, and its report", async ({
+test("a BlueBrick map picked with File > Import a BlueBrick map… opens as a new world named after its file, with its parts, track and notes where the map draws them, the map's event as the world's event, and its report", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
 
   const opened = await editor.importBlueBrickMap(CLUB_SQUARE);
-  await expect(page.locator(".menubar-title")).toHaveText("club-square");
+  await expect(page.locator(".world-title-name")).toHaveText("club-square");
   await shot(page, "bluebrick-opened-3d");
   await page.getByRole("button", { name: "2D plan" }).click();
   await shot(page, "bluebrick-opened-plan");
@@ -60,7 +60,7 @@ test("a custom 9V yard map dropped on the canvas opens as a new world with its t
   await editor.serveLdrawLibrary();
 
   const opened = await editor.dropFile(CLUB_9V_YARD);
-  await expect(page.locator(".menubar-title")).toHaveText("club-9v-yard");
+  await expect(page.locator(".world-title-name")).toHaveText("club-9v-yard");
   await page.getByRole("button", { name: "2D plan" }).click();
   await shot(page, "bluebrick-dropped-yard-plan");
 
