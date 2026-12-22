@@ -3,7 +3,9 @@ import { measureSteady } from "@brr/config/allocation";
 import { SCENE_BACKEND } from "@brr/render";
 import { GroupTable } from "@brr/domain";
 import { DEFAULT_WORLD_DOCUMENT } from "@brr/schema/world";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
+import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -21,6 +23,7 @@ import {
 import { trackToolId } from "./track-edit-session.ts";
 import type { StoredContents } from "./world-session.ts";
 
+const CUSTOM_PILE = new URL("../../../import/test-data/custom-pile.ldr", import.meta.url);
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 const LOCOMOTIVE = "omr:10133-1";
@@ -30,6 +33,17 @@ const ROWS = 6;
 const DRAG_STEPS = 16;
 const TRAIN_XS = [-1_000, 0, 1_000];
 const TRAIN_ROWS = 2;
+const MODEL_ROW_Z = -2 * CHUNK_LDU;
+const MODEL_SPOTS = [
+  { x: -3 * CHUNK_LDU, z: MODEL_ROW_Z },
+  { x: -CHUNK_LDU, z: MODEL_ROW_Z },
+  { x: CHUNK_LDU, z: MODEL_ROW_Z },
+  { x: 3 * CHUNK_LDU, z: MODEL_ROW_Z },
+  { x: -CHUNK_LDU, z: MODEL_ROW_Z - 2 * CHUNK_LDU },
+  { x: CHUNK_LDU, z: MODEL_ROW_Z - 2 * CHUNK_LDU },
+] as const;
+const MODEL_NEIGHBOURS = 4;
+const NEIGHBOUR_STEP_LDU = 6 * STUD_LDU;
 const WINDOW_COMPARISONS = 1_000;
 const WARM_WINDOWS = 4;
 const MAX_WINDOWS = 400;
@@ -67,7 +81,7 @@ function strokeRow(editor: Editor, backend: HeadlessBackend, z: number): void {
 }
 
 it(
-  "comparing a layout of laid track and trains after an edit allocates nothing once warm: the world's footprints, the trains' and the module's comparison",
+  "comparing a layout of a builder's own models across several chunks, laid track and trains after an edit allocates nothing once warm: the world's footprints, the trains' and the module's comparison",
   async () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     const backend = new HeadlessBackend();
@@ -98,8 +112,34 @@ it(
         editor.click(0, 0, 0);
       }
     }
-    await chosen(editor, null);
     expect(editor.snapshot().trains.length).toBeGreaterThanOrEqual(TRAIN_ROWS * TRAIN_XS.length);
+    expect(
+      await editor.importModelFile({
+        name: "custom-pile.ldr",
+        bytes: new Uint8Array(await readFile(CUSTOM_PILE)),
+      }),
+    ).toBe(true);
+    await chosen(editor, editor.snapshot().modelImport?.item ?? "");
+    const placeModel = (x: number, z: number): void => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    };
+    for (const spot of MODEL_SPOTS) placeModel(spot.x, spot.z);
+    const [first] = MODEL_SPOTS;
+    for (let k = 1; k <= MODEL_NEIGHBOURS; k++)
+      placeModel(first.x, first.z + k * NEIGHBOUR_STEP_LDU);
+    await chosen(editor, null);
+    const { world } = editor.contents();
+    let liveChunks = 0;
+    let models = 0;
+    for (let c = 0; c < world.chunkCount(); c++) {
+      const live = world.liveChunk(c)?.liveCount ?? 0;
+      if (live > 0) liveChunks++;
+      models += live;
+    }
+    expect(liveChunks).toBeGreaterThanOrEqual(MODEL_SPOTS.length);
+    expect(models).toBe(MODEL_SPOTS.length + MODEL_NEIGHBOURS);
 
     await editor.compareWith({ version: 1, name: "Empty", stored: EMPTY_VERSION });
     const comparing = editor as unknown as VersionComparing;
