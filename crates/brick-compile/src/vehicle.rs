@@ -28,8 +28,8 @@ use brick_math::vec3::{
     midpoint, norm, origin, rotate, scale, sub,
 };
 use brick_solid::coaxial::{
-    across, assembled_pieces, clusters, joined_assemblies, map_line, may_spin, spindle, Assembly,
-    Piece, RollingSurface, Spindle,
+    across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, Piece,
+    RollingSurface, Spindle,
 };
 use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
@@ -2215,7 +2215,7 @@ fn running<L: Library>(
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    let assemblies = assemble(geometry, instances, &local_bounds, &mut lines)?;
+    let assemblies = assemble(geometry, instances, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Running {
             bounds,
@@ -2306,15 +2306,11 @@ fn running<L: Library>(
 fn assemble<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
-    local: &[Bounds],
     lines: &mut [Vec<AxleLine>],
 ) -> Result<Vec<Option<Assembly>>, VehicleError> {
     let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
     for (i, placed) in instances.iter().enumerate() {
-        if !lines[i].is_empty()
-            || geometry.gear.rails.is_empty()
-            || !may_spin(&placed.matrix, local[i])
-        {
+        if !lines[i].is_empty() || geometry.gear.rails.is_empty() {
             continue;
         }
         let surfaces = match geometry.rolling(&placed.part) {

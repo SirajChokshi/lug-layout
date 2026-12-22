@@ -39,21 +39,37 @@ pub struct Cluster {
     pub bands: Vec<RollingSurface>,
 }
 
+fn outer_radius(surface: &RollingSurface) -> i32 {
+    surface.radii[0].max(surface.radii[1])
+}
+
+fn round_band(surface: &RollingSurface) -> bool {
+    surface.radii[0] > 0 && surface.radii[1] > 0
+}
+
+pub fn on_spindle(spindle: &Spindle, surface: &RollingSurface) -> bool {
+    surface.axis == spindle.axis && surface.at == spindle.at
+}
+
 pub fn spindle(instance: usize, surfaces: &[RollingSurface]) -> Option<Spindle> {
-    let first = surfaces.first()?;
+    let outer = surfaces
+        .iter()
+        .filter(|surface| round_band(surface))
+        .max_by_key(|surface| outer_radius(surface))?;
     let mut found = Spindle {
         instance,
-        axis: first.axis,
-        at: first.at,
-        from: first.from,
-        to: first.to,
+        axis: outer.axis,
+        at: outer.at,
+        from: outer.from,
+        to: outer.to,
     };
     for surface in surfaces {
-        if surface.axis != found.axis || surface.at != found.at {
+        if on_spindle(&found, surface) {
+            found.from = found.from.min(surface.from);
+            found.to = found.to.max(surface.to);
+        } else if round_band(surface) && outer_radius(surface) == outer_radius(outer) {
             return None;
         }
-        found.from = found.from.min(surface.from);
-        found.to = found.to.max(surface.to);
     }
     Some(found)
 }
@@ -93,17 +109,6 @@ pub fn aligned(frame: &Affine, member: &Affine, axis: usize, at: [i32; 2]) -> Op
         m[entry] = target[k] - turned[k];
     }
     Some(Affine { m })
-}
-
-fn level(matrix: &Affine, axis: usize) -> bool {
-    matrix.rotate(axis_unit(axis))[1] == 0.0
-}
-
-pub fn may_spin(matrix: &Affine, [low, high]: [[f64; 3]; 2]) -> bool {
-    (0..3).any(|axis| {
-        let [a, b] = across(axis).map(|k| high[k] - low[k]);
-        level(matrix, axis) && a > 0.0 && identifies(a - b)
-    })
 }
 
 pub struct MappedLine {
@@ -262,7 +267,11 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
         ) else {
             return;
         };
-        for band in member.bands {
+        for band in member
+            .bands
+            .iter()
+            .filter(|band| on_spindle(&member.own, band))
+        {
             let Some(mapped) = line.band(band) else {
                 return;
             };
@@ -389,7 +398,8 @@ mod tests {
         let main = band([0, 0], 336);
 
         assert!(spindle(0, &[main, band([0, 0], 160)]).is_some());
-        assert_eq!(spindle(0, &[main, band([400, 0], 80)]), None);
+        assert_eq!(spindle(0, &[main, band([400, 0], 80)]), spindle(0, &[main]));
+        assert_eq!(spindle(0, &[main, band([400, 0], 336)]), None);
         assert_eq!(
             spindle(
                 0,
@@ -397,7 +407,7 @@ mod tests {
                     main,
                     RollingSurface {
                         axis: 1,
-                        ..band([0, 0], 80)
+                        ..band([0, 0], 336)
                     }
                 ]
             ),
