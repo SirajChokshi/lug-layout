@@ -194,9 +194,9 @@ export const INVENTORY_CSV_MAX_LENGTH = 1_000_000;
 export const InventoryLeftOutV2 = v.strictObject(
   {
     part: nonBlankText(LABEL_MAX_LENGTH),
-    color: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+    color: v.exactOptional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
     quantity: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
-    kind: v.picklist(["custom", "unmatched", "third-party"]),
+    kind: v.picklist(["custom", "unmatched", "third-party", "unloaded"]),
   },
   strictMessage,
 );

@@ -73,6 +73,12 @@ function leftOutOf(counted: BillOfMaterials): InventoryLeftOutV2[] {
       quantity: line.quantity,
       kind: "third-party" as const,
     })),
+    ...counted.unloaded.map((line) => ({
+      part: line.ref.slice(line.ref.indexOf(":") + 1),
+      ...(line.ldrawColor === undefined ? {} : { color: line.ldrawColor }),
+      quantity: line.quantity,
+      kind: "unloaded" as const,
+    })),
   ];
 }
 

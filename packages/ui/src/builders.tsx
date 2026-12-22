@@ -186,6 +186,7 @@ const LEFT_OUT_KINDS = {
   custom: "Custom",
   unmatched: "No Rebrickable id",
   "third-party": "Third-party",
+  unloaded: "Didn't load",
 } as const;
 
 function LeftOutLots({
@@ -199,11 +200,11 @@ function LeftOutLots({
   return (
     <>
       <p role="status">
-        {`${parts} ${parts === 1 ? "part" : "parts"} of ${builder}'s ${parts === 1 ? "has" : "have"} no Rebrickable id (their own, third-party or unmatched parts) and ${parts === 1 ? "isn't" : "aren't"} in the inventory.`}
+        {`${parts} ${parts === 1 ? "part" : "parts"} of ${builder}'s ${parts === 1 ? "isn't" : "aren't"} in the inventory: custom, third-party, unmatched or unloaded parts.`}
       </p>
       <table
         className="builder-inventory-lots"
-        aria-label={`Parts ${builder} brings without a Rebrickable id`}
+        aria-label={`Parts ${builder} brings that aren't in the inventory`}
       >
         <thead>
           <tr>
