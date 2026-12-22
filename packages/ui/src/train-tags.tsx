@@ -23,7 +23,10 @@ const orderedNodes: Array<Element | undefined> = [];
 function tagNodes(layer: SVGSVGElement, count: number): ReadonlyArray<Element | undefined> {
   orderedNodes.length = count;
   orderedNodes.fill(undefined);
-  for (const node of layer.children) {
+  const children = layer.children;
+  for (let c = 0; c < children.length; c++) {
+    const node = children[c];
+    if (!node) continue;
     const index = Number(node.getAttribute("data-train"));
     if (index >= 0 && index < count) orderedNodes[index] = node;
   }

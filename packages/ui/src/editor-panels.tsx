@@ -789,7 +789,7 @@ export function SelectionPanel({
       )}
       {single && (primary.kind === "train" || primary.kind === "vehicle") && (
         <div className="selection-actions" role="group" aria-label="Train">
-          {primary.kind === "train" && (
+          {primary.kind === "train" && primary.renamable && (
             <TrainRename
               train={primary.slot}
               name={primary.label}

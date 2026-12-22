@@ -16,7 +16,7 @@ import {
   type GroupTagged,
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
-import { ConsistLayout } from "./rail/consist-layout.ts";
+import { ConsistLayout, namedConsist } from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
 
 function livePlacements(world: World): string[] {
@@ -127,6 +127,46 @@ const LATTICE_SPAN = 4096;
 const LONG_SESSION_TIMEOUT_MS = 30_000;
 
 describe("EditHistory", () => {
+  it("renames a train in place, and undo and redo rename the same train again", () => {
+    const world = new World();
+    const trains = new ConsistLayout();
+    const history = new EditHistory(world, trains);
+    const consist = history.placeConsist({
+      refId: 3,
+      colorId: 1,
+      leadReversed: false,
+      anchor: {
+        track: { kind: "laid", piece: 2, placement: POSE16_IDENTITY, yPlates: 0 },
+        route: 0,
+        reversed: false,
+        offsetLdu: 40,
+      },
+      coupled: [{ refId: 4, colorId: 0, reversed: true }],
+    }).consists[0]?.consist;
+    const handle = consist?.handle;
+    if (!consist || !handle) throw new Error("the train wasn't placed");
+    const standing = handle.pose;
+    const seen = (edit: AppliedEdit | null) => ({
+      name: handle.pose.name ?? null,
+      sameTrain: consist.handle === handle && trains.consists()[0] === handle,
+      replaced: edit?.consists.some((change) => change.removed !== null || change.added !== null),
+    });
+    const renamed = seen(history.replaceConsist(consist, namedConsist(standing, "Ore Runner")));
+    const undone = seen(history.undo());
+    const redone = seen(history.redo());
+    const cleared = seen(history.replaceConsist(consist, namedConsist(handle.pose, "")));
+    const clearUndone = seen(history.undo());
+
+    expect({ renamed, undone, redone, cleared, clearUndone }).toEqual({
+      renamed: { name: "Ore Runner", sameTrain: true, replaced: false },
+      undone: { name: null, sameTrain: true, replaced: false },
+      redone: { name: "Ore Runner", sameTrain: true, replaced: false },
+      cleared: { name: null, sameTrain: true, replaced: false },
+      clearUndone: { name: "Ore Runner", sameTrain: true, replaced: false },
+    });
+    expect(handle.pose).toEqual({ ...standing, name: "Ore Runner" });
+  });
+
   it(
     "undoes a long session of model, train and coupling edits back to an empty world and redoes it state by state",
     () => {

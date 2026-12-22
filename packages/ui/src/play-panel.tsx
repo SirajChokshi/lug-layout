@@ -266,13 +266,15 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
           {listed.map(({ train, index }) => (
             <li key={train.slot} data-on-rails={train.onRails}>
               {train.label}{" "}
-              <TrainRename
-                train={train.slot}
-                name={train.label}
-                named={train.named}
-                disabled={editor.snapshot().readOnly}
-                onRename={(name, eventTimeMs) => editor.renameTrain(index, name, eventTimeMs)}
-              />
+              {train.renamable && (
+                <TrainRename
+                  train={train.slot}
+                  name={train.label}
+                  named={train.named}
+                  disabled={editor.snapshot().readOnly}
+                  onRename={(name, eventTimeMs) => editor.renameTrain(index, name, eventTimeMs)}
+                />
+              )}
               {!train.onRails && (
                 <>
                   <span className="play-error"> — off the rails</span>{" "}
@@ -308,7 +310,6 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
   const editorSnapshot = useShellSnapshot(editor);
   const running = snapshot.status === "running";
   const onRails = editorSnapshot.trains.filter((train) => train.onRails).length;
-  const drivenTrain = snapshot.trains[snapshot.driven];
   return (
     <section
       className="inspector play-panel"
@@ -345,9 +346,6 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       )}
       {running && (
         <div className="play-controls">
-          <p className="play-driving" aria-live="polite">
-            Driving <strong>{drivenTrain ? trainName(drivenTrain) : ""}</strong>
-          </p>
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
               <li key={train.slot} className="play-train-row">
@@ -365,13 +363,17 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                   <span className="play-train-name">{trainName(train)}</span>
                   <span className="play-train-state">{trainStateText(train)}</span>
                 </button>
-                <TrainRename
-                  train={train.slot}
-                  name={train.label}
-                  named={train.named}
-                  disabled={editorSnapshot.readOnly}
-                  onRename={(name, eventTimeMs) => play.renameTrain(train.index, name, eventTimeMs)}
-                />
+                {train.renamable && (
+                  <TrainRename
+                    train={train.slot}
+                    name={train.label}
+                    named={train.named}
+                    disabled={editorSnapshot.readOnly}
+                    onRename={(name, eventTimeMs) =>
+                      play.renameTrain(train.index, name, eventTimeMs)
+                    }
+                  />
+                )}
               </li>
             ))}
           </ul>

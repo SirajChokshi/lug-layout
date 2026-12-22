@@ -3700,14 +3700,6 @@ footer a {
   font-size: var(--text-caption);
 }
 
-.play-driving {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-left: 4px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
 .play-train-row {
   display: flex;
   flex-wrap: wrap;

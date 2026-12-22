@@ -32,6 +32,7 @@ export interface TrackSelectionView {
 export interface TrainSelectionView {
   readonly kind: "train";
   readonly slot: number;
+  readonly renamable: boolean;
   readonly item: string;
   readonly label: string;
   readonly named: boolean;

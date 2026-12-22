@@ -794,6 +794,7 @@ export interface ItemUse {
 
 export interface RailTrainView {
   readonly slot: number;
+  readonly renamable: boolean;
   readonly item: string;
   readonly label: string;
   readonly named: boolean;
@@ -1256,6 +1257,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   renameTrain(index: number, name: string, eventTimeMs: number): void;
   renameRailTrain(handle: ConsistHandle, name: string, eventTimeMs: number): void;
   trainSlot(handle: ConsistHandle): number;
+  trainRenamable(handle: ConsistHandle): boolean;
   renameSelectedTrain(name: string, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
@@ -3015,6 +3017,9 @@ const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
 const DRAW_TRACK: OutcomeAction = { name: "Draw track", done: "Drew track" };
 const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
 const DELETE: OutcomeAction = { name: "Delete", done: "Deleted" };
+const RENAME: OutcomeAction = { name: "Rename", done: "Renamed" };
+const CARRIED_TRAIN_KEEPS_NAME =
+  "This train is part of a model, so it can't be given a name of its own.";
 const TAKE_OUT: OutcomeAction = { name: "Take out", done: "Took out" };
 const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
@@ -10833,6 +10838,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({
       trains: this.consists.consists().map((handle) => ({
         slot: this.trainSlot(handle),
+        renamable: this.trainRenamable(handle),
         item: this.placeableAt(handle.pose.refId).id,
         label: this.trainLabelOf(handle.pose),
         named: handle.pose.name !== undefined,
@@ -12037,6 +12043,7 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       kind: "train",
       slot: this.trainSlot(handle),
+      renamable: this.trainRenamable(handle),
       item: lead.id,
       label: this.trainLabelOf(handle.pose),
       named: handle.pose.name !== undefined,
@@ -12366,6 +12373,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.renameConsist(handle, name, eventTimeMs);
   }
 
+  trainRenamable(handle: ConsistHandle): boolean {
+    return this.consistRefs.has(handle);
+  }
+
   trainSlot(handle: ConsistHandle): number {
     const ref = this.consistRefs.get(handle);
     if (!ref) return 0;
@@ -12377,9 +12388,20 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private renameConsist(handle: ConsistHandle, name: string, eventTimeMs: number): void {
-    if (this.state.readOnly) return;
-    const ref = handle ? this.consistRefs.get(handle) : undefined;
-    if (!handle || !ref) return;
+    if (this.state.readOnly || !handle) return;
+    const ref = this.consistRefs.get(handle);
+    if (!ref) {
+      this.refuse(
+        refusedAt(
+          this.placeableAt(handle.pose.refId).id,
+          { x: 0, z: 0, rot: 0 },
+          CARRIED_TRAIN_KEEPS_NAME,
+        ),
+        CARRIED_TRAIN_KEEPS_NAME,
+        RENAME,
+      );
+      return;
+    }
     const to = namedConsist(handle.pose, name);
     if (to.name === handle.pose.name) return;
     this.show(

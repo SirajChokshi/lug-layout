@@ -1,4 +1,5 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
+import { LABEL_MAX_LENGTH } from "@brr/schema/world";
 
 export interface LaidPieceRef {
   readonly kind: "laid";
@@ -73,6 +74,7 @@ export function consistOf(
 export function namedConsist(pose: ConsistPose, name: string): ConsistPose {
   const { name: _, ...unnamed } = pose;
   const kept = name.trim();
+  if (kept.length > LABEL_MAX_LENGTH) return pose;
   return kept.length === 0 ? unnamed : { ...unnamed, name: kept };
 }
 

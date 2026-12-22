@@ -11126,6 +11126,46 @@ it("keeps a builder's name for a train of their own models in the selection, the
   expect(clearedName).toEqual([[generated, null], [generated], false]);
 }, 240_000);
 
+it("keeps a builder's train name when vehicles are reordered, gives it to the front part on a split, and on coupling keeps the standing train's name or else takes the coupled train's", async () => {
+  const { editor, backend } = await coupledTrainEditor();
+  const caboose = "my-blue-caboose.mpd";
+  const names = () =>
+    editor.snapshot().trains.map((train) => (train.named ? train.label : `(${train.label})`));
+  const nameAt = (index: number, name: string) => editor.renameTrain(index, name, 0);
+  const indexOf = (label: string) => editor.snapshot().trains.findIndex((t) => t.label === label);
+
+  nameAt(0, "Night Mail");
+  pickVehicle(editor, backend, () => 1);
+  editor.moveSelectedVehicle("rear", 0);
+  const reordered = names();
+  editor.undo(0);
+
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
+  const split = names().toSorted();
+  editor.undo(0);
+  const splitUndone = names();
+  editor.redo(0);
+
+  const rear = indexOf(`${caboose} + 1`);
+  nameAt(rear, "Ore Runner");
+  const bothNamed = names().toSorted();
+  dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
+  const coupledNamedStanding = names();
+  editor.undo(0);
+
+  nameAt(indexOf("Ore Runner"), "");
+  dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
+  const coupledUnnamedStanding = names();
+
+  expect(reordered).toEqual(["Night Mail"]);
+  expect(split).toEqual([`(${caboose} + 1)`, "Night Mail"]);
+  expect(splitUndone).toEqual(["Night Mail"]);
+  expect(bothNamed).toEqual(["Night Mail", "Ore Runner"]);
+  expect(coupledNamedStanding).toEqual(["Ore Runner"]);
+  expect(coupledUnnamedStanding).toEqual(["Night Mail"]);
+}, 240_000);
+
 it("lists the parts of a builder's own caboose picked on its own with a second click when the parts list is scoped to the selection", async () => {
   const { editor, backend, container, caboose } = await coupledTrainEditor();
   await supportChecked(editor);
