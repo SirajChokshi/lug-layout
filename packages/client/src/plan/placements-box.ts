@@ -2,6 +2,7 @@ import { NO_ROW, type LduRect, type TableTop } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { GUIDE_GRID_STUDS, type WorldBox } from "@brr/render";
 import { BOX_FLOATS } from "../camera/projected-fit.ts";
+import { homeTable } from "../sheets/sheet-areas.ts";
 import type { PlanPlacementsView } from "./plan-service.ts";
 
 const GUIDE_GRID_LDU = GUIDE_GRID_STUDS * STUD_LDU;
@@ -25,8 +26,11 @@ function areaOf(rect: LduRect): number {
   return (rect.maxX - rect.minX) * (rect.maxZ - rect.minZ);
 }
 
-function heldBy(view: PlanPlacementsView, table: TableTop, tables: ReadonlyArray<TableTop>) {
-  let held: LduRect | null = null;
+function heldByTable(
+  view: PlanPlacementsView,
+  tables: ReadonlyArray<TableTop>,
+): ReadonlyMap<string, LduRect> {
+  const held = new Map<string, LduRect>();
   for (let row = view.first(); row !== NO_ROW; row = view.next(row)) {
     const box = {
       minX: view.minX(row),
@@ -34,57 +38,51 @@ function heldBy(view: PlanPlacementsView, table: TableTop, tables: ReadonlyArray
       maxX: view.maxX(row),
       maxZ: view.maxZ(row),
     };
-    let home: TableTop | null = null;
-    let most = 0;
-    for (const other of tables) {
-      const shared = sharedArea(box, other.surface);
-      if (shared > most) {
-        home = other;
-        most = shared;
-      }
-    }
-    if (home?.id !== table.id) continue;
-    held =
-      held === null
+    const home = homeTable(box, tables);
+    if (home === null) continue;
+    const so = held.get(home.id);
+    held.set(
+      home.id,
+      so === undefined
         ? box
         : {
-            minX: Math.min(held.minX, box.minX),
-            minZ: Math.min(held.minZ, box.minZ),
-            maxX: Math.max(held.maxX, box.maxX),
-            maxZ: Math.max(held.maxZ, box.maxZ),
-          };
+            minX: Math.min(so.minX, box.minX),
+            minZ: Math.min(so.minZ, box.minZ),
+            maxX: Math.max(so.maxX, box.maxX),
+            maxZ: Math.max(so.maxZ, box.maxZ),
+          },
+    );
   }
   return held;
 }
 
-function clearOf(fitted: LduRect, held: LduRect, blocker: LduRect): LduRect {
+function clearOf(fitted: LduRect, held: LduRect, blocker: LduRect): LduRect | null {
   if (sharedArea(fitted, blocker) === 0) return fitted;
   const cuts: LduRect[] = [
-    { ...fitted, maxX: Math.min(fitted.maxX, blocker.minX) },
-    { ...fitted, minX: Math.max(fitted.minX, blocker.maxX) },
-    { ...fitted, maxZ: Math.min(fitted.maxZ, blocker.minZ) },
-    { ...fitted, minZ: Math.max(fitted.minZ, blocker.maxZ) },
+    { ...fitted, maxX: blocker.minX },
+    { ...fitted, minX: blocker.maxX },
+    { ...fitted, maxZ: blocker.minZ },
+    { ...fitted, minZ: blocker.maxZ },
   ].filter((cut) => cut.maxX > cut.minX && cut.maxZ > cut.minZ);
-  return (
-    cuts.reduce<LduRect | null>((best, cut) => {
-      if (best === null) return cut;
-      const kept = sharedArea(cut, held) - sharedArea(best, held);
-      return kept > 0 || (kept === 0 && areaOf(cut) > areaOf(best)) ? cut : best;
-    }, null) ?? fitted
-  );
+  return cuts.reduce<LduRect | null>((best, cut) => {
+    if (best === null) return cut;
+    const kept = sharedArea(cut, held) - sharedArea(best, held);
+    return kept > 0 || (kept === 0 && areaOf(cut) > areaOf(best)) ? cut : best;
+  }, null);
 }
 
-export function tableAroundItsModels(
-  view: PlanPlacementsView,
+function tableAroundItsModels(
   table: TableTop,
+  held: LduRect | undefined,
   tables: ReadonlyArray<TableTop>,
 ): LduRect | null {
-  if (table.typeId !== undefined) return null;
-  const held = heldBy(view, table, tables);
-  if (held === null) return null;
+  if (table.typeId !== undefined || held === undefined) return null;
   let fitted = guideGridAround(held);
   for (const other of tables) {
-    if (other.id !== table.id) fitted = clearOf(fitted, held, other.surface);
+    if (other.id === table.id) continue;
+    const cleared = clearOf(fitted, held, other.surface);
+    if (cleared === null) return null;
+    fitted = cleared;
   }
   const { surface } = table;
   return fitted.minX === surface.minX &&
@@ -93,6 +91,16 @@ export function tableAroundItsModels(
     fitted.maxZ === surface.maxZ
     ? null
     : fitted;
+}
+
+export function tablesAroundTheirModels(
+  view: PlanPlacementsView,
+  tables: ReadonlyArray<TableTop>,
+): ReadonlyMap<string, LduRect | null> {
+  const held = heldByTable(view, tables);
+  return new Map(
+    tables.map((table) => [table.id, tableAroundItsModels(table, held.get(table.id), tables)]),
+  );
 }
 
 export function placementsBox(view: PlanPlacementsView): WorldBox | null {

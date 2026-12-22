@@ -483,6 +483,8 @@ function FillTablesButton({
 }
 
 const FIT_TABLE_HINT = "Sizes this table round the models on it, on the 8-stud grid";
+const FIT_TABLE_OFF =
+  "Off: this table already fits the models standing mostly on it, or none stands on it";
 
 const TableRow = memo(function TableRow({
   planId,
@@ -537,7 +539,7 @@ const TableRow = memo(function TableRow({
         <button
           type="button"
           data-action="fit-table"
-          title={FIT_TABLE_HINT}
+          title={fittable ? FIT_TABLE_HINT : FIT_TABLE_OFF}
           disabled={!fittable}
           onClick={() => plans.fitTable(planId, table.id)}
         >

@@ -89,7 +89,7 @@ import {
   withPlanIds,
 } from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
-import { tableAroundItsModels } from "./placements-box.ts";
+import { tablesAroundTheirModels } from "./placements-box.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -523,6 +523,10 @@ export class PlanService implements IPlanService {
   private topY = 0;
   private reach = false;
   private changes = 0;
+  private fits: {
+    readonly changes: number;
+    readonly fitted: ReadonlyMap<string, LduRect | null>;
+  } | null = null;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
@@ -1346,10 +1350,12 @@ export class PlanService implements IPlanService {
   }
 
   fittedTable(planId: string, tableId: string): LduRect | null {
-    const table = this.regionView(planId).tables.find((top) => top.id === tableId);
-    if (!table) return null;
-    const tables = this.tableRegions().flatMap((region) => region.tables);
-    return tableAroundItsModels(this.view, table, tables);
+    if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
+    if (this.fits?.changes !== this.changes) {
+      const tables = this.tableRegions().flatMap((region) => region.tables);
+      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, tables) };
+    }
+    return this.fits.fitted.get(tableId) ?? null;
   }
 
   fitTable(planId: string, tableId: string): void {
