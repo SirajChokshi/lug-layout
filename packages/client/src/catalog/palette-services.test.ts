@@ -8,7 +8,7 @@ import {
 } from "@brr/catalog";
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { importRef, PIECE_REF_PREFIX } from "@brr/schema/world";
+import { importRef, pieceOfRef, PIECE_REF_PREFIX } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
@@ -2125,6 +2125,69 @@ describe("assemblies from a set", () => {
       parts: first.parts,
       yours: 0,
       wholeFileListedAs: [first.set],
+    });
+  }, 120_000);
+
+  it("lists the named sub-models of a user's own .mpd as assemblies from that file, and holds one as a piece of it seated by its own connectors", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = new TextEncoder().encode(
+      [
+        "0 FILE my-depot.mpd",
+        "0 My depot",
+        "0 Name: my-depot.mpd",
+        "0 Author: lug-layout test",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+        "0 NOFILE",
+        "0 FILE my-cart.ldr",
+        "0 My cart",
+        "0 Name: my-cart.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "0 FILE my-wall.ldr",
+        "0 My wall",
+        "0 Name: my-wall.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "",
+      ].join("\n"),
+    );
+    expect(await editor.importModelFile({ name: "my-depot.mpd", bytes })).toBe(true);
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("my depot");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const cart = found.find((assembly) => assembly.title === "my-cart");
+    if (cart === undefined) throw new Error("the depot's cart isn't offered as an assembly");
+
+    const placed = await container.get(ASSEMBLY_PLACER).place(cart);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === cart.item);
+
+    expect({
+      titles: found.map((assembly) => `${assembly.title} ${assembly.parts}`).toSorted(),
+      placed,
+      held: heldItem(editor.snapshot())?.item === view?.id,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      ownSeat: view === undefined ? null : pieceOfRef(view.id)?.seat,
+      label: view?.label,
+      parts: view?.parts,
+    }).toEqual({
+      titles: ["my-cart 2", "my-wall 2"],
+      placed: true,
+      held: true,
+      piece: true,
+      ownSeat: "own",
+      label: `my-cart, from ${cart.setLabel}`,
+      parts: 2,
     });
   }, 120_000);
 });
