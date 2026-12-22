@@ -182,11 +182,11 @@ export async function reusablePublication<TPin>(
   publication: Publication<TPin>,
   root: string,
   pin: TPin,
-): Promise<{ readonly sha256: string | null; readonly missing: ReadonlyArray<string> }> {
+): Promise<string | null> {
   const checked = await checkPinnedIndex(publication, root, pin);
-  if (checked.kind !== "matches") return { sha256: null, missing: [] };
+  if (checked.kind !== "matches") return null;
   const missing = await missingPublicationFiles(publication, root, checked.index, pin);
-  return { sha256: missing.length === 0 ? publication.pinnedIndex(pin).sha256 : null, missing };
+  return missing.length === 0 ? publication.pinnedIndex(pin).sha256 : null;
 }
 
 async function putIfAbsent<TPin>(

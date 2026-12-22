@@ -239,7 +239,7 @@ async function readPin(): Promise<LibraryConnectorsPin> {
 }
 
 async function builtRecordsArePinned(): Promise<string | null> {
-  return (await reusablePublication(libraryConnectorsPublication, outRoot, await readPin())).sha256;
+  return reusablePublication(libraryConnectorsPublication, outRoot, await readPin());
 }
 
 async function ensureRecords(): Promise<void> {

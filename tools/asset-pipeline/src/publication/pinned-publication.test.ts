@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  missingPublicationFiles,
   publicationIndexKey,
   reusablePublication,
   uploadPublication,
@@ -179,10 +180,11 @@ it.each([
   const built = await completeShelf();
   await row.damage(built);
   const missing = row.missing(built);
-  expect(await reusablePublication(shelf, built.root, built.pin)).toEqual({
-    sha256: missing.length === 0 ? built.pin.index.sha256 : null,
-    missing,
-  });
+  const index = await readFile(join(built.root, shelf.indexFile));
+  expect({
+    reused: await reusablePublication(shelf, built.root, built.pin),
+    missing: await missingPublicationFiles(shelf, built.root, index, built.pin),
+  }).toEqual({ reused: missing.length === 0 ? built.pin.index.sha256 : null, missing });
 });
 
 it("writes a pin, then reports whether a rebuild matches it", async () => {
