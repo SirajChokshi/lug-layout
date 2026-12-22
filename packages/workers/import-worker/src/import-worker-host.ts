@@ -9,6 +9,7 @@ import {
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type WriteLayoutRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
   type ThumbnailRequest,
@@ -63,6 +64,7 @@ export class ImportWorkerHost {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | WriteLayoutRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
     | BlueBrickPartsRequest
@@ -108,6 +110,15 @@ export class ImportWorkerHost {
             .then(({ compiler }) => layoutParts(compiler, message.fileName, message.text))
             .then(
               (parts) => this.endpoint.reply(id, { kind: "layoutParts", parts }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "writeLayout":
+          this.compilers
+            .load()
+            .then(({ compiler }) => compiler.writeLayout(message.layout))
+            .then(
+              (text) => this.endpoint.reply(id, { kind: "writeLayout", text }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;

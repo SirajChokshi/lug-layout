@@ -2235,6 +2235,7 @@ export const CompilerRequest = v.variant("op", [
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("writeLayout") }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("compile"),
@@ -2605,6 +2606,12 @@ export const ImportedTrackPart = v.pipe(
 export type ImportedTrackPart = v.InferOutput<typeof ImportedTrackPart>;
 
 export const ImportedTrackParts = v.array(ImportedTrackPart);
+
+export const CompilerLayoutWritten = v.strictObject({
+  status: v.literal("written"),
+  text: v.string(),
+});
+export type CompilerLayoutWritten = v.InferOutput<typeof CompilerLayoutWritten>;
 
 export const CompilerWheelsetRides = v.strictObject({
   status: v.literal("rides"),

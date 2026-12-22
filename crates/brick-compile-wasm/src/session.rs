@@ -47,7 +47,10 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
+use brick_ldraw::export::write_layout;
+
 use crate::frame::{respond, split, Body, Request};
+use crate::layout_file::layout_file;
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
@@ -190,6 +193,10 @@ impl Session {
             }),
             #[cfg(not(feature = "studio"))]
             Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
+            Operation::WriteLayout {} => {
+                let layout = layout_file(&request.text(wire::segment::SOURCE)?)?;
+                write_layout(&layout).map(|text| Reply::LayoutWritten { text })
+            }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },

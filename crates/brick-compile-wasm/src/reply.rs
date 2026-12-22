@@ -174,6 +174,8 @@ pub enum Reply {
     Need { paths: Vec<String> },
     #[serde(rename = "complete")]
     Complete,
+    #[serde(rename = "written")]
+    LayoutWritten { text: String },
     #[serde(rename = "baked")]
     Baked {
         instances: usize,

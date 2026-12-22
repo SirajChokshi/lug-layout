@@ -1,0 +1,701 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use brick_math::affine::{Affine, Vec3};
+use brick_math::trig::{cos, sin};
+use brick_math::units::{PLATE_LDU, STUD_LDU};
+use brick_math::zeta16;
+
+use crate::ldraw::{normalize_reference, parse, rereferenced_subfile_line, Line};
+
+pub const INHERITED_COLOR: u32 = 16;
+const LINE_END: &str = "\r\n";
+const LIBRARY_PART_DIRECTORY: &str = "parts/";
+const PART_EXTENSION: &str = ".dat";
+const SET_SEPARATOR: &str = " - ";
+const LAYOUT_TAG: &str = "layout";
+const REPRESENTATION_NOISE: f64 = 1e-12;
+const META_WORDS: [&str; 5] = ["FILE", "NOFILE", "Name:", "Author:", "BFC"];
+const QUARTER_TURNS: [(f64, f64); 4] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatticePose {
+    pub x: f64,
+    pub z: f64,
+    pub y_plates: f64,
+    pub turn: u8,
+    pub shift: Vec3,
+}
+
+pub type WideZeta16 = [i128; zeta16::COEFFICIENTS];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldPose {
+    pub position: WideZeta16,
+    pub heading: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldPlacement {
+    pub pose: FieldPose,
+    pub frame: [f64; 2],
+    pub frame_half_steps: i64,
+    pub y: f64,
+    pub shear: Option<FieldShear>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldShear {
+    pub low: FieldPose,
+    pub high: FieldPose,
+    pub rise_plates: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pose {
+    Lattice(LatticePose),
+    Field(Box<FieldPlacement>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Part(String),
+    Model(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub color: u32,
+    pub target: Target,
+    pub pose: Pose,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub name: String,
+    pub notes: Vec<String>,
+    pub placements: Vec<Placement>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnPart {
+    pub color: u32,
+    pub reference: String,
+    pub matrix: Affine,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelBody {
+    Original {
+        text: String,
+    },
+    Drawn {
+        notes: Vec<String>,
+        parts: Vec<DrawnPart>,
+        source: Option<String>,
+        inline: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    pub key: String,
+    pub name: String,
+    pub body: ModelBody,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutFile {
+    pub name: String,
+    pub title: String,
+    pub notes: Vec<String>,
+    pub groups: Vec<Group>,
+    pub models: Vec<Model>,
+}
+
+pub fn lattice_matrix(pose: &LatticePose) -> Result<Affine, String> {
+    let &(c, s) = QUARTER_TURNS
+        .get(usize::from(pose.turn))
+        .ok_or_else(|| format!("turn {} is not a quarter turn 0-3", pose.turn))?;
+    let [sx, sy, sz] = pose.shift;
+    Ok(Affine {
+        m: [
+            c,
+            0.0,
+            s,
+            pose.x + c * sx + s * sz,
+            0.0,
+            1.0,
+            0.0,
+            pose.y_plates * f64::from(PLATE_LDU) + sy,
+            -s,
+            0.0,
+            c,
+            pose.z - s * sx + c * sz,
+        ],
+    })
+}
+
+fn field_point(position: &WideZeta16) -> [f64; 2] {
+    let [c0, c1, c2, c3, c4, c5, c6, c7] = position.map(|value| value as f64);
+    let eighth = zeta16::direction(1);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let x = c0 + (c1 - c7) * eighth.x + (c2 - c6) * half + (c3 - c5) * eighth.z;
+    let z = c4 + (c3 + c5) * eighth.x + (c2 + c6) * half + (c1 + c7) * eighth.z;
+    [x * f64::from(STUD_LDU), z * f64::from(STUD_LDU)]
+}
+
+fn compose_field(frame: &FieldPose, local: &FieldPose) -> FieldPose {
+    FieldPose {
+        position: zeta16::add(
+            &frame.position,
+            &zeta16::rotate(&local.position, frame.heading),
+        ),
+        heading: zeta16::normalize_heading(frame.heading + local.heading),
+    }
+}
+
+struct Shear {
+    gx: f64,
+    gz: f64,
+    low: [f64; 2],
+}
+
+fn shear_of(placement: &FieldPlacement) -> Option<Shear> {
+    let shear = placement.shear?;
+    if shear.rise_plates == 0.0 {
+        return None;
+    }
+    let low = compose_field(&placement.pose, &shear.low);
+    let high = compose_field(&placement.pose, &shear.high);
+    let from = field_point(&low.position);
+    let to = field_point(&high.position);
+    let dx = to[0] - from[0];
+    let dz = to[1] - from[1];
+    let scale = (shear.rise_plates * f64::from(PLATE_LDU)) / (dx * dx + dz * dz);
+    Some(Shear {
+        gx: dx * scale,
+        gz: dz * scale,
+        low: from,
+    })
+}
+
+pub fn field_matrix(placement: &FieldPlacement) -> Affine {
+    let [px, pz] = field_point(&placement.pose.position);
+    let heading = zeta16::direction(placement.pose.heading);
+    let offset = placement.frame_half_steps as f64 * (zeta16::step_radians() / 2.0);
+    let (cos_half, sin_half) = (cos(offset), sin(offset));
+    let c = heading.x * cos_half - heading.z * sin_half;
+    let s = heading.z * cos_half + heading.x * sin_half;
+    let [fx, fz] = placement.frame;
+    let x = px + heading.x * fx - heading.z * fz;
+    let z = pz + heading.z * fx + heading.x * fz;
+    let shear = shear_of(placement);
+    let (gx, gz, lift) = match &shear {
+        Some(shear) => (
+            shear.gx,
+            shear.gz,
+            shear.gx * (x - shear.low[0]) + shear.gz * (z - shear.low[1]),
+        ),
+        None => (0.0, 0.0, 0.0),
+    };
+    Affine {
+        m: [
+            c,
+            0.0,
+            -s,
+            x,
+            gx * c + gz * s,
+            1.0,
+            gz * c - gx * s,
+            placement.y + lift,
+            s,
+            0.0,
+            c,
+            z,
+        ],
+    }
+}
+
+fn y_up_matrix(pose: &Pose) -> Result<Affine, String> {
+    match pose {
+        Pose::Lattice(pose) => lattice_matrix(pose),
+        Pose::Field(pose) => Ok(field_matrix(pose)),
+    }
+}
+
+pub fn ldraw_number(value: f64) -> Result<String, String> {
+    if !value.is_finite() {
+        return Err(format!("{value} can't be written in an LDraw file"));
+    }
+    if value.abs() <= REPRESENTATION_NOISE {
+        return Ok("0".to_owned());
+    }
+    Ok(value.to_string())
+}
+
+fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, String> {
+    let m = y_up.ldraw_to_y_up().m;
+    let numbers = [
+        m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
+    ]
+    .into_iter()
+    .map(ldraw_number)
+    .collect::<Result<Vec<_>, _>>()?;
+    let reference = flat_name(reference);
+    if reference.is_empty() {
+        return Err("an LDraw placement names no file".to_owned());
+    }
+    Ok(format!("1 {color} {} {reference}", numbers.join(" ")))
+}
+
+pub fn library_reference(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let inside = path.strip_prefix(LIBRARY_PART_DIRECTORY).unwrap_or(&path);
+    inside.replace('/', "\\")
+}
+
+fn flat_name(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn title_text(title: &str) -> String {
+    let flat = flat_name(title);
+    let first = flat.split(' ').next().unwrap_or_default();
+    let reads_as_meta = first.starts_with('!')
+        || first.starts_with("//")
+        || META_WORDS
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(first));
+    if reads_as_meta {
+        format!("\"{flat}\"")
+    } else {
+        flat
+    }
+}
+
+fn comment_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| {
+            let line = line.trim();
+            if line.is_empty() {
+                "0 //".to_owned()
+            } else {
+                format!("0 // {line}")
+            }
+        })
+        .collect()
+}
+
+fn header(name: &str, title: &str) -> Vec<String> {
+    vec![
+        format!("0 FILE {name}"),
+        format!("0 {}", title_text(title)),
+        format!("0 Name: {name}"),
+    ]
+}
+
+fn file_meta_name(line: &str) -> Option<String> {
+    let mut tokens = line.split_whitespace();
+    if tokens.next() != Some("0") || !tokens.next()?.eq_ignore_ascii_case("FILE") {
+        return None;
+    }
+    let name = tokens.collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
+}
+
+fn is_end_meta(line: &str) -> bool {
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("0")
+        && tokens
+            .next()
+            .is_some_and(|token| token.eq_ignore_ascii_case("NOFILE"))
+        && tokens.next().is_none()
+}
+
+fn line_reference(line: &str) -> Option<String> {
+    match parse(line).lines.as_slice() {
+        [Line::Subfile { reference, .. }] => Some(reference.clone()),
+        _ => None,
+    }
+}
+
+fn name_meta_value(line: &str) -> Option<String> {
+    let mut tokens = line.split_whitespace();
+    if tokens.next() != Some("0") || tokens.next()? != "Name:" {
+        return None;
+    }
+    Some(tokens.collect::<Vec<_>>().join(" "))
+}
+
+fn source_lines(text: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    if lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
+#[derive(Clone, Debug)]
+struct Section {
+    name: String,
+    lines: Vec<String>,
+}
+
+fn split(text: &str, fallback: &str) -> Vec<Section> {
+    let mut sections: Vec<Section> = Vec::new();
+    for line in source_lines(text) {
+        if let Some(name) = file_meta_name(line) {
+            sections.push(Section {
+                name,
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        if sections.is_empty() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            sections.push(Section {
+                name: fallback.to_owned(),
+                lines: Vec::new(),
+            });
+        }
+        if let Some(section) = sections.last_mut() {
+            let repeats_end = is_end_meta(line)
+                && section
+                    .lines
+                    .iter()
+                    .rev()
+                    .find(|earlier| !earlier.trim().is_empty())
+                    .is_some_and(|earlier| is_end_meta(earlier));
+            if !repeats_end {
+                section.lines.push(line.to_owned());
+            }
+        }
+    }
+    sections
+}
+
+fn is_part_section(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(PART_EXTENSION)
+}
+
+fn is_set_prefixed(name: &str) -> bool {
+    name.split_once(SET_SEPARATOR).is_some_and(|(prefix, _)| {
+        let mut halves = prefix.splitn(2, '-');
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        halves.next().is_some_and(digits) && halves.next().is_none_or(digits)
+    })
+}
+
+fn clash_free_name(name: &str, tag: &str, n: usize) -> String {
+    if !is_part_section(name) {
+        return if n == 1 {
+            format!("{tag}-{name}")
+        } else {
+            format!("{tag}-{n}-{name}")
+        };
+    }
+    let folder = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let (directory, part) = name.split_at(folder);
+    let part = if is_set_prefixed(part) {
+        part.split_once(SET_SEPARATOR)
+            .map_or(part, |(_, rest)| rest)
+    } else {
+        part
+    };
+    format!("{directory}{n}{SET_SEPARATOR}{part}")
+}
+
+#[derive(Default)]
+struct Names {
+    taken: HashSet<String>,
+}
+
+impl Names {
+    fn reserve(&mut self, name: &str) {
+        self.taken.insert(normalize_reference(&flat_name(name)));
+    }
+
+    fn claim(&mut self, name: &str, tag: &str) -> String {
+        let base = flat_name(name);
+        let mut claimed = base.clone();
+        let mut n = 1;
+        while self.taken.contains(&normalize_reference(&claimed)) {
+            claimed = clash_free_name(&base, tag, n);
+            n += 1;
+        }
+        self.reserve(&claimed);
+        claimed
+    }
+}
+
+struct Embedded {
+    key: String,
+    tag: String,
+    sections: Vec<Section>,
+    outside: Vec<String>,
+}
+
+fn model_tag(key: &str) -> String {
+    let cleaned: String = key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect();
+    if cleaned.is_empty() {
+        LAYOUT_TAG.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
+    let name = flat_name(&model.name);
+    let sections = split(text, &name);
+    if sections.is_empty() {
+        return Err(format!("{name} has no LDraw lines"));
+    }
+    Ok(classify(model, sections))
+}
+
+fn classify(model: &Model, sections: Vec<Section>) -> Embedded {
+    let own: HashSet<String> = sections
+        .iter()
+        .map(|section| normalize_reference(&section.name))
+        .collect();
+    let outside = sections
+        .iter()
+        .flat_map(|section| section.lines.iter().filter_map(|line| line_reference(line)))
+        .filter(|reference| !own.contains(reference))
+        .collect();
+    Embedded {
+        key: model.key.clone(),
+        tag: model_tag(&model.key),
+        sections,
+        outside,
+    }
+}
+
+fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section> {
+    let sections = split(source, fallback);
+    let by_name: HashMap<String, usize> = sections
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, section)| (normalize_reference(&section.name), index))
+        .collect();
+    let mut kept: Vec<usize> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut pending: Vec<String> = roots.iter().map(|root| normalize_reference(root)).collect();
+    while let Some(reference) = pending.pop() {
+        let Some(&index) = by_name.get(&reference) else {
+            continue;
+        };
+        let whole_model = index == 0
+            && sections
+                .first()
+                .is_some_and(|first| !is_part_section(&first.name));
+        if whole_model || !seen.insert(index) {
+            continue;
+        }
+        kept.push(index);
+        if let Some(section) = sections.get(index) {
+            pending.extend(section.lines.iter().filter_map(|line| line_reference(line)));
+        }
+    }
+    kept.sort_unstable();
+    kept.into_iter()
+        .filter_map(|index| sections.get(index).cloned())
+        .collect()
+}
+
+fn colour_definitions(source: &str) -> Vec<String> {
+    source_lines(source)
+        .into_iter()
+        .filter(|line| {
+            let mut tokens = line.split_whitespace();
+            tokens.next() == Some("0")
+                && tokens
+                    .next()
+                    .is_some_and(|token| token.eq_ignore_ascii_case("!COLOUR"))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn embedded_drawn(
+    model: &Model,
+    notes: &[String],
+    parts: &[DrawnPart],
+    source: Option<&str>,
+    inline: &[String],
+) -> Result<Embedded, String> {
+    let name = flat_name(&model.name);
+    let mut lines: Vec<String> = vec![format!("0 {name}"), format!("0 Name: {name}")];
+    for note in notes {
+        lines.extend(comment_lines(note));
+    }
+    let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
+    if let Some(source) = source {
+        lines.extend(colour_definitions(source));
+    }
+    for part in parts {
+        lines.push(part_line(
+            part.color,
+            &part.matrix,
+            &library_reference(&part.reference),
+        )?);
+    }
+    let mut sections = vec![Section { name, lines }];
+    sections.extend(carried);
+    Ok(classify(model, sections))
+}
+
+fn renamed_line(line: &str, own: &str, renames: &HashMap<String, String>) -> String {
+    if let Some(reference) = line_reference(line) {
+        return renames
+            .get(&reference)
+            .and_then(|renamed| rereferenced_subfile_line(line, renamed))
+            .unwrap_or_else(|| line.to_owned());
+    }
+    if let Some(named) = name_meta_value(line) {
+        if normalize_reference(&named) == own {
+            if let Some(renamed) = renames.get(own) {
+                return format!("0 Name: {renamed}");
+            }
+        }
+    }
+    line.to_owned()
+}
+
+fn ensure_extension(name: &str, fallback: &str) -> String {
+    let name = flat_name(name);
+    let name = if name.is_empty() {
+        fallback.to_owned()
+    } else {
+        name
+    };
+    let lower = name.to_ascii_lowercase();
+    if [".ldr", ".dat", ".mpd"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+    {
+        name
+    } else {
+        format!("{name}.ldr")
+    }
+}
+
+pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
+    let mut models: BTreeMap<&str, &Model> = BTreeMap::new();
+    for model in &layout.models {
+        if let Some(known) = models.insert(model.key.as_str(), model) {
+            if known != model {
+                return Err(format!("two different models share the key {}", model.key));
+            }
+        }
+    }
+    let embedded = models
+        .values()
+        .map(|model| match &model.body {
+            ModelBody::Original { text } => embedded_original(model, text),
+            ModelBody::Drawn {
+                notes,
+                parts,
+                source,
+                inline,
+            } => embedded_drawn(model, notes, parts, source.as_deref(), inline),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut names = Names::default();
+    for group in &layout.groups {
+        for placement in &group.placements {
+            if let Target::Part(reference) = &placement.target {
+                names.reserve(&library_reference(reference));
+            }
+        }
+    }
+    for model in &embedded {
+        for outside in &model.outside {
+            names.reserve(outside);
+        }
+    }
+
+    let main = names.claim(&ensure_extension(&layout.name, "World"), LAYOUT_TAG);
+    let groups = layout
+        .groups
+        .iter()
+        .map(|group| names.claim(&ensure_extension(&group.name, "Layout"), LAYOUT_TAG))
+        .collect::<Vec<_>>();
+
+    let mut mains: HashMap<&str, String> = HashMap::new();
+    let mut model_lines: Vec<String> = Vec::new();
+    for model in &embedded {
+        let claimed = model
+            .sections
+            .iter()
+            .map(|section| names.claim(&ensure_extension(&section.name, "model"), &model.tag))
+            .collect::<Vec<_>>();
+        let renames: HashMap<String, String> = model
+            .sections
+            .iter()
+            .zip(&claimed)
+            .filter(|(section, claimed)| {
+                normalize_reference(&section.name) != normalize_reference(claimed)
+                    || section.name != **claimed
+            })
+            .map(|(section, claimed)| (normalize_reference(&section.name), claimed.clone()))
+            .collect();
+        mains.insert(
+            model.key.as_str(),
+            claimed.first().cloned().unwrap_or_default(),
+        );
+        for (section, name) in model.sections.iter().zip(&claimed) {
+            let own = normalize_reference(&section.name);
+            model_lines.push(format!("0 FILE {name}"));
+            model_lines.extend(
+                section
+                    .lines
+                    .iter()
+                    .map(|line| renamed_line(line, &own, &renames)),
+            );
+        }
+    }
+
+    let mut lines = header(&main, &layout.title);
+    for note in &layout.notes {
+        lines.extend(comment_lines(note));
+    }
+    for group in &groups {
+        lines.push(part_line(INHERITED_COLOR, &Affine::IDENTITY, group)?);
+    }
+    for (group, name) in layout.groups.iter().zip(&groups) {
+        lines.extend(header(name, &group.name));
+        for note in &group.notes {
+            lines.extend(comment_lines(note));
+        }
+        for placement in &group.placements {
+            let reference = match &placement.target {
+                Target::Part(reference) => library_reference(reference),
+                Target::Model(key) => mains
+                    .get(key.as_str())
+                    .cloned()
+                    .ok_or_else(|| format!("no model {key} is in this layout"))?,
+            };
+            lines.push(part_line(
+                placement.color,
+                &y_up_matrix(&placement.pose)?,
+                &reference,
+            )?);
+        }
+    }
+    lines.extend(model_lines);
+    let mut text = lines.join(LINE_END);
+    text.push_str(LINE_END);
+    Ok(text)
+}

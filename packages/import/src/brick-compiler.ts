@@ -1,6 +1,7 @@
 import type { ModelCells, ModelStudCover, PartModelLattice, PartVehicle } from "@brr/catalog";
 import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
+import type { LayoutFileInput } from "./layout-file.ts";
 import {
   type AuthoredIdentification,
   type RecordedIdentification,
@@ -569,6 +570,15 @@ export class BrickCompiler {
       },
       authoredIdentification: read.authoredIdentification ?? null,
     };
+  }
+
+  writeLayout(layout: LayoutFileInput): string {
+    const { header } = this.call(
+      { op: "writeLayout" },
+      { [SEGMENT.source]: utf8.encode(JSON.stringify(layout)) },
+    );
+    return decodedOrThrow(decode(CompilerReplies.writeLayout, header), "brick-compile writeLayout")
+      .text;
   }
 
   readStudio(io: Uint8Array): StudioRead {

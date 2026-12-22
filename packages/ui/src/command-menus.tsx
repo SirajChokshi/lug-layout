@@ -12,7 +12,7 @@ import { Menu } from "./menu.tsx";
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["new-world", "open-world", "show-starters"],
   ["import-model", "import-layout", "import-bluebrick", "add-to-world", "import-world"],
-  ["export-world", "save-picture", "save-picture-2x"],
+  ["export-world", "export-ldraw", "save-picture", "save-picture-2x"],
 ];
 
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [

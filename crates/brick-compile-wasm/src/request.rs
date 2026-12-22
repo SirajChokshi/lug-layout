@@ -72,6 +72,7 @@ pub enum Operation {
     },
     ReadStudio {},
     ReadBlueBrick {},
+    WriteLayout {},
     RelayBlueBrick {
         query: RelayQuery,
     },

@@ -32,6 +32,7 @@ import {
   type RollingDiagnosticsRows,
   type StudioSource,
   type StudioSourceRequest,
+  type WriteLayoutRequest,
 } from "@brr/import";
 import {
   RAY_NDC_X,
@@ -411,6 +412,10 @@ class InProcessImportPool implements IImportWorkerPool {
     text,
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+  }
+
+  async writeLayout({ layout }: Omit<WriteLayoutRequest, "kind">): Promise<string> {
+    return new BrickCompiler(this.bundle.compiler).writeLayout(layout);
   }
 
   studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {

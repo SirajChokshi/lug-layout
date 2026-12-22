@@ -13,6 +13,7 @@ import type {
   ImportInput,
   ImportJob,
   ImportResult,
+  LayoutFileInput,
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
@@ -57,6 +58,7 @@ export interface IModelImporter {
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  writeLayout(layout: LayoutFileInput): Promise<string>;
   blueBrickParts(
     bytes: Uint8Array,
     targets: ReadonlyArray<BlueBrickPartTarget>,
@@ -182,6 +184,10 @@ export class WorkerModelImporter implements IModelImporter {
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.workers.writeLayout({ layout });
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

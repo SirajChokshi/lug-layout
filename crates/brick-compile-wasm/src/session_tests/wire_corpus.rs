@@ -716,6 +716,88 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("read-studio-rejected", &compiler, &refused);
 }
 
+fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
+    let zero = ["0", "0", "0", "0", "0", "0", "0", "0"];
+    let layout = json!({
+        "name": "yard.ldr",
+        "title": "Yard",
+        "notes": ["Exported from Brick Railroad."],
+        "groups": [{
+            "name": "Ground.ldr",
+            "notes": [],
+            "placements": [
+                {
+                    "color": 4,
+                    "target": { "kind": "part", "path": "parts/3001.dat" },
+                    "pose": { "kind": "lattice", "x": 0, "z": 0, "yPlates": 0, "turn": 0, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "mine" },
+                    "pose": { "kind": "lattice", "x": 100, "z": 40, "yPlates": 3, "turn": 1, "shift": [0, 24, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "drawn" },
+                    "pose": { "kind": "lattice", "x": 200, "z": 0, "yPlates": 0, "turn": 2, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 8,
+                    "target": { "kind": "part", "path": "parts/74746.dat" },
+                    "pose": {
+                        "kind": "field",
+                        "pose": { "position": ["20", "1", "0", "0", "3", "0", "0", "0"], "heading": 1 },
+                        "frame": [0, 0],
+                        "frameHalfSteps": 0,
+                        "y": 8,
+                        "shear": {
+                            "low": { "position": zero, "heading": 0 },
+                            "high": { "position": ["16", "0", "0", "0", "0", "0", "0", "0"], "heading": 0 },
+                            "risePlates": 1,
+                        },
+                    },
+                },
+            ],
+        }],
+        "models": [
+            {
+                "kind": "original",
+                "key": "mine",
+                "name": "my-yard.ldr",
+                "text": "0 My yard\n0 Name: my-yard.ldr\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat\n",
+            },
+            {
+                "kind": "drawn",
+                "key": "drawn",
+                "name": "drawn.ldr",
+                "notes": ["Modified from LDraw."],
+                "parts": [{
+                    "color": 1,
+                    "reference": "parts/3023.dat",
+                    "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                }],
+                "source": null,
+                "inline": [],
+            },
+        ],
+    });
+    let mut compiler = inputs.compiler();
+    let written = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, layout.to_string().into_bytes())],
+        None,
+    );
+    assert_eq!(written.status(), "written", "{}", written.header);
+    corpus.record("write-layout", &compiler, &written);
+    let refused = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, b"{}".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("write-layout-error", &compiler, &refused);
+}
+
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
 
 fn bluebrick_brick(id: u64, group: u64, links: &[(u64, Option<u64>)]) -> String {
@@ -1871,6 +1953,7 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
+    write_layout(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
     relay_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);
