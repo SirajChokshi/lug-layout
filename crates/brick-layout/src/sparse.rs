@@ -1269,10 +1269,13 @@ impl SparseFinder {
             let class = turned.connector_class[i];
             let at = Self::placed_at(turned, rot, i, pose);
             let along = dimension(axis);
+            let aside = DIMENSIONS - 1 - along;
             for &slot in &near {
                 let here = &self.slots[slot as usize];
                 if here.axis != opposite(axis)
                     || here.at[Y] != at[Y]
+                    || here.at[aside] < low[aside]
+                    || here.at[aside] > high[aside]
                     || !self.engages_at(
                         class,
                         here.class,

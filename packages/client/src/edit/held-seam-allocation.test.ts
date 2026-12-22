@@ -36,6 +36,17 @@ const APRON_ROW_Z = 4000;
 const MARKET_ROW_X = 4000;
 const QUARTER_TURN_BACK = 3;
 const SWEEP_STEPS = 8;
+const EDGE_STEPS = 6;
+const BAKERY_EDGE_LDU = 420;
+const AXLE_HOLDER = 9;
+const AXLE_THROUGH_A_HOLE = [
+  "0 My axle through a hole",
+  "0 Name: my-axle-through-a-hole.ldr",
+  "0 Author: lug-layout test (a user's file written at test time from official parts)",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 0 -14 0 0 0 1 0 1 0 -1 0 0 3705.dat",
+  "",
+].join("\n");
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -98,8 +109,11 @@ it("reads the pins that meet and the track ends that join or miss across a held 
   await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).toBe("loaded"), {
     timeout: 60_000,
   });
-  const usersFile = async (file: string): Promise<string> => {
-    const bytes = new Uint8Array(await readFile(new URL(file, TEST_DATA)));
+  const usersFile = async (file: string, text?: string): Promise<string> => {
+    const bytes =
+      text === undefined
+        ? new Uint8Array(await readFile(new URL(file, TEST_DATA)))
+        : new TextEncoder().encode(text);
     expect(await editor.importModelFile({ name: file, bytes })).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
     const item = editor.snapshot().modelImport?.item;
@@ -116,16 +130,28 @@ it("reads the pins that meet and the track ends that join or miss across a held 
     return { item, body: editor["connectedOf"](placeable) };
   };
   const bakery = await bodyOf(await usersFile("my-bakery-modular.ldr"));
-  const apron = await bodyOf(await usersFile("my-apron-halt.ldr"));
-  const market = await bodyOf("omr:10190-1");
-  const grocer = await bodyOf("omr:10185-1");
   const search = container.get(PLACEMENT_SEARCH);
   search.add(BAKERY, bakery.body, at(0, 0), bakery.item);
-  search.add(APRON_HALT, apron.body, at(0, APRON_ROW_Z), apron.item);
-  search.add(MARKET_STREET, market.body, at(MARKET_ROW_X, 0), market.item);
   const seam = new HeldSeam(container.get(CONNECTION_SOLVER), container.get(TRACK_END_FINDER));
   const held = (model: typeof bakery, pose: LatticePose, except: number | null = null) =>
     rows(seam.read(model.body.model, pose, except));
+  const pastTheEdge = () =>
+    Array.from({ length: EDGE_STEPS }, (_, k) =>
+      held(bakery, at(-BAKERY_EDGE_LDU - k * APRON_LDU, MODULE_LDU)),
+    );
+  const beforeOtherModels = pastTheEdge();
+  const apron = await bodyOf(await usersFile("my-apron-halt.ldr"));
+  const market = await bodyOf("omr:10190-1");
+  const grocer = await bodyOf("omr:10185-1");
+  search.add(APRON_HALT, apron.body, at(0, APRON_ROW_Z), apron.item);
+  search.add(MARKET_STREET, market.body, at(MARKET_ROW_X, 0), market.item);
+  const axle = await bodyOf(await usersFile("my-axle-through-a-hole.ldr", AXLE_THROUGH_A_HOLE));
+  search.add(AXLE_HOLDER, axle.body, at(-MARKET_ROW_X, 0), axle.item);
+  held(grocer, at(MARKET_ROW_X + MODULE_LDU, 0, QUARTER_TURN_BACK));
+  expect({ beforeOtherModels, afterOtherModels: pastTheEdge() }).toEqual({
+    beforeOtherModels: [pins(BAKERY, "0 of 2"), [], [], [], [], []],
+    afterOtherModels: [pins(BAKERY, "0 of 2"), [], [], [], [], []],
+  });
 
   expect({
     bakeryBehind: held(bakery, at(0, MODULE_LDU)),
