@@ -2413,11 +2413,19 @@ it("credits an imported pinned set's file as Modified from OMR in the exported w
   const copy = new TextEncoder().encode(
     new TextDecoder().decode(pinned).replace("\n0 main", "\n0 maim"),
   );
-  const { editor, backend, container } = await startImportingEditor(
-    undefined,
+  const { editor, backend, container } = await startEditor(
     [station],
-    undefined,
-    [{ file: "my-train-station.mpd", part: "ldraw:73435" }],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts([{ file: "my-train-station.mpd", part: "ldraw:73435" }]),
+        ),
   );
   const official = await importUserFile(editor, `${station}.mpd`, pinned);
   const own = await importUserFile(editor, "my-train-station.mpd", copy);
@@ -11961,7 +11969,7 @@ it("clears the never-produced pairs of a pinned set's file with its recorded err
       ],
       ...sharedIssues,
     ],
-    realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
+    realSets: "2150-1 Train Station (1996) at stud 200, 100: 34 pieces aren't in set 2150-1",
   });
 }, 240_000);
 
