@@ -69,6 +69,7 @@ pub struct ModelLattice {
     pub framed: bool,
     pub seat_offset: [f64; 2],
     pub base_studs: Option<[u32; 2]>,
+    pub seats_at_underside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,6 +410,7 @@ pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
         framed: true,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside: false,
     })
 }
 
@@ -439,6 +441,8 @@ pub fn model_lattice_by(
             phases,
         );
     }
+    let underside = sixteenths(aabb_min[1]);
+    let seats_at_underside = underside.is_some_and(|underside| faces_down_at(instances, underside));
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
         phase_layer_y: layer_y + 0.0,
@@ -449,15 +453,15 @@ pub fn model_lattice_by(
         framed: false,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside,
     };
-    let underside = sixteenths(aabb_min[1]);
     let standing = underside.and_then(|underside| stood_on(instances, underside));
     let Some((&layer, phases)) = studs.iter().next() else {
         return match standing {
             Some(receptors) if !collides(receptors.phase.phase, receptors.floor_y) => {
                 Ok(lattice(receptors.floor_y, receptors.phase))
             }
-            None if !underside.is_some_and(|underside| faces_down_at(instances, underside)) => {
+            None if !seats_at_underside => {
                 framed_by_origin(instances).ok_or(LatticeError::NoIntegerPhase)
             }
             _ => Err(LatticeError::NoIntegerPhase),
@@ -537,6 +541,7 @@ pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, Latti
         framed: true,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside: false,
     })
 }
 
