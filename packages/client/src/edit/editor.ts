@@ -670,9 +670,12 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
+import { catalogItemOf } from "../catalog/catalog-listing.ts";
 import {
   frameOffsetSixteenths,
+  frameSourceTag,
   moduleUpdatedBy,
+  sameEarlierModule,
   type ModuleMatch,
   type ModuleUpdate,
 } from "./module-update.ts";
@@ -973,6 +976,7 @@ export interface ModuleUpdateView {
   readonly item: string;
   readonly file: string;
   readonly earlier: ReadonlyArray<string>;
+  readonly earlierCredit: ModelCredit;
   readonly earlierName: string;
   readonly earlierAuthor: string;
   readonly match: ModuleMatch;
@@ -1353,6 +1357,28 @@ function placedModelCounts(
   return counts;
 }
 
+function withLaterCopies(
+  standing: ModuleUpdateView,
+  models: ReadonlyArray<PlacedModel>,
+  catalog: ReadonlyArray<CatalogItemView>,
+): ModuleUpdateView {
+  const order = new Map(catalog.map((entry, index) => [entry.id, index]));
+  const listed = new Map(catalog.map((entry) => [entry.id, catalogItemOf(entry)]));
+  const freshOrder = order.get(listed.get(standing.item) ?? standing.item) ?? catalog.length;
+  const later: string[] = [];
+  for (const { placeable } of models) {
+    const { id, credit } = placeable;
+    if (id === standing.item || credit === null || importedSha256(id) === null) continue;
+    if (standing.earlier.includes(id) || later.includes(id)) continue;
+    const source = listed.get(id) ?? id;
+    if (source === standing.item) continue;
+    const sourceOrder = order.get(source) ?? catalog.length;
+    if (sourceOrder >= freshOrder) continue;
+    if (sameEarlierModule(credit, standing.earlierCredit)) later.push(id);
+  }
+  return later.length === 0 ? standing : { ...standing, earlier: [...standing.earlier, ...later] };
+}
+
 function moduleUpdateNow(
   standing: ModuleUpdateView | null,
   placed: ReadonlyMap<string, number>,
@@ -1391,8 +1417,6 @@ function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): Ta
     yPlates: handle.yPlates + yPlates,
   };
 }
-
-const ZERO_FRAME_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
 
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
   const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
@@ -4920,6 +4944,7 @@ export class Editor implements IEditor, IEditedWorld {
       item,
       file: fresh.label,
       earlier: updated.earlier,
+      earlierCredit: updated.earlierCredit,
       earlierName: updated.earlierName,
       earlierAuthor: updated.earlierAuthor,
       match: updated.match,
@@ -4934,9 +4959,13 @@ export class Editor implements IEditor, IEditedWorld {
     patch: Partial<EditorSnapshot>,
   ): Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> {
     if (patch.placements === undefined && patch.moduleUpdate === undefined) return {};
+    const catalog = patch.catalog ?? before.catalog;
     const placedModels = placedModelCounts(this.placed.models(), before.placedModels);
     const standing = patch.moduleUpdate === undefined ? before.moduleUpdate : patch.moduleUpdate;
-    const moduleUpdate = moduleUpdateNow(standing, placedModels);
+    const moduleUpdate = moduleUpdateNow(
+      standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog),
+      placedModels,
+    );
     return {
       ...(placedModels === before.placedModels ? {} : { placedModels }),
       ...(moduleUpdate === before.moduleUpdate ? {} : { moduleUpdate }),
@@ -4954,6 +4983,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dismissModuleUpdate(): void {
+    this.replacingWaits.length = 0;
     const standing = this.state.moduleUpdate;
     if (standing !== null && !standing.dismissed) {
       this.update({ moduleUpdate: { ...standing, dismissed: true } });
@@ -4968,7 +4998,11 @@ export class Editor implements IEditor, IEditedWorld {
       standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
     const copies = this.olderCopies(earlier);
     if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
-      this.replacingWaits.push(() => this.replacePlacedCopies(item, eventTimeMs));
+      this.replacingWaits.push(() => {
+        const now = this.state.moduleUpdate;
+        if (now?.item !== item || now.dismissed) return;
+        this.replacePlacedCopies(item, eventTimeMs);
+      });
       return;
     }
     const done = this.replaceCopies(copies, fresh, eventTimeMs);
@@ -5041,16 +5075,27 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private frameSourceOf(fresh: Placeable): string {
+    const known = this.frameVariants.sourceOf(fresh.id);
+    if (known !== fresh.id) return known;
+    const tag = frameSourceTag(fresh.credit);
+    if (tag === null) return fresh.id;
+    const source = this.state.catalog.find(
+      (entry) => entry.id.startsWith(importRef(tag)) && entry.listing === undefined,
+    );
+    return source?.id ?? fresh.id;
+  }
+
   private framedLike(copy: Placeable, fresh: Placeable): FrameVariantLookup {
     const offset = frameOffsetSixteenths(copy.credit);
-    const target = fresh.id;
     const own = frameOffsetSixteenths(fresh.credit);
-    if (offset === null) {
-      return own === null
-        ? { kind: "variant", item: target }
-        : this.frameVariants.variantFor(this.frameVariants.sourceOf(target), ZERO_FRAME_OFFSET);
+    if (offset === null && own === null) return { kind: "variant", item: fresh.id };
+    if (offset !== null && own !== null && offset.every((v, i) => v === own[i])) {
+      return { kind: "variant", item: fresh.id };
     }
-    return this.frameVariants.variantFor(this.frameVariants.sourceOf(target), offset);
+    const source = this.frameSourceOf(fresh);
+    if (offset === null) return { kind: "variant", item: source };
+    return this.frameVariants.variantFor(source, offset);
   }
 
   private replacements(
@@ -16109,6 +16154,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private replaceWorld({ world, handles }: RestoredWorld): void {
+    this.replacingWaits.length = 0;
     this.tracks.setPiering(false);
     this.cancelGesture();
     this.showFrameRefusal(null);

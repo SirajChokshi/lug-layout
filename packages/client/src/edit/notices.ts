@@ -257,6 +257,7 @@ export class NoticeService implements INotices {
   private serial = 0;
   private modelImport: ModelImportView | null = null;
   private moduleUpdate: ModuleUpdateView | null = null;
+  private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
@@ -395,17 +396,18 @@ export class NoticeService implements INotices {
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     this.refreshOffer(snapshot);
-    this.refreshModuleUpdate(snapshot.moduleUpdate);
+    this.refreshModuleUpdate(snapshot.moduleUpdate, snapshot.readOnly);
     if (this.shown !== before) this.changed();
   }
 
-  private refreshModuleUpdate(update: ModuleUpdateView | null): void {
-    if (update === this.moduleUpdate) return;
+  private refreshModuleUpdate(update: ModuleUpdateView | null, readOnly: boolean): void {
+    if (update === this.moduleUpdate && readOnly === this.readOnly) return;
     this.moduleUpdate = update;
+    this.readOnly = readOnly;
     const { editor } = this;
     this.show(
       "module-update",
-      moduleUpdateShown(update)
+      moduleUpdateShown(update) && !readOnly
         ? {
             tone: update.replaced !== null && update.replaced.kept.length > 0 ? "warn" : "note",
             text: moduleUpdateText(update),

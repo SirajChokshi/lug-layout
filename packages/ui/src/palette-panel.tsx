@@ -323,6 +323,18 @@ function CustomBadge({ item }: { readonly item: CatalogItemView }) {
   );
 }
 
+function placedUnder(
+  item: CatalogItemView,
+  snapshot: Pick<PaletteSnapshot, "catalog" | "placedModels">,
+): number {
+  let placed = snapshot.placedModels.get(item.id) ?? 0;
+  for (const entry of snapshot.catalog) {
+    if (entry.id === item.id || catalogItemOf(entry) !== item.id) continue;
+    placed += snapshot.placedModels.get(entry.id) ?? 0;
+  }
+  return placed;
+}
+
 function ItemButton({
   item,
   editor,
@@ -330,7 +342,7 @@ function ItemButton({
   drag,
   prefetch,
 }: PaletteProps & { readonly item: CatalogItemView }) {
-  const placed = snapshot.placedModels.get(item.id) ?? 0;
+  const placed = placedUnder(item, snapshot);
   const meta = itemMeta(item);
   return (
     <li className="palette-item-row">

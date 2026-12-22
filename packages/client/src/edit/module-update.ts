@@ -23,7 +23,9 @@ const MATCH_RANK: Readonly<Record<ModuleMatch, number>> = {
 const EXTENSION = /\.(ldr|mpd|io|dat)$/iu;
 const VERSION_WORD =
   /^(v|ver|vers|version|rev|r)\d+[a-z]?$|^(ver|vers|version|rev|revision|final|latest|updated|update|new|draft|fixed|old|copy|wip|edit|edited)$/u;
-const DATE_WORD = /^(\d{8}|\d{4})$/u;
+const DATE_STAMP = /^\d{8}$/u;
+const YEAR = /^(19|20)\d{2}$/u;
+const MONTH_OR_DAY = /^\d{1,2}$/u;
 const PARENTHESIZED_NUMBER = /\(\s*\d+\s*\)/gu;
 const LEADING_COPY = /^(copy of|copia de|copie de)\s+/u;
 const GENERIC_TITLES: ReadonlySet<string> = new Set([
@@ -50,7 +52,7 @@ const GENERIC_NAMES: ReadonlySet<string> = new Set([
   "exported",
   "mainsave",
 ]);
-const WRAPPER_SECTION = /^brr-frame-[0-9a-f]+-.+\.ldr$/u;
+const WRAPPER_SECTION = /^brr-frame-(?<tag>[0-9a-f]+)-.+\.ldr$/u;
 const WRAPPER_TITLE = /^(?<source>.+), (?<x>\S+) (?<y>\S+) (?<z>\S+) LDU from its own origin$/u;
 const MIN_SHARED_PARTS = 3;
 const MATRIX_X = 3;
@@ -90,6 +92,12 @@ function moduleIdentity(credit: ModelCredit): ModuleIdentity {
   };
 }
 
+export function frameSourceTag(credit: ModelCredit | null): string | null {
+  const wrapper = credit?.sections[0];
+  if (wrapper === undefined) return null;
+  return WRAPPER_SECTION.exec(wrapper.name)?.groups?.["tag"] ?? null;
+}
+
 export function frameOffsetSixteenths(credit: ModelCredit | null): Int32Array | null {
   if (credit === null) return null;
   const { shift } = moduleIdentity(credit);
@@ -124,9 +132,16 @@ function withoutVersionMarks(listed: ReadonlyArray<string>): string {
       end -= 2;
       continue;
     }
-    if (DATE_WORD.test(last)) {
+    if (DATE_STAMP.test(last)) {
       end--;
       continue;
+    }
+    if (MONTH_OR_DAY.test(last)) {
+      const day = MONTH_OR_DAY.test(listed[end - 2] ?? "") ? 2 : 1;
+      if (end - day > 1 && YEAR.test(listed[end - day - 1] ?? "")) {
+        end -= day + 1;
+        continue;
+      }
     }
     break;
   }
@@ -197,8 +212,17 @@ function titleMatch(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch
   return title !== null && moduleTitle(earlier.title) === title ? "same-title" : null;
 }
 
+export function sameEarlierModule(a: ModelCredit, b: ModelCredit): boolean {
+  const one = moduleIdentity(a);
+  const two = moduleIdentity(b);
+  if (one.author !== two.author) return false;
+  if (one.name.trim().toLowerCase() === two.name.trim().toLowerCase()) return true;
+  return !generic(one.name) && moduleName(one.name) === moduleName(two.name);
+}
+
 export interface ModuleUpdate {
   readonly earlier: ReadonlyArray<string>;
+  readonly earlierCredit: ModelCredit;
   readonly earlierName: string;
   readonly match: ModuleMatch;
   readonly earlierAuthor: string;
@@ -206,7 +230,7 @@ export interface ModuleUpdate {
 
 interface Candidate {
   readonly model: Placeable;
-  readonly identity: ModuleIdentity;
+  readonly credit: ModelCredit;
   readonly match: ModuleMatch;
   readonly shared: number;
   readonly order: number;
@@ -236,13 +260,14 @@ export function moduleUpdatedBy(
     const identity = moduleIdentity(model.credit);
     const shared = sharedParts(authoredParts(model), freshParts);
     const byFile = fileMatch(identity, freshIdentity);
-    const named = byFile === "same-file" && generic(identity.name) && shared === 0 ? null : byFile;
+    const named =
+      byFile !== null && generic(identity.name) && !sameBuild(shared, model, fresh) ? null : byFile;
     const match =
       named ??
       titleMatch(identity, freshIdentity) ??
       (sameBuild(shared, model, fresh) ? "same-build" : null);
     if (match === null) continue;
-    candidates.push({ model, identity, match, shared, order: catalogOrder(model.id) });
+    candidates.push({ model, credit: model.credit, match, shared, order: catalogOrder(model.id) });
   }
   let best: Candidate | null = null;
   for (const candidate of candidates) {
@@ -252,16 +277,15 @@ export function moduleUpdatedBy(
   const chosen = best;
   const earlier = candidates
     .filter(
-      (candidate) =>
-        candidate === chosen ||
-        (candidate.identity.author === chosen.identity.author &&
-          fileMatch(candidate.identity, chosen.identity) !== null),
+      (candidate) => candidate === chosen || sameEarlierModule(candidate.credit, chosen.credit),
     )
     .map((candidate) => candidate.model.id);
+  const identity = moduleIdentity(chosen.credit);
   return {
     earlier,
-    earlierName: chosen.identity.name,
+    earlierCredit: chosen.credit,
+    earlierName: identity.name,
     match: chosen.match,
-    earlierAuthor: chosen.identity.author,
+    earlierAuthor: identity.author,
   };
 }

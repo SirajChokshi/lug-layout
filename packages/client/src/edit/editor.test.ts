@@ -8429,9 +8429,20 @@ describe("replacing a module after the first attempt", () => {
       ]),
     );
     const withSeated = editor.snapshot().moduleUpdate;
+    const laterSeat = await session.addFrameVariant(old, [0, 0, 8], null);
+    if (laterSeat.kind !== "added") throw new Error("the later seated copy wasn't made");
+    await vi.waitFor(() =>
+      expect(editor.snapshot().catalog.some((c) => c.id === laterSeat.item)).toBe(true),
+    );
+    editor.setPlacementMode("precise");
+    await place(laterSeat.item, 1600, 0);
+    editor.setPlacementMode("assist");
+    editor.chooseItem(null);
+    const afterLaterSeat = editor.snapshot().moduleUpdate;
     await vi.waitFor(() => {
       editor.replacePlacedCopies(next, 0);
       expect(editor.snapshot().placedModels.get(seated.item)).toBeUndefined();
+      expect(editor.snapshot().placedModels.get(laterSeat.item)).toBeUndefined();
     });
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
@@ -8479,10 +8490,18 @@ describe("replacing a module after the first attempt", () => {
     const afterNewWorld = editor.snapshot().moduleUpdate;
 
     expect(withSeated?.earlier).toContain(seated.item);
-    expect(newVariants.length).toBe(1);
-    expect(frameOffsetSixteenths(newVariants[0]?.credit ?? null)).toEqual(
-      new Int32Array([8, 0, 0]),
-    );
+    expect({ earlier: afterLaterSeat?.earlier, copies: afterLaterSeat?.copies }).toEqual({
+      earlier: expect.arrayContaining([old, seated.item, laterSeat.item]),
+      copies: 4,
+    });
+    expect(newVariants.length).toBe(2);
+    expect(
+      newVariants
+        .map((variant) =>
+          Array.from(frameOffsetSixteenths(variant?.credit ?? null) ?? []).join(","),
+        )
+        .toSorted(),
+    ).toEqual(["0,0,8", "8,0,0"]);
     expect(seatedBefore.filter((frame) => !seatedAfter.includes(frame))).toEqual([]);
     expect(afterSmall).toEqual(expect.objectContaining({ dismissed: true }));
     expect(offeredAgain?.dismissed).toBe(false);
