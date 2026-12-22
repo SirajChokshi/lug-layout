@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod coaxial;
 pub mod cover;
 pub mod lattice;
 pub mod mesh;

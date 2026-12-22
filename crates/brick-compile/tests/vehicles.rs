@@ -563,6 +563,36 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
         .map_or(true, |vehicles| vehicles
             .iter()
             .all(|vehicle| vehicle.wheelsets.len() < 2)));
+    let quarter = loose
+        .replace(
+            " 0 0 1 0 1 0 -1 0 0 my-wheel.dat",
+            " 0 1 0 0 0 -1 -1 0 0 my-wheel.dat",
+        )
+        .replace(
+            " 0 0 -1 0 1 0 1 0 0 my-wheel.dat",
+            " 0 -1 0 0 0 -1 1 0 0 my-wheel.dat",
+        );
+    let thirty = loose
+        .replace(
+            " 0 0 1 0 1 0 -1 0 0 my-wheel.dat",
+            " 0 0.5 0.86602540378 0 0.86602540378 -0.5 -1 0 0 my-wheel.dat",
+        )
+        .replace(
+            " 0 0 -1 0 1 0 1 0 0 my-wheel.dat",
+            " 0 -0.5 -0.86602540378 0 0.86602540378 -0.5 1 0 0 my-wheel.dat",
+        );
+    for spun in [quarter, thirty] {
+        let spun = pipeline
+            .vehicles(&spun)
+            .expect("the wheels spun on their axles are read");
+        assert_eq!(
+            spun.iter()
+                .map(|vehicle| (ends(vehicle), vehicle.fixed_axles.len()))
+                .collect::<Vec<_>>(),
+            vec![([End::Axle, End::Axle], 2)]
+        );
+        assert_eq!(spun[0].rail_contacts.len(), read[0].rail_contacts.len());
+    }
 }
 
 #[test]

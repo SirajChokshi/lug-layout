@@ -8,12 +8,11 @@ use brick_extract::{
 };
 use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 use brick_ldraw::model::bake_model;
+use brick_math::affine::{ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const PART_FOLDER: &str = "parts/";
 
 pub fn library_faces(

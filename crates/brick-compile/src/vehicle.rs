@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
-use crate::coaxial::{clusters, level, map_line, seen_from, spindle, Spindle};
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
@@ -24,7 +23,11 @@ use brick_math::exact::ExactRational;
 use brick_math::identify::sixteenths;
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::*;
+use brick_math::vec3::{
+    axis_unit, direction_sign, direction_unit, dot, lattice_direction, ldraw_point_to_y_up, lerp,
+    midpoint, norm, origin, rotate, scale, sub,
+};
+use brick_solid::coaxial::{aligned, clusters, level, map_line, spindle, Spindle};
 use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
@@ -1460,11 +1463,18 @@ fn assembled_pieces<L: Library>(
 ) -> Result<Vec<Piece>, VehicleError> {
     let frame = &instances[assembly.owner].matrix;
     let mut pieces = Vec::new();
-    for &member in &assembly.members {
-        let Some(relative) = seen_from(frame, &instances[member].matrix) else {
+    for &Spindle {
+        instance: member,
+        axis,
+        at,
+        ..
+    } in &assembly.members
+    {
+        let Some(into_frame) =
+            aligned(frame, &instances[member].matrix, axis, at).map(|r| r.ldraw_to_y_up())
+        else {
             continue;
         };
-        let into_frame = relative.ldraw_to_y_up();
         for piece in geometry.pieces(&instances[member].part)?.iter() {
             pieces.push(Piece {
                 path: piece.path.clone(),
@@ -2164,7 +2174,7 @@ struct Running {
 }
 
 struct Assembly {
-    members: Vec<usize>,
+    members: Vec<Spindle>,
     owner: usize,
 }
 
@@ -2178,7 +2188,7 @@ impl Assembly {
         };
         self.members
             .iter()
-            .copied()
+            .map(|spindle| spindle.instance)
             .filter(|part| members.binary_search(part).is_ok())
             .max_by_key(|&part| (touches(part), part == self.owner))
             .unwrap_or(self.owner)
@@ -2294,8 +2304,8 @@ fn running<L: Library>(
         (0..assemblies.len()).filter_map(|i| assemblies[i].as_ref().filter(|a| a.owner == i))
     {
         for pair in assembly.members.windows(2) {
-            neighbours[pair[0]].push(pair[1]);
-            neighbours[pair[1]].push(pair[0]);
+            neighbours[pair[0].instance].push(pair[1].instance);
+            neighbours[pair[1].instance].push(pair[0].instance);
         }
     }
     uncouple(
@@ -2351,10 +2361,13 @@ fn assemble<L: Library>(
 ) -> Result<Vec<Option<Assembly>>, VehicleError> {
     let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
     for (i, placed) in instances.iter().enumerate() {
-        if !lines[i].is_empty() {
+        if !lines[i].is_empty() || geometry.gear.rails.is_empty() {
             continue;
         }
-        let surfaces = geometry.rolling(&placed.part)?;
+        let surfaces = match geometry.rolling(&placed.part) {
+            Err(VehicleError::NoStudRing) => break,
+            read => read?,
+        };
         if let Some(found) = spindle(i, &surfaces) {
             if level(&placed.matrix, found.axis) {
                 held.push((found, surfaces));
@@ -2371,22 +2384,22 @@ fn assemble<L: Library>(
         let [line] = axle_lines(&cluster.bands, geometry.gear.rails)[..] else {
             continue;
         };
-        for &member in &cluster.members {
+        for member in &cluster.members {
             let Some(mapped) = map_line(
                 &instances[cluster.frame].matrix,
-                &instances[member].matrix,
+                &instances[member.instance].matrix,
                 line.axis,
                 line.at,
             ) else {
                 continue;
             };
-            lines[member].push(AxleLine {
+            lines[member.instance].push(AxleLine {
                 axis: mapped.axis,
                 at: mapped.at,
                 centre: mapped.halves(line.centre),
                 ..line
             });
-            assemblies[member] = Some(Assembly {
+            assemblies[member.instance] = Some(Assembly {
                 members: cluster.members.clone(),
                 owner: cluster.frame,
             });

@@ -1,13 +1,10 @@
 use brick_ldraw::authored::is_signed_permutation;
 use brick_ldraw::flatten::Triangle;
-use brick_math::affine::{Affine, Vec3};
+use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{identified, identifies};
 use brick_math::vec3::ldraw_point_to_y_up;
 
 type Bounds = [Vec3; 2];
-
-const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
-const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 
 pub fn inverse(matrix: &Affine) -> Option<Affine> {
     let m = &matrix.m;
