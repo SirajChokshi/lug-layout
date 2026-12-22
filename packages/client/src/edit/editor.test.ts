@@ -294,6 +294,8 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   declareOutsideParts,
+  declarePinnedSetParts,
+  PINNED_SET_OUTSIDE_PARTS,
   servedConnectors,
   type OutsidePart,
   wholeLibraryImporter,
@@ -6490,15 +6492,6 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
 }, 240_000);
 
 const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
-const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "2150-1": ["ldraw:73435"],
-  "10264-1": ["ldraw:30041", "ldraw:64798"],
-  "10218-1": ["ldraw:3852a"],
-};
-
-function declarePinnedSetParts(set: string): void {
-  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
-}
 const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
 const MY_GANTRY_YARD = "my-gantry-yard.mpd";
 const MY_FIGURE = "my-figure.ldr";
