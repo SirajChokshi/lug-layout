@@ -10,7 +10,7 @@ import { STUD_LDU } from "@brr/math";
 import type { BlueBrickBrickRef, BlueBrickRelayIssue } from "@brr/schema/bluebrick";
 import type { Decoded } from "@brr/schema/decode";
 import type { LeftOutPieceV2 } from "@brr/schema/world";
-import { leftOutRecord } from "./layout-reasons.ts";
+import { BLANK_LEFT_OUT_NAME, leftOutRecord } from "./layout-reasons.ts";
 import type { Placeable } from "./placeable.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -129,6 +129,10 @@ function leftOutReason(item: BlueBrickOmission, entry: BlueBrickIdMapping): stri
   }
 }
 
+function entryName(entry: BlueBrickIdMapping): string {
+  return entry.id.trim() === "" ? BLANK_LEFT_OUT_NAME : entry.id;
+}
+
 function leftOutText(
   mapping: ReadonlyArray<BlueBrickIdMapping>,
   leftOut: ReadonlyArray<BlueBrickLeftOut>,
@@ -138,7 +142,7 @@ function leftOutText(
     const entry = mapping[item.entry];
     const reason = entry ? leftOutReason(item, entry) : null;
     if (!entry || reason === null) continue;
-    const key = `${entry.id}\u0000${reason}`;
+    const key = `${entryName(entry)}\u0000${reason}`;
     counted.set(key, (counted.get(key) ?? 0) + 1);
   }
   if (counted.size === 0) return null;
@@ -201,7 +205,7 @@ export function blueBrickLeftOutPieces(
     if (!entry || reason === null) return [];
     const site = siteOf.get(brickKey(item.brick));
     if (!site) throw new Error(`BlueBrick brick ${brickKey(item.brick)} has no site`);
-    return [leftOutRecord(fileName, entry.id, reason, site)];
+    return [leftOutRecord(fileName, entryName(entry), reason, site)];
   });
 }
 

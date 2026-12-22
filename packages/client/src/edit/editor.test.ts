@@ -41206,9 +41206,29 @@ describe("BlueBrick maps", () => {
           .replaceAll("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>"),
       ),
     });
-    const listed = async (opened: typeof square) =>
-      (await opened.container.get(BOM_SERVICE).billOfMaterials(opened.editor, { kind: "world" }))
-        .leftOut;
+    const blankStorage = new IDBFactory();
+    const blank = await startServedEditor(blankStorage);
+    await blank.editor.openBlueBrickFile({
+      name: "club-square-blank-id.bbm",
+      bytes: new TextEncoder().encode(
+        new TextDecoder()
+          .decode(drawn.bytes)
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber> </PartNumber>"),
+      ),
+    });
+    const blankNotice = blank.editor.snapshot().modelImport?.reason;
+    await vi.waitFor(() => expect(blank.editor.snapshot().world?.save).toBe("saved"), {
+      timeout: 60_000,
+    });
+    const blankRepository = blank.container.get(WORLD_REPOSITORY);
+    const [blankStored] = await blankRepository.list();
+    const blankRead = await blankRepository.read(blankStored?.id ?? "");
+    if (!blankRead.ok) throw new Error(issueText(blankRead.issues));
+    const listed = async ({
+      editor,
+      container,
+    }: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) =>
+      (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" })).leftOut;
     const twinBom = await twin.container
       .get(BOM_SERVICE)
       .billOfMaterials(twin.editor, { kind: "world" });
@@ -41224,6 +41244,11 @@ describe("BlueBrick maps", () => {
       redLeftOut: (await listed(red)).toSorted(byName),
       gappedLeftOut: (await listed(gapped)).toSorted(byName),
       twinLeftOut: twinBom.leftOut.toSorted(byName),
+      blankLeftOut: (await listed(blank)).toSorted(byName),
+      blankStored: blankRead.value.manifest.leftOut
+        ?.map(({ name, reason }) => ({ name, reason }))
+        .toSorted(byName),
+      blankNotice,
       twinNotCounted: twinBom.notCounted
         .filter(({ why }) => why === "leftOut")
         .map(({ item, quantity }) => ({ item, quantity }))
@@ -41252,6 +41277,16 @@ describe("BlueBrick maps", () => {
         leftOutLine("club-square-two-red-straights.bbm", "2865.4", "colour not offered (Red)", 2),
         leftOutLine("club-square-two-red-straights.bbm", "3811.14", "colour not offered (Yellow)"),
       ],
+      blankLeftOut: [
+        leftOutLine("club-square-blank-id.bbm", "3811.14", "colour not offered (Yellow)"),
+        leftOutLine("club-square-blank-id.bbm", "unnamed piece", "not a part"),
+      ],
+      blankStored: [
+        { name: "3811.14", reason: "colour not offered (Yellow)" },
+        { name: "unnamed piece", reason: "not a part" },
+      ],
+      blankNotice:
+        "Left out: unnamed piece (1): not a part; 3811.14 (1): colour not offered (Yellow). 1 ruler end left where drawn: the part it was attached to wasn't placed.",
       twinNotCounted: [
         { item: "2865.4", quantity: 2 },
         { item: "3811.14", quantity: 1 },
