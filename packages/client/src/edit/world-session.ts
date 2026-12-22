@@ -206,10 +206,14 @@ function deletedHereText(name: string): string {
 }
 
 class WorldDeleted extends Error {
-  constructor(name: string, here: boolean, unopened = false) {
-    super(
-      unopened ? `${name} was deleted.` : here ? deletedHereText(name) : deletedWorldText(name),
-    );
+  constructor(name: string, here: boolean) {
+    super(here ? deletedHereText(name) : deletedWorldText(name));
+  }
+}
+
+class UnopenedWorldDeleted extends Error {
+  constructor(name: string) {
+    super(`${name} was deleted.`);
   }
 }
 
@@ -224,6 +228,7 @@ class NextWorldUnopened extends Error {
 function toldAsIs(error: unknown, fallback: string): string {
   return error instanceof NextWorldUnopened ||
     error instanceof WorldDeleted ||
+    error instanceof UnopenedWorldDeleted ||
     error instanceof WorldGone
     ? error.message
     : fallback;
@@ -2801,7 +2806,7 @@ export class WorldSession implements IWorldSession {
         const listed = this.state.worlds.find((world) => world.id === id)?.name;
         this.unlistWorld(id);
         if (this.current?.id === id) throw this.deletedWorldError(id, this.current.name);
-        throw new WorldDeleted(listed ?? "That world", true, true);
+        throw new UnopenedWorldDeleted(listed ?? "That world");
       }
       throw error;
     }
