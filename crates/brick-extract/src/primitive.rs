@@ -617,7 +617,8 @@ impl SplitHole {
 
     pub fn measured_through(&self, other: &SplitHole, between: Vec<Section>) -> Connector {
         let along = self.into_gap;
-        let total: f64 = between.iter().map(|s| s.length).sum();
+        let drawn_back: Vec<Section> = other.sections.iter().skip(1).rev().copied().collect();
+        let total: f64 = between.iter().chain(&drawn_back).map(|s| s.length).sum();
         let span = self.counterbore.length + total + other.counterbore.length;
         let middle = [0, 1, 2].map(|k| self.mouth[k] + along[k] * span / 2.0);
         let mut placement = self.placement;
@@ -639,6 +640,7 @@ impl SplitHole {
                 sections: merged(
                     std::iter::once(self.counterbore)
                         .chain(between)
+                        .chain(drawn_back)
                         .chain(std::iter::once(back)),
                 ),
                 caps: Caps::None,

@@ -324,6 +324,16 @@ impl<'m> InteriorMesh<'m> {
             || self.enters(from, to, mouth.bore_radius).is_some()
         {
             let free: Vec<f64> = rays.iter().map(|r| r.unwrap_or(f64::INFINITY)).collect();
+            if free.iter().all(|r| r.is_finite())
+                && !self.crosses_axis(from, to)
+                && self.polygon_bound(&free, mouth.bore_radius)
+            {
+                return Slab::Clear {
+                    shape: BoreShape::Round {
+                        radius: mouth.bore_radius,
+                    },
+                };
+            }
             if free.iter().all(|r| r.is_finite()) && locks(&free, mouth.bore_radius) {
                 return Slab::Clear {
                     shape: BoreShape::Axle {
@@ -345,6 +355,17 @@ impl<'m> InteriorMesh<'m> {
         }
     }
 
+    fn polygon_bound(&self, free: &[f64], radius: f64) -> bool {
+        let (e1, e2) = across(self.axis.direction);
+        let n = free.len();
+        free.iter().enumerate().all(|(k, &d)| {
+            let angle = 2.0 * PI * k as f64 / n as f64;
+            let ray = [0, 1, 2].map(|i| e1[i] * cos(angle) + e2[i] * sin(angle));
+            let hit = along(self.axis.point, ray, d);
+            on_facet(&[hit], &self.axis, radius, &self.tessellations)
+        })
+    }
+
     fn segment_angle(&self) -> f64 {
         self.tessellations
             .iter()
@@ -354,18 +375,19 @@ impl<'m> InteriorMesh<'m> {
 
     fn chorded(&self, triangle: &Triangle, radius: f64) -> bool {
         let p = triangle.points;
-        (0..3)
-            .filter(|&k| {
-                chord_of_bore(
-                    p[k],
-                    p[(k + 1) % 3],
-                    &self.axis,
-                    radius,
-                    &self.tessellations,
-                )
-            })
-            .count()
-            >= 2
+        on_facet(&p, &self.axis, radius, &self.tessellations)
+            || (0..3)
+                .filter(|&k| {
+                    chord_of_bore(
+                        p[k],
+                        p[(k + 1) % 3],
+                        &self.axis,
+                        radius,
+                        &self.tessellations,
+                    )
+                })
+                .count()
+                >= 2
     }
 
     fn intrudes_across(&self, from: f64, to: f64, radius: f64) -> bool {
@@ -385,7 +407,12 @@ impl<'m> InteriorMesh<'m> {
                 to,
                 false,
             );
-            polygon.iter().any(|&p| radial(p, &self.axis) < inside)
+            if polygonal_wall(&polygon, &self.axis, inside, &self.tessellations) {
+                return false;
+            }
+            polygon
+                .iter()
+                .any(|&p| inside_bore(radial(p, &self.axis), inside))
                 || (0..polygon.len()).any(|k| {
                     let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
                     !chord_of_bore(u, v, &self.axis, inside, &self.tessellations)
@@ -443,6 +470,10 @@ fn depth_span(triangle: &Triangle, axis: &BoreAxis) -> (f64, f64) {
         })
 }
 
+fn inside_bore(radius: f64, inside: f64) -> bool {
+    radius < inside && !identifies(radius - inside)
+}
+
 fn same_direction(a: Vec3, b: Vec3) -> bool {
     let c = cross(a, b);
     c == [0.0, 0.0, 0.0] && dot(a, b) > 0.0
@@ -459,9 +490,32 @@ impl Tessellation {
         let n = self.directions.len();
         (0..n).filter(|&k| self.drawn[k]).any(|k| {
             let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
-            let inside =
-                |d: Vec3| side(low, d) >= 0.0 && side(d, high) >= 0.0 && side(low, high) >= 0.0;
+            let inside = |d: Vec3| {
+                (side(low, d) >= 0.0 || same_direction(d, low))
+                    && (side(d, high) >= 0.0 || same_direction(d, high))
+                    && side(low, high) >= 0.0
+            };
             inside(a) && inside(b)
+        })
+    }
+
+    fn holds_facet(&self, radials: &[Vec3], axis: &BoreAxis, radius: f64) -> bool {
+        let side = |u: Vec3, v: Vec3| dot(cross(u, v), axis.direction);
+        let n = self.directions.len();
+        (0..n).filter(|&k| self.drawn[k]).any(|k| {
+            let (low, high) = (self.directions[k], self.directions[(k + 1) % n]);
+            let inside = |d: Vec3| {
+                (side(low, d) >= 0.0 || same_direction(d, low))
+                    && (side(d, high) >= 0.0 || same_direction(d, high))
+                    && side(low, high) >= 0.0
+            };
+            if !radials.iter().all(|&d| inside(d)) {
+                return false;
+            }
+            let (l, h) = (unit(low), unit(high));
+            let normal = unit([0, 1, 2].map(|j| l[j] + h[j]));
+            let chord = radius * dot(l, normal);
+            radials.iter().all(|&d| !inside_bore(dot(d, normal), chord))
         })
     }
 
@@ -600,13 +654,13 @@ fn entrance_depth(
         to - IDENTIFY_LDU,
         false,
     );
-    if polygon.len() < 3 {
+    if polygon.len() < 3 || polygonal_wall(&polygon, axis, inside, tessellations) {
         return None;
     }
     let mut candidates: Vec<f64> = Vec::new();
     for k in 0..polygon.len() {
         let (u, v) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-        if radial(u, axis) < inside {
+        if inside_bore(radial(u, axis), inside) {
             candidates.push(depth_of(u, axis));
         }
         if chord_of_bore(u, v, axis, inside, tessellations) {
@@ -653,13 +707,41 @@ fn chord_of_bore(
     inside: f64,
     tessellations: &[Tessellation],
 ) -> bool {
-    if radial(u, axis) < inside || radial(v, axis) < inside {
+    if inside_bore(radial(u, axis), inside) || inside_bore(radial(v, axis), inside) {
         return false;
     }
     let (a, b) = (radial_vector(u, axis), radial_vector(v, axis));
     tessellations
         .iter()
         .any(|t| t.within_one_segment(a, b, axis))
+}
+
+fn polygonal_wall(
+    points: &[Vec3],
+    axis: &BoreAxis,
+    radius: f64,
+    tessellations: &[Tessellation],
+) -> bool {
+    on_facet(points, axis, radius, tessellations)
+        || (0..points.len())
+            .filter(|&k| {
+                chord_of_bore(
+                    points[k],
+                    points[(k + 1) % points.len()],
+                    axis,
+                    radius,
+                    tessellations,
+                )
+            })
+            .count()
+            >= 2
+}
+
+fn on_facet(points: &[Vec3], axis: &BoreAxis, radius: f64, tessellations: &[Tessellation]) -> bool {
+    let radials: Vec<Vec3> = points.iter().map(|&p| radial_vector(p, axis)).collect();
+    tessellations
+        .iter()
+        .any(|t| t.holds_facet(&radials, axis, radius))
 }
 
 fn edge_inside(u: Vec3, v: Vec3, axis: &BoreAxis, inside: f64) -> Vec<f64> {

@@ -457,6 +457,10 @@ fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_op
     assert!(refused_mouths(&extraction.issues).is_empty());
     let holes = pin_holes(&extraction.connectors);
     assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(
+        holes.iter().all(|hole| hole.3 == Caps::One),
+        "each side hole is blind: {holes:?}"
+    );
     let model = source
         .split("0 NOFILE")
         .next()
@@ -465,5 +469,26 @@ fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_op
     assert_eq!(
         seated_pairs_with(library, model),
         [(near_pin, shell), (far_pin, shell)].into()
+    );
+}
+
+#[test]
+fn a_users_bore_drawn_as_raw_quads_is_a_round_pin_hole() {
+    let part = format!(
+        "0 A user's part: two peg hole ends joined by a bore drawn as raw quads\n\
+         0 BFC CERTIFY CCW\n\
+         1 16 0 0 -18 {TOWARD_PLUS_Z} peghole.dat\n\
+         1 16 0 0 18 {TOWARD_MINUS_Z} peghole.dat\n\
+         4 16 6 0 -16 5.5434 2.2962 -16 5.5434 2.2962 16 6 0 16\n4 16 5.5434 2.2962 -16 4.2426 4.2426 -16 4.2426 4.2426 16 5.5434 2.2962 16\n4 16 4.2426 4.2426 -16 2.2962 5.5434 -16 2.2962 5.5434 16 4.2426 4.2426 16\n4 16 2.2962 5.5434 -16 0 6 -16 0 6 16 2.2962 5.5434 16\n4 16 0 6 -16 -2.2962 5.5434 -16 -2.2962 5.5434 16 0 6 16\n4 16 -2.2962 5.5434 -16 -4.2426 4.2426 -16 -4.2426 4.2426 16 -2.2962 5.5434 16\n4 16 -4.2426 4.2426 -16 -5.5434 2.2962 -16 -5.5434 2.2962 16 -4.2426 4.2426 16\n4 16 -5.5434 2.2962 -16 -6 0 -16 -6 0 16 -5.5434 2.2962 16\n4 16 -6 0 -16 -5.5434 -2.2962 -16 -5.5434 -2.2962 16 -6 0 16\n4 16 -5.5434 -2.2962 -16 -4.2426 -4.2426 -16 -4.2426 -4.2426 16 -5.5434 -2.2962 16\n4 16 -4.2426 -4.2426 -16 -2.2962 -5.5434 -16 -2.2962 -5.5434 16 -4.2426 -4.2426 16\n4 16 -2.2962 -5.5434 -16 0 -6 -16 0 -6 16 -2.2962 -5.5434 16\n4 16 0 -6 -16 2.2962 -5.5434 -16 2.2962 -5.5434 16 0 -6 16\n4 16 2.2962 -5.5434 -16 4.2426 -4.2426 -16 4.2426 -4.2426 16 2.2962 -5.5434 16\n4 16 4.2426 -4.2426 -16 5.5434 -2.2962 -16 5.5434 -2.2962 16 4.2426 -4.2426 16\n4 16 5.5434 -2.2962 -16 6 0 -16 6 0 16 5.5434 -2.2962 16\n"
+    );
+    let extraction = extract(part);
+    let holes = pin_holes(&extraction.connectors);
+    assert!(!holes.is_empty(), "{:?}", extraction.issues);
+    assert!(
+        holes.iter().all(|hole| hole
+            .4
+            .iter()
+            .all(|section| section.shape == SectionShape::Round)),
+        "{holes:?}"
     );
 }

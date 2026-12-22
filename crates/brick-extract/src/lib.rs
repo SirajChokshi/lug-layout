@@ -536,7 +536,8 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         let split = self.inferred.hole_inner_ends(path, holes);
         extraction.issues.extend(split.issues);
         extraction.off_lattice.extend(split.off_lattice);
-        merge(&mut extraction, split.connectors, anchor_and_face_keys);
+        let holes = covered::drop_inferred_holes_in_pins(&extraction, split.connectors);
+        merge(&mut extraction, holes, anchor_and_face_keys);
         let inferred = self.inferred.infer(path);
         let held: HashSet<Slot> = extraction
             .connectors
