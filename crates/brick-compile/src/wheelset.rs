@@ -155,7 +155,7 @@ fn merged(mut spans: Vec<[BandStep; 2]>) -> Vec<[BandStep; 2]> {
     let mut runs: Vec<[BandStep; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match runs.last_mut() {
-            Some(last) if from <= last[1] => last[1] = last[1].clone().max(to),
+            Some(last) if from.meets(&last[1]) => last[1] = last[1].clone().max(to),
             _ => runs.push([from, to]),
         }
     }

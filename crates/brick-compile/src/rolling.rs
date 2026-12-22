@@ -1,15 +1,16 @@
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
+use brick_geom::rings::{by_angle, edge_key, fitted_centre, offset, turn_cosine, UnionFind};
 use brick_ldraw::flatten::{ExactTriangle, Triangle};
 use brick_math::affine::Vec3;
-use brick_math::exact::{Exact, ExactRational, ExactVec3};
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_solid::coaxial::BandStep;
+use brick_math::vec3::{
+    axis_unit as axis_direction, centroid, cross, dot, norm as length, planar_distance, sub, unit,
+};
 
 const AXES: [usize; 3] = [0, 1, 2];
 
@@ -20,7 +21,12 @@ pub struct Roundness {
     pub coarse_turn_cosine: f64,
 }
 
+<<<<<<< HEAD
 use brick_solid::coaxial::{across, RollingSurface};
+=======
+pub use brick_solid::coaxial::{step_json, RollingSurface};
+use brick_solid::coaxial::{BandStep, PrintedVertices};
+>>>>>>> 0960ac536 (Carry exact band values in the coaxial rolling surface)
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreadEnds {
@@ -262,18 +268,6 @@ impl BandPlace {
     }
 }
 
-pub fn step_json(step: &BandStep) -> Value {
-    let text = json!({
-        "numerator": step.rational().numerator().to_string(),
-        "denominator": step.rational().denominator().to_string(),
-    });
-    match step.grid() {
-        Some(grid) => json!(grid),
-        None if step.is_root() => json!({ "root": text }),
-        None => text,
-    }
-}
-
 impl PartRolling {
     pub fn to_json(&self) -> Value {
         let surfaces: Vec<Value> = self
@@ -467,6 +461,7 @@ fn key(p: Vec3) -> Key {
     p.map(|v| (v + 0.0).to_bits())
 }
 
+<<<<<<< HEAD
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -591,6 +586,9 @@ impl UnionFind {
 fn edge_key(a: u32, b: u32) -> u64 {
     (u64::from(a.min(b)) << 32) | u64::from(a.max(b))
 }
+=======
+pub use brick_solid::coaxial::across;
+>>>>>>> 0960ac536 (Carry exact band values in the coaxial rolling surface)
 
 fn two_ring_span(triangle: &Triangle, axis: usize) -> Option<(u64, u64)> {
     let along = triangle.points.map(|p| p[axis]);
@@ -1778,6 +1776,11 @@ impl ReadBand {
         }
         let [from, r0] = printed.ring(self.axis, self.at, self.lo, self.raw_radii[0])?;
         let [to, r1] = printed.ring(self.axis, self.at, self.hi, self.raw_radii[1])?;
+        let keep = |read: Option<i32>, exact: BandStep| read.map_or(exact, BandStep::from);
+        let from = keep(sixteenths_of(self.lo), from);
+        let to = keep(sixteenths_of(self.hi), to);
+        let r0 = keep(sixteenths_of(self.raw_radii[0]), r0);
+        let r1 = keep(sixteenths_of(self.raw_radii[1]), r1);
         (from < to).then_some(RollingSurface {
             axis: self.axis,
             at: self.at,
@@ -1787,112 +1790,6 @@ impl ReadBand {
         })
     }
 }
-
-struct PrintedVertex {
-    float: Vec3,
-    exact: ExactVec3,
-}
-
-struct PrintedVertices {
-    levels: HashMap<(usize, u64), Vec<usize>>,
-    vertices: Vec<PrintedVertex>,
-}
-
-impl PrintedVertices {
-    fn of(triangles: &[Triangle], exact: &[Option<ExactTriangle>]) -> PrintedVertices {
-        let mut levels: HashMap<(usize, u64), Vec<usize>> = HashMap::new();
-        let mut vertices = Vec::new();
-        let mut seen = HashMap::new();
-        for (triangle, printed) in triangles.iter().zip(exact) {
-            let Some(printed) = printed else { continue };
-            let corners = printed.points().map(|[x, y, z]| [x, y.neg(), z.neg()]);
-            for (float, exact) in triangle.points.into_iter().zip(corners) {
-                if seen.insert(key(float), ()).is_some() {
-                    continue;
-                }
-                let index = vertices.len();
-                for axis in AXES {
-                    levels
-                        .entry((axis, (float[axis] + 0.0).to_bits()))
-                        .or_default()
-                        .push(index);
-                }
-                vertices.push(PrintedVertex { float, exact });
-            }
-        }
-        PrintedVertices { levels, vertices }
-    }
-
-    fn ring(&self, axis: usize, at: [i32; 2], along: f64, radius: f64) -> Option<[BandStep; 2]> {
-        let level = self.levels.get(&(axis, (along + 0.0).to_bits()))?;
-        let plane = across(axis);
-        let per = f64::from(SIXTEENTHS_PER_LDU);
-        let centre = at.map(|step| f64::from(step) / per);
-        let mut radial: Vec<(f64, &PrintedVertex)> = level
-            .iter()
-            .map(|&index| &self.vertices[index])
-            .map(|vertex| {
-                let p = [vertex.float[plane[0]], vertex.float[plane[1]]];
-                (planar_distance(p, centre), vertex)
-            })
-            .collect();
-        radial.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let nearest = radial
-            .iter()
-            .map(|(r, _)| *r)
-            .min_by(|a, b| (a - radius).abs().total_cmp(&(b - radius).abs()))?;
-        let mut clusters: Vec<f64> = Vec::new();
-        for (r, _) in &radial {
-            if clusters
-                .last()
-                .is_none_or(|last| r - last > RING_CLUSTER_LDU)
-            {
-                clusters.push(*r);
-            }
-        }
-        let home = clusters
-            .iter()
-            .rposition(|start| *start <= nearest + RING_CLUSTER_LDU)?;
-        let low = clusters[home];
-        let high = clusters.get(home + 1).copied().unwrap_or(f64::INFINITY);
-        let ring: Vec<&PrintedVertex> = radial
-            .iter()
-            .filter(|(r, _)| *r >= low && *r < high)
-            .map(|(_, vertex)| *vertex)
-            .collect();
-        let end = &ring.first()?.exact[axis];
-        if ring
-            .iter()
-            .any(|vertex| vertex.exact[axis].compare(end) != Ordering::Equal)
-        {
-            return None;
-        }
-        let steps = ExactRational::integer(i64::from(SIXTEENTHS_PER_LDU));
-        let centre = at.map(|step| ExactRational::from_exact(&Exact::integer(i64::from(step))));
-        let mut square: Option<ExactRational> = None;
-        for vertex in &ring {
-            let offset = [0, 1].map(|k| {
-                ExactRational::from_exact(&vertex.exact[plane[k]])
-                    .mul(&steps)
-                    .sub(&centre[k])
-            });
-            let squared = offset[0].mul(&offset[0]).add(&offset[1].mul(&offset[1]));
-            if square
-                .as_ref()
-                .is_none_or(|largest| squared.compare(largest) == Ordering::Greater)
-            {
-                square = Some(squared);
-            }
-        }
-        let radius = BandStep::root(square?);
-        Some([
-            BandStep::exact(ExactRational::from_exact(end).mul(&steps)),
-            radius,
-        ])
-    }
-}
-
-const RING_CLUSTER_LDU: f64 = 0.01;
 
 fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i32> {
     sixteenths_of(end)

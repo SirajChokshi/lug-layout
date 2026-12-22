@@ -4,6 +4,9 @@ use num_bigint::BigInt;
 
 use brick_math::exact::ExactRational;
 
+const IDENTIFY_SIXTEENTHS_NUMERATOR: u32 = 1;
+const IDENTIFY_SIXTEENTHS_DENOMINATOR: u32 = 125;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BandStep {
     value: ExactRational,
@@ -25,6 +28,38 @@ impl BandStep {
                 value: square,
                 root: true,
             },
+        }
+    }
+
+    pub fn meets(&self, other: &BandStep) -> bool {
+        self <= other || self.sub(other) < 1
+    }
+
+    pub fn identified(self) -> BandStep {
+        let nearest = self.to_f64().round();
+        let Ok(grid) = i32::try_from(nearest as i64) else {
+            return self;
+        };
+        let limit = ExactRational::new(
+            BigInt::from(IDENTIFY_SIXTEENTHS_NUMERATOR),
+            BigInt::from(IDENTIFY_SIXTEENTHS_DENOMINATOR),
+        )
+        .expect("a positive denominator");
+        let centre = ExactRational::integer(i64::from(grid));
+        let low = centre.sub(&limit);
+        let high = centre.add(&limit);
+        let within = if self.root {
+            low.sign() != Ordering::Less
+                && self.value.compare(&low.mul(&low)) != Ordering::Less
+                && self.value.compare(&high.mul(&high)) != Ordering::Greater
+        } else {
+            self.value.compare(&low) != Ordering::Less
+                && self.value.compare(&high) != Ordering::Greater
+        };
+        if within {
+            BandStep::from(grid)
+        } else {
+            self
         }
     }
 
@@ -178,12 +213,19 @@ pub struct RadicalSum {
     terms: Vec<(ExactRational, ExactRational)>,
 }
 
+const TRIAL_LIMIT: u32 = 1 << 12;
+
 fn square_free(radicand: &ExactRational) -> (ExactRational, ExactRational) {
     let whole = radicand.numerator() * radicand.denominator();
     let mut outside = BigInt::from(1u32);
     let mut inside = whole;
+    let root = inside.sqrt();
+    if &root * &root == inside {
+        outside = root;
+        inside = BigInt::from(1u32);
+    }
     let mut factor = BigInt::from(2u32);
-    while &factor * &factor <= inside {
+    while factor <= BigInt::from(TRIAL_LIMIT) && &factor * &factor <= inside {
         let square = &factor * &factor;
         while (&inside % &square) == BigInt::from(0u32) {
             inside /= &square;
@@ -232,8 +274,12 @@ impl RadicalSum {
         if coefficient.sign() == Ordering::Equal {
             return;
         }
-        match self.terms.iter_mut().find(|(_, r)| *r == radicand) {
-            Some(term) => term.0 = term.0.add(&coefficient),
+        let found = self.terms.iter_mut().find_map(|(c, r)| {
+            let ratio = radicand.div(r)?;
+            BandStep::rational_root(&ratio).map(|scale| (c, scale))
+        });
+        match found {
+            Some((c, scale)) => *c = c.add(&coefficient.mul(&scale)),
             None => self.terms.push((coefficient, radicand)),
         }
         self.terms.retain(|(c, _)| c.sign() != Ordering::Equal);

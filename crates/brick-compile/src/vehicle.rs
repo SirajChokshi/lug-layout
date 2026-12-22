@@ -571,7 +571,9 @@ fn runs(lanes: &[Lane]) -> Vec<[ExactRational; 2]> {
     let mut merged: Vec<[ExactRational; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match merged.last_mut() {
-            Some(last) if from.compare(&last[1]) != Ordering::Greater => {
+            Some(last)
+                if BandStep::exact(from.clone()).meets(&BandStep::exact(last[1].clone())) =>
+            {
                 last[1] = larger(last[1].clone(), to);
             }
             _ => merged.push([from, to]),

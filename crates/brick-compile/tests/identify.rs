@@ -5,6 +5,7 @@ use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::{Library, Lod};
+use brick_math::exact::ExactRational;
 use brick_math::identify::{decimal_sixteenths, identifies, sixteenths, BeyondExactRange};
 use brick_math::trig::{cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -170,7 +171,7 @@ fn the_guard_agrees_with_exact_decimals_at_the_limit_across_magnitudes() {
 }
 
 #[test]
-fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_a_cone_beyond_the_limit_reads_on_the_grid(
+fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_a_cone_beyond_the_limit_reads_its_printed_end(
 ) {
     let bands = [
         band_along_y(0.0, 0.0, -20.063, -0.063, [10.0, 10.0], STANDARD_FACETS),
@@ -204,13 +205,16 @@ fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_a_cone_beyond_the
     assert_eq!(
         read,
         [
-            (-1280, 2, 128),
-            (-640, -1601, -321),
-            (0, 1, 321),
-            (640, 321, 1601),
-            (1280, -321, -1),
-            (1920, 1, 128)
+            (-1280, BandStep::from(2), BandStep::from(128)),
+            (-640, BandStep::from(-1601), BandStep::from(-321)),
+            (0, BandStep::from(1), BandStep::from(321)),
+            (640, BandStep::from(321), BandStep::from(1601)),
+            (1280, BandStep::from(-321), BandStep::from(-1)),
+            (
+                1920,
+                BandStep::exact(ExactRational::ratio(31_500_001, 31_250_000).expect("a ratio")),
+                BandStep::from(128)
+            )
         ]
-        .map(|(at, from, to)| (at, BandStep::from(from), BandStep::from(to)))
     );
 }

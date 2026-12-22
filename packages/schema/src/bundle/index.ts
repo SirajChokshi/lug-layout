@@ -1,5 +1,6 @@
 import {
   compareExactRational,
+  exactRational,
   isCanonicalExactDecimalText,
   isCanonicalExactRationalText,
   parseExactRational,
@@ -7,6 +8,7 @@ import {
   ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER,
   zeta16,
+  type ExactRational,
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
@@ -881,21 +883,53 @@ const RollingAlong = v.pipe(
   Integer,
   v.description("a position along `axis`, in sixteenths of an LDU"),
 );
+const RollingStep = v.union([
+  RollingAlong,
+  v.pipe(
+    ExactRationalText,
+    v.description(
+      "an exact position along `axis`, in sixteenths of an LDU, read from the printed decimals",
+    ),
+  ),
+]);
+type RollingStep = v.InferOutput<typeof RollingStep>;
+
+const RollingRadius = v.union([
+  Count,
+  v.pipe(
+    ExactRationalText,
+    v.description("an exact radius, in sixteenths of an LDU, read from the printed decimals"),
+  ),
+  v.strictObject({
+    root: v.pipe(
+      ExactRationalText,
+      v.description("the exact square of a radius, in squared sixteenths of an LDU"),
+    ),
+  }),
+]);
+
+function rollingStepOf(step: RollingStep): ExactRational {
+  return typeof step === "number" ? exactRational(BigInt(step), 1n) : parseExactRational(step);
+}
+
 export const RollingSurface = v.pipe(
   v.object({
     source: v.literal("measured"),
     axis: RollingAxis,
     at: RollingAt,
-    from: RollingAlong,
-    to: RollingAlong,
+    from: RollingStep,
+    to: RollingStep,
     radii: v.pipe(
-      v.tuple([Count, Count]),
+      v.tuple([RollingRadius, RollingRadius]),
       v.description(
         "the radius at `from`, then at `to`, in sixteenths of an LDU; equal for a cylinder, different for a cone",
       ),
     ),
   }),
-  v.check(({ from, to }) => from < to, "a rolling surface runs from below `to`"),
+  v.check(
+    ({ from, to }) => compareExactRational(rollingStepOf(from), rollingStepOf(to)) < 0,
+    "a rolling surface runs from below `to`",
+  ),
   v.description(
     "an outward round band of the part's own triangles, with its ends in sixteenths: an end that identifies to the grid is published there, and a cylinder's end that doesn't is published at the nearest sixteenth inside the band, so a band never extends past its triangles; neighbours on one axis line share the end sixteenths that identify",
   ),
@@ -1023,21 +1057,27 @@ export function rollingDiagnosticsFit(
 
 const WheelTread = v.pipe(
   v.strictObject({
-    from: RollingAlong,
-    to: RollingAlong,
+    from: RollingStep,
+    to: RollingStep,
     radii: v.pipe(
-      v.tuple([Count, Count]),
+      v.tuple([RollingRadius, RollingRadius]),
       v.description("the radius at `from`, then at `to`, in sixteenths of an LDU"),
     ),
   }),
-  v.check(({ from, to }) => from < to, "a tread runs from below `to`"),
+  v.check(
+    ({ from, to }) => compareExactRational(rollingStepOf(from), rollingStepOf(to)) < 0,
+    "a tread runs from below `to`",
+  ),
   v.description(
     "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands",
   ),
 );
 const WheelFlange = v.pipe(
-  v.strictObject({ from: RollingAlong, to: RollingAlong, radius: Count }),
-  v.check(({ from, to }) => from <= to, "a flange runs from no higher than `to`"),
+  v.strictObject({ from: RollingStep, to: RollingStep, radius: RollingRadius }),
+  v.check(
+    ({ from, to }) => compareExactRational(rollingStepOf(from), rollingStepOf(to)) <= 0,
+    "a flange runs from no higher than `to`",
+  ),
   v.description(
     "where the wheel reaches its largest radius, inboard of the tread, in sixteenths of an LDU",
   ),
@@ -2612,9 +2652,23 @@ export const CompilerWheelsetRides = v.strictObject({
     v.strictObject({
       wheelset: RollingWheelset,
       contacts: v.pipe(
-        v.array(v.nullable(CompilerExactRational)),
+        v.array(
+          v.nullable(
+            v.union([
+              CompilerExactRational,
+              v.strictObject({
+                radicals: v.array(
+                  v.strictObject({
+                    coefficient: CompilerExactRational,
+                    radicand: CompilerExactRational,
+                  }),
+                ),
+              }),
+            ]),
+          ),
+        ),
         v.description(
-          "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, or null where it doesn't ride it",
+          "per head, in request order: the radius in sixteenths of an LDU at which the wheelset rests on it, as a rational or as a sum of coefficients times square roots of radicands, or null where it doesn't ride it",
         ),
       ),
     }),
