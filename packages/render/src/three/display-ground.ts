@@ -244,6 +244,7 @@ class UnderlayPaint {
   private originZ = 0;
   private maxTexels = UNDERLAY_MAX_TEXELS;
   private released = false;
+  private decodeAttempts = 0;
 
   constructor(private readonly redraw: () => void) {}
 
@@ -301,9 +302,10 @@ class UnderlayPaint {
   private decode(image: Blob): void {
     this.decoding = image;
     this.failed = null;
+    const attempt = ++this.decodeAttempts;
     decodedUnderlay(image, this.maxTexels).then(
       (picture) => {
-        if (this.decoding !== image) {
+        if (this.decoding !== image || attempt !== this.decodeAttempts) {
           releasePicture(picture);
           return;
         }
@@ -320,7 +322,7 @@ class UnderlayPaint {
         this.redraw();
       },
       () => {
-        if (this.decoding !== image) return;
+        if (this.decoding !== image || attempt !== this.decodeAttempts) return;
         this.decoding = null;
         this.failed = image;
         this.underlay?.undrawn();
