@@ -10,7 +10,7 @@ import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER, WORLD_SESSION } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -173,7 +173,28 @@ it("keeps a train standing on a user's own model's track in the picture of a wor
   expect(on.renderer.counts.get(drawn ?? "")).toBe(whole);
 }, 120_000);
 
-it("redraws a world's picture once the world is opened, after its picture showed an older layout because its own models weren't loaded", async () => {
+it("shows a closed world's saved picture in the list without reading that world's layout", async () => {
+  const on = await tab(new IDBFactory());
+  const repository = on.container.get(WORLD_REPOSITORY);
+  expect(await on.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(on.editor, "my-cottage.ldr", COTTAGE);
+  await place(on, cottage, 0, 0);
+  const garden = await saved(on, "Garden");
+  expect(await on.editor.newWorld("Elsewhere")).toBe(true);
+  await vi.waitFor(
+    async () =>
+      expect(storedPicture(await repository.picture(garden.id))?.savedAt).toBe(garden.savedAt),
+    { timeout: 30_000 },
+  );
+  const kept = storedPicture(await repository.picture(garden.id));
+  const reads = vi.spyOn(repository, "read");
+  const renders = on.renderer.counts.size;
+  expect(await on.editor.worldPicture(garden.id)).toBe(kept?.url);
+  expect(reads.mock.calls.filter(([id]) => id === garden.id)).toEqual([]);
+  expect(on.renderer.counts.size).toBe(renders);
+}, 120_000);
+
+it("redraws a world's picture once the world is opened, after its picture showed an older layout", async () => {
   const origin = new IDBFactory();
   const first = await tab(origin);
   expect(await first.editor.newWorld("Garden")).toBe(true);
@@ -214,4 +235,108 @@ it("redraws a world's picture once the world is opened, after its picture showed
       expect(storedPicture(await repository.picture(garden.id))?.savedAt).toBe(opened?.savedAt),
     { timeout: 30_000 },
   );
+}, 120_000);
+
+it("keeps a closed world's picture through a rename", async () => {
+  const on = await tab(new IDBFactory());
+  const repository = on.container.get(WORLD_REPOSITORY);
+  expect(await on.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(on.editor, "my-cottage.ldr", COTTAGE);
+  await place(on, cottage, 0, 0);
+  const garden = await saved(on, "Garden");
+  expect(await on.editor.newWorld("Elsewhere")).toBe(true);
+  const drawn = await vi.waitFor(
+    async () => {
+      const kept = storedPicture(await repository.picture(garden.id));
+      expect(kept?.savedAt).toBe(garden.savedAt);
+      return kept?.url;
+    },
+    { timeout: 30_000 },
+  );
+  const renders = on.renderer.counts.size;
+  expect(await on.editor.renameWorld(garden.id, "Yard")).toBe(true);
+  const yard = (await repository.list()).find((world) => world.id === garden.id);
+  await vi.waitFor(
+    async () =>
+      expect(storedPicture(await repository.picture(garden.id))).toEqual({
+        savedAt: yard?.savedAt,
+        url: drawn,
+      }),
+    { timeout: 30_000 },
+  );
+  expect(on.renderer.counts.size).toBe(renders);
+}, 120_000);
+
+it("keeps a world's picture through a save that changes only its notes", async () => {
+  const on = await tab(new IDBFactory());
+  const repository = on.container.get(WORLD_REPOSITORY);
+  expect(await on.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(on.editor, "my-cottage.ldr", COTTAGE);
+  await place(on, cottage, 0, 0);
+  const garden = await saved(on, "Garden");
+  const drawn = await on.editor.worldPicture(garden.id);
+  expect(drawn).not.toBeNull();
+  const renders = on.renderer.counts.size;
+
+  on.container.get(WORLD_SESSION).notesEdited();
+  const resaved = await saved(on, "Garden");
+  expect(resaved.savedAt).not.toBe(garden.savedAt);
+  await vi.waitFor(
+    () =>
+      expect(on.editor.snapshot().worlds.find((w) => w.id === garden.id)?.savedAt).toBe(
+        resaved.savedAt,
+      ),
+    { timeout: 30_000 },
+  );
+  expect(await on.editor.worldPicture(garden.id)).toBe(drawn);
+  expect(on.renderer.counts.size).toBe(renders);
+  expect(storedPicture(await repository.picture(garden.id))).toEqual({
+    savedAt: resaved.savedAt,
+    url: drawn,
+  });
+}, 120_000);
+
+it("tells a watcher when a world's picture is drawn after the watcher was told there was none", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, cottage, 0, 0);
+  const garden = await saved(first, "Garden");
+  expect(await first.editor.newWorld("Elsewhere")).toBe(true);
+  await first.container.get(WORLD_REPOSITORY).putPicture(garden.id, null);
+
+  const second = await tab(origin);
+  await vi.waitFor(
+    () =>
+      expect(second.editor.snapshot().worlds.some((world) => world.id === garden.id)).toBe(true),
+    { timeout: 30_000 },
+  );
+  expect(await second.editor.worldPicture(garden.id)).toBeNull();
+  const told: string[] = [];
+  const unwatch = second.editor.watchWorldPictures((id) => told.push(id));
+  expect(await second.editor.openWorld(garden.id)).toBe(true);
+  await vi.waitFor(
+    async () => {
+      expect(await second.editor.worldPicture(garden.id)).not.toBeNull();
+    },
+    { timeout: 30_000 },
+  );
+  expect(told).toContain(garden.id);
+  unwatch();
+}, 120_000);
+
+it("refuses a new world name that another tab has already given to another world", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const garden = await saved(first, "Garden");
+  const second = await tab(origin);
+  expect(await second.editor.newWorld("Harbour")).toBe(true);
+  await saved(second, "Harbour");
+
+  expect(await first.editor.renameWorld(garden.id, "Harbour")).toBe(false);
+  const names = (await first.container.get(WORLD_REPOSITORY).list()).map((world) => world.name);
+  expect(names.filter((name) => name === "Harbour")).toHaveLength(1);
+  expect(names).toContain("Garden");
 }, 120_000);

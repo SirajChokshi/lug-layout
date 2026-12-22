@@ -1584,6 +1584,10 @@ export class PlacedChunks {
     return this.entries;
   }
 
+  shownModels(): ReadonlyArray<PlacedModel> {
+    return this.entries.filter((entry) => entry.drawn);
+  }
+
   copiesOf(placeable: Placeable): number {
     return this.copies.count(placeable);
   }

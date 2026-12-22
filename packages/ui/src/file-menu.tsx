@@ -197,7 +197,7 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const relativeTime = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
-const savedDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
+const savedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function savedText(savedAt: number, now: number): string {
   const ago = Math.max(0, now - savedAt);
@@ -232,11 +232,22 @@ function WorldPicture({
   useEffect(() => {
     if (item.placements === 0 && item.track === 0) return;
     let live = true;
-    void editor.worldPicture(item.id).then((url) => {
-      if (live) setPicture(url === null ? { kind: "none" } : { kind: "drawn", url });
+    let asked = 0;
+    const ask = (): void => {
+      const asking = ++asked;
+      void editor.worldPicture(item.id).then((url) => {
+        if (live && asking === asked) {
+          setPicture(url === null ? { kind: "none" } : { kind: "drawn", url });
+        }
+      });
+    };
+    const unwatch = editor.watchWorldPictures((id) => {
+      if (id === item.id) ask();
     });
+    ask();
     return () => {
       live = false;
+      unwatch();
     };
   }, [editor, item]);
   if (empty || picture.kind === "none") {

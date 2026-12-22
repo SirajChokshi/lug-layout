@@ -250,7 +250,6 @@ export interface ITrackWorld extends PlanTrackSource {
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
   crossingRampPart(part: string): RampPartFacts | null;
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
-  detachedDrawing(records: ReadonlyArray<TrackRecordV2>): TrackDrawing | null;
   adoptRestored(): void;
   records(): TrackRecordV2[];
   routes(): ReadonlyArray<TrackRouteView>;
@@ -1027,23 +1026,6 @@ export class TrackWorld implements ITrackWorld {
 
   writeIssues(delta: PlanDelta): void {
     this.track?.writeIssues(delta);
-  }
-
-  detachedDrawing(records: ReadonlyArray<TrackRecordV2>): TrackDrawing | null {
-    const bundle = this.bundle;
-    if (!bundle) return null;
-    const drawing = new TrackDrawing(
-      bundle,
-      this.catalog.parts(),
-      this.catalog.colors(),
-      this.installedKernel,
-    );
-    drawing.adoptPieces(this.derived);
-    const laid = records
-      .filter((record) => drawing.laysPiece(record.ref))
-      .toSorted((a, b) => a.index - b.index)
-      .map((record, index) => ({ ...record, index }));
-    return drawing.restore(laid).ok ? drawing : null;
   }
 
   private newDrawing(bundle: TrackBundle): TrackDrawing {

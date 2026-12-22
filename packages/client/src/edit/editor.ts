@@ -558,7 +558,7 @@ import {
   unionBox,
   type LatticePoint,
 } from "./group-transform.ts";
-import { groupGhost, type GhostMember } from "./group-ghost.ts";
+import { ghostMember, groupGhost, type GhostMember } from "./group-ghost.ts";
 import { assemblyBox, assemblyLabel, assemblyView } from "./assembly-labels.ts";
 import {
   Selection,
@@ -15121,6 +15121,26 @@ export class Editor implements IEditor, IEditedWorld {
     return { models, pieces };
   }
 
+  pictureMembers(): ReadonlyArray<GhostMember> {
+    const members = this.placed
+      .shownModels()
+      .map(({ handle, placeable }) =>
+        ghostMember(
+          { ...placeable.parts, studs: placeable.studs },
+          handle.x,
+          handle.yPlates,
+          handle.z,
+          handle.rot,
+        ),
+      );
+    const laid = this.trackWorld.drawing()?.laidInstances();
+    if (laid && laid.count > 0) members.push(ghostMember(laid, 0, 0, 0, 0));
+    for (const { instances, x, z } of this.railYard.standingGhosts()) {
+      members.push(ghostMember(instances, x, 0, z, 0));
+    }
+    return members;
+  }
+
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
@@ -16078,6 +16098,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   worldPicture(id: string): Promise<string | null> {
     return this.session.worldPicture(id);
+  }
+
+  watchWorldPictures(listener: (id: string) => void): () => void {
+    return this.session.watchWorldPictures(listener);
   }
 
   retrySave(): Promise<void> {

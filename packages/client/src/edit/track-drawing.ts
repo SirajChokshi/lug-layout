@@ -3711,13 +3711,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.piecesGhost(lifted, ORIGIN_FRAME);
   }
 
-  recordInstances(records: ReadonlyArray<TrackRecordV2>): ChunkInstances {
-    const laid = records
-      .filter((record) => this.laysPiece(record.ref))
-      .toSorted((a, b) => a.index - b.index)
-      .map((record, index) => ({ ...record, index }));
-    const pieces = this.laidPieces(laid);
-    return this.piecesGhost(pieces.ok ? pieces.value : [], ORIGIN_FRAME);
+  laidInstances(): ChunkInstances {
+    return this.piecesGhost(
+      Array.from({ length: this.layout.count }, (_, placement) => this.laidPiece(placement)),
+      ORIGIN_FRAME,
+    );
   }
 
   piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PieceFrame): ChunkInstances {

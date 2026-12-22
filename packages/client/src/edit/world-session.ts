@@ -156,6 +156,7 @@ import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
+import type { GhostMember } from "./group-ghost.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
@@ -434,6 +435,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     imports: ReadonlyArray<ImportedFile>,
   ): ReadonlyArray<string>;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
+  pictureMembers(): ReadonlyArray<GhostMember>;
 }
 
 export interface IWorldFiles {
@@ -445,6 +447,7 @@ export interface IWorldFiles {
   worldRenameIssue(id: string, name: string): string | null;
   renameWorld(id: string, name: string): Promise<boolean>;
   worldPicture(id: string): Promise<string | null>;
+  watchWorldPictures(listener: (id: string) => void): () => void;
   retrySave(): Promise<void>;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
@@ -701,7 +704,6 @@ function listedNames(names: ReadonlyArray<string>): string {
 type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
-const PICTURE_SETTLE_MS = 2_000;
 const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
@@ -1110,7 +1112,7 @@ export class WorldSession implements IWorldSession {
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
-  private pictureTimer: ReturnType<typeof setTimeout> | null = null;
+  private renamingOnly = false;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
@@ -1550,6 +1552,13 @@ export class WorldSession implements IWorldSession {
         shards: summary.shards,
       });
       restoredNote = restored ? this.restoredText(current.name) : null;
+      const before = this.state.worlds.find((item) => item.id === summary.id);
+      const layoutKept =
+        !restored &&
+        change.put.length + change.drop.length === 0 &&
+        !consistsWereDirty &&
+        (!documentWasDirty || this.renamingOnly);
+      this.renamingOnly = false;
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
         ...(this.saveFailed ? { fileError: null } : {}),
@@ -1560,7 +1569,7 @@ export class WorldSession implements IWorldSession {
       this.lastSaveError = null;
       this.syncUnsaved();
       landed = restored ? "restored" : "stored";
-      this.keepPictureSoon(summary);
+      this.keepPicture(summary, layoutKept && before ? before.savedAt : null);
     } catch (error) {
       this.dirty.restore(change);
       this.cameraDirty ||= cameraWasDirty;
@@ -1805,9 +1814,9 @@ export class WorldSession implements IWorldSession {
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
     }
-    const leaving = this.state.worlds.find((world) => world.id === this.current?.id);
-    if (leaving && this.openingModels === null) {
-      void this.pictures.picture(leaving, () => this.current?.id === leaving.id);
+    if (this.openingModels === null) {
+      this.keepOpenPicture(this.current?.id ?? null, true, true);
+      this.pictures.flush();
     }
     return kept;
   }
@@ -2236,7 +2245,7 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
-    this.keepPictureSoon(null);
+    this.keepOpenPicture(id, true);
     if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
       this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
       this.consistsDirty = true;
@@ -2701,6 +2710,7 @@ export class WorldSession implements IWorldSession {
   renameWorld(id: string, name: string): Promise<boolean> {
     return this.fileAction("rename", async () => {
       if (this.state.storageError !== null) throw new Error("storage is unavailable");
+      await this.refreshWorlds();
       const issue = this.worldRenameIssue(id, name);
       if (issue !== null) throw new Error(`the name ${issue}`);
       const renamed = name.trim();
@@ -2710,8 +2720,10 @@ export class WorldSession implements IWorldSession {
         if (current.name === renamed) return;
         this.current = { ...current, name: renamed };
         this.setWorldView(this.current, { save: "saving" });
+        this.renamingOnly = !this.documentDirty;
         this.documentDirty = true;
         await this.saveNow();
+        this.renamingOnly = false;
         if (this.saveFailed) {
           this.current = { ...this.current, name: current.name };
           this.setWorldView(this.current, {});
@@ -2732,37 +2744,47 @@ export class WorldSession implements IWorldSession {
       if (!stored.ok) throw new WorldGone(undefined, null);
       const header = worldHeader(stored.value.manifest);
       if (header.name === name) return;
-      await this.repository.save(id, {
+      const before = (await this.repository.list()).find((world) => world.id === id);
+      const after = await this.repository.save(id, {
         header: { ...header, name },
         put: [],
         drop: [],
         putNotes: [],
         dropNotes: [],
       });
+      if (before) this.pictures.carry(id, before.savedAt, after.savedAt);
       this.saves.announce(id);
     } finally {
       lease.release();
     }
   }
 
-  private keepPictureSoon(saved: WorldIndexEntry | null): void {
-    const id = saved?.id ?? this.current?.id ?? null;
+  private keepPicture(saved: WorldIndexEntry, keptFrom: number | null): void {
+    if (keptFrom !== null) this.pictures.carry(saved.id, keptFrom, saved.savedAt);
+    this.keepOpenPicture(saved.id, keptFrom !== null);
+  }
+
+  private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
     if (id === null) return;
-    clearTimeout(this.pictureTimer ?? undefined);
-    this.pictureTimer = setTimeout(() => {
-      this.pictureTimer = null;
-      void this.modelsIn.then(async () => {
-        if (this.current?.id !== id || this.openingModels !== null) return;
-        const entry = (await this.repository.list()).find((world) => world.id === id);
-        if (entry) void this.pictures.picture(entry, () => this.current?.id === id);
-      });
-    }, PICTURE_SETTLE_MS);
+    const members = (): ReadonlyArray<GhostMember> => this.editedWorld().pictureMembers();
+    const capture = (): void => {
+      if (this.current?.id !== id || this.openingModels !== null) return;
+      const entry = this.state.worlds.find((world) => world.id === id);
+      if (!entry) return;
+      if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);
+      else this.pictures.keep(id, entry.savedAt, members());
+    };
+    if (this.openingModels === null) capture();
+    else void this.modelsIn.then(capture);
+  }
+
+  watchWorldPictures(listener: (id: string) => void): () => void {
+    return this.pictures.subscribe(listener);
   }
 
   async worldPicture(id: string): Promise<string | null> {
     if (this.state.storageError !== null) return null;
-    const entry = this.state.worlds.find((world) => world.id === id);
-    return entry ? this.pictures.picture(entry, () => this.current?.id === id) : null;
+    return this.state.worlds.some((world) => world.id === id) ? this.pictures.picture(id) : null;
   }
 
   deleteWorld(id: string): Promise<boolean> {
@@ -2808,6 +2830,7 @@ export class WorldSession implements IWorldSession {
 
   private async forgetWorld(id: string): Promise<void> {
     await this.repository.tombstone(id);
+    this.pictures.forget(id);
     this.deletedWorlds.add(id);
     this.deletedHere.add(id);
     try {
