@@ -1,3 +1,4 @@
+use brick_layout::tiling::{tile_exactly, OpenCells, PlacedTile, TileSize};
 use brick_math::units::STUD_LDU;
 
 use crate::surface::{cos_of, sin_of, QUARTER_TURNS};
@@ -273,10 +274,182 @@ impl LiftCover {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefillTile {
+    pub plate: usize,
+    pub x: i32,
+    pub z: i32,
+    pub rot: u32,
+}
+
+type Layer = (i32, i32);
+
+const REFILL_BUDGET: usize = 16_384;
+
+#[derive(Clone, Copy)]
+struct Laid {
+    plate: usize,
+    rot: u32,
+    origin_x: i64,
+    origin_z: i64,
+    size: TileSize,
+    layer: Layer,
+}
+
+#[derive(Default)]
+pub struct LiftRefill {
+    taken: Vec<(i64, i64)>,
+    holes: Vec<(Bounds, Layer)>,
+    laid: Vec<Laid>,
+    sizes: Vec<TileSize>,
+    kinds: Vec<usize>,
+    open: Vec<bool>,
+    placed: Vec<PlacedTile>,
+    tiles: Vec<RefillTile>,
+    budget: usize,
+}
+
+fn plate_layer(cells: &CellVolumes, shape: &Shape) -> Option<Layer> {
+    if !shape.all.solid {
+        return None;
+    }
+    let mut layer = None;
+    for c in 0..cells.cell_x.len() {
+        if !filled(cells, c) {
+            continue;
+        }
+        let this = (cells.bottom_ldu[c], cells.top_ldu[c]);
+        if *layer.get_or_insert(this) != this {
+            return None;
+        }
+    }
+    layer
+}
+
+impl LiftRefill {
+    pub(crate) fn begin(&mut self, held: &CellVolumes, x: i32, z: i32, rot: u32) {
+        let turn = CellTurn::at(x, z, rot);
+        self.taken.clear();
+        self.holes.clear();
+        self.laid.clear();
+        for c in 0..held.cell_x.len() {
+            if filled(held, c) {
+                let (local_x, local_z) = (i64::from(held.cell_x[c]), i64::from(held.cell_z[c]));
+                self.taken
+                    .push((turn.cell_x(local_x, local_z), turn.cell_z(local_x, local_z)));
+            }
+        }
+    }
+
+    pub(crate) fn hole(
+        &mut self,
+        cells: &CellVolumes,
+        shape: &Shape,
+        x: i32,
+        z: i32,
+        rot: u32,
+    ) -> bool {
+        let Some(layer) = plate_layer(cells, shape) else {
+            return false;
+        };
+        self.holes
+            .push((CellTurn::at(x, z, rot).bounds(&shape.all), layer));
+        true
+    }
+
+    pub(crate) fn plate(&mut self, plate: usize, cells: &CellVolumes, shape: &Shape) {
+        let Some(layer) = plate_layer(cells, shape) else {
+            return;
+        };
+        let turns = if shape.all.width() == shape.all.depth() {
+            1
+        } else {
+            2
+        };
+        for rot in 0..turns {
+            let at = CellTurn::at(0, 0, rot).bounds(&shape.all);
+            self.laid.push(Laid {
+                plate,
+                rot,
+                origin_x: at.x0,
+                origin_z: at.z0,
+                size: TileSize {
+                    width: at.width() as usize,
+                    depth: at.depth() as usize,
+                },
+                layer,
+            });
+        }
+    }
+
+    pub(crate) fn search(&mut self, steps: &[(i64, i64)]) -> Option<usize> {
+        self.laid
+            .sort_by_key(|laid| std::cmp::Reverse(laid.size.width * laid.size.depth));
+        self.budget = REFILL_BUDGET;
+        steps.iter().position(|&(dx, dz)| self.tiles_at(dx, dz))
+    }
+
+    pub fn tiles(&self) -> &[RefillTile] {
+        &self.tiles
+    }
+
+    fn tiles_at(&mut self, dx: i64, dz: i64) -> bool {
+        self.tiles.clear();
+        if self.holes.is_empty() {
+            return false;
+        }
+        for h in 0..self.holes.len() {
+            let (hole, layer) = self.holes[h];
+            let width = hole.width() as usize;
+            self.open.clear();
+            self.open.resize(width * hole.depth() as usize, true);
+            let mut met = false;
+            for &(x, z) in &self.taken {
+                let (x, z) = (x + dx, z + dz);
+                if (hole.x0..=hole.x1).contains(&x) && (hole.z0..=hole.z1).contains(&z) {
+                    self.open[(z - hole.z0) as usize * width + (x - hole.x0) as usize] = false;
+                    met = true;
+                }
+            }
+            if !met {
+                return false;
+            }
+            self.sizes.clear();
+            self.kinds.clear();
+            for (k, laid) in self.laid.iter().enumerate() {
+                if laid.layer == layer {
+                    self.sizes.push(laid.size);
+                    self.kinds.push(k);
+                }
+            }
+            let mut open = OpenCells {
+                open: &mut self.open,
+                width,
+            };
+            if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut self.budget) {
+                return false;
+            }
+            for tile in &self.placed {
+                let laid = self.laid[self.kinds[tile.size]];
+                let cell_x = hole.x0 + tile.x as i64;
+                let cell_z = hole.z0 + tile.z as i64;
+                self.tiles.push(RefillTile {
+                    plate: laid.plate,
+                    x: ((cell_x - laid.origin_x) * STUD_LDU as i64) as i32,
+                    z: ((cell_z - laid.origin_z) * STUD_LDU as i64) as i32,
+                    rot: laid.rot,
+                });
+            }
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{shape_of, LiftCover, LiftVerdict};
+    use super::{shape_of, LiftCover, LiftVerdict, RefillTile};
     use crate::tops::CellVolumes;
+    use crate::world::{Footprint, RoadWorld};
 
     fn cells(at: &[(i32, i32)], bottom: i32, top: i32) -> CellVolumes {
         CellVolumes {
@@ -337,5 +510,142 @@ mod tests {
         let mut notch = cells(&square(3), 0, 24);
         notch.top_ldu[4] = 0;
         assert_eq!(verdict(&notch, &corner, (0, 0)), LiftVerdict::Apart);
+    }
+
+    fn rect(width: i32, depth: i32) -> Vec<(i32, i32)> {
+        (0..width)
+            .flat_map(|x| (0..depth).map(move |z| (x, z)))
+            .collect()
+    }
+
+    const HELD: u64 = 1;
+    const TABLE_PLATE: u64 = 2;
+    const QUARTER_PLATE: u64 = 3;
+    const HALF_PLATE: u64 = 4;
+    const THICK_QUARTER: u64 = 5;
+    const STUD: i32 = 20;
+
+    fn world(held: &[(i32, i32)]) -> RoadWorld {
+        let mut world = RoadWorld::new();
+        let plate = |at: &[(i32, i32)]| cells(at, 0, 8);
+        world.cells(HELD, cells(held, 0, 48)).unwrap();
+        world.cells(TABLE_PLATE, plate(&square(32))).unwrap();
+        world.cells(QUARTER_PLATE, plate(&square(16))).unwrap();
+        world.cells(HALF_PLATE, plate(&rect(16, 32))).unwrap();
+        world
+            .cells(THICK_QUARTER, cells(&square(16), 0, 24))
+            .unwrap();
+        world
+    }
+
+    fn at(cells: u64, x: i32, z: i32) -> Footprint {
+        Footprint {
+            cells,
+            x,
+            z,
+            rot: 0,
+        }
+    }
+
+    fn near(reach: i64) -> Vec<(i64, i64)> {
+        let mut steps: Vec<(i64, i64)> = (-reach..=reach)
+            .flat_map(|dx| (-reach..=reach).map(move |dz| (dx, dz)))
+            .collect();
+        steps.sort_by_key(|&(dx, dz)| dx * dx + dz * dz);
+        steps
+    }
+
+    fn refill(
+        world: &mut RoadWorld,
+        held: &Footprint,
+        lifted: &[Footprint],
+        plates: &[u64],
+        steps: &[(i64, i64)],
+    ) -> Option<(usize, Vec<RefillTile>)> {
+        world
+            .lift_refill(held, lifted, plates, steps)
+            .unwrap()
+            .map(|(step, tiles)| (step, tiles.to_vec()))
+    }
+
+    #[test]
+    fn lays_three_quarter_plates_around_a_quarter_sized_model_in_a_corner_of_the_plate_it_replaces()
+    {
+        let mut world = world(&square(16));
+        let plates = [TABLE_PLATE, THICK_QUARTER, QUARTER_PLATE];
+        let laid = refill(
+            &mut world,
+            &at(HELD, 0, 0),
+            &[at(TABLE_PLATE, 0, 0)],
+            &plates,
+            &[(0, 0)],
+        );
+        let quarter = |x: i32, z: i32| RefillTile {
+            plate: 2,
+            x: x * STUD,
+            z: z * STUD,
+            rot: 0,
+        };
+        assert_eq!(
+            laid,
+            Some((0, vec![quarter(16, 0), quarter(0, 16), quarter(16, 16)]))
+        );
+    }
+
+    #[test]
+    fn finds_the_nearest_step_that_leaves_a_refillable_hole_when_a_centred_model_leaves_a_ring() {
+        let mut world = world(&square(16));
+        let lifted = [at(TABLE_PLATE, 0, 0)];
+        let plates = [QUARTER_PLATE];
+        let centred = at(HELD, 8 * STUD, 8 * STUD);
+        assert_eq!(
+            refill(&mut world, &centred, &lifted, &plates, &[(0, 0)]),
+            None
+        );
+        let steps = near(8);
+        let (step, tiles) = refill(&mut world, &centred, &lifted, &plates, &steps).unwrap();
+        let (dx, dz) = steps[step];
+        assert_eq!((dx.abs(), dz.abs(), tiles.len()), (8, 8, 3));
+    }
+
+    #[test]
+    fn refills_each_half_a_module_across_two_plates_leaves_with_one_half_plate_each() {
+        let mut world = world(&square(32));
+        let lifted = [at(TABLE_PLATE, 0, 0), at(TABLE_PLATE, 32 * STUD, 0)];
+        let plates = [TABLE_PLATE, HALF_PLATE, QUARTER_PLATE];
+        let laid = refill(
+            &mut world,
+            &at(HELD, 16 * STUD, 0),
+            &lifted,
+            &plates,
+            &[(0, 0)],
+        );
+        let half = |x: i32| RefillTile {
+            plate: 1,
+            x: x * STUD,
+            z: 0,
+            rot: 0,
+        };
+        assert_eq!(laid, Some((0, vec![half(0), half(48)])));
+    }
+
+    #[test]
+    fn refills_nothing_under_a_lifted_model_that_is_not_one_flat_rectangle_or_a_step_the_model_leaves_a_plate_at(
+    ) {
+        let mut world = world(&square(16));
+        let mut notched = cells(&square(32), 0, 8);
+        notched.top_ldu[0] = 16;
+        world.cells(9, notched).unwrap();
+        let plates = [QUARTER_PLATE];
+        let held = at(HELD, 0, 0);
+        assert_eq!(
+            refill(&mut world, &held, &[at(9, 0, 0)], &plates, &[(0, 0)]),
+            None
+        );
+        let lifted = [at(TABLE_PLATE, 0, 0)];
+        assert_eq!(
+            refill(&mut world, &held, &lifted, &plates, &[(32, 0)]),
+            None
+        );
     }
 }
