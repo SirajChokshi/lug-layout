@@ -36,7 +36,7 @@ const KEPT_OFF_GRID = "Kept as authored, off the stud grid: ";
 
 function keptOffGridNote(reason: string | null): string | null {
   if (reason === null || !reason.startsWith(KEPT_OFF_GRID)) return null;
-  const end = reason.indexOf(". ");
+  const end = reason.indexOf(". Left out: ");
   return end < 0 ? reason : reason.slice(0, end + 1);
 }
 
