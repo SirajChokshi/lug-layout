@@ -296,6 +296,7 @@ type Evaluation = Pick<PlanSnapshot, "checks" | "sandboxPlacements">;
 interface DomainExtras {
   readonly trainBlock: TrainBlock | null;
   readonly unsupported: boolean;
+  readonly heldByUnheld: boolean;
   readonly carriedTrackUnsupported: boolean;
   readonly lowClearance?: PlanPlacement["lowClearance"];
   readonly shape: PlanShape | null;
@@ -358,6 +359,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     label: placement.label,
     box: { minX: box.minX, minZ: box.minZ, maxX: box.maxX, maxZ: box.maxZ },
     unsupported: extras?.unsupported ?? false,
+    heldByUnheld: extras?.heldByUnheld ?? false,
     carriedTrackUnsupported: extras?.carriedTrackUnsupported ?? false,
     ...(extras?.trainBlock ? { trainBlock: extras.trainBlock } : {}),
     ...(extras?.lowClearance ? { lowClearance: extras.lowClearance } : {}),
@@ -389,6 +391,7 @@ class TodaysPlanService {
   private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
   private trainGap: TrainClearanceGap | null = null;
   private unmeasuredCarriers: ReadonlySet<number> = new Set();
+  private heldByUnheld: ReadonlySet<number> = new Set();
   private readonly reachBandsByPlan = new WeakMap<PlanRegion, ReachBands | null>();
   private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
   private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
@@ -620,12 +623,14 @@ class TodaysPlanService {
     track: SupportVerdicts,
     models: ReadonlySet<number>,
     carriers: SupportVerdicts,
+    heldByUnheld: ReadonlySet<number> = new Set(),
   ): void {
     this.unsupportedTrack = new Set(track.notHeld);
     this.unmeasuredTrack = new Set(track.unmeasured);
     this.unsupportedModels = new Set(models);
     this.unsupportedCarriers = new Set(carriers.notHeld);
     this.unmeasuredCarriers = new Set(carriers.unmeasured);
+    this.heldByUnheld = new Set(heldByUnheld);
     this.commit({});
   }
 
@@ -645,6 +650,7 @@ class TodaysPlanService {
           ? !this.unsupportedTrack.has(i - models.length) &&
             this.unmeasuredTrack.has(i - models.length)
           : !this.unsupportedModels.has(model.id) &&
+            !this.heldByUnheld.has(model.id) &&
             !this.unsupportedCarriers.has(model.id) &&
             this.unmeasuredCarriers.has(model.id);
       if (waiting) unmeasured.add(todaysPlacementId(placement.key));
@@ -675,6 +681,7 @@ class TodaysPlanService {
         return {
           trainBlock: null,
           unsupported: this.unsupportedTrack.has(i - models.length),
+          heldByUnheld: false,
           carriedTrackUnsupported: false,
           lowClearance: this.lowClearanceOf(this.lowTrack.get(i - models.length)),
           shape: null,
@@ -684,11 +691,14 @@ class TodaysPlanService {
           meetings: NO_MEETINGS,
         };
       }
+      const unsupported = this.unsupportedModels.has(model.id);
+      const heldByUnheld = !unsupported && this.heldByUnheld.has(model.id);
       return {
         trainBlock: this.trainBlocks.get(model.id) ?? null,
-        unsupported: this.unsupportedModels.has(model.id),
+        unsupported,
+        heldByUnheld,
         carriedTrackUnsupported:
-          !this.unsupportedModels.has(model.id) && this.unsupportedCarriers.has(model.id),
+          !unsupported && !heldByUnheld && this.unsupportedCarriers.has(model.id),
         lowClearance: this.lowClearanceOf(this.lowModels.get(model.id)),
         shape: model.shape,
         anchor: { x: model.handle.x, z: model.handle.z },
@@ -1043,7 +1053,7 @@ export class Pair {
     return { minX: x, minY: y, minZ: z, maxX: x + width, maxY: y + 24, maxZ: z + depth };
   }
 
-  newModel(box: WorldBox = this.randomBox()): TestModel {
+  newModel(box: WorldBox = this.randomBox(), label?: string): TestModel {
     const id = this.nextModel++;
     const x = anchor(() => box.minX);
     const z = anchor(() => box.minZ);
@@ -1057,7 +1067,7 @@ export class Pair {
         z,
         name: null,
       },
-      placeable: { id: `ref-${this.int(5)}`, label: `Item ${this.int(5)}` },
+      placeable: { id: `ref-${this.int(5)}`, label: label ?? `Item ${this.int(5)}` },
       box,
       shape: this.next() < 0.5 ? this.pick(TEST_SHAPES) : null,
       carried: null,

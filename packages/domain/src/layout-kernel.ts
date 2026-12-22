@@ -9,7 +9,10 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 25;
+export const LAYOUT_PROTOCOL = 26;
+export const SUPPORT_HELD = 0;
+export const SUPPORT_NOT_HELD = 1;
+export const SUPPORT_HELD_BY_UNHELD = 2;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -455,6 +458,11 @@ export interface LayoutExports {
   readonly brr_layout_rest_clear: Call;
   readonly brr_layout_rest_query: Call;
   readonly brr_layout_rest_levels: Call;
+  readonly brr_layout_support_set: Call;
+  readonly brr_layout_support_remove: Call;
+  readonly brr_layout_support_clear: Call;
+  readonly brr_layout_support_holdees: Call;
+  readonly brr_layout_support_settle: Call;
   readonly brr_layout_volumes_new: Call;
   readonly brr_layout_volumes_drop: Call;
   readonly brr_layout_volumes_load: Call;
@@ -600,6 +608,11 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_rest_clear",
   "brr_layout_rest_query",
   "brr_layout_rest_levels",
+  "brr_layout_support_set",
+  "brr_layout_support_remove",
+  "brr_layout_support_clear",
+  "brr_layout_support_holdees",
+  "brr_layout_support_settle",
   "brr_layout_volumes_new",
   "brr_layout_volumes_drop",
   "brr_layout_volumes_load",
@@ -782,6 +795,11 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_rest_clear: take("brr_layout_rest_clear"),
     brr_layout_rest_query: take("brr_layout_rest_query"),
     brr_layout_rest_levels: take("brr_layout_rest_levels"),
+    brr_layout_support_set: take("brr_layout_support_set"),
+    brr_layout_support_remove: take("brr_layout_support_remove"),
+    brr_layout_support_clear: take("brr_layout_support_clear"),
+    brr_layout_support_holdees: take("brr_layout_support_holdees"),
+    brr_layout_support_settle: take("brr_layout_support_settle"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
     brr_layout_network_remove: take("brr_layout_network_remove"),
@@ -2838,6 +2856,35 @@ export class LayoutKernel {
       this.exports.brr_layout_out() >>> 0,
       count * NETWORK_END_WORDS,
     );
+  }
+
+  supportSet(node: number, anchored: boolean, holders: Uint32Array, count: number): void {
+    const at = this.reserveWords(count);
+    for (let h = 0; h < count; h++) this.wordView[at + h] = holders[h] ?? 0;
+    const status = this.exports.brr_layout_support_set(node, anchored ? 1 : 0, count);
+    if (status < 0) throw this.failure(status);
+  }
+
+  supportRemove(node: number): void {
+    this.exports.brr_layout_support_remove(node);
+  }
+
+  supportClear(): void {
+    this.exports.brr_layout_support_clear();
+  }
+
+  supportHoldees(node: number, visit: (holdee: number) => void): void {
+    const count = this.exports.brr_layout_support_holdees(node);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    for (let h = 0; h < count; h++) visit(words[at + h] ?? 0);
+  }
+
+  supportSettle(visit: (node: number, support: number) => void): void {
+    const count = this.exports.brr_layout_support_settle();
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    for (let n = 0; n < count; n++) visit(words[at + 2 * n] ?? 0, words[at + 2 * n + 1] ?? 0);
   }
 
   networkJoins(): number {

@@ -33,6 +33,8 @@ import {
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
+  SUPPORT_HELD_BY_UNHELD,
+  SUPPORT_NOT_HELD,
   TRACK_SEGMENT,
   meetingStretches,
   sameMeetings,
@@ -40,6 +42,7 @@ import {
   type BomLine,
   type CatalogSystem,
   type Crosswalk,
+  type LayoutKernel,
   type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
@@ -47,6 +50,7 @@ import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
@@ -136,6 +140,15 @@ function unmappedIn(
   return parts;
 }
 
+function mark(ids: Set<number>, id: number, member: boolean): void {
+  if (member) ids.add(id);
+  else ids.delete(id);
+}
+
+function carry(ids: Set<number>, from: number, to: number): void {
+  if (ids.delete(from)) ids.add(to);
+}
+
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
@@ -145,6 +158,11 @@ export class PlanFacts {
   private readonly fresh = new Set<PlacedModel>();
   private readonly rewritten = new Set<PlacedModel>();
   private readonly unsupportedIds = new Set<number>();
+  private readonly heldByUnheldIds = new Set<number>();
+  private readonly supportNodes = new Map<number, number>();
+  private readonly reheld = new Set<PlacedModel>();
+  private readonly holders = new Set<number>();
+  private holderNodes = new Uint32Array(8);
   private readonly onTrack = new Set<PlacedModel>();
   private readonly overTrack = new Set<PlacedModel>();
   private coverage: TableCellCovered = () => false;
@@ -177,10 +195,15 @@ export class PlanFacts {
     private readonly tableYPlates: number,
     private readonly track: PlanTrackFacts,
     private readonly trackBridges: TrackBridges,
+    private readonly kernel: () => LayoutKernel | null,
   ) {}
 
   get unsupported(): ReadonlySet<number> {
     return this.unsupportedIds;
+  }
+
+  get heldByUnheld(): ReadonlySet<number> {
+    return this.heldByUnheldIds;
   }
 
   keepsConnections(key: PlacementKey, dxLdu: number, dzLdu: number): boolean {
@@ -221,6 +244,10 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.unsupportedIds.clear();
+    this.heldByUnheldIds.clear();
+    this.supportNodes.clear();
+    this.reheld.clear();
+    this.kernel()?.supportClear();
     this.matedPairs.clear();
     this.pairedIds.clear();
     for (const model of models) {
@@ -245,7 +272,7 @@ export class PlanFacts {
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
     for (const model of models) {
-      this.unsupportedIds.delete(model.id);
+      this.forgetSupport(model);
       this.onTrack.delete(model);
       this.overTrack.delete(model);
       this.walked.delete(model.id);
@@ -268,6 +295,7 @@ export class PlanFacts {
       const from = removed[i];
       const to = added[i];
       if (!from || !to) continue;
+      this.rereadSupport(from, to);
       this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
@@ -312,6 +340,7 @@ export class PlanFacts {
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
     }
+    this.settleSupport();
     this.dirty.clear();
     this.nearby.clear();
     this.meetingsStale.clear();
@@ -508,9 +537,62 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    if (this.held(model, id)) this.unsupportedIds.delete(model.id);
-    else this.unsupportedIds.add(model.id);
+    const kernel = this.kernel() ?? layoutEngineMissing();
+    const holders = this.holders;
+    holders.clear();
+    let anchored = this.stands(model, id);
+    if (!anchored) this.search.holdingMates(id, holders);
+    if (this.holderNodes.length < holders.size) this.holderNodes = new Uint32Array(holders.size);
+    let count = 0;
+    for (const holder of holders) {
+      if (holder === id) continue;
+      if (!this.searched.modelAt(holder)) anchored = true;
+      else this.holderNodes[count++] = holder;
+    }
+    this.supportNodes.set(model.id, id);
+    kernel.supportSet(id, anchored, this.holderNodes, count);
   }
+
+  private forgetSupport(model: PlacedModel): void {
+    this.unsupportedIds.delete(model.id);
+    this.heldByUnheldIds.delete(model.id);
+    const node = this.supportNodes.get(model.id);
+    if (node === undefined) return;
+    this.supportNodes.delete(model.id);
+    this.kernel()?.supportRemove(node);
+  }
+
+  private rereadSupport(from: PlacedModel, to: PlacedModel): void {
+    const node = this.supportNodes.get(from.id);
+    if (node === undefined) return;
+    this.supportNodes.delete(from.id);
+    this.supportNodes.set(to.id, node);
+    carry(this.unsupportedIds, from.id, to.id);
+    carry(this.heldByUnheldIds, from.id, to.id);
+    this.reheld.add(to);
+    this.kernel()?.supportHoldees(node, this.noteReheld);
+  }
+
+  private readonly noteReheld = (node: number): void => {
+    const model = this.searched.modelAt(node);
+    if (model) this.reheld.add(model);
+  };
+
+  private settleSupport(): void {
+    for (const model of this.reheld) {
+      const id = this.placed.contains(model) ? this.measurableIdOf(model) : NOT_PLACED;
+      if (id !== NOT_PLACED) this.writeHeld(model, id);
+    }
+    this.reheld.clear();
+    this.kernel()?.supportSettle(this.noteSupport);
+  }
+
+  private readonly noteSupport = (node: number, support: number): void => {
+    const model = this.searched.modelAt(node);
+    if (!model) return;
+    mark(this.unsupportedIds, model.id, support === SUPPORT_NOT_HELD);
+    mark(this.heldByUnheldIds, model.id, support === SUPPORT_HELD_BY_UNHELD);
+  };
 
   private measure(model: PlacedModel): boolean {
     const facts = model.facts;
@@ -533,7 +615,7 @@ export class PlanFacts {
       facts[FACT_OVERLAP_SEGMENT] = NO_OVERLAP_PARTNER;
       facts[FACT_OVERLAP_SOURCE] = NO_OVERLAP_PARTNER;
       facts[FACT_CONNECTIONS] = 0;
-      this.unsupportedIds.delete(model.id);
+      this.forgetSupport(model);
       this.onTrack.delete(model);
       this.overTrack.delete(model);
       this.meetingsCurrent.delete(model);
@@ -573,10 +655,6 @@ export class PlanFacts {
   private matesWith(model: PlacedModel, id: number, other: PlacedModel): boolean {
     const otherId = this.placedIdOf(other);
     return otherId !== NOT_PLACED && this.mated(model, id, other, otherId);
-  }
-
-  private held(model: PlacedModel, id: number): boolean {
-    return this.stands(model, id) || this.search.holdingMates(id) > 0;
   }
 
   private measurableIdOf(model: PlacedModel): number {
