@@ -4,11 +4,10 @@ import {
   BundleThenLibraryConnectors,
   countingFetch,
   IGNORE_PLACEMENT,
-  IGNORE_PROGRESS,
   importStudioFile,
   LibraryBakeStore,
   LibraryConnectorStore,
-  NO_PROBE_PROGRESS,
+  UNCOUNTED_FILES,
   PartFileCount,
   LibraryListing,
   PlanGlyphCache,
@@ -21,7 +20,6 @@ import {
   type FetchFunction,
   type IBakeHelper,
   type ImportProgressListener,
-  type ProbeProgress,
   type ImportResult,
   type PlacementListener,
   type ImportWorkerRequest,
@@ -87,7 +85,7 @@ export class ImportWorkerService implements IImportWorkerService {
   private readonly libraryConnectorStores = new Map<string, LibraryConnectorStore>();
   private readonly recordStores = new Map<string, IPartRecords>();
   private readonly shadowMirrors = new Map<string, ShadowMirror>();
-  private files: ProbeProgress = NO_PROBE_PROGRESS;
+  private files: PartFileCount = UNCOUNTED_FILES;
   private readonly countedFetch = countingFetch(
     (url) => this.fetchUrl(url),
     () => this.files,
@@ -203,7 +201,7 @@ export class ImportWorkerService implements IImportWorkerService {
   async run(
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
-    onProgress: ImportProgressListener = IGNORE_PROGRESS,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const { compiler, key } = await this.compilers.load();
     const helpers = this.bakeHelpers.helpers();
@@ -240,7 +238,7 @@ export class ImportWorkerService implements IImportWorkerService {
         }
       }
     } finally {
-      if (this.files === files) this.files = NO_PROBE_PROGRESS;
+      if (this.files === files) this.files = UNCOUNTED_FILES;
     }
   }
 }

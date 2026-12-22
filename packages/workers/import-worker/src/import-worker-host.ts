@@ -86,41 +86,55 @@ export class ImportWorkerHost {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
 
-  private progressPoster(ticket: number): ImportProgressListener {
+  private progressPoster(ticket: number): {
+    readonly report: ImportProgressListener;
+    readonly flush: () => void;
+  } {
     let postedAt = Number.NEGATIVE_INFINITY;
     let latest: { readonly resolved: number; readonly total: number } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const post = (): void => {
+      if (timer !== null) clearTimeout(timer);
       timer = null;
       if (latest === null) return;
       postedAt = performance.now();
       this.endpoint.post({ kind: "progress", ticket, ...latest });
       latest = null;
     };
-    return (resolved, total) => {
-      latest = { resolved, total };
-      const wait = PROGRESS_POST_INTERVAL_MS - (performance.now() - postedAt);
-      if (wait <= 0) post();
-      else timer ??= setTimeout(post, wait);
+    return {
+      report: (resolved, total) => {
+        latest = { resolved, total };
+        const wait = PROGRESS_POST_INTERVAL_MS - (performance.now() - postedAt);
+        if (wait <= 0) post();
+        else timer ??= setTimeout(post, wait);
+      },
+      flush: post,
     };
   }
 
   serve(): void {
     this.endpoint.listen((message, id) => {
       switch (message.kind) {
-        case "import":
+        case "import": {
+          const progress = this.progressPoster(message.ticket);
           this.service
             .run(
               message,
               (placed) => this.endpoint.post({ kind: "placed", ticket: message.ticket, placed }),
-              this.progressPoster(message.ticket),
+              progress.report,
             )
             .then(
-              (model) =>
-                this.endpoint.reply(id, { kind: "imported", model }, transferablesOf(model)),
-              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+              (model) => {
+                progress.flush();
+                this.endpoint.reply(id, { kind: "imported", model }, transferablesOf(model));
+              },
+              (error: unknown) => {
+                progress.flush();
+                this.endpoint.reply(id, failureOf(error));
+              },
             );
           return;
+        }
         case "rollingDiagnostics":
           this.service.rollingDiagnostics(message).then(
             (rows) => this.endpoint.reply(id, { kind: "rollingDiagnostics", rows }),

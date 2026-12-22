@@ -8399,9 +8399,12 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   const notices = new Set<string>();
+  const counted: string[] = [];
   const stopWatching = editor.subscribe(() => {
     const shown = editor.snapshot().modelImport;
     if (shown) notices.add(`${shown.file} ${shown.status}`);
+    const text = shown ? modelImportText(shown) : "";
+    if (/^Importing brick-layout\.ldr… \d+ of \d+ files$/u.test(text)) counted.push(text);
   });
 
   const held = await editor.importLayoutFile({
@@ -8410,12 +8413,14 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   });
   stopWatching();
   const notice = editor.snapshot().modelImport;
+  const [, resolved, total] = /(\d+) of (\d+) files$/u.exec(counted.at(-1) ?? "") ?? [];
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 
   expect(held).toBe(true);
+  expect({ counted: counted.length > 0, resolved }).toEqual({ counted: true, resolved: total });
   expect([...notices]).toEqual(["brick-layout.ldr importing", "brick-layout.ldr held"]);
   expect(notice).toMatchObject({
     file: "brick-layout.ldr",

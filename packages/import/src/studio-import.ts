@@ -19,7 +19,7 @@ import {
   type StudioColor,
   type StudioPart,
 } from "./studio-mapping.ts";
-import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
+import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 
 export interface StudioSource {
   readonly ldraw: string;
@@ -123,7 +123,7 @@ export async function importStudioFile(
   mirror: LdrawMirror,
   input: StudioFileInput,
   onPlaced: PlacementListener = IGNORE_PLACEMENT,
-  files: ProbeProgress = NO_PROBE_PROGRESS,
+  files: PartFileCount = UNCOUNTED_FILES,
 ): Promise<ImportResult> {
   const prepared = await preparedFrom(compiler, mirror, input);
   if (prepared.kind === "rejected") throw rejectionError(prepared.rejection);

@@ -735,7 +735,11 @@ export type {
   TrainSelectionView,
   VehicleSelectionView,
 } from "./selection.ts";
-import type { ImportProgress, ImportProgressWatcher } from "../catalog/import-progress-relay.ts";
+import {
+  ImportFileTally,
+  type ImportProgress,
+  type ImportProgressWatcher,
+} from "../catalog/import-progress-relay.ts";
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
@@ -3829,6 +3833,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly searchIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly importsInFlight = new Map<string, Promise<ModelFileOutcome>>();
+  private layoutFiles: ImportFileTally | null = null;
   private readonly connected = new Map<string, Connected>();
   private groupTrack: GroupTrack | null = null;
   private readonly groupJoinPoses = new CandidatePoses();
@@ -4708,13 +4713,12 @@ export class Editor implements IEditor, IEditedWorld {
       shown = { ...importing, progress };
       this.update({ modelImport: shown });
     };
-    const adopting = this.adoptImport(
-      file,
-      importing,
-      notice,
-      forPlacement,
-      announced ? onProgress : undefined,
-    );
+    const watch = announced
+      ? onProgress
+      : notice === "quiet"
+        ? this.layoutFiles?.piece()
+        : undefined;
+    const adopting = this.adoptImport(file, importing, notice, forPlacement, watch);
     this.importsInFlight.set(id, adopting);
     try {
       return await adopting;
@@ -6105,7 +6109,32 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: null,
     } as const;
-    this.update({ modelImport: { ...layout, status: "importing", reason: null } });
+    return this.countingFiles({ ...layout, status: "importing", reason: null }, () =>
+      this.layOutFile(file, layout),
+    );
+  }
+
+  private async countingFiles<T>(importing: ModelImportView, work: () => Promise<T>): Promise<T> {
+    let shown = importing;
+    this.update({ modelImport: shown });
+    const outer = this.layoutFiles;
+    this.layoutFiles = new ImportFileTally((progress) => {
+      if (this.state.modelImport !== shown) return;
+      shown = { ...importing, progress };
+      this.update({ modelImport: shown });
+    });
+    try {
+      return await work();
+    } finally {
+      this.layoutFiles = outer;
+    }
+  }
+
+  private async layOutFile(
+    file: ModelFileInput,
+    layout: Omit<ModelImportView, "status" | "reason">,
+  ): Promise<boolean> {
+    const action = layoutAction(file.name);
     const read = await this.catalog.layoutParts(file.name, file.bytes).then(
       (parts) => ({ parts, refused: null }),
       (error: unknown) => ({
@@ -6198,8 +6227,10 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: null,
     } as const;
-    this.update({ modelImport: { ...shown, status: "importing", reason: null } });
-    const opened = await this.openedBlueBrick(file).catch(errorText);
+    const importing = { ...shown, status: "importing", reason: null } as const;
+    const opened = await this.countingFiles(importing, () => this.openedBlueBrick(file)).catch(
+      errorText,
+    );
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
       return false;

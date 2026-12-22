@@ -171,7 +171,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary: Primary,
     request: PrimaryRequest,
     transfer: Transferable[],
-  ): Promise<ImportWorkerResponse> {
+  ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 

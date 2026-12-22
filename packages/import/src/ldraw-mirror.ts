@@ -1,4 +1,4 @@
-import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
+import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import type { ILibraryListing } from "./library-listing.ts";
 
@@ -102,7 +102,7 @@ export class LdrawMirror {
   async probe(
     paths: ReadonlyArray<string>,
     concurrency: number,
-    progress: ProbeProgress = NO_PROBE_PROGRESS,
+    progress: PartFileCount = UNCOUNTED_FILES,
   ): Promise<Probe> {
     const groups = new Map<string, string[]>();
     for (const path of paths) {

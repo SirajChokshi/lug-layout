@@ -350,7 +350,7 @@ it("counts the files a builder's import fetches from its first request, the libr
           cavityProbe: context.cavityProbe,
           bundlePartIds: context.partIds.filter((partId) => partId !== TECHNIC_PART),
           ldconfigCodes: context.ldconfigCodes,
-          translucentColors: context.translucentCodes,
+          colors: context.compilerColors,
           tableDepthLdu: context.tableDepthLdu,
           vehicles: context.vehicles,
           track: null,

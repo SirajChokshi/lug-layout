@@ -11,7 +11,6 @@ import {
   NO_BYTE_CACHE,
   layoutParts,
   IGNORE_PLACEMENT,
-  IGNORE_PROGRESS,
   PartFileCount,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -598,7 +597,7 @@ export class InThreadModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     _onPlaced?: PlacementListener,
-    onProgress: ImportProgressListener = IGNORE_PROGRESS,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     return keptInItsTest(
       this.cancellable(this.imported(fileName, text, lod, {}, onProgress)),
@@ -612,21 +611,25 @@ export class InThreadModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod,
     piece: PieceJob,
-    onProgress: ImportProgressListener = IGNORE_PROGRESS,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const declarations = testDeclarations();
     const startedIn = TestRunner.getCurrentTest();
     const record: OutsidePartFailure = (issues, help) => {
       if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
     };
-    const { context, result, dropped } = await this.compiled(fileName, text, lod, piece, onProgress).catch(
-      (error: unknown) => {
-        declarations?.failed.add(fileName);
-        const missing = missingTestLibrary(error);
-        if (missing !== null) record([`${fileName}: ${missing.message}`], null);
-        throw error;
-      },
-    );
+    const { context, result, dropped } = await this.compiled(
+      fileName,
+      text,
+      lod,
+      piece,
+      onProgress,
+    ).catch((error: unknown) => {
+      declarations?.failed.add(fileName);
+      const missing = missingTestLibrary(error);
+      if (missing !== null) record([`${fileName}: ${missing.message}`], null);
+      throw error;
+    });
     declarations?.imported.set(fileName, this.recordFailure);
     const bundleParts = new Set(context.partIds);
     for (const part of result.partIds) {
@@ -654,7 +657,7 @@ export class InThreadModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod,
     piece: PieceJob,
-    onProgress: ImportProgressListener,
+    onProgress: ImportProgressListener | undefined,
   ): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
@@ -672,27 +675,28 @@ export class InThreadModelImporter implements IModelImporter {
       [],
       null,
     );
-    const result = await engine.importText({
-      fileName,
-      text,
-      lod,
-      source: context.source,
-      studPrimitives: context.studPrimitiveNames,
-      unofficialAllowlist: context.unofficialAllowlist,
-      primitives: context.primitives,
-      sectionVocabulary: context.sectionVocabulary.vocabulary,
-      cavityProbe: context.cavityProbe,
-      bundlePartIds: context.partIds,
-      ldconfigCodes: context.ldconfigCodes,
-      colors: context.compilerColors,
-      tableDepthLdu: context.tableDepthLdu,
-      vehicles: context.vehicles,
-      track: context.track,
-      ...piece,
-    },
-    IGNORE_PLACEMENT,
-    [],
-    new PartFileCount(onProgress),
+    const result = await engine.importText(
+      {
+        fileName,
+        text,
+        lod,
+        source: context.source,
+        studPrimitives: context.studPrimitiveNames,
+        unofficialAllowlist: context.unofficialAllowlist,
+        primitives: context.primitives,
+        sectionVocabulary: context.sectionVocabulary.vocabulary,
+        cavityProbe: context.cavityProbe,
+        bundlePartIds: context.partIds,
+        ldconfigCodes: context.ldconfigCodes,
+        colors: context.compilerColors,
+        tableDepthLdu: context.tableDepthLdu,
+        vehicles: context.vehicles,
+        track: context.track,
+        ...piece,
+      },
+      IGNORE_PLACEMENT,
+      [],
+      new PartFileCount(onProgress),
     );
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }

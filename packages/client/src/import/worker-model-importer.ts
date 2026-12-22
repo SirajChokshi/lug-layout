@@ -252,7 +252,7 @@ export class WorkerModelImporter implements IModelImporter {
     input: ImportInput,
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
-    onProgress: ImportProgressListener | undefined,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     return this.workers.run(

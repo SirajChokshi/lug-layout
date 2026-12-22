@@ -22,7 +22,11 @@ const HELPERS = 2;
 const TOO_MANY_REQUESTS = 429;
 
 type Sent = RpcEnvelope<
-  ImportWorkerRequest | ThumbnailRequest | UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff
+  | ImportWorkerRequest
+  | ThumbnailRequest
+  | UseCompilerRequest
+  | FlushBakesRequest
+  | BakeHelperHandoff
 >;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);

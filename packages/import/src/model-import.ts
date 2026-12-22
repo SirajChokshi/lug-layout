@@ -79,7 +79,7 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
-import { NO_PROBE_PROGRESS, type ProbeProgress } from "./import-progress.ts";
+import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -741,7 +741,7 @@ function libraryKey(source: MirrorSource): string {
 export class ModelImportEngine {
   private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
     null;
-  private partFiles: ProbeProgress = NO_PROBE_PROGRESS;
+  private partFiles: PartFileCount = UNCOUNTED_FILES;
 
   constructor(
     private readonly compiler: BrickCompiler,
@@ -759,7 +759,7 @@ export class ModelImportEngine {
     job: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
-    files: ProbeProgress = NO_PROBE_PROGRESS,
+    files: PartFileCount = UNCOUNTED_FILES,
   ): Promise<ImportResult> {
     this.partFiles = files;
     const started = this.now();

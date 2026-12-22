@@ -21,3 +21,24 @@ export class ImportProgressRelay {
     if (this.latest !== null) watcher(this.latest);
   }
 }
+
+export class ImportFileTally {
+  private readonly pieces: ImportProgress[] = [];
+
+  constructor(private readonly show: ImportProgressWatcher) {}
+
+  piece(): ImportProgressWatcher {
+    const at = this.pieces.push({ resolved: 0, total: 0 }) - 1;
+    return (progress) => {
+      this.pieces[at] = progress;
+      const sum = this.pieces.reduce(
+        (all, piece) => ({
+          resolved: all.resolved + piece.resolved,
+          total: all.total + piece.total,
+        }),
+        { resolved: 0, total: 0 },
+      );
+      if (sum.total > 0) this.show(sum);
+    };
+  }
+}

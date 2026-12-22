@@ -58,11 +58,9 @@ export {
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 export {
   countingFetch,
-  IGNORE_PROGRESS,
-  NO_PROBE_PROGRESS,
   PartFileCount,
+  UNCOUNTED_FILES,
   type ImportProgressListener,
-  type ProbeProgress,
 } from "./import-progress.ts";
 export {
   LibraryListing,
