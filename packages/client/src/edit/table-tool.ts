@@ -9,7 +9,7 @@ import {
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { GUIDE_GRID_STUDS, type GuideSegment } from "@brr/render";
-import type { IPlanService, PlanView } from "../plan/plan-service.ts";
+import type { IPlanService, PlanView, TablePlacement } from "../plan/plan-service.ts";
 import { rulerGuides, type Ruler } from "./measure-tool.ts";
 import { lengthText, type LabelView } from "./size-labels.ts";
 
@@ -39,6 +39,27 @@ interface TableHandle {
   readonly edges: TableEdges;
   readonly typed: boolean;
   readonly aisle: boolean;
+  readonly corner: SharedCorner | null;
+}
+
+interface SeamTable {
+  readonly id: string;
+  readonly number: number;
+  readonly rect: LduRect;
+  readonly typed: boolean;
+  readonly onX: TableSide | null;
+  readonly onZ: TableSide | null;
+}
+
+interface SharedCorner {
+  readonly x: number;
+  readonly z: number;
+  readonly tables: ReadonlyArray<SeamTable>;
+}
+
+interface SeamTables {
+  readonly tables: ReadonlyArray<SeamTable>;
+  readonly at: number | null;
 }
 
 interface TableDrag {
@@ -46,6 +67,7 @@ interface TableDrag {
   readonly startX: number;
   readonly startZ: number;
   rect: LduRect | null;
+  shared: ReadonlyArray<SeamTable>;
   stoppedAt: number | null;
 }
 
@@ -230,7 +252,9 @@ function sameHandle(a: TableHandle | null, b: TableHandle | null): boolean {
     edges.minX === b.edges.minX &&
     edges.maxX === b.edges.maxX &&
     edges.minZ === b.edges.minZ &&
-    edges.maxZ === b.edges.maxZ
+    edges.maxZ === b.edges.maxZ &&
+    a.corner?.x === b.corner?.x &&
+    a.corner?.z === b.corner?.z
   );
 }
 
@@ -422,6 +446,183 @@ function drawGrowth(ax: number, az: number, bx: number, bz: number): Growth {
   return { x: bx >= ax ? "max" : "min", z: bz >= az ? "max" : "min" };
 }
 
+function touchesBoundary(x: number, z: number, rect: LduRect): boolean {
+  if (x < rect.minX || x > rect.maxX || z < rect.minZ || z > rect.maxZ) return false;
+  return x === rect.minX || x === rect.maxX || z === rect.minZ || z === rect.maxZ;
+}
+
+function sideOn(rect: LduRect, axis: Axis, at: number): TableSide | null {
+  if (axis === "x") return rect.minX === at ? "minX" : rect.maxX === at ? "maxX" : null;
+  return rect.minZ === at ? "minZ" : rect.maxZ === at ? "maxZ" : null;
+}
+
+function seamSide(
+  table: TableHandle,
+  axis: Axis,
+  x: number,
+  z: number,
+  tables: ReadonlyArray<TableHandle>,
+): TableSide | null {
+  const at = axis === "x" ? x : z;
+  const along = axis === "x" ? z : x;
+  const across: Axis = axis === "x" ? "z" : "x";
+  const side = sideOn(table.rect, axis, at);
+  if (side === null) return null;
+  const onLine = tables.flatMap((other) =>
+    sideOn(other.rect, axis, at) === null ? [] : [spanOn(other.rect, across)],
+  );
+  let [low, high] = [along, along];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [start, end] of onLine) {
+      if (start > high || end < low || (start >= low && end <= high)) continue;
+      low = Math.min(low, start);
+      high = Math.max(high, end);
+      grew = true;
+    }
+  }
+  const [start, end] = spanOn(table.rect, across);
+  return start <= high && low <= end ? side : null;
+}
+
+function sharedCornerAt(
+  table: TableHandle,
+  x: number,
+  z: number,
+  reachX: number,
+  reachZ: number,
+  tables: ReadonlyArray<TableHandle>,
+): SharedCorner | null {
+  let best: { readonly x: number; readonly z: number; readonly distance: number } | null = null;
+  for (const owner of tables) {
+    for (const cx of [owner.rect.minX, owner.rect.maxX]) {
+      for (const cz of [owner.rect.minZ, owner.rect.maxZ]) {
+        const dx = Math.abs(cx - x);
+        const dz = Math.abs(cz - z);
+        if (dx > reachX || dz > reachZ || !touchesBoundary(cx, cz, table.rect)) continue;
+        const distance = Math.max(dx, dz);
+        if (best !== null && distance >= best.distance) continue;
+        const meeting = tables.filter((other) => touchesBoundary(cx, cz, other.rect));
+        if (meeting.length < 2) continue;
+        best = { x: cx, z: cz, distance };
+      }
+    }
+  }
+  if (best === null) return null;
+  const { x: cx, z: cz } = best;
+  const seams = tables.flatMap((other): SeamTable[] => {
+    const onX = seamSide(other, "x", cx, cz, tables);
+    const onZ = seamSide(other, "z", cx, cz, tables);
+    if (onX === null && onZ === null) return [];
+    return [
+      { id: other.id, number: other.number ?? 0, rect: other.rect, typed: other.typed, onX, onZ },
+    ];
+  });
+  return { x: cx, z: cz, tables: seams };
+}
+
+function cornerEdges(table: TableHandle, corner: SharedCorner): TableEdges {
+  const own = corner.tables.find((seam) => seam.id === table.id);
+  const x = own?.onX ?? corner.tables.find((seam) => seam.onX !== null)?.onX ?? null;
+  const z = own?.onZ ?? corner.tables.find((seam) => seam.onZ !== null)?.onZ ?? null;
+  return {
+    minX: x === "minX",
+    maxX: x === "maxX",
+    minZ: z === "minZ",
+    maxZ: z === "maxZ",
+  };
+}
+
+function boundsOf(rects: ReadonlyArray<LduRect>): LduRect {
+  return {
+    minX: Math.min(...rects.map((rect) => rect.minX)),
+    minZ: Math.min(...rects.map((rect) => rect.minZ)),
+    maxX: Math.max(...rects.map((rect) => rect.maxX)),
+    maxZ: Math.max(...rects.map((rect) => rect.maxZ)),
+  };
+}
+
+function seamOf(table: SeamTable, axis: Axis): TableSide | null {
+  return axis === "x" ? table.onX : table.onZ;
+}
+
+function withSeam(table: SeamTable, axis: Axis, to: number): SeamTable {
+  const side = seamOf(table, axis);
+  return side === null ? table : { ...table, rect: { ...table.rect, [side]: to } };
+}
+
+interface SeamMove {
+  readonly to: number;
+  readonly at: number | null;
+}
+
+function seamRoom(
+  tables: ReadonlyArray<SeamTable>,
+  axis: Axis,
+  from: number,
+  to: number,
+): SeamMove {
+  let moved = to;
+  let at: number | null = null;
+  for (const table of tables) {
+    const side = seamOf(table, axis);
+    if (side === null) continue;
+    if (table.typed) return { to: from, at: to === from ? null : table.number };
+    const opposite = table.rect[FACING[side]];
+    const limit =
+      side === "minX" || side === "minZ" ? opposite - GUIDE_GRID_LDU : opposite + GUIDE_GRID_LDU;
+    const tooFar = side === "minX" || side === "minZ" ? moved > limit : moved < limit;
+    if (tooFar) {
+      moved = limit;
+      at = table.number;
+    }
+  }
+  return { to: moved, at };
+}
+
+function blockersOf(
+  tables: ReadonlyArray<SeamTable>,
+  outsiders: ReadonlyArray<Blocker>,
+  axis: Axis,
+): ReadonlyArray<Blocker> {
+  const offSeam = tables.flatMap((other) =>
+    seamOf(other, axis) === null ? [{ number: other.number, rect: other.rect }] : [],
+  );
+  return [...outsiders, ...offSeam];
+}
+
+function seamBlock(
+  tables: ReadonlyArray<SeamTable>,
+  outsiders: ReadonlyArray<Blocker>,
+  axis: Axis,
+  from: number,
+  to: number,
+): SeamMove {
+  const across: Axis = axis === "x" ? "z" : "x";
+  let moved = to;
+  let at: number | null = null;
+  const blockers = blockersOf(tables, outsiders, axis);
+  for (const table of tables) {
+    const side = seamOf(table, axis);
+    if (side === null) continue;
+    const growing = side === "maxX" || side === "maxZ" ? moved > from : moved < from;
+    if (!growing) continue;
+    for (const outsider of blockers) {
+      if (overlapOn(table.rect, outsider.rect, across) <= 0) continue;
+      const [oFrom, oTo] = spanOn(outsider.rect, axis);
+      if (side === "maxX" || side === "maxZ") {
+        if (oTo <= from || oFrom >= moved) continue;
+        moved = Math.max(from, oFrom);
+      } else {
+        if (oFrom >= from || oTo <= moved) continue;
+        moved = Math.min(from, oTo);
+      }
+      at = outsider.number;
+    }
+  }
+  return { to: moved, at };
+}
+
 function anchorOf(rect: LduRect, growth: Growth): LduRect {
   const x = growth.x === "min" ? rect.maxX : rect.minX;
   const z = growth.z === "min" ? rect.maxZ : rect.minZ;
@@ -463,6 +664,19 @@ function edgeGuides(handle: TableHandle, y: number, out: GuideSegment[]): void {
   if (edges.maxX) out.push({ kind: "draft", ax: maxX, ay: y, az: minZ, bx: maxX, by: y, bz: maxZ });
   if (edges.maxZ) out.push({ kind: "draft", ax: minX, ay: y, az: maxZ, bx: maxX, by: y, bz: maxZ });
   if (edges.minX) out.push({ kind: "draft", ax: minX, ay: y, az: minZ, bx: minX, by: y, bz: maxZ });
+}
+
+function sharedGuides(corner: SharedCorner, y: number, out: GuideSegment[]): void {
+  for (const { rect, onX, onZ } of corner.tables) {
+    if (onX) {
+      const x = rect[onX];
+      out.push({ kind: "draft", ax: x, ay: y, az: rect.minZ, bx: x, by: y, bz: rect.maxZ });
+    }
+    if (onZ) {
+      const z = rect[onZ];
+      out.push({ kind: "draft", ax: rect.minX, ay: y, az: z, bx: rect.maxX, by: y, bz: z });
+    }
+  }
 }
 
 type TableSide = "minX" | "maxX" | "minZ" | "maxZ";
@@ -702,6 +916,7 @@ export class TableTool {
       startX: x,
       startZ: z,
       rect: null,
+      shared: [],
       stoppedAt: null,
     };
   }
@@ -710,10 +925,29 @@ export class TableTool {
     if (this.armed) return this.hoverAt(x, z, 0);
     const drag = this.drag;
     if (!drag) return false;
-    const { rect, at } = this.dragged(drag, x, z);
+    const corner = drag.handle?.corner ?? null;
+    const joint = corner && this.draggedCorner(drag, corner, x, z);
+    const { rect, at } = joint
+      ? {
+          rect: joint.tables.find((seam) => seam.id === drag.handle?.id)?.rect ?? null,
+          at: joint.at,
+        }
+      : this.dragged(drag, x, z);
     const stopChanged = at !== drag.stoppedAt;
     drag.stoppedAt = at;
-    if (rect === drag.rect || (rect && drag.rect && sameRect(rect, drag.rect))) return stopChanged;
+    const sharedChanged =
+      joint !== null &&
+      joint.tables.some((seam, index) => {
+        const shown = drag.shared[index];
+        return shown === undefined || !sameRect(seam.rect, shown.rect);
+      });
+    if (joint) drag.shared = joint.tables;
+    if (
+      !sharedChanged &&
+      (rect === drag.rect || (rect && drag.rect && sameRect(rect, drag.rect)))
+    ) {
+      return stopChanged;
+    }
     drag.rect = rect;
     return true;
   }
@@ -732,6 +966,15 @@ export class TableTool {
     if (!drag || !rect) return;
     this.hover = null;
     const { handle } = drag;
+    if (handle?.corner) {
+      const corner = handle.corner;
+      const placements = drag.shared.flatMap((seam, index): TablePlacement[] => {
+        const was = corner.tables[index];
+        return was && !sameRect(seam.rect, was.rect) ? [{ id: seam.id, rect: seam.rect }] : [];
+      });
+      if (placements.length > 0) this.plans.placeTables(handle.planId, placements);
+      return;
+    }
     if (handle === null && this.aisles) this.plans.drawAisle(rect);
     else if (handle === null) this.plans.drawTable(rect);
     else if (!sameRect(rect, handle.rect)) this.placed(handle, rect);
@@ -757,7 +1000,10 @@ export class TableTool {
       if (dimensions.depth) rulerGuides(dimensions.depth, this.y, "ruler", out);
     }
     const draft = this.drag?.rect ?? this.stamp;
-    if (draft) outline(draft, this.y, out);
+    const shared = this.drag?.shared ?? [];
+    if (shared.length > 0) for (const seam of shared) outline(seam.rect, this.y, out);
+    else if (draft) outline(draft, this.y, out);
+    else if (this.hover?.corner) sharedGuides(this.hover.corner, this.y, out);
     else if (this.hover) edgeGuides(this.hover, this.y, out);
     return out;
   }
@@ -766,7 +1012,9 @@ export class TableTool {
     const out: LabelView[] = [];
     const drag = this.drag;
     for (const top of this.tops()) {
-      const dragged = drag?.rect && drag.handle?.id === top.id ? drag.rect : top.surface;
+      const shared = drag?.shared.find((seam) => seam.id === top.id)?.rect;
+      const dragged =
+        shared ?? (drag?.rect && drag.handle?.id === top.id ? drag.rect : top.surface);
       out.push(numberLabel(top, dragged, this.y));
     }
     const plan = this.plans.plans().find((p) => p.id === this.plans.activePlanId());
@@ -804,6 +1052,32 @@ export class TableTool {
     return stopped.rect === null ? { rect: handle.rect, at: stopped.at } : stopped;
   }
 
+  private draggedCorner(drag: TableDrag, corner: SharedCorner, x: number, z: number): SeamTables {
+    const moving = new Set(corner.tables.map((table) => table.id));
+    const outsiders = this.tops()
+      .filter((top) => !moving.has(top.id))
+      .map((top) => ({ number: top.number, rect: top.surface }));
+    const others = outsiders.map((outsider) => outsider.rect);
+    const around = boundsOf(corner.tables.map((table) => table.rect));
+    const wantedX = snappedEdge(corner.x + x - drag.startX, neighbourEdges(around, "x", others));
+    const wantedZ = snappedEdge(corner.z + z - drag.startZ, neighbourEdges(around, "z", others));
+    const roomX = seamRoom(corner.tables, "x", corner.x, wantedX);
+    const roomZ = seamRoom(corner.tables, "z", corner.z, wantedZ);
+    let toX = roomX.to;
+    let toZ = roomZ.to;
+    let at = roomX.at ?? roomZ.at;
+    const placed = (tx: number, tz: number): SeamTable[] =>
+      corner.tables.map((table) => withSeam(withSeam(table, "x", tx), "z", tz));
+    for (let pass = 0; pass < 2; pass++) {
+      const blockX = seamBlock(placed(corner.x, toZ), outsiders, "x", corner.x, toX);
+      toX = blockX.to;
+      const blockZ = seamBlock(placed(toX, corner.z), outsiders, "z", corner.z, toZ);
+      toZ = blockZ.to;
+      at = blockX.at ?? blockZ.at ?? at;
+    }
+    return { tables: placed(toX, toZ), at };
+  }
+
   private blockers(draggedId: string | null): ReadonlyArray<Blocker> {
     if (this.aisles) return [];
     return this.tops()
@@ -833,7 +1107,9 @@ export class TableTool {
     const draggedId = drag?.handle?.id ?? null;
     const shown = this.tables().map(({ id, rect }) => ({
       id,
-      rect: drag?.rect && id === draggedId ? drag.rect : rect,
+      rect:
+        drag?.shared.find((seam) => seam.id === id)?.rect ??
+        (drag?.rect && id === draggedId ? drag.rect : rect),
     }));
     if (drag?.rect && draggedId === null) shown.push({ id: DRAFT_TABLE_ID, rect: drag.rect });
     if (this.stamp) shown.push({ id: STAMP_TABLE_ID, rect: this.stamp });
@@ -870,6 +1146,7 @@ export class TableTool {
       edges: MOVE,
       typed: top.typeId !== undefined,
       aisle: false,
+      corner: null,
     }));
   }
 
@@ -885,6 +1162,7 @@ export class TableTool {
       edges: MOVE,
       typed: false,
       aisle: true,
+      corner: null,
     }));
   }
 
@@ -897,7 +1175,10 @@ export class TableTool {
     const [minX, maxX] = nearEdges(x, rect.minX, rect.maxX, reachX);
     const [minZ, maxZ] = nearEdges(z, rect.minZ, rect.maxZ, reachZ);
     const onEdge = minX || maxX || minZ || maxZ;
-    return { ...table, edges: onEdge ? { minX, maxX, minZ, maxZ } : MOVE };
+    if (!onEdge) return { ...table, edges: MOVE };
+    const corner = table.aisle ? null : sharedCornerAt(table, x, z, reachX, reachZ, this.tables());
+    if (corner) return { ...table, edges: cornerEdges(table, corner), corner };
+    return { ...table, edges: { minX, maxX, minZ, maxZ } };
   }
 
   private handleUnder(x: number, z: number): TableHandle | null {

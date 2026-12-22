@@ -1,4 +1,4 @@
-import { mmRectInWorld, type LduRect } from "@brr/domain";
+import { mmRectInWorld, tableTypeRect, type LduRect } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
@@ -233,7 +233,7 @@ it("draws aisles while armed: one behind the tables flush to their back edge, a 
   });
 });
 
-it("at the corner two tables share, picks the table the pointer is inside and names it, stops either table's corner drag flush at the other instead of growing over it, and stops a table drawn across them flush at their edge", () => {
+it("at the corner two tables share, moves both tables' edges there together from either side so they stay flush, and stops a table drawn across them flush at their edge", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const plans = container.get(PLAN_SERVICE);
@@ -262,7 +262,7 @@ it("at the corner two tables share, picks the table the pointer is inside and na
     onTheSharedCorner: pressAt(WIDE, DEEP),
   };
   const upperCorner = drag([WIDE - 1, DEEP - 1], [WIDE + GROW, DEEP + GROW]);
-  const lowerCorner = drag([WIDE - 1, DEEP + 1], [WIDE + GROW, DEEP - GROW]);
+  const lowerCorner = drag([WIDE + GROW - 1, DEEP + GROW + 1], [WIDE + GROW - 1, DEEP + 1]);
   const drawnAcross = drag([-2 * GROW, DEEP / 2], [WIDE / 2, DEEP]);
 
   expect({ presses, upperCorner, lowerCorner, drawnAcross }).toEqual({
@@ -272,11 +272,14 @@ it("at the corner two tables share, picks the table the pointer is inside and na
       onTheSharedCorner: ["resize-xz", 1],
     },
     upperCorner: {
-      stoppedAt: 2,
-      tables: [{ minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP }, table(0, DEEP)],
+      stoppedAt: null,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP + GROW },
+        { minX: 0, minZ: DEEP + GROW, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+      ],
     },
     lowerCorner: {
-      stoppedAt: 1,
+      stoppedAt: null,
       tables: [
         { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
         { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
@@ -359,6 +362,74 @@ it("holds a corner drag's edge that would push deeper into a table it already ov
   }).toEqual({
     stoppedAt: 2,
     first: { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE / 2 },
+  });
+});
+
+it("moves the seams of a block of tables together from any corner they share, along the whole row or column that seam runs, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const tool = new TableTool(plans, 0);
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, tables: surfaces() };
+  };
+  const STEP = 8 * STUD_LDU;
+  for (let row = 0; row < 2; row++) {
+    for (let column = 0; column < 3; column++) plans.drawTable(table(column * WIDE, row * DEEP));
+  }
+  const edits: number[] = [];
+  plans.onEdit(() => edits.push(edits.length));
+
+  const inside = drag([WIDE - 1, DEEP - 1], [WIDE + STEP - 1, DEEP + STEP - 1]);
+  const editsAfterInside = edits.length;
+  const seamZ = DEEP + STEP;
+  const block = [
+    { minX: 0, minZ: 0, maxX: WIDE + STEP, maxZ: seamZ },
+    { minX: WIDE + STEP, minZ: 0, maxX: 2 * WIDE, maxZ: seamZ },
+    { minX: 2 * WIDE, minZ: 0, maxX: 3 * WIDE, maxZ: seamZ },
+    { minX: 0, minZ: seamZ, maxX: WIDE + STEP, maxZ: 2 * DEEP },
+    { minX: WIDE + STEP, minZ: seamZ, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+    { minX: 2 * WIDE, minZ: seamZ, maxX: 3 * WIDE, maxZ: 2 * DEEP },
+  ];
+
+  const outsider = {
+    minX: 3 * WIDE + STEP / 2,
+    minZ: seamZ + STEP,
+    maxX: 4 * WIDE,
+    maxZ: 2 * DEEP,
+  };
+  plans.drawTable(outsider);
+  const outerCorner = drag([3 * WIDE - 1, seamZ - 1], [3 * WIDE + 2 * STEP - 1, seamZ - 1]);
+
+  const added = plans.addTableType(CLUB_TABLE);
+  if (!added.ok) throw new Error("the club table type was refused");
+  plans.drawTable(tableTypeRect({ ...CLUB_TABLE, id: added.value }, 0, 0, 2 * DEEP), added.value);
+  const withLibrary = surfaces();
+  const atLibrary = drag([1, 2 * DEEP - 1], [1, 2 * DEEP + STEP - 1]);
+
+  expect({
+    inside,
+    editsAfterInside,
+    outerCorner,
+    atLibrary,
+  }).toEqual({
+    inside: { stoppedAt: null, tables: block },
+    editsAfterInside: 1,
+    outerCorner: {
+      stoppedAt: 7,
+      tables: [
+        ...block.map((rect, index) => (index % 3 === 2 ? { ...rect, maxX: outsider.minX } : rect)),
+        outsider,
+      ],
+    },
+    atLibrary: { stoppedAt: 8, tables: withLibrary },
   });
 });
 
