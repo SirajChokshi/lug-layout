@@ -89,6 +89,16 @@ impl StrokePath {
         [ax + t * (bx - ax), az + t * (bz - az)]
     }
 
+    pub fn read(&mut self, floats: &[f64]) -> bool {
+        self.points.clear();
+        if floats.is_empty() || !floats.len().is_multiple_of(POINT_FLOATS) {
+            return false;
+        }
+        self.points
+            .extend(floats.as_chunks::<POINT_FLOATS>().0.iter().copied());
+        true
+    }
+
     pub fn projection(
         &self,
         x: f64,
@@ -504,10 +514,17 @@ impl Follow {
             && next == goal.coefficients
     }
 
-    pub fn answer(&mut self, site: &StrokeSite<'_>, cleared: bool, skips: &[i32]) -> bool {
+    pub fn answer(&mut self, site: &StrokeSite<'_>, cleared: bool, skips: &[u32]) -> bool {
         let Phase::Retry { frame, except, hit } = self.phase else {
             return false;
         };
+        if cleared {
+            for id in std::iter::once(hit).chain(skips.iter().map(|&id| id as i32)) {
+                if !self.skips.contains(&id) {
+                    self.skips.push(id);
+                }
+            }
+        }
         if !cleared {
             let blocker = if hit as usize >= self.mark {
                 RUN_CROSSING
@@ -523,8 +540,6 @@ impl Follow {
             });
             return true;
         }
-        self.skips.clear();
-        self.skips.extend_from_slice(skips);
         let next = self.blocker(site, frame, except).unwrap_or(hit);
         self.phase = Phase::Retry {
             frame,
@@ -729,5 +744,275 @@ impl StudlessScan {
 
     pub fn scanned(&self) -> Option<&Studless> {
         self.done.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LENGTH: f64 = 160.0;
+    const HALF_WIDTH: f64 = 40.0;
+
+    fn basis(k: usize) -> (f64, f64) {
+        let turn = k as f64 * HEADING_RADIANS;
+        (cos(turn), sin(turn))
+    }
+
+    fn straight_kit() -> KitFrames {
+        let outlines: Vec<Vec<f64>> = (0..16)
+            .map(|heading| {
+                let (c, s) = basis(heading);
+                [
+                    [0.0, -HALF_WIDTH],
+                    [LENGTH, -HALF_WIDTH],
+                    [LENGTH, HALF_WIDTH],
+                    [0.0, HALF_WIDTH],
+                ]
+                .iter()
+                .flat_map(|&[x, z]| [c * x - s * z, s * x + c * z])
+                .collect()
+            })
+            .collect();
+        let mut boxes = [[0.0; 4]; 16];
+        for (heading, bounds) in boxes.iter_mut().enumerate() {
+            *bounds = crate::polygon::outline_box(&outlines[heading]);
+        }
+        let mut delta = [0.0; COEFFICIENTS];
+        delta[0] = LENGTH / 20.0;
+        KitFrames {
+            frames: vec![crate::kit::Frame::new(delta, 0, LENGTH, boxes, outlines)],
+            max_step_ldu: LENGTH,
+            min_length_ldu: LENGTH,
+            basis_x: std::array::from_fn(|k| basis(k).0),
+            basis_z: std::array::from_fn(|k| basis(k).1),
+        }
+    }
+
+    fn line(length: f64) -> StrokePath {
+        let mut floats = Vec::new();
+        let mut x = 0.0;
+        while x <= length {
+            floats.extend([x, 0.0, x]);
+            x += 10.0;
+        }
+        StrokePath::of(&floats).unwrap()
+    }
+
+    fn rect(x0: f64, x1: f64) -> Vec<f64> {
+        vec![x0, -10.0, x1, -10.0, x1, 10.0, x0, 10.0]
+    }
+
+    fn start(clears: bool, goal: Option<Goal>) -> FollowStart {
+        FollowStart {
+            stroke: line(4.0 * LENGTH),
+            start: [0.0; COEFFICIENTS],
+            heading: 0,
+            entries: vec![Entry {
+                connector: [0.0; COEFFICIENTS],
+                heading: 8,
+            }],
+            goal,
+            start_owner: NO_OBSTACLE,
+            clears,
+            from_arc: 0.0,
+        }
+    }
+
+    #[test]
+    fn follows_a_straight_stroke_and_lands_on_its_goal() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut goal = [0.0; COEFFICIENTS];
+        goal[0] = 2.0 * LENGTH / 20.0;
+        let mut follow = Follow::new(
+            &mut site,
+            start(
+                false,
+                Some(Goal {
+                    coefficients: goal,
+                    heading: 0,
+                    owner: NO_OBSTACLE,
+                }),
+            ),
+        )
+        .unwrap();
+        assert_eq!(follow.advance(&mut site).unwrap(), None);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames, vec![0, 0]);
+        assert!(followed.joined);
+        assert_eq!(followed.blocker, NO_OBSTACLE);
+        assert_eq!(followed.progress.len(), 3);
+        assert_eq!(site.clearance.count(), 0);
+    }
+
+    #[test]
+    fn keeps_every_cleared_obstacle_skipped_for_one_piece() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        clearance.add(&rect(1.2 * LENGTH, 1.4 * LENGTH)).unwrap();
+        clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
+        let mut asked = Vec::new();
+        while let Some(Asked::Clear { blocker, .. }) = follow.advance(&mut site).unwrap() {
+            asked.push(blocker);
+            assert!(asked.len() <= 2);
+            assert!(follow.answer(&site, true, &[blocker as u32]));
+        }
+        assert_eq!(asked, vec![0, 1]);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames.len(), 4);
+        assert_eq!(followed.blocker, NO_OBSTACLE);
+    }
+
+    #[test]
+    fn a_cleared_blocker_takes_its_siblings_with_it() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        clearance.add(&rect(1.2 * LENGTH, 1.4 * LENGTH)).unwrap();
+        clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
+        let mut asked = Vec::new();
+        while let Some(Asked::Clear { blocker, .. }) = follow.advance(&mut site).unwrap() {
+            asked.push(blocker);
+            assert!(asked.len() <= 1);
+            assert!(follow.answer(&site, true, &[1]));
+        }
+        assert_eq!(asked, vec![0]);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames.len(), 4);
+        assert_eq!(followed.blocker, NO_OBSTACLE);
+    }
+
+    #[test]
+    fn a_yes_alone_skips_the_obstacle_it_answers() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        clearance.add(&rect(1.2 * LENGTH, 1.4 * LENGTH)).unwrap();
+        clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
+        let mut asked = Vec::new();
+        while let Some(Asked::Clear { blocker, .. }) = follow.advance(&mut site).unwrap() {
+            asked.push(blocker);
+            assert!(asked.len() <= 2);
+            assert!(follow.answer(&site, true, &[]));
+        }
+        assert_eq!(asked, vec![0, 1]);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames.len(), 4);
+        assert_eq!(followed.blocker, NO_OBSTACLE);
+    }
+
+    #[test]
+    fn an_uncleared_obstacle_stops_the_stroke() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        clearance.add(&rect(1.2 * LENGTH, 1.4 * LENGTH)).unwrap();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
+        assert!(follow.advance(&mut site).unwrap().is_some());
+        assert!(follow.answer(&site, false, &[]));
+        assert_eq!(follow.advance(&mut site).unwrap(), None);
+        follow.release(site.clearance);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames, vec![0]);
+        assert_eq!(followed.blocked, 0);
+        assert_eq!(followed.blocker, 0);
+        assert_eq!(site.clearance.count(), 1);
+    }
+
+    #[test]
+    fn an_unsupported_studless_top_refuses_the_piece_on_it() {
+        let kit = straight_kit();
+        let mut clearance = Clearance::default();
+        let mut tops = Clearance::default();
+        tops.add(&rect(2.2 * LENGTH, 2.4 * LENGTH)).unwrap();
+        let mut site = StrokeSite {
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+        };
+        let mut scan = StudlessScan::new(
+            &site,
+            vec![0, 0, 0],
+            [0.0; COEFFICIENTS],
+            0,
+            [NO_OBSTACLE; 2],
+        )
+        .unwrap();
+        assert!(matches!(
+            scan.advance(&mut site).unwrap(),
+            Some(Asked::Support {
+                frame: 0,
+                heading: 0,
+                ..
+            })
+        ));
+        let top = scan.top(&site).unwrap();
+        assert!(scan.answer(&mut site, false, top).unwrap());
+        assert_eq!(
+            scan.scanned(),
+            Some(&Studless {
+                supported: 2,
+                blocker: studless_top_blocker(0),
+            })
+        );
+        let mut again = StudlessScan::new(
+            &site,
+            vec![0, 0, 0],
+            [0.0; COEFFICIENTS],
+            0,
+            [NO_OBSTACLE; 2],
+        )
+        .unwrap();
+        assert!(again.advance(&mut site).unwrap().is_some());
+        assert!(again.answer(&mut site, true, 0).unwrap());
+        assert_eq!(again.advance(&mut site).unwrap(), None);
+        assert_eq!(
+            again.scanned(),
+            Some(&Studless {
+                supported: 3,
+                blocker: NO_OBSTACLE,
+            })
+        );
+    }
+
+    #[test]
+    fn projects_onto_the_stroke_ahead_of_the_given_arc() {
+        let path = line(LENGTH);
+        let [distance, arc, tangent] = path.projection(50.0, 30.0, 0.0, LENGTH, 10.0);
+        assert_eq!(distance, 30.0);
+        assert_eq!(arc, 50.0);
+        assert_eq!(tangent, 0.0);
+        assert!(StrokePath::of(&[0.0, 0.0]).is_none());
     }
 }

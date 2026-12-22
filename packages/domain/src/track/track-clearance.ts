@@ -1,11 +1,5 @@
 import { STUD_LDU, ZETA16_ORDER, zeta16ToStuds, type Pose16, planeHypotInto } from "@brr/math";
-import {
-  TRACK_DRAG_BESIDE,
-  TRACK_DRAG_BOX,
-  TRACK_DRAG_COVERING,
-  trackDrag,
-  type TrackDrag,
-} from "../kernel-track-drag.ts";
+import { ClearanceMirror, type TrackDrag } from "../kernel-track-drag.ts";
 
 const OUTLINE_POINT_FLOATS = 2;
 export const OUTLINE_BOX_FLOATS = 4;
@@ -315,33 +309,19 @@ export class ObstacleSkips {
   }
 }
 
-const UNBOUND = -1;
-
 export class TrackClearance {
   private readonly outlines: Float64Array[] = [];
   private readonly pooled: Float64Array[] = [];
   private readonly joinedPair = [NO_OBSTACLE, NO_OBSTACLE];
   private readonly covering: number[] = [];
-  private engine: TrackDrag | null = null;
-  private bound = UNBOUND;
-  private mirrored = 0;
+  readonly mirror = new ClearanceMirror(this.outlines);
 
-  engineHandle(engine: TrackDrag = trackDrag()): number {
-    if (this.engine !== engine) {
-      this.bound = engine.clearanceNew(this);
-      this.engine = engine;
-      this.mirrored = 0;
-    }
-    if (this.mirrored < this.outlines.length) {
-      engine.clearanceAddMany(this.bound, this.outlines.slice(this.mirrored));
-      this.mirrored = this.outlines.length;
-    }
-    return this.bound;
+  bind(engine: TrackDrag): void {
+    this.mirror.bind(engine);
   }
 
-  private engineFor(): TrackDrag {
-    this.engineHandle();
-    return trackDrag();
+  engineHandle(): number {
+    return this.mirror.handle();
   }
 
   get count(): number {
@@ -354,16 +334,9 @@ export class TrackClearance {
     return outline;
   }
 
-  takeUnchangedPrefix(): number {
-    return this.outlines.length;
-  }
-
   truncate(count: number): void {
     if (count < this.outlines.length) this.outlines.length = Math.max(0, count);
-    if (this.engine !== null && this.mirrored > this.outlines.length) {
-      this.engine.clearanceTruncate(this.bound, this.outlines.length);
-      this.mirrored = this.outlines.length;
-    }
+    this.mirror.truncate();
   }
 
   addRotated(
@@ -384,10 +357,7 @@ export class TrackClearance {
   add(outline: Float64Array): number {
     const id = this.outlines.length;
     this.outlines.push(outline);
-    if (this.engine !== null && this.mirrored === id) {
-      this.engine.clearanceAdd(this.bound, outline);
-      this.mirrored++;
-    }
+    this.mirror.added(outline);
     return id;
   }
 
@@ -478,26 +448,19 @@ export class TrackClearance {
     skipped: ArrayLike<number>,
     skippedCount: number,
   ): number {
-    const engine = this.engineFor();
-    const beside = joinedIn !== this;
-    const words = engine.wordSpace(3 + joined.length + skippedCount);
-    words[0] = (box === null ? 0 : TRACK_DRAG_BOX) | (beside ? TRACK_DRAG_BESIDE : 0);
-    words[1] = joined.length;
-    words[2] = skippedCount;
-    let w = 3;
-    for (let i = 0; i < joined.length; i++) words[w++] = joined[i] ?? NO_OBSTACLE;
-    for (let i = 0; i < skippedCount; i++) words[w++] = skipped[i] ?? NO_OBSTACLE;
-    const floats = engine.floatSpace(2 + OUTLINE_BOX_FLOATS + outline.length);
-    floats[0] = x;
-    floats[1] = z;
-    let f = 2;
-    if (box !== null) {
-      for (let k = 0; k < OUTLINE_BOX_FLOATS; k++) floats[f++] = box[boxAt + k] ?? 0;
-    }
-    floats.set(outline, f);
-    f += outline.length;
-    const joinedHandle = beside ? joinedIn.engineHandle() : this.bound;
-    return engine.blocker(this.bound, joinedHandle, heading, w, f);
+    if (this.outlines.length === 0) return NO_OBSTACLE;
+    return this.mirror.blocker(
+      outline,
+      box,
+      boxAt,
+      x,
+      z,
+      heading,
+      joinedIn.mirror,
+      joined,
+      skipped,
+      skippedCount,
+    );
   }
 
   covers(x: number, z: number): boolean {
@@ -507,12 +470,6 @@ export class TrackClearance {
 
   coveringIds(x: number, z: number, out: number[]): void {
     out.length = 0;
-    const engine = this.engineFor();
-    const floats = engine.floatSpace(2);
-    floats[0] = x;
-    floats[1] = z;
-    const count = engine.call(TRACK_DRAG_COVERING, 0, this.bound, this.bound, 0, 0, 0, 0, 0, 2);
-    const found = engine.out();
-    for (let i = 0; i < count; i++) out.push(found[i] ?? NO_OBSTACLE);
+    if (this.outlines.length > 0) this.mirror.covering(x, z, out);
   }
 }

@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 26;
+export const LAYOUT_PROTOCOL = 44;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -312,6 +312,8 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 }
 const NO_RUN = 0xffffffff;
 const DRAG_CHANNEL = 0xfffffffe;
+const ROW_VIEW_ROOM = 1 << 12;
+const NO_CLOSURE_SKIPS = { ids: new Int32Array(0), length: 0 };
 const DRAG_BLOCKER = 3;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
@@ -1850,7 +1852,9 @@ export class LayoutKernel {
     floats: Float64Array,
     floatCount: number,
   ): number {
-    this.floatsView(floatCount).set(floats.subarray(0, floatCount));
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
     const length = 3 + wordCount;
     const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
     const memory = this.memoryWords();
@@ -1905,19 +1909,52 @@ export class LayoutKernel {
     return this.closureBlocker();
   }
 
+  trackClearanceAppend(handle: number, outline: Float64Array): void {
+    const wordAt = this.exports.brr_layout_words(1) >>> WORD_SHIFT;
+    this.memoryWords()[wordAt] = outline.length;
+    const floatAt = this.exports.brr_layout_floats(outline.length) >>> 3;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < outline.length; k++) staged[floatAt + k] = outline[k] ?? 0;
+    const count = this.exports.brr_layout_clearance_add(handle, 1, outline.length);
+    if (count < 0) throw this.failure(count);
+  }
+
   trackDragStep(handle: number): number {
     const status = this.exports.brr_layout_closure_advance(handle, 0);
     if (status < 0) throw this.failure(status);
     return status;
   }
 
-  trackDragAnswer(handle: number, yes: boolean, skips: Int32Array, skipCount: number): void {
-    const at = this.exports.brr_layout_words(1 + skipCount) >>> WORD_SHIFT;
+  trackDragStart(): number {
+    return this.exports.brr_layout_out() >>> WORD_SHIFT;
+  }
+
+  trackDragInts(): Int32Array {
+    return this.memoryInts();
+  }
+
+  trackDragQuery(
+    op: number,
+    clearance: number,
+    studlessTops: number,
+    floatA: number,
+    floatB: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const floatAt = this.exports.brr_layout_floats(floatCount) >>> 3;
+    const staged = this.memoryFloats();
+    staged[floatAt] = floatA;
+    staged[floatAt + 1] = floatB;
+    for (let k = 2; k < floatCount; k++) staged[floatAt + k] = floats[k] ?? 0;
+    const at = this.exports.brr_layout_words(3) >>> WORD_SHIFT;
     const memory = this.memoryWords();
-    memory[at] = skipCount;
-    for (let k = 0; k < skipCount; k++) memory[at + 1 + k] = skips[k] ?? 0;
-    const status = this.exports.brr_layout_closure_answer(handle, yes ? 1 : 0);
+    memory[at] = DRAG_CHANNEL;
+    memory[at + 1] = op;
+    memory[at + 2] = floatCount;
+    const status = this.exports.brr_layout_closure_begin(0, clearance, studlessTops, 0, 0, 0, 0, 3);
     if (status < 0) throw this.failure(status);
+    return status;
   }
 
   trackOut(): Int32Array {
@@ -1938,8 +1975,18 @@ export class LayoutKernel {
     return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
   }
 
-  closureAnswer(handle: number, supported: boolean): void {
-    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0);
+  closureAnswer(
+    handle: number,
+    supported: boolean,
+    skips: { readonly ids: Int32Array; readonly length: number } = NO_CLOSURE_SKIPS,
+  ): void {
+    const count = supported ? skips.length : 0;
+    if (count > 0) {
+      const at = this.exports.brr_layout_words(count) >>> WORD_SHIFT;
+      const memory = this.memoryInts();
+      for (let k = 0; k < count; k++) memory[at + k] = skips.ids[k] ?? -1;
+    }
+    const status = this.exports.brr_layout_closure_answer(handle, supported ? 1 : 0, count);
     if (status < 0) throw this.failure(status);
   }
 
@@ -2676,7 +2723,8 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> 0;
     const buffer = this.exports.memory.buffer;
     if (buffer !== this.rowBuffer || at !== this.rowAt || this.rowView.length < ints) {
-      this.rowView = new Int32Array(buffer, at, ints);
+      const room = Math.min(Math.max(ints, ROW_VIEW_ROOM), (buffer.byteLength - at) >>> 2);
+      this.rowView = new Int32Array(buffer, at, room);
       this.rowBuffer = buffer;
       this.rowAt = at;
     }

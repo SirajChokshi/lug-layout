@@ -5,7 +5,6 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
-  type ClearedBlock,
   type ClosureResult,
   type ObstacleSkips,
   type ClosureSite,
@@ -192,7 +191,7 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_CLEARING = (): ClearedBlock | null => null;
+const NO_CLEARING = (_field: DragField): SupportSite["clears"] => null;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -225,6 +224,7 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
+      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
@@ -418,7 +418,7 @@ export class TrackDrag {
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
     private readonly skipOf: SmartSkipOf | null = null,
-    private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
+    private readonly clearedIn: (field: DragField) => SupportSite["clears"] = NO_CLEARING,
     private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
@@ -442,9 +442,17 @@ export class TrackDrag {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
     const { clearance, support } = field;
     const startOwner = field.pieceOwner(start);
-    const cleared = this.clearedIn(field);
-    return cleared
-      ? { clearance, support, startOwner, cleared }
+    const clears = this.clearedIn(field);
+    return clears
+      ? {
+          clearance,
+          support: {
+            studlessTops: support.studlessTops,
+            clears,
+            supported: (frame, pose) => support.supported(frame, pose),
+          },
+          startOwner,
+        }
       : { clearance, support, startOwner };
   }
 

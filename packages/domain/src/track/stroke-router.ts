@@ -16,7 +16,7 @@ import {
   TRACK_DRAG_GOAL,
   TRACK_DRAG_STUDLESS,
   TRACK_DRAG_SUPPORT,
-  trackDrag,
+  stageTrackCoefficients,
   type TrackDrag,
 } from "../kernel-track-drag.ts";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
@@ -27,19 +27,10 @@ import { NO_OBSTACLE, ObstacleSkips, poseLdu, type TrackClearance } from "./trac
 import { advance, type TrackMove } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 
-export type ClearedBlock = (
-  blocker: number,
-  move: TrackMove,
-  placementStuds: Float64Array,
-  heading: number,
-  skips: ObstacleSkips,
-) => boolean;
-
 export interface StrokeSite {
   readonly clearance: TrackClearance;
   readonly support: SupportSite;
   readonly startOwner: number;
-  readonly cleared?: ClearedBlock;
 }
 
 export interface StrokeGoal {
@@ -81,12 +72,7 @@ export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching"
 const JOIN_SLACK_PIECES = 2;
 const JOIN_BACKOFF_PIECES = 4;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_FRAME = -1;
 const entryDigits = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-
-function stageCoefficients(out: Float64Array, at: number, value: ArrayLike<bigint | number>): void {
-  for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) out[at + k] = Number(value[k] ?? 0);
-}
 
 export class StrokeRouter {
   readonly startReachLdu: number;
@@ -106,7 +92,6 @@ export class StrokeRouter {
   private lastScanSite: StrokeSite | null = null;
   private lastScanGoalOwner = NO_OBSTACLE;
   private lastScanClosesRun = false;
-  private readonly retryStuds = new Float64Array(2);
   private readonly retrySkips = new ObstacleSkips();
 
   constructor(
@@ -118,26 +103,28 @@ export class StrokeRouter {
 
   private kitHandle(engine: TrackDrag): number {
     const { outlines } = this;
-    if (this.entryBuffer.length === 0 && outlines.frames.length > 0) {
-      const entries = new Float64Array(outlines.frames.length * (ZETA16_COEFFICIENT_COUNT + 1));
-      outlines.frames.forEach((frame, f) => {
+    this.entryBuffer = engine.kitEntries(outlines, () =>
+      outlines.frames.flatMap((frame) => {
         const entry = frame.move.piece.connectors[frame.move.from];
-        if (!entry)
+        if (!entry || !writeZeta16Numbers(entry.position, entryDigits, 0))
           throw new RangeError(`${frame.move.piece.id} has no connector ${frame.move.from}`);
-        if (!writeZeta16Numbers(entry.position, entryDigits, 0))
-          throw new RangeError(
-            `${frame.move.piece.id}'s connector ${frame.move.from} is past exact numbers`,
-          );
-        entries.set(entryDigits, f * (ZETA16_COEFFICIENT_COUNT + 1));
-        entries[f * (ZETA16_COEFFICIENT_COUNT + 1) + ZETA16_COEFFICIENT_COUNT] = entry.heading;
-      });
-      this.entryBuffer = entries;
-    }
+        return [...entryDigits, entry.heading];
+      }),
+    );
     return engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z }));
   }
 
-  private siteHandles(site: StrokeSite): [number, number] {
-    return [site.clearance.engineHandle(), site.support.studlessTops.engineHandle()];
+  private engine: TrackDrag | null = null;
+
+  bindStroke(stroke: StrokePath): void {
+    if (this.engine === null) throw new Error("the layout engine didn't load");
+    stroke.bind(this.engine);
+  }
+
+  private bindSite(site: StrokeSite, stroke: StrokePath | null = null): TrackDrag {
+    this.closures().prepare(site.clearance, site.support.studlessTops, 0);
+    this.engine = site.clearance.mirror.boundStroke(stroke);
+    return this.engine;
   }
 
   follow(
@@ -147,15 +134,16 @@ export class StrokeRouter {
     goal: StrokeGoal | null = null,
     fromArcLdu = 0,
   ): FollowedRun {
-    const engine = trackDrag();
+    const engine = this.bindSite(site, stroke);
     const kit = this.kitHandle(engine);
-    const [clearance, tops] = this.siteHandles(site);
+    const clearance = site.clearance.engineHandle();
+    const tops = site.support.studlessTops.engineHandle();
     const frames = this.outlines.frames;
     const mark = site.clearance.count;
     const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 1 + this.entryBuffer.length;
     const floats = engine.floatSpace(fixed + 3 * stroke.points);
-    stageCoefficients(floats, 0, start.position);
-    stageCoefficients(
+    stageTrackCoefficients(floats, 0, start.position);
+    stageTrackCoefficients(
       floats,
       ZETA16_COEFFICIENT_COUNT,
       goal
@@ -166,8 +154,8 @@ export class StrokeRouter {
     floats.set(this.entryBuffer, 2 * ZETA16_COEFFICIENT_COUNT + 1);
     stroke.copyInto(floats, fixed);
     const words = engine.wordSpace(3);
-    const cleared = site.cleared;
-    words[0] = (goal ? TRACK_DRAG_GOAL : 0) | (cleared ? TRACK_DRAG_CLEARS : 0);
+    const clears = site.support.clears;
+    words[0] = (goal ? TRACK_DRAG_GOAL : 0) | (clears ? TRACK_DRAG_CLEARS : 0);
     words[1] = frames.length;
     words[2] = stroke.points;
     const handle = engine.call(
@@ -182,32 +170,31 @@ export class StrokeRouter {
       3,
       fixed + 3 * stroke.points,
     );
+    const { retrySkips } = this;
     try {
       for (;;) {
         const status = engine.step(handle);
         const out = engine.out();
-        if (status === TRACK_DRAG_CLEAR && cleared) {
-          const frame = frames[out[1] ?? 0];
-          if (!frame) throw new Error(`the layout module asked about frame ${out[1]}`);
-          const blocker = out[0] ?? NO_OBSTACLE;
-          this.retryStuds[0] = engine.floatAt(out, 3);
-          this.retryStuds[1] = engine.floatAt(out, 5);
-          const placedHeading = out[2] ?? 0;
-          this.retrySkips.clear();
-          const yes = cleared(blocker, frame.move, this.retryStuds, placedHeading, this.retrySkips);
-          engine.answer(handle, yes, this.retrySkips.ids, this.retrySkips.length);
+        if (status === TRACK_DRAG_CLEAR && clears) {
+          retrySkips.clear();
+          const yes = clears(
+            out[0] ?? NO_OBSTACLE,
+            out[1] ?? 0,
+            engine.floatAt(out, 3),
+            engine.floatAt(out, 5),
+            out[2] ?? 0,
+            retrySkips,
+          );
+          engine.kernel.closureAnswer(handle, yes, retrySkips);
           continue;
         }
-        const count = out[0] ?? 0;
-        const blockedIndex = out[1] ?? NO_FRAME;
-        const progressLdu = new Float64Array(count + 1);
-        for (let i = 0; i <= count; i++) progressLdu[i] = engine.floatAt(out, 4 + count + 2 * i);
+        const done = engine.followed(status, out);
         return {
-          moves: this.chosenMoves(out, count),
-          progressLdu,
-          blocked: blockedIndex === NO_FRAME ? null : (frames[blockedIndex]?.move ?? null),
-          blocker: out[2] ?? NO_OBSTACLE,
-          joined: out[3] === 1,
+          moves: this.chosenMoves(out, done.count),
+          progressLdu: done.progressLdu,
+          blocked: frames[done.blocked]?.move ?? null,
+          blocker: done.blocker,
+          joined: done.joined,
         };
       }
     } finally {
@@ -317,7 +304,7 @@ export class StrokeRouter {
       words[1 + i] = this.outlines.frames.indexOf(this.outlines.frameFor(move));
     }
     const floats = engine.floatSpace(ZETA16_COEFFICIENT_COUNT);
-    stageCoefficients(floats, 0, start.position);
+    stageTrackCoefficients(floats, 0, start.position);
     return 1 + moves.length;
   }
 
@@ -419,9 +406,10 @@ export class StrokeRouter {
     goalOwner: number,
     closesRun: boolean,
   ): StudlessScan {
-    const engine = trackDrag();
+    const engine = this.bindSite(site);
     const kit = this.kitHandle(engine);
-    const [clearance, tops] = this.siteHandles(site);
+    const clearance = site.clearance.engineHandle();
+    const tops = site.support.studlessTops.engineHandle();
     const mark = site.clearance.count;
     const wordCount = this.stageRun(engine, start, moves);
     const handle = engine.call(
@@ -440,16 +428,14 @@ export class StrokeRouter {
       for (;;) {
         const status = engine.step(handle);
         const out = engine.out();
-        if (status !== TRACK_DRAG_SUPPORT) {
-          return { supportedPieces: out[0] ?? 0, blocker: out[1] ?? NO_OBSTACLE };
-        }
+        if (status !== TRACK_DRAG_SUPPORT) return engine.scanned(status, out);
         const frame = this.outlines.frames[out[0] ?? 0];
         if (!frame) throw new Error(`the layout module asked about frame ${out[0]}`);
-        const offset = Array.from({ length: ZETA16_COEFFICIENT_COUNT }, () => 0n);
-        for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++)
-          offset[k] = BigInt(engine.floatAt(out, 2 + 2 * k));
-        const pose = pose16(addZeta16(start.position, zeta16(offset)), out[1] ?? 0);
-        engine.answer(handle, site.support.supported(frame, pose), NO_SKIPS, 0);
+        const pose = pose16(
+          addZeta16(start.position, zeta16(engine.supportOffset(out))),
+          out[1] ?? 0,
+        );
+        engine.kernel.closureAnswer(handle, site.support.supported(frame, pose));
       }
     } finally {
       engine.drop(handle);
@@ -458,5 +444,4 @@ export class StrokeRouter {
 }
 
 const SEARCHING: StrokeJoin = { kind: "searching" };
-const NO_SKIPS = new Int32Array(0);
 const NO_COEFFICIENTS = new Float64Array(ZETA16_COEFFICIENT_COUNT);

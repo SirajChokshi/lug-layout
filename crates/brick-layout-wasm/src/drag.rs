@@ -24,9 +24,9 @@ const COEFFICIENTS: usize = 8;
 const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
 const BOX_FLOATS: usize = 4;
 const POINT_FLOATS: usize = 3;
-pub const DRAG_DONE: i32 = 0;
-pub const DRAG_NEEDS_SUPPORT: i32 = 3;
-pub const DRAG_NEEDS_CLEAR: i32 = 5;
+pub const DRAG_DONE: i32 = 16;
+pub const DRAG_NEEDS_SUPPORT: i32 = 17;
+pub const DRAG_NEEDS_CLEAR: i32 = 18;
 
 pub fn opens(words: &[u32]) -> bool {
     words.first() == Some(&DRAG_CHANNEL)
@@ -39,11 +39,24 @@ pub(crate) struct QueryScratch {
     joined: Vec<i32>,
     skipped: Vec<i32>,
     ids: Vec<i32>,
+    stroke: StrokePath,
 }
 
 pub enum Drag {
     Follow(Box<Follow>),
     Studless(StudlessScan),
+}
+
+impl QueryScratch {
+    pub(crate) fn reserve(&mut self) {
+        const ROOM: usize = 1 << 12;
+        for room in [&mut self.points, &mut self.normals] {
+            room.reserve(ROOM.saturating_sub(room.len()));
+        }
+        for room in [&mut self.joined, &mut self.skipped, &mut self.ids] {
+            room.reserve(ROOM.saturating_sub(room.len()));
+        }
+    }
 }
 
 impl Drag {
@@ -366,15 +379,18 @@ impl State {
     }
 
     fn project_query(&mut self, begin: Begin) -> i32 {
-        let Some((_, floats)) = self.staged(begin.words) else {
+        let floats = self
+            .words
+            .get(..begin.words)
+            .and_then(|words| words.get(2))
+            .and_then(|&count| self.floats.get(..count as usize));
+        let Some((query, points)) = floats.and_then(|floats| floats.split_at_checked(5)) else {
             return BAD_TRACK_STAGING;
         };
-        let Some((query, points)) = floats.split_at_checked(5) else {
+        let stroke = &mut self.tracks.query.stroke;
+        if !stroke.read(points) {
             return BAD_TRACK_STAGING;
-        };
-        let Some(stroke) = StrokePath::of(points) else {
-            return BAD_TRACK_STAGING;
-        };
+        }
         let [distance, arc, tangent] =
             stroke.projection(query[0], query[1], query[2], query[3], query[4]);
         self.out.clear();
@@ -469,15 +485,9 @@ impl State {
         }
     }
 
-    pub(crate) fn drag_answer(&mut self, handle: u32, yes: bool) -> i32 {
-        let skips = if !self.words.is_empty() {
-            let count = self.words[0] as usize;
-            match self.words.get(1..1 + count) {
-                Some(ids) => ids.iter().map(|&id| id as i32).collect::<Vec<i32>>(),
-                None => return BAD_TRACK_STAGING,
-            }
-        } else {
-            Vec::new()
+    pub(crate) fn drag_answer(&mut self, handle: u32, yes: bool, skips: usize) -> i32 {
+        let Some(skips) = self.words.get(..skips) else {
+            return BAD_TRACK_STAGING;
         };
         let Tracks {
             clearances,
@@ -506,7 +516,7 @@ impl State {
             studless_tops,
         };
         let answered = match drag {
-            Drag::Follow(follow) => Ok(follow.answer(&site, yes, &skips)),
+            Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
             Drag::Studless(scan) => scan
                 .top(&site)
                 .and_then(|top| scan.answer(&mut site, yes, top)),
@@ -516,5 +526,199 @@ impl State {
             Ok(false) => NOTHING_ASKED,
             Err(error) => failure(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track::{FRAME_FLOATS, KIT_HEADER_FLOATS};
+
+    const LENGTH: f64 = 160.0;
+    const NONE: i32 = -1;
+
+    struct World {
+        state: State,
+        kit: u32,
+        clearance: u32,
+        tops: u32,
+    }
+
+    fn world() -> World {
+        let mut state = State::new(None);
+        let square = |x0: f64, z0: f64, x1: f64, z1: f64| vec![x0, z0, x1, z0, x1, z1, x0, z1];
+        let outline = square(0.0, -40.0, LENGTH, 40.0);
+        let mut floats = vec![LENGTH, LENGTH];
+        for k in 0..COEFFICIENTS {
+            floats.push(f64::from(u8::from(k == 0)));
+        }
+        for k in 0..COEFFICIENTS {
+            floats.push(f64::from(u8::from(k == 4)));
+        }
+        assert_eq!(floats.len(), KIT_HEADER_FLOATS);
+        let mut frame = vec![0.0; FRAME_FLOATS];
+        frame[0] = LENGTH / 20.0;
+        frame[COEFFICIENTS + 1] = LENGTH;
+        for heading in 0..HEADINGS {
+            let at = COEFFICIENTS + 2 + heading * 4;
+            frame[at..at + 4].copy_from_slice(&[0.0, -40.0, LENGTH, 40.0]);
+        }
+        floats.extend(frame);
+        for _ in 0..HEADINGS {
+            floats.extend(&outline);
+        }
+        state.floats = floats;
+        state.words = vec![outline.len() as u32; HEADINGS];
+        let kit = state.track_kit_new(1, state.floats.len()) as u32;
+        let clearance = state.clearance_new() as u32;
+        let tops = state.clearance_new() as u32;
+        World {
+            state,
+            kit,
+            clearance,
+            tops,
+        }
+    }
+
+    fn obstacles(world: &mut World, handle: u32, rects: &[[f64; 2]]) {
+        world.state.words = vec![8; rects.len()];
+        world.state.floats = rects
+            .iter()
+            .flat_map(|&[x0, x1]| [x0, -10.0, x1, -10.0, x1, 10.0, x0, 10.0])
+            .collect();
+        let count = world.state.floats.len();
+        assert!(world.state.clearance_add(handle, rects.len(), count) >= 0);
+    }
+
+    fn request(world: &mut World, words: &[u32], floats: &[f64]) -> i32 {
+        let mut staged = vec![DRAG_CHANNEL, words[0], floats.len() as u32];
+        staged.extend_from_slice(&words[1..]);
+        world.state.words = staged;
+        world.state.floats = floats.to_vec();
+        let begin = Begin {
+            kit: world.kit,
+            clearance: world.clearance,
+            studless_tops: world.tops,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: NONE,
+            goal_owner: NONE,
+            words: world.state.words.len(),
+        };
+        world.state.closure_begin(begin)
+    }
+
+    fn follow_floats() -> Vec<f64> {
+        let mut floats = vec![0.0; COEFFICIENTS * 2];
+        floats.push(0.0);
+        floats.extend([0.0; COEFFICIENTS]);
+        floats.push(8.0);
+        for k in 0..=64 {
+            let x = f64::from(k) * 10.0;
+            floats.extend([x, 0.0, x]);
+        }
+        floats
+    }
+
+    #[test]
+    fn only_the_channel_word_opens_the_drag() {
+        assert!(opens(&[DRAG_CHANNEL]));
+        assert!(!opens(&[]));
+        assert!(!opens(&[u32::MAX]));
+        assert!(!opens(&[0]));
+    }
+
+    #[test]
+    fn refuses_an_unknown_op_and_a_short_staging() {
+        let mut world = world();
+        assert_eq!(request(&mut world, &[99], &[]), BAD_TRACK_STAGING);
+        assert_eq!(
+            request(&mut world, &[OP_FOLLOW, FLAG_CLEARS, 1, 65], &[0.0; 4]),
+            BAD_TRACK_STAGING
+        );
+        assert_eq!(
+            request(&mut world, &[OP_STUDLESS, 1, 7], &[0.0; COEFFICIENTS]),
+            FRAME_NOT_IN_KIT
+        );
+    }
+
+    #[test]
+    fn a_follow_asks_once_per_cleared_obstacle_and_reports_with_drag_codes() {
+        let mut world = world();
+        let clearance = world.clearance;
+        obstacles(
+            &mut world,
+            clearance,
+            &[[1.2 * LENGTH, 1.4 * LENGTH], [1.5 * LENGTH, 1.7 * LENGTH]],
+        );
+        let handle = request(
+            &mut world,
+            &[OP_FOLLOW, FLAG_CLEARS, 1, 65],
+            &follow_floats(),
+        ) as u32;
+        let mut asked = Vec::new();
+        while world.state.closure_advance(handle, 0) == DRAG_NEEDS_CLEAR {
+            let blocker = world.state.out[0];
+            asked.push(blocker);
+            assert_eq!(world.state.out.len(), 7);
+            world.state.words = vec![blocker];
+            assert_eq!(
+                world.state.closure_answer(handle, true, 2),
+                BAD_TRACK_STAGING
+            );
+            assert_eq!(world.state.closure_answer(handle, true, 1), 0);
+            assert!(asked.len() <= 2);
+        }
+        assert_eq!(asked, vec![0, 1]);
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_DONE);
+        assert_eq!(world.state.out[0], 4);
+        assert_eq!(world.state.out[2] as i32, NONE);
+        world.state.closure_drop(handle);
+        assert_eq!(world.state.clearance_count(clearance), 2);
+    }
+
+    #[test]
+    fn a_studless_scan_asks_for_support_with_its_own_code() {
+        let mut world = world();
+        let tops = world.tops;
+        obstacles(&mut world, tops, &[[1.2 * LENGTH, 1.4 * LENGTH]]);
+        let handle = request(&mut world, &[OP_STUDLESS, 3, 0, 0, 0], &[0.0; COEFFICIENTS]) as u32;
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_NEEDS_SUPPORT);
+        assert_eq!(world.state.out[0], 0);
+        assert_eq!(world.state.closure_answer(handle, false, 0), 0);
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_DONE);
+        assert_eq!(world.state.out[0], 1);
+        assert_eq!(world.state.closure_answer(handle, true, 0), NOTHING_ASKED);
+        world.state.closure_drop(handle);
+    }
+
+    #[test]
+    fn blocker_and_covering_queries_answer_from_the_staged_outline() {
+        let mut world = world();
+        let clearance = world.clearance;
+        obstacles(&mut world, clearance, &[[0.0, LENGTH], [20.0, LENGTH]]);
+        let outline = [0.0, -5.0, 30.0, -5.0, 30.0, 5.0, 0.0, 5.0];
+        let mut floats = vec![10.0, 0.0, 0.0, -5.0, 30.0, 5.0];
+        floats.extend(outline);
+        assert_eq!(
+            request(
+                &mut world,
+                &[OP_BLOCKER, FLAG_BOX, 2, 0, NONE as u32, NONE as u32],
+                &floats
+            ),
+            0
+        );
+        assert_eq!(world.state.out[0], 0);
+        assert_eq!(
+            request(
+                &mut world,
+                &[OP_BLOCKER, FLAG_BOX, 2, 1, 0, NONE as u32, 1],
+                &floats
+            ),
+            0
+        );
+        assert_eq!(world.state.out[0] as i32, NONE);
+        assert_eq!(request(&mut world, &[OP_COVERING], &[30.0, 0.0]), 2);
+        assert_eq!(&world.state.out[..2], &[0, 1]);
     }
 }

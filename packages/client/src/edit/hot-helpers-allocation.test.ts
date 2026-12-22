@@ -2,6 +2,7 @@ import { allocationWindows } from "@brr/config/allocation";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 import {
+  KernelClearClosure,
   OUTLINE_BOX_FLOATS,
   TrackClearance,
   outlineBox,
@@ -13,7 +14,7 @@ import { expect, it } from "vitest";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
 
-await layoutKernelForTests();
+const closures = new KernelClearClosure(await layoutKernelForTests());
 
 const WARMUP_WINDOWS = 2;
 const WINDOW_CALLS = 10_000;
@@ -129,6 +130,7 @@ it("tests whether two turned outlines overlap without allocating in either gener
 
 it("asks whether a piece reaches outside the pieces it joins without allocating in either generation, with inlining off", () => {
   const clearance = new TrackClearance();
+  clearance.bind(closures.engine);
   const joined = Int32Array.of(clearance.add(turnedRectangle(160, 20, SIXTEENTH_TURN)));
   const apart = 300;
   const unjoined = clearance.add(shiftedOutline(turnedRectangle(80, 40, EIGHTH_TURN), apart));

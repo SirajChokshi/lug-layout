@@ -77,6 +77,24 @@ pub struct Clearance {
 }
 
 impl Clearance {
+    pub fn with_room() -> Self {
+        const ROOM: usize = 1 << 8;
+        Clearance {
+            points: Vec::with_capacity(ROOM * 8),
+            normals: Vec::with_capacity(ROOM * 8),
+            starts: Vec::with_capacity(ROOM),
+            boxes: Vec::with_capacity(ROOM),
+            cells: FxHashMap::default(),
+            scratch: RefCell::new(Scratch {
+                visit: Vec::with_capacity(ROOM),
+                generation: 0,
+                placed: Vec::with_capacity(ROOM),
+                beyond: Vec::with_capacity(ROOM),
+                shifted: Vec::with_capacity(ROOM),
+            }),
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.boxes.len()
     }

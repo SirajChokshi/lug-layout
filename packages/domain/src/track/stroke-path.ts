@@ -1,5 +1,5 @@
 import { planeHypot } from "@brr/math";
-import { TRACK_DRAG_PROJECT, trackDrag } from "../kernel-track-drag.ts";
+import type { TrackDrag } from "../kernel-track-drag.ts";
 
 export const PROJECTION_FLOATS = 3;
 export const PROJECTED_DISTANCE = 0;
@@ -105,6 +105,7 @@ export class StrokePath {
     const end = new Float64Array(2);
     this.pointAt(arc, end);
     const reversed = new StrokePath(end[0] ?? 0, end[1] ?? 0, this.spacingLdu);
+    reversed.engine = this.engine;
     const clamped = Math.min(Math.max(arc, 0), this.length);
     for (let i = this.segmentAt(clamped); i >= 0; i--) {
       if ((this.arcs[i] ?? 0) >= clamped) continue;
@@ -139,24 +140,15 @@ export class StrokePath {
     out[1] = (this.zs[i] ?? 0) + t * ((this.zs[i + 1] ?? 0) - (this.zs[i] ?? 0));
   }
 
+  private engine: TrackDrag | null = null;
+
+  bind(engine: TrackDrag): void {
+    this.engine = engine;
+  }
+
   project(query: Float64Array, out: Float64Array): void {
-    const engine = trackDrag();
-    const floats = engine.floatSpace(PROJECTION_QUERY_FLOATS + 3 * this.count);
-    floats.set(query.subarray(0, PROJECTION_QUERY_FLOATS), 0);
-    this.copyInto(floats, PROJECTION_QUERY_FLOATS);
-    engine.call(
-      TRACK_DRAG_PROJECT,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      PROJECTION_QUERY_FLOATS + 3 * this.count,
-    );
-    const found = engine.out();
-    for (let k = 0; k < PROJECTION_FLOATS; k++) out[k] = engine.floatAt(found, 2 * k);
+    const engine = this.engine;
+    if (engine === null) throw new Error("the layout engine didn't load");
+    engine.project(query, this, out);
   }
 }

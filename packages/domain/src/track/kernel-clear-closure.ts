@@ -17,7 +17,7 @@ import {
   type KernelClosureBegin,
   type LayoutKernel,
 } from "../layout-kernel.ts";
-import { trackDragOf, useTrackDrag, type TrackDrag } from "../kernel-track-drag.ts";
+import { trackDragOf, type TrackDrag } from "../kernel-track-drag.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
@@ -45,11 +45,11 @@ class ClearanceMirrors {
   constructor(private readonly engine: TrackDrag) {}
 
   target(clearance: TrackClearance): MirrorTarget {
-    useTrackDrag(this.engine);
+    clearance.bind(this.engine);
     const paced = Math.min(this.paced.get(clearance) ?? 0, clearance.count);
     return {
       clearance,
-      handle: clearance.engineHandle(this.engine),
+      handle: clearance.engineHandle(),
       count: clearance.count,
       paced,
     };
@@ -60,7 +60,7 @@ class ClearanceMirrors {
     if (clearance.count < count) {
       throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
     }
-    clearance.engineHandle(this.engine);
+    clearance.engineHandle();
     const to = Math.min(count, target.paced + work * MIRRORED_OUTLINES_PER_WORK);
     if (to <= target.paced) return work;
     const spent = Math.ceil((to - target.paced) / MIRRORED_OUTLINES_PER_WORK);
@@ -160,14 +160,13 @@ class KernelClosureJob implements ClearClosureJob {
 }
 
 export class KernelClearClosure implements ResumableClearClosure {
-  private readonly engine: TrackDrag;
+  readonly engine: TrackDrag;
   private readonly mirrors: ClearanceMirrors;
   private readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
 
   constructor(private readonly kernel: LayoutKernel) {
     this.engine = trackDragOf(kernel);
     this.mirrors = new ClearanceMirrors(this.engine);
-    useTrackDrag(this.engine);
   }
 
   prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean {

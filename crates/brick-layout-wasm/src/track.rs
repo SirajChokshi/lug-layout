@@ -326,12 +326,26 @@ impl State {
         FIT_MISS_FOUND
     }
 
+    fn reserve_track_staging(&mut self) {
+        const STAGING_WORDS: usize = 1 << 14;
+        const STAGING_FLOATS: usize = 1 << 15;
+        self.words
+            .reserve(STAGING_WORDS.saturating_sub(self.words.len()));
+        self.floats
+            .reserve(STAGING_FLOATS.saturating_sub(self.floats.len()));
+        self.out
+            .reserve(STAGING_WORDS.saturating_sub(self.out.len()));
+        self.tracks.jobs.reserve(STAGING_WORDS / 64);
+        self.tracks.query.reserve();
+    }
+
     pub(crate) fn drag_channel(&self, words: usize) -> bool {
         crate::drag::opens(self.words.get(..words).unwrap_or(&[]))
     }
 
     pub fn clearance_new(&mut self) -> i32 {
-        slot(&mut self.tracks.clearances, Clearance::default())
+        self.reserve_track_staging();
+        slot(&mut self.tracks.clearances, Clearance::with_room())
     }
 
     pub fn clearance_drop(&mut self, handle: u32) {
@@ -519,7 +533,10 @@ impl State {
         }
     }
 
-    pub fn closure_answer(&mut self, handle: u32, supported: bool) -> i32 {
+    pub fn closure_answer(&mut self, handle: u32, supported: bool, skips: usize) -> i32 {
+        if self.words.get(..skips).is_none() {
+            return BAD_TRACK_STAGING;
+        }
         match self
             .tracks
             .jobs
@@ -530,7 +547,7 @@ impl State {
             Some(Job {
                 work: Work::Drag(_),
                 ..
-            }) => self.drag_answer(handle, supported),
+            }) => self.drag_answer(handle, supported, skips),
             Some(Job {
                 work: Work::Closure(closure),
                 ..
@@ -711,8 +728,8 @@ pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32, skips: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0, skips))
 }
 
 #[allow(unsafe_code)]

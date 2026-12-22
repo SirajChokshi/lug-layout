@@ -140,11 +140,11 @@ import {
   KernelClearClosure,
   type LayoutKernel,
   type ResumableClearClosure,
+  type SupportSite,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
   ObstacleSkips,
   type NetworkMember,
-  type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
   type KernelEndMiss,
@@ -1795,7 +1795,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private loopsViewAt = -1;
   private loopsView: TrackLoopsView | null = null;
   private modelMeets: ModelMeets | null = null;
-  private readonly clearedFor = new WeakMap<DragField, ClearedBlock>();
   private readonly blockSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
@@ -1818,6 +1817,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartFitsTables = -1;
   private closures: { readonly kernel: LayoutKernel; readonly engine: KernelClearClosure } | null =
     null;
+
+  serveClearances(...clearances: TrackClearance[]): void {
+    for (const clearance of clearances)
+      clearance.mirror.serveFrom(() => this.clearanceEngineOf(clearance));
+  }
+
+  private clearanceEngineOf(clearance: TrackClearance): KernelClearClosure["engine"] {
+    clearance.bind(this.clearanceSupply().engine);
+    return this.clearanceSupply().engine;
+  }
+
+  private readonly clearanceSupply = (): KernelClearClosure => this.kernelClosures();
 
   private kernelClosures(): KernelClearClosure {
     const kernel = this.kernel();
@@ -1932,7 +1943,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           : Number.NaN,
       raised: (p) => this.framedSurfaces[p]?.raisedHull ?? null,
     };
-    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn);
+    this.bands = new TrackBands(pieces, this.verticalRange(), this.supportedOn, (field) =>
+      this.serveClearances(field.clearance, field.flatTops, field.support.studlessTops),
+    );
     this.extension = new TrackExtension(this);
     this.closer = new LoopCloser(this);
   }
@@ -2778,28 +2791,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
+  private readonly clearedFor = new WeakMap<DragField, SupportSite["clears"]>();
+
   private laidLiftRefusal(liftRefusal: LiftRefusalOf): LiftRefusalOf {
     const laid = this.layout.count;
     return (placement) => (placement < laid ? liftRefusal(placement) : null);
   }
 
-  private clearedBlock(field: DragField): ClearedBlock | null {
+  private clearedBlock(field: DragField): SupportSite["clears"] {
     if (!this.modelMeets) return null;
     const known = this.clearedFor.get(field);
     if (known) return known;
-    const cleared: ClearedBlock = (blocker, move, placementStuds, heading, skips) =>
-      this.clearsModel(
-        field,
-        blocker,
-        this.movePart(move),
-        placementStuds[0] ?? 0,
-        placementStuds[1] ?? 0,
-        heading,
-        this.dragPlates,
-        skips,
+    const frames = this.active.outlines.frames;
+    const clears: SupportSite["clears"] = (id, frame, xStuds, zStuds, placedHeading, skips) => {
+      const move = frames[frame]?.move;
+      return (
+        move !== undefined &&
+        this.clearsModel(
+          field,
+          id,
+          this.movePart(move),
+          xStuds,
+          zStuds,
+          placedHeading,
+          this.dragPlates,
+          skips,
+        )
       );
-    this.clearedFor.set(field, cleared);
-    return cleared;
+    };
+    this.clearedFor.set(field, clears);
+    return clears;
   }
 
   private clearsModel(
@@ -4119,10 +4140,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           const group = `${bottomLdu}:${topLdu}`;
           let layer = groups.get(group);
           if (!layer) {
+            const clearance = new TrackClearance();
+            this.serveClearances(clearance);
             layer = {
               bottomLdu,
               topLdu,
-              clearance: new TrackClearance(),
+              clearance,
               placement: [],
               x16: [],
               z16: [],
