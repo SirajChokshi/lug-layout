@@ -233,7 +233,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
-  [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
+  [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
   [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",

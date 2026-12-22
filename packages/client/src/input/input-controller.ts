@@ -47,6 +47,13 @@ export interface KeyPress extends KeyInput {
 
 export type KeyRoute = "editor" | "native" | "native-then-layout";
 
+export interface EditPress {
+  readonly onLayout: boolean;
+  readonly onLockedControl: boolean;
+  readonly ndcX: number;
+  readonly ndcY: number;
+}
+
 export interface PointerInput {
   readonly pointerId: number;
   readonly touch: boolean;
@@ -100,6 +107,10 @@ export interface IInputController {
   snapshot(): InputSnapshot;
   mode(): InputMode;
   setShell(shell: InputShell | null): void;
+  followingOtherTab(): boolean;
+  keyWantsEditing(press: KeyPress): boolean;
+  pressWantsEditing(press: EditPress): boolean;
+  takeEditing(): Promise<boolean>;
   keyDown(press: KeyPress): KeyRoute;
   keyUp(press: KeyPress): boolean;
   pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
@@ -261,6 +272,38 @@ export class InputController implements IInputController {
     return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
   }
 
+  followingOtherTab(): boolean {
+    const snapshot = this.editor.snapshot();
+    return snapshot.readOnly && snapshot.opening === null;
+  }
+
+  takeEditing(): Promise<boolean> {
+    return this.editor.takeEditing();
+  }
+
+  pressWantsEditing(press: EditPress): boolean {
+    if (!this.followingOtherTab()) return false;
+    if (press.onLockedControl) return true;
+    return press.onLayout && this.editor.pressMovesSelection(press.ndcX, press.ndcY);
+  }
+
+  keyWantsEditing(press: KeyPress): boolean {
+    if (press.composing || !this.followingOtherTab()) return false;
+    const { focus, key } = press;
+    if (focus.kind === "text" || !this.editorTakes(focus, key)) return false;
+    const snapshot = this.editor.snapshot();
+    const editing = { ...snapshot, readOnly: false };
+    const play = this.play.snapshot();
+    const match = commandForKey(press, false, (id) =>
+      commandEnabled(id, editing, play, this.viewing()),
+    );
+    if (match === null) return false;
+    return (
+      commandBlocker(match.id, snapshot, play, this.viewing()) !== null &&
+      commandBlocker(match.id, editing, play, this.viewing()) === null
+    );
+  }
+
   keyDown(press: KeyPress): KeyRoute {
     if (press.composing) return "native";
     const { focus, key } = press;
@@ -342,6 +385,7 @@ export class InputController implements IInputController {
   }
 
   blur(): void {
+    this.editor.holdPointer(false);
     this.altDown = false;
     this.holdAlt(false);
     this.holdSpace(false);
@@ -430,6 +474,7 @@ export class InputController implements IInputController {
       !this.viewing() &&
       !pending &&
       this.editor.dragStart(ndcX, ndcY);
+    this.editor.holdPointer(true);
     this.drag = {
       kind: toolDrag ? "tool" : kind,
       pending,
@@ -585,6 +630,7 @@ export class InputController implements IInputController {
   }
 
   pointerUp(pointer: PointerInput, cancelled: boolean): void {
+    this.editor.holdPointer(false);
     if (this.twoFingers.holds(pointer.pointerId)) {
       this.liftTwoFingers(pointer.pointerId);
       return;

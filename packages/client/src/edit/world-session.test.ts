@@ -261,6 +261,10 @@ class BaseplateWorld implements IEditedWorld {
     return this.load(stored);
   }
 
+  settleGesture(): Promise<void> {
+    return Promise.resolve();
+  }
+
   async addArrived(): Promise<ReadonlyArray<Issue>> {
     return [];
   }
@@ -1047,6 +1051,12 @@ class RecordingWorldSaves implements IWorldSaves {
   }
 
   listen(): () => void {
+    return () => undefined;
+  }
+
+  tell(): void {}
+
+  hear(): () => void {
     return () => undefined;
   }
 }

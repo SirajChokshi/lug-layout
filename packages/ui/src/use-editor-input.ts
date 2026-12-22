@@ -129,6 +129,204 @@ export function focusLayout(): void {
   document.getElementById(LAYOUT_ID)?.focus({ preventScroll: true });
 }
 
+const POINTER_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "pointerup",
+  "pointercancel",
+  "mousedown",
+  "mousemove",
+  "mouseup",
+  "click",
+  "dblclick",
+] as const;
+
+const LOCKED_CONTROL = ":disabled, [aria-disabled='true']";
+
+function nextPaint(): Promise<void> {
+  return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+}
+
+function replayed(event: Event): Event {
+  if (event instanceof PointerEvent) {
+    return new PointerEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      button: event.button,
+      buttons: event.buttons,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      isPrimary: event.isPrimary,
+      pressure: event.pressure,
+      width: event.width,
+      height: event.height,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      detail: event.detail,
+    });
+  }
+  if (event instanceof MouseEvent) {
+    return new MouseEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      screenX: event.screenX,
+      screenY: event.screenY,
+      button: event.button,
+      buttons: event.buttons,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+      detail: event.detail,
+    });
+  }
+  if (event instanceof KeyboardEvent) {
+    return new KeyboardEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      key: event.key,
+      code: event.code,
+      repeat: event.repeat,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+    });
+  }
+  if (event instanceof DragEvent) {
+    return new DragEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      dataTransfer: event.dataTransfer,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  }
+  if (event instanceof ClipboardEvent) {
+    return new ClipboardEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      clipboardData: event.clipboardData,
+    });
+  }
+  return new Event(event.type, { bubbles: event.bubbles, cancelable: event.cancelable });
+}
+
+interface HeldEvent {
+  readonly target: EventTarget;
+  readonly event: Event;
+}
+
+class EditHandoff {
+  private held: HeldEvent[] | null = null;
+  private control: Element | null = null;
+  private replaying = false;
+
+  constructor(private readonly input: IInputController) {}
+
+  readonly pointer = (event: Event): void => {
+    if (this.replaying) return;
+    if (this.held !== null) {
+      this.hold(event);
+      return;
+    }
+    if (event.type !== "pointerdown" || !(event instanceof PointerEvent) || event.button !== 0) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || !this.input.followingOtherTab()) return;
+    const layout = target.closest(`#${LAYOUT_ID}`);
+    const locked = target.closest(LOCKED_CONTROL);
+    const rect = layout?.getBoundingClientRect();
+    const wants = this.input.pressWantsEditing({
+      onLayout: layout !== null && target === layout,
+      onLockedControl: locked !== null && locked.closest(".editor") !== null,
+      ndcX: rect ? ((event.clientX - rect.left) / rect.width) * 2 - 1 : 0,
+      ndcY: rect ? 1 - ((event.clientY - rect.top) / rect.height) * 2 : 0,
+    });
+    if (!wants) return;
+    this.control = locked;
+    this.begin(event, true);
+  };
+
+  readonly key = (event: KeyboardEvent, press: KeyPress): boolean => {
+    if (this.replaying) return false;
+    if (this.held !== null) {
+      this.hold(event);
+      return true;
+    }
+    if (!this.input.keyWantsEditing(press)) return false;
+    this.begin(event, false);
+    return true;
+  };
+
+  readonly transfer = (event: Event): void => {
+    if (this.replaying) return;
+    if (this.held !== null) {
+      this.hold(event);
+      return;
+    }
+    if (!this.input.followingOtherTab()) return;
+    if (event.target instanceof Element && event.target.closest(".editor") === null) return;
+    if (event.type === "paste" && isTyping(event.target)) return;
+    this.begin(event, false);
+  };
+
+  private hold(event: Event): void {
+    event.stopImmediatePropagation();
+    if (event.cancelable) event.preventDefault();
+    if (event.target !== null) this.held?.push({ target: event.target, event: replayed(event) });
+  }
+
+  private begin(event: Event, pointer: boolean): void {
+    this.held = [];
+    this.hold(event);
+    void this.input.takeEditing().then(async (taken) => {
+      await nextPaint();
+      const held = this.held ?? [];
+      this.held = null;
+      const control = this.control;
+      this.control = null;
+      if (!taken) return;
+      this.replaying = true;
+      try {
+        for (const each of held) each.target.dispatchEvent(each.event);
+        if (pointer && control !== null && !held.some((each) => each.event.type === "click")) {
+          const up = held.find((each) => each.event.type === "pointerup");
+          if (up && up.event instanceof PointerEvent) {
+            control.dispatchEvent(
+              new MouseEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                clientX: up.event.clientX,
+                clientY: up.event.clientY,
+                button: 0,
+                detail: 1,
+              }),
+            );
+          }
+        }
+      } finally {
+        this.replaying = false;
+      }
+    });
+  }
+}
+
 function returnToLayoutAfter(field: EventTarget | null): void {
   setTimeout(() => {
     if (document.activeElement === field) focusLayout();
@@ -142,6 +340,11 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
   }, [input, shell]);
   useEffect(() => {
     const origins = new FocusOrigins();
+    const handoff = new EditHandoff(input);
+    const onHandoffKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      handoff.key(event, keyPress(event, origins));
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       const route = input.keyDown(keyPress(event, origins));
@@ -155,6 +358,11 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       input.pointerModifiers(event.altKey, event.ctrlKey, isTyping(document.activeElement));
     };
     const onBlur = (): void => input.blur();
+    const held = { capture: true } as const;
+    for (const type of POINTER_EVENTS) window.addEventListener(type, handoff.pointer, held);
+    window.addEventListener("keydown", onHandoffKey, held);
+    window.addEventListener("drop", handoff.transfer, held);
+    window.addEventListener("paste", handoff.transfer, held);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
@@ -165,6 +373,10 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     window.addEventListener("pointerdown", onPointer, { passive: true });
     window.addEventListener("blur", onBlur);
     return () => {
+      for (const type of POINTER_EVENTS) window.removeEventListener(type, handoff.pointer, held);
+      window.removeEventListener("keydown", onHandoffKey, held);
+      window.removeEventListener("drop", handoff.transfer, held);
+      window.removeEventListener("paste", handoff.transfer, held);
       document.removeEventListener("pointerdown", origins.pressStart, true);
       document.removeEventListener("pointerup", origins.pressEnd, true);
       document.removeEventListener("pointercancel", origins.pressEnd, true);

@@ -1204,6 +1204,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   commitKeyboard(eventTimeMs: number): void;
   releaseKeyboard(): void;
   selectNext(step: 1 | -1): void;
+  holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
@@ -1215,6 +1216,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectedPlacements(): ReadonlyArray<PlacementKey>;
   placementsBox(keys: ReadonlyArray<PlacementKey>): WorldBox | null;
   placedCopies(items: ReadonlySet<string>): ReadonlyArray<PlacedCopy>;
+  pressMovesSelection(ndcX: number, ndcY: number): boolean;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -1293,6 +1295,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
+const GESTURE_SETTLE_POLL_MS = 50;
+const GESTURE_SETTLE_LIMIT_MS = 3000;
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -3628,6 +3632,7 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private pointerPressed = false;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
@@ -12660,17 +12665,26 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private grabsMovable(grabbed: ReturnType<Editor["pickAt"]>): boolean {
+    if (!grabbed || !this.selection.movable) return false;
+    const grabbedSet = grabbed.kind === "model" && this.selection.child?.model === grabbed.model;
+    return this.selection.has(grabbed) || grabbedSet;
+  }
+
+  pressMovesSelection(ndcX: number, ndcY: number): boolean {
+    if (this.state.mode !== "select" || this.state.pendingItem !== null) return false;
+    return this.grabsMovable(this.pickAt(ndcX, ndcY)) && this.groundHit(ndcX, ndcY);
+  }
+
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
     this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
-    const grabbedSet = grabbed?.kind === "model" && this.selection.child?.model === grabbed.model;
     if (
       grabbed &&
-      (this.selection.has(grabbed) || grabbedSet) &&
-      this.selection.movable &&
+      this.grabsMovable(grabbed) &&
       !this.state.readOnly &&
       this.groundHit(ndcX, ndcY)
     ) {
@@ -16070,6 +16084,26 @@ export class Editor implements IEditor, IEditedWorld {
 
   retrySave(): Promise<void> {
     return this.session.retrySave();
+  }
+
+  takeEditing(): Promise<boolean> {
+    return this.session.takeEditing();
+  }
+
+  holdPointer(pressed: boolean): void {
+    this.pointerPressed = pressed;
+  }
+
+  async settleGesture(): Promise<void> {
+    const deadline = performance.now() + GESTURE_SETTLE_LIMIT_MS;
+    while (this.gesture !== null || this.pointerPressed) {
+      if (performance.now() > deadline) {
+        this.pointerPressed = false;
+        this.cancelGesture();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, GESTURE_SETTLE_POLL_MS));
+    }
   }
 
   keepStoredWorld(): Promise<void> {

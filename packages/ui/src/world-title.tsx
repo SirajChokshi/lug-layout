@@ -124,8 +124,12 @@ export function WorldTitle({
       )}
       {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
       {readOnly && opening === null && (
-        <span className="world-flag" data-read-only="1">
-          Read-only: open in another tab
+        <span
+          className="world-flag"
+          data-read-only="1"
+          title="Pick something to place or change something here to edit in this tab"
+        >
+          Following another tab
         </span>
       )}
       {storageError !== null && (

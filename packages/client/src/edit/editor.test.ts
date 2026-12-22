@@ -161,6 +161,7 @@ import {
   type IWorldLocks,
   type IWorldRepository,
   type IWorldSaves,
+  type WorldNotice,
   type LibraryImport,
   type StoredImport,
   type WorldLease,
@@ -6367,6 +6368,18 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
 
 class SharedWorldSaves implements IWorldSaves {
   private readonly listening = new Map<string, Set<() => void>>();
+  private readonly hearing = new Map<string, Set<(notice: WorldNotice, tab: string) => void>>();
+
+  tell(id: string, notice: WorldNotice, tab: string): void {
+    for (const heard of this.hearing.get(id) ?? []) heard(notice, tab);
+  }
+
+  hear(id: string, heard: (notice: WorldNotice, tab: string) => void): () => void {
+    const listeners = this.hearing.get(id) ?? new Set();
+    listeners.add(heard);
+    this.hearing.set(id, listeners);
+    return () => listeners.delete(heard);
+  }
 
   announce(id: string): void {
     for (const saved of this.listening.get(id) ?? []) saved();
@@ -11110,6 +11123,12 @@ class SavedElsewhere implements IWorldSaves {
 
   announce(): void {}
 
+  tell(): void {}
+
+  hear(): () => void {
+    return () => undefined;
+  }
+
   listen(id: string, saved: () => void): () => void {
     const listening = this.listeners.get(id) ?? new Set<() => void>();
     listening.add(saved);
@@ -13578,6 +13597,9 @@ class HeldElsewhereLocks implements IWorldLocks {
     return {
       exclusive: !this.held.has(id),
       whenExclusive: new Promise<void>(() => undefined),
+      whenLost: new Promise<void>(() => undefined),
+      seize: () => Promise.resolve(),
+      handBack: () => undefined,
       release: () => undefined,
     };
   }
@@ -35705,8 +35727,17 @@ class LeaseWatch implements IWorldLocks {
     const lease = await this.locks.hold(id);
     this.released.delete(id);
     return {
-      exclusive: lease.exclusive,
-      whenExclusive: lease.whenExclusive,
+      get exclusive() {
+        return lease.exclusive;
+      },
+      get whenExclusive() {
+        return lease.whenExclusive;
+      },
+      get whenLost() {
+        return lease.whenLost;
+      },
+      seize: () => lease.seize(),
+      handBack: () => lease.handBack(),
       release: () => {
         this.released.add(id);
         this.releaseCounts.set(id, this.releasesOf(id) + 1);
@@ -35716,31 +35747,82 @@ class LeaseWatch implements IWorldLocks {
   }
 }
 
+const NO_LEASE_SIGNAL = (): void => undefined;
+
 class SharedWorldLocks implements IWorldLocks {
-  private readonly holders = new Set<string>();
+  private readonly holders = new Map<string, () => void>();
   private readonly waiting = new Map<string, Array<() => boolean>>();
 
   async hold(id: string): Promise<WorldLease> {
-    if (!this.holders.has(id)) {
-      this.holders.add(id);
-      return this.exclusiveLease(id);
-    }
-    let state: "waiting" | "holding" | "gone" = "waiting";
-    let grant: (() => void) | null = null;
-    const whenExclusive = new Promise<void>((resolve) => {
-      grant = resolve;
-    });
-    const queue = this.waiting.get(id) ?? [];
-    queue.push(() => {
-      if (state !== "waiting") return false;
+    const first = !this.holders.has(id);
+    let state: "waiting" | "holding" | "gone" = first ? "holding" : "waiting";
+    let granted = Promise.resolve();
+    let grant: () => void = NO_LEASE_SIGNAL;
+    let lost = Promise.resolve();
+    let lose: () => void = NO_LEASE_SIGNAL;
+    const armGrant = (): void => {
+      granted = new Promise<void>((resolve) => {
+        grant = resolve;
+      });
+    };
+    const armLoss = (): void => {
+      lost = new Promise<void>((resolve) => {
+        lose = resolve;
+      });
+    };
+    const stolen = (): void => {
+      state = "waiting";
+      lose();
+      armLoss();
+      armGrant();
+      this.enqueue(id, turn);
+    };
+    const hold = (): void => {
       state = "holding";
-      grant?.();
+      this.holders.set(id, stolen);
+      grant();
+      armGrant();
+    };
+    const turn = (): boolean => {
+      if (state !== "waiting") return false;
+      hold();
       return true;
-    });
-    this.waiting.set(id, queue);
+    };
+    armLoss();
+    if (first) this.holders.set(id, stolen);
+    else {
+      armGrant();
+      this.enqueue(id, turn);
+    }
     return {
-      exclusive: false,
-      whenExclusive,
+      get exclusive() {
+        return state === "holding";
+      },
+      get whenExclusive() {
+        return granted;
+      },
+      get whenLost() {
+        return lost;
+      },
+      seize: () => {
+        if (state !== "waiting") return Promise.resolve();
+        const holder = this.holders.get(id);
+        state = "holding";
+        this.holders.set(id, stolen);
+        holder?.();
+        grant();
+        armGrant();
+        return Promise.resolve();
+      },
+      handBack: () => {
+        if (state !== "holding") return;
+        state = "waiting";
+        lose();
+        armLoss();
+        armGrant();
+        this.enqueue(id, turn);
+        this.free(id);
+      },
       release: () => {
         if (state === "holding") this.free(id);
         state = "gone";
@@ -35748,17 +35830,10 @@ class SharedWorldLocks implements IWorldLocks {
     };
   }
 
-  private exclusiveLease(id: string): WorldLease {
-    let held = true;
-    return {
-      exclusive: true,
-      whenExclusive: Promise.resolve(),
-      release: () => {
-        if (!held) return;
-        held = false;
-        this.free(id);
-      },
-    };
+  private enqueue(id: string, turn: () => boolean): void {
+    const queue = this.waiting.get(id) ?? [];
+    queue.push(turn);
+    this.waiting.set(id, queue);
   }
 
   private free(id: string): void {
