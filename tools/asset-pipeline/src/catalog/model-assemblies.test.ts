@@ -1,44 +1,74 @@
-import { describe, expect, it } from "vitest";
-import { modelAssemblies } from "./model-assemblies.ts";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MANIFEST_FILE } from "../publish.ts";
+import { attachModelAssemblies } from "./model-assemblies.ts";
 
 const NONE = -1;
 
-function tree(
+function modelFile(
   submodels: ReadonlyArray<{ readonly name: string; readonly parent: number }>,
   ofPart: ReadonlyArray<number>,
-) {
-  return {
+): string {
+  return JSON.stringify({
     instances: { part: ofPart.map(() => 0) },
     submodels: {
       parent: submodels.map((submodel) => submodel.parent),
       names: submodels.map((submodel) => submodel.name),
-      ofPart: [...ofPart],
+      ofPart,
     },
-  };
+  });
 }
 
 describe("model assemblies", () => {
-  it("lists each named sub-model the main model places directly once, with the parts it holds, and none it places inside another", () => {
-    const station = tree(
-      [
-        { name: "station - minifig 1.ldr", parent: NONE },
-        { name: "station - luggage car.ldr", parent: NONE },
-        { name: "station - wheels.ldr", parent: 1 },
-        { name: "station - minifig 1.ldr", parent: NONE },
-      ],
-      [NONE, NONE, 0, 0, 0, 1, 2, 2, 3, 3, 3],
-    );
+  let bundle = "";
 
-    expect(modelAssemblies("station", station)).toEqual([
-      { name: "station - minifig 1.ldr", parts: 3 },
-      { name: "station - luggage car.ldr", parts: 3 },
-    ]);
+  beforeEach(async () => {
+    bundle = await mkdtemp(join(tmpdir(), "model-assemblies-"));
   });
 
-  it("lists no sub-model that holds the whole model, and nothing for a model without sub-models", () => {
-    const wrapped = tree([{ name: "loco - body.ldr", parent: NONE }], [0, 0, 0]);
-    const flat = tree([], [NONE, NONE]);
+  afterEach(async () => {
+    await rm(bundle, { recursive: true, force: true });
+  });
 
-    expect([modelAssemblies("loco", wrapped), modelAssemblies("flat", flat)]).toEqual([[], []]);
+  it("writes each bundle model's direct sub-models into the manifest as its assemblies, and leaves a model without any and the rest of the manifest as they were", async () => {
+    await writeFile(
+      join(bundle, "station.json"),
+      modelFile(
+        [
+          { name: "station - minifig 1.ldr", parent: NONE },
+          { name: "station - luggage car.ldr", parent: NONE },
+        ],
+        [NONE, 0, 0, 1, 1, 1],
+      ),
+    );
+    await writeFile(join(bundle, "flat.json"), modelFile([], [NONE, NONE]));
+    const manifest = {
+      version: "bundle",
+      models: [
+        { name: "station", file: "station.json", sha256: "a" },
+        { name: "flat", file: "flat.json", sha256: "b" },
+      ],
+    };
+    await writeFile(join(bundle, MANIFEST_FILE), JSON.stringify(manifest));
+
+    await attachModelAssemblies(bundle);
+
+    expect(JSON.parse(await readFile(join(bundle, MANIFEST_FILE), "utf8"))).toEqual({
+      version: "bundle",
+      models: [
+        {
+          name: "station",
+          file: "station.json",
+          sha256: "a",
+          assemblies: [
+            { name: "station - minifig 1.ldr", parts: 2 },
+            { name: "station - luggage car.ldr", parts: 3 },
+          ],
+        },
+        { name: "flat", file: "flat.json", sha256: "b" },
+      ],
+    });
   });
 });

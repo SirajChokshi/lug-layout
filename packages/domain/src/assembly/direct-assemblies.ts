@@ -10,11 +10,8 @@ export function directAssemblies(assembly: ModelAssembly): ReadonlyArray<DirectA
   for (const node of assembly.children(ASSEMBLY_ROOT)) {
     if (assembly.kindOf(node) !== "submodel") continue;
     const name = assembly.nameOf(node);
-    const parts = assembly.instances(node).length;
-    if (name === "" || parts === 0 || parts === assembly.instanceCount || listed.has(name)) {
-      continue;
-    }
-    listed.set(name, parts);
+    if (name === "" || listed.has(name)) continue;
+    listed.set(name, assembly.instances(node).length);
   }
   return [...listed].map(([name, parts]) => ({ name, parts }));
 }

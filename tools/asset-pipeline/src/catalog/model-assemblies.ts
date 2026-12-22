@@ -1,6 +1,5 @@
 import { directAssemblies } from "@brr/domain/direct-assemblies";
 import { ModelAssembly } from "@brr/domain/model-assembly";
-import type { BundleModelAssembly } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,20 +20,6 @@ const ModelSubmodelTree = v.object({
     names: v.array(v.string()),
   }),
 });
-type ModelSubmodelTree = v.InferOutput<typeof ModelSubmodelTree>;
-
-export function modelAssemblies(
-  name: string,
-  tree: ModelSubmodelTree,
-): ReadonlyArray<BundleModelAssembly> {
-  const assembly = ModelAssembly.of({
-    name,
-    instanceCount: tree.instances.part.length,
-    submodels: { count: tree.submodels.parent.length, ...tree.submodels },
-    vehicles: [],
-  });
-  return directAssemblies(assembly);
-}
 
 export async function attachModelAssemblies(directory: string): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
@@ -47,7 +32,14 @@ export async function attachModelAssemblies(directory: string): Promise<void> {
         decode(ModelSubmodelTree, JSON.parse(await readFile(path, "utf8"))),
         path,
       );
-      const assemblies = modelAssemblies(model.name, tree);
+      const assemblies = directAssemblies(
+        ModelAssembly.of({
+          name: model.name,
+          instanceCount: tree.instances.part.length,
+          submodels: { count: tree.submodels.parent.length, ...tree.submodels },
+          vehicles: [],
+        }),
+      );
       return assemblies.length === 0 ? model : { ...model, assemblies };
     }),
   );
