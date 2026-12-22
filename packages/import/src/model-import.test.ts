@@ -66,6 +66,7 @@ const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
+const hoseYardFile = new URL("../test-data/my-hose-yard.mpd", import.meta.url);
 const myWagonInACraneYardFile = new URL(
   "../test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
@@ -2394,6 +2395,21 @@ it.each([0, 2])(
           "the bundled model",
         ),
     );
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "imports a user's LDCad hose, cable and band as library sections drawn along their paths",
+  async () => {
+    const text = await readFile(hoseYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-hose-yard.mpd", text);
+
+    expect(imported.partIds).toEqual(
+      expect.arrayContaining(["ldraw:u9053", "ldraw:77", "ldraw:box4o8a"]),
+    );
+    expect(imported.instanceCount).toBeGreaterThan(80);
+    expect(imported.report.looseGeometry).toEqual([]);
   },
   BAKE_TIMEOUT_MS,
 );

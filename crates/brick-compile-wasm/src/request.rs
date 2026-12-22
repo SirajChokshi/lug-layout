@@ -22,7 +22,7 @@ pub struct Envelope {
     pub segments: HashMap<String, Range>,
     pub library: Option<LibraryDelta>,
     pub records: Option<RecordDelta>,
-    #[serde(default)]
+    #[serde(default, rename = "flexibleDonors")]
     pub flexible_donors: Option<FlexibleDonorsInput>,
 }
 
