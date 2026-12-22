@@ -471,7 +471,7 @@ export interface IWorldSession extends IWorldFiles {
   underlay(): WorldUnderlay | null;
   editUnderlay(
     change: (held: WorldUnderlay | null) => Promise<WorldUnderlay | null>,
-  ): Promise<void>;
+  ): Promise<boolean>;
   unloadedRemoved(
     placements: ReadonlyArray<Pick<PlacementRecordV2, "x" | "z">>,
     track: ReadonlyArray<TrackRecordV2>,
@@ -1409,20 +1409,20 @@ export class WorldSession implements IWorldSession {
 
   editUnderlay(
     change: (held: WorldUnderlay | null) => Promise<WorldUnderlay | null>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.inFileQueue(async () => {
       const current = this.current;
-      if (!current) return;
+      if (!current) return true;
       const next = await change(current.underlay);
-      if (next === current.underlay) return;
-      if (worldReadOnly(this.state)) return;
+      if (next === current.underlay) return true;
+      if (worldReadOnly(this.state)) return false;
       if (next && next.file !== current.underlay?.file && this.state.storageError === null) {
         await this.withRoomToStore(async () =>
           this.repository.putImportedFiles([await this.storedUnderlayFile(next.file)]),
         );
       }
       const opened = this.current;
-      if (opened?.id !== current.id) return;
+      if (opened?.id !== current.id) return false;
       this.current = {
         ...opened,
         document: next
@@ -1433,6 +1433,7 @@ export class WorldSession implements IWorldSession {
       this.documentDirty = true;
       this.scheduleSave();
       this.update({});
+      return true;
     });
   }
 

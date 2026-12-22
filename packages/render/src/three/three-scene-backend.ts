@@ -3127,7 +3127,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       depthTest: false,
       depthWrite: false,
     });
-    floorMaterial.colorNode = this.ground.underlaid(
+    floorMaterial.colorNode = this.ground.underlaidTop(
       overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
     );
     for (const floor of overlay.floors) {

@@ -131,7 +131,7 @@ export class UnderlayService implements IUnderlayService {
   ): Promise<ReadonlyArray<Issue>> {
     let issues: ReadonlyArray<Issue> = [];
     try {
-      await this.session.editUnderlay(async (before) => {
+      const kept = await this.session.editUnderlay(async (before) => {
         if (worldReadOnly(this.session.view())) {
           issues = refusal(PATH, READ_ONLY);
           return before;
@@ -140,6 +140,7 @@ export class UnderlayService implements IUnderlayService {
         issues = next.issues;
         return next.held;
       });
+      if (!kept) return refusal(PATH, READ_ONLY);
     } catch (error) {
       return refusal(PATH, `couldn't be stored on this device: ${errorText(error)}`);
     }

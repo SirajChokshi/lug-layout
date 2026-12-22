@@ -212,12 +212,15 @@ async function decodedUnderlay(image: Blob): Promise<UnderlayPicture> {
   const shrink = Math.min(1, UNDERLAY_MAX_TEXELS / Math.max(widthPx, heightPx));
   let bitmap = full;
   if (shrink < 1) {
-    bitmap = await createImageBitmap(full, {
-      resizeWidth: Math.max(1, Math.round(widthPx * shrink)),
-      resizeHeight: Math.max(1, Math.round(heightPx * shrink)),
-      resizeQuality: "high",
-    });
-    full.close();
+    try {
+      bitmap = await createImageBitmap(full, {
+        resizeWidth: Math.max(1, Math.round(widthPx * shrink)),
+        resizeHeight: Math.max(1, Math.round(heightPx * shrink)),
+        resizeQuality: "high",
+      });
+    } finally {
+      full.close();
+    }
   }
   return { image, texture: sampled(new Texture(bitmap)), bitmap, widthPx, heightPx };
 }
@@ -373,6 +376,10 @@ export class DisplayGround {
 
   underlaid(baseSrgb: number, gridShown: Node<"float"> = float(0)): Node<"vec3"> {
     return gridded(baseSrgb, gridShown, this.underlay.over(linearRgb(baseSrgb)));
+  }
+
+  underlaidTop(baseSrgb: number): Node<"vec3"> {
+    return mix(linearRgb(baseSrgb), this.underlaid(baseSrgb), step(UPWARD_NORMAL_Y, normalWorld.y));
   }
 
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
