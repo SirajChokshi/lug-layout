@@ -11085,6 +11085,47 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
   expect(caboose).not.toBe("");
 }, 240_000);
 
+it("keeps a builder's name for a train of their own models in the selection, the clearance check and after turning it round, and gives the generated label back on undo", async () => {
+  const { editor, backend, frame } = await coupledTrainEditor();
+  const generated = `${LOCOMOTIVE_NAME} + 2`;
+  const selected = () => {
+    const primary = editor.snapshot().selection?.primary;
+    return primary?.kind === "train" || primary?.kind === "vehicle"
+      ? primary.kind === "train"
+        ? [primary.label, primary.named]
+        : [primary.train, null]
+      : null;
+  };
+  const cleared = async () => {
+    await clearanceSettled(editor, frame);
+    return editor.snapshot().trainClearance.trains;
+  };
+  const train = selectAt(editor, backend, 0, 0);
+  const unnamed = selected();
+  editor.renameSelectedTrain("  Night Mail  ", 0);
+  const renamed = selected();
+  const renamedClearance = await cleared();
+  editor.rotate(0);
+  const turned = [selected(), trainLabels(editor)];
+  editor.undo(0);
+  editor.undo(0);
+  const undone = [selected(), trainLabels(editor), await cleared()];
+  editor.redo(0);
+  pickVehicle(editor, backend, () => 2);
+  const vehicle = selected();
+  editor.renameSelectedTrain("", 0);
+  const clearedName = [selected(), trainLabels(editor), editor.snapshot().trains[0]?.named];
+
+  expect(train?.kind).toBe("train");
+  expect(unnamed).toEqual([generated, false]);
+  expect(renamed).toEqual(["Night Mail", true]);
+  expect(renamedClearance).toEqual(["Night Mail"]);
+  expect(turned).toEqual([["Night Mail", true], ["Night Mail"]]);
+  expect(undone).toEqual([[generated, false], [generated], [generated]]);
+  expect(vehicle).toEqual(["Night Mail", null]);
+  expect(clearedName).toEqual([[generated, null], [generated], false]);
+}, 240_000);
+
 it("lists the parts of a builder's own caboose picked on its own with a second click when the parts list is scoped to the selection", async () => {
   const { editor, backend, container, caboose } = await coupledTrainEditor();
   await supportChecked(editor);

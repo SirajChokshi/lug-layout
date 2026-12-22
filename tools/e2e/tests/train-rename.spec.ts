@@ -17,7 +17,17 @@ test("a builder renames a train in Play, and the layout marks which train is dri
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running");
   const row = panel.locator(".play-train-row").first();
-  await row.getByRole("button", { name: /^Rename / }).click();
+  const rename = row.getByRole("button", { name: /^Rename / });
+  const drive = row.locator("button[data-train]");
+  const renameBox = await rename.boundingBox();
+  const driveBox = await drive.boundingBox();
+  expect(renameBox && driveBox && renameBox.x >= driveBox.x + driveBox.width).toBe(true);
+  await rename.click();
+  await expect(row.getByRole("textbox", { name: /^New name for / })).toHaveValue("");
+  await row.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(row.getByRole("textbox", { name: /^New name for / })).toHaveCount(0);
+  await rename.click();
   await row.getByRole("textbox", { name: /^New name for / }).fill(NEW_NAME);
   await row.getByRole("button", { name: "Save" }).click();
 

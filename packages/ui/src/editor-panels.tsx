@@ -791,8 +791,9 @@ export function SelectionPanel({
         <div className="selection-actions" role="group" aria-label="Train">
           {primary.kind === "train" && (
             <TrainRename
+              train={primary.slot}
               name={primary.label}
-              named
+              named={primary.named}
               disabled={snapshot.readOnly}
               onRename={(name, eventTimeMs) => editor.renameSelectedTrain(name, eventTimeMs)}
             />

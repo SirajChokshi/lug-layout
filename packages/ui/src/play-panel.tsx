@@ -118,9 +118,10 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
       {listed.length > 0 && (
         <ul className="play-trains" aria-label="Trains on the rails">
           {listed.map(({ train, index }) => (
-            <li key={index} data-on-rails={train.onRails}>
+            <li key={train.slot} data-on-rails={train.onRails}>
               {train.label}{" "}
               <TrainRename
+                train={train.slot}
                 name={train.label}
                 named={train.named}
                 disabled={editor.snapshot().readOnly}
@@ -206,7 +207,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
           </p>
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.index} className="play-train-row">
+              <li key={train.slot} className="play-train-row">
                 <button
                   type="button"
                   data-train={train.index}
@@ -222,6 +223,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                   <span className="play-train-state">{trainStateText(train)}</span>
                 </button>
                 <TrainRename
+                  train={train.slot}
                   name={train.label}
                   named={train.named}
                   disabled={editorSnapshot.readOnly}

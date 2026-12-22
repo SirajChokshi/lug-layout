@@ -793,6 +793,7 @@ export interface ItemUse {
 }
 
 export interface RailTrainView {
+  readonly slot: number;
   readonly item: string;
   readonly label: string;
   readonly named: boolean;
@@ -1254,6 +1255,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   removeTrain(index: number, eventTimeMs: number): void;
   renameTrain(index: number, name: string, eventTimeMs: number): void;
   renameRailTrain(handle: ConsistHandle, name: string, eventTimeMs: number): void;
+  trainSlot(handle: ConsistHandle): number;
   renameSelectedTrain(name: string, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
@@ -3639,6 +3641,8 @@ export class Editor implements IEditor, IEditedWorld {
   private worldsLoaded = 0;
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
+  private readonly trainSlots = new WeakMap<ConsistRef, number>();
+  private trainSlotSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
     placement: (refId) => this.placeableAt(refId).label,
     train: (pose) => this.trainLabelOf(pose),
@@ -4115,6 +4119,7 @@ export class Editor implements IEditor, IEditedWorld {
     rails: () => this.railYard.rails(),
     trains: () => this.railYard.trains(),
     trainsVersion: () => this.railYard.trainsVersion(),
+    namesVersion: () => this.railYard.namesVersion(),
     solids: () => this.catalog.partSolids(),
   });
   private readonly clearanceIds = new IdTable(CLEARANCE_RECORD_SLOTS);
@@ -4137,6 +4142,8 @@ export class Editor implements IEditor, IEditedWorld {
   private gapTrains = -1;
   private gapReason: string | null = null;
   private verdictRevision = -1;
+  private verdictNames = -1;
+  private verdictEpoch = 0;
   private shownEnvelope = -1;
   private envelopeDrawn = false;
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -5432,8 +5439,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private clearanceFrame(startMs: number): void {
     const revision = this.clearance.revision();
-    if (revision !== this.verdictRevision) {
+    const names = this.clearance.namesRevision();
+    if (revision !== this.verdictRevision || names !== this.verdictNames) {
       this.verdictRevision = revision;
+      this.verdictNames = names;
+      this.verdictEpoch++;
       this.clearanceModel = null;
       this.clearanceDirty = true;
     }
@@ -5522,7 +5532,7 @@ export class Editor implements IEditor, IEditedWorld {
     record.z = pose.z;
     record.yPlates = pose.yPlates;
     record.rot = pose.rot;
-    record.revision = this.verdictRevision;
+    record.revision = this.verdictEpoch;
     record.seen = this.clearanceGeneration;
     if (record.verdict !== verdict) {
       record.verdict = verdict;
@@ -5531,7 +5541,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private settledAt(record: ClearanceRecord, handle: PlacementHandle): boolean {
-    return record.revision === this.verdictRevision && record.standsAt(handle);
+    return record.revision === this.verdictEpoch && record.standsAt(handle);
   }
 
   private clearanceBusy(): boolean {
@@ -10629,7 +10639,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private applyConsists(edit: AppliedEdit): void {
+    let renamed = false;
     for (const change of edit.consists) {
+      if (change.removed === null && change.added === null && change.from && change.to) {
+        renamed = true;
+      }
       if (change.removed) {
         this.railYard.remove(change.removed);
         this.consistRefs.delete(change.removed);
@@ -10637,6 +10651,16 @@ export class Editor implements IEditor, IEditedWorld {
       if (change.added) {
         this.consistRefs.set(change.added, change.consist);
         this.parkConsist(change.added);
+      }
+    }
+    if (renamed) {
+      this.railYard.renamed();
+      if (
+        this.selection.members.some(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        )
+      ) {
+        this.showSelection();
       }
     }
   }
@@ -10680,12 +10704,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
     const members: TrainMember[] = [];
+    const train = { pose };
     for (const { refId, reversed } of consistMembers(pose)) {
       const placeable = this.placeableAt(refId);
       const model = this.catalog.playModel(placeable);
       if (!model) return null;
       this.requestMeshes(placeable);
-      members.push({ model, reversed });
+      members.push({ model, reversed, train });
     }
     return members;
   }
@@ -10807,6 +10832,7 @@ export class Editor implements IEditor, IEditedWorld {
     const onRails = new Set(this.railYard.trains().map((train) => train.handle));
     this.update({
       trains: this.consists.consists().map((handle) => ({
+        slot: this.trainSlot(handle),
         item: this.placeableAt(handle.pose.refId).id,
         label: this.trainLabelOf(handle.pose),
         named: handle.pose.name !== undefined,
@@ -12010,8 +12036,10 @@ export class Editor implements IEditor, IEditedWorld {
     const lead = this.placeableAt(handle.pose.refId);
     return {
       kind: "train",
+      slot: this.trainSlot(handle),
       item: lead.id,
       label: this.trainLabelOf(handle.pose),
+      named: handle.pose.name !== undefined,
       vehicles: train.consist.vehicles.length,
       lengthLdu: train.consist.vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
       box,
@@ -12228,7 +12256,9 @@ export class Editor implements IEditor, IEditedWorld {
     joint: number,
     head: BehindHead,
   ): ConsistAnchor | string {
-    const label = this.trainLabelOf(consistOf(members.slice(0, joint), handle.pose.anchor));
+    const label = this.trainLabelOf(
+      consistOf(members.slice(0, joint), handle.pose.anchor, handle.pose.name),
+    );
     const arc = this.railYard.memberOffsets(handle)?.[joint];
     if (arc === undefined) return `${label} isn't standing on the rails.`;
     return this.railYard.anchorBehind(handle, arc, head) ?? `${label}'s rear isn't on track.`;
@@ -12334,6 +12364,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   renameRailTrain(handle: ConsistHandle, name: string, eventTimeMs: number): void {
     this.renameConsist(handle, name, eventTimeMs);
+  }
+
+  trainSlot(handle: ConsistHandle): number {
+    const ref = this.consistRefs.get(handle);
+    if (!ref) return 0;
+    const known = this.trainSlots.get(ref);
+    if (known !== undefined) return known;
+    this.trainSlotSerial += 1;
+    this.trainSlots.set(ref, this.trainSlotSerial);
+    return this.trainSlotSerial;
   }
 
   private renameConsist(handle: ConsistHandle, name: string, eventTimeMs: number): void {
@@ -15061,8 +15101,10 @@ export class Editor implements IEditor, IEditedWorld {
     const items = new Map(this.catalogItems.map((item) => [item.group, item.label]));
     const files = new Map(imports.map((file) => [importRef(file.sha256), file.name]));
     const label = (ref: string): string => items.get(ref) ?? files.get(ref) ?? ref;
-    return consists.map((consist) =>
-      consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
+    return consists.map(
+      (consist) =>
+        consist.name ??
+        consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
     );
   }
 

@@ -3,15 +3,23 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 const TRAIN_NAME_MAX_LENGTH = 40;
 
 interface TrainRenameProps {
+  readonly train: number;
   readonly name: string;
   readonly named: boolean;
   readonly disabled: boolean;
   readonly onRename: (name: string, eventTimeMs: number) => void;
 }
 
-export function TrainRename({ name, named, disabled, onRename }: TrainRenameProps) {
-  const [draft, setDraft] = useState<string | null>(null);
-  if (draft === null) {
+interface RenameDraft {
+  readonly train: number;
+  readonly text: string;
+}
+
+export function TrainRename({ train, name, named, disabled, onRename }: TrainRenameProps) {
+  const [draft, setDraft] = useState<RenameDraft | null>(null);
+  const open = draft !== null && draft.train === train && !disabled ? draft : null;
+  if (draft !== null && open === null) setDraft(null);
+  if (open === null) {
     return (
       <button
         type="button"
@@ -19,7 +27,7 @@ export function TrainRename({ name, named, disabled, onRename }: TrainRenameProp
         disabled={disabled}
         aria-label={`Rename ${name}`}
         title={`Rename ${name}`}
-        onClick={() => setDraft(named ? name : "")}
+        onClick={() => setDraft({ train, text: named ? name : "" })}
       >
         Rename
       </button>
@@ -27,25 +35,26 @@ export function TrainRename({ name, named, disabled, onRename }: TrainRenameProp
   }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    onRename(draft, event.timeStamp);
+    onRename(open.text, event.timeStamp);
     setDraft(null);
   };
-  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+  const keys = (event: KeyboardEvent<HTMLFormElement>) => {
     event.stopPropagation();
-    if (event.key === "Escape") setDraft(null);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setDraft(null);
+    }
   };
   return (
-    <form className="train-rename-form" onSubmit={submit}>
+    <form className="train-rename-form" onSubmit={submit} onKeyDown={keys} onKeyUp={keys}>
       <input
         type="text"
         aria-label={`New name for ${name}`}
         placeholder={name}
         maxLength={TRAIN_NAME_MAX_LENGTH}
-        value={draft}
+        value={open.text}
         autoFocus
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onKeyDown={keys}
-        onKeyUp={keys}
+        onChange={(event) => setDraft({ train, text: event.currentTarget.value })}
       />
       <button type="submit">Save</button>
       <button type="button" onClick={() => setDraft(null)}>

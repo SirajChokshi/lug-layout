@@ -31,8 +31,10 @@ export interface TrackSelectionView {
 
 export interface TrainSelectionView {
   readonly kind: "train";
+  readonly slot: number;
   readonly item: string;
   readonly label: string;
+  readonly named: boolean;
   readonly vehicles: number;
   readonly lengthLdu: number;
   readonly box: WorldBox;

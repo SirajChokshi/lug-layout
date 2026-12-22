@@ -60,6 +60,7 @@ export interface PlaySwitchView {
 
 export interface PlayTrainView {
   readonly index: number;
+  readonly slot: number;
   readonly label: string;
   readonly named: boolean;
   readonly vehicles: number;
@@ -786,6 +787,7 @@ export class TrainPlay implements ITrainPlay {
       }
       return {
         index: t,
+        slot: this.editor.trainSlot(train.handle),
         label: trainLabel(train.members),
         named: trainNamed(train.members),
         vehicles: train.bodies.consist.vehicles.length,

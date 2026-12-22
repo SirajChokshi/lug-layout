@@ -3606,7 +3606,9 @@ footer a {
   width: auto;
 }
 
-.train-rename {
+.train-rename,
+.play-train-list .train-rename,
+.play-train-list .train-rename-form button {
   flex: none;
   width: auto;
 }
