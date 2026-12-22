@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
 
-use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
+use crate::rolling::{read_rolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
@@ -27,7 +27,10 @@ use brick_math::vec3::{
     axis_unit, direction_sign, direction_unit, dot, lattice_direction, ldraw_point_to_y_up, lerp,
     midpoint, norm, origin, rotate, scale, sub,
 };
-use brick_solid::coaxial::{aligned, clusters, level, map_line, spindle, Spindle};
+use brick_solid::coaxial::{
+    across, assembled_pieces, clusters, joined_assemblies, map_line, may_spin, spindle, Assembly,
+    Piece, RollingSurface, Spindle,
+};
 use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
@@ -885,13 +888,6 @@ fn horizontal(matrix: &Affine, axis: usize) -> bool {
     rotate(matrix, axis_unit(axis))[1] == 0.0
 }
 
-#[derive(Clone)]
-struct Piece {
-    path: String,
-    matrix: Affine,
-    triangles: Vec<Triangle>,
-}
-
 fn y_up_triangles(triangles: &[Triangle]) -> Vec<Triangle> {
     triangles
         .iter()
@@ -965,6 +961,15 @@ impl<'a, L: Library> Geometry<'a, L> {
             .get(part)
             .map(Vec::as_slice)
             .unwrap_or_default())
+    }
+
+    fn assembled(
+        &mut self,
+        instances: &[ModelInstance],
+        assembly: &Assembly,
+    ) -> Result<Vec<Piece>, VehicleError> {
+        let matrices: Vec<&Affine> = instances.iter().map(|placed| &placed.matrix).collect();
+        assembled_pieces(&matrices, assembly, |i| self.pieces(&instances[i].part))
     }
 
     fn bounds(&mut self, part: &str) -> Result<Bounds, GeometryError> {
@@ -1454,43 +1459,6 @@ fn wheel_sides<'p>(
         }),
         pieces: found.into_iter().map(|(_, piece)| piece).collect(),
     })
-}
-
-fn assembled_pieces<L: Library>(
-    geometry: &mut Geometry<L>,
-    instances: &[ModelInstance],
-    assembly: &Assembly,
-) -> Result<Vec<Piece>, VehicleError> {
-    let frame = &instances[assembly.owner].matrix;
-    let mut pieces = Vec::new();
-    for &Spindle {
-        instance: member,
-        axis,
-        at,
-        ..
-    } in &assembly.members
-    {
-        let Some(into_frame) =
-            aligned(frame, &instances[member].matrix, axis, at).map(|r| r.ldraw_to_y_up())
-        else {
-            continue;
-        };
-        for piece in geometry.pieces(&instances[member].part)?.iter() {
-            pieces.push(Piece {
-                path: piece.path.clone(),
-                matrix: into_frame.then(&piece.matrix),
-                triangles: piece
-                    .triangles
-                    .iter()
-                    .map(|triangle| Triangle {
-                        points: triangle.points.map(|p| into_frame.apply(p)),
-                        ..*triangle
-                    })
-                    .collect(),
-            });
-        }
-    }
-    Ok(pieces)
 }
 
 fn measure_axle<L: Library>(
@@ -2173,28 +2141,6 @@ struct Running {
     standing: Vec<usize>,
 }
 
-struct Assembly {
-    members: Vec<Spindle>,
-    owner: usize,
-}
-
-impl Assembly {
-    fn holder(&self, members: &[usize], bounds: &[Bounds]) -> usize {
-        let touches = |part: usize| {
-            members
-                .iter()
-                .filter(|&&other| other != part && in_contact(&bounds[part], &bounds[other]))
-                .count()
-        };
-        self.members
-            .iter()
-            .map(|spindle| spindle.instance)
-            .filter(|part| members.binary_search(part).is_ok())
-            .max_by_key(|&part| (touches(part), part == self.owner))
-            .unwrap_or(self.owner)
-    }
-}
-
 #[derive(Clone, Copy)]
 enum StandingGroups<'s> {
     SplitBySurfaces(&'s [&'s PartSurface<'s>]),
@@ -2269,7 +2215,7 @@ fn running<L: Library>(
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
-    let assemblies = assemble(geometry, instances, &mut lines)?;
+    let assemblies = assemble(geometry, instances, &local_bounds, &mut lines)?;
     if lines.iter().all(Vec::is_empty) {
         return Ok(Running {
             bounds,
@@ -2300,6 +2246,11 @@ fn running<L: Library>(
         inverses: &inverses,
     };
     let mut neighbours = contact_graph(&boxes, &axles);
+    uncouple(
+        &mut neighbours,
+        &coupler_instances(instances, faces),
+        &boxes,
+    );
     for assembly in
         (0..assemblies.len()).filter_map(|i| assemblies[i].as_ref().filter(|a| a.owner == i))
     {
@@ -2308,11 +2259,6 @@ fn running<L: Library>(
             neighbours[pair[1].instance].push(pair[0].instance);
         }
     }
-    uncouple(
-        &mut neighbours,
-        &coupler_instances(instances, faces),
-        &boxes,
-    );
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
@@ -2330,7 +2276,10 @@ fn running<L: Library>(
                 loose.push(members);
             }
             (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
-                for group in touching_groups(parts, instances, &bounds, &neighbours, &members) {
+                for group in joined_assemblies(
+                    touching_groups(parts, instances, &bounds, &neighbours, &members),
+                    &assemblies,
+                ) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
                         vehicles.push(group);
                     } else {
@@ -2357,11 +2306,15 @@ fn running<L: Library>(
 fn assemble<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
+    local: &[Bounds],
     lines: &mut [Vec<AxleLine>],
 ) -> Result<Vec<Option<Assembly>>, VehicleError> {
     let mut held: Vec<(Spindle, Rc<Vec<RollingSurface>>)> = Vec::new();
     for (i, placed) in instances.iter().enumerate() {
-        if !lines[i].is_empty() || geometry.gear.rails.is_empty() {
+        if !lines[i].is_empty()
+            || geometry.gear.rails.is_empty()
+            || !may_spin(&placed.matrix, local[i])
+        {
             continue;
         }
         let surfaces = match geometry.rolling(&placed.part) {
@@ -2369,7 +2322,7 @@ fn assemble<L: Library>(
             read => read?,
         };
         if let Some(found) = spindle(i, &surfaces) {
-            if level(&placed.matrix, found.axis) {
+            if horizontal(&placed.matrix, found.axis) {
                 held.push((found, surfaces));
             }
         }
@@ -2384,7 +2337,27 @@ fn assemble<L: Library>(
         let [line] = axle_lines(&cluster.bands, geometry.gear.rails)[..] else {
             continue;
         };
-        for member in &cluster.members {
+        let assembly = Assembly {
+            members: cluster.members,
+            owner: cluster.frame,
+        };
+        let pieces = geometry.assembled(instances, &assembly)?;
+        let owner = &instances[assembly.owner];
+        match measure_axle(
+            geometry,
+            assembly.owner,
+            owner,
+            &line,
+            geometry.gear.rails,
+            Some(pieces),
+        ) {
+            Ok(_) => {}
+            Err(
+                VehicleError::UnseparatedWheels { .. } | VehicleError::WheelsNotMirrored { .. },
+            ) => continue,
+            Err(error) => return Err(error),
+        }
+        for member in &assembly.members {
             let Some(mapped) = map_line(
                 &instances[cluster.frame].matrix,
                 &instances[member.instance].matrix,
@@ -2399,10 +2372,7 @@ fn assemble<L: Library>(
                 centre: mapped.halves(line.centre),
                 ..line
             });
-            assemblies[member.instance] = Some(Assembly {
-                members: cluster.members.clone(),
-                owner: cluster.frame,
-            });
+            assemblies[member.instance] = Some(assembly.clone());
         }
     }
     Ok(assemblies)
@@ -3192,18 +3162,28 @@ fn analyse<L: Library>(
     let rails = geometry.gear.rails;
     let mut axles = Vec::new();
     for &i in members {
-        let (assembled, holder) = match &running.assemblies[i] {
-            Some(assembly) if assembly.owner != i => continue,
+        let (owner, assembled, holder) = match &running.assemblies[i] {
+            Some(assembly) if members.iter().find(|&&m| assembly.holds(m)) != Some(&i) => continue,
             Some(assembly) => (
-                Some(assembled_pieces(geometry, instances, assembly)?),
-                assembly.holder(members, &running.bounds),
+                assembly.owner,
+                Some(geometry.assembled(instances, assembly)?),
+                assembly.holder(members, |a, b| {
+                    in_contact(&running.bounds[a], &running.bounds[b])
+                }),
             ),
-            None => (None, i),
+            None => (i, None, i),
         };
-        for line in &running.lines[i] {
+        for line in &running.lines[owner] {
             axles.push(Axle {
                 instance: holder,
-                ..measure_axle(geometry, i, &instances[i], line, rails, assembled.clone())?
+                ..measure_axle(
+                    geometry,
+                    owner,
+                    &instances[owner],
+                    line,
+                    rails,
+                    assembled.clone(),
+                )?
             });
         }
     }

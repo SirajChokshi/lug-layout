@@ -558,11 +558,13 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
         .rail_contacts
         .iter()
         .all(|contact| contact.rail_top_y > 46.0 - 29.0));
-    assert!(pipeline
-        .vehicles(&off_its_axle)
-        .map_or(true, |vehicles| vehicles
+    match pipeline.vehicles(&off_its_axle) {
+        Err(VehiclesError::Detection(VehicleError::TooFewGuides { guides: 1 })) => {}
+        read => assert!(read
+            .expect("a wheel off its axle is no new error")
             .iter()
-            .all(|vehicle| vehicle.wheelsets.len() < 2)));
+            .all(|vehicle| vehicle.wheelsets.len() < 2)),
+    }
     let quarter = loose
         .replace(
             " 0 0 1 0 1 0 -1 0 0 my-wheel.dat",

@@ -1,7 +1,11 @@
-use crate::pose::{identified_pose, inverse};
-use brick_math::affine::{Affine, Vec3, TRANSLATION_ENTRIES};
+use std::rc::Rc;
+
+use crate::pose::inverse;
+use brick_ldraw::flatten::Triangle;
+use brick_math::affine::{Affine, TRANSLATION_ENTRIES};
 use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{axis_unit, dot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RollingSurface {
@@ -35,38 +39,37 @@ pub struct Cluster {
     pub bands: Vec<RollingSurface>,
 }
 
+fn radius(surface: &RollingSurface) -> i32 {
+    surface.radii[0].max(surface.radii[1])
+}
+
+pub fn on_spindle(spindle: &Spindle, surface: &RollingSurface) -> bool {
+    surface.axis == spindle.axis && surface.at == spindle.at
+}
+
 pub fn spindle(instance: usize, surfaces: &[RollingSurface]) -> Option<Spindle> {
-    let first = surfaces.first()?;
+    let main = surfaces.iter().max_by_key(|surface| radius(surface))?;
     let mut found = Spindle {
         instance,
-        axis: first.axis,
-        at: first.at,
-        from: first.from,
-        to: first.to,
+        axis: main.axis,
+        at: main.at,
+        from: main.from,
+        to: main.to,
     };
     for surface in surfaces {
-        if surface.axis != found.axis || surface.at != found.at {
+        if on_spindle(&found, surface) {
+            found.from = found.from.min(surface.from);
+            found.to = found.to.max(surface.to);
+        } else if 2 * radius(surface) > radius(main) {
             return None;
         }
-        found.from = found.from.min(surface.from);
-        found.to = found.to.max(surface.to);
     }
     Some(found)
 }
 
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn unit_of(axis: usize) -> Vec3 {
-    let mut unit = [0.0; 3];
-    unit[axis] = 1.0;
-    unit
-}
-
-pub fn relative(frame: &Affine, other: &Affine) -> Option<Affine> {
+fn relative(frame: &Affine, other: &Affine) -> Option<Affine> {
     let pose = inverse(frame)?.then(other);
-    let columns = [0, 1, 2].map(|axis| pose.rotate(unit_of(axis)));
+    let columns = [0, 1, 2].map(|axis| pose.rotate(axis_unit(axis)));
     let rigid = columns.iter().all(|&c| identifies(dot(c, c) - 1.0))
         && identifies(dot(columns[0], columns[1]))
         && identifies(dot(columns[0], columns[2]))
@@ -98,11 +101,18 @@ pub fn aligned(frame: &Affine, member: &Affine, axis: usize, at: [i32; 2]) -> Op
     for (k, &entry) in TRANSLATION_ENTRIES.iter().enumerate() {
         m[entry] = target[k] - turned[k];
     }
-    Some(identified_pose(Affine { m }))
+    Some(Affine { m })
 }
 
-pub fn level(matrix: &Affine, axis: usize) -> bool {
-    matrix.rotate(unit_of(axis))[1] == 0.0
+fn level(matrix: &Affine, axis: usize) -> bool {
+    matrix.rotate(axis_unit(axis))[1] == 0.0
+}
+
+pub fn may_spin(matrix: &Affine, [low, high]: [[f64; 3]; 2]) -> bool {
+    (0..3).any(|axis| {
+        let [a, b] = across(axis).map(|k| high[k] - low[k]);
+        level(matrix, axis) && a.max(b) > 0.0 && 4.0 * a.min(b) >= 3.0 * a.max(b)
+    })
 }
 
 pub struct MappedLine {
@@ -114,7 +124,7 @@ pub struct MappedLine {
 
 pub fn map_line(from: &Affine, to: &Affine, axis: usize, at: [i32; 2]) -> Option<MappedLine> {
     let pose = relative(to, from)?;
-    let direction = pose.rotate(unit_of(axis));
+    let direction = pose.rotate(axis_unit(axis));
     let target = (0..3).find(|&k| identifies(direction[k].abs() - 1.0))?;
     if (0..3).any(|k| k != target && !identifies(direction[k])) {
         return None;
@@ -227,7 +237,7 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
         let mut chain: Vec<Member> = Vec::new();
         let mut reach = i32::MIN;
         for member in members {
-            if !chain.is_empty() && member.from > reach {
+            if !chain.is_empty() && member.from > reach + 1 {
                 close_chain(matrices, std::mem::take(&mut chain), &mut found);
                 reach = i32::MIN;
             }
@@ -253,18 +263,19 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
     let mut members = Vec::with_capacity(chain.len());
     let mut bands = Vec::new();
     for member in chain {
-        let Some(first) = member.bands.first() else {
-            return;
-        };
         let Some(line) = map_line(
             matrices[member.instance],
             matrices[owner],
-            first.axis,
-            first.at,
+            member.own.axis,
+            member.own.at,
         ) else {
             return;
         };
-        for band in member.bands {
+        for band in member
+            .bands
+            .iter()
+            .filter(|band| on_spindle(&member.own, band))
+        {
             let Some(mapped) = line.band(band) else {
                 return;
             };
@@ -277,4 +288,100 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
         members,
         bands,
     });
+}
+
+#[derive(Clone)]
+pub struct Assembly {
+    pub members: Vec<Spindle>,
+    pub owner: usize,
+}
+
+impl Assembly {
+    pub fn holds(&self, part: usize) -> bool {
+        self.members.iter().any(|spindle| spindle.instance == part)
+    }
+
+    pub fn holder(&self, members: &[usize], contact: impl Fn(usize, usize) -> bool) -> usize {
+        let touches = |part: usize| {
+            members
+                .iter()
+                .filter(|&&other| !self.holds(other) && contact(part, other))
+                .count()
+        };
+        self.members
+            .iter()
+            .map(|spindle| spindle.instance)
+            .filter(|part| members.binary_search(part).is_ok())
+            .max_by_key(|&part| (touches(part), part == self.owner))
+            .unwrap_or(self.owner)
+    }
+}
+
+pub fn joined_assemblies(
+    groups: Vec<Vec<usize>>,
+    assemblies: &[Option<Assembly>],
+) -> Vec<Vec<usize>> {
+    let mut joined: Vec<Vec<usize>> = Vec::new();
+    for group in groups {
+        let owners: Vec<usize> = group
+            .iter()
+            .filter_map(|&i| assemblies[i].as_ref().map(|a| a.owner))
+            .collect();
+        let mut merged = group;
+        joined.retain_mut(|other| {
+            let shares = other.iter().any(|&i| {
+                assemblies[i]
+                    .as_ref()
+                    .is_some_and(|a| owners.contains(&a.owner))
+            });
+            if shares {
+                merged.append(other);
+            }
+            !shares
+        });
+        merged.sort_unstable();
+        joined.push(merged);
+    }
+    joined
+}
+
+#[derive(Clone)]
+pub struct Piece {
+    pub path: String,
+    pub matrix: Affine,
+    pub triangles: Vec<Triangle>,
+}
+
+pub fn assembled_pieces<E>(
+    matrices: &[&Affine],
+    assembly: &Assembly,
+    mut pieces_of: impl FnMut(usize) -> Result<Rc<Vec<Piece>>, E>,
+) -> Result<Vec<Piece>, E> {
+    let frame = matrices[assembly.owner];
+    let mut pieces = Vec::new();
+    for &Spindle {
+        instance, axis, at, ..
+    } in &assembly.members
+    {
+        let Some(into_frame) =
+            aligned(frame, matrices[instance], axis, at).map(|r| r.ldraw_to_y_up())
+        else {
+            continue;
+        };
+        for piece in pieces_of(instance)?.iter() {
+            pieces.push(Piece {
+                path: piece.path.clone(),
+                matrix: into_frame.then(&piece.matrix),
+                triangles: piece
+                    .triangles
+                    .iter()
+                    .map(|triangle| Triangle {
+                        points: triangle.points.map(|p| into_frame.apply(p)),
+                        ..*triangle
+                    })
+                    .collect(),
+            });
+        }
+    }
+    Ok(pieces)
 }

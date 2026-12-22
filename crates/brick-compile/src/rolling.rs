@@ -18,7 +18,7 @@ pub struct Roundness {
     pub coarse_turn_cosine: f64,
 }
 
-pub use brick_solid::coaxial::RollingSurface;
+use brick_solid::coaxial::{across, RollingSurface};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreadEnds {
@@ -468,8 +468,6 @@ fn unit(v: Vec3) -> Option<Vec3> {
     let l = length(v);
     (l > 0.0).then(|| v.map(|c| c / l))
 }
-
-pub use brick_solid::coaxial::across;
 
 fn axis_direction(axis: usize) -> Vec3 {
     let mut direction = [0.0; 3];
