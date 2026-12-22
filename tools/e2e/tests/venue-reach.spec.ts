@@ -59,7 +59,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
   await editor.saved();
   const walledIn = await rowsOf(editor);
   const [pose] = await editor.poses();
-  await page.locator('section[aria-label="Plan issues"]').first().scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("venue-reach-public-aisle.png") });
 
   await page.locator('[data-venue="aisles"]').first().locator("select").selectOption("crew");

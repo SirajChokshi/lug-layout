@@ -126,7 +126,7 @@ function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<PlanRo
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator('section[aria-label="Plan issues"]').scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").scrollIntoViewIfNeeded();
   await page
     .locator(".plan-panel")
     .screenshot({ path: test.info().outputPath(`${name}-rows.png`) });
@@ -177,7 +177,7 @@ const SECOND_PLACED_AT = { x: 4160, z: 0 } as const;
 
 function reversingRow(page: Page) {
   return page.locator(
-    '.plan-panel .plan-checks > li[data-check="trackReversing"] .plan-issues > li',
+    '.layout-checks .plan-checks > li[data-check="trackReversing"] .plan-issues > li',
   );
 }
 
@@ -206,11 +206,11 @@ test("my own balloon loop marked as isolated is a warning, so with its stem's en
   await reversingRow(page).locator('[data-action="mark-loop-isolated"]').click();
   await page
     .locator(
-      '.plan-panel .plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-dead-end"]',
+      '.layout-checks .plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-dead-end"]',
     )
     .click();
   await editor.saved();
-  const errors = page.locator('.plan-section[aria-label="Plan issues"] [data-plan-errors]');
+  const errors = page.locator(".layout-checks [data-plan-errors]");
   const isolated = {
     severities: await reversingSeverities(editor),
     errors: await errors.getAttribute("data-plan-errors"),
@@ -235,7 +235,7 @@ test("my own balloon loop marked as isolated is a warning, so with its stem's en
   await editor.escape();
   const moved = {
     severities: await reversingSeverities(editor),
-    stale: await page.locator("[data-stale-loop]").count(),
+    stale: await page.locator(".layout-checks [data-stale-loop]").count(),
   };
   await shot(page, "balloon-loop-moved");
 

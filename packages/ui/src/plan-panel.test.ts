@@ -15,8 +15,9 @@ import {
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, Fragment, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { LayoutChecks } from "./layout-checks.tsx";
 import { PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
@@ -67,30 +68,52 @@ function shownFields(role: string, name: string): number {
   return screen.queryAllByRole(role, { name }).length;
 }
 
+function planChecks(): HTMLElement {
+  return screen.getByRole("region", { name: / checks$/u });
+}
+
 function shownAndHeardVerdict(): { shown: string | null; heard: string | null } {
-  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const active = document.querySelector(".checks-glance")?.textContent?.split(": ")[0];
+  const checks = screen.getByRole("region", { name: `${active} checks` });
   return {
-    shown: within(checks).getByRole("heading").textContent,
+    shown: `Plan rules: ${checks.closest("li")?.querySelector("[data-plan-verdict-text]")?.textContent}`,
     heard: within(checks).getByRole("status").textContent,
   };
 }
 
+function verdictText(): string | null | undefined {
+  return document.querySelector("[data-plan-verdict-text]")?.textContent;
+}
+
 function renderPanel(container: Container, held: HeldItemView | null = null): void {
   render(
-    createElement(PlanPanel, {
-      camera: container.get(EDITOR_CAMERA),
-      editor: container.get(EDITOR),
-      drawing: false,
-      drawingAisles: false,
-      held,
-      fillGridStuds: 8,
-      plans: container.get(PLAN_SERVICE),
-      sheets: container.get(PLAN_SHEET_SERVICE),
-      sheetSets: container.get(SHEET_SETS),
-      ready: true,
-      readOnly: false,
-      armedType: null,
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement(LayoutChecks, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        plans: container.get(PLAN_SERVICE),
+        ready: true,
+        readOnly: false,
+        compact: false,
+        onShowPlan: () => undefined,
+      }),
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
   );
 }
 
@@ -229,7 +252,7 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
   if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
   const notMadeRows = Array.from(notMade.querySelectorAll("li[data-not-made-check]"));
   expect({
-    verdict: document.querySelector("[data-plan-verdict]")?.textContent,
+    verdict: verdictText(),
     ok: ruleKinds("ok"),
     nothingToCheck: ruleKinds("nothingToCheck").length,
     listed: { open: notMade.open, rows: notMadeRows.length },
@@ -482,7 +505,7 @@ it("turns an issue about a table, room, obstacle or aisle into a button that foc
   plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
   plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
   renderPanel(container);
-  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const checks = planChecks();
   const focusedBy = (message: string) => {
     fireEvent.click(within(checks).getByRole("button", { name: message }));
     return document.activeElement?.getAttribute("aria-labelledby")
@@ -550,7 +573,7 @@ it("opens a folded list of tables to focus the one an issue names", async () => 
   renderPanel(container);
   const folded = shownFields("spinbutton", "Width in studs");
   fireEvent.click(
-    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+    within(planChecks()).getByRole("button", {
       name: 'Error Table "Table 9" is not inside the room.',
     }),
   );
@@ -570,11 +593,11 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
-  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const checks = planChecks();
   const heard = () => within(checks).getByRole("status").textContent;
   const opened = heard();
   act(() => plans.updatePlan(planId, { roomWidthMm: 100 }));
-  const shown = within(checks).getByRole("heading").textContent;
+  const shown = `Plan rules: ${verdictText()}`;
   const atOnce = heard();
   act(() => vi.advanceTimersByTime(999));
   const justBefore = heard();
@@ -592,28 +615,33 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   });
 });
 
-it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
+it("lists a plan's checks in Checks and not again in the Plan panel, which goes from its actions to the table library, the tables, the venue and the sheets", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
 
-  expect(
-    Array.from(
+  expect({
+    inChecks: document.querySelector("details.layout-checks .plan-checks") !== null,
+    inPlan: document.querySelector("details.plan-panel .plan-checks") !== null,
+    order: Array.from(
       document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
       (element) => (element.textContent ?? "").split(":")[0],
     ),
-  ).toEqual([
-    "View from above",
-    "Print sheets",
-    "Delete plan",
-    "Plan rules",
-    "Table library",
-    "Tables",
-    "Rooms",
-    "Obstacles",
-    "Aisles",
-    "Print sheets",
-  ]);
+  }).toEqual({
+    inChecks: true,
+    inPlan: false,
+    order: [
+      "View from above",
+      "Print sheets",
+      "Delete plan",
+      "Table library",
+      "Tables",
+      "Rooms",
+      "Obstacles",
+      "Aisles",
+      "Print sheets",
+    ],
+  });
 });
 
 it("keeps a plan's verdict amber while placements are still to be measured, so waiting on a measurement never reads as a pass", () => {
@@ -623,8 +651,8 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
   container.rebind(PLAN_SERVICE).toConstantValue(withPlacementsLeftToMeasure(plans, 2));
   renderPanel(container);
 
-  const verdict = document.querySelector("[data-plan-verdict]");
-  expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
+  const verdict = document.querySelector("span[data-plan-verdict]");
+  expect({ text: verdictText(), tone: verdict?.className }).toEqual({
     text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
     tone: "plan-warnings",
   });

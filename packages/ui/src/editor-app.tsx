@@ -76,7 +76,6 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
-import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
@@ -421,14 +420,6 @@ function EditorShell({
     (planId: string) => {
       plans.activatePlan(planId);
       chooseMode("plan");
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const rules = document.getElementById(PLAN_RULES_ID);
-          const panel = rules?.closest("details");
-          if (panel) panel.open = true;
-          rules?.scrollIntoView({ block: "start" });
-        }),
-      );
     },
     [plans, chooseMode],
   );

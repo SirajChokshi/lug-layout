@@ -1,5 +1,6 @@
 import {
   issueTallyText,
+  planTally,
   planVerdict,
   planVerdictText,
   type IEditor,
@@ -165,22 +166,26 @@ export function LayoutChecks({
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
                 <div className="layout-checks-plan-head">
-                  <span className={verdictClass(verdict)}>
-                    {plan.name}: {planVerdictText(verdict)}
+                  <span
+                    className={verdictClass(verdict)}
+                    data-plan-verdict={verdict.kind}
+                    data-plan-errors={planTally(plans, plan.id).errors}
+                    data-plan-warnings={planTally(plans, plan.id).warnings}
+                  >
+                    <span data-plan-name>{plan.name}</span>:{" "}
+                    <span data-plan-verdict-text>{planVerdictText(verdict)}</span>
                   </span>
                   <button type="button" onClick={() => onShowPlan(plan.id)}>
                     Show
                   </button>
                 </div>
-                {open && (
-                  <PlanChecks
-                    camera={camera}
-                    editor={editor}
-                    plans={plans}
-                    plan={plan}
-                    heading={false}
-                  />
-                )}
+                <PlanChecks
+                  camera={camera}
+                  editor={editor}
+                  plans={plans}
+                  plan={plan}
+                  onShowPlan={onShowPlan}
+                />
               </li>
             );
           })}

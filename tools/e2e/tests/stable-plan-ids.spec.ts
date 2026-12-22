@@ -49,7 +49,7 @@ async function shownPlan(page: Page): Promise<ShownPlan> {
     sheets: await choice.locator("option").allTextContents(),
     sheet: (await choice.locator("option:checked").textContent()) ?? "",
     issues: await panel
-      .getByRole("region", { name: "Plan issues" })
+      .getByRole("region", { name: / checks$/u })
       .locator(".plan-issue")
       .allTextContents(),
     partsList: await currentPartsList(page),

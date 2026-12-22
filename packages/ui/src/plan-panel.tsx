@@ -11,7 +11,6 @@ import {
   cmText,
   realSetsText,
   issueTallyText,
-  planTally,
   lduFromMm,
   loopKey,
   lowestFreePlanName,
@@ -47,7 +46,6 @@ import {
   type PlacementKey,
   type PlanRuleRow,
   type PlanTable,
-  type PlanVerdict,
   type RuleCoverage,
   type SeamTally,
   type TableTop,
@@ -69,7 +67,6 @@ import {
 } from "react";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
-import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
@@ -1153,6 +1150,7 @@ function focusItem(from: HTMLElement, item: PlanItem): void {
   const list = panel?.querySelector<HTMLDetailsElement>(
     `details.plan-items[data-list="${item.list}"]`,
   );
+  if (panel instanceof HTMLDetailsElement && !panel.open) panel.open = true;
   if (list && !list.open) list.open = true;
   let frames = 0;
   const attempt = (): void => {
@@ -1261,6 +1259,7 @@ function IssueRow({
   selected,
   currentRow,
   onShow,
+  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1268,6 +1267,7 @@ function IssueRow({
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onShowItem?: (() => void) | undefined;
   readonly onMarkEnd?: MarkEnd | undefined;
   readonly onMarkLoop?: MarkLoop | undefined;
 }) {
@@ -1297,7 +1297,10 @@ function IssueRow({
         <button
           type="button"
           className="plan-issue"
-          onClick={(event) => focusItem(event.currentTarget, item)}
+          onClick={(event) => {
+            onShowItem?.();
+            focusItem(event.currentTarget, item);
+          }}
         >
           {text}
         </button>
@@ -1327,12 +1330,14 @@ function IssueGroupRow({
   selected,
   currentRow,
   onShow,
+  onShowItem,
 }: {
   readonly group: IssueGroup;
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onShowItem: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [first] = issues;
@@ -1369,6 +1374,7 @@ function IssueGroupRow({
                   selected={selected}
                   currentRow={currentRow}
                   onShow={onShow}
+                  onShowItem={onShowItem}
                 />
               ))}
             </ul>
@@ -1392,6 +1398,7 @@ export function IssueRows({
   selection,
   currentRow,
   onShow,
+  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1399,6 +1406,7 @@ export function IssueRows({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onShowItem?: (() => void) | undefined;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
@@ -1414,6 +1422,7 @@ export function IssueRows({
             selected={selected}
             currentRow={currentRow}
             onShow={onShow}
+            onShowItem={onShowItem}
             onMarkEnd={onMarkEnd}
             onMarkLoop={onMarkLoop}
           />
@@ -1425,6 +1434,7 @@ export function IssueRows({
             selected={selected}
             currentRow={currentRow}
             onShow={onShow}
+            onShowItem={onShowItem}
           />
         ),
       )}
@@ -1677,6 +1687,7 @@ function RuleRow({
   selection,
   currentRow,
   onShow,
+  onShowItem,
   onMarkEnd,
   onMarkLoop,
 }: {
@@ -1687,6 +1698,7 @@ function RuleRow({
   readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onShowItem: () => void;
   readonly onMarkEnd: MarkEnd;
   readonly onMarkLoop: MarkLoop;
 }) {
@@ -1712,6 +1724,7 @@ function RuleRow({
         selection={selection}
         currentRow={currentRow}
         onShow={onShow}
+        onShowItem={onShowItem}
         {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
         {...(row.rule === "trackReversing" ? { onMarkLoop } : {})}
       />
@@ -1758,25 +1771,6 @@ function NotMadeChecks({
       </ul>
     </details>
   );
-}
-
-function verdictClass(verdict: PlanVerdict): string {
-  switch (verdict.kind) {
-    case "buildable":
-      return "plan-ok";
-    case "waiting":
-      return verdict.tally.errors + verdict.tally.warnings === 0
-        ? "plan-unchecked"
-        : "plan-warnings";
-    case "toFix":
-      return verdict.tally.errors > 0 ? "plan-errors" : "plan-warnings";
-    case "unchecked":
-      return "plan-errors";
-    default: {
-      const unhandled: never = verdict;
-      throw new Error(`unhandled verdict ${String(unhandled)}`);
-    }
-  }
 }
 
 function quiet(coverage: RuleCoverage): boolean {
@@ -1831,18 +1825,18 @@ export function PlanChecks({
   editor,
   plans,
   plan,
-  heading,
+  onShowPlan,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly plans: IPlanService;
   readonly plan: PlanRegion;
-  readonly heading: boolean;
+  readonly onShowPlan: (planId: string) => void;
 }) {
   const planId = plan.id;
+  const showItem = () => onShowPlan(planId);
   const coverage = planCoverage(plans, planId);
   const { verdict } = coverage;
-  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
   const seams = plans.seamTally(planId);
@@ -1885,36 +1879,17 @@ export function PlanChecks({
       plans={plans}
       onMarkEnd={markEnd}
       onMarkLoop={markLoop}
+      onShowItem={showItem}
       selection={selected}
       currentRow={currentRow}
       onShow={show}
     />
   );
   return (
-    <section
-      className="plan-section"
-      aria-label={heading ? "Plan issues" : `${plan.name} checks`}
-      id={heading ? PLAN_RULES_ID : undefined}
-      ref={section}
-    >
-      {heading && (
-        <h3>
-          Plan rules:{" "}
-          <span
-            className={verdictClass(verdict)}
-            data-plan-verdict={verdict.kind}
-            data-plan-errors={tally.errors}
-            data-plan-warnings={tally.warnings}
-          >
-            {planVerdictText(verdict)}
-          </span>
-        </h3>
-      )}
-      {heading && (
-        <p className="visually-hidden" role="status" aria-atomic="true">
-          {announced}
-        </p>
-      )}
+    <section className="plan-section" aria-label={`${plan.name} checks`} ref={section}>
+      <p className="visually-hidden" role="status" aria-atomic="true">
+        {announced}
+      </p>
       {reason !== null && <p className="plan-note plan-verdict-reason">{reason}</p>}
       {verdict.kind === "waiting" && <NotMadeChecks rows={coverage.notMade} open={true} />}
       <IssueRows
@@ -1922,6 +1897,7 @@ export function PlanChecks({
         selection={selected}
         currentRow={currentRow}
         onShow={show}
+        onShowItem={showItem}
       />
       <ul className="plan-checks">
         {listed.map(ruleRow)}
@@ -2075,7 +2051,6 @@ function ActivePlan({
           Delete plan
         </button>
       </div>
-      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} heading={true} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor
