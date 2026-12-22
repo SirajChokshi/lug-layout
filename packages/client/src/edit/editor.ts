@@ -12814,10 +12814,10 @@ export class Editor implements IEditor, IEditedWorld {
       plans > 0 ? counted(plans, "table plan", "table plans") : null,
     ].filter((part) => part !== null);
     if (held.length === 0) return null;
-    const remedy =
+    const clearFirst =
       notes + plans > 0 ? "remove them first" : "move them to another layer or delete them first";
     const last = held.pop();
-    return `holds ${held.length === 0 ? last : `${held.join(", ")} and ${last}`}; ${remedy}`;
+    return `holds ${held.length === 0 ? last : `${held.join(", ")} and ${last}`}; ${clearFirst}`;
   }
 
   private selectionLayer(members: ReadonlyArray<SelectionMember>): SelectionLayer | null {

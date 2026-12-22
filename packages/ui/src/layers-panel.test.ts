@@ -56,6 +56,13 @@ function named(name: string, how: "Enter" | "Escape"): HTMLInputElement {
   return field;
 }
 
+function offeredForRemoval(): ReadonlyArray<string> | null {
+  const select = screen.queryByLabelText("Layer to remove");
+  return select instanceof HTMLSelectElement
+    ? Array.from(select.options, (option) => option.text)
+    : null;
+}
+
 function partsLabel(): HTMLElement {
   return screen.getByRole("button", { name: /^Add new parts to/u });
 }
@@ -217,6 +224,7 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
   const { editor, layers } = services();
   const panel = (readOnly: boolean) =>
     createElement(LayersPanel, {
+      editor,
       layers,
       readOnly,
       opening: true,
@@ -240,5 +248,54 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
     readOnly: { field: false, rows: ["Parts (Parts) shown open adds"] },
     editable: false,
     steps: 0,
+it("offers no layer to remove until one can go, keeps the base layer and the last notes layer, refuses a locked layer with its reason, and removes an empty one in one undo step", () => {
+  const { editor, layers } = services();
+  const depth = editor.snapshot().history.undoDepth;
+  const { container: root } = render(
+    createElement(LayersPanel, {
+      editor,
+      layers,
+      readOnly: false,
+      opening: false,
+      open: true,
+      onOpenChange: () => undefined,
+      revealed: 0,
+    }),
+  );
+  const none = offeredForRemoval();
+  addLayer("Notes", "Labels");
+  addLayer("Parts", "Scenery");
+  const choices = offeredForRemoval();
+  click("Lock Scenery");
+  click("Remove layer");
+  const locked = root.querySelector(".layers-issue")?.textContent;
+  click("Lock Scenery");
+  click("Remove layer");
+  const removed = {
+    rows: shownRows(root),
+    steps: editor.snapshot().history.undoDepth - depth,
+    issue: root.querySelector(".layers-issue")?.textContent ?? null,
+  };
+  act(() => editor.undo(0));
+
+  expect({ none, choices, locked, removed, undone: shownRows(root) }).toEqual({
+    none: null,
+    choices: ["Scenery", "Labels", "Notes"],
+    locked: '"Scenery": is locked; unlock it before removing it',
+    removed: {
+      rows: [
+        "Labels (Notes) shown open",
+        "Notes (Notes) shown open",
+        "Parts (Parts) shown open adds",
+      ],
+      steps: 4,
+      issue: null,
+    },
+    undone: [
+      "Scenery (Parts) shown open",
+      "Labels (Notes) shown open",
+      "Notes (Notes) shown open",
+      "Parts (Parts) shown open adds",
+    ],
   });
 });
