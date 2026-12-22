@@ -462,6 +462,26 @@ it("moves the seams of a block of tables together from any corner they share, al
     { minX: WIDE / 4, minZ: DEEP + STUD_LDU, maxX: WIDE / 2, maxZ: DEEP + 4 * STUD_LDU },
   ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1 + STEP]);
 
+  const NARROW = 5 * STUD_LDU;
+  const narrowPair = [
+    table(0, 0),
+    { minX: WIDE, minZ: 0, maxX: WIDE + NARROW, maxZ: DEEP },
+    table(0, DEEP),
+    { minX: WIDE, minZ: DEEP, maxX: WIDE + NARROW, maxZ: 2 * DEEP },
+  ];
+  const narrowAlong = layoutOf(narrowPair)([WIDE - 1, DEEP - 1], [WIDE - 1, DEEP - 1 + STEP]);
+  const farBeside = layoutOf([
+    table(0, 0),
+    table(WIDE, 0),
+    { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: 4 * DEEP },
+    {
+      minX: WIDE + STEP + OFF,
+      minZ: 3 * DEEP,
+      maxX: 2 * WIDE,
+      maxZ: 4 * DEEP,
+    },
+  ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1]);
+
   expect({
     inside,
     editsAfterInside,
@@ -474,6 +494,11 @@ it("moves the seams of a block of tables together from any corner they share, al
       x: released.tables[0]?.maxX,
       z: released.tables[0]?.maxZ,
     },
+    narrowAlong: {
+      x: narrowAlong.tables[0]?.maxX,
+      z: narrowAlong.tables[0]?.maxZ,
+    },
+    farBeside: farBeside.tables[0]?.maxX,
   }).toEqual({
     inside: { stoppedAt: null, tables: block },
     editsAfterInside: 1,
@@ -511,6 +536,8 @@ it("moves the seams of a block of tables together from any corner they share, al
       ],
     },
     released: { x: WIDE + STEP, z: DEEP + STUD_LDU },
+    narrowAlong: { x: WIDE, z: DEEP + STEP },
+    farBeside: WIDE + STEP,
   });
 });
 

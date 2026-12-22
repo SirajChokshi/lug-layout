@@ -571,7 +571,9 @@ function seamRoom(
     if (table.typed) return { to: from, at: to === from ? null : table.number };
     const opposite = table.rect[FACING[side]];
     const limit =
-      side === "minX" || side === "minZ" ? opposite - GUIDE_GRID_LDU : opposite + GUIDE_GRID_LDU;
+      side === "minX" || side === "minZ"
+        ? Math.max(from, opposite - GUIDE_GRID_LDU)
+        : Math.min(from, opposite + GUIDE_GRID_LDU);
     const tooFar = side === "minX" || side === "minZ" ? moved > limit : moved < limit;
     if (tooFar) {
       moved = limit;
@@ -1059,19 +1061,19 @@ export class TableTool {
       .filter((top) => !moving.has(top.id))
       .map((top) => ({ number: top.number, rect: top.surface }));
     const others = outsiders.map((outsider) => outsider.rect);
-    const around = boundsOf(corner.tables.map((table) => table.rect));
-    const fixedBeside = (axis: Axis): LduRect[] => [
-      ...others,
-      ...corner.tables.flatMap((table) => (seamOf(table, axis) === null ? [table.rect] : [])),
-    ];
-    const wantedX = snappedEdge(
-      corner.x + x - drag.startX,
-      neighbourEdges(around, "x", fixedBeside("x")),
-    );
-    const wantedZ = snappedEdge(
-      corner.z + z - drag.startZ,
-      neighbourEdges(around, "z", fixedBeside("z")),
-    );
+    const seamEdges = (axis: Axis): number[] => {
+      const onSeam = corner.tables.flatMap((table) =>
+        seamOf(table, axis) === null ? [] : [table],
+      );
+      const along = boundsOf(onSeam.map((table) => table.rect));
+      const beside = [
+        ...others,
+        ...corner.tables.flatMap((table) => (seamOf(table, axis) === null ? [table.rect] : [])),
+      ];
+      return neighbourEdges(along, axis, beside);
+    };
+    const wantedX = snappedEdge(corner.x + x - drag.startX, seamEdges("x"));
+    const wantedZ = snappedEdge(corner.z + z - drag.startZ, seamEdges("z"));
     const roomX = seamRoom(corner.tables, "x", corner.x, wantedX);
     const roomZ = seamRoom(corner.tables, "z", corner.z, wantedZ);
     let toX = roomX.to;
