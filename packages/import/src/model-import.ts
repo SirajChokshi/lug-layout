@@ -890,12 +890,18 @@ export class ModelImportEngine {
             this.compiler.readModel(job.text, { ...identification, keptAuthored }),
             assembled.drawn,
           );
+    const deriving: { piers: Promise<ImportedPierCourses> | null } = { piers: null };
+    const pierPromise = () =>
+      (deriving.piers ??= loading.then((loads) =>
+        this.derivePiers(job, library, custom, assembled.result, loads, recordFiles, spent),
+      ));
     const announce = async (placement: BakedModel): Promise<void> => {
       const loads = await loading.catch(() => null);
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
         ...narrowed(seatedShape(keptPositions(shape, placement.keptAuthored), placement), piece),
+        pierCourses: await pierPromise(),
         lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
@@ -916,15 +922,7 @@ export class ModelImportEngine {
     const loads = await loading;
     const connectors = loadedConnectors(loads);
     const track = await this.deriveTrack(job, library, custom, spent);
-    const pierCourses = await this.derivePiers(
-      job,
-      library,
-      custom,
-      assembled.result,
-      loads,
-      recordFiles,
-      spent,
-    );
+    const pierCourses = await pierPromise();
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
