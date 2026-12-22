@@ -56,6 +56,10 @@ function named(name: string, how: "Enter" | "Escape"): HTMLInputElement {
   return field;
 }
 
+function partsLabel(): HTMLElement {
+  return screen.getByRole("button", { name: /^Add new parts to/u });
+}
+
 function addLayer(kind: string, name: string | null): void {
   click("Add a layer");
   fireEvent.click(screen.getByRole("menuitem", { name: `${kind} layer` }));
@@ -174,14 +178,16 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
     steps: editor.snapshot().history.undoDepth - depth,
   });
 
-  const label = () => screen.getByRole("button", { name: /^Add new parts to/u });
-  fireEvent.keyDown(label(), { key: "F2" });
+  fireEvent.keyDown(partsLabel(), { key: "F2" });
   const cancelled = named("Track bed", "Escape");
-  const afterEscape = { ...state(cancelled), labelFocused: document.activeElement === label() };
-  fireEvent.keyDown(label(), { key: "F2" });
+  const afterEscape = {
+    ...state(cancelled),
+    labelFocused: document.activeElement === partsLabel(),
+  };
+  fireEvent.keyDown(partsLabel(), { key: "F2" });
   const entered = named("Track bed", "Enter");
-  const afterEnter = { ...state(entered), labelFocused: document.activeElement === label() };
-  fireEvent.doubleClick(label());
+  const afterEnter = { ...state(entered), labelFocused: document.activeElement === partsLabel() };
+  fireEvent.doubleClick(partsLabel());
   const left = focusedField();
   fireEvent.change(left, { target: { value: "Scenery" } });
   act(() => left.blur());
