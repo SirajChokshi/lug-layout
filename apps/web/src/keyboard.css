@@ -763,7 +763,6 @@
   text-transform: uppercase;
 }
 
-.toolbar .placement-mode[aria-checked="true"],
 .toolbar .placement-mode[data-effective-mode="precise"] {
   border-color: var(--accent);
   background: var(--accent-soft-strong);

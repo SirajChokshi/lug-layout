@@ -197,6 +197,18 @@ footer {
   position-try-fallbacks: flip-inline;
 }
 
+@supports not (anchor-name: --tool-menu) {
+  .toolstrip .menu-list {
+    top: var(--chrome-top);
+    left: auto;
+    translate: none;
+  }
+
+  .toolstrip .view-controls .menu-list {
+    right: var(--space-4);
+  }
+}
+
 .toolstrip .tool-menu[aria-expanded="true"] {
   background: var(--surface-pressed);
 }
@@ -342,7 +354,7 @@ button.world-flag {
 
 .tool-button,
 .toolbar .tool-menu,
-.view-controls button {
+.view-controls button:not(.menu-item) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -355,7 +367,7 @@ button.world-flag {
 
 .tool-button:not(:disabled):hover,
 .toolbar .tool-menu:not(:disabled):hover,
-.view-controls button:not(:disabled):hover {
+.view-controls button:not(.menu-item, :disabled):hover {
   border-color: var(--border-control);
 }
 
@@ -363,8 +375,8 @@ button.world-flag {
 .tool-button[aria-pressed="true"]:not(:disabled):hover,
 .toolbar .tool-menu[data-active],
 .toolbar .tool-menu[data-active]:not(:disabled):hover,
-.view-controls button[aria-pressed="true"],
-.view-controls button[aria-pressed="true"]:not(:disabled):hover {
+.view-controls button[aria-pressed="true"]:not(.menu-item),
+.view-controls button[aria-pressed="true"]:not(.menu-item, :disabled):hover {
   border-color: var(--accent);
   background: var(--accent-soft-strong);
 }

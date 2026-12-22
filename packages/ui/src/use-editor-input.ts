@@ -29,9 +29,9 @@ const ARIA_ROLES: Readonly<Record<string, ControlRole>> = {
   link: "link",
   checkbox: "toggle",
   switch: "toggle",
-  menuitemcheckbox: "toggle",
+  menuitemcheckbox: "button",
   radio: "radio",
-  menuitemradio: "radio",
+  menuitemradio: "button",
   slider: "slider",
   tab: "tab",
 };

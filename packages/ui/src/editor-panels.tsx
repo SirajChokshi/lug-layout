@@ -131,7 +131,9 @@ function AnnotateMenu({
         shortcut: shortcutText(id),
         checked: active?.id === id,
         disabled: !commandEnabled(id, snapshot, play),
-        onSelect: () => onEditorAction(id, performance.now()),
+        onSelect: () => {
+          if (active?.id !== id) onEditorAction(id, performance.now());
+        },
       }))}
     />
   );
