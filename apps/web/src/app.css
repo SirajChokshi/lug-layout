@@ -206,8 +206,12 @@ footer {
   .toolstrip .menu-list {
     top: var(--chrome-top);
     left: auto;
-    right: var(--space-2);
     translate: none;
+    min-width: 0;
+  }
+
+  .toolstrip .view-controls .menu-list {
+    right: var(--space-2);
   }
 }
 
