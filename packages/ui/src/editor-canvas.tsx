@@ -229,7 +229,7 @@ export function EditorCanvas({
         }
         const x = ndcX(view, event.clientX);
         const y = ndcY(view, event.clientY);
-        void importModelFiles(editor, files).then(({ held }) => {
+        void importModelFiles(editor, files, false).then(({ held }) => {
           if (held === null || files.length !== 1) return;
           input.hover(x, y);
           editor.click(x, y, performance.now());

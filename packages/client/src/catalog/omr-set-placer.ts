@@ -69,7 +69,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "snapshot" | "chooseItem" | "beginPick"
+      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow"
     >,
   ) {}
 
@@ -89,13 +89,11 @@ export class OmrSetPlacer implements IOmrSetPlacer {
       return true;
     }
     this.set({ pending: model.file, refused: null });
-    const endPick = this.editor.beginPick();
+    const fromKeyboard = this.editor.keyboardPickNow();
     const bytes = await pinnedBytes(model);
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
-    const placed =
-      downloaded && (await this.editor.importModelFile({ name, bytes }).finally(endPick));
-    endPick();
+    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

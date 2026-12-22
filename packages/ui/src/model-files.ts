@@ -12,8 +12,12 @@ function chosenFiles(files: Iterable<File>): ChosenFile[] {
   }));
 }
 
-export function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<ImportedFiles> {
-  return editor.importModelFiles(chosenFiles(files));
+export function importModelFiles(
+  editor: IEditor,
+  files: Iterable<File>,
+  fromKeyboard = editor.keyboardPickNow(),
+): Promise<ImportedFiles> {
+  return editor.importModelFiles(chosenFiles(files), fromKeyboard);
 }
 
 export function blueBrickFile(files: Iterable<File>): File | null {

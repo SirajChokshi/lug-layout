@@ -1198,7 +1198,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
-  beginPick(): () => void;
+  keyboardPickNow(): boolean;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -1266,8 +1266,11 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementMode(mode: PlacementMode): void;
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
-  importModelFile(file: ModelFileInput): Promise<boolean>;
-  importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
+  importModelFile(file: ModelFileInput, fromKeyboard?: boolean): Promise<boolean>;
+  importModelFiles(
+    files: ReadonlyArray<ChosenFile>,
+    fromKeyboard?: boolean,
+  ): Promise<ImportedFiles>;
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
@@ -5885,16 +5888,23 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  async importModelFile(file: ModelFileInput): Promise<boolean> {
-    const imported = await this.importModelFiles([
-      { name: file.name, read: () => Promise.resolve(file.bytes) },
-    ]);
+  async importModelFile(
+    file: ModelFileInput,
+    fromKeyboard = this.keyboardPickNow(),
+  ): Promise<boolean> {
+    const imported = await this.importModelFiles(
+      [{ name: file.name, read: () => Promise.resolve(file.bytes) }],
+      fromKeyboard,
+    );
     if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
-  async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, fromKeyboard: this.pickOrigin() };
+  async importModelFiles(
+    files: ReadonlyArray<ChosenFile>,
+    fromKeyboard = this.keyboardPickNow(),
+  ): Promise<ImportedFiles> {
+    const batch: ImportBatch = { cancelled: false, fromKeyboard };
     this.importBatches.add(batch);
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
@@ -6034,7 +6044,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
-    const fromKeyboard = this.pickOrigin();
+    const fromKeyboard = this.keyboardPickNow();
     const added = await this.session.addModelFile(file, "quiet");
     if (added.kind === "added" && !this.state.readOnly)
       this.chooseItemFrom(added.item, fromKeyboard);
@@ -6042,7 +6052,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
-    const fromKeyboard = this.pickOrigin();
+    const fromKeyboard = this.keyboardPickNow();
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -6881,18 +6891,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private keyboardPicks: () => boolean = () => false;
   private heldFromKeyboard: boolean | null = null;
-  private begunPick: boolean | null = null;
 
-  beginPick(): () => void {
-    const fromKeyboard = this.pickOrigin();
-    this.begunPick = fromKeyboard;
-    return () => {
-      if (this.begunPick === fromKeyboard) this.begunPick = null;
-    };
-  }
-
-  private pickOrigin(): boolean {
-    return this.begunPick ?? this.keyboardPicks();
+  keyboardPickNow(): boolean {
+    return this.keyboardPicks();
   }
 
   private chooseItemFrom(id: string, fromKeyboard: boolean): void {
