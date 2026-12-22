@@ -41457,7 +41457,7 @@ async function blueBrickRefusal(name: string, edited: string) {
     .recent()
     .slice(reported)
     .map((entry) => entry.text.headline)
-    .filter((headline) => /world/i.test(headline));
+    .filter((headline) => /^(Opened|Deleted world|Reopened)/u.test(headline));
   return {
     opened,
     status: modelImport?.status,
@@ -41722,6 +41722,15 @@ describe("BlueBrick maps", () => {
           "<PartNumber>my-missing-shed.4</PartNumber>",
         ),
       ),
+      nothingLaid: await blueBrickRefusal(
+        "club-square-unlayable.bbm",
+        text
+          .replaceAll("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>")
+          .replaceAll(
+            /<PartNumber>(?:3001\.4|3811\.2)<\/PartNumber>/g,
+            "<PartNumber>3811.14</PartNumber>",
+          ),
+      ),
       atHundredMillion: await kept("100000000"),
       crossingReach: await kept("3355442"),
       crossingNegativeReach: await kept("-3355446"),
@@ -41748,6 +41757,7 @@ describe("BlueBrick maps", () => {
     }).toEqual({
       farShedListed: ["3811.14", "my-missing-shed.4"],
       nothingDrawn: { ...refused, reason: "nothing in the file is drawn" },
+      nothingLaid: { ...refused, reason: "nothing in the file is drawn" },
       atHundredMillion: refused,
       crossingReach: refused,
       crossingNegativeReach: refused,
