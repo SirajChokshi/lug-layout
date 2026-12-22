@@ -72,6 +72,7 @@ export interface LayoutPartsRequest {
   readonly fileName: string;
   readonly text: string;
   readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
 }
 
 export interface BlueBrickLayoutRequest {

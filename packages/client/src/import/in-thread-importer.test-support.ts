@@ -1,4 +1,5 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { contentSha256 } from "@brr/storage";
 import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
@@ -469,7 +470,7 @@ interface CompiledImport {
   readonly dropped: ReadonlySet<string>;
 }
 
-type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
+type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification" | "sourceSha256">;
 
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
@@ -579,15 +580,27 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, ldrawText(bytes), lod, job)),
+      this.cancellable(
+        contentSha256(bytes).then((sourceSha256) =>
+          this.imported(fileName, ldrawText(bytes), lod, { ...job, sourceSha256 }),
+        ),
+      ),
       fileName,
       this.recordFailure,
     );
   }
 
-  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+  importText(
+    fileName: string,
+    text: string,
+    lod: BundleLod = "standard",
+    _onPlaced?: unknown,
+    sourceSha256?: string,
+  ): Promise<ImportResult> {
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, text, lod, {})),
+      this.cancellable(
+        this.imported(fileName, text, lod, sourceSha256 === undefined ? {} : { sourceSha256 }),
+      ),
       fileName,
       this.recordFailure,
     );
@@ -690,9 +703,13 @@ export class InThreadModelImporter implements IModelImporter {
     return {};
   }
 
-  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+  async layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
     const context = await this.loader.importContext("standard");
-    const corrected = await correctedPinnedOmr(text, context.omrErrata);
+    const corrected = await correctedPinnedOmr(text, context.omrErrata, sourceSha256);
     return layoutParts(
       await this.compiler(),
       fileName,

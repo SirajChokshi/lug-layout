@@ -257,6 +257,7 @@ interface ImportOptions {
   readonly connectors?: PartConnectorSource;
   readonly studioArchive?: Uint8Array;
   readonly omrErrata?: PinnedOmrErrataFile;
+  readonly sourceSha256?: string;
 }
 
 async function importWith(
@@ -278,6 +279,7 @@ async function importWith(
     connectors,
     studioArchive,
     omrErrata: givenErrata,
+    sourceSha256,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -327,6 +329,7 @@ async function importWith(
       ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
       : null,
     omrErrata,
+    ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
     ...(piece === undefined ? {} : { piece }),
   };
   if (studioArchive !== undefined) {
@@ -1564,6 +1567,39 @@ function studioArchiveOf(model: Uint8Array): Uint8Array {
   }
   return out;
 }
+
+it("matches pinned OMR errata on the import's original bytes, not on text that lost invalid bytes", async () => {
+  const pinned = new TextEncoder().encode(
+    "0 pinned \uFFFD\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+  );
+  const copy = new Uint8Array([...pinned.slice(0, 9), 0xff, ...pinned.slice(12)]);
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const text = decoder.decode(copy);
+  expect(text).toBe(decoder.decode(pinned));
+  const sha256 = createHash("sha256").update(pinned).digest("hex");
+  const errata: ModelErratum = {
+    line: 2,
+    from: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    to: "1 4 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    summary: "Move the brick.",
+  };
+  const omrErrata = { files: { [sha256]: [errata] }, models: { [sha256]: "pinned" } };
+
+  const official = await importWith(pinnedMirror, "pinned.ldr", text, {
+    omrErrata,
+    sourceSha256: sha256,
+  });
+  expect(official.report.omrErrata).toEqual([errata]);
+
+  const copied = await importWith(pinnedMirror, "my-copy.ldr", text, {
+    omrErrata,
+    sourceSha256: createHash("sha256").update(copy).digest("hex"),
+  });
+  expect(copied.report.omrErrata).toBeUndefined();
+
+  const unknown = await importWith(pinnedMirror, "my-copy.ldr", text, { omrErrata });
+  expect(unknown.report.omrErrata).toBeUndefined();
+});
 
 it("leaves a Studio archive unpatched even when the model read from it matches a pinned OMR file", async () => {
   const model = new Uint8Array(await readFile(new URL("10016-1.mpd", omrRoot)));

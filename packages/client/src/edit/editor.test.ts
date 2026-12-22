@@ -4987,10 +4987,12 @@ class HeldImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     if (this.holds(fileName)) await this.held;
-    const read = this.drawsNothing(fileName) ? DRAWS_NOTHING : text;
-    return this.inner.importText(fileName, read, lod, onPlaced);
+    if (this.drawsNothing(fileName))
+      return this.inner.importText(fileName, DRAWS_NOTHING, lod, onPlaced);
+    return this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
   }
 
   async importStudio(
@@ -5025,8 +5027,12 @@ class HeldImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -15786,12 +15792,16 @@ class WorkerLikeImporter extends InThreadModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     this.imports++;
     const cancelled = Promise.withResolvers<never>();
     this.unfinished.add(cancelled.reject);
     try {
-      const result = await Promise.race([super.importText(fileName, text, lod), cancelled.promise]);
+      const result = await Promise.race([
+        super.importText(fileName, text, lod, onPlaced, sourceSha256),
+        cancelled.promise,
+      ]);
       if (this.placesFirst) {
         this.placements++;
         onPlaced?.(placementOf(result));
@@ -16899,8 +16909,9 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
     if (fileName !== this.failFile) return result;
     if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
     const { bake, report, studio: _studio, ...shape } = result;
@@ -16932,8 +16943,12 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -16960,8 +16975,9 @@ class FailingStudCheckImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
     if (!result.bake)
       throw new Error(`${fileName} didn't bake, so its stud check can't fail later`);
     const { bake, report, studio: _studio, ...shape } = result;
@@ -16999,8 +17015,12 @@ class FailingStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(): Promise<never> {
@@ -17529,9 +17549,13 @@ class CrashingImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
-    if (this.placesFirst) onPlaced?.(placementOf(await this.inner.importText(fileName, text, lod)));
+    if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
+    if (this.placesFirst)
+      onPlaced?.(
+        placementOf(await this.inner.importText(fileName, text, lod, onPlaced, sourceSha256)),
+      );
     await this.crashed.promise;
     this.crashedOn.push(fileName);
     this.threw.resolve();
@@ -17559,8 +17583,12 @@ class CrashingImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -17953,10 +17981,11 @@ class GatedModelImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     const { passing } = this;
     if (passing && !passing.gated.includes(fileName)) {
-      return passing.others.importText(fileName, text, lod, onPlaced);
+      return passing.others.importText(fileName, text, lod, onPlaced, sourceSha256);
     }
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
@@ -37930,8 +37959,9 @@ class StudsLandLaterImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
+    const result = await this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
     if (!result.bake) throw new Error(`${fileName} has no bake`);
     const { bake, report, studio: _studio, ...shape } = result;
     const { studCover: _studCover, ...placement } = bake;
@@ -37967,8 +37997,12 @@ class StudsLandLaterImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

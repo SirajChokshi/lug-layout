@@ -111,8 +111,13 @@ export class ImportWorkerHost {
               layoutParts(
                 compiler,
                 message.fileName,
-                (await correctedPinnedOmr(message.text, message.omrErrata ?? null))?.text ??
-                  withoutByteOrderMark(message.text),
+                (
+                  await correctedPinnedOmr(
+                    message.text,
+                    message.omrErrata ?? null,
+                    message.sourceSha256,
+                  )
+                )?.text ?? withoutByteOrderMark(message.text),
               ),
             )
             .then(

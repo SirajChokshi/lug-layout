@@ -67,7 +67,7 @@ import {
   type PieceOfFile,
   type PieceSpec,
 } from "@brr/schema/world";
-import type { LibraryImport } from "@brr/storage";
+import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
@@ -1072,7 +1072,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
     }
-    return this.importer.importText(file.name, ldrawText(file.bytes), this.lod, onPlaced);
+    return this.importer.importText(
+      file.name,
+      ldrawText(file.bytes),
+      this.lod,
+      onPlaced,
+      file.sha256,
+    );
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1132,7 +1138,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, ldrawText(bytes));
+    return this.importer.layoutParts(name, ldrawText(bytes), await contentSha256(bytes));
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

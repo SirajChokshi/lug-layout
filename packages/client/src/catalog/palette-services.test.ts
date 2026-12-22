@@ -516,9 +516,17 @@ class CountingImporter implements IModelImporter {
 
   constructor(private readonly importer: IModelImporter) {}
 
-  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+  importText(
+    name: string,
+    text: string,
+    ...rest: [
+      lod?: BundleLod,
+      onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      sourceSha256?: string,
+    ]
+  ): Promise<ImportResult> {
     this.files.push({ name, text });
-    return this.importer.importText(name, text, lod);
+    return this.importer.importText(name, text, ...rest);
   }
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
@@ -538,8 +546,12 @@ class CountingImporter implements IModelImporter {
     return this.importer.rollingDiagnostics([]);
   }
 
-  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.importer.layoutParts(name, text);
+  layoutParts(
+    name: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

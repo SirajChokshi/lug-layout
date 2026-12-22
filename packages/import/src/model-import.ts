@@ -102,6 +102,7 @@ export interface ImportJob {
   readonly piece?: ModelPiece;
   readonly recordedIdentification?: RecordedIdentification;
   readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
 }
 
 function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
@@ -763,7 +764,11 @@ export class ModelImportEngine {
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
   ): Promise<ImportResult> {
-    const corrected = await correctedPinnedOmr(source.text, source.omrErrata ?? null);
+    const corrected = await correctedPinnedOmr(
+      source.text,
+      source.omrErrata ?? null,
+      source.sourceSha256,
+    );
     const job = { ...source, text: corrected?.text ?? withoutByteOrderMark(source.text) };
     const started = this.now();
     const spent = new TimeSpent(this.now);

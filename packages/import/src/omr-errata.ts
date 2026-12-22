@@ -8,13 +8,24 @@ export interface CorrectedOmrFile {
 }
 
 const BOM_CHARACTER = "\uFEFF";
+const REPLACEMENT_CHARACTER = "\uFFFD";
 const utf8 = new TextEncoder();
+
+async function sourceIdentity(
+  text: string,
+  sourceSha256: string | undefined,
+): Promise<string | null> {
+  if (sourceSha256 !== undefined) return sourceSha256;
+  return text.includes(REPLACEMENT_CHARACTER) ? null : sha256Hex(utf8.encode(text));
+}
 
 async function pinnedErrata(
   text: string,
   pinned: PinnedOmrErrataFile,
+  sourceSha256: string | undefined,
 ): Promise<{ readonly sha256: string; readonly errata: ReadonlyArray<ModelErratum> } | null> {
-  const sha256 = await sha256Hex(utf8.encode(text));
+  const sha256 = await sourceIdentity(text, sourceSha256);
+  if (sha256 === null) return null;
   const errata = pinned.files[sha256];
   return errata === undefined ? null : { sha256, errata };
 }
@@ -44,9 +55,10 @@ export function withoutByteOrderMark(text: string): string {
 export async function correctedPinnedOmr(
   text: string,
   pinned: PinnedOmrErrataFile | null,
+  sourceSha256?: string,
 ): Promise<CorrectedOmrFile | null> {
   if (pinned === null) return null;
-  const found = await pinnedErrata(text, pinned);
+  const found = await pinnedErrata(text, pinned, sourceSha256);
   if (found === null) return null;
   return { ...found, text: withOmrErrata(withoutByteOrderMark(text), found.errata) };
 }
