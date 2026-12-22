@@ -909,6 +909,39 @@ describe("the plan scene", () => {
     expect({ near, far, back }).toEqual({ near: true, far: false, back: true });
   });
 
+  it("forgets an emptied stand-in batch, so a later mesh arrival no longer reaches it", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    backend.plan.setPlacements(0, { ...placements(0, 0, 0), owner: Uint32Array.of(1) });
+    backend.setChunk(0, { ...chunkWithStuds(0, []), owners: Uint32Array.of(1) });
+    backend.plan.prepareStandIns();
+    const plan = backend.plan;
+    const indexed = {
+      owners: plan["ownerStandIns"].size,
+      parts: plan["partStandIns"].has(0),
+    };
+    plan.deletePlacements(0);
+    backend.deleteChunk(0);
+    plan.prepareStandIns();
+    backend.settleMissingMesh(0, "detailed");
+    const after = {
+      owners: plan["ownerStandIns"].size,
+      parts: plan["partStandIns"].has(0),
+      reached: plan["waitingBatches"].length,
+    };
+    expect({ indexed, after }).toEqual({
+      indexed: { owners: 1, parts: true },
+      after: { owners: 0, parts: false, reached: 0 },
+    });
+  });
+
   it("stands in a laid part's glyph until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
