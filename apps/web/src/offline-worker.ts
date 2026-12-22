@@ -27,6 +27,8 @@ const DATA_CACHE = "brr-offline-data";
 const SHELL_CACHE = `${SHELL_PREFIX}${OFFLINE_SHELL.version}`;
 const SHELL_PAGE = "/index.html";
 const APP_ASSETS = "/assets/";
+const NETWORK_WAIT_MS = 4_000;
+const OLDER_SHELLS_KEPT = 1;
 
 const origin = location.origin;
 const shellUrls = new Set(OFFLINE_SHELL.shell.map((file) => new URL(file, origin).href));
@@ -41,15 +43,20 @@ function isData(url: string): boolean {
   return dataRoots.some((root) => url.startsWith(root));
 }
 
-function keepable(response: Response): boolean {
-  return response.ok || response.type === "opaque";
+function keptRead(url: string): Promise<Response> {
+  return fetch(url, { mode: "cors", credentials: "omit" }).catch(() =>
+    fetch(url, { mode: "no-cors", credentials: "omit" }),
+  );
 }
 
 function readable(request: Request): Promise<Response> {
-  if (request.mode !== "no-cors") return fetch(request);
-  return fetch(request.url, { mode: "cors", credentials: request.credentials }).catch(() =>
-    fetch(request),
-  );
+  return request.mode === "no-cors" ? keptRead(request.url) : fetch(request);
+}
+
+async function keptFile(cacheName: string, url: string): Promise<Response | undefined> {
+  const kept = await (await caches.open(cacheName)).match(url);
+  if (kept !== undefined || cacheName !== SHELL_CACHE) return kept;
+  return caches.match(url);
 }
 
 async function cacheFirst(
@@ -58,21 +65,38 @@ async function cacheFirst(
   event: LifetimeEvent,
 ): Promise<Response> {
   const cache = await caches.open(cacheName);
-  const kept = await cache.match(request.url);
+  const kept = await keptFile(cacheName, request.url);
   if (kept !== undefined) return kept;
   const response = await readable(request);
-  if (keepable(response))
-    event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
+  if (response.ok) event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
   return response;
 }
 
+function withinNetworkWait(network: Promise<Response>): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("no network answer")), NETWORK_WAIT_MS);
+    network.then(
+      (response) => {
+        clearTimeout(timer);
+        resolve(response);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function shellFirstOffline(request: Request): Promise<Response> {
+  const network = fetch(request);
+  network.catch(() => undefined);
+  const kept = await keptFile(SHELL_CACHE, shellPage);
+  if (kept === undefined) return network;
+  if (!navigator.onLine) return kept;
   try {
-    return await fetch(request);
-  } catch (error) {
-    const cache = await caches.open(SHELL_CACHE);
-    const kept = await cache.match(shellPage);
-    if (kept === undefined) throw error;
+    return await withinNetworkWait(network);
+  } catch {
     return kept;
   }
 }
@@ -83,10 +107,9 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
   await Promise.all(
     data.map(async (url) => {
       if ((await cache.match(url)) !== undefined) return;
-      const response = await fetch(url, { mode: "cors", credentials: "same-origin" }).catch(() =>
-        fetch(url, { mode: "no-cors", credentials: "same-origin" }),
-      );
-      if (keepable(response)) await cache.put(url, response);
+      const sameOrigin = new URL(url).origin === origin;
+      const response = sameOrigin ? await fetch(url) : await keptRead(url);
+      if (response.ok) await cache.put(url, response);
     }),
   ).catch(() => undefined);
 }
@@ -115,6 +138,7 @@ addEventListener("activate", (event) => {
         Promise.all(
           names
             .filter((name) => name.startsWith(SHELL_PREFIX) && name !== SHELL_CACHE)
+            .slice(0, -OLDER_SHELLS_KEPT)
             .map((name) => caches.delete(name)),
         ),
       )
