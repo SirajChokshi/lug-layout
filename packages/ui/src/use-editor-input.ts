@@ -209,20 +209,22 @@ function replayed(event: Event): Event {
       bubbles: event.bubbles,
       cancelable: event.cancelable,
       composed: event.composed,
-      dataTransfer: event.dataTransfer,
+      dataTransfer: keptTransfer(event.dataTransfer),
       clientX: event.clientX,
       clientY: event.clientY,
     });
   }
-  if (event instanceof ClipboardEvent) {
-    return new ClipboardEvent(event.type, {
-      bubbles: event.bubbles,
-      cancelable: event.cancelable,
-      composed: event.composed,
-      clipboardData: event.clipboardData,
-    });
-  }
   return new Event(event.type, { bubbles: event.bubbles, cancelable: event.cancelable });
+}
+
+function keptTransfer(transfer: DataTransfer | null): DataTransfer | null {
+  if (transfer === null) return null;
+  const kept = new DataTransfer();
+  for (const file of transfer.files) kept.items.add(file);
+  for (const type of transfer.types) {
+    if (type !== "Files") kept.setData(type, transfer.getData(type));
+  }
+  return kept;
 }
 
 interface HeldEvent {
@@ -281,7 +283,6 @@ class EditHandoff {
     }
     if (!this.input.followingOtherTab()) return;
     if (event.target instanceof Element && event.target.closest(".editor") === null) return;
-    if (event.type === "paste" && isTyping(event.target)) return;
     this.begin(event, false);
   };
 
@@ -362,7 +363,6 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     for (const type of POINTER_EVENTS) window.addEventListener(type, handoff.pointer, held);
     window.addEventListener("keydown", onHandoffKey, held);
     window.addEventListener("drop", handoff.transfer, held);
-    window.addEventListener("paste", handoff.transfer, held);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
@@ -376,7 +376,6 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       for (const type of POINTER_EVENTS) window.removeEventListener(type, handoff.pointer, held);
       window.removeEventListener("keydown", onHandoffKey, held);
       window.removeEventListener("drop", handoff.transfer, held);
-      window.removeEventListener("paste", handoff.transfer, held);
       document.removeEventListener("pointerdown", origins.pressStart, true);
       document.removeEventListener("pointerup", origins.pressEnd, true);
       document.removeEventListener("pointercancel", origins.pressEnd, true);
