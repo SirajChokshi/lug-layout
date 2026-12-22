@@ -131,30 +131,29 @@ function clearOf(
   }, null);
 }
 
-function covered(box: LduRect, rooms: ReadonlyArray<LduRect>): boolean {
-  const inside = rooms.filter((room) => sharedArea(room, box) > 0);
-  const xs = [...new Set([box.minX, box.maxX, ...inside.flatMap((r) => [r.minX, r.maxX])])]
-    .filter((x) => x >= box.minX && x <= box.maxX)
-    .toSorted((a, b) => a - b);
-  const zs = [...new Set([box.minZ, box.maxZ, ...inside.flatMap((r) => [r.minZ, r.maxZ])])]
-    .filter((z) => z >= box.minZ && z <= box.maxZ)
-    .toSorted((a, b) => a - b);
-  for (let i = 0; i + 1 < xs.length; i++) {
-    for (let j = 0; j + 1 < zs.length; j++) {
-      const x = ((xs[i] ?? 0) + (xs[i + 1] ?? 0)) / 2;
-      const z = ((zs[j] ?? 0) + (zs[j + 1] ?? 0)) / 2;
-      if (!inside.some((r) => r.minX <= x && x <= r.maxX && r.minZ <= z && z <= r.maxZ)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 function edgesWithin(min: number, max: number, edges: ReadonlyArray<number>): number[] {
   return [...new Set([min, max, ...edges.filter((edge) => edge > min && edge < max)])].toSorted(
     (a, b) => a - b,
   );
+}
+
+function roomCells(
+  xs: ReadonlyArray<number>,
+  zs: ReadonlyArray<number>,
+  rooms: ReadonlyArray<LduRect>,
+): Uint8Array {
+  const nz = zs.length - 1;
+  const open = new Uint8Array((xs.length - 1) * nz);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const x = ((xs[i] ?? 0) + (xs[i + 1] ?? 0)) / 2;
+    for (let j = 0; j < nz; j++) {
+      const z = ((zs[j] ?? 0) + (zs[j + 1] ?? 0)) / 2;
+      if (rooms.some((r) => r.minX <= x && x <= r.maxX && r.minZ <= z && z <= r.maxZ)) {
+        open[i * nz + j] = 1;
+      }
+    }
+  }
+  return open;
 }
 
 function insideRooms(
@@ -163,7 +162,7 @@ function insideRooms(
   surface: LduRect,
   rooms: ReadonlyArray<LduRect>,
 ): LduRect | null {
-  if (rooms.length === 0 || covered(fitted, rooms)) return fitted;
+  if (rooms.length === 0) return fitted;
   if (!rooms.some((room) => sharedArea(room, surface) > 0)) return fitted;
   const xs = edgesWithin(
     fitted.minX,
@@ -175,20 +174,31 @@ function insideRooms(
     fitted.maxZ,
     rooms.flatMap((r) => [r.minZ, r.maxZ]),
   );
+  const nz = zs.length - 1;
+  const open = roomCells(xs, zs, rooms);
+  if (open.every((cell) => cell === 1)) return fitted;
   let best: LduRect | null = null;
-  for (let a = 0; a < xs.length; a++) {
+  for (let a = 0; a + 1 < xs.length; a++) {
+    const strip = new Uint8Array(nz).fill(1);
     for (let b = a + 1; b < xs.length; b++) {
-      for (let c = 0; c < zs.length; c++) {
-        for (let d = c + 1; d < zs.length; d++) {
-          const box = { minX: xs[a] ?? 0, maxX: xs[b] ?? 0, minZ: zs[c] ?? 0, maxZ: zs[d] ?? 0 };
-          if (sharedArea(box, surface) === 0 || !covered(box, rooms)) continue;
-          if (best === null) {
-            best = box;
-            continue;
-          }
-          const kept = sharedArea(box, held) - sharedArea(best, held);
-          if (kept > 0 || (kept === 0 && areaOf(box) > areaOf(best))) best = box;
+      for (let j = 0; j < nz; j++) strip[j] = (strip[j] ?? 0) & (open[(b - 1) * nz + j] ?? 0);
+      let c = 0;
+      while (c < nz) {
+        if (strip[c] !== 1) {
+          c++;
+          continue;
         }
+        let d = c;
+        while (d < nz && strip[d] === 1) d++;
+        const box = { minX: xs[a] ?? 0, maxX: xs[b] ?? 0, minZ: zs[c] ?? 0, maxZ: zs[d] ?? 0 };
+        c = d;
+        if (sharedArea(box, surface) === 0) continue;
+        if (best === null) {
+          best = box;
+          continue;
+        }
+        const kept = sharedArea(box, held) - sharedArea(best, held);
+        if (kept > 0 || (kept === 0 && areaOf(box) > areaOf(best))) best = box;
       }
     }
   }
