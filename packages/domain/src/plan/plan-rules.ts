@@ -66,6 +66,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import { deferMessage } from "./deferred-issue-text.ts";
 
 export type PlanRuleId =
   | "footprint"
@@ -1755,10 +1756,11 @@ function seamIssue(
   subject: string,
   crosses: (seam: number) => boolean,
   clause: SeamClause,
+  deferMoves = false,
 ): PlanIssue | null {
   const { edges, pairs, sides } = ctx.seams;
   const crossed: string[] = [];
-  const clauses: string[] = [];
+  const at: Array<readonly [number, SeamSides]> = [];
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (!crosses(seam)) continue;
     const index = edges[seam + SEAM_PAIR] ?? -1;
@@ -1766,18 +1768,21 @@ function seamIssue(
     const side = sides[index];
     if (pair === undefined || side === undefined || crossed.includes(pair)) continue;
     crossed.push(pair);
-    clauses.push(clause(seam, side));
+    at.push([seam, side]);
   }
   if (crossed.length === 0) return null;
-  const moves =
-    clauses.length === 1
-      ? sentence(clauses[0] ?? "")
-      : clauses.map((text, i) => `Between ${crossed[i] ?? ""}, ${text}.`).join(" ");
-  return issue(
-    rule,
-    [key],
-    `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements. ${moves} ${ONE_TOP_HINT}`,
-  );
+  const headline = `${subject} stands across the seam between tables ${crossed.join("; ")}; a seam must fall between placements.`;
+  const moves = () => {
+    const clauses = at.map(([seam, side]) => clause(seam, side));
+    const text =
+      clauses.length === 1
+        ? sentence(clauses[0] ?? "")
+        : clauses.map((one, i) => `Between ${crossed[i] ?? ""}, ${one}.`).join(" ");
+    return `${headline} ${text} ${ONE_TOP_HINT}`;
+  };
+  return deferMoves
+    ? deferMessage(issue(rule, [key], headline), moves)
+    : issue(rule, [key], moves());
 }
 
 function outlineSeamIssue(
@@ -1786,6 +1791,7 @@ function outlineSeamIssue(
   subject: string,
   outlines: ReadonlyArray<TrackOutline>,
   body: MovingBody,
+  deferMoves = false,
 ): PlanIssue | null {
   const { edges } = ctx.seams;
   return seamIssue(
@@ -1795,6 +1801,7 @@ function outlineSeamIssue(
     subject,
     (seam) => outlines.some((outline) => outlineCrossesSeam(edges, seam, outline)),
     (seam, sides) => seamMoveClause(ctx, seam, body, sides),
+    deferMoves,
   );
 }
 
@@ -1839,10 +1846,6 @@ function outlineOffTableIssue(
   );
 }
 
-function carriedTrackSubject(label: string): string {
-  return `Track carried by ${label}`;
-}
-
 function bodyRect(bodyBox: Float64Array): LduRect {
   return {
     minX: bodyBox[BOX_MIN_X] ?? Number.NaN,
@@ -1881,8 +1884,7 @@ function footingRects(
 const NO_OUTLINES: ReadonlyArray<TrackOutline> = [];
 
 function standingFloats(standing: Standing | null): Float64Array | null {
-  if (standing === null) return null;
-  return Float64Array.from(standing.rects.flatMap((r) => [r.minX, r.minZ, r.maxX, r.maxZ]));
+  return standing === null ? null : rectEdges(standing.rects);
 }
 
 function standingOf(
@@ -1929,11 +1931,8 @@ export function laidTrackSeamIssue(
   placement: PlanPlacement,
   outline: TrackOutline,
 ): PlanIssue | null {
-  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], {
-    outlines: placement.run ?? [outline],
-    footing: null,
-    keepsConnections: null,
-  });
+  const body = { outlines: placement.run ?? [outline], footing: null, keepsConnections: null };
+  return outlineSeamIssue(ctx, placement.key, placement.label, [outline], body, true);
 }
 
 function unheldReason(placement: PlanPlacement): string | null {
@@ -2001,7 +2000,7 @@ export function placementIssues(
       const track =
         carried === null
           ? null
-          : outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines);
+          : outlineOffTableIssue(ctx, key, `Track carried by ${label}`, carried.outlines);
       if (track) out.push(track);
     }
   }
@@ -2020,7 +2019,7 @@ export function placementIssues(
       if (crossing) out.push(crossing);
     }
     if (carried !== null) {
-      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
+      const crossing = outlineSeamIssue(ctx, key, `Track carried by ${label}`, carried.outlines, {
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,

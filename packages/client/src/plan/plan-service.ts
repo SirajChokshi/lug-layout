@@ -17,6 +17,8 @@ import {
   lowestFreeTableNumber,
   isolatedLoops,
   markedEnds,
+  messagesPending,
+  settleMessages,
   reachBands,
   mmRectFromWorld,
   mmRectInWorld,
@@ -202,6 +204,8 @@ export interface IPlanService {
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
+  issueTextVersion(): number;
+  subscribeIssueText(listener: () => void): () => void;
   sandboxCount(): number;
   sandboxIssues(): ReadonlyArray<PlanIssue>;
   placementCount(): number;
@@ -483,6 +487,23 @@ function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion
   return true;
 }
 
+const MOVES_IDLE_WAIT_MS = 1_000;
+const MOVES_SLICE_MS = 4;
+
+function whenIdle(run: (hasTime: () => boolean) => void): void {
+  const slice = (remainingMs: () => number): void => {
+    const started = performance.now();
+    run(() => remainingMs() > 0 || performance.now() - started < MOVES_SLICE_MS);
+  };
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback((deadline) => slice(() => deadline.timeRemaining()), {
+      timeout: MOVES_IDLE_WAIT_MS,
+    });
+  } else {
+    setTimeout(() => slice(() => 0), 0);
+  }
+}
+
 const worded = new WeakMap<ReadonlyArray<PlanIssue>, ReadonlyArray<PlanIssue>>();
 
 function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue> {
@@ -500,6 +521,7 @@ function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue
 @injectable()
 export class PlanService implements IPlanService {
   private readonly listeners = new Set<() => void>();
+  private readonly textListeners = new Set<() => void>();
   private readonly editListeners = new Set<(change: PlanChange) => void>();
   private readonly deliver = (listener: () => void): void => listener();
   private readonly evaluation = new PlanEvaluation();
@@ -520,6 +542,8 @@ export class PlanService implements IPlanService {
   private topY = 0;
   private reach = false;
   private changes = 0;
+  private textChanges = 0;
+  private movesQueued = false;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
@@ -701,9 +725,34 @@ export class PlanService implements IPlanService {
     return this.evaluation.issueVersion(this.indexOf(planId));
   }
 
+  issueTextVersion(): number {
+    return this.textChanges;
+  }
+
+  subscribeIssueText(listener: () => void): () => void {
+    this.textListeners.add(listener);
+    return () => this.textListeners.delete(listener);
+  }
+
+  private settleMovesWhenIdle(): void {
+    if (this.movesQueued || !messagesPending()) return;
+    this.movesQueued = true;
+    whenIdle((hasTime) => {
+      this.movesQueued = false;
+      settleMessages(hasTime);
+      this.textChanges++;
+      this.textListeners.forEach(this.deliver);
+      this.settleMovesWhenIdle();
+    });
+  }
+
   issues(planId: string): ReadonlyArray<PlanIssue> {
     const index = this.indexOf(planId);
-    if (!this.evaluation.unchecked()) return wordedIssues(this.evaluation.issues(index));
+    if (!this.evaluation.unchecked()) {
+      const issues = wordedIssues(this.evaluation.issues(index));
+      this.settleMovesWhenIdle();
+      return issues;
+    }
     const at = this.evaluation.issueVersion(index);
     const cached = this.uncheckedIssues.get(planId);
     if (cached && cached.at === at) return cached.issues;
@@ -772,6 +821,7 @@ export class PlanService implements IPlanService {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (evaluation.regionsInOf(row) === 0) sandboxPlacements.push(rows.keyOf(row));
     }
+    this.settleMovesWhenIdle();
     return { plans: this.regions, checks, placements, sandboxPlacements, tableTopY: this.topY };
   }
 

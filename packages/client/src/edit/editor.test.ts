@@ -306,6 +306,7 @@ import {
   LAYOUT_IMPORTS,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  messageSoFar,
   TRACK_SEGMENT,
   WRITE_ADD,
   type PlanDelta,
@@ -42235,7 +42236,7 @@ const AFTER_OVAL_SEAM: LduRect = {
 };
 const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
 
-it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
+it("judges a seam move for a selection of both loops of a double oval as one body, showing each seam row without its move until the plan export reads it and the panel fills in that same move at idle: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(BEFORE_OVAL_SEAM);
@@ -42248,16 +42249,31 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     .filter(([z]) => z < 0)
     .toReversed();
   if (!inner || !outer) throw new Error("the double oval has no two straight sides");
+  const seamRows = () => plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
+  const shownMoves = () =>
+    seamRows().map((issue) => SEAM_MOVE.exec(messageSoFar(issue))?.[0] ?? null);
+  const exportedMoves = () =>
+    (
+      JSON.parse(JSON.stringify(plans.materialize())) as ReturnType<typeof plans.materialize>
+    ).checks[0]?.issues
+      .filter((issue) => issue.rule === "trackSeam")
+      .map((issue) => SEAM_MOVE.exec(issue.message)?.[0] ?? null);
   const seamMove = () => {
-    const rows = plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
+    const rows = seamRows();
     const move = SEAM_MOVE.exec(rows[0]?.message ?? "");
     return { rows: rows.length, studs: Number(move?.[1] ?? 0), toward: move?.[2] ?? null };
   };
+  const shownOnLaying = shownMoves();
   backend.aim(...outer[1]);
   editor.selectTrackPath(0, 0, "run");
   const outerAlone = seamMove();
   backend.aim(...inner[1]);
   editor.selectTrackPath(0, 0, "network");
+  const shownOnSelecting = shownMoves();
+  const exported = exportedMoves();
+  const textVersion = plans.issueTextVersion();
+  await vi.waitFor(() => expect(plans.issueTextVersion()).toBeGreaterThan(textVersion));
+  await vi.waitFor(() => expect(shownMoves()).toEqual(exported));
   const bothLoops = seamMove();
   editor.moveSelectionBy(bothLoops.studs * STUD, 0, 0);
   const acrossAfterFollowing = plans
@@ -42266,6 +42282,11 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     .map((issue) => issue.message.split(" stands")[0]);
 
   expect(outerAlone).toEqual({ rows: 4, studs: 16, toward: "Table 2" });
+  expect({ shownOnLaying, shownOnSelecting, exported }).toEqual({
+    shownOnLaying: [null, null, null, null],
+    shownOnSelecting: [null, null, null, null],
+    exported: Array.from({ length: 4 }, () => 'Move 48 studs toward "Table 2"'),
+  });
   expect({ bothLoops, acrossAfterFollowing }).toEqual({
     bothLoops: { rows: 4, studs: 48, toward: "Table 2" },
     acrossAfterFollowing: [],

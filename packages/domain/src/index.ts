@@ -322,6 +322,7 @@ export {
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
+export { messagesPending, messageSoFar, settleMessages } from "./plan/deferred-issue-text.ts";
 export type { ElementsDescriber, RealElementsDescription } from "./plan/real-element-issues.ts";
 export { IdTable, NO_ID } from "./id-table.ts";
 export {

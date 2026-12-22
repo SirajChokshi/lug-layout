@@ -1,11 +1,13 @@
 import {
   issueTally,
   issueTallyText,
+  messageSoFar,
   planCoverage,
   type IPlanService,
   type IssueTally,
   type PlanRuleId,
 } from "@brr/client";
+import { useIssueTextVersion } from "./use-plan-version.ts";
 
 export type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
@@ -32,6 +34,7 @@ export function PlanCheckRows({
   readonly planId: string;
   readonly rules: ReadonlyArray<CheckedRule>;
 }) {
+  useIssueTextVersion(plans);
   const flagged = planCoverage(plans, planId).rules.filter(
     (row) => row.issues.length > 0 && rules.includes(row.rule),
   );
@@ -51,7 +54,7 @@ export function PlanCheckRows({
             <ul className="plan-issues">
               {issues.map((issue, i) => (
                 <li key={i} data-rule={issue.rule} data-severity={issue.severity}>
-                  <span className="plan-issue">{issue.message}</span>
+                  <span className="plan-issue">{messageSoFar(issue)}</span>
                 </li>
               ))}
             </ul>

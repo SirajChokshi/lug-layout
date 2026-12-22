@@ -10,6 +10,13 @@ export function usePlanVersion(plans: IPlanService | null): number {
   );
 }
 
+export function useIssueTextVersion(plans: IPlanService): number {
+  return useSyncExternalStore(
+    (listener) => plans.subscribeIssueText(listener),
+    () => plans.issueTextVersion(),
+  );
+}
+
 export function useActivePlan(plans: IPlanService | null): PlanRegion | null {
   usePlanVersion(plans);
   if (!plans) return null;

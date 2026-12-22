@@ -186,6 +186,7 @@ export {
   loopKey,
   lowestFreePlanName,
   lowestFreeTableNumber,
+  messageSoFar,
   placedTableCounts,
   placementKeyText,
   planPointText,

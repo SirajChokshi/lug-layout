@@ -18,6 +18,7 @@ import {
   notMadeReach,
   notMadeSummary,
   placedTableCounts,
+  messageSoFar,
   placementKeyText,
   planCoverage,
   planPointText,
@@ -72,7 +73,7 @@ import { downloadBlob } from "./download.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { PLAN_RULES_ID } from "./plan-rules-id.ts";
-import { usePlanVersion } from "./use-plan-version.ts";
+import { useIssueTextVersion, usePlanVersion } from "./use-plan-version.ts";
 import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
@@ -1160,7 +1161,7 @@ function IssueRow({
   const current = coversExactly(selected, issue.placements);
   const text = (
     <>
-      <SeverityTag severity={issue.severity} /> {issue.message}
+      <SeverityTag severity={issue.severity} /> {messageSoFar(issue)}
     </>
   );
   return (
@@ -1670,6 +1671,7 @@ function PlanChecks({
   readonly plan: PlanRegion;
 }) {
   const planId = plan.id;
+  useIssueTextVersion(plans);
   const coverage = planCoverage(plans, planId);
   const { verdict } = coverage;
   const tally = planTally(plans, planId);
