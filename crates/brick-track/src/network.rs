@@ -927,6 +927,57 @@ mod tests {
     }
 
     #[test]
+    fn every_spot_the_miss_rule_admits_is_found_and_none_a_brick_past_it() {
+        let held = held_from(&laid(Pose16::IDENTITY, &[STRAIGHT[0], CURVE[1]]));
+        let reach = NEAR_MISS_STUDS as i64;
+        let rise = i64::from(BRICK_LDU / PLATE_LDU);
+        for end in 0..held.len() {
+            let key = held
+                .placed(end, LatticePose::new(0, 0, 0, QuarterTurn::R0))
+                .unwrap();
+            let heading = i64::from(key.heading);
+            for along in -reach..=reach {
+                for aside in -reach..=reach {
+                    for plates in [-rise - 1, -rise, 0, rise, rise + 1] {
+                        if (along, aside, plates) == (0, 0, 0) {
+                            continue;
+                        }
+                        let mut step = [0i128; COEFFICIENTS];
+                        step[REAL_AXIS] = i128::from(along);
+                        step[QUARTER_AXIS] = i128::from(aside);
+                        let open = EndPose {
+                            pose: WidePose {
+                                position: add(&key.position, &rotate(&step, heading)),
+                                heading: heading + HALF_TURN,
+                            },
+                            y_plates: key.y_plates + plates as i32,
+                            frame: WORLD_FRAME,
+                        };
+                        let mut network = TrackNetwork::new();
+                        network
+                            .insert(Member { owner: 5, piece: 0 }, 0, &[open])
+                            .unwrap();
+                        let expected = (plates.abs() <= rise).then_some((
+                            5,
+                            EndGap {
+                                along,
+                                aside,
+                                plates,
+                            },
+                        ));
+                        assert_eq!(
+                            network.nearest_miss(&key, None),
+                            expected,
+                            "held end {end} at {along} along, {aside} aside, {plates} plates"
+                        );
+                        assert_eq!(scanned_miss(&network, &key, None), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_held_end_at_the_seam_joins_its_neighbour_or_names_how_far_it_misses() {
         let mut network = TrackNetwork::new();
         let first = laid(Pose16::IDENTITY, &STRAIGHT);
