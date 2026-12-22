@@ -771,15 +771,37 @@ fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
                 "key": "drawn",
                 "name": "drawn.ldr",
                 "notes": ["Modified from LDraw."],
-                "parts": [{
-                    "color": 1,
-                    "reference": "parts/3023.dat",
-                    "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-                }],
+                "parts": [
+                    {
+                        "color": 1,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 150994944,
+                        "reference": "ldraw:s-3001s01",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 24, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 33688074,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 48, 0, 0, 1, 0],
+                    },
+                ],
                 "source": null,
                 "inline": [],
             },
         ],
+        "colours": [{
+            "code": 150994944,
+            "name": "My Glass",
+            "rgb": [64, 160, 224],
+            "alpha": 96,
+            "edge": [32, 48, 64],
+            "finish": null,
+            "luminance": null,
+            "material": null,
+        }],
     });
     let mut compiler = inputs.compiler();
     let written = compiler.call(

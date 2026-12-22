@@ -1,11 +1,19 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{cos, sin};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use brick_math::zeta16;
 
-use crate::ldraw::{normalize_reference, parse, rereferenced_subfile_line, Line};
+use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
+use crate::ldraw::{normalize_reference, parse, parse_color, rereferenced_subfile_line, Line};
+
+const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
+const FIRST_HEX_COLOUR: u32 = 0x0100_0000;
+const FIRST_EXPORTED_COLOUR: u32 = 5000;
+const OPAQUE: u8 = 255;
+const UNRESOLVED_LIBRARY_ID: &str = "ldraw:";
+const SUBDIRECTORIES: [&str; 3] = ["s", "48", "8"];
 
 pub const INHERITED_COLOR: u32 = 16;
 const LINE_END: &str = "\r\n";
@@ -110,6 +118,19 @@ pub struct LayoutFile {
     pub notes: Vec<String>,
     pub groups: Vec<Group>,
     pub models: Vec<Model>,
+    pub colours: Vec<DefinedColour>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefinedColour {
+    pub code: u32,
+    pub name: String,
+    pub rgb: [u8; 3],
+    pub alpha: u8,
+    pub edge: [u8; 3],
+    pub finish: Option<Finish>,
+    pub luminance: Option<u8>,
+    pub material: Option<Material>,
 }
 
 pub fn lattice_matrix(pose: &LatticePose) -> Result<Affine, String> {
@@ -233,6 +254,169 @@ pub fn ldraw_number(value: f64) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+fn colour_text(code: u32) -> String {
+    if code >= FIRST_HEX_COLOUR {
+        format!("0x{code:X}")
+    } else {
+        code.to_string()
+    }
+}
+
+fn hex(rgb: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+}
+
+fn colour_name(name: &str) -> String {
+    let joined = name.split_whitespace().collect::<Vec<_>>().join("_");
+    if joined.is_empty() {
+        "Layout_Colour".to_owned()
+    } else {
+        joined
+    }
+}
+
+fn colour_definition(colour: &DefinedColour, code: u32) -> Result<String, String> {
+    let mut line = format!(
+        "0 !COLOUR {} CODE {} VALUE {} EDGE {}",
+        colour_name(&colour.name),
+        code,
+        hex(colour.rgb),
+        hex(colour.edge)
+    );
+    if colour.alpha != OPAQUE {
+        line.push_str(&format!(" ALPHA {}", colour.alpha));
+    }
+    if let Some(finish) = colour.finish {
+        let keyword = match finish {
+            Finish::Chrome => "CHROME",
+            Finish::Pearlescent => "PEARLESCENT",
+            Finish::Rubber => "RUBBER",
+            Finish::MatteMetallic => "MATTE_METALLIC",
+            Finish::Metal => "METAL",
+        };
+        line.push(' ');
+        line.push_str(keyword);
+    }
+    if let Some(luminance) = colour.luminance {
+        line.push_str(&format!(" LUMINANCE {luminance}"));
+    }
+    if let Some(material) = &colour.material {
+        line.push_str(" MATERIAL ");
+        match &material.kind {
+            MaterialKind::Fabric(fabric) => {
+                line.push_str(&format!("FABRIC {}", colour_name(fabric)))
+            }
+            MaterialKind::Glitter | MaterialKind::Speckle => {
+                line.push_str(if material.kind == MaterialKind::Glitter {
+                    "GLITTER"
+                } else {
+                    "SPECKLE"
+                });
+                if let Some(rgb) = material.rgb {
+                    line.push_str(&format!(" VALUE {}", hex(rgb)));
+                }
+                if let Some(alpha) = material.alpha {
+                    line.push_str(&format!(" ALPHA {alpha}"));
+                }
+                if let Some(luminance) = material.luminance {
+                    line.push_str(&format!(" LUMINANCE {luminance}"));
+                }
+                for (key, value) in [
+                    ("FRACTION", material.fraction),
+                    ("VFRACTION", material.vfraction),
+                    ("SIZE", material.size),
+                    ("MINSIZE", material.min_size),
+                    ("MAXSIZE", material.max_size),
+                ] {
+                    if let Some(value) = value {
+                        line.push_str(&format!(" {key} {}", ldraw_number(value)?));
+                    }
+                }
+            }
+        }
+    }
+    Ok(line)
+}
+
+struct Colours {
+    exported: HashMap<u32, u32>,
+    definitions: HashMap<u32, String>,
+}
+
+fn used_colour_codes(layout: &LayoutFile) -> HashSet<u32> {
+    let mut used: HashSet<u32> = HashSet::new();
+    for model in &layout.models {
+        let source = match &model.body {
+            ModelBody::Original { text } => Some(text.as_str()),
+            ModelBody::Drawn { parts, source, .. } => {
+                used.extend(parts.iter().map(|part| part.color));
+                source.as_deref()
+            }
+        };
+        for line in source.map(source_lines).unwrap_or_default() {
+            if let Some(colour) = parse_colour_definition(line) {
+                used.insert(colour.code);
+            }
+            used.extend(line_colour(line));
+        }
+    }
+    for group in &layout.groups {
+        used.extend(group.placements.iter().map(|placement| placement.color));
+    }
+    used
+}
+
+impl Colours {
+    fn of(layout: &LayoutFile) -> Result<Colours, String> {
+        let used = used_colour_codes(layout);
+        let mut next = FIRST_EXPORTED_COLOUR;
+        let mut exported = HashMap::new();
+        let mut definitions = HashMap::new();
+        let mut names = HashSet::new();
+        for colour in &layout.colours {
+            while used.contains(&next) {
+                next += 1;
+            }
+            let code = next;
+            next += 1;
+            let mut named = colour.clone();
+            let base = colour_name(&colour.name);
+            let mut n = 1;
+            while !names.insert(colour_name(&named.name)) {
+                named.name = format!("{base}_{n}");
+                n += 1;
+            }
+            definitions.insert(code, colour_definition(&named, code)?);
+            exported.insert(colour.code, code);
+        }
+        Ok(Colours {
+            exported,
+            definitions,
+        })
+    }
+
+    fn code(&self, code: u32) -> Result<u32, String> {
+        if let Some(&exported) = self.exported.get(&code) {
+            return Ok(exported);
+        }
+        if code >= FIRST_HEX_COLOUR && !DIRECT_COLOURS.contains(&code) {
+            return Err(format!("colour {code} has no LDraw definition"));
+        }
+        Ok(code)
+    }
+
+    fn definitions_for(&self, codes: impl IntoIterator<Item = u32>) -> Vec<String> {
+        let wanted: BTreeSet<u32> = codes
+            .into_iter()
+            .filter_map(|code| self.exported.get(&code).copied())
+            .collect();
+        wanted
+            .into_iter()
+            .filter_map(|code| self.definitions.get(&code).cloned())
+            .collect()
+    }
+}
+
 fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, String> {
     let m = y_up.ldraw_to_y_up().m;
     let numbers = [
@@ -245,13 +429,76 @@ fn part_line(color: u32, y_up: &Affine, reference: &str) -> Result<String, Strin
     if reference.is_empty() {
         return Err("an LDraw placement names no file".to_owned());
     }
-    Ok(format!("1 {color} {} {reference}", numbers.join(" ")))
+    Ok(format!(
+        "1 {} {} {reference}",
+        colour_text(color),
+        numbers.join(" ")
+    ))
 }
 
 pub fn library_reference(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let inside = path.strip_prefix(LIBRARY_PART_DIRECTORY).unwrap_or(&path);
     inside.replace('/', "\\")
+}
+
+fn library_id(reference: &str) -> String {
+    let normal = normalize_reference(reference);
+    let inside = normal
+        .strip_prefix(LIBRARY_PART_DIRECTORY)
+        .or_else(|| normal.strip_prefix("p/"))
+        .unwrap_or(&normal);
+    inside
+        .strip_suffix(PART_EXTENSION)
+        .unwrap_or(inside)
+        .replace('/', "-")
+}
+
+struct LibraryIds {
+    known: HashMap<String, String>,
+}
+
+impl LibraryIds {
+    fn of(layout: &LayoutFile, library: &[String]) -> LibraryIds {
+        let mut known = HashMap::new();
+        let mut note = |reference: &str| {
+            let resolved = library_reference(reference);
+            let id = library_id(&resolved);
+            if !id.is_empty() {
+                known.entry(id).or_insert(resolved);
+            }
+        };
+        for path in library {
+            note(path);
+        }
+        for model in &layout.models {
+            let source = match &model.body {
+                ModelBody::Original { text } => Some(text.as_str()),
+                ModelBody::Drawn { source, .. } => source.as_deref(),
+            };
+            for line in source.map(source_lines).unwrap_or_default() {
+                if let Some(reference) = line_reference(line) {
+                    note(&reference);
+                }
+            }
+        }
+        LibraryIds { known }
+    }
+
+    fn reference(&self, reference: &str) -> String {
+        let Some(id) = reference.strip_prefix(UNRESOLVED_LIBRARY_ID) else {
+            return library_reference(reference);
+        };
+        if let Some(known) = self.known.get(id) {
+            return known.clone();
+        }
+        for directory in SUBDIRECTORIES {
+            if let Some(rest) = id.strip_prefix(&format!("{directory}-")) {
+                return library_reference(&format!("{directory}/{rest}{PART_EXTENSION}"));
+            }
+        }
+        library_reference(&format!("{id}{PART_EXTENSION}"))
+    }
 }
 
 fn flat_name(text: &str) -> String {
@@ -420,6 +667,18 @@ impl Names {
         self.taken.insert(normalize_reference(&flat_name(name)));
     }
 
+    fn claim_isolated(&mut self, name: &str, tag: &str) -> String {
+        let base = flat_name(name);
+        let mut n = 1;
+        let mut claimed = clash_free_name(&base, tag, n);
+        while self.taken.contains(&normalize_reference(&claimed)) {
+            n += 1;
+            claimed = clash_free_name(&base, tag, n);
+        }
+        self.reserve(&claimed);
+        claimed
+    }
+
     fn claim(&mut self, name: &str, tag: &str) -> String {
         let base = flat_name(name);
         let mut claimed = base.clone();
@@ -513,18 +772,11 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
         .collect()
 }
 
-fn colour_definitions(source: &str) -> Vec<String> {
-    source_lines(source)
-        .into_iter()
-        .filter(|line| {
-            let mut tokens = line.split_whitespace();
-            tokens.next() == Some("0")
-                && tokens
-                    .next()
-                    .is_some_and(|token| token.eq_ignore_ascii_case("!COLOUR"))
-        })
-        .map(str::to_owned)
-        .collect()
+fn line_colour(line: &str) -> Option<u32> {
+    let mut tokens = line.split_whitespace();
+    matches!(tokens.next(), Some("1" | "2" | "3" | "4" | "5"))
+        .then(|| tokens.next().and_then(parse_color))
+        .flatten()
 }
 
 fn embedded_drawn(
@@ -533,6 +785,8 @@ fn embedded_drawn(
     parts: &[DrawnPart],
     source: Option<&str>,
     inline: &[String],
+    colours: &Colours,
+    ids: &LibraryIds,
 ) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
     let mut lines: Vec<String> = vec![format!("0 {name}"), format!("0 Name: {name}")];
@@ -540,14 +794,12 @@ fn embedded_drawn(
         lines.extend(comment_lines(note));
     }
     let carried = source.map_or_else(Vec::new, |source| custom_closure(source, &name, inline));
-    if let Some(source) = source {
-        lines.extend(colour_definitions(source));
-    }
+    lines.extend(colours.definitions_for(parts.iter().map(|part| part.color)));
     for part in parts {
         lines.push(part_line(
-            part.color,
+            colours.code(part.color)?,
             &part.matrix,
-            &library_reference(&part.reference),
+            &ids.reference(&part.reference),
         )?);
     }
     let mut sections = vec![Section { name, lines }];
@@ -590,7 +842,9 @@ fn ensure_extension(name: &str, fallback: &str) -> String {
     }
 }
 
-pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
+pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, String> {
+    let colours = Colours::of(layout)?;
+    let ids = LibraryIds::of(layout, library);
     let mut models: BTreeMap<&str, &Model> = BTreeMap::new();
     for model in &layout.models {
         if let Some(known) = models.insert(model.key.as_str(), model) {
@@ -608,7 +862,15 @@ pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
                 parts,
                 source,
                 inline,
-            } => embedded_drawn(model, notes, parts, source.as_deref(), inline),
+            } => embedded_drawn(
+                model,
+                notes,
+                parts,
+                source.as_deref(),
+                inline,
+                &colours,
+                &ids,
+            ),
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -616,7 +878,7 @@ pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
     for group in &layout.groups {
         for placement in &group.placements {
             if let Target::Part(reference) = &placement.target {
-                names.reserve(&library_reference(reference));
+                names.reserve(&ids.reference(reference));
             }
         }
     }
@@ -639,16 +901,20 @@ pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
         let claimed = model
             .sections
             .iter()
-            .map(|section| names.claim(&ensure_extension(&section.name, "model"), &model.tag))
+            .map(|section| {
+                let name = ensure_extension(&section.name, "model");
+                if is_part_section(&name) {
+                    names.claim_isolated(&name, &model.tag)
+                } else {
+                    names.claim(&name, &model.tag)
+                }
+            })
             .collect::<Vec<_>>();
         let renames: HashMap<String, String> = model
             .sections
             .iter()
             .zip(&claimed)
-            .filter(|(section, claimed)| {
-                normalize_reference(&section.name) != normalize_reference(claimed)
-                    || section.name != **claimed
-            })
+            .filter(|(section, claimed)| section.name != **claimed)
             .map(|(section, claimed)| (normalize_reference(&section.name), claimed.clone()))
             .collect();
         mains.insert(
@@ -679,16 +945,19 @@ pub fn write_layout(layout: &LayoutFile) -> Result<String, String> {
         for note in &group.notes {
             lines.extend(comment_lines(note));
         }
+        lines.extend(
+            colours.definitions_for(group.placements.iter().map(|placement| placement.color)),
+        );
         for placement in &group.placements {
             let reference = match &placement.target {
-                Target::Part(reference) => library_reference(reference),
+                Target::Part(reference) => ids.reference(reference),
                 Target::Model(key) => mains
                     .get(key.as_str())
                     .cloned()
                     .ok_or_else(|| format!("no model {key} is in this layout"))?,
             };
             lines.push(part_line(
-                placement.color,
+                colours.code(placement.color)?,
                 &y_up_matrix(&placement.pose)?,
                 &reference,
             )?);

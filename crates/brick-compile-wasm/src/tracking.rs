@@ -37,6 +37,12 @@ impl TrackingLibrary {
         &self.key
     }
 
+    pub fn loaded_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.files.keys().cloned().collect();
+        paths.sort();
+        paths
+    }
+
     pub fn take_requested(&self) -> Vec<String> {
         std::mem::take(&mut *self.requested.borrow_mut())
             .into_iter()

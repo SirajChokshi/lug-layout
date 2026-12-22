@@ -64,10 +64,35 @@ export type LayoutModelInput =
       readonly inline: ReadonlyArray<string>;
     };
 
+type Rgb = readonly [number, number, number];
+
+export interface LayoutColourInput {
+  readonly code: number;
+  readonly name: string;
+  readonly rgb: Rgb;
+  readonly alpha: number;
+  readonly edge: Rgb;
+  readonly finish: string | null;
+  readonly luminance: number | null;
+  readonly material: {
+    readonly kind: string;
+    readonly fabric?: string;
+    readonly rgb?: Rgb;
+    readonly alpha?: number;
+    readonly luminance?: number;
+    readonly fraction?: number;
+    readonly vfraction?: number;
+    readonly size?: number;
+    readonly minSize?: number;
+    readonly maxSize?: number;
+  } | null;
+}
+
 export interface LayoutFileInput {
   readonly name: string;
   readonly title: string;
   readonly notes: ReadonlyArray<string>;
   readonly groups: ReadonlyArray<LayoutGroupInput>;
   readonly models: ReadonlyArray<LayoutModelInput>;
+  readonly colours: ReadonlyArray<LayoutColourInput>;
 }

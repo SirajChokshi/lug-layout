@@ -1,5 +1,6 @@
 export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
 export type {
+  LayoutColourInput,
   LayoutFieldPose,
   LayoutFileInput,
   LayoutGroupInput,

@@ -1,7 +1,8 @@
+use brick_ldraw::colors::{Finish, Material, MaterialKind};
 use brick_ldraw::export::WideZeta16;
 use brick_ldraw::export::{
-    DrawnPart, FieldPlacement, FieldPose, FieldShear, Group, LatticePose, LayoutFile, Model,
-    ModelBody, Placement, Pose, Target,
+    DefinedColour, DrawnPart, FieldPlacement, FieldPose, FieldShear, Group, LatticePose,
+    LayoutFile, Model, ModelBody, Placement, Pose, Target,
 };
 use brick_math::affine::Affine;
 use brick_math::zeta16::COEFFICIENTS;
@@ -15,6 +16,83 @@ pub struct LayoutInput {
     notes: Vec<String>,
     groups: Vec<GroupInput>,
     models: Vec<ModelInput>,
+    #[serde(default)]
+    colours: Vec<ColourInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ColourInput {
+    code: u32,
+    name: String,
+    rgb: [u8; 3],
+    alpha: u8,
+    edge: [u8; 3],
+    finish: Option<String>,
+    luminance: Option<u8>,
+    material: Option<MaterialInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaterialInput {
+    kind: String,
+    fabric: Option<String>,
+    rgb: Option<[u8; 3]>,
+    alpha: Option<u8>,
+    luminance: Option<u8>,
+    fraction: Option<f64>,
+    vfraction: Option<f64>,
+    size: Option<f64>,
+    #[serde(rename = "minSize")]
+    min_size: Option<f64>,
+    #[serde(rename = "maxSize")]
+    max_size: Option<f64>,
+}
+
+impl ColourInput {
+    fn colour(self) -> Result<DefinedColour, String> {
+        let finish = match self.finish.as_deref() {
+            None => None,
+            Some("chrome") => Some(Finish::Chrome),
+            Some("pearlescent") => Some(Finish::Pearlescent),
+            Some("rubber") => Some(Finish::Rubber),
+            Some("matteMetallic") => Some(Finish::MatteMetallic),
+            Some("metal") => Some(Finish::Metal),
+            Some(other) => return Err(format!("{other} is not a finish this export can write")),
+        };
+        let material = match self.material {
+            None => None,
+            Some(material) => Some(Material {
+                kind: match material.kind.as_str() {
+                    "glitter" => MaterialKind::Glitter,
+                    "speckle" => MaterialKind::Speckle,
+                    "fabric" => MaterialKind::Fabric(material.fabric.unwrap_or_default()),
+                    other => {
+                        return Err(format!("{other} is not a material this export can write"))
+                    }
+                },
+                rgb: material.rgb,
+                alpha: material.alpha,
+                luminance: material.luminance,
+                fraction: material.fraction,
+                vfraction: material.vfraction,
+                size: material.size,
+                min_size: material.min_size,
+                max_size: material.max_size,
+            }),
+        };
+        Ok(DefinedColour {
+            code: self.code,
+            name: self.name,
+            rgb: self.rgb,
+            alpha: self.alpha,
+            edge: self.edge,
+            finish,
+            luminance: self.luminance,
+            material,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -242,5 +320,10 @@ pub fn layout_file(source: &str) -> Result<LayoutFile, String> {
         notes: input.notes,
         groups,
         models: input.models.into_iter().map(ModelInput::model).collect(),
+        colours: input
+            .colours
+            .into_iter()
+            .map(ColourInput::colour)
+            .collect::<Result<_, _>>()?,
     })
 }

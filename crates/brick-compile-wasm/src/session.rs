@@ -195,7 +195,8 @@ impl Session {
             Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
             Operation::WriteLayout {} => {
                 let layout = layout_file(&request.text(wire::segment::SOURCE)?)?;
-                write_layout(&layout).map(|text| Reply::LayoutWritten { text })
+                write_layout(&layout, &self.library.loaded_paths())
+                    .map(|text| Reply::LayoutWritten { text })
             }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {

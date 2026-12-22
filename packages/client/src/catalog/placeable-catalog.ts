@@ -421,7 +421,6 @@ export const OFF_GRID: Reason = reasonFor(CORE_REASON.offGrid);
 const OFF_GRID_LABEL = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
 const LDRAW_ID_PREFIX = "ldraw:";
-const LIBRARY_PARTS_DIRECTORY = "parts/";
 
 export type LdrawModelFile =
   | { readonly kind: "part"; readonly path: string }
@@ -1879,7 +1878,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (known !== undefined) return known;
     const stem = partId.startsWith(LDRAW_ID_PREFIX) ? partId.slice(LDRAW_ID_PREFIX.length) : "";
     if (stem === "") throw new Error(`${partId} has no LDraw file name`);
-    return `${LIBRARY_PARTS_DIRECTORY}${stem}.dat`;
+    return partId;
   }
 
   async ldrawCatalog(): Promise<LdrawCatalog> {

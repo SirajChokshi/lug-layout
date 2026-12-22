@@ -8456,7 +8456,8 @@ function samePartsMoved(
   original: ReadonlyArray<WorldPart>,
   reopened: ReadonlyArray<WorldPart>,
 ): { readonly unmatched: ReadonlyArray<string>; readonly shift: ReadonlyArray<number> } {
-  const key = (part: WorldPart): string => `${part.part.replace(/:[^/]*\//u, ":")} ${part.color}`;
+  const key = (part: WorldPart): string =>
+    `${part.part.replace(/:[^/]*\//u, ":").replace(/(^|[:\\])\d+ - /u, "$1")} ${part.color}`;
   const anchor = original[0];
   const candidates = reopened.filter((part) => anchor !== undefined && key(part) === key(anchor));
   let best = { unmatched: original.map(key), shift: [0, 0, 0] };
@@ -8596,13 +8597,69 @@ it("exports a whole layout as one LDraw .mpd that reopens with every placed part
   expect(leaves.length).toBe(original.length + laidTrack);
   expect(leavesAgain.length).toBe(leaves.length);
   expect(samePartsMoved(leaves, leavesAgain).unmatched).toEqual([]);
-  expect(text).toMatch(/^0 FILE my-brick\.dat$/mu);
+  expect(text).not.toMatch(/^0 FILE my-brick\.dat$/mu);
+  expect(text).toMatch(/^0 FILE \S+ - my-brick\.dat$/mu);
   expect(leaves.filter((leaf) => leaf.part.startsWith("parts"))).toEqual([]);
   expect(
     reopened
       .filter((part) => part.part.startsWith("custom:"))
-      .map((part) => part.part.split("/").at(-1)),
-  ).toContain("my-brick.dat");
+      .map((part) => part.part.split("/").at(-1) ?? ""),
+  ).toEqual(expect.arrayContaining([expect.stringMatching(/ - my-brick\.dat$/u)]));
+}, 240_000);
+
+const MY_COLOURED_PIECES = [
+  "0 FILE my-coloured-pieces.mpd",
+  "0 My coloured pieces",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 glass-top.ldr",
+  "1 16 200 0 0 1 0 0 0 1 0 0 0 1 teal-top.ldr",
+  "0 FILE glass-top.ldr",
+  "0 Glass top",
+  "0 !COLOUR My_Glass CODE 500 VALUE #40A0E0 EDGE #203040 ALPHA 96",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 500 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -32 0 1 0 0 0 1 0 0 0 1 s\\3001s01.dat",
+  "1 1 40 -8 0 1 0 0 0 1 0 0 0 1 s\\3023s01.dat",
+  "0 FILE s\\3023s01.dat",
+  "0 My own subpart",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE teal-top.ldr",
+  "0 Teal top",
+  "0 !COLOUR My_Teal CODE 500 VALUE #20A0A0 EDGE #103030",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "1 500 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("exports a layout's pieces with the colours their file gave them, library subparts by their library names, and custom subparts renamed clear of the library's", async () => {
+  const { editor, backend, catalog } = await startImportingEditor();
+  declareOutsideParts("my-coloured-pieces.mpd", ["ldraw:s-3001s01"]);
+  const whole = await importUserFile(
+    editor,
+    "my-coloured-pieces.mpd",
+    new TextEncoder().encode(MY_COLOURED_PIECES),
+  );
+  const glass = await pieceItem(catalog, whole, "Glass-top", "set");
+  const teal = await pieceItem(catalog, whole, "Teal-top", "set");
+  const place = placer(editor, backend);
+  await place(glass, 0, 0);
+  await place(teal, 300, 0);
+  editor.chooseItem(null);
+  expect(editor.dump().placements.refId.length).toBe(2);
+
+  const exported = await editor.exportLdraw();
+  const text = new TextDecoder().decode(exported.bytes);
+  const leaves = exportedLeaves(text);
+  expect(text).toContain("0 !COLOUR My_Glass CODE 5000 VALUE #40A0E0 EDGE #203040 ALPHA 96\r\n");
+  expect(text).toMatch(/^1 0x220A0A0 /mu);
+  expect(text).toContain(" s\\3001s01.dat\r\n");
+  expect(text).not.toContain("0 FILE s\\3023s01.dat");
+  expect(text).toContain("0 FILE s\\1 - 3023s01.dat\r\n");
+  expect(text).toContain(" s\\1 - 3023s01.dat\r\n");
+  expect(
+    leaves.filter(
+      (leaf) => leaf.color >= 0x1000000 && (leaf.color < 0x2000000 || leaf.color > 0x2ffffff),
+    ),
+  ).toEqual([]);
 }, 240_000);
 
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {

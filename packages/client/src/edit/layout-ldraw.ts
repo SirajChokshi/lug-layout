@@ -1,5 +1,6 @@
 import type { LayerTable } from "@brr/domain";
 import type {
+  LayoutColourInput,
   LayoutFieldPose,
   LayoutFileInput,
   LayoutModelInput,
@@ -203,5 +204,57 @@ export async function layoutLdrawInput(
       })),
     ],
     models: [...models.values()],
+    colours: definedColours([...groups.values()].flat(), [...models.values()], colors),
   };
+}
+
+function rgbOf(srgb: number): readonly [number, number, number] {
+  return [(srgb >> 16) & 0xff, (srgb >> 8) & 0xff, srgb & 0xff];
+}
+
+function hexRgb(hex: string): readonly [number, number, number] {
+  return rgbOf(Number.parseInt(hex.slice(1), 16));
+}
+
+function definedColours(
+  placements: ReadonlyArray<LayoutPlacementInput>,
+  models: ReadonlyArray<LayoutModelInput>,
+  colors: ColorTable,
+): LayoutColourInput[] {
+  const used = new Set<number>(placements.map((placement) => placement.color));
+  for (const model of models) {
+    if (model.kind === "drawn") for (const part of model.parts) used.add(part.color);
+  }
+  return [...used].flatMap((code) => {
+    const defined = colors.definedColor(code);
+    if (defined === null) return [];
+    const { material } = defined;
+    return [
+      {
+        code,
+        name: defined.name,
+        rgb: rgbOf(defined.srgb),
+        alpha: defined.alpha,
+        edge: rgbOf(defined.edgeSrgb),
+        finish: defined.finish ?? null,
+        luminance: defined.luminance ?? null,
+        material:
+          material === undefined
+            ? null
+            : material.kind === "fabric"
+              ? { kind: "fabric", fabric: material.fabric }
+              : {
+                  kind: material.kind,
+                  rgb: hexRgb(material.rgb),
+                  ...(material.alpha === undefined ? {} : { alpha: material.alpha }),
+                  ...(material.luminance === undefined ? {} : { luminance: material.luminance }),
+                  fraction: material.fraction,
+                  ...(material.kind === "glitter" ? { vfraction: material.vfraction } : {}),
+                  ...(material.size === undefined ? {} : { size: material.size }),
+                  ...(material.minSize === undefined ? {} : { minSize: material.minSize }),
+                  ...(material.maxSize === undefined ? {} : { maxSize: material.maxSize }),
+                },
+      },
+    ];
+  });
 }
