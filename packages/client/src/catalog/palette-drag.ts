@@ -11,6 +11,7 @@ export interface IPaletteDrag {
 interface DragSession {
   readonly item: string;
   readonly activeBefore: string | null;
+  readonly heldMark: number;
 }
 
 interface Drop {
@@ -35,12 +36,16 @@ export class PaletteDrag implements IPaletteDrag {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "snapshot" | "subscribe" | "chooseItem" | "pointerMove" | "click"
+      "snapshot" | "subscribe" | "chooseItem" | "heldMark" | "restoreHeld" | "pointerMove" | "click"
     >,
   ) {}
 
   start(item: string): void {
-    this.session = { item, activeBefore: this.editor.snapshot().activeItem };
+    this.session = {
+      item,
+      activeBefore: this.editor.snapshot().activeItem,
+      heldMark: this.editor.heldMark(),
+    };
     this.editor.chooseItem(item);
   }
 
@@ -88,6 +93,7 @@ export class PaletteDrag implements IPaletteDrag {
   }
 
   private restore(finished: DragSession): void {
-    if (finished.activeBefore !== finished.item) this.editor.chooseItem(finished.activeBefore);
+    if (finished.activeBefore !== finished.item)
+      this.editor.restoreHeld(finished.activeBefore, finished.heldMark);
   }
 }
