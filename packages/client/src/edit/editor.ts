@@ -6566,13 +6566,17 @@ export class Editor implements IEditor, IEditedWorld {
     let count = 0;
     if (seat) {
       for (let v = 0; v < seat.consist.vehicles.length; v++) {
-        this.railYard.footprintInto(seat, v, this.ridingFootprint);
         if ((count + 1) * FOOTPRINT_OUTLINE_FLOATS > this.trainOutlines.length) {
           const grown = new Float64Array(this.trainOutlines.length * 2);
           grown.set(this.trainOutlines);
           this.trainOutlines = grown;
         }
-        this.trainOutlines.set(this.ridingFootprint.outline, count * FOOTPRINT_OUTLINE_FLOATS);
+        this.railYard.planOutlineInto(
+          seat,
+          v,
+          this.trainOutlines,
+          count * FOOTPRINT_OUTLINE_FLOATS,
+        );
         count++;
       }
     }
