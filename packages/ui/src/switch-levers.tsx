@@ -7,7 +7,12 @@ import {
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { forgetPointedSwitch, switchPointer, usePointedSwitch } from "./pointed-switch.ts";
+import {
+  followSwitchHover,
+  switchPointer,
+  syncSwitchHover,
+  usePointedSwitch,
+} from "./pointed-switch.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -146,14 +151,16 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
     let frame = 0;
+    const unfollow = followSwitchHover();
     const tick = (): void => {
       placeLevers(play, layer, count, points, placed);
+      syncSwitchHover();
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => {
       cancelAnimationFrame(frame);
-      forgetPointedSwitch();
+      unfollow();
     };
   }, [play, count]);
   if (count === 0) return null;

@@ -154,8 +154,11 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await switchButton.click();
   await page.mouse.move(5, 5);
   await expect(switchButton).toHaveAttribute("data-paired", "false");
-  await switchButton.click();
-  await page.mouse.move(5, 5);
+  await page.keyboard.press("Enter");
+  await expect(switchButton).toHaveAttribute("data-paired", "true");
+  await expect(lever).toHaveAttribute("data-paired", "true");
+  await switchButton.blur();
+  await expect(lever).toHaveAttribute("data-paired", "false");
   await switchButton.click();
   await expect(lever).toHaveAttribute("aria-pressed", flipped);
   await expect(switchButton).toHaveAttribute("aria-pressed", flipped);
