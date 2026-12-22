@@ -100,6 +100,7 @@ export function useFileCommands(
     (id: FileCommandId): void => {
       switch (id) {
         case "new-world":
+          void editor.keepStoredWorld();
           setWorlds("new");
           return;
         case "open-world":
@@ -183,7 +184,6 @@ export function useFileCommands(
         className="world-import"
         type="file"
         accept={`.zip,application/zip,${BLUEBRICK_FILE_ACCEPT}`}
-        hidden
         aria-label="Import a .brr.zip world"
         onChange={onImportWorld}
       />
@@ -192,7 +192,6 @@ export function useFileCommands(
         className="world-import"
         type="file"
         accept=".zip,application/zip"
-        hidden
         aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
         onChange={onAdd}
       />

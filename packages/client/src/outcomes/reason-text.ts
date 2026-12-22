@@ -231,7 +231,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
   [REASON.savesItself]:
-    "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
+    "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
   [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
@@ -283,7 +283,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.notAModelFile]: ({ subjects }) =>
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
-    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.importRunning]: "an import is still running",
   [REASON.replaceOtherAuthor]: ({ subjects, detail }) =>
     `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,

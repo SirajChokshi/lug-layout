@@ -246,6 +246,13 @@ button.world-flag {
   box-shadow: var(--elevation-2);
 }
 
+@supports not (anchor-name: --world-backup) {
+  .world-backup-note {
+    inset: 0;
+    margin: auto;
+  }
+}
+
 .world-backup-note p {
   margin: 0 0 var(--space-4);
 }
@@ -2692,7 +2699,6 @@ footer a {
   gap: var(--space-2);
 }
 
-.world-name-issue,
 .play-error {
   color: var(--status-danger);
 }
@@ -2768,7 +2774,6 @@ footer a {
 }
 
 .world-retry {
-  margin-left: var(--space-3);
   border-color: var(--status-danger);
   color: var(--status-danger);
 }

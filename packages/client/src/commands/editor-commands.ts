@@ -104,14 +104,17 @@ type ShellModeCommandId = `${ShellMode}-mode`;
 
 export type ImportCommandId = "import-model" | "import-layout";
 
-export type WorldCommandId =
-  | "new-world"
-  | "open-world"
-  | "show-starters"
-  | "import-bluebrick"
-  | "add-to-world"
-  | "import-world"
-  | "export-world";
+const WORLD_COMMANDS = [
+  "new-world",
+  "open-world",
+  "show-starters",
+  "import-bluebrick",
+  "add-to-world",
+  "import-world",
+  "export-world",
+] as const;
+
+export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
 
 export type FileCommandId = ImportCommandId | WorldCommandId;
 
@@ -964,6 +967,7 @@ export function commandForKey(
 }
 
 export function shellModeCommand(id: ShellCommandId): ShellMode | null {
+  if (isWorldCommand(id)) return null;
   switch (id) {
     case "build-mode":
       return "build";
@@ -977,13 +981,6 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-layers":
     case "import-model":
     case "import-layout":
-    case "new-world":
-    case "open-world":
-    case "show-starters":
-    case "import-bluebrick":
-    case "add-to-world":
-    case "import-world":
-    case "export-world":
       return null;
     default: {
       const unhandled: never = id;
@@ -998,13 +995,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-layers",
   "import-model",
   "import-layout",
-  "new-world",
-  "open-world",
-  "show-starters",
-  "import-bluebrick",
-  "add-to-world",
-  "import-world",
-  "export-world",
+  ...WORLD_COMMANDS,
   "build-mode",
   "plan-mode",
   "print-sheets",
@@ -1030,15 +1021,7 @@ export function isFileCommand(id: CommandId): id is FileCommandId {
 }
 
 function isWorldCommand(id: CommandId): id is WorldCommandId {
-  return (
-    id === "new-world" ||
-    id === "open-world" ||
-    id === "show-starters" ||
-    id === "import-bluebrick" ||
-    id === "add-to-world" ||
-    id === "import-world" ||
-    id === "export-world"
-  );
+  return (WORLD_COMMANDS as ReadonlyArray<CommandId>).includes(id);
 }
 
 function worldBlocker(
