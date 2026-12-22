@@ -780,10 +780,20 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
     }
     return { tone: "warn", title: "Nothing filled", detail: skipped ?? fill.reason };
   }
+  const left = fill.leftovers;
+  const bare = left && left.bareStuds > 0 ? `${left.bareStuds} studs left bare` : null;
+  const notes = [skipped ?? there, bare].filter((note) => note !== null).join(", ") || null;
+  if (left && left.other > 0) {
+    return {
+      tone: skipped === null && bare === null ? "place" : "warn",
+      title: `Filled ${left.held} × ${name} and ${left.other} smaller ${left.other === 1 ? "plate" : "plates"}`,
+      detail: notes,
+    };
+  }
   return {
-    tone: skipped === null ? "place" : "warn",
+    tone: skipped === null && bare === null ? "place" : "warn",
     title: `Filled ${fill.placed} × ${name}`,
-    detail: skipped ?? there,
+    detail: notes,
   };
 }
 

@@ -80,6 +80,68 @@ function latticeCeil(ldu: number): number {
   return Math.ceil(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
+function latticeFloor(ldu: number): number {
+  return Math.floor(ldu / STUD_LDU) * STUD_LDU + 0;
+}
+
+export function turnedFrame(footprint: FillFootprint, rot: number, gridLdu: number): TileFrame {
+  return tileFrame(footprint, rot, gridLdu);
+}
+
+export class TableGround {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly columns: number;
+  readonly rows: number;
+  private readonly taken: Uint8Array;
+
+  constructor(table: LduRect) {
+    this.minX = latticeCeil(table.minX);
+    this.minZ = latticeCeil(table.minZ);
+    this.columns = Math.max(0, Math.floor((table.maxX - this.minX) / STUD_LDU));
+    this.rows = Math.max(0, Math.floor((table.maxZ - this.minZ) / STUD_LDU));
+    this.taken = new Uint8Array(this.columns * this.rows);
+  }
+
+  isFree(column: number, row: number): boolean {
+    return this.taken[row * this.columns + column] === 0;
+  }
+
+  fits(column: number, row: number, wide: number, deep: number): boolean {
+    if (column + wide > this.columns || row + deep > this.rows) return false;
+    for (let r = row; r < row + deep; r++) {
+      const start = r * this.columns;
+      for (let c = column; c < column + wide; c++) {
+        if (this.taken[start + c] !== 0) return false;
+      }
+    }
+    return true;
+  }
+
+  take(column: number, row: number, wide: number, deep: number): void {
+    for (let r = row; r < Math.min(this.rows, row + deep); r++) {
+      const start = r * this.columns;
+      for (let c = column; c < Math.min(this.columns, column + wide); c++)
+        this.taken[start + c] = 1;
+    }
+  }
+
+  block(minX: number, minZ: number, maxX: number, maxZ: number): void {
+    if (maxX <= minX || maxZ <= minZ) return;
+    const c0 = Math.max(0, Math.round((latticeFloor(minX) - this.minX) / STUD_LDU));
+    const r0 = Math.max(0, Math.round((latticeFloor(minZ) - this.minZ) / STUD_LDU));
+    const c1 = Math.min(this.columns, Math.round((latticeCeil(maxX) - this.minX) / STUD_LDU));
+    const r1 = Math.min(this.rows, Math.round((latticeCeil(maxZ) - this.minZ) / STUD_LDU));
+    if (c1 > c0 && r1 > r0) this.take(c0, r0, c1 - c0, r1 - r0);
+  }
+
+  freeCells(): number {
+    let free = 0;
+    for (let i = 0; i < this.taken.length; i++) if (this.taken[i] === 0) free++;
+    return free;
+  }
+}
+
 function pitchOf(reach: number, gridLdu: number): number {
   return Math.max(1, Math.ceil(reach / gridLdu)) * gridLdu;
 }
@@ -198,6 +260,19 @@ export class FillTool {
 
   get overLimit(): boolean {
     return this.wantedTiles > MAX_FILL_TILES;
+  }
+
+  stateOf(tile: number): FillTileState {
+    const code = this.stateAt[tile] ?? FREE_TILE;
+    return code === REFUSED_TILE
+      ? "refused"
+      : code === ALREADY_THERE_TILE
+        ? "already-there"
+        : "free";
+  }
+
+  yAt(tile: number): number {
+    return this.tileY[tile] ?? 0;
   }
 
   xAt(tile: number): number {
