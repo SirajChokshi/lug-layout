@@ -178,6 +178,9 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       data-driven={snapshot.driven}
     >
       <h2>Play</h2>
+      {snapshot.engineProtocol !== null && (
+        <p className="toolbar-hint">Trains run in the Rust rolling engine</p>
+      )}
       {(snapshot.status === "waiting" || snapshot.status === "loading") && (
         <p className="toolbar-hint" aria-live="polite">
           {waitingText(snapshot, editorSnapshot)}
