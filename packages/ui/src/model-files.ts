@@ -27,6 +27,9 @@ export async function openBlueBrickFile(editor: IEditor, file: File): Promise<bo
   });
 }
 
+const NO_FOLDER_PICKING =
+  "This browser can't open a folder; drop the folder on the canvas, or choose the model files with Import a model file…";
+
 function clubFile(path: string, file: () => Promise<File>): ClubFolderFile {
   return {
     path,
@@ -35,7 +38,12 @@ function clubFile(path: string, file: () => Promise<File>): ClubFolderFile {
 }
 
 export function openClubFiles(club: IClubLibrary, files: Iterable<File>): Promise<void> {
-  const chosen = [...files].filter((file) => file.webkitRelativePath !== "");
+  const given = [...files];
+  const chosen = given.filter((file) => file.webkitRelativePath !== "");
+  if (chosen.length === 0) {
+    if (given.length > 0) club.refuse(NO_FOLDER_PICKING);
+    return Promise.resolve();
+  }
   const folder = chosen[0]?.webkitRelativePath.split("/")[0] ?? "";
   return club.open(
     folder,

@@ -1,4 +1,4 @@
-import { folderModels, type FolderFile } from "../catalog/folder-models.ts";
+import { folderModelsInTurns, type FolderFile } from "../catalog/folder-models.ts";
 
 export interface ChosenFile {
   readonly name: string;
@@ -23,7 +23,11 @@ export async function withFolderModels(
     folder.push({ path, bytes: bytes.value });
     byFile.set(file, path);
   });
-  const models = folderModels(folder, true);
+  const models = await folderModelsInTurns(
+    folder,
+    () => new Promise((resolve) => setTimeout(resolve, 0)),
+    true,
+  );
   return files.map((file) => {
     const model = models.get(byFile.get(file) ?? "");
     return model === undefined || model.linked.length === 0

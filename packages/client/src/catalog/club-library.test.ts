@@ -1,5 +1,5 @@
 import { INDEXED_DB } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -56,7 +56,24 @@ it("opens a club folder as its members' models, each built with the submodels it
     }),
   );
 
+  const reads: string[] = [];
+  const get = IDBObjectStore.prototype.get;
+  const getAll = IDBObjectStore.prototype.getAll;
+  IDBObjectStore.prototype.get = function (this: IDBObjectStore, key) {
+    reads.push(`get ${this.name}`);
+    return get.call(this, key);
+  };
+  IDBObjectStore.prototype.getAll = function (this: IDBObjectStore, ...args) {
+    reads.push(`getAll ${this.name}`);
+    return getAll.apply(this, args);
+  };
   const reloaded = await openApp(browser);
+  const atStart = [...reads];
+  await reloaded.pick("Shared/module-base.ldr");
+  IDBObjectStore.prototype.get = get;
+  IDBObjectStore.prototype.getAll = getAll;
+  expect(atStart.filter((read) => read.endsWith(" files"))).toEqual([]);
+  expect(reads.filter((read) => read.endsWith(" files"))).toEqual(["get files"]);
   expect(reloaded.view().folder).toBe("Club Library");
   expect(reloaded.view().items.map(({ path, kind, author }) => ({ path, kind, author }))).toEqual([
     { path: "Alice/roof.ldr", kind: "model", author: "Alice Moreno" },

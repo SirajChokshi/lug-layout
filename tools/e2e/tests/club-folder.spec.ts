@@ -106,4 +106,16 @@ test("a club folder opens as a Club section of the library, its model built from
   await editor.reload();
   await expect(page.locator(".club-library")).toBeVisible();
   await expect(page.locator(".club-library .club-row")).toHaveCount(4);
+
+  await page.locator('button[aria-label="Close Club Library"]').click();
+  await expect(page.locator(".club-library")).toHaveCount(0);
+  await page.locator("input.club-folder-import").evaluate((input: HTMLInputElement, text) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([text], "signal-cabin.ldr"));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, CABIN);
+  await expect(page.locator(".club-problem")).toHaveText(
+    "This browser can't open a folder; drop the folder on the canvas, or choose the model files with Import a model file…",
+  );
 });

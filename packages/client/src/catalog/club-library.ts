@@ -4,14 +4,9 @@ import {
   type ClubLibraryRecord,
 } from "@brr/schema/club-library";
 import { issueText } from "@brr/schema/decode";
-import {
-  CLUB_LIBRARY_REPOSITORY,
-  contentSha256,
-  type IClubLibraryRepository,
-  type StoredClubLibrary,
-} from "@brr/storage";
+import { CLUB_LIBRARY_REPOSITORY, contentSha256, type IClubLibraryRepository } from "@brr/storage";
 import { inject, injectable } from "inversify";
-import { folderModels, type FolderFile } from "./folder-models.ts";
+import { folderModelsInTurns, type FolderFile } from "./folder-models.ts";
 
 export interface ClubFolderFile {
   readonly path: string;
@@ -21,7 +16,6 @@ export interface ClubFolderFile {
 export interface ClubItem extends ClubEntry {
   readonly folder: string;
   readonly name: string;
-  readonly author: string | null;
 }
 
 export interface ClubLibraryView {
@@ -43,6 +37,7 @@ export interface IClubLibrary {
   open(folder: string, files: ReadonlyArray<ClubFolderFile>): Promise<void>;
   pick(path: string): Promise<ClubPick | null>;
   close(): Promise<void>;
+  refuse(problem: string): void;
 }
 
 const MODEL = /\.(?:ldr|mpd|io)$/iu;
@@ -79,20 +74,16 @@ function changed(before: ClubEntry | undefined, sha256: string): boolean {
   return before.sha256 === sha256 ? before.updated : true;
 }
 
-function itemsOf({ record, bytes }: StoredClubLibrary): ReadonlyArray<ClubItem> {
-  const originals = new Map(record.files.map((file) => [file.path, file.sha256]));
-  return record.entries.map((entry) => {
-    const original = bytes.get(originals.get(entry.path) ?? entry.sha256);
-    return {
-      ...entry,
-      folder: directoryOf(entry.path),
-      name: basenameOf(entry.path),
-      author:
-        original === undefined || entry.kind === "kit" || /\.io$/iu.test(entry.path)
-          ? null
-          : authorOf(original),
-    };
-  });
+function itemsOf(record: ClubLibraryRecord): ReadonlyArray<ClubItem> {
+  return record.entries.map((entry) => ({
+    ...entry,
+    folder: directoryOf(entry.path),
+    name: basenameOf(entry.path),
+  }));
+}
+
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function readFolder(
@@ -111,7 +102,7 @@ async function readFolder(
 @injectable()
 export class ClubLibraryService implements IClubLibrary {
   private readonly listeners = new Set<() => void>();
-  private stored: StoredClubLibrary | null = null;
+  private stored: ClubLibraryRecord | null = null;
   private state = EMPTY;
   private loading: Promise<void> | null = null;
 
@@ -144,29 +135,24 @@ export class ClubLibraryService implements IClubLibrary {
     return this.guard(async () => {
       await this.load();
       const read = await readFolder(files);
-      const models = folderModels(read);
+      const models = await folderModelsInTurns(read, nextTurn);
       const before =
-        this.stored?.record.folder === folder
-          ? new Map(this.stored.record.entries.map((entry) => [entry.path, entry]))
+        this.stored?.folder === folder
+          ? new Map(this.stored.entries.map((entry) => [entry.path, entry]))
           : new Map<string, ClubEntry>();
       const bytes = new Map<string, Uint8Array>();
-      const keep = async (data: Uint8Array): Promise<string> => {
-        const sha256 = await contentSha256(data);
-        bytes.set(sha256, data);
-        return sha256;
-      };
-      const originals: Array<{ path: string; sha256: string }> = [];
       const entries: ClubEntry[] = [];
       for (const file of read.toSorted((a, b) => a.path.localeCompare(b.path, "en"))) {
-        const original = await keep(file.bytes);
-        originals.push({ path: file.path, sha256: original });
         const kind = kindOf(file.path);
         if (kind === null) continue;
-        const sha256 = await keep(models.get(file.path)?.bytes ?? file.bytes);
+        const model = models.get(file.path)?.bytes ?? file.bytes;
+        const sha256 = await contentSha256(model);
+        bytes.set(sha256, model);
         entries.push({
           path: file.path,
           kind,
           sha256,
+          author: LDRAW.test(file.path) ? authorOf(file.bytes) : null,
           updated: changed(before.get(file.path), sha256),
         });
       }
@@ -177,37 +163,36 @@ export class ClubLibraryService implements IClubLibrary {
         );
         return;
       }
-      const record: ClubLibraryRecord = {
-        version: CLUB_LIBRARY_VERSION,
-        folder,
-        entries,
-        files: originals,
-      };
-      const library = { record, bytes };
-      await this.repository.write(library);
-      this.publish(library, null);
+      const record: ClubLibraryRecord = { version: CLUB_LIBRARY_VERSION, folder, entries };
+      await this.repository.write(record, bytes);
+      this.publish(record, null);
     });
   }
 
   async pick(path: string): Promise<ClubPick | null> {
-    const library = this.stored;
-    const entry = library?.record.entries.find((candidate) => candidate.path === path);
-    const bytes = entry === undefined ? undefined : library?.bytes.get(entry.sha256);
-    if (library === undefined || library === null || entry === undefined || bytes === undefined) {
+    const record = this.stored;
+    const entry = record?.entries.find((candidate) => candidate.path === path);
+    if (record === null || entry === undefined) return null;
+    const bytes = await this.repository.bytes(entry.sha256);
+    if (bytes === null) {
+      this.publish(record, `${entry.path} is no longer stored; read ${record.folder} again`);
       return null;
     }
     if (entry.updated) {
-      const record: ClubLibraryRecord = {
-        ...library.record,
-        entries: library.record.entries.map((other) =>
+      const seen: ClubLibraryRecord = {
+        ...record,
+        entries: record.entries.map((other) =>
           other.path === path ? { ...other, updated: false } : other,
         ),
       };
-      const seen = { record, bytes: library.bytes };
       this.publish(seen, null);
-      await this.repository.write(seen);
+      await this.repository.update(seen);
     }
     return { name: basenameOf(path), bytes, kind: entry.kind };
+  }
+
+  refuse(problem: string): void {
+    this.publish(this.stored, problem);
   }
 
   close(): Promise<void> {
@@ -225,12 +210,12 @@ export class ClubLibraryService implements IClubLibrary {
     }
   }
 
-  private publish(library: StoredClubLibrary | null, problem: string | null): void {
-    this.stored = library;
+  private publish(record: ClubLibraryRecord | null, problem: string | null): void {
+    this.stored = record;
     this.state =
-      library === null
+      record === null
         ? { ...EMPTY, problem }
-        : { folder: library.record.folder, items: itemsOf(library), problem };
+        : { folder: record.folder, items: itemsOf(record), problem };
     for (const listener of this.listeners) listener();
   }
 }

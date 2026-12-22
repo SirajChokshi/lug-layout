@@ -10,14 +10,11 @@ const CLUB_INDEX = "library";
 const CLUB_BYTES = "files";
 const CLUB_KEY = "club";
 
-export interface StoredClubLibrary {
-  readonly record: ClubLibraryRecord;
-  readonly bytes: ReadonlyMap<string, Uint8Array>;
-}
-
 export interface IClubLibraryRepository {
-  read(): Promise<Decoded<StoredClubLibrary | null>>;
-  write(library: StoredClubLibrary): Promise<void>;
+  read(): Promise<Decoded<ClubLibraryRecord | null>>;
+  bytes(sha256: string): Promise<Uint8Array | null>;
+  write(record: ClubLibraryRecord, bytes: ReadonlyMap<string, Uint8Array>): Promise<void>;
+  update(record: ClubLibraryRecord): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -43,37 +40,43 @@ export class IndexedDbClubLibraryRepository implements IClubLibraryRepository {
     }
   }
 
-  read(): Promise<Decoded<StoredClubLibrary | null>> {
+  read(): Promise<Decoded<ClubLibraryRecord | null>> {
     return this.withClub(async (db) => {
-      const transaction = db.transaction([CLUB_INDEX, CLUB_BYTES]);
-      const files = transaction.objectStore(CLUB_BYTES);
-      const [stored, keys, values] = await Promise.all([
-        requestResult(transaction.objectStore(CLUB_INDEX).get(CLUB_KEY)),
-        requestResult(files.getAllKeys()),
-        requestResult(files.getAll()),
-      ]);
+      const stored: unknown = await requestResult(
+        db.transaction(CLUB_INDEX).objectStore(CLUB_INDEX).get(CLUB_KEY),
+      );
       if (stored === undefined) return { ok: true, value: null };
-      const record = decode(ClubLibraryRecord, stored, "saved club library");
-      if (!record.ok) return record;
-      const bytes = new Map<string, Uint8Array>();
-      keys.forEach((key, at) => {
-        const value: unknown = values[at];
-        if (typeof key === "string" && value instanceof Uint8Array) bytes.set(key, value);
-      });
-      return { ok: true, value: { record: record.value, bytes } };
+      return decode(ClubLibraryRecord, stored, "saved club library");
     });
   }
 
-  async write({ record, bytes }: StoredClubLibrary): Promise<void> {
+  bytes(sha256: string): Promise<Uint8Array | null> {
+    return this.withClub(async (db) => {
+      const value: unknown = await requestResult(
+        db.transaction(CLUB_BYTES).objectStore(CLUB_BYTES).get(sha256),
+      );
+      return value instanceof Uint8Array ? value : null;
+    });
+  }
+
+  async write(record: ClubLibraryRecord, bytes: ReadonlyMap<string, Uint8Array>): Promise<void> {
     await this.withClub(async (db) => {
       const transaction = db.transaction([CLUB_INDEX, CLUB_BYTES], "readwrite");
       transaction.objectStore(CLUB_INDEX).put(record, CLUB_KEY);
       const files = transaction.objectStore(CLUB_BYTES);
       files.clear();
-      for (const [sha256, file] of bytes) files.put(file.slice(), sha256);
+      for (const [sha256, file] of bytes) files.put(file, sha256);
       await transactionDone(transaction);
     });
     this.storage?.persist().catch(() => false);
+  }
+
+  update(record: ClubLibraryRecord): Promise<void> {
+    return this.withClub(async (db) => {
+      const transaction = db.transaction(CLUB_INDEX, "readwrite");
+      transaction.objectStore(CLUB_INDEX).put(record, CLUB_KEY);
+      await transactionDone(transaction);
+    });
   }
 
   clear(): Promise<void> {

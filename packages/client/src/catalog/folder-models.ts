@@ -19,8 +19,11 @@ interface Section {
 
 interface DiskFile {
   readonly path: string;
+  readonly bytes: Uint8Array;
   readonly text: string;
   readonly sections: ReadonlyArray<Section>;
+  readonly named: ReadonlyMap<string, number>;
+  readonly references: ReadonlyArray<ReadonlyArray<string | null>>;
 }
 
 interface Binding {
@@ -41,18 +44,16 @@ const FILE_META = /^\s*0\s+FILE\s+(.+?)\s*$/iu;
 const NOFILE_META = /^\s*0\s+NOFILE\s*$/iu;
 const SUBFILE = /^(\s*1\s+(?:\S+\s+){13})(\S.*?)\s*$/u;
 const CLUB_NAMESPACE = "brr-club/";
-const CHUNK = 8192;
+const latin1Decoder = new TextDecoder("latin1");
 
 function latin1(bytes: Uint8Array): string {
-  let text = "";
-  for (let at = 0; at < bytes.length; at += CHUNK) {
-    text += String.fromCharCode(...bytes.subarray(at, at + CHUNK));
-  }
-  return text;
+  return latin1Decoder.decode(bytes);
 }
 
 function latin1Bytes(text: string): Uint8Array {
-  return Uint8Array.from(text, (char) => char.charCodeAt(0));
+  const bytes = new Uint8Array(text.length);
+  for (let at = 0; at < text.length; at += 1) bytes[at] = text.charCodeAt(at);
+  return bytes;
 }
 
 function normalized(reference: string): string {
@@ -69,17 +70,23 @@ function lineEnding(line: string): string {
 }
 
 function referenceOf(line: string): Reference | null {
-  const match = SUBFILE.exec(body(line));
+  const text = body(line);
+  if (text.trimStart().charCodeAt(0) !== 49) return null;
+  const match = SUBFILE.exec(text);
   return match?.[1] === undefined || match[2] === undefined
     ? null
     : { prefix: match[1], name: match[2] };
+}
+
+function metaCandidate(line: string): boolean {
+  return line.slice(0, 16).toUpperCase().includes("FILE");
 }
 
 function sectionsOf(text: string): ReadonlyArray<Section> {
   const sections: Array<{ name: string | null; lines: string[] }> = [];
   for (const line of text.split(LINE_BREAK)) {
     if (line === "") continue;
-    const name = FILE_META.exec(body(line))?.[1] ?? null;
+    const name = metaCandidate(line) ? (FILE_META.exec(body(line))?.[1] ?? null) : null;
     const current = sections.at(-1);
     if (name !== null || current === undefined) sections.push({ name, lines: [line] });
     else current.lines.push(line);
@@ -110,28 +117,48 @@ function resolvedPath(directory: string, reference: string): string | null {
 export function folderIndex(files: ReadonlyArray<FolderFile>, flat: boolean): FolderIndex {
   const byPath = new Map<string, FolderFile>();
   const byName = new Map<string, FolderFile | null>();
+  const memo = new Map<string, Map<string, FolderFile | null>>();
   for (const file of files) {
     if (!LINKABLE.test(file.path)) continue;
     byPath.set(file.path.toLowerCase(), file);
     const name = basenameOf(file.path).toLowerCase();
     byName.set(name, byName.has(name) ? null : file);
   }
+  const find = (directory: string, reference: string): FolderFile | null => {
+    const path = resolvedPath(directory, reference);
+    const exact = path === null ? undefined : byPath.get(path);
+    if (exact !== undefined || !flat) return exact ?? null;
+    return byName.get(basenameOf(normalized(reference))) ?? null;
+  };
   return {
     lookup(from, reference) {
-      const path = resolvedPath(directoryOf(from), reference);
-      const exact = path === null ? undefined : byPath.get(path);
-      if (exact !== undefined || !flat) return exact ?? null;
-      return byName.get(basenameOf(normalized(reference))) ?? null;
+      const directory = directoryOf(from);
+      let seen = memo.get(directory);
+      if (seen === undefined) {
+        seen = new Map();
+        memo.set(directory, seen);
+      }
+      const known = seen.get(reference);
+      if (known !== undefined) return known;
+      const found = find(directory, reference);
+      seen.set(reference, found);
+      return found;
     },
   };
 }
 
 function ownSection(file: DiskFile, reference: string): number | null {
-  const wanted = normalized(reference);
-  const at = file.sections.findIndex(
-    (section) => section.name !== null && normalized(section.name) === wanted,
-  );
-  return at < 0 ? null : at;
+  return file.named.size === 0 ? null : (file.named.get(normalized(reference)) ?? null);
+}
+
+function namedSections(sections: ReadonlyArray<Section>): ReadonlyMap<string, number> {
+  const named = new Map<string, number>();
+  sections.forEach((section, at) => {
+    if (section.name === null) return;
+    const key = normalized(section.name);
+    if (!named.has(key)) named.set(key, at);
+  });
+  return named;
 }
 
 function bindingKey(file: DiskFile, section: number): string {
@@ -144,6 +171,7 @@ class Assembly {
   private readonly byName = new Map<string, Binding>();
   private readonly bySection = new Map<string, Binding>();
   private readonly renames = new Map<string, Map<number, string>>();
+  private readonly targets = new Map<DiskFile, Map<string, Binding | null>>();
   private serial = 0;
 
   constructor(
@@ -168,16 +196,30 @@ class Assembly {
 
   private follow(binding: Binding): void {
     const lines = binding.file.sections[binding.section]?.lines ?? [];
-    lines.forEach((line, lineAt) => {
-      const reference = referenceOf(line);
-      if (reference === null) return;
-      const target = this.targetOf(binding.file, reference.name);
-      if (target === null || normalized(target.name) === normalized(reference.name)) return;
-      const id = bindingKey(binding.file, binding.section);
+    const file = binding.file;
+    let targets = this.targets.get(file);
+    if (targets === undefined) {
+      targets = new Map();
+      this.targets.set(file, targets);
+    }
+    for (let lineAt = 0; lineAt < lines.length; lineAt += 1) {
+      const name = this.referenceName(file, binding.section, lineAt);
+      if (name === null) continue;
+      let target = targets.get(name);
+      if (target === undefined) {
+        target = this.targetOf(file, name);
+        targets.set(name, target);
+      }
+      if (target === null || normalized(target.name) === normalized(name)) continue;
+      const id = bindingKey(file, binding.section);
       const edits = this.renames.get(id) ?? new Map<number, string>();
       edits.set(lineAt, target.name);
       this.renames.set(id, edits);
-    });
+    }
+  }
+
+  private referenceName(file: DiskFile, section: number, lineAt: number): string | null {
+    return file.references[section]?.[lineAt] ?? null;
   }
 
   private targetOf(file: DiskFile, reference: string): Binding | null {
@@ -229,7 +271,7 @@ class Assembly {
 
   model(): FolderModel {
     const embedded = this.order.filter((binding) => binding.file !== this.root);
-    if (embedded.length === 0) return { bytes: latin1Bytes(this.root.text), linked: [] };
+    if (embedded.length === 0) return { bytes: this.root.bytes, linked: [] };
     const edited = this.root.sections.some((_, at) => this.renames.has(bindingKey(this.root, at)));
     const head = edited
       ? this.order
@@ -254,26 +296,50 @@ class Assembly {
   }
 }
 
-export function folderModels(
-  files: ReadonlyArray<FolderFile>,
-  flat = false,
-): ReadonlyMap<string, FolderModel> {
-  const index = folderIndex(files, flat);
+function diskFile(file: FolderFile): DiskFile {
+  const text = latin1(file.bytes);
+  const sections = sectionsOf(text);
+  return {
+    path: file.path,
+    bytes: file.bytes,
+    text,
+    sections,
+    named: namedSections(sections),
+    references: sections.map((section) =>
+      section.lines.map((line) => referenceOf(line)?.name ?? null),
+    ),
+  };
+}
+
+function stitched(file: FolderFile, index: FolderIndex, read: (file: FolderFile) => DiskFile) {
+  const assembly = new Assembly(read(file), index, read);
+  assembly.walk();
+  return assembly.model();
+}
+
+function reader(): (file: FolderFile) => DiskFile {
   const cache = new Map<string, DiskFile>();
-  const read = (file: FolderFile): DiskFile => {
+  return (file) => {
     const known = cache.get(file.path);
     if (known !== undefined) return known;
-    const text = latin1(file.bytes);
-    const parsed = { path: file.path, text, sections: sectionsOf(text) };
+    const parsed = diskFile(file);
     cache.set(file.path, parsed);
     return parsed;
   };
+}
+
+export async function folderModelsInTurns(
+  files: ReadonlyArray<FolderFile>,
+  nextTurn: () => Promise<void>,
+  flat = false,
+): Promise<ReadonlyMap<string, FolderModel>> {
+  const index = folderIndex(files, flat);
+  const read = reader();
   const models = new Map<string, FolderModel>();
   for (const file of files) {
     if (!MODEL_TEXT.test(file.path)) continue;
-    const assembly = new Assembly(read(file), index, read);
-    assembly.walk();
-    models.set(file.path, assembly.model());
+    models.set(file.path, stitched(file, index, read));
+    await nextTurn();
   }
   return models;
 }
