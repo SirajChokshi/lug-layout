@@ -1024,7 +1024,7 @@ fn bake_drawn(
     let Some(faces) = &inputs.faces else {
         let covering = Stopwatch::start();
         let cover = baker
-            .cover(geometry, None, inputs.shard)
+            .cover(geometry, &[], None, inputs.shard)
             .map_err(|e| e.to_string())?;
         phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
@@ -1090,9 +1090,24 @@ fn bake_drawn(
         }
         None => (lattice, None),
     };
+    let kept_shapes: Vec<&LatticeShape> = match &inputs.piece {
+        Some(mask) => drawn_shapes
+            .iter()
+            .zip(mask)
+            .filter(|(_, &kept)| kept)
+            .map(|(&shape, _)| shape)
+            .collect(),
+        None => drawn_shapes.clone(),
+    };
     let covering = Stopwatch::start();
     let cover = baker
-        .cover_resting_on(geometry, lattice.as_ref(), underside, inputs.shard)
+        .cover_resting_on(
+            geometry,
+            &kept_shapes,
+            lattice.as_ref(),
+            underside,
+            inputs.shard,
+        )
         .map_err(|e| e.to_string())?;
     phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
