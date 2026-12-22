@@ -21,14 +21,14 @@ function isDirectory(item: DataTransferItem | undefined): boolean {
   return item?.kind === "file" && item.webkitGetAsEntry()?.isDirectory === true;
 }
 
-export function importDroppedFiles(
-  editor: IEditor,
+export function droppedFiles(
   transfer: DataTransfer,
-): Promise<ImportedFiles> {
+): ReadonlyArray<{ readonly file: File; readonly chosen: ChosenFile }> {
   const items = [...transfer.items].filter((item) => item.kind === "file");
-  return editor.importModelFiles(
-    [...transfer.files].map((file, at) => chosenFile(file, isDirectory(items[at]))),
-  );
+  return [...transfer.files].map((file, at) => ({
+    file,
+    chosen: chosenFile(file, isDirectory(items[at])),
+  }));
 }
 
 export function blueBrickFile(files: Iterable<File>): File | null {

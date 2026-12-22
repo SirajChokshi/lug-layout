@@ -2471,8 +2471,7 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
-const TRAINS_NOT_COPIED =
-  "trains on the rails aren't copied yet; the models and track they stand on are";
+const TRAINS_NOT_COPIED = "trains on the rails aren't copied yet";
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =

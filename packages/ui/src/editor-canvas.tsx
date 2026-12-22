@@ -8,12 +8,7 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import {
-  blueBrickFile,
-  carriesFiles,
-  importDroppedFiles,
-  openBlueBrickFile,
-} from "./model-files.ts";
+import { blueBrickFile, carriesFiles, droppedFiles, openBlueBrickFile } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -219,9 +214,10 @@ export function EditorCanvas({
       event.preventDefault();
       setFileDrag(false);
       showcase.setOn(false);
-      const transfer = event.dataTransfer;
-      const files = [...transfer.files];
-      const map = blueBrickFile(files);
+      const dropped = droppedFiles(event.dataTransfer);
+      const map = blueBrickFile(
+        dropped.filter(({ chosen }) => chosen.folder !== true).map(({ file }) => file),
+      );
       if (map) {
         void openBlueBrickFile(editor, map);
         return;
@@ -230,8 +226,8 @@ export function EditorCanvas({
       readView(canvas, view);
       const x = ndcX(view, event.clientX);
       const y = ndcY(view, event.clientY);
-      void importDroppedFiles(editor, transfer).then(({ held }) => {
-        if (!onTable || held === null || files.length !== 1) return;
+      void editor.importModelFiles(dropped.map(({ chosen }) => chosen)).then(({ held }) => {
+        if (!onTable || held === null || dropped.length !== 1) return;
         input.hover(x, y);
         editor.click(x, y, performance.now());
       });

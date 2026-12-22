@@ -10715,7 +10715,7 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     note: editor.snapshot().selectionNote,
   }).toEqual({
     clipboard: selected,
-    note: `Copied ${selected}: trains on the rails aren't copied yet; the models and track they stand on are`,
+    note: `Copied ${selected}: trains on the rails aren't copied yet`,
   });
 }, 120_000);
 
