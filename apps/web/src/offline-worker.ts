@@ -29,11 +29,59 @@ const SHELL_PAGE = "/index.html";
 const APP_ASSETS = "/assets/";
 const NETWORK_WAIT_MS = 4_000;
 const OLDER_SHELLS_KEPT = 1;
+const LEDGER_FLUSH_MS = 250;
 
 const origin = location.origin;
 const shellUrls = new Set(OFFLINE_SHELL.shell.map((file) => new URL(file, origin).href));
 const shellPage = new URL(SHELL_PAGE, origin).href;
+const readsLedger = new URL("/brr-offline-reads.json", origin).href;
 const dataRoots = OFFLINE_SHELL.dataRoots.map((root) => new URL(root, origin).href);
+
+async function readLedger(shellCache: string): Promise<Set<string> | null> {
+  const stored = await (await caches.open(shellCache)).match(readsLedger);
+  if (stored === undefined) return null;
+  const urls: unknown = await stored.json().catch(() => null);
+  return new Set(seenList(urls));
+}
+
+function seenList(data: unknown): readonly string[] {
+  if (!Array.isArray(data)) return [];
+  return data.filter((url): url is string => typeof url === "string");
+}
+
+async function writeLedger(shellCache: string, urls: Iterable<string>): Promise<void> {
+  const cache = await caches.open(shellCache);
+  await cache.put(readsLedger, new Response(JSON.stringify([...urls])));
+}
+
+let reads: Promise<Set<string>> | null = null;
+let ledgerWrites: Promise<void> = Promise.resolve();
+
+function buildReads(): Promise<Set<string>> {
+  reads ??= readLedger(SHELL_CACHE).then((known) => known ?? new Set<string>());
+  return reads;
+}
+
+const unwritten = new Set<string>();
+let flushQueued = false;
+
+function noteReads(urls: Iterable<string>): Promise<void> {
+  for (const url of urls) unwritten.add(url);
+  if (!flushQueued) {
+    flushQueued = true;
+    ledgerWrites = ledgerWrites
+      .then(() => new Promise((resolve) => setTimeout(resolve, LEDGER_FLUSH_MS)))
+      .then(async () => {
+        flushQueued = false;
+        const known = await buildReads();
+        for (const url of unwritten) known.add(url);
+        unwritten.clear();
+        await writeLedger(SHELL_CACHE, known);
+      })
+      .catch(() => undefined);
+  }
+  return ledgerWrites;
+}
 
 function isAppAsset(url: URL): boolean {
   return url.origin === origin && url.pathname.startsWith(APP_ASSETS);
@@ -66,9 +114,19 @@ async function cacheFirst(
 ): Promise<Response> {
   const cache = await caches.open(cacheName);
   const kept = await keptFile(cacheName, request.url);
-  if (kept !== undefined) return kept;
+  if (kept !== undefined) {
+    if (cacheName === DATA_CACHE) event.waitUntil(noteReads([request.url]));
+    return kept;
+  }
   const response = await readable(request);
-  if (response.ok) event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
+  if (response.ok) {
+    event.waitUntil(
+      cache
+        .put(request.url, response.clone())
+        .then(() => (cacheName === DATA_CACHE ? noteReads([request.url]) : undefined))
+        .catch(() => undefined),
+    );
+  }
   return response;
 }
 
@@ -111,12 +169,42 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
       const response = sameOrigin ? await fetch(url) : await keptRead(url);
       if (response.ok) await cache.put(url, response);
     }),
-  ).catch(() => undefined);
+  )
+    .then(() => noteReads(data))
+    .catch(() => undefined);
 }
 
-function seenUrls(data: unknown): readonly string[] {
-  if (!Array.isArray(data)) return [];
-  return data.filter((url): url is string => typeof url === "string");
+async function boundData(previous: string | undefined): Promise<void> {
+  const data = await caches.open(DATA_CACHE);
+  const entries = await data.keys();
+  const current = await buildReads();
+  const earlier = previous === undefined ? null : await readLedger(previous);
+  if (previous !== undefined && earlier === null) {
+    await writeLedger(
+      previous,
+      entries.map((entry) => entry.url),
+    );
+    await writeLedger(SHELL_CACHE, current);
+    return;
+  }
+  if (previous === undefined && current.size === 0 && entries.length > 0) {
+    for (const entry of entries) current.add(entry.url);
+    await writeLedger(SHELL_CACHE, current);
+    return;
+  }
+  const kept = new Set([...current, ...(earlier ?? [])]);
+  await writeLedger(SHELL_CACHE, current);
+  await Promise.all(
+    entries.filter((entry) => !kept.has(entry.url)).map((entry) => data.delete(entry)),
+  );
+}
+
+async function retireOldBuilds(): Promise<void> {
+  const shells = (await caches.keys()).filter((name) => name.startsWith(SHELL_PREFIX));
+  const older = shells.filter((name) => name !== SHELL_CACHE);
+  const previous = older.at(-OLDER_SHELLS_KEPT);
+  await boundData(previous);
+  await Promise.all(older.slice(0, -OLDER_SHELLS_KEPT).map((name) => caches.delete(name)));
 }
 
 addEventListener("install", (event) => {
@@ -131,19 +219,7 @@ addEventListener("install", (event) => {
 });
 
 addEventListener("activate", (event) => {
-  (event as unknown as LifetimeEvent).waitUntil(
-    caches
-      .keys()
-      .then((names) =>
-        Promise.all(
-          names
-            .filter((name) => name.startsWith(SHELL_PREFIX) && name !== SHELL_CACHE)
-            .slice(0, -OLDER_SHELLS_KEPT)
-            .map((name) => caches.delete(name)),
-        ),
-      )
-      .then(() => clients.claim()),
-  );
+  (event as unknown as LifetimeEvent).waitUntil(retireOldBuilds().then(() => clients.claim()));
 });
 
 addEventListener("fetch", (raw) => {
@@ -164,5 +240,5 @@ addEventListener("fetch", (raw) => {
 
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
-  event.waitUntil(keepSeen(seenUrls(event.data)));
+  event.waitUntil(keepSeen(seenList(event.data)));
 });
