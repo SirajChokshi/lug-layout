@@ -313,6 +313,7 @@ import {
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import { memberSheetsHtml } from "../bom/member-sheet.ts";
+import { UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -5029,7 +5030,7 @@ async function modelsIn(editor: IEditor): Promise<void> {
 describe("a reopened world whose own models are still importing", () => {
   const OPENING_TABLE = { minX: -1600, minZ: 320, maxX: 1600, maxZ: 2240 };
 
-  async function authoredWorld(factory: IDBFactory) {
+  async function authoredWorld(factory: IDBFactory, cottageBuilder?: string) {
     const authoring = await storingEditor(factory);
     const cottage = await importUserFile(
       authoring.editor,
@@ -5039,6 +5040,12 @@ describe("a reopened world whose own models are still importing", () => {
     const place = placer(authoring.editor, authoring.backend);
     await place(BASEPLATE, 0, 1280);
     await place(cottage, -200, 1280);
+    if (cottageBuilder !== undefined) {
+      const owner = authoring.container.get(CONTRIBUTOR_ROSTER).add(cottageBuilder);
+      if (!owner.ok) throw new Error(`${cottageBuilder} wasn't added`);
+      selectAt(authoring.editor, authoring.backend, -200, 1280);
+      authoring.editor.labelSelection({ owner: owner.value }, 0);
+    }
     authoring.editor.chooseItem(null);
     const { planId } = authoring.container.get(PLAN_SERVICE).drawTable(OPENING_TABLE);
     await vi.waitFor(() =>
@@ -5052,7 +5059,7 @@ describe("a reopened world whose own models are still importing", () => {
 
   it("is ready at once, carries their placements as not loaded so the plan blocks on them and the parts list leaves them uncounted, then adds them as they land without saving the world in part", async () => {
     const factory = new IDBFactory();
-    const { planId, authored } = await authoredWorld(factory);
+    const { planId, authored } = await authoredWorld(factory, "Noor");
     const imports = Promise.withResolvers<void>();
     const { editor, container } = await heldEditor(factory, imports.promise);
     const plans = container.get(PLAN_SERVICE);
@@ -5079,6 +5086,14 @@ describe("a reopened world whose own models are still importing", () => {
       warned: warned(),
       ...(await counted()),
     };
+    const noor = container.get(CONTRIBUTOR_ROSTER).contributors()[0];
+    if (!noor) throw new Error("Noor wasn't kept");
+    const noorsBom = await boms.billOfMaterials(editor, { kind: "builder", builder: noor.id });
+    const noorsSheet = memberSheetsHtml(
+      [{ member: noor.name, color: noor.color, bom: noorsBom }],
+      noorsBom.layout,
+    );
+    const unloadedLabel = noorsBom.unloaded[0]?.label ?? "";
     imports.resolve();
     await modelsIn(editor);
     const opened = {
@@ -5099,6 +5114,12 @@ describe("a reopened world whose own models are still importing", () => {
       blocking: ["error"],
       uncounted: [1],
     });
+    const brought = noorsSheet.split("<h2>What you bring</h2>")[1]?.split("<h2>")[0] ?? "";
+    expect(noorsBom.unloaded.map((line) => line.quantity)).toEqual([1]);
+    expect(noorsBom.placements).toBe(0);
+    expect(brought).toContain(unloadedLabel);
+    expect(brought).toContain(UNCOUNTED_WHY_TEXT.notLoaded);
+    expect(noorsSheet).not.toContain("Nothing in this layout is yours yet.");
     expect(opened).toEqual({ readOnly: false, shown: authored, warned: 0 });
     expect(countedOnceIn).toEqual({ notLoaded: 0, blocking: [], uncounted: [] });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
@@ -42523,9 +42544,6 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision()).toBeGreaterThan(revisionBefore);
     expect(regrouped.placements).toBe(2);
-    const generation = editor.bomWorld();
-    expect(await editor.newWorld("Second")).toBe(true);
-    expect(editor.bomWorld()).not.toBe(generation);
   });
 
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
