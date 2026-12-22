@@ -717,20 +717,21 @@ function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: Covera
   for (let row = 0; row < capacity; row++) {
     fits[row] = answers[from + row] === 1 ? FIT_OVERHANGS : FIT_COVERED;
   }
-  scratch.fitCoverage = ctx.coverage;
-  scratch.fitBoxes = box;
   const listed = scratch.fitRows;
   let listedCount = 0;
   let count = 0;
-  if (rows.shapes.empty) return;
-  for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-    if ((rows.outline[row] ?? null) !== null || (rows.carried[row] ?? null) !== null) continue;
+  for (let row = rows.shapes.empty ? NO_ROW : rows.first(); row !== NO_ROW; row = rows.after(row)) {
+    if ((rows.outline[row] ?? null) !== null) continue;
     const shape = rows.shapeOf(row);
     if (shape === null || shape.footing.length === 0) continue;
     listed[listedCount++] = row;
     count += shape.footing.length / RECT_FLOATS;
   }
-  if (count === 0) return;
+  if (count === 0) {
+    scratch.fitCoverage = ctx.coverage;
+    scratch.fitBoxes = box;
+    return;
+  }
   let into = stageSubjects(ctx.coverage, count);
   const floats = coverFloats(ctx.coverage);
   for (let k = 0; k < listedCount; k++) {
@@ -756,6 +757,8 @@ function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: Covera
     for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[row] = FIT_OVERHANGS;
     from += span;
   }
+  scratch.fitCoverage = ctx.coverage;
+  scratch.fitBoxes = box;
 }
 
 function prefetchedFit(
