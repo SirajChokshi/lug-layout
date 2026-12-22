@@ -12770,6 +12770,22 @@ export class Editor implements IEditor, IEditedWorld {
         ? "Trains run on the track and move to another layer with it."
         : "Select models or track pieces to move to a layer.";
     }
+    const groups = new Set(
+      members.flatMap((member) => {
+        const group = this.grouping.outermostOf(member);
+        return group === null ? [] : [group];
+      }),
+    );
+    const unloadedMate = [...this.unresolved, ...this.unresolvedTrack].some((record) => {
+      const group = record.group ?? null;
+      return (
+        group !== null &&
+        (record.layer ?? BASE_LAYER_ID) !== layer &&
+        groups.has(this.groupTable.outermost(group) ?? group)
+      );
+    });
+    if (unloadedMate)
+      return "Part of this group didn't load, so the group can't move to another layer until all of it does.";
     const blocked = members.find((member) => !this.selectable(member));
     const blockedLayer = blocked ? this.memberLayer(blocked) : null;
     if (blockedLayer !== null) {
@@ -15335,19 +15351,27 @@ export class Editor implements IEditor, IEditedWorld {
     this.cancelGesture();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const before = this.selection.members;
-    const { added } = this.show(edit, eventTimeMs);
+    const { added, removed } = this.show(edit, eventTimeMs);
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
-    const kept =
-      edit.kind === "move-to-layer"
-        ? before.filter((member) => member.kind !== "model" || member.model.handle.live)
-        : [];
-    const restored = [
-      ...kept,
-      ...restoredMembers(reselected(added, edit, direction), edit.track, addedTrains(edit)).filter(
-        (member) => !kept.some((other) => sameMember(member, other)),
-      ),
-    ];
+    if (edit.kind === "move-to-layer" && before.length > 0) {
+      const replaced = new Map(removed.map((model, index) => [model, added[index]]));
+      this.select(
+        before.flatMap((member): SelectionMember[] => {
+          if (member.kind !== "model" && member.kind !== "child") return [member];
+          if (!replaced.has(member.model)) return member.model.handle.live ? [member] : [];
+          const model = replaced.get(member.model);
+          return model ? [{ ...member, model }] : [];
+        }),
+        pivot,
+      );
+      return;
+    }
+    const restored = restoredMembers(
+      reselected(added, edit, direction),
+      edit.track,
+      addedTrains(edit),
+    );
     if (restored.length > 0) this.select(restored, pivot);
     else this.followSelection(edit.track);
   }

@@ -4013,8 +4013,12 @@ describe("layers", () => {
     };
     const heldRemoval = editor.removeLayer(scenery);
 
+    editor.setSelectionFilter({ kinds: "everything", layer: null, shape: "box" });
+    selectAt(editor, backend, -300, -300);
+    const baseplateOnly = editor.snapshot().selection?.primary.item ?? null;
     editor.undo(0);
     const trackUndone = trackLayers();
+    const keptSelection = editor.snapshot().selection?.primary.item ?? null;
     editor.redo(0);
 
     editor.setSelectionFilter({ kinds: "everything", layer: scenery, shape: "box" });
@@ -4043,7 +4047,9 @@ describe("layers", () => {
       afterCottage,
       moved: { ...moved, track: moved.track.length },
       heldRemoval,
+      baseplateOnly,
       trackUndone,
+      keptSelection,
       emptied,
       removed,
       restoredLayer,
@@ -4069,7 +4075,9 @@ describe("layers", () => {
           message: `holds 1 model and ${pieces} track ${pieces === 1 ? "piece" : "pieces"}; move them to another layer or delete them first`,
         },
       ],
+      baseplateOnly: BASEPLATE,
       trackUndone: new Set([BASE_LAYER_ID]),
+      keptSelection: BASEPLATE,
       emptied: [],
       removed: { layer: undefined, filter: null, undo: 'remove layer "Scenery"' },
       restoredLayer: "Scenery",
