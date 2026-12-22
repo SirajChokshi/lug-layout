@@ -757,7 +757,7 @@ export class LayoutLink {
       return answer;
     }
     if (!this.supportSettling && this.supportChanged) this.requestSupportSettle();
-    return null;
+    return this.supportAnswer ? this.settledSupport() : null;
   }
 
   private requestSupportSettle(): void {
@@ -786,6 +786,8 @@ export class LayoutLink {
       }
       this.owedReplies++;
       this.engine(call(ticket));
+      const landed = this.engineAnswers.get(ticket);
+      if (landed) return landed;
       throw LAYOUT_PENDING;
     }
     const answer = this.engineAnswers.get(known);

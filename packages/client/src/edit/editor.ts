@@ -13735,6 +13735,7 @@ export class Editor implements IEditor, IEditedWorld {
   private settledGroup(held: HeldGroup, aimed: GroupPlacement | null): GroupPlacement | null {
     if (this.queried === null) return aimed;
     this.query.commit();
+    if (this.query.awaitsPublish) throw LAYOUT_PENDING;
     const settled = this.query.group ?? aimed;
     return settled && this.matedFallback(held, settled, this.cursorShift(held));
   }
