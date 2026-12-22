@@ -2,7 +2,8 @@
 
 use brick_compile::compile::RollingMode;
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
-use brick_extract::TechnicPrimitives;
+use brick_extract::{PartRecords, TechnicPrimitives};
+use brick_ldraw::library::resolve_reference;
 use brick_ldraw::Lod;
 use brick_solid::part_facts::FactsPart;
 use serde::Deserialize;
@@ -18,6 +19,8 @@ struct FactsQuery {
     #[serde(rename = "op")]
     _op: String,
     parts: Vec<FactsRequest>,
+    #[serde(default)]
+    known: Value,
     stud_primitives: Vec<String>,
     unofficial_allowlist: Vec<String>,
     connectors: ConnectorInputs,
@@ -28,11 +31,6 @@ struct FactsQuery {
 struct FactsRequest {
     id: String,
     reference: String,
-}
-
-struct Gathered {
-    id: String,
-    compiled: CompiledPart,
 }
 
 pub fn handles(query: &Value) -> bool {
@@ -58,13 +56,43 @@ pub fn measure(query: &Value, library: &TrackingLibrary) -> Result<Value, String
         technic: TechnicPrimitives::default(),
         rolling_mode: RollingMode::Skip,
     };
-    let mut gathered: Vec<Gathered> = Vec::new();
+    let mut ledger = extension.ledger(&parsed.known)?;
     let mut refused: Vec<Value> = Vec::new();
-    for part in parsed.parts {
+    let resolved: Vec<(FactsRequest, String)> = parsed
+        .parts
+        .into_iter()
+        .filter_map(
+            |part| match resolve_reference(library, Lod::Standard, &part.reference) {
+                Some(path) => Some((part, path)),
+                None => {
+                    refused.push(serde_json::json!({
+                        "part": part.id,
+                        "error": format!("{} does not resolve", part.reference),
+                    }));
+                    None
+                }
+            },
+        )
+        .collect();
+    let paths: Vec<&str> = resolved.iter().map(|(_, path)| path.as_str()).collect();
+    let records: Vec<PartRecords> =
+        ConnectorInference::new(&parsed.connectors)?.parts(library, &paths)?;
+    for ((part, _), records) in resolved.into_iter().zip(records) {
+        if !ledger.admits(&records) {
+            continue;
+        }
         match compile_part(library, &part.reference, &options) {
-            Ok(compiled) => gathered.push(Gathered {
-                id: part.id,
-                compiled,
+            Ok(CompiledPart {
+                mesh,
+                studs,
+                top_surface,
+                ..
+            }) => ledger.note(FactsPart {
+                id: &part.id,
+                records,
+                mesh: &mesh,
+                studs: &studs,
+                top_surface: top_surface.as_ref(),
             }),
             Err(error) => refused.push(serde_json::json!({
                 "part": part.id,
@@ -72,23 +100,7 @@ pub fn measure(query: &Value, library: &TrackingLibrary) -> Result<Value, String
             })),
         }
     }
-    let paths: Vec<&str> = gathered
-        .iter()
-        .map(|part| part.compiled.path.as_str())
-        .collect();
-    let records = ConnectorInference::new(&parsed.connectors)?.parts(library, &paths)?;
-    let parts: Vec<FactsPart<'_>> = gathered
-        .iter()
-        .zip(records)
-        .map(|(part, records)| FactsPart {
-            id: &part.id,
-            records,
-            mesh: &part.compiled.mesh,
-            studs: &part.compiled.studs,
-            top_surface: part.compiled.top_surface.as_ref(),
-        })
-        .collect();
-    let mut result = extension.measure(&parts);
+    let mut result = ledger.finish();
     if let Some(object) = result.as_object_mut() {
         object.insert("refused".to_string(), Value::Array(refused));
     }

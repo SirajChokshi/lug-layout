@@ -6,13 +6,18 @@ import {
   type PierCourse,
   type PierCourses,
 } from "@brr/schema/bundle";
+import { producedColors } from "./produced-colors.ts";
+
 type KitFile = { readonly name: string; readonly text: string };
 
 type KitBuilder<K> = (courses: PierCourses) => K;
-import { producedColors } from "./produced-colors.ts";
-
 const PIER_PARTS_LOD: BundleLod = "standard";
 const LDR_SUFFIX = /\.ldr$/u;
+const RESERVED_FOLDER = /^brr-custom\/[0-9a-f]{12}\//u;
+const RESERVED_PATHS = /brr-custom\/[0-9a-f]{12}\//gu;
+const PART_EXTENSION = /\.dat$/u;
+
+type PierWriter<K, S> = (kit: K, stack: S, colors: ReadonlyArray<number>) => KitFile | null;
 
 export interface LearnedPierCourses {
   readonly version: number;
@@ -135,6 +140,24 @@ export function withLearnedCourses(
   };
 }
 
+function ownName(reserved: string): string {
+  return reserved.replace(RESERVED_FOLDER, "");
+}
+
+function shownNames(reserved: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const texts = new Map<string, Set<string>>();
+  for (const [file, text] of reserved) {
+    const own = ownName(file);
+    texts.set(own, (texts.get(own) ?? new Set<string>()).add(text.replaceAll(RESERVED_PATHS, "")));
+  }
+  return new Map(
+    [...reserved.keys()].map((file) => {
+      const own = ownName(file);
+      return [file, texts.get(own)?.size === 1 ? own : file] as const;
+    }),
+  );
+}
+
 export class PierKitBook<K> {
   private bundled: Promise<PierCourses> | null = null;
   private produced: Promise<ReadonlyMap<string, ReadonlyArray<number>>> | null = null;
@@ -179,20 +202,48 @@ export class PierKitBook<K> {
     return this.pending;
   }
 
-  file(kit: KitFile): KitFile {
-    const custom = [...this.learned.courses, ...this.learned.caps].filter(
-      (course) => course.embedded.length > 0 && kit.text.includes(` ${course.part}.dat\n`),
+  file<Kit, S extends ReadonlyArray<PierCourse>>(
+    kit: Kit,
+    stack: S,
+    colors: ReadonlyArray<number>,
+    write: PierWriter<Kit, ReadonlyArray<PierCourse>>,
+  ): KitFile | null {
+    const custom = new Map(
+      [...this.learned.courses, ...this.learned.caps]
+        .filter((course) => course.embedded.length > 0)
+        .map((course) => [course.part, course] as const),
     );
-    if (custom.length === 0) return kit;
-    const name = kit.name.replace(LDR_SUFFIX, ".mpd");
-    let text = kit.text;
-    const sections = new Map<string, string>();
-    for (const course of custom) {
-      text = text.replaceAll(` ${course.part}.dat\n`, ` ${course.reference}\n`);
-      for (const file of course.embedded) sections.set(file.name, file.text);
+    const used = stack.flatMap((course) => custom.get(course.part) ?? []);
+    if (used.length === 0) return write(kit, stack, colors);
+    const reserved = new Map<string, string>();
+    for (const course of used) {
+      for (const file of course.embedded) reserved.set(file.name, file.text);
     }
-    const embedded = [...sections].map(([file, body]) => `0 FILE ${file}\n${body.trimEnd()}\n`);
-    return { name, text: `0 FILE ${name}\n${text}${embedded.join("")}` };
+    const shown = shownNames(reserved);
+    const name = (file: string) => shown.get(file) ?? file;
+    const written = write(
+      kit,
+      stack.map((course) => {
+        const own = custom.get(course.part);
+        return own === undefined
+          ? course
+          : { ...course, part: name(own.reference).replace(PART_EXTENSION, "") };
+      }),
+      colors,
+    );
+    if (written === null) return null;
+    const file = written.name.replace(LDR_SUFFIX, ".mpd");
+    const sections = new Map(
+      [...reserved].map(([reservedName, body]) => {
+        let text = body;
+        for (const [from, to] of shown) text = text.replaceAll(from, to);
+        return [name(reservedName), text] as const;
+      }),
+    );
+    const embedded = [...sections].map(
+      ([section, body]) => `0 FILE ${section}\n${body.trimEnd()}\n`,
+    );
+    return { name: file, text: `0 FILE ${file}\n${written.text}${embedded.join("")}` };
   }
 
   private async courses(learned: LearnedPierCourses): Promise<PierCourses> {

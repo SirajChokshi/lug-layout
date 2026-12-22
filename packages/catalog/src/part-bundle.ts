@@ -26,6 +26,7 @@ import {
   type ManifestPart,
   type ModelSection,
   type ModelVehicle,
+  type MeasuredPierCourse,
   type PartRole,
   type PartRolling,
   type PartTechnic,
@@ -225,6 +226,11 @@ export interface ImportTrackRail {
   readonly heads: ReadonlyArray<readonly [string, string]>;
 }
 
+export interface ImportPierCourses {
+  readonly courses: ReadonlyArray<MeasuredPierCourse>;
+  readonly caps: ReadonlyArray<MeasuredPierCourse>;
+}
+
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
   readonly contactColors: ReadonlyArray<number>;
@@ -236,7 +242,7 @@ export interface ImportTrackContext {
   readonly interlock: TrackInterlock;
   readonly endFaceParts: ReadonlyArray<string>;
   readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
-  readonly pierParts?: ReadonlyArray<string>;
+  readonly pierCourses?: ImportPierCourses;
 }
 
 export interface ImportContext {

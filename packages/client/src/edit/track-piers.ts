@@ -364,8 +364,8 @@ export class TrackPiers implements ITrackPiers {
         ? flatPierStack(chosenKit, height)
         : pierStack(chosenKit, height);
     const colors = stack && pierColors(stack, trackColor);
-    const written = chosenKit && stack && colors ? pierFile(chosenKit, stack, colors) : null;
-    const file = written && this.books.file(written);
+    const file =
+      chosenKit && stack && colors ? this.books.file(chosenKit, stack, colors, pierFile) : null;
     const offer: PierOffer = {
       refId: NOT_PREPARED,
       settled: file === null,

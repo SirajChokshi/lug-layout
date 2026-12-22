@@ -8,6 +8,10 @@
           "centreX": 0,
           "centreZ": 0,
           "columns": 2,
+          "mating": {
+            "holes": [{"caps":2,"group":null,"sections":[[0.0,6.0,4.0]],"slide":false}],
+            "studs": []
+          },
           "part": "ldraw:3068a",
           "plates": 1,
           "rows": 2,
@@ -20,6 +24,10 @@
           "centreX": 0,
           "centreZ": 0,
           "columns": 4,
+          "mating": {
+            "holes": [{"caps":2,"group":null,"sections":[[0.0,6.0,20.0]],"slide":false}],
+            "studs": [{"caps":1,"group":null,"sections":[[0.0,6.0,4.0]],"slide":false}]
+          },
           "part": "custom:my-brick",
           "plates": 3,
           "rows": 2,
@@ -30,52 +38,25 @@
           "centreX": 0,
           "centreZ": 0,
           "columns": 4,
+          "mating": {
+            "holes": [{"caps":2,"group":null,"sections":[[0.0,6.0,20.0]],"slide":false}],
+            "studs": [{"caps":1,"group":null,"sections":[[0.0,6.0,4.0]],"slide":false}]
+          },
           "part": "ldraw:3001",
           "plates": 3,
           "rows": 2,
           "topSixteenths": 0
         }
       ],
-      "refused": [{"error":"unresolved reference missing-brick.dat","part":"ldraw:missing-brick"}],
+      "refused": [{"error":"missing-brick.dat does not resolve","part":"ldraw:missing-brick"}],
       "stacks": [[0,0],[0,1],[1,0],[1,1]]
     },
     "status": "geometry"
   },
   "request": {
     "library": {
-      "absent": [
-        "parts/stud.dat",
-        "shadow-patch:p/4-4cyli.dat",
-        "shadow-patch:p/4-4disc.dat",
-        "shadow-patch:p/4-4edge.dat",
-        "shadow-patch:p/4-4ring3.dat",
-        "shadow-patch:p/box3u2p.dat",
-        "shadow-patch:p/box4.dat",
-        "shadow-patch:p/box5.dat",
-        "shadow-patch:p/stud.dat",
-        "shadow-patch:p/stud4.dat",
-        "shadow-patch:parts/3001.dat",
-        "shadow-patch:parts/3068a.dat",
-        "shadow-patch:parts/my-brick.dat",
-        "shadow-patch:parts/s/3001s01.dat",
-        "shadow-patch:parts/s/3068as01.dat",
-        "shadow:p/4-4cyli.dat",
-        "shadow:p/4-4disc.dat",
-        "shadow:p/4-4edge.dat",
-        "shadow:p/4-4ring3.dat",
-        "shadow:p/box3u2p.dat",
-        "shadow:p/box4.dat",
-        "shadow:p/box5.dat",
-        "shadow:parts/3001.dat",
-        "shadow:parts/my-brick.dat"
-      ],
-      "files": [
-        {"bytes":[0,234],"path":"shadow:p/stud.dat"},
-        {"bytes":[234,483],"path":"shadow:p/stud4.dat"},
-        {"bytes":[717,363],"path":"shadow:parts/3068a.dat"},
-        {"bytes":[1080,324],"path":"shadow:parts/s/3001s01.dat"},
-        {"bytes":[1404,386],"path":"shadow:parts/s/3068as01.dat"}
-      ],
+      "absent": ["shadow-patch:parts/my-brick.dat","shadow:parts/my-brick.dat"],
+      "files": [],
       "key": "compiler-wire-corpus"
     },
     "request": {
@@ -1535,10 +1516,42 @@
             ]
           }
         },
+        "known": {
+          "caps": [
+            {
+              "bottomSixteenths": -128,
+              "centreX": 0,
+              "centreZ": 0,
+              "columns": 2,
+              "mating": {
+                "holes": [{"caps":2,"group":null,"sections":[[0.0,6.0,4.0]],"slide":false}],
+                "studs": []
+              },
+              "part": "ldraw:3068a",
+              "plates": 1,
+              "rows": 2,
+              "topSixteenths": 0
+            }
+          ],
+          "courses": [
+            {
+              "bottomSixteenths": -384,
+              "centreX": 0,
+              "centreZ": 0,
+              "columns": 4,
+              "mating": {
+                "holes": [{"caps":2,"group":null,"sections":[[0.0,6.0,20.0]],"slide":false}],
+                "studs": [{"caps":1,"group":null,"sections":[[0.0,6.0,4.0]],"slide":false}]
+              },
+              "part": "ldraw:3001",
+              "plates": 3,
+              "rows": 2,
+              "topSixteenths": 0
+            }
+          ]
+        },
         "op": "pier-courses",
         "parts": [
-          {"id":"ldraw:3001","reference":"3001.dat"},
-          {"id":"ldraw:3068a","reference":"3068a.dat"},
           {"id":"custom:my-brick","reference":"my-brick.dat"},
           {"id":"ldraw:missing-brick","reference":"missing-brick.dat"}
         ],

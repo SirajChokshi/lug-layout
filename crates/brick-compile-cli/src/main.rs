@@ -39,7 +39,7 @@ use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, ModelLattice};
-use brick_solid::part_facts::FactsPart;
+use brick_solid::part_facts::{FactsLedger, FactsPart};
 use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
 
@@ -353,20 +353,21 @@ fn compile_entry(
     })
 }
 
-struct Noted {
-    id: String,
-    records: PartRecords,
-    mesh: brick_solid::mesh::Mesh,
-    studs: Vec<brick_ldraw::flatten::StudReference>,
-    top_surface: Option<brick_solid::top_surface::TopSurface>,
-}
-
-#[derive(Default)]
 struct PierCourses {
-    parts: Vec<Noted>,
+    ledger: Box<dyn FactsLedger>,
 }
 
 impl PierCourses {
+    fn new() -> Result<Self, String> {
+        let facts = lug_engine::part_facts().map_err(|error| error.to_string())?;
+        let ledger = facts
+            .iter()
+            .find(|extension| extension.op() == lug_engine::track::pier_course::PIER_COURSES_OP)
+            .ok_or_else(|| "the engine ships no pier course facts".to_string())?
+            .ledger(&Value::Null)?;
+        Ok(PierCourses { ledger })
+    }
+
     fn note<L: Library, S: Library>(
         &mut self,
         extractor: &mut ConnectorExtractor<'_, L, S>,
@@ -377,35 +378,21 @@ impl PierCourses {
         let (Some(id), Some(path)) = (summary["id"].as_str(), summary["path"].as_str()) else {
             return Err(format!("part summary {summary} needs an id and a path"));
         };
-        self.parts.push(Noted {
-            id: id.to_string(),
-            records: PartRecords::of(extraction(extractor, extractions, path)),
-            mesh: part.mesh.clone(),
-            studs: part.studs.clone(),
-            top_surface: part.top_surface.clone(),
-        });
+        let records = PartRecords::of(extraction(extractor, extractions, path));
+        if self.ledger.admits(&records) {
+            self.ledger.note(FactsPart {
+                id,
+                records,
+                mesh: &part.mesh,
+                studs: &part.studs,
+                top_surface: part.top_surface.as_ref(),
+            });
+        }
         Ok(())
     }
 
-    fn json(self) -> Result<Value, String> {
-        let facts = lug_engine::part_facts().map_err(|error| error.to_string())?;
-        let parts: Vec<FactsPart<'_>> = self
-            .parts
-            .iter()
-            .map(|noted| FactsPart {
-                id: &noted.id,
-                records: noted.records.clone(),
-                mesh: &noted.mesh,
-                studs: &noted.studs,
-                top_surface: noted.top_surface.as_ref(),
-            })
-            .collect();
-        let courses = facts
-            .iter()
-            .find(|extension| extension.op() == lug_engine::track::pier_course::PIER_COURSES_OP)
-            .map(|extension| extension.measure(&parts))
-            .ok_or_else(|| "the engine ships no pier course facts".to_string());
-        courses
+    fn json(self) -> Value {
+        self.ledger.finish()
     }
 }
 
@@ -776,7 +763,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut parts = Vec::new();
     let mut shapes: Vec<LatticeShape> = Vec::new();
     let mut part_index: HashMap<String, usize> = HashMap::new();
-    let mut pier_courses = PierCourses::default();
+    let mut pier_courses = PierCourses::new()?;
     let palette_parts = palette["parts"]
         .as_array()
         .ok_or("palette.parts must be an array")?;
@@ -1335,7 +1322,7 @@ fn run(args: &Args) -> Result<(), String> {
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
-        "pierCourses": pier_courses.json()?,
+        "pierCourses": pier_courses.json(),
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     fs::write(args.out.join("manifest.json"), text + "\n").map_err(|e| e.to_string())?;

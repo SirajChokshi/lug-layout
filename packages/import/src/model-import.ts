@@ -622,6 +622,7 @@ interface CustomPass {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly compiled: ReadonlyMap<string, CustomCompiled>;
   readonly paths: ReadonlyMap<string, string>;
+  readonly closures: ReadonlyMap<string, CustomClosure>;
   readonly bakeSource: string;
   readonly renames: ReadonlyMap<string, string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
@@ -922,9 +923,9 @@ export class ModelImportEngine {
     shape: Pick<ImportResult, "partIds" | "partIndex" | "ldrawColor" | "instanceCount">,
     spent: TimeSpent,
   ): Promise<ImportedPierCourses> {
-    const known = job.track?.pierParts;
+    const known = job.track?.pierCourses;
     if (known === undefined || job.primitives === null) return NO_PIER_COURSES;
-    const knownParts = new Set(known);
+    const knownParts = new Set([...known.courses, ...known.caps].map((course) => course.part));
     const colors = new Map<string, Set<number>>();
     for (let i = 0; i < shape.instanceCount; i++) {
       const partId = shape.partIds[shape.partIndex[i] ?? -1];
@@ -942,25 +943,21 @@ export class ModelImportEngine {
       const reference =
         part.kind === "custom" ? custom.paths.get(part.partId) : libraryPartReference(part.partId);
       if (reference === undefined || reference === null) continue;
+      const closure = part.kind === "custom" ? custom.closures.get(part.partId) : undefined;
       candidates.set(part.partId, {
         id: part.partId,
         reference,
         colors: [...used].toSorted((a, b) => a - b),
+        embedded: closure ? [...closure.files].map(([name, text]) => ({ name, text })) : [],
       });
     }
     if (candidates.size === 0) return NO_PIER_COURSES;
     const inference = await this.connectorInference(job, spent);
     if (inference.kind !== "inferred") return NO_PIER_COURSES;
-    const bundled = known.flatMap((id) => {
-      const reference = libraryPartReference(id);
-      return reference === null ? [] : [{ id, reference }];
-    });
     const query = {
       op: "pier-courses" as const,
-      parts: [
-        ...bundled,
-        ...[...candidates.values()].map(({ id, reference }) => ({ id, reference })),
-      ],
+      parts: [...candidates.values()].map(({ id, reference }) => ({ id, reference })),
+      known: { courses: [...known.courses], caps: [...known.caps] },
       studPrimitives: [...job.studPrimitives],
       unofficialAllowlist: [...custom.unofficialAllowlist],
       connectors: {
@@ -974,7 +971,7 @@ export class ModelImportEngine {
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
       const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
       if (reply.status === "geometry") {
-        return importedPierCourses(reply.result, candidates, library.files);
+        return importedPierCourses(reply.result, candidates);
       }
       await this.fetchNeeded(library, new Set(reply.paths), spent);
     }
@@ -1129,6 +1126,7 @@ export class ModelImportEngine {
         parts,
         compiled: new Map(),
         paths: new Map(),
+        closures: new Map(),
         bakeSource: job.text,
         renames: new Map(),
         unofficialAllowlist: job.unofficialAllowlist,
@@ -1176,6 +1174,7 @@ export class ModelImportEngine {
     );
     const compiled = new Map<string, CustomCompiled>();
     const paths = new Map<string, string>();
+    const closuresByPart = new Map<string, CustomClosure>();
     const renames = new Map<string, string>();
     for (const { index, origin, closure: custom } of candidates) {
       const part = parts[index];
@@ -1204,6 +1203,7 @@ export class ModelImportEngine {
           : inference.load;
       compiled.set(custom.partId, { glb: outcome.glb, connectors });
       paths.set(custom.partId, custom.path);
+      closuresByPart.set(custom.partId, custom);
       renames.set(part.reference, custom.path);
       resolved[index] = {
         kind: "custom",
@@ -1221,6 +1221,7 @@ export class ModelImportEngine {
       parts: resolved,
       compiled,
       paths,
+      closures: closuresByPart,
       bakeSource: renameReferences(job.text, renames),
       renames,
       unofficialAllowlist,

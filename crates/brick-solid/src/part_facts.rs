@@ -14,7 +14,13 @@ pub struct FactsPart<'a> {
     pub top_surface: Option<&'a TopSurface>,
 }
 
+pub trait FactsLedger {
+    fn admits(&self, records: &PartRecords) -> bool;
+    fn note(&mut self, part: FactsPart<'_>);
+    fn finish(self: Box<Self>) -> Value;
+}
+
 pub trait PartFacts: Described {
     fn op(&self) -> &'static str;
-    fn measure(&self, parts: &[FactsPart<'_>]) -> Value;
+    fn ledger(&self, known: &Value) -> Result<Box<dyn FactsLedger>, String>;
 }

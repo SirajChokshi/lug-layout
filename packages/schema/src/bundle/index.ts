@@ -1496,6 +1496,18 @@ export type TablePlane = v.InferOutput<typeof TablePlane>;
 
 const Positive = v.pipe(Count, v.minValue(1));
 
+const PierMatingShape = v.strictObject({
+  caps: v.pipe(Integer, v.minValue(0), v.maxValue(255)),
+  slide: v.boolean(),
+  group: v.nullable(v.string()),
+  sections: v.array(v.tuple([Integer, v.number(), v.number()])),
+});
+
+const PierMating = v.strictObject({
+  studs: v.array(PierMatingShape),
+  holes: v.array(PierMatingShape),
+});
+
 export const PierCourse = v.object({
   part: v.string(),
   plates: Positive,
@@ -1505,6 +1517,7 @@ export const PierCourse = v.object({
   centreZ: Integer,
   topSixteenths: Integer,
   bottomSixteenths: Integer,
+  mating: v.optional(PierMating),
   producedColors: v.array(Integer),
 });
 export type PierCourse = v.InferOutput<typeof PierCourse>;
@@ -1534,7 +1547,14 @@ export const PierCourses = v.pipe(
 );
 export type PierCourses = v.InferOutput<typeof PierCourses>;
 
-const MeasuredPierCourse = v.strictObject(v.omit(PierCourse, ["producedColors"]).entries);
+const MeasuredPierCourse = v.strictObject({
+  ...v.omit(PierCourse, ["producedColors"]).entries,
+  mating: PierMating,
+});
+const KnownPierCourses = v.strictObject({
+  courses: v.array(MeasuredPierCourse),
+  caps: v.array(MeasuredPierCourse),
+});
 export type MeasuredPierCourse = v.InferOutput<typeof MeasuredPierCourse>;
 const PierPair = v.tuple([Integer, Integer]);
 
@@ -2007,6 +2027,7 @@ export const TrackGeometryQuery = v.pipe(
     v.strictObject({
       op: v.literal("pier-courses"),
       parts: v.array(v.strictObject({ id: v.string(), reference: v.string() })),
+      known: v.optional(KnownPierCourses),
       studPrimitives: StringList,
       unofficialAllowlist: StringList,
       connectors: CompilerConnectorInputs,

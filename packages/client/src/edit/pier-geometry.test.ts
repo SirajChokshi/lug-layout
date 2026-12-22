@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { PLATE_LDU } from "@brr/math";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { AXIS_NEG_Y, GENDER_FEMALE, type ConnectorTable } from "@brr/domain";
-import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { PierCourse } from "@brr/schema/bundle";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
 import { Container } from "inversify";
