@@ -76,13 +76,10 @@ function changed(before: ClubEntry | undefined, sha256: string): boolean {
   return before.sha256 === sha256 ? before.updated : true;
 }
 
-function importName(record: ClubLibraryRecord, path: string): string {
-  const name = basenameOf(path);
-  const shared = record.entries.some(
-    (other) => other.path !== path && basenameOf(other.path).toLowerCase() === name.toLowerCase(),
-  );
+function importName(path: string): string {
   const folder = directoryOf(path);
-  return shared && folder !== "" ? `${folder.replaceAll("/", " - ")} - ${name}` : name;
+  const name = basenameOf(path);
+  return folder === "" ? name : `${folder.replaceAll("/", " - ")} - ${name}`;
 }
 
 function itemsOf(record: ClubLibraryRecord): ReadonlyArray<ClubItem> {
@@ -146,6 +143,8 @@ export class ClubLibraryService implements IClubLibrary {
   open(folder: string, files: ReadonlyArray<ClubFolderFile>): Promise<void> {
     return this.serially(async () => {
       await this.load();
+      const saved = await this.repository.read();
+      if (saved.ok) this.stored = saved.value;
       const read = await readFolder(files);
       const models = await folderModelsInTurns(read, nextTurn);
       const before =
@@ -194,7 +193,7 @@ export class ClubLibraryService implements IClubLibrary {
       this.publish(record, `${entry.path} is no longer stored; read ${record.folder} again`);
       return null;
     }
-    return { name: importName(record, path), sha256: entry.sha256, bytes, kind: entry.kind };
+    return { name: importName(path), sha256: entry.sha256, bytes, kind: entry.kind };
   }
 
   seen(path: string, sha256: string): Promise<void> {

@@ -29,7 +29,7 @@ interface DiskFile {
 interface Binding {
   readonly file: DiskFile;
   readonly section: number;
-  readonly name: string;
+  name: string;
 }
 
 interface Reference {
@@ -235,6 +235,33 @@ class Assembly {
       const binding = this.order[at];
       if (binding !== undefined) this.follow(binding);
     }
+    this.isolateLibraryNames();
+  }
+
+  private isolateLibraryNames(): void {
+    const library = new Set<string>();
+    for (const binding of this.order) {
+      const targets = this.targets.get(binding.file);
+      for (const name of binding.file.references[binding.section] ?? []) {
+        if (name !== null && targets?.get(name) === null) library.add(normalized(name));
+      }
+    }
+    let moved = false;
+    for (const binding of this.order) {
+      const key = normalized(binding.name);
+      if (!library.has(key) || this.byName.get(key) !== binding) continue;
+      this.byName.delete(key);
+      binding.name = this.privateName(binding.name);
+      this.byName.set(normalized(binding.name), binding);
+      moved = true;
+    }
+    if (!moved) return;
+    this.renames.clear();
+    for (const binding of this.order) this.follow(binding);
+  }
+
+  private privateName(name: string): string {
+    return `${CLUB_NAMESPACE}${String((this.serial += 1))}/${basenameOf(name)}`;
   }
 
   private follow(binding: Binding): void {
@@ -275,12 +302,12 @@ class Assembly {
     return this.embed(sibling, ownSection(sibling, reference) ?? mainSection(sibling), reference);
   }
 
-  private claim(file: DiskFile, section: number, wanted: string): void {
+  private claim(file: DiskFile, section: number, wanted: string, internal: boolean): void {
     if (this.bySection.has(bindingKey(file, section))) return;
     const name =
-      this.byName.get(normalized(wanted)) === undefined
+      !internal && this.byName.get(normalized(wanted)) === undefined
         ? wanted
-        : `${CLUB_NAMESPACE}${String((this.serial += 1))}/${basenameOf(wanted)}`;
+        : this.privateName(wanted);
     const binding = { file, section, name };
     this.byName.set(normalized(name), binding);
     this.bySection.set(bindingKey(file, section), binding);
@@ -288,9 +315,9 @@ class Assembly {
   }
 
   private embed(file: DiskFile, section: number, wanted: string): Binding | null {
-    this.claim(file, section, wanted);
+    this.claim(file, section, wanted, false);
     file.sections.forEach((other, at) => {
-      if (other.name !== null) this.claim(file, at, other.name);
+      if (other.name !== null) this.claim(file, at, other.name, true);
     });
     return this.bySection.get(bindingKey(file, section)) ?? null;
   }
@@ -305,7 +332,9 @@ class Assembly {
       if (renamed === undefined || reference === null) return `${body(line)}${lineEnding(line)}`;
       return `${reference.prefix}${renamed}${lineEnding(line)}`;
     });
-    if (binding.file !== this.root) {
+    if (binding.file === this.root && section.name !== null && binding.name !== section.name) {
+      lines[0] = `${lines[0]?.startsWith(BOM) ? BOM : ""}0 FILE ${binding.name}${lineEnding(section.lines[0] ?? "")}`;
+    } else if (binding.file !== this.root) {
       if (section.name === null) {
         lines[0] = withoutBom(lines[0] ?? "");
         lines.unshift(`0 FILE ${binding.name}\n`);
@@ -317,7 +346,12 @@ class Assembly {
   model(): FolderModel {
     const embedded = this.order.filter((binding) => binding.file !== this.root);
     if (embedded.length === 0) return { bytes: this.root.bytes, linked: [] };
-    const edited = this.root.sections.some((_, at) => this.renames.has(bindingKey(this.root, at)));
+    const edited = this.order.some(
+      (binding) =>
+        binding.file === this.root &&
+        (this.renames.has(bindingKey(this.root, binding.section)) ||
+          (this.root.sections[binding.section]?.name ?? binding.name) !== binding.name),
+    );
     const head = edited
       ? this.order
           .filter((binding) => binding.file === this.root)

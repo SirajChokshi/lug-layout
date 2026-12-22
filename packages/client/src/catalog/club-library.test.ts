@@ -176,34 +176,96 @@ it("links submodels whose names aren't plain ASCII or that start with a byte-ord
   expect(annexe).not.toContain("\uFEFF");
 });
 
+function crlfModel(
+  name: string,
+  author: string,
+  lines: ReadonlyArray<string>,
+  size: number,
+): Uint8Array {
+  const head = encode(
+    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${author}`, ...lines, ""].join("\r\n"),
+  );
+  const high = Uint8Array.from({ length: 128 }, (_, at) => 0x80 + at);
+  const out: number[] = [...head];
+  const padTo = (offset: number): void => {
+    while (out.length < offset) out.push(...encode("0 filler line for a long club model\r\n"));
+  };
+  padTo(8192 - 70);
+  out.push(...encode("0 "), ...high, ...encode("\r\n"));
+  padTo(size);
+  return Uint8Array.from(out);
+}
+
+function offsetView(bytes: Uint8Array): Uint8Array {
+  const larger = new Uint8Array(bytes.length + 4096).fill(0x23);
+  larger.set(bytes, 1500);
+  return larger.subarray(1500, 1500 + bytes.length);
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
+  outer: for (let at = 0; at + needle.length <= haystack.length; at += 1) {
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[at + offset] !== needle[offset]) continue outer;
+    }
+    return at;
+  }
+  return -1;
+}
+
 it("keeps every byte of the folder files a model is built from", async () => {
   const club = await openApp(new IDBFactory());
-  const legacy = new Uint8Array([
-    ...encode("0 roof.ldr\n0 Author: Caf"),
-    0x80,
-    0x9f,
-    ...encode("\n1 15 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat\n"),
-  ]);
-  const station = ldraw("station.ldr", "Bob Baker \u2014 yard", [
-    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 \u2014 depot.ldr",
-    "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr",
-  ]);
+  const roof = crlfModel(
+    "roof.ldr",
+    "Bob Baker",
+    ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat"],
+    17_000,
+  );
+  const high = Uint8Array.from({ length: 128 }, (_, at) => 0x80 + at);
+  const highAt = indexOfBytes(roof, high);
+  expect(roof.length).toBeGreaterThan(16_384);
+  expect(highAt).toBeLessThan(8192);
+  expect(highAt + high.length).toBeGreaterThan(8192);
+  const station = crlfModel(
+    "station.ldr",
+    "Bob Baker \u2014 yard",
+    ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 \u2014 depot.ldr", "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr"],
+    18_000,
+  );
+  const depot = crlfModel(
+    "\u2014 depot.ldr",
+    "Bob Baker",
+    ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"],
+    17_000,
+  );
+  const alone = crlfModel(
+    "alone.ldr",
+    "Bob Baker",
+    ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"],
+    20_000,
+  );
   await club.open("Club Library", [
-    ...folder({
-      "Bob/station.ldr": station,
-      "Bob/\u2014 depot.ldr": ldraw("depot.ldr", "Bob Baker \u2014 yard", [
-        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-      ]),
-    }),
-    { path: "Bob/roof.ldr", read: () => Promise.resolve(legacy) },
+    { path: "Bob/station.ldr", read: () => Promise.resolve(offsetView(station)) },
+    { path: "Bob/roof.ldr", read: () => Promise.resolve(roof) },
+    { path: "Bob/\u2014 depot.ldr", read: () => Promise.resolve(offsetView(depot)) },
+    { path: "Bob/alone.ldr", read: () => Promise.resolve(offsetView(alone)) },
   ]);
+
+  const alonePick = (await club.pick("Bob/alone.ldr"))?.bytes ?? new Uint8Array();
+  expect(Array.from(alonePick)).toEqual(Array.from(alone));
+
   const bytes = (await club.pick("Bob/station.ldr"))?.bytes ?? new Uint8Array();
-  const joined = Array.from(bytes);
-  const contains = (part: Uint8Array): boolean =>
-    joined.some((_, at) => part.every((byte, offset) => joined[at + offset] === byte));
-  expect(decode(bytes).startsWith(station)).toBe(true);
-  expect(contains(legacy)).toBe(true);
-  expect(contains(encode("0 FILE \u2014 depot.ldr\n0 depot.ldr\n"))).toBe(true);
+  expect(Array.from(bytes.subarray(0, station.length))).toEqual(Array.from(station));
+  const expected = [
+    ...station,
+    ...encode("0 NOFILE\n"),
+    ...encode("0 FILE \u2014 depot.ldr\n"),
+    ...depot,
+    ...encode("0 NOFILE\n"),
+    ...encode("0 FILE roof.ldr\n"),
+    ...roof,
+    ...encode("0 NOFILE\n"),
+  ];
+  expect(Array.from(bytes)).toEqual(expected);
 });
 
 it("builds a model with the main model of a folder MPD that has notes before its first section", async () => {
@@ -269,5 +331,59 @@ it("imports club entries that share a file name under names of their own", async
   );
   expect((await club.pick("Alice/module.ldr"))?.name).toBe("Alice - module.ldr");
   expect((await club.pick("Bob/module.ldr"))?.name).toBe("Bob - module.ldr");
-  expect((await club.pick("Bob/cabin.ldr"))?.name).toBe("cabin.ldr");
+  expect((await club.pick("Bob/cabin.ldr"))?.name).toBe("Bob - cabin.ldr");
+  await club.open("Club Library", folder({ "Bob/module.ldr": BASE, "Bob/cabin.ldr": BASE }));
+  expect((await club.pick("Bob/module.ldr"))?.name).toBe("Bob - module.ldr");
+});
+
+it("keeps a folder MPD's own sections from taking over library parts elsewhere in the model", async () => {
+  const club = await openApp(new IDBFactory());
+  const depot = [
+    "0 FILE main.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr",
+    "0 NOFILE",
+    "0 FILE 3001.dat",
+    "0 Author: Bob Baker's own 3001",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  const town = [
+    "0 FILE town.ldr",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 16 80 0 0 1 0 0 0 1 0 0 0 1 depot.mpd",
+    "0 NOFILE",
+    "0 FILE roof.ldr",
+    "0 Author: town roof",
+    "0 NOFILE",
+    "",
+  ].join("\n");
+  await club.open("Club Library", folder({ "Bob/town.mpd": town, "Bob/depot.mpd": depot }));
+  const text = decode((await club.pick("Bob/town.mpd"))?.bytes ?? new Uint8Array());
+  const names = sections(text);
+  expect(names).not.toContain("3001.dat");
+  expect(names).not.toContain("roof.ldr");
+  const own = names.find((name) => name.endsWith("/3001.dat")) ?? "";
+  const roof = names.find((name) => name.endsWith("/roof.ldr")) ?? "";
+  expect(own).not.toBe("");
+  expect(roof).not.toBe("");
+  const lines = text.split("\n");
+  expect(lines[1]).toBe("1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat");
+  expect(text).toContain(`1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${own}`);
+  expect(text).toContain("1 16 0 -24 0 1 0 0 0 1 0 0 0 1 roof.ldr");
+  expect(text).toContain(`0 FILE ${roof}\n0 Author: town roof`);
+});
+
+it("marks entries Updated against the library another tab saved since this tab loaded", async () => {
+  const browser = new IDBFactory();
+  const first = { "Alice/shed.ldr": SHED, "Alice/roof.ldr": ROOF, "Shared/module-base.ldr": BASE };
+  const second = { ...first, "Alice/roof.ldr": ROOF.replace("1 15", "1 14") };
+  const stale = await openApp(browser);
+  await stale.open("Club Library", folder(second));
+  const other = await openApp(browser);
+  await other.open("Club Library", folder(first));
+  await other.open("Club Library", folder(second));
+  expect(other.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
+  await stale.open("Club Library", folder(second));
+  expect(stale.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
 });
