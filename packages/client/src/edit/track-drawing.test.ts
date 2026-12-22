@@ -4394,6 +4394,7 @@ it("keeps a builder's owner on track replaced in place, whatever order the repla
   const order = [1, 0].map((at) => yard.laidPiece(at));
   const replacement = {
     pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+    ends: [],
   };
   const change = yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1]));
   yard.applyTrack(change);
