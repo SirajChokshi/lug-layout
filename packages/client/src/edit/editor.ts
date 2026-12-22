@@ -4684,7 +4684,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setTableTopY(-index.tablePlane.depthBelowTopLdu);
       this.trackWorld.start(index, this.placed);
       this.loadTrackSupport();
-      const trackItems = this.tracks.start();
+      const trackItems = await this.layoutLink.settle(() => this.tracks.start());
       this.thirdPartyItems = trackItems.filter((item) => item.thirdPartyVendor !== undefined);
       this.update({
         catalog: [
