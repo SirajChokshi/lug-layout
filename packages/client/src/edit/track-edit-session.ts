@@ -80,6 +80,7 @@ import {
   type TrackLoopsView,
   type KitPart,
   type PreviewGhost,
+  MIN_LADDER_SIDINGS,
   type TrackBlueprint,
   type TrackBrushView,
   type TrackPreviewSupport,
@@ -408,6 +409,7 @@ const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   "passing-siding": "Passing siding",
   crossover: "Crossover",
   "reversing-loop": "Reversing loop",
+  "yard-ladder": "Yard ladder",
 };
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
@@ -415,6 +417,7 @@ const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>>
   "passing-siding": ["passing loop", "loop"],
   crossover: ["double track", "cross over"],
   "reversing-loop": ["balloon loop", "return loop"],
+  "yard-ladder": ["yard", "sidings", "fan"],
 };
 const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   oval: 2,
@@ -422,6 +425,7 @@ const BLUEPRINT_SIZES: Readonly<Record<TrackBlueprint, number | null>> = {
   "passing-siding": 2,
   crossover: null,
   "reversing-loop": null,
+  "yard-ladder": 1,
 };
 const BLUEPRINT_HANDED: Readonly<Record<TrackBlueprint, boolean>> = {
   oval: false,
@@ -429,7 +433,9 @@ const BLUEPRINT_HANDED: Readonly<Record<TrackBlueprint, boolean>> = {
   "passing-siding": true,
   crossover: true,
   "reversing-loop": true,
+  "yard-ladder": true,
 };
+const NO_SECOND_LINE: TrackBlock = { code: TRACK_REASON.noSecondLine, subjects: [] };
 export const TRACK_PIECE_GROUP = "track-pieces";
 const TRACK_PIECE_GROUP_LABEL = "Track pieces";
 const NO_TOOLS: ReadonlyArray<TrackToolView> = [];
@@ -632,6 +638,8 @@ function heldBlueprintLabel(
       return `${label} · ${spanStuds(arrangement)} studs long`;
     case "reversing-loop":
       return label;
+    case "yard-ladder":
+      return `${label} · ${MIN_LADDER_SIDINGS + size} sidings · ${spanStuds(arrangement)} studs long`;
     default: {
       const unhandled: never = blueprint;
       throw new Error(`unhandled blueprint ${String(unhandled)}`);
@@ -2136,6 +2144,7 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
+    if (snap.lineUnmet) return NO_SECOND_LINE;
     const { placement, yPlates, replaces } = snap;
     const block = track.arrangementBlock(held.arrangement, placement, yPlates, replaces);
     if (block) return block;

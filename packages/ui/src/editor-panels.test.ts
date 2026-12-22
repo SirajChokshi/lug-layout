@@ -26,7 +26,7 @@ function studField(wide: number, deep: number): ItemSize {
 afterEach(cleanup);
 
 const EDITING_BUTTONS = [/^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
-const PLAY_SAFE_BUTTONS = [/^Draw track/u, /^Select/u, /^Find/u, /^Shortcuts/u];
+const PLAY_SAFE_BUTTONS = [/^Draw track/u, /^Select/u, /^Find/u, /^Annotate/u];
 
 const SELECTED: ModelSelectionView = {
   kind: "model",

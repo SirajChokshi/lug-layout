@@ -1,6 +1,5 @@
 import {
   STUD_LDU,
-  type EditorSnapshot,
   type IContributorRoster,
   type IEditor,
   type INoteEditSession,
@@ -8,6 +7,7 @@ import {
   type RulerEndView,
   type SelectedNoteView,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import type { NoteRecordV2 } from "@brr/schema/world";
 import { useEffect, useRef, useState } from "react";
 import { OwnerField } from "./builders.tsx";
@@ -251,7 +251,7 @@ interface NotePanelProps {
   readonly editor: IEditor;
   readonly notes: INoteEditSession;
   readonly roster: IContributorRoster;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }
 
 export function NotePanel({ editor, notes, roster, snapshot }: NotePanelProps) {

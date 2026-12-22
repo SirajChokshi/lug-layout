@@ -409,6 +409,15 @@ export const ICON_GLYPHS = {
       [6, 12],
     ]),
   ],
+  alert: [
+    poly("warn", [
+      [8, 1],
+      [15.5, 14.5],
+      [0.5, 14.5],
+    ]),
+    rect(7, 5, 2, 5, "ink"),
+    rect(7, 11, 2, 2, "ink"),
+  ],
   minus: [rect(3, 7, 10, 2, "ink")],
   plus: [rect(3, 7, 10, 2, "ink"), rect(7, 3, 2, 10, "ink")],
   stats: [

@@ -6,6 +6,8 @@
     ".": "./src/index.ts",
     "./degenerate-outline": "./src/plan/degenerate-outline.ts",
     "./heading-footprints": "./src/track/heading-footprints.ts",
+    "./direct-assemblies": "./src/assembly/direct-assemblies.ts",
+    "./model-assembly": "./src/assembly/model-assembly.ts",
     "./catalog-ids": "./src/bom/catalog-ids.ts",
     "./set-match": "./src/bom/set-match.ts",
     "./real-elements": "./src/bom/real-elements.ts",

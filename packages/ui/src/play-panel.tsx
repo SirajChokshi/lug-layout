@@ -2,7 +2,6 @@ import {
   PLAY_CAMERA_MODES,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
-  type EditorSnapshot,
   type IEditor,
   type IRunningGear,
   type ITrainPlay,
@@ -16,7 +15,7 @@ import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { trainName } from "./train-tags.tsx";
-import { useEditorSnapshot } from "./use-editor.ts";
+import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
 const MISSING_TEXT: Readonly<Record<PlayMissing, string>> = {
@@ -95,7 +94,7 @@ function trainStateText(train: PlayTrainView): string {
   return `${studsPerSecond(train.speedLduPerS)} studs/s`;
 }
 
-function waitingText(snapshot: PlaySnapshot, editor: EditorSnapshot): string {
+function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
   if (snapshot.status === "loading") return "Setting the trains on the rails…";
   return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
 }
@@ -109,7 +108,7 @@ interface PlayPanelProps {
 }
 
 function TrainLists({ editor, running }: { readonly editor: IEditor; readonly running: boolean }) {
-  const { trains, notRunning } = useEditorSnapshot(editor);
+  const { trains, notRunning } = useShellSnapshot(editor);
   const listed = trains.flatMap((train, index) =>
     running && train.onRails ? [] : [{ train, index }],
   );
@@ -152,7 +151,7 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
 
 export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
-  const editorSnapshot = useEditorSnapshot(editor);
+  const editorSnapshot = useShellSnapshot(editor);
   const running = snapshot.status === "running";
   const derailed = snapshot.derailSpeedLduPerS > 0;
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;

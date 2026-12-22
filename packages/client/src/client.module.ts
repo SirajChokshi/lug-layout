@@ -27,12 +27,14 @@ import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
 import { EditorCamera } from "./camera/editor-camera.ts";
 import { ScaleBar } from "./camera/scale-bar.ts";
+import { PlanTrackHeights } from "./edit/plan-track-heights.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
 import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
+import { AssemblyPlacer } from "./catalog/assembly-placer.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
 import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -132,6 +134,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
+  PLAN_TRACK_HEIGHTS,
   TABLE_GROUND,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
@@ -149,6 +152,7 @@ import {
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_PLACER,
+  ASSEMBLY_PLACER,
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
@@ -230,6 +234,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TRACK_PATH_SELECTION).to(TrackPathSelection).inSingletonScope();
   bind(EDITOR_CAMERA).to(EditorCamera).inSingletonScope();
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
+  bind(PLAN_TRACK_HEIGHTS).to(PlanTrackHeights).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
@@ -321,6 +326,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
+  bind(ASSEMBLY_PLACER).to(AssemblyPlacer).inSingletonScope();
   bind(PALETTE_CATALOG).to(PaletteCatalog).inSingletonScope();
   bind(PALETTE_SEARCH).to(PaletteSearch).inSingletonScope();
   bind(COMMAND_PALETTE_SEARCH).to(CommandPaletteSearch).inSingletonScope();

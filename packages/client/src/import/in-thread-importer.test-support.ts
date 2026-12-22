@@ -340,6 +340,16 @@ export function declareOutsideParts(file: string, parts: ReadonlyArray<string>):
   return file;
 }
 
+export const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "2150-1": ["ldraw:73435"],
+  "10264-1": ["ldraw:30041", "ldraw:64798"],
+  "10218-1": ["ldraw:3852a"],
+};
+
+export function declarePinnedSetParts(set: string): void {
+  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
+}
+
 function declaredOutsideParts(): ReadonlyArray<OutsidePart> {
   return testDeclarations()?.declared ?? [];
 }

@@ -1,9 +1,17 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
+import {
+  PerspectiveCamera,
+  type Camera,
+  type Scene,
+  type StandardDrawingPipeline,
+  type WebGPURenderer,
+} from "three/webgpu";
 import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import type { ChunkInstances } from "../scene-backend.ts";
+import { ChunkCullingPipeline } from "./chunk-culling.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const WINDOW_CALLS = 500;
@@ -296,6 +304,60 @@ it.each(TIERINGS)(
     );
 
     expect(windows).toEqual(Array.from({ length: WINDOWS }, () => NOTHING_ALLOCATED));
+  },
+  240_000,
+);
+
+const NO_CLIPPING = null as unknown as Parameters<StandardDrawingPipeline["project"]>[4];
+const FAR_AWAY_LDU = 40 * CHUNK_LDU;
+
+function cameraOver(x: number, z: number): Camera {
+  const camera = new PerspectiveCamera(40, 16 / 9, 10, 100_000);
+  camera.position.set(x, 600, z - 600);
+  camera.lookAt(x, 0, z);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+it.each(TIERINGS)(
+  "culls whole the chunks a model spans from a camera looking away from them, frame after frame, allocating nothing once warm, $tiering",
+  ({ tiered }) => {
+    const target = backend(tiered);
+    applied(target, ORIENTATIONS[0] ?? []);
+    const scene: Scene = target["scene"];
+    scene.updateMatrixWorld();
+    const pipeline = new ChunkCullingPipeline();
+    pipeline.renderer = { sortObjects: true } as unknown as WebGPURenderer;
+    const context = { frustumArray: null };
+    let pushed = 0;
+    const list = {
+      push: () => {
+        pushed++;
+      },
+      pushLight: () => undefined,
+    };
+    const over = cameraOver(PIVOT_X, PIVOT_Z);
+    pipeline.begin(over, context);
+    pipeline.project(scene, over, 0, list, NO_CLIPPING);
+    const drawnOver = pushed;
+    const away = cameraOver(FAR_AWAY_LDU, FAR_AWAY_LDU);
+    pipeline.begin(away, context);
+
+    const windows = allocationWindows(() => pipeline.project(scene, away, 0, list, NO_CLIPPING), {
+      windowCalls: WINDOW_CALLS,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    });
+
+    expect({
+      windows,
+      drawsRowsInView: drawnOver > 0,
+      drawsNothingAway: pushed === drawnOver,
+    }).toEqual({
+      windows: Array.from({ length: WINDOWS }, () => NOTHING_ALLOCATED),
+      drawsRowsInView: true,
+      drawsNothingAway: true,
+    });
   },
   240_000,
 );

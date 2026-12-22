@@ -16,6 +16,7 @@ import {
   type ToolHintView,
   type ToolSpeech,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
@@ -33,14 +34,14 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
 }
 
 interface HotbarSlotsProps {
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly slots: ReadonlyArray<HotbarSlotView>;
 }
@@ -230,7 +231,7 @@ function HeldReplaceOffer({
   snapshot,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }) {
   const { modelImport, activeItem, mode, readOnly } = snapshot;
   const item = modelImport?.item ?? null;

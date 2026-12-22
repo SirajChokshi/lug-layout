@@ -78,6 +78,7 @@ export interface PlacedModel {
   studCellZ(stud: number): number;
   studBaseLdu(stud: number): number;
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
+  studAt(cellX: number, cellZ: number, baseLdu: number, studs: StudSet): boolean;
   flatTopsAt(baseLdu: number, out: number[]): void;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
@@ -683,7 +684,9 @@ export function posedCell(
   out[1] = pose.worldCellZ(localCellX, localCellZ);
 }
 
-export function posedSeatsStudAt(
+export type StudSet = "seats" | "tops";
+
+export function posedStudAt(
   placeable: Placeable,
   x: number,
   z: number,
@@ -692,9 +695,10 @@ export function posedSeatsStudAt(
   cellX: number,
   cellZ: number,
   baseLdu: number,
+  studs: StudSet,
 ): boolean {
   const pose = posingScratch.at(x, z, rot);
-  return placeable.studLattice.seats.has(
+  return placeable.studLattice[studs].has(
     pose.localCellX(cellX, cellZ),
     pose.localCellZ(cellX, cellZ),
     baseLdu - yLdu,
@@ -969,7 +973,11 @@ class PlacedEntry implements PlacedModel {
   }
 
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean {
-    return this.placeable.studLattice.seats.has(
+    return this.studAt(cellX, cellZ, baseLdu, "seats");
+  }
+
+  studAt(cellX: number, cellZ: number, baseLdu: number, studs: StudSet): boolean {
+    return this.placeable.studLattice[studs].has(
       this.pose.localCellX(cellX, cellZ),
       this.pose.localCellZ(cellX, cellZ),
       baseLdu - this.yLdu,
