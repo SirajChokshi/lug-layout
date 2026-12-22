@@ -28,6 +28,15 @@ pub struct SupportChains {
 impl SupportChains {
     pub fn set(&mut self, node: u32, anchored: bool, holders: &[u32]) {
         let record = self.nodes.entry(node).or_default();
+        if record.verdict.is_some()
+            && record.anchored == anchored
+            && holders
+                .iter()
+                .all(|h| *h == node || record.holders.contains(h))
+            && record.holders.iter().all(|h| holders.contains(h))
+        {
+            return;
+        }
         for holder in std::mem::take(&mut record.holders) {
             drop_holdee(&mut self.holdees, holder, node);
         }
@@ -222,6 +231,22 @@ mod tests {
         assert_eq!(settled(&mut chains).len(), 1001);
         chains.set(1001, false, &[0]);
         assert_eq!(settled(&mut chains), [(1001, SupportVerdict::Held)]);
+    }
+
+    #[test]
+    fn rewriting_a_baseplate_unchanged_does_not_walk_what_it_holds() {
+        let mut chains = SupportChains::default();
+        chains.set(0, true, &[]);
+        for model in 1..=1000 {
+            chains.set(model, false, &[0]);
+        }
+        settled(&mut chains);
+        chains.set(0, true, &[]);
+        chains.set(1001, false, &[0]);
+        let mut out = Vec::new();
+        chains.settle(&mut out);
+        assert_eq!(chains.reach.len(), 1);
+        assert_eq!(out, [1001, SupportVerdict::Held as u32]);
     }
 
     fn full(nodes: &HashMap<u32, (bool, Vec<u32>)>) -> HashMap<u32, SupportVerdict> {
