@@ -81,10 +81,6 @@ export class AssemblyIndex {
     this.setStems = assemblies.map(({ setLabel }) => spaced(withStems(searchWords(setLabel))));
   }
 
-  get size(): number {
-    return this.assemblies.length;
-  }
-
   search(query: LibraryQuery): ReadonlyArray<SetAssemblyHit> {
     if (!query.includesAnything) return [];
     const hits: Array<SetAssemblyHit & { readonly score: number }> = [];
