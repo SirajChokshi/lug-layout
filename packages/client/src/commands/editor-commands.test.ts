@@ -221,6 +221,7 @@ describe("play commands", () => {
       "raise-track-brick",
       "lower-track-brick",
       "delete",
+      "clear-rulers",
       "select-all",
       "pick-track-only",
       "pick-models-only",

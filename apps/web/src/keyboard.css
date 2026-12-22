@@ -763,30 +763,13 @@
   text-transform: uppercase;
 }
 
-.toolbar .placement-mode[aria-checked="true"],
 .toolbar .placement-mode[data-effective-mode="precise"] {
   border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.placement-mode-state {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--status-ok-soft);
-  color: var(--status-ok);
-  font-size: var(--text-small);
-  font-weight: var(--weight-strong);
-  white-space: nowrap;
-}
-
-.placement-mode[aria-checked="true"] .placement-mode-state,
-.placement-mode[data-effective-mode="precise"] .placement-mode-state {
   background: var(--accent-soft-strong);
-  color: var(--accent-ink);
 }
 
-.placement-mode[data-held] .placement-mode-state {
-  font-style: italic;
+.toolbar .placement-mode[data-held] {
+  border-style: dashed;
 }
 
 .placement-chip-line[data-line="pending"] > span:first-child {

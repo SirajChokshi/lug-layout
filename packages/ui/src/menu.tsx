@@ -1,18 +1,25 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export interface MenuItem {
   readonly action: string;
   readonly label: string;
   readonly shortcut?: string;
   readonly disabled?: boolean;
+  readonly checked?: boolean;
   readonly separatorBefore?: boolean;
   readonly onSelect: () => void;
+}
+
+export interface MenuTrigger {
+  readonly content: ReactNode;
+  readonly title: string;
+  readonly active?: boolean;
 }
 
 function enabledItems(list: HTMLElement | null): ReadonlyArray<HTMLButtonElement> {
   return list === null
     ? []
-    : [...list.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+    : [...list.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
 }
 
 function step(list: HTMLElement | null, by: number): void {
@@ -33,9 +40,11 @@ function typeAhead(list: HTMLElement | null, letter: string): void {
 export function Menu({
   label,
   items,
+  trigger,
 }: {
   readonly label: string;
-  readonly items: ReadonlyArray<MenuItem>;
+  readonly items: () => ReadonlyArray<MenuItem>;
+  readonly trigger?: MenuTrigger;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -101,7 +110,10 @@ export function Menu({
       <button
         ref={button}
         type="button"
-        className="menu-button"
+        className={trigger === undefined ? "menu-button" : "menu-button tool-menu"}
+        aria-label={trigger === undefined ? undefined : label}
+        title={trigger?.title}
+        data-active={trigger?.active === true || undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -112,7 +124,7 @@ export function Menu({
           setOpen(true);
         }}
       >
-        {label}
+        {trigger === undefined ? label : trigger.content}
       </button>
       {open && (
         <ul
@@ -123,7 +135,7 @@ export function Menu({
           aria-label={label}
           onKeyDown={onListKey}
         >
-          {items.map((item) => (
+          {items().map((item) => (
             <li
               key={item.action}
               role="none"
@@ -131,7 +143,8 @@ export function Menu({
             >
               <button
                 type="button"
-                role="menuitem"
+                role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+                aria-checked={item.checked}
                 className="menu-item"
                 data-action={item.action}
                 disabled={item.disabled}
@@ -142,9 +155,7 @@ export function Menu({
                 }}
               >
                 <span className="menu-item-label">{item.label}</span>
-                {item.shortcut !== undefined && (
-                  <kbd className="menu-item-keys">{item.shortcut}</kbd>
-                )}
+                {item.shortcut && <kbd className="menu-item-keys">{item.shortcut}</kbd>}
               </button>
             </li>
           ))}
