@@ -31756,6 +31756,65 @@ it("turns a passing siding or a switch held over a user's own track end for end 
   });
 }, 120_000);
 
+it("drops a yard ladder into a run laid off a user's own track file as one undo step, a switch in place of a stretch of the run and each siding a dead end on the studs beside it, evenly apart and in line; ',' and '.' take a siding off and put one on, and X fans them out on the other side", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)(
+    [runStart, 0],
+    [runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0],
+  );
+  const run = laidState(editor);
+  const over: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, 0];
+  const dropped = (key: "previous-track-choice" | "next-track-choice" | "mirror" | null) => {
+    editor.chooseItem(blueprintId("yard-ladder", TRACK_SYSTEM));
+    heldDetail(editor, backend, over);
+    if (key === "mirror") editor.mirrorPiece();
+    else if (key) runEditorAction(editor, camera, key, 0);
+    const detail = heldDetail(editor, backend, over);
+    const title = toolHints(editor.snapshot()).title;
+    const before = new Set(editor.dump().trackEnds.map((end) => JSON.stringify(end)));
+    editor.click(0, 0, 0);
+    const laid = laidState(editor);
+    const buffers = editor.dump().trackEnds.filter((end) => !before.has(JSON.stringify(end)));
+    editor.undo(0);
+    return {
+      title,
+      detail,
+      ends: laid.ends - run.ends,
+      undo: laid.undo,
+      headings: new Set(buffers.map((end) => end.heading)),
+      inLine: new Set(buffers.map((end) => end.xLdu)).size,
+      across: buffers.map((end) => end.zLdu).toSorted((a, b) => Math.abs(a) - Math.abs(b)),
+    };
+  };
+  const held = dropped(null);
+  const fewer = dropped("previous-track-choice");
+  const more = dropped("next-track-choice");
+  const mirrored = dropped("mirror");
+  const [spacing = 0] = held.across;
+
+  expect(held.title).toMatch(/^Holding Yard ladder · 3 sidings · \d+ studs long$/u);
+  expect(held.detail).toBe("replaces 2 pieces · 3 ends open");
+  expect(held.undo).toMatch(/^lay \d+ pieces in place of 2$/u);
+  expect(Math.abs(spacing) % STUD).toBe(0);
+  expect(spacing).not.toBe(0);
+  expect({ held, fewer, more, mirrored }).toMatchObject({
+    held: { ends: 3, inLine: 1, headings: new Set([ZETA16_ORDER / 2]) },
+    fewer: { ends: 2, inLine: 1, across: [spacing, 2 * spacing] },
+    more: { ends: 4, inLine: 1, across: [spacing, 2 * spacing, 3 * spacing, 4 * spacing] },
+    mirrored: { ends: 3, inLine: 1, across: [-spacing, -2 * spacing, -3 * spacing] },
+  });
+  expect(held.across).toEqual([spacing, 2 * spacing, 3 * spacing]);
+  expect(laidState(editor)).toEqual(run);
+}, 120_000);
+
 const TABLE_VIEW_HALF_WIDTH_LDU = 4_000;
 const CLOSE_VIEW_HALF_WIDTH_LDU = 640;
 
@@ -31910,7 +31969,7 @@ it("drops a crossover held between the two in-step runs laid off a user's own do
 
 const SHORT_RUN_STRAIGHTS = 2;
 
-it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, drops one whose far switch meets the other line's open end, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
+it("refuses a crossover held on a run drawn off a user's own double-track file where no pose reaches the other run, saying there's no second line and how to get one, offers one whose far switch meets the other line's open end, and takes a pose into both runs from a piece whose own stretch can't reach them", async () => {
   const lone = await runsOffDoubleTrack(0, 0);
   lone.editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
   const alone = heldDetail(lone.editor, lone.backend, lone.onNearRun(BLUEPRINT_RUN_STRAIGHTS / 2));

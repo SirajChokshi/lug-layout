@@ -1298,9 +1298,11 @@ export const TRACK_BLUEPRINTS = [
   "passing-siding",
   "crossover",
   "reversing-loop",
+  "yard-ladder",
 ] as const;
 export type TrackBlueprint = (typeof TRACK_BLUEPRINTS)[number];
 const SMALLEST_BLUEPRINT = 0;
+export const MIN_LADDER_SIDINGS = 2;
 
 function centredPlacement({ pieces }: TrackArrangement, free: Pose16): Pose16 {
   const studs = pieces.map(({ placement }) => zeta16ToStuds(placement.position));
@@ -5488,7 +5490,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     switch (blueprint) {
       case "oval":
         return true;
-      case "double-oval": {
+      case "double-oval":
+      case "yard-ladder": {
         const kit = this.systemKits.get(system);
         return (
           kit !== undefined && this.blueprintIn(kit, blueprint, SMALLEST_BLUEPRINT, 0) !== null
@@ -5564,11 +5567,34 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         return pair ? crossoverBlueprint(kit, pair[0]) : [];
       case "reversing-loop":
         return pair ? reversingLoopBlueprint(kit, pair[0], CLOSURE_BUDGET) : [];
+      case "yard-ladder":
+        return pair ? this.yardLadder(kit, pair[0], MIN_LADDER_SIDINGS + size) : [];
       default: {
         const unhandled: never = blueprint;
         throw new Error(`unhandled blueprint ${String(unhandled)}`);
       }
     }
+  }
+
+  private yardLadder(
+    kit: DrawingKit,
+    turnout: Turnout,
+    sidings: number,
+  ): ReadonlyArray<PlacedPiece> {
+    const moves = [kit.straight, kit.left, kit.right];
+    const defs = [...new Set([turnout.piece, ...moves.map((move) => move.piece)])];
+    const laid = this.kernel().trackLadder({
+      pieces: defs.map((def) => def.connectors),
+      turnout: { ...turnout, piece: defs.indexOf(turnout.piece) },
+      moves: moves.map(({ piece, from, to }) => ({ piece: defs.indexOf(piece), from, to })),
+      sidings,
+    });
+    return laid.flatMap(({ piece, placement }) => {
+      const def = defs[piece];
+      return def
+        ? [{ piece: def, placement: pose16(zeta16(placement.position), placement.heading) }]
+        : [];
+    });
   }
 
   private turnouts(system: string, hand: number): readonly [Turnout, Turnout] | null {
@@ -5841,7 +5867,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
     const straightStuds = Math.round(straight.studs);
     if (straightStuds < Math.round(span.firstLine)) return { kind: "short", straightStuds };
-    if (span.lines > 1 && (chosen === null || chosen.otherRuns === 0)) return BESIDE_SHORTFALL;
+    if (this.crossesLines(arrangement) && (chosen === null || chosen.otherRuns === 0)) {
+      return BESIDE_SHORTFALL;
+    }
     return null;
   }
 

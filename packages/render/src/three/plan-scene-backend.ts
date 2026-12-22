@@ -56,6 +56,7 @@ import {
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostTone,
+  type LdrawColor,
 } from "../scene-backend.ts";
 import {
   EDGE_STROKES,
@@ -80,6 +81,7 @@ import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
   readonly ldrawColor: LdrawColorOf;
+  paletteColor(index: number): LdrawColor;
   linearColors(): Float32Array;
   studBases(): StudBasisTable;
   changed(): void;
@@ -166,7 +168,7 @@ function instancedQuad(
   return geometry;
 }
 
-function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     premultipliedAlpha: true,
@@ -174,11 +176,18 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     side: DoubleSide,
     alphaTest: ALPHA_FLOOR / 2,
   });
-  const corner = positionGeometry.xz;
+  const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
+  const sampled = texture(page.texture, texel);
+  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.opacityNode = sampled.a;
+  return material;
+}
+
+function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+  const material = atlasGlyphMaterial(page, attribute("spriteRect", "vec4"));
   const box = attribute("spriteBox", "vec4");
   const pose = attribute("spritePose", "vec4");
-  const rect = attribute("spriteRect", "vec4");
-  const local = mix(box.xy, box.zw, corner);
+  const local = mix(box.xy, box.zw, positionGeometry.xz);
   const turn = pose.w.mul(QUARTER_TURN);
   const c = round(cos(turn));
   const s = round(sin(turn));
@@ -187,10 +196,20 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     pose.z,
     pose.y.sub(s.mul(local.x)).add(c.mul(local.y)),
   );
-  const texel = varying(rect.xy.add(corner.mul(rect.zw)).div(page.size));
-  const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
-  material.opacityNode = sampled.a;
+  return material;
+}
+
+function partGlyphMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"));
+  const box = attribute("partBox", "vec4");
+  const axes = attribute("partAxes", "vec4");
+  const at = attribute("partAt", "vec4");
+  const local = mix(box.xy, box.zw, positionGeometry.xz);
+  material.positionNode = vec3(
+    axes.x.mul(local.x).add(axes.y.mul(local.y)).add(at.x),
+    at.y,
+    axes.z.mul(local.x).add(axes.w.mul(local.y)).add(at.z),
+  );
   return material;
 }
 
@@ -340,6 +359,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
   private readonly outlines = new LineBasicNodeMaterial({
     color: OUTLINE_COLOR,
@@ -369,6 +389,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly dotColor = new Color();
   private readonly heldOutlines: Array<Float32Array | undefined> = [];
   private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
+  private readonly partSprites: Array<PlanSprite | undefined> = [];
+  private readonly laidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
@@ -507,6 +529,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void {
     this.unpackedParts.push([partIndex, sprite, outline]);
+    this.partSprites[partIndex] = sprite;
+    this.laidSlots[partIndex] = undefined;
+    if (this.partLines[partIndex]) for (const batch of this.batches.values()) this.markDirty(batch);
     if (this.heldGlyphs?.parts) this.heldStale = true;
     this.source.changed();
   }
@@ -676,9 +701,17 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.partOutlines[part] = outline.length > 0 ? outline : heldOutline(sprite);
     }
     this.unpackedParts.length = 0;
+    this.addPageMaterials();
+  }
+
+  private addPageMaterials(): void {
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) this.spriteMaterials.push(spriteMaterial(atlasPage));
+    }
+    for (let page = this.partGlyphMaterials.length; page < this.atlas.pages.length; page++) {
+      const atlasPage = this.atlas.pages[page];
+      if (atlasPage) this.partGlyphMaterials.push(partGlyphMaterial(atlasPage));
     }
   }
 
@@ -718,6 +751,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       return;
     }
     this.addSprites(batch);
+    this.addPartGlyphs(batch);
     this.addDots(batch);
     this.addLines(batch);
     batch.group.updateMatrixWorld(true);
@@ -797,6 +831,88 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       bounds.sphereOf(geometry);
       this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
     }
+  }
+
+  private addPartGlyphs(batch: PlanBatch): void {
+    const perPage: number[] = [];
+    for (const page of batch.parts.values()) {
+      for (let n = 0; n < page.partCount; n++) {
+        const slot = this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
+        if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
+      }
+    }
+    this.addPageMaterials();
+    for (let atlasPage = 0; atlasPage < perPage.length; atlasPage++) {
+      const count = perPage[atlasPage] ?? 0;
+      const material = this.partGlyphMaterials[atlasPage];
+      if (count === 0 || !material) continue;
+      const box = new Float32Array(count * VEC4);
+      const axes = new Float32Array(count * VEC4);
+      const at = new Float32Array(count * VEC4);
+      const rect = new Float32Array(count * VEC4);
+      const bounds = new Bounds();
+      let k = 0;
+      for (const page of batch.parts.values()) {
+        const offsetX = page.originX - batch.originX;
+        const offsetZ = page.originZ - batch.originZ;
+        const e = page.matrices;
+        for (let n = 0; n < page.partCount; n++) {
+          const part = page.shape[n] ?? 0;
+          const slot = this.laidGlyphSlot(part, page.colorIndex[n] ?? 0);
+          if (!slot || slot.page !== atlasPage) continue;
+          const m = n * MATRIX4_FLOATS;
+          const top = this.partLines[part]?.topY ?? 0;
+          const xx = e[m] ?? 0;
+          const xz = e[m + 2] ?? 0;
+          const zx = e[m + 8] ?? 0;
+          const zz = e[m + 10] ?? 0;
+          const x = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
+          const y = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
+          const z = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
+          const o = k * VEC4;
+          box[o] = slot.minX;
+          box[o + 1] = slot.minZ;
+          box[o + 2] = slot.maxX;
+          box[o + 3] = slot.maxZ;
+          axes[o] = xx;
+          axes[o + 1] = zx;
+          axes[o + 2] = xz;
+          axes[o + 3] = zz;
+          at[o] = x;
+          at[o + 1] = y;
+          at[o + 2] = z;
+          rect[o] = slot.texelX;
+          rect[o + 1] = slot.texelY;
+          rect[o + 2] = slot.width;
+          rect[o + 3] = slot.depth;
+          bounds.add(x + xx * slot.minX + zx * slot.minZ, y, z + xz * slot.minX + zz * slot.minZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.minZ, y, z + xz * slot.maxX + zz * slot.minZ);
+          bounds.add(x + xx * slot.minX + zx * slot.maxZ, y, z + xz * slot.minX + zz * slot.maxZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.maxZ, y, z + xz * slot.maxX + zz * slot.maxZ);
+          k++;
+        }
+      }
+      const geometry = instancedQuad(count, {
+        partBox: box,
+        partAxes: axes,
+        partAt: at,
+        partRect: rect,
+      });
+      bounds.sphereOf(geometry);
+      this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+    }
+  }
+
+  private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
+    const sprite = this.partSprites[part];
+    if (!sprite || !this.partLines[part]) return null;
+    const slots = (this.laidSlots[part] ??= new Map());
+    let slot = slots.get(color);
+    if (slot === undefined) {
+      slot = this.atlas.add(sprite, this.source.ldrawColor, this.source.paletteColor(color));
+      slots.set(color, slot);
+    }
+    return slot;
   }
 
   private addDots(batch: PlanBatch): void {
