@@ -416,7 +416,6 @@ test("a custom model imports with the compiler built into the app, and no wasm c
   });
   await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
     const response = await fetchOrAbort(route);
-    if (response === null) return;
     const manifest: { readonly compiler: object } = await response.json();
     await route.fulfill({
       response,

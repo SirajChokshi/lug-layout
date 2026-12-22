@@ -7,19 +7,16 @@ const HTTP_NOT_FOUND = 404;
 const FETCH_RETRIES = 3;
 const BAKE_REQUIRED = (process.env["CI"] ?? "") !== "";
 
-export async function fetchOrAbort(route: Route): Promise<APIResponse | null> {
+export async function fetchOrAbort(route: Route): Promise<APIResponse> {
   try {
     return await route.fetch({ maxRetries: FETCH_RETRIES });
   } catch (error) {
     const reason = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
-    expect
-      .soft(
-        false,
-        `the preview server dropped ${new URL(route.request().url()).pathname} on all ${FETCH_RETRIES + 1} tries (${reason}), so the proxy aborted it`,
-      )
-      .toBe(true);
     await route.abort("failed");
-    return null;
+    throw new Error(
+      `the preview server dropped ${new URL(route.request().url()).pathname} on all ${FETCH_RETRIES + 1} tries (${reason}), so the proxy aborted it`,
+      { cause: error },
+    );
   }
 }
 
@@ -60,7 +57,6 @@ export class ServedBake {
       return;
     }
     const response = await fetchOrAbort(route);
-    if (response === null) return;
     const file = LIBRARY_BAKE_FILE.exec(new URL(route.request().url()).pathname)?.groups?.["file"];
     if (file !== undefined) this.saw(file, response.status(), response.ok());
     await route.fulfill({ response });
