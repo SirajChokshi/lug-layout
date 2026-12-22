@@ -3647,7 +3647,7 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }
-    return this.addModelFile(tippedVariantFile(source, frame, orientation), "quiet");
+    return this.addModelFile(tippedVariantFile(source, frame, orientation), "offer");
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {

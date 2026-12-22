@@ -243,6 +243,48 @@ mod tests {
             tip.orientation.axis(Axis::PosX),
             Axis::PosY | Axis::NegY
         ));
+
+        let mut world = world;
+        let studs = [
+            face(0, Gender::Male, Axis::PosY, [0, 0, 0], round(CAP_ROOT, 4.0)),
+            face(
+                1,
+                Gender::Male,
+                Axis::PosY,
+                [40, 0, 0],
+                round(CAP_ROOT, 4.0),
+            ),
+        ];
+        let hole_and_stud = [
+            face(0, Gender::Female, Axis::NegY, [0, 0, 0], round(0, 8.0)),
+            face(
+                1,
+                Gender::Male,
+                Axis::NegY,
+                [40, 0, 0],
+                round(CAP_ROOT, 4.0),
+            ),
+        ];
+        world.load_part(PartKey(8), &studs).expect("two studs load");
+        world
+            .load_part(PartKey(9), &hole_and_stud)
+            .expect("a hole and a stud load");
+        world
+            .place(
+                PlacementId(10),
+                PartKey(8),
+                LatticePose::new(2000, 0, 0, QuarterTurn::R0),
+            )
+            .expect("the studs are placed");
+        let around_studs = Region {
+            min: [1900 * LDU, -100 * LDU, -100 * LDU],
+            max: [2200 * LDU, 100 * LDU, 100 * LDU],
+        };
+        let one = world
+            .tip_held(PartKey(9), PlacementId(10), around_studs, &mut Vec::new())
+            .expect("the hole and stud are loaded")
+            .expect("the hole takes a stud");
+        assert_eq!(one.joins, 1);
     }
 
     #[test]
@@ -274,6 +316,57 @@ mod tests {
             .expect("the mast is loaded")
             .expect("the mast's holes take the plate's stud");
         assert_eq!(tip.orientation.axis(Axis::PosY), Axis::PosY);
+
+        let spun = Orientation::ALL
+            .into_iter()
+            .find(|o| o.axis(Axis::PosY) == Axis::PosY && o.axis(Axis::PosX) == Axis::PosZ)
+            .expect("a quarter spin about up");
+        let tipped = Orientation::ALL
+            .into_iter()
+            .find(|o| o.axis(Axis::PosY) != Axis::PosY && o.index() < spun.index())
+            .expect("a tipped orientation before the spin");
+        let holes = [[0, 0, 0], [20, 0, 0]];
+        let bar: Vec<RecordFace> = holes
+            .iter()
+            .enumerate()
+            .map(|(n, &at)| face(n as u32, Gender::Female, Axis::NegY, at, round(0, 8.0)))
+            .collect();
+        let studs_for = |orientation: Orientation, offset: [i32; 3], first: u32| {
+            holes.iter().enumerate().map(move |(n, &[x, y, z])| {
+                let (tx, ty, tz) = orientation.apply((x, y, z));
+                face(
+                    first + n as u32,
+                    Gender::Male,
+                    orientation.axis(Axis::NegY).opposite(),
+                    [tx + offset[0], ty + offset[1], tz + offset[2]],
+                    round(CAP_ROOT, 4.0),
+                )
+            })
+        };
+        let block: Vec<RecordFace> = studs_for(spun, [0, 0, 0], 0)
+            .chain(studs_for(tipped, [200, 0, 0], 2))
+            .collect();
+        world.load_part(PartKey(5), &bar).expect("the bar loads");
+        world
+            .load_part(PartKey(6), &block)
+            .expect("the block loads");
+        world
+            .place(
+                PlacementId(9),
+                PartKey(6),
+                LatticePose::new(1000, 0, 0, QuarterTurn::R0),
+            )
+            .expect("the block is placed");
+        let around_block = Region {
+            min: [900 * LDU, -100 * LDU, -100 * LDU],
+            max: [1300 * LDU, 100 * LDU, 100 * LDU],
+        };
+        let tie = world
+            .tip_held(PartKey(5), PlacementId(9), around_block, &mut Vec::new())
+            .expect("the bar is loaded")
+            .expect("the bar takes two studs either way");
+        assert_eq!(tie.joins, 2);
+        assert_eq!(tie.orientation, spun);
     }
 
     #[test]
@@ -295,6 +388,34 @@ mod tests {
             world
                 .tip_held(PartKey(3), STAND_PLACED, around_stand(), &mut Vec::new())
                 .expect("the stud is loaded"),
+            None
+        );
+        world
+            .load_part(
+                PartKey(7),
+                &[face(
+                    0,
+                    Gender::Female,
+                    Axis::NegZ,
+                    [0, 0, 0],
+                    SnapShape::new(
+                        0,
+                        false,
+                        None,
+                        &[FaceSection {
+                            code: ROUND,
+                            size: 2.0,
+                            length: 8.0,
+                        }],
+                    )
+                    .expect("a narrow hole"),
+                )],
+            )
+            .expect("a narrow hole loads");
+        assert_eq!(
+            world
+                .tip_held(PartKey(7), STAND_PLACED, around_stand(), &mut Vec::new())
+                .expect("the narrow hole is loaded"),
             None
         );
     }

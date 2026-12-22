@@ -43,6 +43,15 @@ const FRAME_VARIANT_HEADER = new RegExp(
   `^[ \\t]*0[ \\t]+(?:FILE[ \\t]+${FRAME_VARIANT_PREFIX}\\S*|Name:[ \\t]+${FRAME_VARIANT_PREFIX}\\S*|.+, \\S+ \\S+ \\S+ LDU from its own origin)[ \\t]*$`,
   "u",
 );
+const TIPPED_VARIANT_PREFIX = "brr-tip-";
+const TIPPED_VARIANT_FILE = new RegExp(
+  `^[ \\t]*0[ \\t]+FILE[ \\t]+${TIPPED_VARIANT_PREFIX}(?<tag>[0-9a-f]{16})-\\d+\\.ldr[ \\t]*\\r?\\n[ \\t]*0[ \\t]+(?<source>.+?), tipped to orientation \\d+[ \\t]*$`,
+  "mu",
+);
+const TIPPED_VARIANT_HEADER = new RegExp(
+  `^[ \\t]*0[ \\t]+(?:FILE[ \\t]+${TIPPED_VARIANT_PREFIX}\\S*|Name:[ \\t]+${TIPPED_VARIANT_PREFIX}\\S*|.+, tipped to orientation \\d+)[ \\t]*$`,
+  "u",
+);
 const HEADER_LINE = /^[ \t]*0[ \t]+(?!FILE\b)\S/u;
 const APP_AUTHORED = new RegExp(`^[ \\t]*0[ \\t]+Author:[ \\t]+${APP_AUTHOR}[ \\t]*$`, "mu");
 const TITLE_LINE = /^[ \t]*0[ \t]+(?<title>(?![!~])(?!Name:|Author:|FILE\b)\S.*?)[ \t]*$/mu;
@@ -68,7 +77,11 @@ function singlePart(facts: ImportFacts): ImportListing | null {
 }
 
 function isFrameVariantLine(line: string): boolean {
-  return FRAME_VARIANT_HEADER.test(line) || line.trim() === FRAME_ORIGIN_META;
+  return (
+    FRAME_VARIANT_HEADER.test(line) ||
+    TIPPED_VARIANT_HEADER.test(line) ||
+    line.trim() === FRAME_ORIGIN_META
+  );
 }
 
 function hasOwnHeader(text: string): boolean {
@@ -77,7 +90,7 @@ function hasOwnHeader(text: string): boolean {
 
 export function importListing(facts: ImportFacts): ImportListing {
   const text = facts.text ?? "";
-  const variant = FRAME_VARIANT_FILE.exec(text)?.groups;
+  const variant = (FRAME_VARIANT_FILE.exec(text) ?? TIPPED_VARIANT_FILE.exec(text))?.groups;
   const part = hasOwnHeader(text) ? null : singlePart(facts);
   if (part !== null) return part;
   if (variant?.["tag"] !== undefined && variant["source"] !== undefined) {

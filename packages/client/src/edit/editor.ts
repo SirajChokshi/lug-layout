@@ -10330,6 +10330,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...pinned];
     this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
+    this.keepOffered(placeable.id);
   }
 
   private historyView(): HistoryView {
@@ -11242,8 +11243,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
     fill.cancel();
     const extra = fillSkips(result, cause);
-    if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
-    else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    if (requests.length > 0) {
+      this.dropFill(requests, eventTimeMs, extra);
+      this.keepOffered(placeable.id);
+    } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
   }
 
