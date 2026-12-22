@@ -4,7 +4,6 @@ export interface WorldLease {
   readonly exclusive: boolean;
   readonly whenExclusive: Promise<void>;
   readonly whenLost: Promise<void>;
-  seize(): Promise<void>;
   handBack(): void;
   release(): void;
 }
@@ -29,10 +28,6 @@ class LocalLease implements WorldLease {
   readonly whenExclusive = Promise.resolve();
   readonly whenLost = new Promise<void>(() => undefined);
   private readonly held = new Signal();
-
-  seize(): Promise<void> {
-    return Promise.resolve();
-  }
 
   handBack(): void {}
 
@@ -69,16 +64,6 @@ class BrowserLease implements WorldLease {
       this.request(generation, { ifAvailable: true }, resolve).catch(IGNORE);
     });
     if (!got) this.queue();
-  }
-
-  seize(): Promise<void> {
-    if (this.exclusive || this.released) return Promise.resolve();
-    this.waiting?.abort();
-    this.waiting = null;
-    const generation = ++this.generation;
-    return new Promise<void>((resolve) => {
-      this.request(generation, { steal: true }, () => resolve()).catch(() => resolve());
-    });
   }
 
   handBack(): void {

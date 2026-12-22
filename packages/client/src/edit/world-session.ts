@@ -704,6 +704,8 @@ const TAKE_RETRY_MS = 250;
 const TAKE_POLL_MS = 20;
 const TAKE_DEADLINE_MS = 8000;
 const GRANT_WAIT_MS = 2000;
+const HANDOFF_PASS_MS = 1000;
+const HANDOFF_RELEASE_MS = 50;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
 const REPLACES_UNTOUCHED_FIRST_WORLD = true;
@@ -1086,6 +1088,7 @@ export class WorldSession implements IWorldSession {
   private grantTimer: ReturnType<typeof setTimeout> | null = null;
   private grantedTab: string | null = null;
   private handedTo: string | null = null;
+  private intended: { readonly tab: string; readonly until: number } | null = null;
   private taking: Promise<boolean> | null = null;
   private tookOver = false;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
@@ -1483,6 +1486,7 @@ export class WorldSession implements IWorldSession {
   private canSave(): boolean {
     return (
       this.lease !== null &&
+      this.lease.exclusive &&
       this.current !== null &&
       this.current.id !== null &&
       this.state.storageError === null &&
@@ -2035,12 +2039,27 @@ export class WorldSession implements IWorldSession {
     if (notice === "edit-wanted") {
       if (!lease.exclusive) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
-      else if (this.grantTimer !== null && tab === this.grantedTab) {
-        this.saves.tell(id, "edit-granted", tab);
+      else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
+      return;
+    }
+    if (notice === "edit-ready") {
+      if (lease.exclusive && this.grantedTab === tab) {
+        this.grantedTab = null;
+        if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+        this.grantTimer = setTimeout(() => {
+          this.grantTimer = null;
+          if (this.lease === lease && lease.exclusive && this.state.readOnly) lease.handBack();
+        }, HANDOFF_RELEASE_MS);
       }
       return;
     }
-    if (tab === this.tab && this.taking !== null) this.seizeTurn(lease);
+    if (tab === this.tab) {
+      if (this.taking === null) return;
+      this.intended = null;
+      this.saves.tell(id, "edit-ready", tab);
+      return;
+    }
+    this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
   }
 
   private watchLoss(id: string, lease: WorldLease): void {
@@ -2073,9 +2092,19 @@ export class WorldSession implements IWorldSession {
       });
       this.grantedTab = tab;
       this.handedTo = tab;
+      this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
       this.saves.tell(id, "edit-granted", tab);
       this.grantTimer = setTimeout(() => {
-        if (this.lease === lease && lease.exclusive && this.state.readOnly) lease.handBack();
+        if (this.grantedTab !== tab) return;
+        this.grantedTab = null;
+        this.intended = null;
+        if (this.lease === lease && lease.exclusive && this.state.readOnly) {
+          this.saves.tell(id, "edit-granted", this.tab);
+          this.update({ readOnly: false });
+          this.stopFollowingSaves();
+          this.stopFollowingSaves = NOT_FOLLOWING;
+          this.watchStoredCopy();
+        }
       }, GRANT_WAIT_MS);
     });
   }
@@ -2098,23 +2127,26 @@ export class WorldSession implements IWorldSession {
     this.saves.tell(id, "edit-returned", this.tab);
   }
 
-  private seizeTurn(lease: WorldLease): void {
-    if (this.lease !== lease || lease.exclusive) return;
-    void lease.seize();
-  }
-
   private awaitTurn(id: string, lease: WorldLease, quiet: boolean): void {
-    void lease.whenExclusive.then(() =>
-      this.backgroundFileAction("reopen", async () => {
-        if (this.lease !== lease) return;
+    void lease.whenExclusive.then(() => {
+      const intended = this.intended;
+      if (intended !== null && intended.tab !== this.tab && performance.now() < intended.until) {
+        lease.handBack();
+        this.awaitTurn(id, lease, quiet);
+        return;
+      }
+      this.intended = null;
+      void this.backgroundFileAction("reopen", async () => {
+        if (this.lease !== lease || !lease.exclusive) return;
         if (this.grantTimer !== null) clearTimeout(this.grantTimer);
         this.grantTimer = null;
+        this.watchLoss(id, lease);
         this.stopFollowingSaves();
         this.stopFollowingSaves = NOT_FOLLOWING;
         try {
           await this.loadWorld(id, "reloaded");
+          if (!lease.exclusive) return;
           this.update({ readOnly: false });
-          this.watchLoss(id, lease);
           this.watchStoredCopy();
           if (!quiet && !this.tookOver) {
             this.reportOpened(
@@ -2136,8 +2168,8 @@ export class WorldSession implements IWorldSession {
           );
         }
         await this.refreshWorlds();
-      }),
-    );
+      });
+    });
   }
 
   private async openHolding(id: string, open: (next: NextLease) => Promise<void>): Promise<void> {

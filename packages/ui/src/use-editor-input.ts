@@ -141,6 +141,7 @@ const POINTER_EVENTS = [
   "mouseup",
   "click",
   "dblclick",
+  "wheel",
 ] as const;
 
 const LOCKED_CONTROL = ":disabled, [aria-disabled='true']";
@@ -150,6 +151,23 @@ function nextPaint(): Promise<void> {
 }
 
 function replayed(event: Event): Event {
+  if (event instanceof WheelEvent) {
+    return new WheelEvent(event.type, {
+      bubbles: event.bubbles,
+      cancelable: event.cancelable,
+      composed: event.composed,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      deltaX: event.deltaX,
+      deltaY: event.deltaY,
+      deltaZ: event.deltaZ,
+      deltaMode: event.deltaMode,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+    });
+  }
   if (event instanceof DragEvent) {
     return new DragEvent(event.type, {
       bubbles: event.bubbles,
@@ -367,7 +385,11 @@ class EditHandoff {
     this.replaying = true;
     try {
       for (const each of held) {
-        const target = canvas !== null && each.event instanceof PointerEvent ? canvas : each.target;
+        const target =
+          canvas !== null &&
+          (each.event instanceof PointerEvent || each.event instanceof WheelEvent)
+            ? canvas
+            : each.target;
         try {
           target.dispatchEvent(each.event);
         } catch {
@@ -446,7 +468,7 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       input.pointerModifiers(event.altKey, event.ctrlKey, isTyping(document.activeElement));
     };
     const onBlur = (): void => input.blur();
-    const held = { capture: true } as const;
+    const held = { capture: true, passive: false } as const;
     for (const type of POINTER_EVENTS) window.addEventListener(type, handoff.pointer, held);
     window.addEventListener("keydown", onHandoffKey, held);
     window.addEventListener("keyup", onHandoffKey, held);

@@ -13598,7 +13598,6 @@ class HeldElsewhereLocks implements IWorldLocks {
       exclusive: !this.held.has(id),
       whenExclusive: new Promise<void>(() => undefined),
       whenLost: new Promise<void>(() => undefined),
-      seize: () => Promise.resolve(),
       handBack: () => undefined,
       release: () => undefined,
     };
@@ -35736,7 +35735,6 @@ class LeaseWatch implements IWorldLocks {
       get whenLost() {
         return lease.whenLost;
       },
-      seize: () => lease.seize(),
       handBack: () => lease.handBack(),
       release: () => {
         this.released.add(id);
@@ -35803,16 +35801,6 @@ class SharedWorldLocks implements IWorldLocks {
       },
       get whenLost() {
         return lost;
-      },
-      seize: () => {
-        if (state !== "waiting") return Promise.resolve();
-        const holder = this.holders.get(id);
-        state = "holding";
-        this.holders.set(id, stolen);
-        holder?.();
-        grant();
-        armGrant();
-        return Promise.resolve();
       },
       handBack: () => {
         if (state !== "holding") return;
