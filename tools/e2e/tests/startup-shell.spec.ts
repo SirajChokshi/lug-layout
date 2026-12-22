@@ -69,7 +69,7 @@ function regionBoxes(page: Page, selectors: Readonly<Record<Region, string>>) {
 test("when the app's script can't load, the startup shell stops saying it's loading and offers a reload", async ({
   page,
 }) => {
-  await page.route(APP_SCRIPT, (route) => route.abort());
+  await page.context().route(APP_SCRIPT, (route) => route.abort());
   await page.goto("/", { waitUntil: "commit" });
   const shell = page.locator(".startup-shell");
 
@@ -95,7 +95,7 @@ test("an error from a script that isn't the app's, thrown before the app renders
   const appScript = Promise.withResolvers<void>();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.route(APP_SCRIPT, async (route) => {
+  await page.context().route(APP_SCRIPT, async (route) => {
     await appScript.promise;
     await route.continue();
   });
@@ -132,14 +132,14 @@ for (const layout of LAYOUTS) {
       }),
     ] as const);
 
-    await page.route(APP_SCRIPT, () => undefined);
+    await page.context().route(APP_SCRIPT, () => undefined);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator(".startup-shell")).toBeVisible();
     await expect(page.locator(".startup-shell")).toHaveCSS("display", "grid");
     const shell = await regionBoxes(page, SHELL);
 
-    await page.unroute(APP_SCRIPT);
-    await page.route(BUNDLE_REQUESTS, () => undefined);
+    await page.context().unroute(APP_SCRIPT);
+    await page.context().route(BUNDLE_REQUESTS, () => undefined);
     await page.goto("/", { waitUntil: "commit" });
     await expect(page.locator(".editor")).toHaveAttribute("data-status", "loading");
 

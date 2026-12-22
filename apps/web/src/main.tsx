@@ -34,6 +34,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
+import { keepEditorOffline } from "./offline.ts";
 import { readSitePage } from "./site-page.ts";
 import { readEditorParams } from "./editor-params.ts";
 
@@ -161,3 +162,4 @@ function root(): ReactNode {
 }
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);
+keepEditorOffline();
