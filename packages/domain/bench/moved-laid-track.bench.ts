@@ -71,7 +71,7 @@ const region: PlanRegion = {
   maxOverhangMm: 0,
   maxReachMm: REACH_MM,
 };
-const regions = [regionContext(region)];
+const regions = [regionContext(region, { kernel })];
 
 const poses = Array.from({ length: PIECES }, (_, i) => {
   const column = i % PER_ROW;

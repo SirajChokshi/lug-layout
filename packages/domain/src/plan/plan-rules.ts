@@ -596,10 +596,7 @@ function obstaclesCuttingStanding(
   );
 }
 
-export function regionContext(
-  region: PlanRegion,
-  kernel: CoverageKernel = NO_COVERAGE_KERNEL,
-): PlanRegionContext {
+export function regionContext(region: PlanRegion, kernel: CoverageKernel): PlanRegionContext {
   const room = roomRect(region);
   const tables = tableTops(region);
   const obstacles = region.footprint.obstacles.map((o) => mmRectInWorld(region, o.rect));
@@ -727,35 +724,32 @@ function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: Covera
     listed[listedCount++] = row;
     count += shape.footing.length / RECT_FLOATS;
   }
-  if (count === 0) {
-    scratch.fitCoverage = ctx.coverage;
-    scratch.fitBoxes = box;
-    return;
-  }
-  let into = stageSubjects(ctx.coverage, count);
-  const floats = coverFloats(ctx.coverage);
-  for (let k = 0; k < listedCount; k++) {
-    const row = listed[k] ?? 0;
-    const footing = rows.shapeOf(row)?.footing;
-    if (footing === undefined) continue;
-    const anchorX = rows.labelA[row] ?? Number.NaN;
-    const anchorZ = rows.labelB[row] ?? Number.NaN;
-    for (let i = 0; i < footing.length; i += RECT_FLOATS) {
-      floats[into++] = (footing[i] ?? Number.NaN) + anchorX;
-      floats[into++] = (footing[i + 1] ?? Number.NaN) + anchorZ;
-      floats[into++] = (footing[i + 2] ?? Number.NaN) + anchorX;
-      floats[into++] = (footing[i + 3] ?? Number.NaN) + anchorZ;
+  if (count > 0) {
+    let into = stageSubjects(ctx.coverage, count);
+    const floats = coverFloats(ctx.coverage);
+    for (let k = 0; k < listedCount; k++) {
+      const row = listed[k] ?? 0;
+      const footing = rows.shapeOf(row)?.footing;
+      if (footing === undefined) continue;
+      const anchorX = rows.labelA[row] ?? Number.NaN;
+      const anchorZ = rows.labelB[row] ?? Number.NaN;
+      for (let i = 0; i < footing.length; i += RECT_FLOATS) {
+        floats[into++] = (footing[i] ?? Number.NaN) + anchorX;
+        floats[into++] = (footing[i + 1] ?? Number.NaN) + anchorZ;
+        floats[into++] = (footing[i + 2] ?? Number.NaN) + anchorX;
+        floats[into++] = (footing[i + 3] ?? Number.NaN) + anchorZ;
+      }
     }
-  }
-  coverEach(ctx.coverage, count, ctx.coverage.reachLdu);
-  answers = coverBytes(ctx.coverage);
-  from = stagedByteAt(ctx.coverage);
-  for (let k = 0; k < listedCount; k++) {
-    const row = listed[k] ?? 0;
-    const span = (rows.shapeOf(row)?.footing.length ?? 0) / RECT_FLOATS;
-    fits[row] = FIT_COVERED;
-    for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[row] = FIT_OVERHANGS;
-    from += span;
+    coverEach(ctx.coverage, count, ctx.coverage.reachLdu);
+    answers = coverBytes(ctx.coverage);
+    from = stagedByteAt(ctx.coverage);
+    for (let k = 0; k < listedCount; k++) {
+      const row = listed[k] ?? 0;
+      const span = (rows.shapeOf(row)?.footing.length ?? 0) / RECT_FLOATS;
+      fits[row] = FIT_COVERED;
+      for (let i = 0; i < span; i++) if (answers[from + i] === 1) fits[row] = FIT_OVERHANGS;
+      from += span;
+    }
   }
   scratch.fitCoverage = ctx.coverage;
   scratch.fitBoxes = box;
