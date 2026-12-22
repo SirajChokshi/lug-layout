@@ -227,7 +227,7 @@ export class PierKitBook<K> {
     if (written === null) return null;
     const file = written.name.replace(LDR_SUFFIX, ".mpd");
     const embedded = [...reserved].map(
-      ([section, body]) => `0 FILE ${section}\n${body.trimEnd()}\n`,
+      ([section, body]) => `0 FILE ${section}\n${body.endsWith("\n") ? body : `${body}\n`}`,
     );
     return { name: file, text: `0 FILE ${file}\n${written.text}${embedded.join("")}` };
   }

@@ -274,4 +274,27 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
       heights: [TALL_BRICK_LDU, TALL_BRICK_LDU],
     },
   ]);
+  const taller = tall
+    .replaceAll("my-tall-brick.dat", "my-taller-brick.dat")
+    .replace(
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\30144s01.dat",
+      `1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\30144s01.dat\n1 16 0 ${TALL_BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    );
+  expect(
+    await editor.importModelFile({
+      name: "my-taller-bricks.mpd",
+      bytes: new TextEncoder().encode(taller),
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const learned = catalog.pierCourses().courses.map((course) => course.part);
+  const stacked = 2 * PIER_PLATES + BRICK_PLATES;
+  expect(await pier(stacked)).toEqual([
+    {
+      label: `Track pier 2 x 4, ${stacked} plates`,
+      parts: 2,
+      heights: [TALL_BRICK_LDU, TALL_BRICK_LDU + BRICK_LDU],
+    },
+  ]);
+  expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(learned);
 }, 120_000);
