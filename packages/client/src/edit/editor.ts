@@ -5104,6 +5104,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ studChecks: this.studChecks.size });
   }
 
+  private keepPlacedChain(item: string): void {
+    for (let kept = item; ;) {
+      this.keepOffered(kept);
+      const framedFrom = this.frameVariants.sourceOf(kept);
+      const source = framedFrom === kept ? this.tippedFrom.get(kept)?.source : framedFrom;
+      if (source === undefined || source === kept) return;
+      kept = source;
+    }
+  }
+
   private keepOffered(item: string): void {
     const offered = this.offeredItems.get(item);
     if (!offered) return;
@@ -10330,7 +10340,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...pinned];
     this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
-    this.keepOffered(placeable.id);
+    this.keepPlacedChain(placeable.id);
   }
 
   private historyView(): HistoryView {
@@ -11245,7 +11255,7 @@ export class Editor implements IEditor, IEditedWorld {
     const extra = fillSkips(result, cause);
     if (requests.length > 0) {
       this.dropFill(requests, eventTimeMs, extra);
-      this.keepOffered(placeable.id);
+      this.keepPlacedChain(placeable.id);
     } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
   }

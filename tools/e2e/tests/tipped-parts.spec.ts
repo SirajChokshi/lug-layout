@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { EditorPage, byPosition, type Pose } from "./editor-page.ts";
 import { libraryPart } from "./library-part.ts";
@@ -21,6 +21,73 @@ function customSignalBase(): string {
     "1 7 0 -8 0 1 0 0 0 1 0 0 0 1 4169.dat",
     "",
   ].join("\n");
+}
+
+async function standOnABaseplate(page: Page) {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  const baseFile = test.info().outputPath("custom-signal-base.ldr");
+  await writeFile(baseFile, customSignalBase());
+  await editor.placeAt(BASEPLATE, BASE_AT);
+  await editor.escape();
+  const base = await editor.importModel(baseFile);
+  expect(base.status, base.text).toBe("placeable");
+  await editor.clickAt(BASE_AT);
+  await editor.escape();
+  const box = (await editor.footprints()).find((footprint) => footprint.ref === base.item)?.box;
+  if (!box) throw new Error("the placed signal base has no footprint");
+  const atStand = await editor.screenOfPoint(
+    (box.minX + box.maxX) / 2,
+    box.minY + STAND_TOP_STUD_Y,
+    (box.minZ + box.maxZ) / 2 + STAND_FACE_Z,
+  );
+  return { editor, base, atStand };
+}
+
+async function tippedFilesListed(editor: EditorPage, page: Page) {
+  const inLibrary = (await editor.catalog()).filter((entry) => entry.label.includes("(tipped)"));
+  await page.keyboard.press("Control+K");
+  const find = page.getByRole("dialog", { name: "Find" });
+  await find.locator(".cmdk-input").fill("tipped");
+  const inFind = await find
+    .locator('.cmdk-result[data-result^="item:"]', { hasText: "(tipped)" })
+    .count();
+  await page.keyboard.press("Escape");
+  return { inLibrary: inLibrary.length, inFind };
+}
+
+function myMast(): string {
+  return [
+    "0 My signal mast",
+    "0 Name: my-mast.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 7 0 0 0 1 0 0 0 1 0 0 0 1 4168.dat",
+    "",
+  ].join("\n");
+}
+
+async function holdMyMastOverTheStand(
+  editor: EditorPage,
+  page: Page,
+  mast: string,
+  atStand: { readonly sx: number; readonly sy: number },
+): Promise<string | null> {
+  await editor.choose(mast);
+  await page.mouse.move(atStand.sx, atStand.sy);
+  await expect
+    .poll(
+      async () => {
+        const placement = await editor.hoverPlacement();
+        return placement?.accepted === true && placement.joints > 0;
+      },
+      { message: "my held mast tips upright and seats on the stand's side studs" },
+    )
+    .toBe(true);
+  const held = await page.locator("#edit-state").getAttribute("data-held-item");
+  expect(held).toMatch(IMPORT_REF);
+  expect(held).not.toBe(mast);
+  return held;
 }
 
 function byItem(a: Pose, b: Pose): number {
@@ -83,4 +150,55 @@ test("a train signal mast from the library, which lies along its length, tips up
       message: "the mast comes back standing in its stand",
     })
     .toEqual(placed);
+});
+
+test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back", async ({
+  page,
+}) => {
+  const { editor, atStand } = await standOnABaseplate(page);
+  const mastFile = test.info().outputPath("my-mast.ldr");
+  await writeFile(mastFile, myMast());
+  const mast = await editor.importModel(mastFile);
+  expect(mast.status, mast.text).toBe("placeable");
+  await editor.escape();
+  const none = { inLibrary: 0, inFind: 0 };
+  const before = (await editor.poses()).map((pose) => pose.item).toSorted();
+
+  await holdMyMastOverTheStand(editor, page, mast.item, atStand);
+  await editor.escape();
+  await editor.saved();
+  await editor.reload();
+  const afterHover = await tippedFilesListed(editor, page);
+
+  await holdMyMastOverTheStand(editor, page, mast.item, atStand);
+  await page.mouse.click(atStand.sx, atStand.sy);
+  await editor.escape();
+  const placed = (await editor.poses()).toSorted(byItem);
+  await editor.undo();
+  const undone = (await editor.poses()).map((pose) => pose.item).toSorted();
+  await editor.redo();
+  const redone = (await editor.poses()).toSorted(byItem);
+  await editor.undo();
+  await editor.saved();
+  await editor.reload();
+  const afterUndo = await tippedFilesListed(editor, page);
+
+  await holdMyMastOverTheStand(editor, page, mast.item, atStand);
+  await page.mouse.click(atStand.sx, atStand.sy);
+  await editor.escape();
+  const placedAgain = (await editor.poses()).toSorted(byItem);
+  await editor.saved();
+  await editor.reload();
+  const afterPlace = await tippedFilesListed(editor, page);
+  const reopened = (await editor.poses()).toSorted(byItem);
+
+  expect({ afterHover, afterUndo, afterPlace }).toEqual({
+    afterHover: none,
+    afterUndo: none,
+    afterPlace: none,
+  });
+  expect(placed).toHaveLength(before.length + 1);
+  expect(undone).toEqual(before);
+  expect(redone).toEqual(placed);
+  expect(reopened).toEqual(placedAgain);
 });

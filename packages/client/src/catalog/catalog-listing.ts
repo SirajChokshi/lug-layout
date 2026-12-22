@@ -88,6 +88,10 @@ function hasOwnHeader(text: string): boolean {
   return text.split(/\r?\n/u).some((line) => HEADER_LINE.test(line) && !isFrameVariantLine(line));
 }
 
+export function variantSourceTag(text: string): string | null {
+  return (FRAME_VARIANT_FILE.exec(text) ?? TIPPED_VARIANT_FILE.exec(text))?.groups?.["tag"] ?? null;
+}
+
 export function importListing(facts: ImportFacts): ImportListing {
   const text = facts.text ?? "";
   const variant = (FRAME_VARIANT_FILE.exec(text) ?? TIPPED_VARIANT_FILE.exec(text))?.groups;
