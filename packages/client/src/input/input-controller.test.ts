@@ -13,8 +13,8 @@ const SETTLED_MS = 5_000;
 const FRAME_MS = 16;
 const MOUSE_NOTCH_PX = 100;
 const TABLE_TOP_Y = -PLATE_LDU;
-const EMPTY_WORLD_TABLE_HALF_LDU = CHUNK_LDU;
-const ZOOM_OUT_FLOOR_HALF_LDU = 2 * CHUNK_LDU;
+const EMPTY_WORLD_TABLE_HALF_LDU = 2 * CHUNK_LDU;
+const ZOOM_OUT_FLOOR_HALF_LDU = 4 * CHUNK_LDU;
 const ONE_LONG_ZOOM_OUT_PX = 1_400;
 const WIDE_LAYOUT = { widthPx: 1_600, heightPx: 900 };
 const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
@@ -25,7 +25,7 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
   { left: 0, top: 878, right: 1_600, bottom: 900 },
 ];
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
-const PAST_TABLE_Z = -2 * CHUNK_LDU;
+const PAST_TABLE_Z = -4 * CHUNK_LDU;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
 const DRAWN_TABLE_LDU = {
   minX: -8 * CHUNK_LDU,
@@ -89,6 +89,16 @@ function onScreen([ndcX, ndcY]: readonly [number, number]): boolean {
 }
 
 describe("the wheel over the display table", () => {
+  it("opens an empty world with the whole empty table on screen", () => {
+    const { ndcOf } = services();
+    const corners = [-EMPTY_WORLD_TABLE_HALF_LDU, EMPTY_WORLD_TABLE_HALF_LDU].flatMap((x) =>
+      [-EMPTY_WORLD_TABLE_HALF_LDU, EMPTY_WORLD_TABLE_HALF_LDU].map((z) =>
+        onScreen(ndcOf(x, TABLE_TOP_Y, z)),
+      ),
+    );
+    expect(corners).toEqual([true, true, true, true]);
+  });
+
   it("zooms toward the table top under the pointer, which stays where it was on screen, and straight in about the view target over the skirt or the floor past the table", () => {
     const top = services();
     const onTop = [
@@ -122,7 +132,7 @@ describe("the wheel over the display table", () => {
     expect({ skirt, floor }).toEqual({ skirt: straightIn, floor: straightIn });
   });
 
-  it("stops zooming out in an empty world at four times the distance that frames two chunks each way, so a long scroll never leaves flat beige, and with a layout bigger than that at four times the distance Fit all frames it from; a view saved farther out only zooms in, and drawing a table that grows the layout moves the cap out with it", () => {
+  it("stops zooming out in an empty world at four times the distance that frames four chunks each way, so a long scroll never leaves flat beige, and with a layout bigger than that at four times the distance Fit all frames it from; a view saved farther out only zooms in, and drawing a table that grows the layout moves the cap out with it", () => {
     const { camera, scroll, settle, plans } = services();
     camera.fitAll();
     settle();

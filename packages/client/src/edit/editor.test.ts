@@ -9087,7 +9087,12 @@ async function checkedPlan(plans: IPlanService) {
   };
 }
 
-const EMPTY_WORLD_STAGE = { minX: -CHUNK_LDU, minZ: -CHUNK_LDU, maxX: CHUNK_LDU, maxZ: CHUNK_LDU };
+const EMPTY_WORLD_STAGE = {
+  minX: -2 * CHUNK_LDU,
+  minZ: -2 * CHUNK_LDU,
+  maxX: 2 * CHUNK_LDU,
+  maxZ: 2 * CHUNK_LDU,
+};
 const STAGE_BORDER_LDU = 8 * STUD;
 
 interface FlatRect {
@@ -9154,11 +9159,33 @@ async function reopenedHere(editor: IEditor): Promise<void> {
 }
 
 describe("display stage", () => {
-  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; two baseplates square round the origin while it's empty; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
+  it("fits every world's stage to what's laid on every change, 8 studs to spare on whole studs, so the same world gets the same stage built up, reopened, after an undo and after a delete; four chunks square round the origin while it's empty and holding the default oval; its top at the bundle's table plane and its floor a table's height below, with the stud grid on it until it's hidden", async () => {
     const { editor, backend, manifest, baseplate, plans } = await editorWithUsersBaseplate();
     const topYLdu = -manifest.tablePlane.depthBelowTopLdu;
     const ground = { topYLdu, floorYLdu: topYLdu - lduFromMm(DEFAULT_TABLE_HEIGHT_MM), grid: true };
     const empty = backend.ground;
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const oval = laidTrackStuds(editor);
+    const ovalOnEmptyStage =
+      oval.length > 0 &&
+      plans
+        .materialize()
+        .placements.every(
+          ({ box }) =>
+            box.minX >= EMPTY_WORLD_STAGE.minX &&
+            box.maxX <= EMPTY_WORLD_STAGE.maxX &&
+            box.minZ >= EMPTY_WORLD_STAGE.minZ &&
+            box.maxZ <= EMPTY_WORLD_STAGE.maxZ,
+        );
+    editor.undo(0);
+    editor.chooseItem(null);
+    expect({ ovalOnEmptyStage, undone: backend.ground }).toEqual({
+      ovalOnEmptyStage: true,
+      undone: empty,
+    });
     const place = placer(editor, backend);
     await place(baseplate, 0, 0);
     const one = backend.ground;

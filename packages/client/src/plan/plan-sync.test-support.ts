@@ -160,7 +160,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
 }
 
 const NO_BAND = new Float64Array(0);
-const TODAYS_HOME_HALF_LDU = 640;
+const TODAYS_HOME_HALF_LDU = 1_280;
 const TODAYS_HOME_BOX: WorldBox = {
   minX: -TODAYS_HOME_HALF_LDU,
   minY: 0,

@@ -27,10 +27,10 @@ export interface ITableGround {
 const STAGE_BORDER_STUDS = 8;
 const STAGE_BORDER_LDU = STAGE_BORDER_STUDS * STUD_LDU;
 const EMPTY_WORLD_STAGE: GroundRect = {
-  minX: -CHUNK_LDU,
-  minZ: -CHUNK_LDU,
-  maxX: CHUNK_LDU,
-  maxZ: CHUNK_LDU,
+  minX: -2 * CHUNK_LDU,
+  minZ: -2 * CHUNK_LDU,
+  maxX: 2 * CHUNK_LDU,
+  maxZ: 2 * CHUNK_LDU,
 };
 
 class Bounds {
