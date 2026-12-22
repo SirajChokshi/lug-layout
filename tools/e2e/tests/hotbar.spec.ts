@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseFromFileMenu, startEmpty } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const TAN_BASEPLATE = "ldraw:3811@19";
@@ -150,4 +150,47 @@ test("a pinned slot stays put beside the last four placed, models only picked up
   await expect
     .poll(() => slotItems(page))
     .toEqual([GREEN_BASEPLATE, RAISED_ROAD, EIGHT_STUD_CROSSROADS, ROAD_STRAIGHT]);
+});
+
+test("an imported model left out of a new world's catalog leaves the hotbar there after a reload, and comes back with its own world", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const yardFile = testInfo.outputPath("hotbar-yard.ldr");
+  await writeFile(yardFile, customYard());
+  await editor.zoom(1200);
+
+  const yard = await editor.importModel(yardFile);
+  expect(yard.status, yard.text).toBe("placeable");
+  await place(editor, yard.item, 0);
+  await place(editor, GREEN_BASEPLATE, 1);
+  await editor.escape();
+  const yardSlot = page.locator(".hotbar li").first();
+  await yardSlot.locator(".hotbar-pin").click();
+  await expect(yardSlot).toHaveAttribute("data-pinned", "true");
+  expect(await slotItems(page)).toEqual([yard.item, GREEN_BASEPLATE]);
+  await editor.saved();
+  const worldOne = await page.locator(".world-title").getAttribute("data-world-id");
+
+  await chooseFromFileMenu(page, "new-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  await worlds.getByLabel("New world").fill("Elsewhere");
+  await worlds.getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
+  await startEmpty(page);
+  await editor.saved();
+  await editor.reload();
+  await startEmpty(page);
+  await expect.poll(() => slotItems(page)).toEqual([GREEN_BASEPLATE]);
+
+  await chooseFromFileMenu(page, "open-world");
+  await page
+    .getByRole("dialog", { name: "Worlds" })
+    .locator(`[data-world-row="${worldOne}"]`)
+    .getByRole("button", { name: "Open" })
+    .click();
+  await expect(page.locator(".world-title-name")).not.toHaveText("Elsewhere");
+  await expect.poll(() => slotItems(page)).toEqual([yard.item, GREEN_BASEPLATE]);
+  await expect(page.locator(".hotbar li").first()).toHaveAttribute("data-pinned", "true");
 });
