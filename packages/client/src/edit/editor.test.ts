@@ -45221,3 +45221,49 @@ it("grades a held module's seam from the layout module: my own bakery held 12 st
     },
   });
 }, 240_000);
+
+it("grades a moved module's seam against its real neighbour only, never its own placement: my own bakery picked up from 12 studs along a placed one and held over its old spot meets 1 of 2 pin places along the other bakery, a stud off it still grades only against that bakery, and held beside its own old spot, 12 studs along it, it grades against nothing", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const bakery = await importUserFile(editor, "my-bakery-modular.ldr", await readFile(MY_BAKERY));
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(bakery, 0, 0);
+  await place(bakery, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.chooseItem(null);
+  selectAt(editor, backend, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  backend.aim(TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.pointerMove(0, 0);
+  editor.selectDragStart(0, 0, false);
+  const heldAt = async (x: number, z = MODULE_WIDTH_LDU) => {
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    const { gesture } = editor.snapshot();
+    const placement = gesture?.kind === "move" ? gesture.placement : null;
+    return {
+      pose: placement ? [placement.pose.x, placement.pose.z] : null,
+      seam: (placement?.seam ?? []).map(({ partner, pinsMet, pinPlaces }) => ({
+        partner: partner ? [partner.pose.x, partner.pose.z] : null,
+        pinsMet,
+        pinPlaces,
+      })),
+    };
+  };
+  const oldSpot = await heldAt(TWELVE_STUDS_LDU);
+  const studOff = await heldAt(TWELVE_STUDS_LDU + STUD);
+  const besideItsOldSpot = await heldAt(2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU);
+  editor.cancelGesture();
+
+  expect({
+    oldSpot,
+    studOffPartners: studOff.seam.map((row) => row.partner),
+    besideItsOldSpot,
+  }).toEqual({
+    oldSpot: {
+      pose: [TWELVE_STUDS_LDU, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 1, pinPlaces: 2 }],
+    },
+    studOffPartners: studOff.seam.map(() => [0, 0]),
+    besideItsOldSpot: { pose: [2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU], seam: [] },
+  });
+}, 240_000);

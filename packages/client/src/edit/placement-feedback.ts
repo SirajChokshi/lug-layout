@@ -194,8 +194,8 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = warnedTone(placed, plan.length > 0);
-    if (tone === "warns") lines.push(line("plan", heldPlanText(plan)));
+    const tone = warnedTone(placed, plan.length > 0 || seamShort(placement));
+    if (tone === "warns" && plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
@@ -409,13 +409,30 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
-function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
-  if (trackEnds === 0) return [];
-  const joins = line("track", trackJoinsText(trackJoins, trackEnds));
-  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+function trackLines({ trackEnds, trackJoins, trackMiss, seam }: PlacementHover): PlacementLine[] {
+  const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
+  if (trackMiss !== undefined) return [...joins, line("track-miss", reasonText(trackMiss))];
+  const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
+  return [...joins, ...misses.map((row) => line("track-miss", seamMissText(row)))];
 }
 
 const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
+
+function studsApart(ldu: number): string {
+  const studs = studsText(Math.abs(ldu));
+  return `${studs} ${studs === "1" ? "stud" : "studs"}`;
+}
+
+function seamMissText(row: SeamShortfall): string {
+  const apart: string[] = [];
+  if (row.missAlongLdu !== 0) apart.push(`${studsApart(row.missAlongLdu)} along`);
+  if (row.missAsideLdu !== 0) apart.push(`${studsApart(row.missAsideLdu)} aside`);
+  if (row.missPlates !== 0) {
+    apart.push(`${plates(Math.abs(row.missPlates))} ${row.missPlates > 0 ? "lower" : "higher"}`);
+  }
+  const whose = row.partner ? `${row.partner.label || row.partner.item}'s track` : "the laid track";
+  return `its track misses ${whose} by ${apart.join(" and ")}`;
+}
 
 function seamLines({ seam }: PlacementHover): PlacementLine[] {
   const lines: PlacementLine[] = [];
@@ -428,7 +445,8 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
 }
 
 function seamShort(placement: PlacementHover | null): boolean {
-  return placement?.accepted === true && (placement.seam ?? NO_SEAM).length > 0;
+  if (placement?.accepted !== true) return false;
+  return (placement.seam ?? NO_SEAM).length > 0 || placement.trackMiss !== undefined;
 }
 
 function jointsText(joints: number): string {
@@ -838,7 +856,7 @@ export function ghostVerdict(
         return { tone: null, hit: null, blockers: shownBlockers, precise };
       }
       return {
-        tone: warnedTone(placed, groupPlan(group).length > 0),
+        tone: warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement)),
         hit: null,
         blockers: shownBlockers,
         precise,

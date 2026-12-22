@@ -7432,7 +7432,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
-      seam: (connected, pose) => this.seamShortfalls(connected.model, pose),
+      seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -8215,16 +8215,27 @@ export class Editor implements IEditor, IEditedWorld {
     return model ? this.connectedOf(model.placeable).model : null;
   }
 
-  private seamShortfalls(model: ModelConnectors, pose: LatticePose): ReadonlyArray<SeamShortfall> {
-    const seam = this.heldSeam.read(model, pose, null);
+  private seamShortfalls(
+    model: ModelConnectors,
+    pose: LatticePose,
+    except: number | null,
+  ): ReadonlyArray<SeamShortfall> {
+    const seam = this.heldSeam.read(model, pose, except);
     const shortfalls: SeamShortfall[] = [];
     for (let row = 0; row < seam.count; row++) {
       const pinsMet = seam.met[row] ?? 0;
       const pinPlaces = seam.places[row] ?? 0;
       const endsMissed = seam.endsMissed[row] ?? 0;
       if (pinsMet >= pinPlaces && endsMissed === 0) continue;
-      const partner = this.placedViewOf(seam.owner[row] ?? 0);
-      shortfalls.push({ partner, pinsMet, pinPlaces, endsMissed });
+      shortfalls.push({
+        partner: this.placedViewOf(seam.owner[row] ?? 0),
+        pinsMet,
+        pinPlaces,
+        endsMissed,
+        missAlongLdu: seam.missAlongLdu[row] ?? 0,
+        missAsideLdu: seam.missAsideLdu[row] ?? 0,
+        missPlates: seam.missPlates[row] ?? 0,
+      });
     }
     return shortfalls;
   }

@@ -81,6 +81,9 @@ export interface SeamShortfall {
   readonly pinsMet: number;
   readonly pinPlaces: number;
   readonly endsMissed: number;
+  readonly missAlongLdu: number;
+  readonly missAsideLdu: number;
+  readonly missPlates: number;
 }
 
 export interface PlacementHover {

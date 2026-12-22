@@ -90,7 +90,11 @@ export interface PlacementHost<Group> {
   unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
   trackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null;
-  seam(connected: Connected, pose: LatticePose): ReadonlyArray<SeamShortfall>;
+  seam(
+    connected: Connected,
+    pose: LatticePose,
+    except: number | null,
+  ): ReadonlyArray<SeamShortfall>;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -126,6 +130,7 @@ const SIXTEENTHS_PER_QUARTER_TURN = SIXTEENTHS_OF_A_TURN / EVERY_TURN;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NO_SEAM_SHORTFALLS: ReadonlyArray<SeamShortfall> = [];
 const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
 
 function withheldOf(subject: PlacementSubject): ReadonlySet<number> {
@@ -574,7 +579,7 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
-    const seam = this.host.seam(connected, pose);
+    const seam = this.host.seam(connected, pose, null);
     const shapesWait = joining === null && offeredWaits;
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
@@ -629,6 +634,7 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
+    const seam = this.movedSeam(subject, pose);
     const settled = stage !== "provisional";
     this.shownShapesWait = false;
     this.shownYPlates = pose.yPlates;
@@ -653,10 +659,17 @@ export class PlacementQuery<Group> {
       turnSettled: settled,
       trackEnds: 0,
       trackJoins: 0,
+      ...(seam.length > 0 ? { seam } : null),
     };
     this.shownReason = null;
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private movedSeam(subject: MovedGroup, pose: LatticePose): ReadonlyArray<SeamShortfall> {
+    if (subject.withheld.size !== 1) return NO_SEAM_SHORTFALLS;
+    const [moved = null] = subject.withheld;
+    return this.withoutWithheld(subject, () => this.host.seam(subject.connected, pose, moved));
   }
 
   private reasonOf(
