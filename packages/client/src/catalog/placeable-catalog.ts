@@ -1504,7 +1504,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
       ...(listing.theme === undefined ? {} : { theme: listing.theme }),
-      ...(officialSet && listing.listing === undefined
+      ...(listing.listing === undefined
         ? { assemblies: importedAssemblies(file.sha256, listed, model) }
         : {}),
     };
