@@ -18,7 +18,6 @@ import {
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
-  PLAN_TABLE_RIM_SRGB,
 } from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
@@ -45,7 +44,6 @@ const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
   ["--cue-fits", CUE_FITS_SRGB],
   ["--cue-refused", CUE_REFUSED_SRGB],
   ["--cue-warns", CUE_WARNS_SRGB],
-  ["--plan-table-rim", PLAN_TABLE_RIM_SRGB],
 ];
 
 function resolved(declarations: ReadonlyMap<string, string>, token: string): number {

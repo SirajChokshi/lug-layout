@@ -502,9 +502,13 @@ function flatRects(
 }
 
 class PlanQuads {
-  readonly positions: number[] = [];
-  readonly colors: number[] = [];
+  private readonly positions: number[] = [];
+  private readonly colors: number[] = [];
   private readonly indices: number[] = [];
+
+  get empty(): boolean {
+    return this.indices.length === 0;
+  }
 
   quad(corners: ReadonlyArray<number>, color: Color | null): void {
     const base = this.positions.length / 3;
@@ -3270,7 +3274,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         PLAN_TABLE_BODY_RENDER_ORDER,
       ),
     );
-    if (shadows.positions.length > 0)
+    if (!shadows.empty)
       group.add(
         shadows.mesh(
           new MeshBasicNodeMaterial({
