@@ -3,7 +3,6 @@ import {
   modelImportWarns,
   newWorldName,
   replaceOfferText,
-  type EditorSnapshot,
   type IEditor,
   type IOutcomes,
   type IShowcase,
@@ -15,6 +14,7 @@ import {
   type WorldFileView,
   type WorldFileOpeningView,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
@@ -28,7 +28,7 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 interface WorldMenuProps {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly starters: IStarterWorlds;
   readonly outcomes: IOutcomes;
   readonly picker: ModelFilePicker;

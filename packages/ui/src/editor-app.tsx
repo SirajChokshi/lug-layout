@@ -13,6 +13,7 @@ import {
   shownShellMode,
   type EditorActionId,
   type EditorOptions,
+  type EditorSnapshot,
   type IAnnotationService,
   type IBomService,
   type INoteEditSession,
@@ -53,6 +54,7 @@ import {
   useState,
   useSyncExternalStore,
   type FocusEvent,
+  type ReactNode,
 } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
@@ -94,7 +96,7 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot } from "./use-editor.ts";
+import { useEditorSnapshot, useShellSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -296,6 +298,32 @@ function PlanState({ plans }: { readonly plans: IPlanService }) {
   );
 }
 
+function LiveSnapshot({
+  editor,
+  children,
+}: {
+  readonly editor: IEditor;
+  readonly children: (snapshot: EditorSnapshot) => ReactNode;
+}) {
+  return children(useEditorSnapshot(editor));
+}
+
+function usePointerAttributes(editor: IEditor, root: HTMLDivElement | null): void {
+  useEffect(() => {
+    if (!root) return;
+    const show = (): void => {
+      const snapshot = editor.snapshot();
+      const { hover, snap } = snapshot;
+      root.setAttribute("data-hover", hover ? `${hover.x},${hover.z}` : "");
+      root.setAttribute("data-ghost", placementFeedback(snapshot)?.tone ?? "");
+      root.setAttribute("data-snap", snap?.state === "snapped" ? String(snap.joinedCells) : "");
+      root.setAttribute("data-snap-state", snap?.state ?? "");
+    };
+    show();
+    return editor.subscribe(show);
+  }, [editor, root]);
+}
+
 function revealFocused(event: FocusEvent<HTMLElement>): void {
   event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -345,7 +373,7 @@ function EditorShell({
   showState,
   devReadouts,
 }: EditorAppProps) {
-  const snapshot = useEditorSnapshot(editor);
+  const snapshot = useShellSnapshot(editor);
   const playSnapshot = usePlaySnapshot(play);
   const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
@@ -455,6 +483,7 @@ function EditorShell({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  usePointerAttributes(editor, root);
   useToastReach(root);
   useStatusbarReach(root);
   useEffect(() => {
@@ -470,7 +499,6 @@ function EditorShell({
   const libraryShown = mode !== "play";
   const shownDrawer = narrow && (drawer !== "library" || libraryShown) ? drawer : null;
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
-  const ghostTone = placementFeedback(snapshot)?.tone ?? "";
   return (
     <div
       ref={setRoot}
@@ -480,14 +508,10 @@ function EditorShell({
       data-status={snapshot.status}
       data-far-tier={snapshot.farTier}
       data-meshes={meshesSettled(snapshot.meshes) ? "settled" : "loading"}
-      data-hover={snapshot.hover ? `${snapshot.hover.x},${snapshot.hover.z}` : ""}
       data-selection={snapshot.selection?.primary.item ?? ""}
       data-selection-count={snapshot.selection?.members.length ?? 0}
       data-gesture={snapshot.gesture?.kind ?? ""}
       data-ghost-rot={snapshot.ghostRot}
-      data-ghost={ghostTone}
-      data-snap={snapshot.snap?.state === "snapped" ? snapshot.snap.joinedCells : ""}
-      data-snap-state={snapshot.snap?.state ?? ""}
       data-refused={snapshot.refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
@@ -519,13 +543,21 @@ function EditorShell({
         <PlanScaleBar scaleBar={scaleBar} />
       </EditorCanvas>
       <NoteTexts notes={notes} />
-      <SceneLabels editor={editor} snapshot={snapshot} />
+      <LiveSnapshot editor={editor}>
+        {(live) => <SceneLabels editor={editor} snapshot={live} />}
+      </LiveSnapshot>
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
-      <CanvasKey snapshot={snapshot} shellMode={mode} />
-      <PlacementChip snapshot={snapshot} />
+      <LiveSnapshot editor={editor}>
+        {(live) => (
+          <>
+            <CanvasKey snapshot={live} shellMode={mode} />
+            <PlacementChip snapshot={live} />
+          </>
+        )}
+      </LiveSnapshot>
       <Toasts notices={notices} />
       <header className="chrome">
         <div className="menubar">
@@ -540,14 +572,18 @@ function EditorShell({
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
           )}
-          <PlacementToolbar
-            editor={editor}
-            snapshot={snapshot}
-            play={playSnapshot}
-            editing={mode !== "play"}
-            onEditorAction={runAction}
-            onShellCommand={runShellCommand}
-          />
+          <LiveSnapshot editor={editor}>
+            {(live) => (
+              <PlacementToolbar
+                editor={editor}
+                snapshot={live}
+                play={playSnapshot}
+                editing={mode !== "play"}
+                onEditorAction={runAction}
+                onShellCommand={runShellCommand}
+              />
+            )}
+          </LiveSnapshot>
           <ViewControls
             editor={editor}
             camera={camera}
@@ -595,13 +631,17 @@ function EditorShell({
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}
-          <SelectionPanel
-            editor={editor}
-            snapshot={snapshot}
-            play={playSnapshot}
-            roster={roster}
-            onEditorAction={runAction}
-          />
+          <LiveSnapshot editor={editor}>
+            {(live) => (
+              <SelectionPanel
+                editor={editor}
+                snapshot={live}
+                play={playSnapshot}
+                roster={roster}
+                onEditorAction={runAction}
+              />
+            )}
+          </LiveSnapshot>
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
@@ -692,13 +732,17 @@ function EditorShell({
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>
             {deferred.status === "loaded" ? (
-              <deferred.panels.EditorHud
-                editor={editor}
-                snapshot={snapshot}
-                panels={panels}
-                plans={plans}
-                thumbnails={palette.thumbnails}
-              />
+              <LiveSnapshot editor={editor}>
+                {(live) => (
+                  <deferred.panels.EditorHud
+                    editor={editor}
+                    snapshot={live}
+                    panels={panels}
+                    plans={plans}
+                    thumbnails={palette.thumbnails}
+                  />
+                )}
+              </LiveSnapshot>
             ) : (
               <DeferredPanelsFallback
                 headings={STATS_HEADINGS}
@@ -715,13 +759,17 @@ function EditorShell({
       {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
-        <ToolStatus
-          editor={editor}
-          snapshot={snapshot}
-          play={playSnapshot}
-          shellMode={mode}
-          onTryAgain={() => editor.retryStart()}
-        />
+        <LiveSnapshot editor={editor}>
+          {(live) => (
+            <ToolStatus
+              editor={editor}
+              snapshot={live}
+              play={playSnapshot}
+              shellMode={mode}
+              onTryAgain={() => editor.retryStart()}
+            />
+          )}
+        </LiveSnapshot>
       </EditorFooter>
       {fileInputs}
       {welcome.open && (
@@ -729,17 +777,21 @@ function EditorShell({
       )}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
-        <CommandPalette
-          editor={editor}
-          input={input}
-          play={play}
-          search={palette.commandSearch}
-          placer={palette.libraryPlacer}
-          snapshot={snapshot}
-          showcaseOn={showcaseOn}
-          onClose={closeOverlay}
-          onShellCommand={runShellCommand}
-        />
+        <LiveSnapshot editor={editor}>
+          {(live) => (
+            <CommandPalette
+              editor={editor}
+              input={input}
+              play={play}
+              search={palette.commandSearch}
+              placer={palette.libraryPlacer}
+              snapshot={live}
+              showcaseOn={showcaseOn}
+              onClose={closeOverlay}
+              onShellCommand={runShellCommand}
+            />
+          )}
+        </LiveSnapshot>
       )}
     </div>
   );

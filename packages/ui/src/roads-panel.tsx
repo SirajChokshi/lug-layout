@@ -1,12 +1,12 @@
 import {
   type CanvasCue,
   type CrossingView,
-  type EditorSnapshot,
   type IEditor,
   type IEditorCamera,
   type RoadIssueView,
   type RoadJoinView,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { shortcutText } from "./keys.tsx";
 
@@ -56,7 +56,7 @@ const EDGE_CUES: Readonly<Record<EdgeKind, CanvasCue>> = {
   mismatch: "edge-mismatch",
 };
 
-function shortName(snapshot: EditorSnapshot, item: string): string {
+function shortName(snapshot: ShellSnapshot, item: string): string {
   const entry = snapshot.catalog.find((candidate) => candidate.id === item);
   return (entry?.shortLabel ?? entry?.label ?? item).replaceAll("_", " ");
 }
@@ -65,7 +65,7 @@ function studs(count: number): string {
   return `${integer.format(count)} ${count === 1 ? "stud" : "studs"}`;
 }
 
-function issueText(snapshot: EditorSnapshot, issue: RoadIssueView): string {
+function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
   const where = `${shortName(snapshot, issue.item)}, ${studs(issue.cells)}`;
   return issue.status === "mismatch" ? `Doesn't line up: ${where}` : `Open end: ${where}`;
 }
@@ -88,7 +88,7 @@ function crossingText(crossing: CrossingView, index: number): string {
 interface RoadsPanelProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
 }
 
 export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
