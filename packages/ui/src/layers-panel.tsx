@@ -113,7 +113,7 @@ function LayerRowView({ row, layers, readOnly, renaming, onRenaming, report }: L
       >
         <Icon name={row.locked ? "lock" : "unlock"} />
       </button>
-      {renaming && !readOnly ? (
+      {renaming ? (
         <LayerName
           row={row}
           onRename={(name) => report(layers.rename(row.id, name))}
@@ -193,6 +193,7 @@ export function LayersPanel({
   const { table, active } = useLayers(layers);
   const [issue, setIssue] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
+  if (readOnly && renaming !== null) setRenaming(null);
   const panel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (revealed === 0) return;

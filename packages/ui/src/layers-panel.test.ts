@@ -210,7 +210,7 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
   });
 });
 
-it("closes a rename in progress, keeping the name, when the world turns read-only", () => {
+it("ends a rename in progress, keeping the name, when the world turns read-only, and doesn't reopen it when the world can change again", () => {
   const { editor, layers } = services();
   const panel = (readOnly: boolean) =>
     createElement(LayersPanel, {
@@ -226,10 +226,16 @@ it("closes a rename in progress, keeping the name, when the world turns read-onl
   fireEvent.keyDown(partsLabel(), { key: "F2" });
   fireEvent.change(focusedField(), { target: { value: "Track bed" } });
   rerender(panel(true));
+  const readOnly = { field: root.querySelector("input") !== null, rows: shownRows(root) };
+  rerender(panel(false));
 
   expect({
-    field: root.querySelector("input") !== null,
-    rows: shownRows(root),
+    readOnly,
+    editable: root.querySelector("input") !== null,
     steps: editor.snapshot().history.undoDepth - depth,
-  }).toEqual({ field: false, rows: ["Parts (Parts) shown open adds"], steps: 0 });
+  }).toEqual({
+    readOnly: { field: false, rows: ["Parts (Parts) shown open adds"] },
+    editable: false,
+    steps: 0,
+  });
 });
