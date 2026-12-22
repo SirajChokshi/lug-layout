@@ -183,7 +183,7 @@ export function ViewControls({
             </>
           ),
         }}
-        items={[
+        items={() => [
           zoomItem("zoom-in", () => camera.zoomStep(1)),
           zoomItem("zoom-out", () => camera.zoomStep(-1)),
           zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true }),

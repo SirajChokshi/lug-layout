@@ -245,7 +245,9 @@ describe("editor keys and focused controls", () => {
         createElement(Menu, {
           key: "zoom",
           label: "Zoom",
-          items: [{ action: "zoom-in", label: "Zoom in", onSelect: () => picked.push("zoom-in") }],
+          items: () => [
+            { action: "zoom-in", label: "Zoom in", onSelect: () => picked.push("zoom-in") },
+          ],
         }),
       ),
     );

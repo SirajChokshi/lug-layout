@@ -125,16 +125,18 @@ function AnnotateMenu({
           </>
         ),
       }}
-      items={ANNOTATE_TOOLS.map(({ id }) => ({
-        action: id,
-        label: commandSpec(id).title,
-        shortcut: shortcutText(id),
-        checked: active?.id === id,
-        disabled: !commandEnabled(id, snapshot, play),
-        onSelect: () => {
-          if (active?.id !== id) onEditorAction(id, performance.now());
-        },
-      }))}
+      items={() =>
+        ANNOTATE_TOOLS.map(({ id }) => ({
+          action: id,
+          label: commandSpec(id).title,
+          shortcut: shortcutText(id),
+          checked: active?.id === id,
+          disabled: !commandEnabled(id, snapshot, play),
+          onSelect: () => {
+            if (active?.id !== id) onEditorAction(id, performance.now());
+          },
+        }))
+      }
     />
   );
 }

@@ -9,6 +9,12 @@ import {
 import { shortcutText } from "./keys.tsx";
 import { Menu } from "./menu.tsx";
 
+const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
+  ["new-world", "open-world", "show-starters"],
+  ["import-model", "import-layout", "import-bluebrick", "add-to-world", "import-world"],
+  ["export-world", "save-picture", "save-picture-2x"],
+];
+
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["undo", "redo"],
   ["copy", "paste", "duplicate", "delete"],
@@ -29,31 +35,37 @@ function CommandMenu({
 }: {
   readonly label: string;
   readonly groups: ReadonlyArray<ReadonlyArray<RunnableCommandId>>;
-  readonly editor: IEditor;
+  readonly editor: Pick<IEditor, "snapshot">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }) {
   return (
     <Menu
       label={label}
-      items={groups.flatMap((ids, group) =>
-        ids.map((id, index) => ({
-          action: id,
-          label: commandSpec(id).title,
-          shortcut: shortcutText(id),
-          separatorBefore: group > 0 && index === 0,
-          disabled: !commandEnabled(id, editor.snapshot(), play),
-          onSelect: () => input.run(id, performance.now()),
-        })),
-      )}
+      items={() =>
+        groups.flatMap((ids, group) =>
+          ids.map((id, index) => ({
+            action: id,
+            label: commandSpec(id).title,
+            shortcut: shortcutText(id),
+            separatorBefore: group > 0 && index === 0,
+            disabled: !commandEnabled(id, editor.snapshot(), play),
+            onSelect: () => input.run(id, performance.now()),
+          })),
+        )
+      }
     />
   );
 }
 
 interface MenuProps {
-  readonly editor: IEditor;
+  readonly editor: Pick<IEditor, "snapshot">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
+}
+
+export function FileMenu(props: MenuProps) {
+  return <CommandMenu label="File" groups={FILE_MENU} {...props} />;
 }
 
 export function EditMenu(props: MenuProps) {

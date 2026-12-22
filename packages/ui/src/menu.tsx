@@ -43,7 +43,7 @@ export function Menu({
   trigger,
 }: {
   readonly label: string;
-  readonly items: ReadonlyArray<MenuItem>;
+  readonly items: () => ReadonlyArray<MenuItem>;
   readonly trigger?: MenuTrigger;
 }) {
   const [open, setOpen] = useState(false);
@@ -135,7 +135,7 @@ export function Menu({
           aria-label={label}
           onKeyDown={onListKey}
         >
-          {items.map((item) => (
+          {items().map((item) => (
             <li
               key={item.action}
               role="none"
