@@ -405,6 +405,23 @@ function moved(
   return x.exact && z.exact ? [] : [{ kind: "moved", layer, item, at, dx: x.shift, dz: z.shift }];
 }
 
+export function blueBrickCentre({
+  x,
+  y,
+  width,
+  height,
+}: {
+  readonly x: BlueBrickDecimal;
+  readonly y: BlueBrickDecimal;
+  readonly width: BlueBrickDecimal;
+  readonly height: BlueBrickDecimal;
+}): { readonly x: number; readonly z: number } {
+  return {
+    x: inLdu(middle(x, width), STUD_LDU).value,
+    z: inLdu(middle(y, height), STUD_LDU).value,
+  };
+}
+
 export function blueBrickNotes(map: BlueBrickMap): BlueBrickNotes {
   const issues: BlueBrickNoteIssue[] = [];
   const notes: NoteRecordV2[] = [];

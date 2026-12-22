@@ -223,9 +223,11 @@ import {
   blueBrickLayers,
   blueBrickReport,
   brickKey,
+  blueBrickLeftOutPieces,
   framedPlan,
   relayeredNotes,
   type BlueBrickLeftOut,
+  type BlueBrickOmission,
 } from "./bluebrick-import.ts";
 import {
   BASE_LAYER_ID,
@@ -1816,6 +1818,7 @@ interface QueuedGroupCommit {
   readonly refused: string;
   readonly pivot: LatticePoint | null;
   readonly kitName: string | null;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
 }
 
 interface GroupTrack {
@@ -6201,7 +6204,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
     }
-    const { group, reason } = await this.blueBrickGroup(file, layout);
+    const { group, reason, leftOut } = await this.blueBrickGroup(file, layout);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
       group,
@@ -6212,7 +6215,16 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     if (placement.refusal) throw new Error(placement.refusal.reason);
-    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+    this.commitGroup(
+      "place",
+      group,
+      placement,
+      performance.now(),
+      PASTE_REFUSED,
+      null,
+      null,
+      leftOut,
+    );
     this.select([]);
     this.camera.fitAll();
     return { reason };
@@ -6221,21 +6233,28 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
-  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
-    const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
+  ): Promise<{
+    readonly group: HeldGroup;
+    readonly reason: string | null;
+    readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
+  }> {
+    const targets = new Map<number, BlueBrickTarget | BlueBrickOmission>();
     for (const { entry } of layout.parts) {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
     }
-    const leftOut: BlueBrickLeftOut[] = layout.mapping.flatMap(({ outcome }, entry) =>
-      outcome.kind === "part" || outcome.kind === "model" ? [] : [{ kind: "unmapped", entry }],
-    );
+    const leftOut: BlueBrickLeftOut[] = layout.sites.flatMap(({ brick, entry }) => {
+      const outcome = layout.mapping[entry]?.outcome;
+      return outcome?.kind === "part" || outcome?.kind === "model"
+        ? []
+        : [{ kind: "unmapped" as const, entry, brick }];
+    });
     const placing: Array<{ readonly brick: BlueBrickBrickRef; readonly target: BlueBrickTarget }> =
       [];
     for (const { brick, entry } of layout.parts) {
       const target = targets.get(entry);
       if (!target) continue;
       if ("placeable" in target) placing.push({ brick, target });
-      else leftOut.push(target);
+      else leftOut.push({ ...target, brick });
     }
     const placed = await this.catalog.blueBrickParts(
       file.bytes,
@@ -6243,9 +6262,9 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const entryOf = new Map(layout.parts.map(({ brick, entry }) => [brickKey(brick), entry]));
     for (const issue of placed.issues) {
-      const entry =
-        issue.kind === "notQuarterTurn" ? entryOf.get(brickKey(issue.brick)) : undefined;
-      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry });
+      if (issue.kind !== "notQuarterTurn") continue;
+      const entry = entryOf.get(brickKey(issue.brick));
+      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
     }
     const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
     const active = this.layers.activeLayer();
@@ -6310,6 +6329,7 @@ export class Editor implements IEditor, IEditedWorld {
         kitName: null,
       },
       reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
+      leftOut: blueBrickLeftOutPieces(file.name, layout, leftOut),
     };
   }
 
@@ -6332,7 +6352,12 @@ export class Editor implements IEditor, IEditedWorld {
       const brush = drawing.brushColor(piece.catalogIndex, outcome.color);
       if (!brush.offered) {
         const colorName = this.catalog.colorName(outcome.color);
-        leftOut.push({ kind: "colorNotOffered", entry: piece.entry, colorName });
+        leftOut.push({
+          kind: "colorNotOffered",
+          entry: piece.entry,
+          colorName,
+          brick: piece.brick,
+        });
         continue;
       }
       pieces.push({
@@ -6359,7 +6384,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickTarget(
     layout: BlueBrickLayout,
     entry: number,
-  ): Promise<BlueBrickTarget | BlueBrickLeftOut> {
+  ): Promise<BlueBrickTarget | BlueBrickOmission> {
     const outcome = layout.mapping[entry]?.outcome;
     if (outcome?.kind === "model") {
       const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
@@ -14248,9 +14273,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (!queued) return;
     this.queuedGroup = null;
     if (!this.state.readOnly && !this.gesture) {
-      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName } = queued;
+      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut } = queued;
       const placement = this.placeGroup(edit, targets, false);
-      this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName);
+      this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName, leftOut);
     }
     this.settleQueuedClick();
   }
@@ -14694,7 +14719,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
     if (placement.waits) {
-      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName };
+      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut };
     } else {
       this.dropQueuedGroup();
     }

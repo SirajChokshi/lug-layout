@@ -41166,7 +41166,7 @@ const CLUB_SQUARE_AS_DRAWN = {
 };
 
 describe("BlueBrick maps", () => {
-  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and a straight in a colour no track brush offers is reported and left out", async () => {
+  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and every piece the map leaves out, for its colour, an unknown part or a turn, is listed as left out in the parts list", async () => {
     const square = await openedBlueBrickSquare();
     const bom = await square.container
       .get(BOM_SERVICE)
@@ -41179,6 +41179,23 @@ describe("BlueBrick maps", () => {
       name: "club-square-red-straight.bbm",
       bytes: new TextEncoder().encode(recoloured),
     });
+    const gapped = await openedBlueBrickMap({
+      name: "club-square-gaps.bbm",
+      bytes: new TextEncoder().encode(
+        recoloured
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>")
+          .replace(
+            "<PartNumber>3811.2</PartNumber>\n          <Orientation>0</Orientation>",
+            "<PartNumber>3811.2</PartNumber>\n          <Orientation>45</Orientation>",
+          ),
+      ),
+    });
+    const listed = async (opened: typeof square) =>
+      (
+        await opened.container.get(BOM_SERVICE).billOfMaterials(opened.editor, { kind: "world" })
+      ).leftOut
+        .map(({ layout, name, reason }) => `${layout}: ${name}: ${reason}`)
+        .toSorted();
 
     expect({
       laid: laidTrackColors(square.editor),
@@ -41187,6 +41204,9 @@ describe("BlueBrick maps", () => {
         .map(({ part, ldrawColor, quantity }) => ({ part, ldrawColor, quantity })),
       redLaid: laidTrackColors(red.editor),
       redReport: red.notice?.reason,
+      squareLeftOut: await listed(square),
+      redLeftOut: await listed(red),
+      gappedLeftOut: await listed(gapped),
     }).toEqual({
       laid: [
         { ref: "ldraw:74746", color: DARK_GREY },
@@ -41196,6 +41216,17 @@ describe("BlueBrick maps", () => {
       redLaid: [{ ref: "ldraw:74746", color: DARK_GREY }],
       redReport:
         "Left out: 3811.14 (1): colour not offered (Yellow); 2865.4 (1): colour not offered (Red).",
+      squareLeftOut: ["club-square.bbm: 3811.14: colour not offered (Yellow)"],
+      redLeftOut: [
+        "club-square-red-straight.bbm: 2865.4: colour not offered (Red)",
+        "club-square-red-straight.bbm: 3811.14: colour not offered (Yellow)",
+      ],
+      gappedLeftOut: [
+        "club-square-gaps.bbm: 2865.4: colour not offered (Red)",
+        "club-square-gaps.bbm: 3811.14: colour not offered (Yellow)",
+        "club-square-gaps.bbm: 3811.2: not at a quarter turn",
+        "club-square-gaps.bbm: my-missing-shed.4: not in the LDraw library",
+      ],
     });
   }, 240_000);
 
