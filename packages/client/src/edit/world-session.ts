@@ -701,6 +701,7 @@ function listedNames(names: ReadonlyArray<string>): string {
 type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
+const PICTURE_SETTLE_MS = 2_000;
 const NOT_FOLLOWING = (): void => undefined;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
@@ -1109,6 +1110,7 @@ export class WorldSession implements IWorldSession {
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
+  private pictureTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
@@ -1558,6 +1560,7 @@ export class WorldSession implements IWorldSession {
       this.lastSaveError = null;
       this.syncUnsaved();
       landed = restored ? "restored" : "stored";
+      this.keepPictureSoon(summary);
     } catch (error) {
       this.dirty.restore(change);
       this.cameraDirty ||= cameraWasDirty;
@@ -1801,6 +1804,10 @@ export class WorldSession implements IWorldSession {
       throw new Error(
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
+    }
+    const leaving = this.state.worlds.find((world) => world.id === this.current?.id);
+    if (leaving && this.openingModels === null) {
+      void this.pictures.picture(leaving, () => this.current?.id === leaving.id);
     }
     return kept;
   }
@@ -2229,6 +2236,7 @@ export class WorldSession implements IWorldSession {
       shards: manifest.shards.length,
       save: id === null ? "off" : "saved",
     });
+    this.keepPictureSoon(null);
     if (this.canSave() && this.editedWorld().openedWithOlderNumbers()) {
       this.dirty.touchShards(manifest.shards.map((entry) => entry.superChunk));
       this.consistsDirty = true;
@@ -2704,6 +2712,11 @@ export class WorldSession implements IWorldSession {
         this.setWorldView(this.current, { save: "saving" });
         this.documentDirty = true;
         await this.saveNow();
+        if (this.saveFailed) {
+          this.current = { ...this.current, name: current.name };
+          this.setWorldView(this.current, {});
+          throw new Error(this.lastSaveError ?? "the new name couldn't be saved");
+        }
       } else {
         await this.renameUnopened(id, renamed);
       }
@@ -2732,10 +2745,24 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private keepPictureSoon(saved: WorldIndexEntry | null): void {
+    const id = saved?.id ?? this.current?.id ?? null;
+    if (id === null) return;
+    clearTimeout(this.pictureTimer ?? undefined);
+    this.pictureTimer = setTimeout(() => {
+      this.pictureTimer = null;
+      void this.modelsIn.then(async () => {
+        if (this.current?.id !== id || this.openingModels !== null) return;
+        const entry = (await this.repository.list()).find((world) => world.id === id);
+        if (entry) void this.pictures.picture(entry, () => this.current?.id === id);
+      });
+    }, PICTURE_SETTLE_MS);
+  }
+
   async worldPicture(id: string): Promise<string | null> {
     if (this.state.storageError !== null) return null;
     const entry = this.state.worlds.find((world) => world.id === id);
-    return entry ? this.pictures.picture(entry) : null;
+    return entry ? this.pictures.picture(entry, () => this.current?.id === id) : null;
   }
 
   deleteWorld(id: string): Promise<boolean> {

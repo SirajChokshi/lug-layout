@@ -69,6 +69,7 @@ const SHARD_STORE = "shards";
 const MANIFEST_KEY = "manifest";
 const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
+const PICTURE_KEY = "picture";
 export const WORLD_DATABASE_VERSION = 2;
 const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: MANIFEST_STORE },
@@ -148,6 +149,8 @@ export interface IWorldRepository {
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
   sheetSets(id: string): Promise<unknown>;
   putSheetSets(id: string, sets: unknown): Promise<void>;
+  picture(id: string): Promise<unknown>;
+  putPicture(id: string, picture: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
@@ -371,20 +374,34 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     );
   }
 
-  async sheetSets(id: string): Promise<unknown> {
+  sheetSets(id: string): Promise<unknown> {
+    return this.besideWorld(id, SHEET_SET_KEY);
+  }
+
+  putSheetSets(id: string, sets: unknown): Promise<void> {
+    return this.putBesideWorld(id, SHEET_SET_KEY, sets);
+  }
+
+  picture(id: string): Promise<unknown> {
+    return this.besideWorld(id, PICTURE_KEY);
+  }
+
+  putPicture(id: string, picture: unknown): Promise<void> {
+    return this.putBesideWorld(id, PICTURE_KEY, picture);
+  }
+
+  private async besideWorld(id: string, key: string): Promise<unknown> {
     if (!(await this.listed(id))) return undefined;
     return this.withExistingWorld(id, (db) =>
-      requestResult(
-        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(SHEET_SET_KEY),
-      ),
+      requestResult(db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(key)),
     );
   }
 
-  async putSheetSets(id: string, sets: unknown): Promise<void> {
+  private async putBesideWorld(id: string, key: string, value: unknown): Promise<void> {
     if (!(await this.listed(id))) return;
     await this.withExistingWorld(id, async (db) => {
       const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
-      transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
+      transaction.objectStore(SHEET_SET_STORE).put(value, key);
       await transactionDone(transaction);
     });
   }

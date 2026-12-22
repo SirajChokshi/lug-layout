@@ -93,7 +93,9 @@ test("the Worlds list shows each saved world's picture, what it holds and when i
     .toBe(true);
   await editor.reload();
   await chooseFromFileMenu(page, "open-world");
-  await expect(row(page, "Night freight")).toBeVisible();
+  await expect(row(page, "Night freight").locator('[data-world-picture="drawn"]')).toBeVisible({
+    timeout: 60_000,
+  });
   await expect(row(page, first)).toHaveCount(0);
   await expect(row(page, "Cottage garden").locator('[data-world-picture="drawn"]')).toBeVisible({
     timeout: 60_000,

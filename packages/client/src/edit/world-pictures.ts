@@ -17,13 +17,12 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { PLACEABLE_CATALOG, RAIL_YARD, THUMBNAIL_RENDERER, TRACK_WORLD } from "../tokens.ts";
-import { PLAIN_NUMBER } from "./numbered-name.ts";
 import type { Placeable } from "./placeable.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 
 export interface IWorldPictures {
-  picture(entry: WorldIndexEntry): Promise<string | null>;
+  picture(entry: WorldIndexEntry, isOpen: () => boolean): Promise<string | null>;
 }
 
 interface PosedPlaceable {
@@ -34,6 +33,22 @@ interface PosedPlaceable {
 interface CachedPicture {
   readonly savedAt: number;
   readonly url: Promise<string | null>;
+}
+
+interface StoredPicture {
+  readonly savedAt: number;
+  readonly url: string;
+}
+
+const PICTURE_PREFIX = "data:image/png;base64,";
+
+function storedPicture(value: unknown): StoredPicture | null {
+  if (typeof value !== "object" || value === null) return null;
+  const savedAt: unknown = "savedAt" in value ? value.savedAt : null;
+  const url: unknown = "url" in value ? value.url : null;
+  return typeof savedAt === "number" && typeof url === "string" && url.startsWith(PICTURE_PREFIX)
+    ? { savedAt, url }
+    : null;
 }
 
 class InstanceSink {
@@ -161,41 +176,56 @@ export class WorldPictures implements IWorldPictures {
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: Pick<
       IWorldRepository,
-      "read" | "importedFile"
+      "read" | "picture" | "putPicture"
     >,
     @inject(PLACEABLE_CATALOG)
     private readonly catalog: Pick<
       IPlaceableCatalog,
-      "resolveRef" | "load" | "addImported" | "ensurePieces" | "instancesThumbnail" | "playModel"
+      "resolveRef" | "load" | "ensurePieces" | "instancesThumbnail" | "playModel"
     >,
     @inject(TRACK_WORLD) private readonly track: Pick<
       ITrackWorld,
       "drawing" | "requestPieceMeshes" | "detachedDrawing" | "playRails"
     >,
-    @inject(RAIL_YARD) private readonly rails: Pick<IRailYard, "standElsewhere">,
+    @inject(RAIL_YARD) private readonly rails: Pick<IRailYard, "standElsewhere" | "standingGhosts">,
     @inject(THUMBNAIL_RENDERER) private readonly renderer: IThumbnailRenderer,
   ) {}
 
-  picture(entry: WorldIndexEntry): Promise<string | null> {
+  picture(entry: WorldIndexEntry, isOpen: () => boolean): Promise<string | null> {
     const cached = this.cache.get(entry.id);
     if (cached?.savedAt === entry.savedAt) return cached.url;
-    const url = this.queue.then(() => this.draw(entry.id).catch(() => null));
+    const url = this.queue.then(() => this.draw(entry, isOpen).catch(() => null));
     this.queue = url;
     this.cache.set(entry.id, { savedAt: entry.savedAt, url });
+    void url.then((drawn) => {
+      if (drawn === null && this.cache.get(entry.id)?.url === url) this.cache.delete(entry.id);
+    });
     return url;
   }
 
-  private async draw(id: string): Promise<string | null> {
+  private async draw(
+    { id, savedAt }: WorldIndexEntry,
+    isOpen: () => boolean,
+  ): Promise<string | null> {
+    const kept = storedPicture(await this.repository.picture(id).catch(() => null));
+    if (kept?.savedAt === savedAt) return kept.url;
     const stored = await this.repository.read(id);
-    if (!stored.ok) return null;
+    if (!stored.ok) return kept?.url ?? null;
     const { manifest, shards } = stored.value;
     const placements = shards.flatMap((shard) => shard.placements);
     const track = worldTrack(shards);
     const consists = manifest.consists ?? [];
-    await this.loadImports([...referencedImports(shards, consists)]);
-    await this.catalog.ensurePieces(placements);
+    const missing = [...referencedImports(shards, consists)].some(
+      (sha256) => this.catalog.resolveRef(importRef(sha256), 0) === null,
+    );
+    const carriedTrains = consists.some((consist) => consist.track.on === "model");
+    if (missing || (carriedTrains && !isOpen() && kept !== null)) return kept?.url ?? null;
+    await this.catalog.ensurePieces([
+      ...placements,
+      ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
+    ]);
     const posed = await this.pose(placements);
-    const trains = await this.trains(track, consists);
+    const trains = isOpen() ? this.rails.standingGhosts() : await this.trains(track, consists);
     const drawing = this.track.drawing();
     if (track.length > 0) this.track.requestPieceMeshes();
     const trackInstances =
@@ -216,7 +246,9 @@ export class WorldPictures implements IWorldPictures {
     if (sink.partCount() === 0) return null;
     const instances = sink.build(sink.partCount() <= STUDS_UP_TO_PARTS);
     const thumbnail = await this.catalog.instancesThumbnail(instances, false);
-    return this.renderer.renderThumbnail(thumbnail);
+    const url = await this.renderer.renderThumbnail(thumbnail);
+    await this.repository.putPicture(id, { savedAt, url }).catch(() => undefined);
+    return url;
   }
 
   private async trains(
@@ -263,15 +295,6 @@ export class WorldPictures implements IWorldPictures {
         offsetLdu: record.offsetLdu,
       },
     };
-  }
-
-  private async loadImports(sha256s: ReadonlyArray<string>): Promise<void> {
-    for (const sha256 of sha256s) {
-      if (this.catalog.resolveRef(importRef(sha256), 0) !== null) continue;
-      const file = await this.repository.importedFile(sha256);
-      if (!file) continue;
-      await this.catalog.addImported({ ...file, number: file.number ?? PLAIN_NUMBER });
-    }
   }
 
   private async pose(placements: ReadonlyArray<PlacementRecordV2>): Promise<PosedPlaceable[]> {

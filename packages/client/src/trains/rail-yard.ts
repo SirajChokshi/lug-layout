@@ -183,6 +183,7 @@ export interface IRailYard {
   obstacleModels(): ObstacleModels | null;
   rails(): RailTrack | null;
   standElsewhere(track: PlayTrack, trains: ReadonlyArray<AwayTrain>): ReadonlyArray<RailGhost>;
+  standingGhosts(): ReadonlyArray<RailGhost>;
   aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim;
   aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
@@ -502,6 +503,10 @@ export class RailYard implements IRailYard {
 
   rails(): RailTrack | null {
     return this.track;
+  }
+
+  standingGhosts(): ReadonlyArray<RailGhost> {
+    return this.parked.flatMap(({ seat }) => (seat === null ? [] : [this.ghost(seat)]));
   }
 
   standElsewhere(track: PlayTrack, trains: ReadonlyArray<AwayTrain>): ReadonlyArray<RailGhost> {

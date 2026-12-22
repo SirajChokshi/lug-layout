@@ -4670,17 +4670,6 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
-      const unlisted = this.catalog.itemView(id);
-      if (
-        unlisted !== undefined &&
-        !this.offeredItems.has(id) &&
-        !this.catalogItems.some((item) => item.id === id) &&
-        !this.state.catalog.some((item) => item.id === id)
-      ) {
-        const refId = this.catalog.itemRefId(id);
-        const credit = refId === null ? null : this.catalog.placeables()[refId]?.credit;
-        if (credit) this.registerImportedItem(unlisted, credit, notice, null);
-      }
       if (notice !== "offer") this.keepOffered(id);
       const pending = this.pendingChecks.get(id);
       if (announced && pending !== undefined) {
