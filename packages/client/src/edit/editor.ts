@@ -670,11 +670,7 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
-import {
-  moduleUpdatedBy,
-  type ModuleMatch,
-  type ModuleUpdate,
-} from "./module-update.ts";
+import { moduleUpdatedBy, type ModuleMatch, type ModuleUpdate } from "./module-update.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
