@@ -715,7 +715,10 @@ export class TrackWorld implements ITrackWorld {
       }
       const key = `${frame.position.join(",")}:${frame.heading}`;
       runs = known.get(key);
-      if (runs === undefined && known.size >= RUN_INPUTS_PER_MODEL) known.clear();
+      if (runs === undefined && known.size >= RUN_INPUTS_PER_MODEL) {
+        const oldest = known.keys().next().value;
+        if (oldest !== undefined) known.delete(oldest);
+      }
       if (runs === undefined) {
         runs = attachRunJudge(
           carriedRunInput(frame, carried.runs, (catalogIndex) =>

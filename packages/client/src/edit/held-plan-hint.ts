@@ -1,6 +1,7 @@
 export type HeldPlanHint =
   | { readonly kind: "overhang"; readonly mm: number }
   | { readonly kind: "offTables" }
+  | { readonly kind: "trackOverhang" }
   | { readonly kind: "obstacle" }
   | { readonly kind: "seam" }
   | { readonly kind: "reach" }
@@ -14,6 +15,8 @@ function hintPhrase(hint: HeldPlanHint): string {
       return `overhang the tables by ${hint.mm} mm`;
     case "offTables":
       return "stand off the tables";
+    case "trackOverhang":
+      return "overhang the tables";
     case "obstacle":
       return "stand over an obstacle";
     case "seam":

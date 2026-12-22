@@ -115,7 +115,7 @@ function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVe
 
 function bodyKeeps(ctx: PlanRegionContext, runs: CarriedRuns, axis: number, by: number): boolean {
   if (!Number.isFinite(by)) return false;
-  return runs.bodyKeeps?.(ctx.coverage, axis, by) ?? true;
+  return runs.bodyKeeps?.(ctx.coverage, axis, by) ?? false;
 }
 
 function keptByBody(

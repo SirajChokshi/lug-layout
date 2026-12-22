@@ -65,11 +65,13 @@ const SHOWN_NEXT = 2;
 class HintTally {
   readonly overhangMm = new Float64Array(1);
   offTables = false;
+  trackOverhang = false;
   readonly flags = new Map<FlagHint, boolean>(HINT_ORDER.map((kind) => [kind, false]));
 
   clear(): void {
     this.overhangMm[0] = 0;
     this.offTables = false;
+    this.trackOverhang = false;
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
 
@@ -79,7 +81,9 @@ class HintTally {
         if (withTrack) this.flags.set("seam", true);
         break;
       case "trackOffTable":
-        if (withTrack) this.offTables = true;
+        if (!withTrack) break;
+        if (issue.entirelyOffTables) this.offTables = true;
+        else this.trackOverhang = true;
         break;
       case "fit":
         if (!isOffTable(issue)) this.flags.set("obstacle", true);
@@ -116,9 +120,11 @@ class HintTally {
   matches(hints: ReadonlyArray<HeldPlanHint>, shownMm: Float64Array, slot: number): boolean {
     let index = 0;
     const size = hints[index];
-    if (this.offTables || (this.overhangMm[0] ?? 0) > 0) {
+    const measured = (this.overhangMm[0] ?? 0) > 0;
+    if (this.offTables || measured || this.trackOverhang) {
       if (size === undefined) return false;
-      if (this.offTables ? size.kind !== "offTables" : size.kind !== "overhang") return false;
+      const kind = this.offTables ? "offTables" : measured ? "overhang" : "trackOverhang";
+      if (size.kind !== kind) return false;
       if (size.kind === "overhang" && shownMm[slot] !== this.overhangMm[0]) return false;
       index++;
     }
@@ -136,7 +142,7 @@ class HintTally {
     if (this.offTables) hints.push({ kind: "offTables" });
     else if ((this.overhangMm[0] ?? 0) > 0) {
       hints.push({ kind: "overhang", mm: this.overhangMm[0] ?? 0 });
-    }
+    } else if (this.trackOverhang) hints.push({ kind: "trackOverhang" });
     for (const kind of HINT_ORDER) if (this.flags.get(kind) === true) hints.push({ kind });
     return hints.length === 0 ? NO_HELD_PLAN_HINTS : hints;
   }

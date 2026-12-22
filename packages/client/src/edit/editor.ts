@@ -3629,6 +3629,8 @@ export class Editor implements IEditor, IEditedWorld {
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
+  private shownHeld: (() => GestureView) | null = null;
+  private shownHeldOf: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
@@ -4234,6 +4236,8 @@ export class Editor implements IEditor, IEditedWorld {
     plans.subscribe(() => this.plansChanged());
     runJudge.subscribe(() => {
       if (this.active && this.hovering) this.update({ hover: this.hoverView() });
+      if (this.shownHeld !== null && this.gesture !== null && this.gesture === this.shownHeldOf)
+        this.update({ gesture: this.shownHeld() });
     });
     plans.onEdit((change) => this.planEdited(change));
     annotations.onEdit((change) => this.notesEdited(change));
@@ -13093,7 +13097,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.backend.setSelectionBoxes(this.placedBoxes(held.pieces, placement));
     const trackJoins = this.groupTrackJoins(held, shift, groupRise(held, placement));
-    this.update({ gesture: this.heldGroupView(held, placement, cursor, trackJoins) });
+    const shown = this.gesture;
+    this.shownHeld = () => this.heldGroupView(held, placement, cursor, trackJoins);
+    this.shownHeldOf = shown;
+    this.update({ gesture: this.shownHeld() });
   }
 
   private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {

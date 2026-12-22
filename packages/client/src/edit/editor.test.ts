@@ -45659,7 +45659,7 @@ it("judges a user's own run-frame track by its outlines: a turned R40 run across
   editor.chooseItem(null);
 
   expect({ curvedPieces, curved, spurred, held }).toEqual({
-    held: ["would stand off the tables and stand across a table seam"],
+    held: ["would overhang the tables and stand across a table seam"],
     curvedPieces: 16,
     curved: [
       'trackSeam: Track carried by my-turned-r40-run.ldr at stud 16, -9 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. Move it 31 studs toward "Table 1" or 31 toward "Table 2". If these tables are one fixed top, mark them as one top under Tables.',
