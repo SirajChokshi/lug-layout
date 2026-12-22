@@ -215,6 +215,14 @@ impl Session {
                     Err(message) => Reply::error(message),
                 },
             ),
+            Operation::TrackGeometry { query } if crate::facts::handles(query) => {
+                let result = crate::facts::measure(query, &self.library);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::TrackGeometry { query } => {
                 reach_track_geometry(query, &self.library);
                 let paths = self.library.take_requested();

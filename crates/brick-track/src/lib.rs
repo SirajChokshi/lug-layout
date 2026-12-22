@@ -2,12 +2,16 @@
 
 pub mod clear_closure;
 pub mod clearance;
+#[cfg(feature = "facts")]
+mod closed_sides;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
+#[cfg(feature = "facts")]
+pub mod pier_course;
 pub mod polygon;
 pub mod studded_top;
 pub mod wide;
@@ -30,4 +34,8 @@ pub use studded_top::rests_on_studded_top;
 pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]
-pub use layout::{TrackLayout, DESCRIPTOR, END};
+pub use layout::{TrackLayout, END};
+
+#[cfg(any(feature = "layout", feature = "facts"))]
+pub const DESCRIPTOR: brick_plugin::Descriptor =
+    brick_plugin::Descriptor::new(brick_plugin::PluginId::new("track"), 1);

@@ -43,7 +43,7 @@
     "packages/client/src/edit/road-surface.ts": 374,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 421,
-    "packages/client/src/edit/track-piers.ts": 397,
+    "packages/client/src/edit/track-piers.ts": 391,
     "packages/client/src/edit/track-studs.ts": 158,
     "packages/client/src/edit/track-support.ts": 541,
     "packages/client/src/layout/kernel-body-index.ts": 261,

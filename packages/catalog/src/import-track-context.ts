@@ -26,7 +26,7 @@ function railsOf(vehicles: CompilerVehicles): ReadonlyArray<ImportTrackRail> {
 }
 
 export function importTrackContext(
-  manifest: Pick<BundleManifest, "trackCatalog" | "trackGate" | "compiler">,
+  manifest: Pick<BundleManifest, "trackCatalog" | "trackGate" | "compiler" | "pierCourses">,
 ): ImportTrackContext | null {
   const { trackCatalog, trackGate } = manifest;
   const vehicles = manifest.compiler?.vehicles;
@@ -50,5 +50,9 @@ export function importTrackContext(
     interlock: trackCatalog.interlock,
     endFaceParts: [...trackGate.endFaceParts, ...(trackGate.unsurveyedParts ?? [])],
     placedBy: trackCatalog.placedBy ?? [],
+    pierParts: [
+      ...manifest.pierCourses.courses.map((course) => course.part),
+      ...manifest.pierCourses.caps.map((cap) => cap.part),
+    ],
   };
 }

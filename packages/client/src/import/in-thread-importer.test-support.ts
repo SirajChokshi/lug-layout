@@ -9,6 +9,7 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  ShadowMirror,
   layoutParts,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -234,6 +235,23 @@ export function pinnedOmrModel(file: string): Promise<string> {
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
 const BUNDLE_URL = "https://bundle.test/";
+const SHADOW_URL = "https://shadow.test/";
+const shadowRoot = new URL(
+  "../../../../tools/asset-pipeline/dist/shadow-library/",
+  import.meta.url,
+);
+
+const shadowFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(SHADOW_URL.length), shadowRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
+
+function servedShadow(context: ImportContext): ShadowMirror | null {
+  return context.shadowLibrary === null
+    ? null
+    : new ShadowMirror(SHADOW_URL, context.shadowLibrary, shadowFiles, NO_BYTE_CACHE);
+}
 
 const bundleFiles: FetchFunction = async (url) =>
   readFile(new URL(url.slice(BUNDLE_URL.length), bundleRoot)).then(
@@ -657,7 +675,7 @@ export class InThreadModelImporter implements IModelImporter {
       null,
       () => 0,
       [],
-      null,
+      servedShadow(context),
     );
     const result = await engine.importText({
       fileName,

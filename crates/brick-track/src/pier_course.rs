@@ -5,7 +5,9 @@ use brick_extract::PartRecords;
 use brick_ldraw::flatten::StudReference;
 use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
+use brick_solid::part_facts::{FactsPart, PartFacts};
 use brick_solid::top_surface::{TopCell, TopSurface};
+use serde_json::{json, Value};
 
 const STUD: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const HALF_STUD: i64 = STUD / 2;
@@ -398,4 +400,67 @@ pub fn pier_course(
     };
     (studs_fill_top(&grid, top, studs) && sides_closed(&triangles(mesh), &course.walls()))
         .then_some(course)
+}
+
+pub const PIER_COURSES_OP: &str = "pier-courses";
+
+pub struct PierFacts;
+
+impl brick_plugin::Described for PierFacts {
+    fn descriptor(&self) -> brick_plugin::Descriptor {
+        crate::DESCRIPTOR
+    }
+}
+
+type Measured = (String, PierCourse);
+
+fn course_json((part, course): &Measured) -> Value {
+    json!({
+        "part": part,
+        "plates": course.plates,
+        "columns": course.columns,
+        "rows": course.rows,
+        "centreX": course.centre[0],
+        "centreZ": course.centre[1],
+        "topSixteenths": course.top,
+        "bottomSixteenths": course.bottom,
+    })
+}
+
+fn stacked_pairs(lower: &[Measured], upper: &[Measured]) -> Vec<[usize; 2]> {
+    (0..lower.len())
+        .flat_map(|l| {
+            (0..upper.len())
+                .filter(move |&u| upper[u].1.stacks_on(&lower[l].1))
+                .map(move |u| [l, u])
+        })
+        .collect()
+}
+
+impl PartFacts for PierFacts {
+    fn op(&self) -> &'static str {
+        PIER_COURSES_OP
+    }
+
+    fn measure(&self, parts: &[FactsPart<'_>]) -> Value {
+        let mut courses: Vec<Measured> = Vec::new();
+        let mut caps: Vec<Measured> = Vec::new();
+        for part in parts {
+            if let Some(course) = pier_course(&part.records, part.mesh, part.studs) {
+                courses.push((part.id.to_string(), course));
+            } else if let Some(cap) =
+                pier_cap(&part.records, part.mesh, part.studs, part.top_surface)
+            {
+                caps.push((part.id.to_string(), cap));
+            }
+        }
+        courses.sort_by(|(a, _), (b, _)| a.cmp(b));
+        caps.sort_by(|(a, _), (b, _)| a.cmp(b));
+        json!({
+            "courses": courses.iter().map(course_json).collect::<Vec<_>>(),
+            "stacks": stacked_pairs(&courses, &courses),
+            "caps": caps.iter().map(course_json).collect::<Vec<_>>(),
+            "capStacks": stacked_pairs(&courses, &caps),
+        })
+    }
 }

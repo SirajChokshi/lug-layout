@@ -11,7 +11,6 @@ use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
-use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
@@ -40,6 +39,7 @@ use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, ModelLattice};
+use brick_solid::part_facts::FactsPart;
 use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
 
@@ -353,36 +353,17 @@ fn compile_entry(
     })
 }
 
+struct Noted {
+    id: String,
+    records: PartRecords,
+    mesh: brick_solid::mesh::Mesh,
+    studs: Vec<brick_ldraw::flatten::StudReference>,
+    top_surface: Option<brick_solid::top_surface::TopSurface>,
+}
+
 #[derive(Default)]
 struct PierCourses {
-    courses: Vec<(String, PierCourse)>,
-    caps: Vec<(String, PierCourse)>,
-}
-
-fn pier_course_json((part, course): &(String, PierCourse)) -> Value {
-    json!({
-        "part": part,
-        "plates": course.plates,
-        "columns": course.columns,
-        "rows": course.rows,
-        "centreX": course.centre[0],
-        "centreZ": course.centre[1],
-        "topSixteenths": course.top,
-        "bottomSixteenths": course.bottom,
-    })
-}
-
-fn stacked_pairs(
-    lower: &[(String, PierCourse)],
-    upper: &[(String, PierCourse)],
-) -> Vec<[usize; 2]> {
-    (0..lower.len())
-        .flat_map(|l| {
-            (0..upper.len())
-                .filter(move |&u| upper[u].1.stacks_on(&lower[l].1))
-                .map(move |u| [l, u])
-        })
-        .collect()
+    parts: Vec<Noted>,
 }
 
 impl PierCourses {
@@ -396,26 +377,35 @@ impl PierCourses {
         let (Some(id), Some(path)) = (summary["id"].as_str(), summary["path"].as_str()) else {
             return Err(format!("part summary {summary} needs an id and a path"));
         };
-        let records = PartRecords::of(extraction(extractor, extractions, path));
-        if let Some(course) = pier_course(&records, &part.mesh, &part.studs) {
-            self.courses.push((id.to_string(), course));
-        } else if let Some(cap) =
-            pier_cap(&records, &part.mesh, &part.studs, part.top_surface.as_ref())
-        {
-            self.caps.push((id.to_string(), cap));
-        }
+        self.parts.push(Noted {
+            id: id.to_string(),
+            records: PartRecords::of(extraction(extractor, extractions, path)),
+            mesh: part.mesh.clone(),
+            studs: part.studs.clone(),
+            top_surface: part.top_surface.clone(),
+        });
         Ok(())
     }
 
-    fn json(mut self) -> Value {
-        self.courses.sort_by(|(a, _), (b, _)| a.cmp(b));
-        self.caps.sort_by(|(a, _), (b, _)| a.cmp(b));
-        json!({
-            "courses": self.courses.iter().map(pier_course_json).collect::<Vec<_>>(),
-            "stacks": stacked_pairs(&self.courses, &self.courses),
-            "caps": self.caps.iter().map(pier_course_json).collect::<Vec<_>>(),
-            "capStacks": stacked_pairs(&self.courses, &self.caps),
-        })
+    fn json(self) -> Result<Value, String> {
+        let facts = lug_engine::part_facts().map_err(|error| error.to_string())?;
+        let parts: Vec<FactsPart<'_>> = self
+            .parts
+            .iter()
+            .map(|noted| FactsPart {
+                id: &noted.id,
+                records: noted.records.clone(),
+                mesh: &noted.mesh,
+                studs: &noted.studs,
+                top_surface: noted.top_surface.as_ref(),
+            })
+            .collect();
+        let courses = facts
+            .iter()
+            .find(|extension| extension.op() == lug_engine::track::pier_course::PIER_COURSES_OP)
+            .map(|extension| extension.measure(&parts))
+            .ok_or_else(|| "the engine ships no pier course facts".to_string());
+        courses
     }
 }
 
@@ -1345,7 +1335,7 @@ fn run(args: &Args) -> Result<(), String> {
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
-        "pierCourses": pier_courses.json(),
+        "pierCourses": pier_courses.json()?,
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     fs::write(args.out.join("manifest.json"), text + "\n").map_err(|e| e.to_string())?;

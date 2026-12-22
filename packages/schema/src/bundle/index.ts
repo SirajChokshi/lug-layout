@@ -1534,6 +1534,32 @@ export const PierCourses = v.pipe(
 );
 export type PierCourses = v.InferOutput<typeof PierCourses>;
 
+const MeasuredPierCourse = v.strictObject(v.omit(PierCourse, ["producedColors"]).entries);
+export type MeasuredPierCourse = v.InferOutput<typeof MeasuredPierCourse>;
+const PierPair = v.tuple([Integer, Integer]);
+
+export const MeasuredPierCourses = v.pipe(
+  v.strictObject({
+    courses: v.array(MeasuredPierCourse),
+    stacks: v.array(PierPair),
+    caps: v.array(MeasuredPierCourse),
+    capStacks: v.array(PierPair),
+    refused: v.array(v.strictObject({ part: v.string(), error: v.string() })),
+  }),
+  v.check(
+    ({ courses, stacks }) => stacks.every((pair) => pair.every(indexOf(courses.length))),
+    "every stacked pair names two of the pier courses",
+  ),
+  v.check(
+    ({ courses, caps, capStacks }) =>
+      capStacks.every(
+        ([lower, cap]) => indexOf(courses.length)(lower) && indexOf(caps.length)(cap),
+      ),
+    "every capped pair names a pier course and a cap",
+  ),
+);
+export type MeasuredPierCourses = v.InferOutput<typeof MeasuredPierCourses>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1934,6 +1960,20 @@ const ContactColorList = v.pipe(
   ),
 );
 
+export const ShadowPatchManifest = v.looseObject({
+  patches: v.array(v.looseObject({ part: v.string(), status: v.string() })),
+});
+export type ShadowPatchManifest = v.InferOutput<typeof ShadowPatchManifest>;
+
+export const CompilerConnectorInputs = v.strictObject({
+  primitives: v.nullable(PrimitiveConnectorTable),
+  sectionVocabulary: SectionVocabulary,
+  cavityProbe: v.string(),
+  infer: StringList,
+  shadowPatchManifest: v.nullable(ShadowPatchManifest),
+});
+export type CompilerConnectorInputs = v.InferOutput<typeof CompilerConnectorInputs>;
+
 export const TrackGeometryQuery = v.pipe(
   v.variant("op", [
     v.strictObject({
@@ -1964,9 +2004,16 @@ export const TrackGeometryQuery = v.pipe(
       wheelsets: v.array(v.strictObject({ surfaces: v.array(RollingSurface), wheelset: Count })),
       interlock: TrackInterlock,
     }),
+    v.strictObject({
+      op: v.literal("pier-courses"),
+      parts: v.array(v.strictObject({ id: v.string(), reference: v.string() })),
+      studPrimitives: StringList,
+      unofficialAllowlist: StringList,
+      connectors: CompilerConnectorInputs,
+    }),
   ]),
   v.description(
-    "a question about the track geometry of library parts, answered by brick_compile::track_geometry exactly as the native track-geometry binary answers it",
+    "a question about the track geometry of library parts, answered by brick_compile::track_geometry exactly as the native track-geometry binary answers it, or by the plugin that measures the asked part facts",
   ),
 );
 export type TrackGeometryQuery = v.InferOutput<typeof TrackGeometryQuery>;
@@ -1979,20 +2026,6 @@ export const InferredConnectorRecords = v.strictObject({
   connectors: v.nullable(CompilerConnectorRecord),
 });
 export type InferredConnectorRecords = v.InferOutput<typeof InferredConnectorRecords>;
-
-export const ShadowPatchManifest = v.looseObject({
-  patches: v.array(v.looseObject({ part: v.string(), status: v.string() })),
-});
-export type ShadowPatchManifest = v.InferOutput<typeof ShadowPatchManifest>;
-
-export const CompilerConnectorInputs = v.strictObject({
-  primitives: v.nullable(PrimitiveConnectorTable),
-  sectionVocabulary: SectionVocabulary,
-  cavityProbe: v.string(),
-  infer: StringList,
-  shadowPatchManifest: v.nullable(ShadowPatchManifest),
-});
-export type CompilerConnectorInputs = v.InferOutput<typeof CompilerConnectorInputs>;
 
 export const BakeShard = v.pipe(
   v.strictObject({ from: Count, to: Count, of: Count, visibilityOnly: v.boolean() }),

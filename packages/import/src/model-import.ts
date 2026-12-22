@@ -79,6 +79,13 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
+import {
+  importedPierCourses,
+  libraryPartReference,
+  NO_PIER_COURSES,
+  type ImportedPierCourses,
+  type PierCandidate,
+} from "./import-piers.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -315,6 +322,7 @@ export interface ImportResult {
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
   readonly track: ImportedTrack;
+  readonly pierCourses?: ImportedPierCourses;
   readonly lsynth: ReadonlyArray<LsynthElementLine>;
   readonly studio?: StudioReport;
 }
@@ -856,6 +864,7 @@ export class ModelImportEngine {
     const loads = await loading;
     const connectors = loadedConnectors(loads);
     const track = await this.deriveTrack(job, library, custom, spent);
+    const pierCourses = await this.derivePiers(job, library, custom, assembled.result, spent);
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
@@ -866,6 +875,7 @@ export class ModelImportEngine {
       connectors,
       bake: baked.bake,
       track,
+      pierCourses,
       lsynth,
       report: {
         ...assembled.result.report,
@@ -903,6 +913,72 @@ export class ModelImportEngine {
         },
       },
     };
+  }
+
+  private async derivePiers(
+    job: ImportJob,
+    library: ImportLibrary,
+    custom: CustomPass,
+    shape: Pick<ImportResult, "partIds" | "partIndex" | "ldrawColor" | "instanceCount">,
+    spent: TimeSpent,
+  ): Promise<ImportedPierCourses> {
+    const known = job.track?.pierParts;
+    if (known === undefined || job.primitives === null) return NO_PIER_COURSES;
+    const knownParts = new Set(known);
+    const colors = new Map<string, Set<number>>();
+    for (let i = 0; i < shape.instanceCount; i++) {
+      const partId = shape.partIds[shape.partIndex[i] ?? -1];
+      if (partId === undefined) continue;
+      const used = colors.get(partId) ?? new Set<number>();
+      used.add(shape.ldrawColor[i] ?? 0);
+      colors.set(partId, used);
+    }
+    const candidates = new Map<string, PierCandidate>();
+    for (const part of custom.parts) {
+      if (part.kind !== "bundle" && part.kind !== "custom" && part.kind !== "compiled") continue;
+      if (knownParts.has(part.partId)) continue;
+      const used = colors.get(part.partId);
+      if (used === undefined) continue;
+      const reference =
+        part.kind === "custom" ? custom.paths.get(part.partId) : libraryPartReference(part.partId);
+      if (reference === undefined || reference === null) continue;
+      candidates.set(part.partId, {
+        id: part.partId,
+        reference,
+        colors: [...used].toSorted((a, b) => a - b),
+      });
+    }
+    if (candidates.size === 0) return NO_PIER_COURSES;
+    const inference = await this.connectorInference(job, spent);
+    if (inference.kind !== "inferred") return NO_PIER_COURSES;
+    const bundled = known.flatMap((id) => {
+      const reference = libraryPartReference(id);
+      return reference === null ? [] : [{ id, reference }];
+    });
+    const query = {
+      op: "pier-courses" as const,
+      parts: [
+        ...bundled,
+        ...[...candidates.values()].map(({ id, reference }) => ({ id, reference })),
+      ],
+      studPrimitives: [...job.studPrimitives],
+      unofficialAllowlist: [...custom.unofficialAllowlist],
+      connectors: {
+        primitives: job.primitives,
+        sectionVocabulary: job.sectionVocabulary,
+        cavityProbe: job.cavityProbe,
+        infer: [...candidates.values()].map((candidate) => candidate.reference),
+        shadowPatchManifest: inference.kind === "inferred" ? inference.manifest : null,
+      },
+    };
+    for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
+      const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
+      if (reply.status === "geometry") {
+        return importedPierCourses(reply.result, candidates, library.files);
+      }
+      await this.fetchNeeded(library, new Set(reply.paths), spent);
+    }
+    throw new Error(`pier course closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
   }
 
   private async deriveTrack(

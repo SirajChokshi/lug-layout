@@ -236,6 +236,7 @@ export interface ImportTrackContext {
   readonly interlock: TrackInterlock;
   readonly endFaceParts: ReadonlyArray<string>;
   readonly placedBy: ReadonlyArray<PlacedCatalogTrack>;
+  readonly pierParts?: ReadonlyArray<string>;
 }
 
 export interface ImportContext {

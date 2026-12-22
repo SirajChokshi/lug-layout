@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { PLATE_LDU } from "@brr/math";
 import { AXIS_NEG_Y, GENDER_FEMALE, type ConnectorTable } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { PierCourse } from "@brr/schema/bundle";
@@ -11,7 +13,13 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { CONNECTOR_TABLES, EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
+import {
+  CONNECTOR_TABLES,
+  EDITOR,
+  MODEL_IMPORTER,
+  PLACEABLE_CATALOG,
+  TRACK_PIERS,
+} from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
@@ -160,3 +168,71 @@ it("reads the same pier geometry from a user's own one-part file of every kit co
     differing: [],
   });
 }, 600_000);
+
+const TALL_BRICKS = new URL("../../../test-fixtures/mils/my-tall-bricks.mpd", import.meta.url);
+const PIER_PLATES = 9;
+const HELD_BLOCK = Int32Array.from([0, 1, 2, 3].flatMap((x) => [0, 1].flatMap((z) => [x, z])));
+
+it("builds a raised run's pier from a builder's own tall brick once their model brings it in, one brick where the bundle's courses take three", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(
+      new InThreadModelImporter(
+        container.get(PART_BUNDLE_LOADER),
+        servedConnectors(container.get(PART_BUNDLE_LOADER)),
+      ),
+    );
+  const editor = container.get(EDITOR);
+  const canvas = {
+    clientWidth: 640,
+    clientHeight: 480,
+    dataset: {},
+  } as unknown as HTMLCanvasElement;
+  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const pier = async () => {
+    const poses = await container.get(TRACK_PIERS).piersFor({
+      pieces: [
+        {
+          indices: [],
+          bottomLdu: PIER_PLATES * PLATE_LDU,
+          antiStuds: HELD_BLOCK,
+          heldAntiStuds: HELD_BLOCK,
+          restPoints: new Float64Array(0),
+          trackColor: 72,
+          centreX: 0,
+          centreZ: 0,
+        },
+      ],
+      fits: () => true,
+    });
+    return poses.flatMap((pose) => {
+      const found = catalog.placeables()[pose.refId];
+      return found ? [{ label: found.label, parts: found.parts.count }] : [];
+    });
+  };
+  const before = await pier();
+  expect(
+    await editor.importModelFile({
+      name: "my-tall-bricks.mpd",
+      bytes: new Uint8Array(readFileSync(TALL_BRICKS)),
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const label = `Track pier 2 x 4, ${PIER_PLATES} plates`;
+  expect({ before, after: await pier() }).toEqual({
+    before: [{ label, parts: 3 }],
+    after: [{ label, parts: 1 }],
+  });
+}, 120_000);

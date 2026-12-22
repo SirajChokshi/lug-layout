@@ -7,6 +7,15 @@ publish.workspace = true
 [features]
 default = ["layout"]
 layout = ["dep:brick-layout", "dep:brick-plugin"]
+facts = [
+  "dep:brick-connect",
+  "dep:brick-extract",
+  "dep:brick-ldraw",
+  "dep:brick-plugin",
+  "dep:brick-solid",
+  "dep:num-bigint",
+  "dep:serde_json",
+]
 
 [dependencies]
 brick-rolling.workspace = true
@@ -14,6 +23,12 @@ libm.workspace = true
 brick-layout = { workspace = true, optional = true }
 brick-math.workspace = true
 brick-plugin = { workspace = true, optional = true }
+brick-connect = { workspace = true, optional = true }
+brick-extract = { workspace = true, optional = true }
+brick-ldraw = { workspace = true, optional = true }
+brick-solid = { workspace = true, optional = true }
+num-bigint = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 rustc-hash.workspace = true
 
 [dev-dependencies]

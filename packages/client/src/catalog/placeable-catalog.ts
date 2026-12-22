@@ -71,6 +71,7 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
+import { learnedPiers, NO_LEARNED_PIERS, type LearnedPierCourses } from "../edit/learned-piers.ts";
 import {
   frameVariantOffsetSixteenths,
   identificationInFrameVariant,
@@ -298,6 +299,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
+  pierCourses(): LearnedPierCourses;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
@@ -728,6 +730,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
+  private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
@@ -1200,6 +1203,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importedTracks.get(placeable) ?? null;
   }
 
+  pierCourses(): LearnedPierCourses {
+    return this.learnedPierCourses;
+  }
+
   warmImports(): void {
     if (this.warmed) return;
     this.warmed = true;
@@ -1401,6 +1408,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(file, model, parts, naming, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
     return {
@@ -1655,6 +1663,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const covered = withGlyph({ ...model, studCover: bake.studCover }, bake);
     const checked = this.importedPlaceable(pending.id, pending.label, covered, credit);
     this.importedTracks.set(checked, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.placeablesByRefId[refId] = checked;
     this.bakes.set(checked.id, withGlyph(model, bake));
     return { ...reports, kind: "checked", placeable: checked };
@@ -1930,6 +1939,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.installMerged(palette, before);
     this.bakes.set(placeable.id, remapped);
     this.importedTracks.set(placeable, result.track);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, result.pierCourses);
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);

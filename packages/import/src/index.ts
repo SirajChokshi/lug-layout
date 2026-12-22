@@ -125,6 +125,7 @@ export {
   type TrackPartOutcome,
   type TrackPartReport,
 } from "./import-track.ts";
+export type { EmbeddedFile, ImportedPierCourse, ImportedPierCourses } from "./import-piers.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
