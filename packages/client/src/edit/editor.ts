@@ -1914,8 +1914,8 @@ interface GroupEdit extends ModelCheck {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
   readonly landing: HeldLanding | null;
-  readonly copiedTrains?: ReadonlyArray<CopiedTrain>;
-  readonly copiedGroups?: GroupTable | null;
+  readonly copiedTrains: ReadonlyArray<CopiedTrain>;
+  readonly copiedGroups: GroupTable | null;
 }
 
 interface RulerAnchor {
@@ -2027,8 +2027,8 @@ interface Copied {
   readonly models: ReadonlyArray<ModelMember>;
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly pivot: LatticePoint;
-  readonly trains?: ReadonlyArray<CopiedTrain>;
-  readonly groups?: GroupTable | null;
+  readonly trains: ReadonlyArray<CopiedTrain>;
+  readonly groups: GroupTable | null;
 }
 
 interface SupportRider {
@@ -5121,6 +5121,8 @@ export class Editor implements IEditor, IEditedWorld {
       block: this.replacedTrackBlock(copy),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -12886,7 +12888,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdStored(
     name: string,
-    { models, pieces }: Omit<Copied, "pivot">,
+    { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
   ): ReadonlyArray<Issue> {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
@@ -12901,7 +12903,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
-    this.holdCopied({ models, pieces, pivot }, name);
+    this.holdCopied({ models, pieces, pivot, trains: NO_COPIED_TRAINS, groups: null }, name);
     return [];
   }
 
@@ -12912,8 +12914,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdGroup({
       kind: "paste",
       ...this.pasteEdit(copied.models, copied.pieces),
-      copiedTrains: copied.trains ?? [],
-      copiedGroups: kitName === null ? (copied.groups ?? null) : null,
+      copiedTrains: copied.trains,
+      copiedGroups: kitName === null ? copied.groups : null,
       frameModel: copied.models.length > 0 ? 0 : null,
       frame: copied.models[0]?.pose ?? WORLD_FRAME,
       grabX: grab.x,
@@ -13266,7 +13268,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { seat, handle } of held.trains) {
       ghosts.push(this.trainGhost(seat, handle.pose));
     }
-    for (const { seat, pose } of held.copiedTrains ?? []) {
+    for (const { seat, pose } of held.copiedTrains) {
       ghosts.push(this.trainGhost(seat, pose));
     }
     return groupGhost(ghosts, held.frame);
@@ -13318,7 +13320,7 @@ export class Editor implements IEditor, IEditedWorld {
       }),
       models,
       pieces,
-      copiedTrains: this.turnedTrains(held, held.copiedTrains ?? NO_COPIED_TRAINS, models, pieces),
+      copiedTrains: this.turnedTrains(held, held.copiedTrains, models, pieces),
       trains: this.turnedTrains(held, held.trains, models, pieces),
       frame: frameModel?.pose ?? turnedAbout(held.frame, pivot, direction),
       grabX: pivot.x,
@@ -14035,7 +14037,7 @@ export class Editor implements IEditor, IEditedWorld {
       kind: held.kind,
       models: held.models.length,
       pieces: held.pieces.length,
-      trains: held.trains.length + (held.copiedTrains?.length ?? 0),
+      trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
@@ -14267,6 +14269,8 @@ export class Editor implements IEditor, IEditedWorld {
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
       trackSkip: this.trackSkip(pieces, exempt),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: riding.trains,
       riding: new Set(riding.trains.map((train) => train.handle)),
     };
@@ -14524,7 +14528,7 @@ export class Editor implements IEditor, IEditedWorld {
       to: edit.action === "delete" ? null : this.movedAnchor(edit, train, targets),
       ridesAlong: !train.selected,
     }));
-    for (const train of edit.copiedTrains ?? []) {
+    for (const train of edit.copiedTrains) {
       const to = this.copiedAnchor(train, targets);
       if (to) requests.push({ consist: null, to, ridesAlong: true });
     }
@@ -14551,7 +14555,7 @@ export class Editor implements IEditor, IEditedWorld {
       const refused = this.carrierRefusal(edit, targets, train, train.handle.pose.refId, false);
       if (refused) return refused;
     }
-    const copies = edit.copiedTrains ?? NO_COPIED_TRAINS;
+    const copies = edit.copiedTrains;
     for (let t = 0; t < copies.length; t++) {
       const train = copies[t];
       if (!train) continue;
@@ -14734,6 +14738,8 @@ export class Editor implements IEditor, IEditedWorld {
       block: this.seatsBlock(pieces, NO_MODELS),
       trackSkip: this.trackSkip(pieces, NO_MODELS),
       landing: null,
+      copiedTrains: NO_COPIED_TRAINS,
+      copiedGroups: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -15668,7 +15674,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async storedMembers(
     shards: ReadonlyArray<WorldShardV2>,
-  ): Promise<Decoded<Omit<Copied, "pivot">>> {
+  ): Promise<Decoded<Omit<Copied, "pivot" | "trains" | "groups">>> {
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const poses = shardPoses(shards, (ref, color) => this.catalog.resolveRef(ref, color));
     if (!poses.ok) return poses;
