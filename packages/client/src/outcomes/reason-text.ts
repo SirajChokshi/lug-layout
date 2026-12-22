@@ -305,6 +305,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
+  [REASON.replaceLocked]: ({ subjects }) =>
+    `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",

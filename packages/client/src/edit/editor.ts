@@ -7809,7 +7809,8 @@ export class Editor implements IEditor, IEditedWorld {
       const lift = lifted.modelAt(i);
       if (!lift || !this.layers.isLocked(lift.handle.layer)) continue;
       const id = lift.handle.layer;
-      return reasonFor(REASON.layerLocked, [
+      return reasonFor(REASON.replaceLocked, [
+        modelSubject(lift),
         layerSubject(id, this.layers.table().layer(id)?.name ?? ""),
       ]);
     }

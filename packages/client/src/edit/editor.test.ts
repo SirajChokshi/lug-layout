@@ -20292,8 +20292,6 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = PLATE_HIT;
-
 it.each([
   {
     what: "a brick stands only on one of them, outside its own footprint",
@@ -20316,10 +20314,10 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 40, -60);
     },
-    refusal: PLATE_REFUSAL,
+    refusal: "Overlaps brick-2x4",
   },
 ])(
-  "my own module isn't offered the plates under it while $what, and is refused naming what a lift would strand, or else the plate it hits",
+  "my own module isn't offered the plates under it while $what, and is refused naming what stops the lift",
   async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
@@ -20384,7 +20382,10 @@ it("my own capped brick held over the end of my own track-container module's tra
   expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
-    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+    trainOnTheTrack: {
+      lifts: [],
+      refusal: "10014-1 Caboose (2001) stands on this track",
+    },
   });
 }, 120_000);
 
@@ -21773,6 +21774,9 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
+const PLATE_ON_LOCKED_LAYER =
+  '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced';
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -21803,11 +21807,11 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     placed,
     undone: itemsOnLayers(editor),
   }).toEqual({
-    lockedPlatesHint: expect.stringContaining(PLATE_HIT),
+    lockedPlatesHint: expect.stringContaining(PLATE_ON_LOCKED_LAYER),
     lockedPlates: {
       placements: 4,
       refusedClicks: 1,
-      reason: expect.stringContaining(PLATE_HIT),
+      reason: expect.stringContaining(PLATE_ON_LOCKED_LAYER),
     },
     lockedActiveHint: expect.stringContaining(
       'Layer "Modules" is locked, so nothing can be added to it',
@@ -44849,7 +44853,10 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: await heldBesideThePinnedBrick(brickHangs),
   }).toEqual({
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
-    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+    brickHangs: {
+      lifts: [],
+      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+    },
   });
 }, 180_000);
 
