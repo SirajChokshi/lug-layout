@@ -1,4 +1,11 @@
-import { EDITOR, mainThreadModules, type EditorSnapshot, type IEditor } from "@brr/client";
+import {
+  EDITOR,
+  mainThreadModules,
+  type EditorSnapshot,
+  type HoverView,
+  type IEditor,
+  type RoadSnapView,
+} from "@brr/client";
 import { act, cleanup, render } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -6,6 +13,30 @@ import { afterEach, expect, it } from "vitest";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 
 afterEach(cleanup);
+
+const HOVER: HoverView = {
+  x: 20,
+  z: 40,
+  yPlates: 0,
+  refusal: null,
+  cause: null,
+  waiting: null,
+  onRails: false,
+  couples: null,
+  placement: null,
+  plan: [],
+  pastStage: false,
+};
+
+const SNAP: RoadSnapView = {
+  state: "snapped",
+  metCells: 2,
+  joinedCells: 2,
+  joinedRoadCells: 2,
+  mismatchedCells: 0,
+  overlappingCells: 0,
+  partners: [],
+};
 
 class SnapshotFeed implements Pick<IEditor, "subscribe" | "snapshot"> {
   private readonly listeners = new Set<() => void>();
@@ -49,7 +80,14 @@ it("keeps the shell on its snapshot while only the pointer moves, and takes ever
   }
   render(createElement(Shell));
 
-  const pointed = { ...first, labels: [], hoverPick: "a model", hoveredTable: "a table" };
+  const pointed = {
+    ...first,
+    hover: HOVER,
+    snap: SNAP,
+    labels: [],
+    hoverPick: "a model",
+    hoveredTable: "a table",
+  };
   act(() => feed.publish(pointed));
   expect(shown.length).toBe(1);
   expect(shown.at(-1)).toBe(first);
