@@ -26,7 +26,7 @@ export interface LibraryPartsInputs {
   readonly partGroups: ReadonlyMap<string, string>;
 }
 
-export interface LibraryPartsReport {
+interface LibraryPartsReport {
   readonly scanned: number;
   readonly listed: number;
   readonly unlisted: number;

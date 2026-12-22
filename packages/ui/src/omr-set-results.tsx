@@ -31,8 +31,8 @@ function ImportOwnFile({
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <p className="palette-hint" data-omr-unmodelled>
-      No LDraw model of this set yet.{" "}
+    <p className="palette-omr-unmodelled" data-omr-unmodelled>
+      No LDraw model yet
       <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
         Import your own file
       </button>
@@ -151,7 +151,7 @@ export function OmrSetRow({
       {!main && <ImportOwnFile editor={editor} disabled={readOnly} />}
       {refused && (
         <p className="palette-hint library-refused" data-omr-refused={refused.file}>
-          Not placeable: {refused.reason}
+          {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
         </p>
       )}
     </li>

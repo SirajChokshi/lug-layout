@@ -2,19 +2,31 @@ import {
   SCENE_BACKEND,
   type BufferMemory,
   type ISceneBackend,
+  type PlanOverlay,
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
+import {
+  emptyFacts,
+  FACT_NEVER_PRODUCED,
+  LABEL_AT,
+  NO_MEETINGS,
+  PlanDelta,
+  TRACK_OPEN_END,
+  TRACK_REVERSING,
+  type PieceBox,
+} from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
-import { writeFullRebuild } from "./plan-producer.ts";
+import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planCoverage } from "./plan-coverage.ts";
 import { planRecord } from "./plan-document.ts";
 
 class IssueBoxBackend implements ISceneBackend {
   issueBoxes: ReadonlyArray<WorldBox> = [];
+  overlays: ReadonlyArray<PlanOverlay> = [];
   async init(): Promise<never> {
     throw new Error("not used");
   }
@@ -31,9 +43,13 @@ class IssueBoxBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
-  setPlanOverlays(): void {}
+  setHoverBoxes(): void {}
+  setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
+    this.overlays = overlays;
+  }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -43,8 +59,10 @@ class IssueBoxBackend implements ISceneBackend {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -62,12 +80,42 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
+function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const plans = container.get(PLAN_SERVICE);
+  return { plans: container.get(PLAN_SERVICE), backend };
+}
+
+function unreadableBox(): WorldBox {
+  return Object.defineProperty(
+    { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+    "minX",
+    {
+      get(): number {
+        throw new Error("box is gone");
+      },
+    },
+  );
+}
+
+function baseplateWithBox(box: WorldBox): PlanModelSource {
+  return {
+    id: 1,
+    order: 1,
+    handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
+    placeable: { id: "ldraw:3811", label: "3811" },
+    box,
+    shape: null,
+    carried: null,
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+it("commits an unchecked plan, tables kept, when a placement box cannot be read", () => {
+  const { plans, backend } = planService();
   const planId = plans.createPlan({
     name: "Room",
     roomWidthMm: 4000,
@@ -80,33 +128,9 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     rect: { x: 800, z: 800, width: 2400, depth: 1200 },
     heightMm: 750,
   });
-  const unreadable: WorldBox = Object.defineProperty(
-    { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
-    "minX",
-    {
-      get(): number {
-        throw new Error("box is gone");
-      },
-    },
-  );
+  const unreadable = unreadableBox();
   const delta = new PlanDelta();
-  writeFullRebuild(
-    delta,
-    [
-      {
-        id: 1,
-        order: 1,
-        handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
-        placeable: { id: "ldraw:3811", label: "3811" },
-        box: unreadable,
-        shape: null,
-        carried: null,
-        facts: emptyFacts(),
-        meetings: NO_MEETINGS,
-      },
-    ],
-    null,
-  );
+  writeFullRebuild(delta, [baseplateWithBox(unreadable)], null);
   plans.apply(delta);
   const placement = {
     key: { chunkKey: 5, slot: 2 },
@@ -124,15 +148,304 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   expect(backend.issueBoxes).toEqual([]);
 });
 
-function planService() {
+function carrier(id: number, x: number, minY: number) {
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 5, slot: id, x, z: 320, name: null },
+    placeable: { id: "my-run.ldr", label: "my-run.ldr" },
+    box: { minX: x - 160, minY, minZ: 160, maxX: x + 160, maxY: minY + 24, maxZ: 480 },
+    shape: null,
+    carried: { outlines: [], bodyBox: null },
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
-  return container.get(PLAN_SERVICE);
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 2400, depth: 1200 },
+    heightMm: 750,
+  });
+  const delta = new PlanDelta();
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance");
+  const flatOnTheTable = carrier(1, 320, 0);
+  const floating = carrier(2, 960, 24);
+  const viaductOnTheTable = carrier(3, 1600, 0);
+  writeFullRebuild(delta, [flatOnTheTable, floating, viaductOnTheTable], null);
+  plans.apply(delta);
+
+  const nothingReported = headroom();
+  plans.setRaisedTrack(new Map(), new Map([[viaductOnTheTable.id, 3]]));
+  const viaductReported = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+
+  expect({
+    nothingReported: nothingReported?.coverage,
+    viaductReported: viaductReported?.coverage,
+    measured: measured?.coverage,
+  }).toEqual({
+    nothingReported: { kind: "nothingToCheck" },
+    viaductReported: {
+      kind: "notChecked",
+      notChecked: { count: 3, text: "3 raised track pieces" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
+  });
+});
+
+it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const drawn = [0, 1, 2].map((i) => {
+    plans.activatePlan(null);
+    return plans.drawTable({ minX: i * 6400, minZ: 0, maxX: i * 6400 + 1280, maxZ: 640 }).planId;
+  });
+  plans.removePlan(drawn[1] ?? "");
+  plans.activatePlan(null);
+  plans.drawTable({ minX: 19_200, minZ: 0, maxX: 20_480, maxZ: 640 });
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual(["Plan 1", "Plan 3", "Plan 2"]);
+});
+
+const ONE_STUD = 20;
+
+interface TrackRow {
+  readonly kind: number;
+  readonly x: number;
+  readonly z: number;
+  readonly owner: string;
+  readonly box: ReadonlyArray<number>;
+  readonly stud: readonly [number, number];
 }
 
+function rebuiltWithTrackRow(models: ReadonlyArray<PlanModelSource>, row: TrackRow): PlanDelta {
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, models, null);
+  const rows = delta.writeTrackIssues();
+  const issue = rows.add(row.kind, "", "");
+  rows.x[issue] = row.x;
+  rows.z[issue] = row.z;
+  const owner = rows.addOwner(issue, LABEL_AT, row.owner, 0);
+  rows.setOwnerBox(owner, Float64Array.from(row.box), 0);
+  [rows.ownerLabelA[owner], rows.ownerLabelB[owner]] = row.stud;
+  return delta;
+}
+
+const MY_MODULE_END = { x: 1280, z: 960.2843137254902 } as const;
+
+function myModuleOpenEnd(end: { readonly x: number; readonly z: number }): TrackRow {
+  return {
+    kind: TRACK_OPEN_END,
+    ...end,
+    owner: "my-mils-straight.ldr",
+    box: [640, 0, 640, 1280, 56, 1280],
+    stud: [48, 48],
+  };
+}
+
+it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, even with the end moved a stud away; keeps it once checked with the end there, and calls it stale once checked with the end moved", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Club room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.markEnd(planId, MY_MODULE_END, "continues");
+  const stateAfter = (delta: PlanDelta) => {
+    plans.apply(delta);
+    return {
+      marks: plans.markedEnds(planId),
+      rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
+    };
+  };
+  const mark = { ...MY_MODULE_END, kind: "continues" };
+  const there = myModuleOpenEnd(MY_MODULE_END);
+  const gone = myModuleOpenEnd({ ...MY_MODULE_END, x: MY_MODULE_END.x + ONE_STUD });
+
+  expect({
+    uncheckedEndGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedEndThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedEndGone: stateAfter(rebuiltWithTrackRow([], gone)),
+  }).toEqual({
+    uncheckedEndGone: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
+    checkedEndThere: { marks: [{ ...mark, stale: false }], rows: [] },
+    checkedEndGone: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+  });
+});
+
+const MY_BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
+
+function myBalloonLoop(balloon: PieceBox): TrackRow {
+  return {
+    kind: TRACK_REVERSING,
+    x: -440,
+    z: 1040,
+    owner: "my-balloon.ldr",
+    box: balloon,
+    stud: [-62, 52],
+  };
+}
+
+it("never calls my balloon loop's isolated mark stale while the plan can't be checked, even with the loop moved a stud away; keeps it once checked with the loop there, and calls it stale once checked with the loop moved", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -4,
+    originChunkZ: 0,
+  });
+  plans.markLoopIsolated(planId, [MY_BALLOON], true);
+  const moved: PieceBox = [
+    MY_BALLOON[0] + ONE_STUD,
+    MY_BALLOON[1],
+    MY_BALLOON[2],
+    MY_BALLOON[3] + ONE_STUD,
+    MY_BALLOON[4],
+    MY_BALLOON[5],
+  ];
+  const stateAfter = (delta: PlanDelta) => {
+    plans.apply(delta);
+    return {
+      marks: plans.isolatedLoops(planId),
+      rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
+    };
+  };
+  const there = myBalloonLoop(MY_BALLOON);
+  const gone = myBalloonLoop(moved);
+
+  expect({
+    uncheckedLoopGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedLoopThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedLoopGone: stateAfter(rebuiltWithTrackRow([], gone)),
+  }).toEqual({
+    uncheckedLoopGone: {
+      marks: [{ pieces: [MY_BALLOON], stale: false }],
+      rows: [["unchecked", "error"]],
+    },
+    checkedLoopThere: {
+      marks: [{ pieces: [MY_BALLOON], stale: false }],
+      rows: [["trackReversing", "warning"]],
+    },
+    checkedLoopGone: {
+      marks: [{ pieces: [MY_BALLOON], stale: true }],
+      rows: [["trackReversing", "error"]],
+    },
+  });
+});
+
+it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
+  const { plans, backend } = planService();
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 3600,
+    roomDepthMm: 4200,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Shelf",
+    rect: { x: 0, z: 0, width: 3600, depth: 768 },
+    heightMm: 750,
+  });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 768, width: 3600, depth: 1200 },
+    side: "crew",
+  });
+  const beyondOnly = backend.overlays[0]?.reach;
+  plans.showReach(true);
+  const banded = backend.overlays[0]?.reach;
+  const opened = plans.addition({
+    name: "Club plan",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: { roomWidthMm: 1000, roomDepthMm: 1000, tables: [], obstacles: [] },
+  });
+
+  expect({
+    reach: plans.plans()[0]?.maxReachMm,
+    beyondOnly: beyondOnly && [Array.from(beyondOnly.beyond), beyondOnly.within.length],
+    banded: banded && [Array.from(banded.beyond), Array.from(banded.within)],
+    opened: opened.after.regions.at(-1)?.maxReachMm,
+  }).toEqual({
+    reach: 750,
+    beyondOnly: [[0, 0, 9000, 45], 0],
+    banded: [
+      [0, 0, 9000, 45],
+      [0, 45, 9000, 1920],
+    ],
+    opened: 700,
+  });
+});
+
+it("joins two butted tables as one top and parts them again, each one plan edit, and forgets a removed table's joints", () => {
+  const { plans } = planService();
+  const edits: number[] = [];
+  plans.onEdit(() => edits.push(edits.length));
+  const planId = plans.createPlan({
+    name: "Shelf",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const x of [0, 768, 1536]) {
+    plans.addTable(planId, {
+      name: `Table at ${x}`,
+      rect: { x, z: 0, width: 768, depth: 768 },
+      heightMm: 750,
+    });
+  }
+  const before = edits.length;
+  plans.joinTables(planId, 2, 1, true);
+  plans.joinTables(planId, 2, 3, true);
+  plans.joinTables(planId, 1, 2, true);
+  const joined = plans.tableJoints(planId);
+  plans.joinTables(planId, 2, 3, false);
+  const parted = plans.plans()[0]?.footprint.joinedTables;
+  plans.removeTable(planId, plans.plans()[0]?.footprint.tables[0]?.id ?? "");
+
+  expect({
+    edits: edits.length - before,
+    joined,
+    parted,
+    afterRemoval: plans.plans()[0]?.footprint.joinedTables,
+  }).toEqual({
+    edits: 4,
+    joined: [
+      { low: 1, high: 2, butted: true, oneTop: true },
+      { low: 2, high: 3, butted: true, oneTop: true },
+    ],
+    parted: [[1, 2]],
+    afterRemoval: undefined,
+  });
+});
+
 it("adds each new table the size of the last, beside it in the room and clear of a pillar but not of a power point, and past every table, growing the room, once the room is full", () => {
-  const plans = planService();
+  const { plans } = planService();
   const hall = plans.createPlan({
     name: "Hall",
     roomWidthMm: 3840,
@@ -193,7 +506,7 @@ it("adds each new table the size of the last, beside it in the room and clear of
 });
 
 it("adds no table when every free spot on a plan's room rectangles is taken, rather than one outside their walls", () => {
-  const plans = planService();
+  const { plans } = planService();
   const planId = plans.createPlan({
     name: "Walled",
     roomWidthMm: 3840,
@@ -220,7 +533,7 @@ it("adds no table when every free spot on a plan's room rectangles is taken, rat
 });
 
 it("starts a plan's first table clear of a pillar at the room's corner when the table doesn't fit the room", () => {
-  const plans = planService();
+  const { plans } = planService();
   const planId = plans.createPlan({
     name: "Small",
     roomWidthMm: 1000,
@@ -264,4 +577,52 @@ it("a table drawn in a reopened plan file whose tables skip a number takes a nam
     ?.footprint.tables.map((table) => table.name);
 
   expect(names).toEqual(["Table 1", "Table 3", "Table 2"]);
+});
+
+it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const facts = emptyFacts();
+  facts[FACT_NEVER_PRODUCED] = 2;
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      {
+        id: 1,
+        order: 1,
+        handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
+        placeable: { id: "ldraw:3001", label: "3001" },
+        box: { minX: 200, minY: 0, minZ: 100, maxX: 280, maxY: 24, maxZ: 140 },
+        shape: null,
+        carried: null,
+        facts,
+        meetings: NO_MEETINGS,
+      },
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const neverProduced = () =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "realElements")
+      .map((issue) => issue.message);
+
+  const before = neverProduced();
+  plans.describeElementsWith(() => ({
+    neverProduced: ["3001 in Glow In Dark Opaque ×1", "3001 in Chrome Gold ×1"],
+    explained: [],
+    unverifiable: [],
+  }));
+
+  expect({ before, after: neverProduced() }).toEqual({
+    before: ["3001 at stud 0, 0 uses 2 part and colour pairs that were never produced."],
+    after: [
+      "3001 at stud 0, 0 uses 2 part and colour pairs that were never produced: 3001 in Glow In Dark Opaque ×1; 3001 in Chrome Gold ×1.",
+    ],
+  });
 });

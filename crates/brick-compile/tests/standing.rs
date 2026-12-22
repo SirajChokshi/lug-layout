@@ -1,22 +1,29 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::{sink, Read};
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
-    lattice_receptors, verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape,
-    CAP_FAR, ROUND,
+use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+use brick_extract::{
+    verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::cover::CoverShard;
-use brick_compile::flatten::Flattener;
-use brick_compile::lattice::{LatticeError, LatticeReceptor, ModelLattice, STUD_LDU};
-use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
-use brick_compile::seat::Seating;
-use brick_compile::table::{table_footing, TableFooting};
-use brick_compile::{Library, Lod};
+use brick_ldraw::colors::ColourTable;
+use brick_ldraw::flatten::Flattener;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, ModelInstance};
+use brick_ldraw::{Library, Lod};
 use brick_math::exact::Exact;
+use brick_math::identify::sixteenths;
+use brick_math::units;
+use brick_solid::cover::{CoverShard, ModelCells};
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::lattice::{LatticeError, LatticeReceptor, ModelLattice};
+use brick_solid::seat::Seating;
+use brick_solid::table::{table_footing, TableFooting};
+use miniz_oxide::inflate::stream::{inflate, InflateState};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 
 struct Pinned(HashMap<String, String>);
 
@@ -62,8 +69,253 @@ fn under(root: &Path) -> Pinned {
     Pinned(files)
 }
 
+const TAR_BLOCK: usize = 512;
+const GZIP_MAGIC: [u8; 3] = [0x1f, 0x8b, 8];
+const GZIP_HEADER_LEN: usize = 10;
+const GZIP_HEADER_CRC: u8 = 2;
+const GZIP_EXTRA: u8 = 4;
+const GZIP_NAME: u8 = 8;
+const GZIP_COMMENT: u8 = 16;
+const INFLATE_CHUNK: usize = 1 << 20;
+
+struct Gunzip {
+    compressed: Vec<u8>,
+    at: usize,
+    state: Box<InflateState>,
+    out: Vec<u8>,
+    start: usize,
+    end: usize,
+    done: bool,
+}
+
+impl Gunzip {
+    fn open(path: &Path) -> Gunzip {
+        let compressed = fs::read(path).unwrap_or_else(|e| {
+            panic!(
+                "{} is a pinned input; run `pnpm --filter @brr/asset-pipeline restore-ldraw`: {e}",
+                path.display()
+            )
+        });
+        let at = gzip_body_start(&compressed);
+        Gunzip {
+            compressed,
+            at,
+            state: InflateState::new_boxed(DataFormat::Raw),
+            out: vec![0; INFLATE_CHUNK],
+            start: 0,
+            end: 0,
+            done: false,
+        }
+    }
+}
+
+fn gzip_body_start(bytes: &[u8]) -> usize {
+    assert!(bytes.starts_with(&GZIP_MAGIC), "a gzip stream");
+    let flags = bytes[3];
+    let mut at = GZIP_HEADER_LEN;
+    if flags & GZIP_EXTRA != 0 {
+        at += 2 + usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    }
+    for field in [GZIP_NAME, GZIP_COMMENT] {
+        if flags & field != 0 {
+            at += bytes[at..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .expect("a terminated field")
+                + 1;
+        }
+    }
+    if flags & GZIP_HEADER_CRC != 0 {
+        at += 2;
+    }
+    at
+}
+
+impl Read for Gunzip {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        while self.start == self.end && !self.done {
+            let result = inflate(
+                &mut self.state,
+                &self.compressed[self.at..],
+                &mut self.out,
+                MZFlush::None,
+            );
+            self.at += result.bytes_consumed;
+            self.start = 0;
+            self.end = result.bytes_written;
+            match result.status {
+                Ok(MZStatus::StreamEnd) => self.done = true,
+                Ok(_) => {}
+                Err(error) => return Err(std::io::Error::other(format!("{error:?}"))),
+            }
+            if result.bytes_consumed == 0 && result.bytes_written == 0 {
+                self.done = true;
+            }
+        }
+        let count = buffer.len().min(self.end - self.start);
+        buffer[..count].copy_from_slice(&self.out[self.start..self.start + count]);
+        self.start += count;
+        Ok(count)
+    }
+}
+
+fn tar_text(field: &[u8]) -> String {
+    let end = field
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
+}
+
+fn tar_size(header: &[u8; TAR_BLOCK]) -> usize {
+    let digits = tar_text(&header[124..136]);
+    usize::from_str_radix(digits.trim(), 8).expect("an octal tar size")
+}
+
+fn tar_name(header: &[u8; TAR_BLOCK]) -> String {
+    let name = tar_text(&header[0..100]);
+    let prefix = tar_text(&header[345..500]);
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{prefix}/{name}")
+    }
+}
+
+fn pax_path(records: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(records).lines().find_map(|record| {
+        record
+            .split_once(" path=")
+            .map(|(_, path)| path.to_string())
+    })
+}
+
+fn each_archive_file(archive: &Path, mut visit: impl FnMut(&str, Option<String>) -> bool) {
+    let mut reader = Gunzip::open(archive);
+    let mut header = [0u8; TAR_BLOCK];
+    let mut long_name: Option<String> = None;
+    while reader.read_exact(&mut header).is_ok() && header.iter().any(|byte| *byte != 0) {
+        let size = tar_size(&header);
+        let padded = size.div_ceil(TAR_BLOCK) * TAR_BLOCK;
+        let kind = header[156];
+        let name = long_name.take().unwrap_or_else(|| tar_name(&header));
+        let regular = kind == b'0' || kind == 0;
+        if kind == b'x' || (regular && visit(&name, None)) {
+            let mut body = vec![0; padded];
+            reader.read_exact(&mut body).expect("a whole tar member");
+            body.truncate(size);
+            if kind == b'x' {
+                long_name = pax_path(&body);
+            } else {
+                visit(&name, Some(String::from_utf8_lossy(&body).into_owned()));
+            }
+        } else {
+            let skipped = std::io::copy(&mut (&mut reader).take(padded as u64), &mut sink())
+                .expect("a skippable tar member");
+            assert_eq!(skipped, padded as u64, "{name} is whole");
+        }
+    }
+}
+
+fn references(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.first() == Some(&"1") && fields.len() >= 15)
+                .then(|| fields[14..].join(" ").replace('\\', "/").to_lowercase())
+        })
+        .collect()
+}
+
+fn search_paths(name: &str) -> [String; 2] {
+    [format!("parts/{name}"), format!("p/{name}")]
+}
+
+fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
+    let pinned = &json("tools/asset-pipeline/ldraw.lock.json")["catalog"]["ldraw-library"];
+    let root = format!(
+        "{}/",
+        pinned["source"]["root"].as_str().expect("the library root")
+    );
+    let file = pinned["files"]
+        .as_object()
+        .and_then(|files| files.keys().next())
+        .expect("the pinned library archive");
+    let archive = repo(".cache/catalog/ldraw-library").join(file);
+    let mut names: Vec<String> = parts.iter().map(|part| part.to_lowercase()).collect();
+    loop {
+        let unresolved: Vec<String> = names
+            .iter()
+            .filter(|name| {
+                !search_paths(name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+            })
+            .cloned()
+            .collect();
+        if unresolved.is_empty() {
+            return library;
+        }
+        let mut wanted: HashSet<String> = unresolved
+            .iter()
+            .flat_map(|name| search_paths(name))
+            .collect();
+        let mut fetched = 0;
+        each_archive_file(&archive, |member, text| {
+            let Some(path) = member
+                .split_once('/')
+                .and_then(|(_, inside)| inside.strip_prefix(root.as_str()))
+                .map(str::to_lowercase)
+            else {
+                return false;
+            };
+            let Some(text) = text else {
+                return wanted.contains(&path) && !library.0.contains_key(&path);
+            };
+            for name in references(&text) {
+                if !search_paths(&name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+                {
+                    wanted.extend(search_paths(&name));
+                    names.push(name);
+                }
+            }
+            library.0.insert(path, text);
+            fetched += 1;
+            true
+        });
+        assert!(
+            fetched > 0,
+            "the pinned library has none of {unresolved:?}, which {parts:?} refer to"
+        );
+    }
+}
+
 fn json(path: &str) -> serde_json::Value {
     serde_json::from_slice(&fs::read(repo(path)).expect("readable repo file")).expect("JSON")
+}
+
+const DOWNWARD_SLACK: f64 = 1e-9;
+const CELL_LDU: f64 = 20.0;
+
+struct StandingCells {
+    cells: ModelCells,
+    stands_on: BTreeSet<(usize, usize)>,
+}
+
+fn cell_under(cells: &ModelCells, at: [f64; 3]) -> usize {
+    let index = |axis: usize, origin: f64| {
+        let offset = at[axis] - origin - CELL_LDU / 2.0;
+        let step = sixteenths(offset).expect("a receptor on the sixteenth grid");
+        assert_eq!(
+            step % sixteenths(CELL_LDU).expect("a whole cell"),
+            0,
+            "a receptor at a cell centre"
+        );
+        (offset / CELL_LDU) as usize
+    };
+    index(2, cells.origin[1]) * cells.width + index(0, cells.origin[0])
 }
 
 struct Bench {
@@ -103,6 +355,13 @@ impl Bench {
         }
     }
 
+    fn with_library_parts(self, parts: &[&str]) -> Bench {
+        Bench {
+            library: with_library_closure(self.library, parts),
+            ..self
+        }
+    }
+
     fn seating(&self, text: &str) -> Seating {
         self.seating_with(text, |receptors| receptors)
     }
@@ -133,23 +392,24 @@ impl Bench {
         table_footing(&flattened, &receptors).unwrap_or_else(|e| panic!("{part} is exact: {e}"))
     }
 
-    fn seating_with(
-        &self,
-        text: &str,
-        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
-    ) -> Seating {
-        let mut extractor = self.extractor();
-        let model = bake_model(text).expect("the model reads");
-        let mut baker = ModelBaker::new(
+    fn baker(&self) -> ModelBaker<'_, Pinned> {
+        ModelBaker::new(
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
-        .expect("the stud primitives compile");
-        let shapes: Vec<LatticeShape> = model
-            .instances
+        .expect("the stud primitives compile")
+    }
+
+    fn receptors(
+        &self,
+        baker: &mut ModelBaker<'_, Pinned>,
+        instances: &[ModelInstance],
+    ) -> Vec<Vec<LatticeReceptor>> {
+        let mut extractor = self.extractor();
+        instances
             .iter()
             .map(|instance| {
                 let path = baker
@@ -157,17 +417,88 @@ impl Bench {
                     .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
                     .path
                     .clone();
-                let receptors = receptors_of(lattice_receptors(&extractor.extract(&path)));
+                lattice_receptors(&extractor.extract(&path))
+            })
+            .collect()
+    }
+
+    fn shapes(
+        baker: &mut ModelBaker<'_, Pinned>,
+        instances: &[ModelInstance],
+        receptors: Vec<Vec<LatticeReceptor>>,
+    ) -> Vec<LatticeShape> {
+        instances
+            .iter()
+            .zip(receptors)
+            .map(|(instance, receptors)| {
                 baker
                     .lattice_shape(&instance.part)
                     .expect("shape")
                     .with_receptors(receptors)
             })
-            .collect();
+            .collect()
+    }
+
+    fn seating_with(
+        &self,
+        text: &str,
+        receptors_of: impl Fn(Vec<LatticeReceptor>) -> Vec<LatticeReceptor>,
+    ) -> Seating {
+        let model = bake_model(text).expect("the model reads");
+        let mut baker = self.baker();
+        let receptors = self.receptors(&mut baker, &model.instances);
+        let receptors = receptors.into_iter().map(&receptors_of).collect();
+        let shapes = Bench::shapes(&mut baker, &model.instances, receptors);
         let drawn: Vec<&LatticeShape> = shapes.iter().collect();
         baker
             .seating(&model.instances, &drawn)
             .expect("every part compiles")
+    }
+
+    fn standing_cells(&self, text: &str) -> StandingCells {
+        let model = bake_model(text).expect("the model reads");
+        let mut baker = self.baker();
+        let receptors = self.receptors(&mut baker, &model.instances);
+        let shapes = Bench::shapes(&mut baker, &model.instances, receptors.clone());
+        let drawn: Vec<&LatticeShape> = shapes.iter().collect();
+        let lattice = baker
+            .lattice(&model.instances, &drawn)
+            .expect("every part compiles");
+        let cells = baker
+            .cover(&model.instances, lattice.as_ref(), CoverShard::WHOLE)
+            .expect("the cover fits")
+            .cells
+            .expect("a lattice gives cells");
+        let underside = model
+            .instances
+            .iter()
+            .zip(&shapes)
+            .flat_map(|(instance, shape)| {
+                let [low, high] = shape.bounds;
+                (0..8).map(move |corner| {
+                    let pick = |axis: usize| {
+                        if corner >> axis & 1 == 0 {
+                            low[axis]
+                        } else {
+                            high[axis]
+                        }
+                    };
+                    instance.matrix.apply([pick(0), pick(1), pick(2)])[1]
+                })
+            })
+            .fold(f64::INFINITY, f64::min);
+        let mut stands_on = BTreeSet::new();
+        for (index, (instance, receptors)) in model.instances.iter().zip(&receptors).enumerate() {
+            for receptor in receptors {
+                let axis = instance.matrix.rotate(receptor.pose.axis);
+                let at = instance.matrix.apply(receptor.pose.origin);
+                if axis[1] > -1.0 + DOWNWARD_SLACK || sixteenths(at[1]) != sixteenths(underside) {
+                    continue;
+                }
+                stands_on.insert((index, cell_under(&cells, at)));
+            }
+        }
+        StandingCells { cells, stands_on }
     }
 
     fn seated(&self, text: &str, options: BakeOptions) -> SeatedSummary {
@@ -177,7 +508,7 @@ impl Bench {
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile");
@@ -241,8 +572,9 @@ struct SeatedSummary {
 }
 
 fn on_phase(value: f64, phase: u32) -> bool {
-    let gap = (value - f64::from(phase)).rem_euclid(STUD_LDU);
-    gap.min(STUD_LDU - gap) <= 0.0005
+    let stud = f64::from(units::STUD_LDU);
+    let gap = (value - f64::from(phase)).rem_euclid(stud);
+    gap.min(stud - gap) <= 0.0005
 }
 
 fn section(file: &str, name: &str) -> String {
@@ -296,6 +628,13 @@ const JUMPER_BENCH_BESIDE_A_CORNER_TILE: &str = "0 Custom bench beside a 2 x 2 c
 ";
 
 const HINGE_INDEX: usize = 5;
+const FRAMED_BY_ITS_ORIGIN: ([u32; 2], f64) = ([10, 10], 0.0);
+
+const BASE_WITH_A_LOW_ARM: &str =
+    "0 Custom base whose arm hangs two LDU above the ground beside it, like an open crossing gate's counterweight
+1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3069b.dat
+1 15 0 -10 50 1 0 0 0 1 0 0 0 1 3069b.dat
+";
 
 const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
     "0 Custom row of jumpers beside a locking hinge plate whose anti-studs share their frame
@@ -437,7 +776,10 @@ fn a_receptor_too_narrow_for_the_stud_still_votes_but_never_vouches_for_its_part
     };
 
     assert_eq!(bench.lattice(&one("91501.dat")), Some(([0, 0], -24.0)));
-    assert_eq!(bench.lattice_with(&one("91501.dat"), narrowed), None);
+    assert_eq!(
+        bench.lattice_with(&one("91501.dat"), narrowed),
+        Some(FRAMED_BY_ITS_ORIGIN)
+    );
     assert_eq!(
         bench.lattice_with(&one("3069b.dat"), narrowed),
         Some(([10, 0], -8.0))
@@ -493,6 +835,71 @@ fn a_receptor_frame_refused_by_a_part_drawn_into_the_studs_reports_each_stud_tha
     for intrusion in &refused.intrusions {
         assert_eq!(intrusion.instance, HINGE_INDEX, "{intrusion:?}");
         assert!(intrusion.depth > 0.0, "{intrusion:?}");
+    }
+}
+
+const MY_CAPPED_WALL_TURNED: &str =
+    "0 My 1 x 6 x 5 wall turned half round, capped with a 1 x 6 plate
+0 Name: my-capped-wall-turned.ldr
+0 Author: lug-layout tests
+1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat
+1 15 0 -8 0 -1 0 0 0 1 0 0 0 -1 3666.dat
+";
+
+const MY_TWO_BRICK_PIER: &str = "0 My pier of two 1 x 2 x 5 bricks under a 2 x 2 plate
+0 Name: my-two-brick-pier.ldr
+0 Author: lug-layout tests
+1 4 0 0 -10 1 0 0 0 1 0 0 0 1 2454.dat
+1 4 0 0 10 1 0 0 0 1 0 0 0 1 2454.dat
+1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
+";
+
+#[test]
+fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stud_and_leave_those_under_open_studs_unenclosed(
+) {
+    let bench = Bench::new();
+    let models = [
+        ("2453.dat", one("2453.dat"), vec![0]),
+        ("2453a.dat", one("2453a.dat"), vec![0]),
+        ("2454.dat", one("2454.dat"), vec![0, 1]),
+        ("3754.dat", one("3754.dat"), vec![1, 3, 5]),
+        ("3755.dat", one("3755.dat"), vec![0, 2]),
+        (
+            "my two-brick pier",
+            MY_TWO_BRICK_PIER.to_string(),
+            vec![0, 1, 2, 3],
+        ),
+        (
+            "my capped wall, turned",
+            MY_CAPPED_WALL_TURNED.to_string(),
+            vec![0, 2, 4],
+        ),
+    ];
+    for (model, text, under_open_studs) in models {
+        let StandingCells { cells, stands_on } = bench.standing_cells(&text);
+        assert!(
+            !stands_on.is_empty(),
+            "{model}: its anti-studs are at its underside"
+        );
+        let anti_studs: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
+        let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
+        assert_eq!(footprint, anti_studs, "{model}: footprint");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
+        assert_eq!(
+            footing, stands_on,
+            "{model}: each part stands on its own anti-studs"
+        );
+        assert!(cells.flat.is_empty(), "{model}: hollow undersides");
+        assert_eq!(
+            cells.unenclosed, under_open_studs,
+            "{model}: no part encloses the cells under its open studs on every ray"
+        );
     }
 }
 
@@ -581,12 +988,7 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
     for set in ["10013-1", "10016-1"] {
         let text = fs::read_to_string(repo(&format!(".cache/omr/{set}.mpd")))
             .expect("the pinned OMR files are restored");
-        let summary = bench.seated(
-            &text,
-            BakeOptions {
-                omr_authoring_identification: true,
-            },
-        );
+        let summary = bench.seated(&text, BakeOptions::default());
         assert!(
             summary.exact.is_err(),
             "{set} was refused by its file's origin"
@@ -603,6 +1005,29 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
         );
         assert!(summary.cells.is_some(), "{set} has cells on its seat frame");
     }
+}
+
+#[test]
+fn a_part_that_takes_no_stud_is_framed_by_its_own_origin_and_a_base_that_takes_studs_seats_on_the_studs_it_takes(
+) {
+    let bench = Bench::new();
+    for part in ["3742.dat", "2335.dat"] {
+        let seating = bench.seating(&one(part));
+        let lattice = seating.lattice.as_ref().expect("framed, not refused");
+        assert!(lattice.framed, "{part}");
+        assert_eq!(seating.issue(), None, "{part}");
+    }
+
+    let base = bench.seating(BASE_WITH_A_LOW_ARM);
+    assert!(
+        base.refused.iter().any(|refused| refused.phase == [10, 0]),
+        "a full stud field under the arm refuses the base's frame"
+    );
+    let lattice = base.lattice.expect("seated on the studs its base takes");
+    assert_eq!(
+        (lattice.phase, lattice.phase_layer_y, lattice.framed),
+        ([10, 0], 0.0, false)
+    );
 }
 
 #[test]
@@ -624,6 +1049,79 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
         (lattice.seat_offset[0] + 0.25).abs() < 1e-12 && lattice.seat_offset[1] == 0.0,
         "{:?}",
         lattice.seat_offset
+    );
+}
+
+#[test]
+fn new_style_minifig_legs_and_a_whole_figure_on_them_seat_on_both_foot_sockets_a_quarter_ldu_from_the_files_frame(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let legs = bench.seated(&one("73200bpn7.dat"), BakeOptions::default());
+    let figure = bench.seated(
+        "0 A figure on new-style legs
+1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 32 0 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+",
+        BakeOptions::default(),
+    );
+
+    assert!(
+        figure.exact.is_ok(),
+        "the stud between the legs frames the figure by today's phases"
+    );
+    for (name, summary) in [("legs", &legs), ("figure", &figure)] {
+        let lattice = summary.lattice.as_ref().expect("its feet seat it");
+        assert_eq!(
+            (
+                lattice.seat_offset,
+                lattice.phase_layer_votes,
+                lattice.phase_layer_agreeing
+            ),
+            ([0.0, -0.25], 2, 2),
+            "{name} stands on both foot sockets"
+        );
+        assert_eq!(lattice.phase_layer_y, lattice.aabb_min[1], "{name}");
+    }
+}
+
+const MY_FIGURE_STATION: &str = "0 My figure station: a 6 x 6 plate and four bricks
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 -40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+";
+
+fn figure_on_new_style_legs_at(z: &str) -> String {
+    format!(
+        "0 A figure on new-style legs where a user's layout puts it beside the station
+1 14 0 -96 {z} 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 -72 {z} 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 -40 {z} 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+"
+    )
+}
+
+#[test]
+fn a_figure_on_new_style_legs_standing_on_a_stations_studs_in_a_users_layout_seats_as_the_station_does(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let seat_offset = |text: &str| {
+        bench
+            .seated(text, BakeOptions::default())
+            .lattice
+            .expect("it seats")
+            .seat_offset
+    };
+
+    assert_eq!(
+        (
+            seat_offset(MY_FIGURE_STATION),
+            seat_offset(&figure_on_new_style_legs_at("11.25")),
+        ),
+        ([0.0, 0.0], [0.0, 0.0]),
+        "the station, and the figure with its foot sockets on the station's studs"
     );
 }
 
@@ -684,5 +1182,20 @@ fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_p
         seated(OMR_FIGURE_HEAD),
         ([15, 0], 1, 1),
         "its head alone, by its stud"
+    );
+}
+
+const LEG_OFF_THE_GRID: &str = "0 Custom leg its file puts off the grid, its foot taking a stud
+1 2 -5.2707 0 0 1 0 0 0 1 0 0 0 1 3816.dat
+";
+
+#[test]
+fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file_puts_them_off_the_grid(
+) {
+    let seating = Bench::new().seating(LEG_OFF_THE_GRID);
+    assert!(
+        seating.lattice.is_err(),
+        "framed where its file puts it: {:?}",
+        seating.lattice
     );
 }

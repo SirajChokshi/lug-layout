@@ -2,7 +2,7 @@ import { withoutDegeneratePieces } from "@brr/domain/degenerate-outline";
 import { OUTLINE_UNITS_PER_LDU, type PlanOutline } from "@brr/schema/bundle";
 import type { PlacedPolygon } from "../ldraw/walk.ts";
 
-export type PlanPoint = readonly [number, number];
+type PlanPoint = readonly [number, number];
 export type PlanRing = ReadonlyArray<PlanPoint>;
 
 export interface BakedOutline {

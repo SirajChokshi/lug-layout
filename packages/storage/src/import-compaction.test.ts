@@ -101,7 +101,7 @@ async function everyOtherStore(factory: IDBFactory) {
 it("rewrites a model file stored as a view into the whole archive it came from to exactly its own bytes, with the same content, hash, name and number", async () => {
   const factory = new IDBFactory();
   const { worlds, compactor } = storage(factory);
-  await worlds.importNumbers("warm up");
+  await worlds.importNumbers(["warm up"]);
   const cabin = await storedTheOldWay(
     "my-signal-cabin.ldr",
     "0 Signal cabin\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
@@ -132,7 +132,7 @@ it("rewrites a model file stored as a view into the whole archive it came from t
 it("leaves a record whose bytes don't match its sha256 exactly as stored and reports it, and changes nothing on a second run", async () => {
   const factory = new IDBFactory();
   const { worlds, compactor } = storage(factory);
-  await worlds.importNumbers("warm up");
+  await worlds.importNumbers(["warm up"]);
   const shed = await storedTheOldWay(
     "my-shed.mpd",
     "0 FILE my-shed.mpd\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 my-brick.dat\n",
@@ -171,7 +171,7 @@ it("leaves a record whose bytes don't match its sha256 exactly as stored and rep
 it("leaves every record readable with its own content when a run stops partway, one record per transaction, and a later run finishes the job", async () => {
   const factory = new IDBFactory();
   const { worlds, compactor } = storage(factory);
-  await worlds.importNumbers("warm up");
+  await worlds.importNumbers(["warm up"]);
   const files = await Promise.all(
     ["my-tree.ldr", "my-shed.mpd", "my-kiosk.ldr"].map((name, index) =>
       storedTheOldWay(

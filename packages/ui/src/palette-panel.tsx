@@ -13,6 +13,7 @@ import {
 import {
   CATEGORY_LABEL,
   PALETTE_TABS,
+  sizeText,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
   catalogItemOf,
@@ -22,13 +23,12 @@ import {
   type CatalogItemView,
   type CatalogRow,
   type EditorSnapshot,
+  type HiddenThirdPartyMatches,
   type IEditor,
   type IPalette,
   type IPaletteDrag,
   type IPaletteMemory,
   type IPalettePrefetch,
-  type IPaletteSearch,
-  type LibraryFilterScope,
   type OmrSetFilter,
   type OmrSetSearchView,
   type PaletteColorChoice,
@@ -38,7 +38,9 @@ import {
   type PaletteSection,
   type PaletteShelf,
   type PaletteTab,
+  type PaletteTrackCategories,
   type SkippedCatalogModel,
+  type TrackBrushChoice,
 } from "@brr/client";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
@@ -59,6 +61,7 @@ import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 const PALETTE_LIST_ID = "palette-list";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const RANKED_ROWS_SHOWN = 40;
 
 const PALETTE_FIELDS = [
@@ -207,14 +210,23 @@ function colorName(choices: ReadonlyArray<PaletteColorChoice>, code: number): st
   return option ? colorDisplayName(option.color.name) : `LDraw colour ${code}`;
 }
 
-function SwatchRow({
+function PaintedRow({
   row,
-  current,
-  ...props
-}: PaletteProps & { readonly row: PaletteRow; readonly current: number | null }) {
-  const { editor, snapshot, drag } = props;
+  showsColors,
+  editor,
+  snapshot,
+  drag,
+}: PaletteProps & { readonly row: PaletteRow; readonly showsColors: boolean }) {
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
+  const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
+  const name = [
+    [entry.size, entry.title].filter((part) => part !== "").join(" "),
+    chosen?.color ? colorDisplayName(chosen.color.name) : null,
+    colors,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
   return (
     <li className="palette-row" data-group={entry.key} data-unavailable={chosen === undefined}>
       <Thumbnail item={shown} />
@@ -222,18 +234,21 @@ function SwatchRow({
         <button
           type="button"
           className="palette-row-label"
-          disabled={!chosen}
+          data-item={chosen?.id}
+          aria-label={name}
+          disabled={!chosen || snapshot.readOnly}
           aria-pressed={chosen !== undefined && snapshot.activeItem === chosen.id}
+          aria-busy={chosen !== undefined && snapshot.pendingItem === chosen.id}
           title={chosen ? `Place ${chosen.label}` : undefined}
           onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
           {...(chosen ? paletteDragProps(drag, chosen) : {})}
         >
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
+          {colors !== null && <span className="palette-row-colors">{colors}</span>}
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
-      <Swatches {...props} entry={entry} items={row.items} current={current} />
     </li>
   );
 }
@@ -276,11 +291,11 @@ function ColorPicker({
           />
         ))}
       </div>
-      <p className="palette-color-name" data-color-name={current ? current.color.code : ""}>
-        {current
-          ? `${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`
-          : `${choices.length} colours`}
-      </p>
+      {current && (
+        <p className="palette-color-name" data-color-name={current.color.code}>
+          {`${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -290,7 +305,8 @@ function itemMeta(item: CatalogItemView): string {
   const counted = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   const parts =
     item.customParts > 0 ? `${counted} (${integer.format(item.customParts)} custom)` : counted;
-  return item.studsWide > 0 ? `${parts} · ${item.studsWide}×${item.studsDeep} studs` : parts;
+  const size = sizeText(item.size, "short");
+  return size === "" ? parts : `${parts} · ${size}`;
 }
 
 function CustomBadge({ item }: { readonly item: CatalogItemView }) {
@@ -357,24 +373,82 @@ function UnplaceableItem({ model: { item, reason } }: { readonly model: SkippedC
   );
 }
 
-function colorCount(entries: ReadonlyArray<PaletteEntry>): string {
-  const items = entries.reduce((sum, entry) => sum + entry.items.length, 0);
-  return `${entries.length} ${entries.length === 1 ? "part" : "parts"}, ${items} colours`;
+function partsCount(count: number): string {
+  return `${count} ${count === 1 ? "part" : "parts"}`;
+}
+
+function categoryMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  return `${choice.pieces} ${choice.pieces === 1 ? "piece" : "pieces"}`;
+}
+
+function TrackCategories({
+  track,
+  editor,
+  snapshot,
+}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly track: PaletteTrackCategories }) {
+  return (
+    <div className="palette-track-systems" role="radiogroup" aria-label="Track system">
+      {track.brushes.map((choice) => (
+        <button
+          key={choice.brush}
+          type="button"
+          role="radio"
+          className="palette-track-system"
+          data-track-category={choice.brush}
+          aria-checked={track.chosen?.brush === choice.brush}
+          title={`${choice.label}: ${categoryMeta(choice)}`}
+          onClick={() => editor.chooseTrackBrush(choice.brush)}
+          disabled={snapshot.status !== "ready"}
+        >
+          <span
+            className="palette-track-swatch"
+            aria-hidden="true"
+            style={{ background: choice.color?.rgb ?? "transparent" }}
+          />
+          {choice.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function TrackSection({
-  rows,
+  section,
   editor,
   snapshot,
-}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly rows: ReadonlyArray<PaletteRow> }) {
+}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly section: PaletteSection }) {
+  const { rows, track } = section;
+  const chosen = track?.chosen ?? null;
   const items = rows.flatMap((row) => row.items);
   const blueprints = items.filter((item) => item.group === TRACK_BLUEPRINT_GROUP);
   const pieces = items.filter((item) => item.group === TRACK_PIECE_GROUP);
   const tools = items.filter(
     (item) => item.group !== TRACK_PIECE_GROUP && item.group !== TRACK_BLUEPRINT_GROUP,
   );
+  if (track !== null && chosen === null) {
+    return (
+      <Section id="track" title="Track" count={`${track.brushes.length} systems`}>
+        <p className="palette-hint" data-track-category-prompt="">
+          Pick a track system to see its blueprints and pieces
+        </p>
+        <TrackCategories track={track} editor={editor} snapshot={snapshot} />
+      </Section>
+    );
+  }
   return (
     <Section id="track" title="Track" count={`${pieces.length} pieces`}>
+      {track && <TrackCategories track={track} editor={editor} snapshot={snapshot} />}
+      {(chosen === null || chosen.thirdPartyVendor !== null) && (
+        <ThirdPartyToggle editor={editor} snapshot={snapshot} />
+      )}
+      {chosen !== null && pieces.length === 0 && (
+        <p className="palette-hint" data-track-category-empty={chosen.brush}>
+          {chosen.pieces === 0
+            ? `No ${chosen.label} pieces are in the catalog yet`
+            : `Turn on third-party track to place ${chosen.label} pieces`}
+        </p>
+      )}
       {tools.map((tool) => {
         const drawing = snapshot.activeItem === tool.id;
         const state = snapshot.trackTools.find((candidate) => candidate.item === tool.id);
@@ -393,31 +467,13 @@ function TrackSection({
           </button>
         );
       })}
-      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
-      <ul className="palette-pieces" aria-label="Single track pieces">
-        {pieces.map((item) => (
-          <li key={item.id}>
-            <button
-              type="button"
-              className="catalog-item"
-              data-item={item.id}
-              aria-pressed={snapshot.activeItem === item.id}
-              onClick={() => choosePaletteItem(editor, snapshot, item)}
-            >
-              <span className="catalog-name">
-                {item.label} <ThirdPartyBadge item={item} />
-              </span>
-              <span className="catalog-meta">
-                {item.studsWide}×{item.studsDeep} studs
-              </span>
-            </button>
-            <FavoriteStar entryKey={item.id} title={item.label} />
-          </li>
-        ))}
-      </ul>
       {blueprints.length > 0 && (
-        <>
-          <ul className="palette-pieces" aria-label="Track blueprints">
+        <section className="palette-track-group" aria-label="Track blueprints">
+          <h3 className="palette-shelf-title">
+            <span>Blueprints</span>
+            <span className="palette-count">{blueprints.length}</span>
+          </h3>
+          <ul className="palette-blueprints">
             {blueprints.map((item) => (
               <li key={item.id}>
                 <button
@@ -426,16 +482,45 @@ function TrackSection({
                   data-item={item.id}
                   aria-pressed={snapshot.activeItem === item.id}
                   disabled={snapshot.readOnly}
+                  title={item.label}
                   onClick={() => choosePaletteItem(editor, snapshot, item)}
                 >
-                  <span className="catalog-name">{item.label}</span>
-                  <span className="catalog-meta">blueprint</span>
+                  <Thumbnail item={item} />
+                  <span className="catalog-name">{item.shortLabel}</span>
+                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
             ))}
           </ul>
-        </>
+        </section>
+      )}
+      {pieces.length > 0 && (
+        <section className="palette-track-group" aria-label="Single track pieces">
+          <h3 className="palette-shelf-title">
+            <span>Pieces</span>
+            <span className="palette-count">{pieces.length}</span>
+          </h3>
+          <ul className="palette-pieces">
+            {pieces.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="catalog-item"
+                  data-item={item.id}
+                  aria-pressed={snapshot.activeItem === item.id}
+                  onClick={() => choosePaletteItem(editor, snapshot, item)}
+                >
+                  <span className="catalog-name">
+                    {item.label} <ThirdPartyBadge item={item} />
+                  </span>
+                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                </button>
+                <FavoriteStar entryKey={item.id} title={item.label} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </Section>
   );
@@ -461,6 +546,26 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
           {snapshot.thirdPartyRefusal}
         </p>
       )}
+    </div>
+  );
+}
+
+function HiddenThirdParty({
+  matches,
+  query,
+  editor,
+  snapshot,
+}: Pick<PaletteProps, "editor" | "snapshot"> & {
+  readonly matches: HiddenThirdPartyMatches;
+  readonly query: string;
+}) {
+  const pieces = `${matches.count} third-party ${matches.count === 1 ? "piece" : "pieces"}`;
+  return (
+    <div className="palette-third-party" data-hidden-third-party={matches.count}>
+      <p className="palette-note">
+        {`${pieces} from ${matches.vendors.join(", ")} ${matches.count === 1 ? "matches" : "match"} “${query.trim()}”, hidden while this world leaves third-party track off`}
+      </p>
+      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
     </div>
   );
 }
@@ -491,13 +596,18 @@ function PaintedSection({
   const { category, colors, rows, unmade } = section;
   const noun = category === "road" ? "road plates" : "baseplates";
   const row = (shown: PaletteRow) => (
-    <SwatchRow key={shown.entry.key} {...props} row={shown} current={colors.current} />
+    <PaintedRow
+      key={shown.entry.key}
+      {...props}
+      row={shown}
+      showsColors={colors.current === null}
+    />
   );
   return (
     <Section
       id={category}
       title={CATEGORY_LABEL[category]}
-      count={colorCount([...rows, ...unmade].map((shown) => shown.entry))}
+      count={partsCount(rows.length + unmade.length)}
     >
       <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
@@ -554,7 +664,7 @@ function CategorySection({
   const { category } = section;
   switch (category) {
     case "track":
-      return <TrackSection rows={section.rows} editor={editor} snapshot={snapshot} />;
+      return <TrackSection section={section} editor={editor} snapshot={snapshot} />;
     case "baseplates":
     case "road":
       return (
@@ -601,11 +711,13 @@ function ResultRow({
   row,
   highlighted,
   color,
+  showsCategory,
   ...props
 }: PaletteProps & {
   readonly row: PaletteRow;
   readonly highlighted: boolean;
   readonly color: number | null;
+  readonly showsCategory: boolean;
 }) {
   const { editor, snapshot, drag, prefetch } = props;
   const rowRef = useRef<HTMLLIElement>(null);
@@ -637,7 +749,13 @@ function ResultRow({
           {entry.partNumber ? entry.title.replace(`${entry.partNumber} `, "") : entry.title}
         </span>
         <span className="palette-result-meta">
-          <span className="palette-tag">{CATEGORY_LABEL[entry.category]}</span>
+          {showsCategory && <span className="palette-tag">{CATEGORY_LABEL[entry.category]}</span>}
+          {row.trackBrush !== null && (
+            <span className="palette-tag" data-track-brush-tag="">
+              {row.trackBrush}
+            </span>
+          )}
+          {chosen && <ThirdPartyBadge item={chosen} />}
           {chosen?.aliases.map((alias) => (
             <span key={alias} className="palette-alias" title="Rebrickable part number">
               {alias}
@@ -652,6 +770,8 @@ function ResultRow({
     </li>
   );
 }
+
+const BROWSED_TABS = PALETTE_TABS.filter((option) => option !== "favorites");
 
 const TAB_ICONS: Readonly<Record<PaletteTab, IconName>> = {
   all: "all",
@@ -670,17 +790,27 @@ function tabName(tab: PaletteTab): string {
   return CATEGORY_LABEL[tab];
 }
 
-const SHARED_PLACEHOLDER = "Search parts and sets";
+const SEARCH_PLACEHOLDER = "Search parts and sets";
 const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
-
-function searchPlaceholder(scope: LibraryFilterScope, tab: PaletteTab): string {
-  return scope === "per-tab" ? `Search ${tabName(tab)}` : SHARED_PLACEHOLDER;
-}
 
 interface ElsewhereProps {
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly onShow: (tab: PaletteTab) => void;
+}
+
+function matchesText(count: number): string {
+  if (count === 0) return "no matches";
+  return `${integer.format(count)} ${count === 1 ? "match" : "matches"}`;
+}
+
+function TabCount({ count }: { readonly count: number | undefined }) {
+  if (count === undefined || count === 0) return null;
+  return (
+    <span className="palette-tab-count" data-count={count} aria-hidden="true">
+      {compact.format(count)}
+    </span>
+  );
 }
 
 function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
@@ -695,15 +825,10 @@ function ShowTabButtons({ elsewhere, counts, onShow }: ElsewhereProps) {
     >
       <Icon name={TAB_ICONS[option]} />
       {tabName(option)}
+      <span className="visually-hidden">, {matchesText(counts.get(option) ?? 0)}</span>
       <TabCount count={counts.get(option)} />
     </button>
   ));
-}
-
-function TabCount({ count }: { readonly count: number | undefined }) {
-  return count === undefined ? null : (
-    <span className="palette-tab-count">{integer.format(count)}</span>
-  );
 }
 
 function NothingOnTab({
@@ -801,28 +926,6 @@ function SetFilters({
   );
 }
 
-function ScopeToggle({
-  search,
-  scope,
-}: {
-  readonly search: IPaletteSearch;
-  readonly scope: LibraryFilterScope;
-}) {
-  const perTab = scope === "per-tab";
-  return (
-    <button
-      type="button"
-      className="palette-scope"
-      data-action="search-per-tab"
-      aria-pressed={perTab}
-      title="Keep a separate search on each tab"
-      onClick={() => search.setScope(perTab ? "shared" : "per-tab")}
-    >
-      Search per tab
-    </button>
-  );
-}
-
 function usePaletteMemory(memory: IPaletteMemory) {
   return useSyncExternalStore(
     (listener) => memory.subscribe(listener),
@@ -864,8 +967,13 @@ function RecentStrip({
           <NumberedCaption {...itemCaption(item)} />
         </button>
       ))}
-      <button type="button" className="palette-recents-clear" onClick={onForget}>
-        clear
+      <button
+        type="button"
+        className="palette-recents-clear"
+        title="Forget the recently placed items"
+        onClick={onForget}
+      >
+        Clear
       </button>
     </div>
   );
@@ -887,8 +995,6 @@ export const PalettePanel = memo(function PalettePanel({
     query,
     searching,
     tab,
-    scope,
-    filteredTabs,
     color,
     sections,
     hits,
@@ -901,6 +1007,7 @@ export const PalettePanel = memo(function PalettePanel({
     ranked,
     setFilter,
     browsingSets,
+    hiddenThirdParty,
   } = usePaletteSearchSnapshot(search);
   const partPlacement = useLibraryPlacement(libraryPlacer);
   const setPlacement = useOmrPlacement(palette.omrSetPlacer);
@@ -917,6 +1024,7 @@ export const PalettePanel = memo(function PalettePanel({
     [remembered.favorites, memory],
   );
   const listing = searching || tab === "favorites";
+  const tabs = favorites.keys.size > 0 || tab === "favorites" ? PALETTE_TABS : BROWSED_TABS;
   const heldView =
     snapshot.activeItem === null
       ? undefined
@@ -1013,10 +1121,7 @@ export const PalettePanel = memo(function PalettePanel({
       <ThumbnailsContext value={snapshot.status === "ready" ? thumbnails : null}>
         <nav className="palette" aria-label="Parts and sets">
           <div className="palette-head">
-            <div className="palette-title-row">
-              <h2>Library</h2>
-              <ScopeToggle search={search} scope={scope} />
-            </div>
+            <h2>Library</h2>
             <div className="palette-search-field">
               <span className="palette-search-icon">
                 <Icon name="find" />
@@ -1024,7 +1129,7 @@ export const PalettePanel = memo(function PalettePanel({
               <input
                 type="search"
                 className="palette-search"
-                placeholder={searchPlaceholder(scope, tab)}
+                placeholder={SEARCH_PLACEHOLDER}
                 title={SEARCH_SYNTAX}
                 aria-label="Search parts and sets"
                 aria-controls={PALETTE_LIST_ID}
@@ -1045,27 +1150,33 @@ export const PalettePanel = memo(function PalettePanel({
               )}
             </div>
             <div className="palette-tabs" role="tablist" aria-label="Categories">
-              {PALETTE_TABS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  role="tab"
-                  className="palette-tab"
-                  data-filter={option}
-                  data-filtered={filteredTabs.has(option)}
-                  aria-selected={tab === option}
-                  onClick={() => showTab(option)}
-                >
-                  <Icon name={TAB_ICONS[option]} />
-                  {option === "favorites" ? (
-                    <span className="visually-hidden">{tabName(option)}</span>
-                  ) : (
-                    tabName(option)
-                  )}
-                  <TabCount count={counts.get(option)} />
-                  {filteredTabs.has(option) && <span className="visually-hidden">, filtered</span>}
-                </button>
-              ))}
+              {tabs.map((option) => {
+                const count = counts.get(option);
+                const selected = tab === option;
+                const name =
+                  searching && count !== undefined
+                    ? `${tabName(option)}, ${matchesText(count)}`
+                    : tabName(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="tab"
+                    className="palette-tab"
+                    data-filter={option}
+                    aria-selected={selected}
+                    title={name}
+                    onClick={() => showTab(option)}
+                  >
+                    <Icon name={TAB_ICONS[option]} />
+                    <span className="visually-hidden">{name}</span>
+                    {searching && selected && <TabCount count={count} />}
+                    {searching && !selected && count !== undefined && count > 0 && (
+                      <span className="palette-tab-dot" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
             {tab === "sets" && omrSets !== null && omrSets.status !== "off" && (
               <SetFilters
@@ -1100,6 +1211,14 @@ export const PalettePanel = memo(function PalettePanel({
                 data-omr-status={omrSets?.status ?? "off"}
                 data-omr-total={omrSets?.total ?? 0}
               >
+                {hiddenThirdParty !== null && (
+                  <HiddenThirdParty
+                    matches={hiddenThirdParty}
+                    query={query}
+                    editor={editor}
+                    snapshot={snapshot}
+                  />
+                )}
                 {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}
@@ -1140,6 +1259,7 @@ export const PalettePanel = memo(function PalettePanel({
                             {...props}
                             row={row.row}
                             color={color}
+                            showsCategory={tab === "all" || tab === "favorites"}
                             highlighted={highlighted}
                           />
                         );
@@ -1240,6 +1360,7 @@ export const PalettePanel = memo(function PalettePanel({
                       {...props}
                       row={row}
                       color={color}
+                      showsCategory
                       highlighted={false}
                     />
                   ))}

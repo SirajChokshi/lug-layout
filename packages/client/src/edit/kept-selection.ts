@@ -8,15 +8,22 @@ export function modelKey({ placeable, handle }: PlacedModel): string {
   return `model ${placeable.id} ${handle.colorId} ${handle.x} ${handle.z} ${handle.yPlates} ${handle.rot}`;
 }
 
+const CHILD_KEY = /^child (\d+) (model .*)$/u;
+
 export function childKey(model: PlacedModel, node: number): string {
   return `child ${node} ${modelKey(model)}`;
 }
 
-export function childOfKey(key: string): { readonly node: number; readonly model: string } | null {
-  const parts = CHILD_KEY.exec(key);
-  const node = parts?.[1];
-  const model = parts?.[2];
-  return node === undefined || model === undefined ? null : { node: Number(node), model };
+export function keptChildren(keys: Iterable<string>): ReadonlyMap<string, ReadonlyArray<number>> {
+  const kept = new Map<string, number[]>();
+  for (const key of keys) {
+    const match = CHILD_KEY.exec(key);
+    if (!match) continue;
+    const [, node, model] = match;
+    if (node === undefined || model === undefined) continue;
+    kept.set(model, [...(kept.get(model) ?? []), Number(node)]);
+  }
+  return kept;
 }
 
 export function pieceKey(record: TrackRecordV2): string {
@@ -25,6 +32,10 @@ export function pieceKey(record: TrackRecordV2): string {
 
 export function trainKey(record: ConsistRecordV1): string {
   return `train ${JSON.stringify(record)}`;
+}
+
+export function vehicleKey(record: ConsistRecordV1, member: number): string {
+  return `vehicle ${member} ${JSON.stringify(record)}`;
 }
 
 export function withActivePlan(plans: PlanState, activePlanId: string | null): PlanState {

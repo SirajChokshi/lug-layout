@@ -79,14 +79,6 @@ function decoded(row: NativeEnds): PartTrackEnds {
   };
 }
 
-export function prefetchTrackEnds(library: LdrawLibrary, parts: ReadonlyArray<string>): void {
-  const known = endsByLibrary.get(library);
-  const wanted = parts.filter((part) => known?.has(part) !== true);
-  if (wanted.length === 0) return;
-  const rows = nativeTrack({ op: "ends", roots: rootsOf(library), parts: wanted }) as NativeEnds[];
-  for (const row of rows) memoized(endsByLibrary, library, row.part, () => decoded(row));
-}
-
 export function partTrackEnds(library: LdrawLibrary, part: string): PartTrackEnds {
   return memoized(endsByLibrary, library, part, () => {
     const [row] = nativeTrack({
@@ -101,14 +93,4 @@ export function partTrackEnds(library: LdrawLibrary, part: string): PartTrackEnd
 
 export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
   return partTrackEnds(library, part).ends;
-}
-
-export function relativeTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<TrackEnd> {
-  return partTrackEnds(library, part).relative;
-}
-
-export function entryInwardOf(library: LdrawLibrary, part: string): number {
-  const inward = partTrackEnds(library, part).entryInward;
-  if (inward === null) throw new Error(`${part} has no track end`);
-  return inward;
 }

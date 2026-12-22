@@ -14,15 +14,15 @@ it("starts and ends every track piece's centrelines on its own connectors, in it
   const index = await loader.loadIndex("standard");
   const pieces = index.trackCatalog.pieces;
   const checked = [];
-  for (const part of index.catalogParts.filter((entry) => entry.role === "track")) {
-    const shape = await loader.loadPartShape("standard", part);
+  const tracks = index.catalogParts.filter((entry) => entry.role === "track");
+  for (const shape of await loader.loadPartShapes("standard", tracks)) {
     const lines = planPartLines(shape, pieces);
     if (!lines) continue;
     const ends = new Set<string>();
     for (let s = 0; s < lines.centre.length; s += 2) {
       ends.add(endKey(lines.centre[s] ?? 0, lines.centre[s + 1] ?? 0));
     }
-    for (const piece of pieces.filter((entry) => entry.part === part.id)) {
+    for (const piece of pieces.filter((entry) => entry.part === shape.id)) {
       const { xLdu, zLdu, headingHalfSteps } = piece.partFrame;
       const angle = (headingHalfSteps * Math.PI) / 16;
       const missing = piece.connectors.flatMap(({ pose }) => {

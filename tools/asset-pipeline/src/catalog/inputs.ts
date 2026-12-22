@@ -5,7 +5,9 @@ import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
 import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
-import { readGzipCsv, type CsvRecord } from "./csv.ts";
+import { readGzipCsv, readGzipCsvWhere, type CsvRecord } from "./csv.ts";
+import { reachedInventories, type InventoryTables } from "./set-inventory.ts";
+import type { CompositionPins } from "./assembly-compositions.ts";
 import { readTarGz } from "./tar.ts";
 import { readInventoryColorCounts } from "./library-parts.ts";
 import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
@@ -21,6 +23,8 @@ import type {
 const LDCONFIG = "LDConfig.ldr";
 const LDRAW_STICKER_CATEGORY = "Sticker";
 const LDRAW_ARCHIVE_SOURCE = "ldraw-library";
+const REBRICKABLE_COLORS_SOURCE = "rebrickable-colors-api";
+const COLORS_FILE = "colors.json";
 const LDRAW_PART_FOLDER = "parts";
 const LDRAW_PART_EXTENSION = ".dat";
 const INVENTORY_SOURCE = "rebrickable-inventories";
@@ -28,6 +32,8 @@ const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
 const ELEMENTS_FILE = "elements.csv.gz";
 const INVENTORIES_FILE = "inventories.csv.gz";
 const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
+const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
+const INVENTORY_ID_COLUMN = "inventory_id";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
 const PART_CATEGORIES_FILE = "part_categories.csv.gz";
 const PART_DUMP_SOURCE = "rebrickable-dump";
@@ -70,38 +76,70 @@ export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSou
   return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
-export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
+function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
+}
+
+export async function readRebrickableParts(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyArray<CsvRecord>> {
+  return readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
+}
+
+function pinnedFile(lock: CatalogLock, name: string, file: string): string {
+  const sha256 = lock[name]?.files[file];
+  if (sha256 === undefined) throw new Error(`ldraw.lock.json catalog has no ${name}/${file}`);
+  return sha256;
+}
+
+export function compositionPins(lock: CatalogLock): CompositionPins {
+  const archive = lock[LDRAW_ARCHIVE_SOURCE];
+  const [archiveFile] = Object.keys(archive?.files ?? {});
+  if (archive === undefined || archiveFile === undefined) {
+    throw new Error(`catalog ${LDRAW_ARCHIVE_SOURCE} pins no file`);
+  }
+  return {
+    parts: pinnedFile(lock, PART_DUMP_SOURCE, PARTS_FILE),
+    colors: pinnedFile(lock, REBRICKABLE_COLORS_SOURCE, COLORS_FILE),
+    ldraw: {
+      commit: archive.source.commit,
+      archive: pinnedFile(lock, LDRAW_ARCHIVE_SOURCE, archiveFile),
+    },
+  };
 }
 
 export async function readPartCategories(
   lock: CatalogLock,
   catalogRoot: string,
 ): Promise<ReadonlyMap<string, string>> {
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   return new Map((parts ?? []).map((part) => [part["part_num"] ?? "", part["part_cat_id"] ?? ""]));
 }
 
 export async function readInventoryTables(
   lock: CatalogLock,
   catalogRoot: string,
-): Promise<{
-  readonly inventories: ReadonlyArray<CsvRecord>;
-  readonly inventoryParts: ReadonlyArray<CsvRecord>;
-  readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
-}> {
-  const [inventories, inventoryParts, inventoryMinifigs] = await Promise.all(
-    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE].map((file) =>
-      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+  sets: Iterable<string>,
+): Promise<InventoryTables> {
+  const path = (file: string): string => sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file);
+  const [inventories, inventoryMinifigs, inventorySets] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_MINIFIGS_FILE, INVENTORY_SETS_FILE].map((file) =>
+      readGzipCsv(path(file)),
     ),
   );
-  return {
+  const small = {
     inventories: inventories ?? [],
-    inventoryParts: inventoryParts ?? [],
     inventoryMinifigs: inventoryMinifigs ?? [],
+    inventorySets: inventorySets ?? [],
   };
+  const reached = reachedInventories(sets, small);
+  const inventoryParts = await readGzipCsvWhere(
+    path(INVENTORY_PARTS_FILE),
+    INVENTORY_ID_COLUMN,
+    (id) => reached.has(id),
+  );
+  return { ...small, inventoryParts };
 }
 
 export async function readElementsAndRelationships(
@@ -269,10 +307,7 @@ export async function readCrosswalkInputs(
   ) as ReadonlyArray<ApiPart>;
   const apiColors = (
     JSON.parse(
-      await readFile(
-        sourceFile(lock, catalogRoot, "rebrickable-colors-api", "colors.json"),
-        "utf8",
-      ),
+      await readFile(sourceFile(lock, catalogRoot, REBRICKABLE_COLORS_SOURCE, COLORS_FILE), "utf8"),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
   const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));

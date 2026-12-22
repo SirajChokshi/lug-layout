@@ -9,17 +9,20 @@ const SIDE_PANEL_BODY_ID = "side-panel-body";
 export function SidePanel({
   panels,
   compact,
+  drawerOpen,
   children,
 }: {
   readonly panels: IPanelLayout;
   readonly compact: boolean;
+  readonly drawerOpen: boolean | null;
   readonly children: ReactNode;
 }) {
   const { side } = usePanelLayout(panels);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  const open = !compact || side !== false;
+  const foldable = compact && drawerOpen === null;
+  const open = drawerOpen ?? (!foldable || side !== false);
   useEffect(() => {
-    if (body === null || open) return;
+    if (body === null || !foldable || open) return;
     const unfoldFromHeading = (event: MouseEvent) => {
       const heading = event.target instanceof Element ? event.target.closest("summary") : null;
       const section = heading?.parentElement;
@@ -30,16 +33,17 @@ export function SidePanel({
     };
     body.addEventListener("click", unfoldFromHeading, true);
     return () => body.removeEventListener("click", unfoldFromHeading, true);
-  }, [body, open, panels]);
+  }, [body, foldable, open, panels]);
   return (
     <aside
       id={SIDE_PANEL_ID}
       className="side-panel"
       aria-label="Side panel"
       tabIndex={-1}
+      hidden={drawerOpen === false}
       data-open={open}
     >
-      {compact && (
+      {foldable && (
         <header className="side-panel-bar">
           <button
             type="button"

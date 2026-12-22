@@ -98,6 +98,7 @@ test("a plan with two tables and a user's own model on them keeps its plan and t
   await editor.placeAt(model.item, { x: 0, z: 0 });
   await editor.escape();
   await editor.chooseMode("plan");
+  await editor.zoom(200);
   await editor.drawTable({ x: -640, z: -640 }, { x: 0, z: 640 });
   await editor.drawTable({ x: 640, z: 640 }, { x: 0, z: -640 });
   await editor.saved();
@@ -177,15 +178,19 @@ test("with three plans and a user's own model selected across the third plan's s
   await editor.saved();
   await editor.reload();
   await editor.chooseMode("plan");
+  const sheetSets = page.getByRole("region", { name: "Print sheets" }).locator("select");
+  await expect(sheetSets.getByRole("option", { name: YARD_SHEET })).toHaveCount(1);
+  const reloadedYard = await shownPlan(page);
   const reloaded = {
-    active: (await shownPlan(page)).active,
-    yard: (await shownPlan(page)).issues,
+    active: reloadedYard.active,
+    yard: reloadedYard.issues,
+    yardSheets: reloadedYard.sheets,
     second: (await viewPlan(page, "Plan 2")).issues,
   };
 
   const second = {
     active: "Plan 2 · plan-0",
-    sheets: ["Main plan", "Table plan"],
+    sheets: ["Main plan", "Table setup sheets", "Table plan"],
     sheet: "Main plan",
     issues: [],
     partsList: "plan:plan-0",
@@ -193,14 +198,14 @@ test("with three plans and a user's own model selected across the third plan's s
   expect(made.selection).toBe(model.item);
   expect(made.hall).toEqual({
     active: "Plan 1 · plan-0",
-    sheets: ["Main plan", "Table plan", HALL_SHEET],
+    sheets: ["Main plan", "Table setup sheets", "Table plan", HALL_SHEET],
     sheet: "Main plan",
     issues: [],
     partsList: "plan:plan-0",
   });
   expect(yard).toEqual({
     active: "Plan 3 · plan-2",
-    sheets: ["Main plan", "Table plan", YARD_SHEET],
+    sheets: ["Main plan", "Table setup sheets", "Table plan", YARD_SHEET],
     sheet: YARD_SHEET,
     issues: [expect.stringContaining("my-signal-box.ldr")],
     partsList: "plan:plan-2",
@@ -210,6 +215,11 @@ test("with three plans and a user's own model selected across the third plan's s
     deleted: { active: "Plan 2 · plan-0", selection: model.item, yard: yardShifted, second },
     undone: { active: "Plan 1 · plan-0", selection: model.item, hall: made.hall, yard },
     redone: { active: "Plan 2 · plan-0", selection: model.item, yard: yardShifted },
-    reloaded: { active: "Plan 3 · plan-1", yard: yard.issues, second: [] },
+    reloaded: {
+      active: "Plan 3 · plan-1",
+      yard: yard.issues,
+      yardSheets: yard.sheets,
+      second: [],
+    },
   });
 });

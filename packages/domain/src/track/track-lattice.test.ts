@@ -28,6 +28,9 @@ import {
   trackMove,
   type TrackPieceDef,
 } from "./track-pose.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -355,7 +358,7 @@ describe("switch ladders", () => {
           };
           turnAround(extendTo(layout, turnAround(far.entry), span / STRAIGHT_STUDS));
 
-          const graph = TrackGraph.of(layout);
+          const graph = TrackGraph.of(layout, kernel);
           expect(graph.issues).toEqual([]);
           expect(graph.openEnds.length).toBe(0);
           expect(graph.joinCount * 2).toBe(graph.endCount);

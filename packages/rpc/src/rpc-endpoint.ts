@@ -1,4 +1,4 @@
-export interface RpcMessageEvent {
+interface RpcMessageEvent {
   readonly data: unknown;
 }
 
@@ -20,7 +20,7 @@ export interface RpcEnvelope<Body> {
   readonly body: Body;
 }
 
-export const NO_REPLY = 0;
+const NO_REPLY = 0;
 
 interface Pending<Receive> {
   readonly resolve: (body: Receive) => void;

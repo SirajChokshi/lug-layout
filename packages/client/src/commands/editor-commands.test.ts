@@ -1,7 +1,12 @@
+import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import type { EditorSnapshot } from "../edit/editor.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandEnabled,
   commandForKey,
   commandsForKey,
   playCommandEnabled,
@@ -20,7 +25,7 @@ const noneEnabled = (): boolean => false;
 const panOnly = (id: CommandId): boolean => id === "pan-left";
 
 describe("shortcut map", () => {
-  it("shares a chord only between a command that acts on a selection, a drag or an open track end and the one it falls back to", () => {
+  it("shares a chord only between a command that acts on a selection, a drag, an open track end or the keyboard cursor and the one it falls back to", () => {
     const shared = new Map<string, ReadonlyArray<CommandId>>();
     for (const spec of COMMANDS) {
       for (const chord of spec.keys) {
@@ -37,12 +42,18 @@ describe("shortcut map", () => {
 
     expect(Object.fromEntries(shared)).toEqual({
       A: ["extend-left", "toggle-placement-mode"],
-      Enter: ["extend-preview", "close-zone"],
-      Esc: ["cancel", "select-tool"],
-      "←": ["nudge-left", "pan-left"],
-      "→": ["nudge-right", "pan-right"],
-      "↑": ["nudge-forward", "pan-forward"],
-      "↓": ["nudge-back", "pan-back"],
+      Enter: ["extend-preview", "close-zone", "cursor-commit"],
+      Esc: ["cancel", "select-tool", "leave-showcase"],
+      "←": ["nudge-left", "cursor-left", "pan-left"],
+      "→": ["nudge-right", "cursor-right", "pan-right"],
+      "↑": ["nudge-forward", "cursor-forward", "pan-forward"],
+      "↓": ["nudge-back", "cursor-back", "pan-back"],
+      "Shift+←": ["cursor-left-far", "orbit-left"],
+      "Shift+→": ["cursor-right-far", "orbit-right"],
+      "Shift+↑": ["cursor-forward-far", "tilt-down"],
+      "Shift+↓": ["cursor-back-far", "tilt-up"],
+      "]": ["select-next", "throttle-up"],
+      "[": ["select-previous", "throttle-down"],
     });
   });
 
@@ -52,6 +63,9 @@ describe("shortcut map", () => {
       commandForKey(press("ArrowLeft"), false, panOnly),
       commandForKey(press("ArrowLeft"), false, noneEnabled),
     ]).toEqual([{ id: "nudge-left" }, { id: "pan-left" }, { id: "nudge-left" }]);
+    expect(
+      commandForKey(press("ArrowLeft", { shiftKey: true }), false, (id) => id === "orbit-left"),
+    ).toEqual({ id: "orbit-left" });
   });
 
   it.each<[string, KeyInput, CommandId | null]>([
@@ -77,7 +91,7 @@ describe("shortcut map", () => {
     ["Shift+G", press("G", { shiftKey: true }), "cycle-fill-grid"],
     ["Alt+T", press("t", { altKey: true }), null],
     ["Arrow", press("ArrowLeft"), "nudge-left"],
-    ["Shift+Arrow", press("ArrowLeft", { shiftKey: true }), "orbit-left"],
+    ["Shift+Arrow", press("ArrowLeft", { shiftKey: true }), "cursor-left-far"],
     ["P", press("p"), "toggle-plan-view"],
     ["Z alone draws zones", press("z"), "zone-tool"],
     ["N", press("n"), "label-tool"],
@@ -142,7 +156,9 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
-    following: true,
+    openEnds: 0,
+    derailAtOpenEnds: false,
+    camera: "follow",
     tick: 0,
     ...patch,
   };
@@ -181,7 +197,7 @@ describe("play commands", () => {
     expect(PLAY_COMMANDS.filter((id) => playCommandEnabled(id, snapshot))).toEqual(enabled);
   });
 
-  it("leaves only camera, play, shell and tool commands live while a train runs", () => {
+  it("leaves only camera, play, showcase, shell and tool commands live while a train runs", () => {
     expect(COMMANDS.map((spec) => spec.id).filter((id) => !runsDuringPlay(id))).toEqual([
       "cancel",
       "pick-slot",
@@ -195,6 +211,7 @@ describe("play commands", () => {
       "extend-right",
       "extend-preview",
       "close-zone",
+      "cursor-commit",
       "next-track-choice",
       "previous-track-choice",
       "close-track-loop",
@@ -204,6 +221,10 @@ describe("play commands", () => {
       "raise-track-brick",
       "lower-track-brick",
       "delete",
+      "select-all",
+      "pick-track-only",
+      "pick-models-only",
+      "select-one-side",
       "throw-switch",
       "duplicate",
       "copy",
@@ -216,7 +237,54 @@ describe("play commands", () => {
       "nudge-right",
       "nudge-forward",
       "nudge-back",
+      "cursor-left",
+      "cursor-right",
+      "cursor-forward",
+      "cursor-back",
+      "cursor-left-far",
+      "cursor-right-far",
+      "cursor-forward-far",
+      "cursor-back-far",
+      "select-next",
+      "select-previous",
       "toggle-placement-mode",
     ]);
   });
+});
+
+function readyEditor(): EditorSnapshot {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  return { ...container.get(EDITOR).snapshot(), status: "ready" };
+}
+
+describe("showcase view keys", () => {
+  const ready = readyEditor();
+  const acting = (input: KeyInput, showcase: boolean): CommandId | null => {
+    const enabled = (id: CommandId): boolean => commandEnabled(id, ready, undefined, showcase);
+    const match = commandForKey(input, false, enabled);
+    return match !== null && enabled(match.id) ? match.id : null;
+  };
+
+  it.each<[string, KeyInput, CommandId | null, CommandId | null]>([
+    ["Esc", press("Escape"), "select-tool", "leave-showcase"],
+    ["H", press("h"), "toggle-showcase", "toggle-showcase"],
+    ["U", press("u"), "measure", null],
+    ["B", press("b"), "draw-tables", null],
+    ["N", press("n"), "label-tool", null],
+    ["J", press("j"), "toggle-joins", null],
+    ["#", press("#"), "toggle-grid", null],
+    ["a digit", press("1"), "pick-slot", null],
+    ["an arrow", press("ArrowLeft"), "cursor-left", "pan-left"],
+    ["Shift+arrow", press("ArrowLeft", { shiftKey: true }), "cursor-left-far", "orbit-left"],
+    ["Home", press("Home"), "fit-all", "fit-all"],
+    ["P", press("p"), "toggle-plan-view", "toggle-plan-view"],
+    ["Shift+P", press("P", { shiftKey: true }), "play", "play"],
+    ["?", press("?", { shiftKey: true }), "show-shortcuts", "show-shortcuts"],
+  ])(
+    "%s acts as %s in the editor and as %s in the showcase view, where only looking, playing and leaving answer",
+    (_, input, editing, showcase) => {
+      expect([acting(input, false), acting(input, true)]).toEqual([editing, showcase]);
+    },
+  );
 });

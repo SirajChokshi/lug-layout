@@ -1,32 +1,41 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use brick_outcome::{Code, Reason, CORE};
+
+use crate::file_reasons::OFF_GRID;
+use brick_ldraw::colors::ColourTable;
+
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
-use crate::connect::ShapeError;
-use crate::cover::{
-    inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
-    CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
-    StudShape,
-};
-use crate::flatten::{Library, Lod, StudReference};
+
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
-use crate::lattice::{
-    seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError, LatticeInstance,
-    LatticeReceptor, ModelLattice, StudPhases,
-};
-use crate::mesh::Mesh;
-use crate::model::ModelInstance;
 use crate::record::{BakeRecord, RecordError};
-use crate::seat::{seat_by, Seating};
-use crate::stud_fit::{ReceptorSeats, StudFit};
-use crate::technic::TechnicPrimitives;
 use crate::vehicle::{
     detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
     VehicleError,
 };
-use crate::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+use brick_connect::ShapeError;
+use brick_extract::technic::TechnicPrimitives;
+use brick_ldraw::flatten::StudReference;
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
+use brick_solid::cover::{
+    inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
+    CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
+};
+use brick_solid::lattice::{
+    origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
+    LatticeInstance, LatticeReceptor, ModelLattice, StudPhases,
+};
+use brick_solid::mesh::Mesh;
+use brick_solid::seat::{seat_by, Seating};
+use brick_solid::stud_fit::StudShape;
+use brick_solid::stud_fit::{ReceptorSeats, StudFit};
+use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+
+pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeError {
@@ -118,6 +127,16 @@ impl PartSource {
     }
 }
 
+impl BakeError {
+    pub fn reason(&self) -> Reason {
+        let code = match self {
+            BakeError::Voxel(_) => OFF_GRID,
+            _ => BAKE_FAILED,
+        };
+        Reason::new(code)
+    }
+}
+
 impl std::fmt::Display for BakeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -154,6 +173,33 @@ impl std::fmt::Display for BakeError {
             BakeError::Lattice(error) => write!(f, "{error}"),
             BakeError::Glyph(error) => write!(f, "{error}"),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VehiclesError {
+    Surfaces(BakeError),
+    Detection(VehicleError),
+}
+
+impl std::fmt::Display for VehiclesError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VehiclesError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
+            VehiclesError::Detection(error) => error.fmt(f),
+        }
+    }
+}
+
+impl From<BakeError> for VehiclesError {
+    fn from(error: BakeError) -> Self {
+        VehiclesError::Surfaces(error)
+    }
+}
+
+impl From<VehicleError> for VehiclesError {
+    fn from(error: VehicleError) -> Self {
+        VehiclesError::Detection(error)
     }
 }
 
@@ -205,7 +251,7 @@ pub struct ModelBaker<'a, L: Library> {
     stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     opacity: Opacity,
     index: HashMap<String, usize>,
     records: Option<&'a RecordShelf>,
@@ -221,7 +267,7 @@ pub struct KeptParts {
     stud_meshes: StudMeshes,
     stud_shape: StudShape,
     stud_fit: StudFit,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     opacity: Opacity,
     index: HashMap<String, usize>,
     sources: Vec<PartSource>,
@@ -240,12 +286,12 @@ impl KeptParts {
         &self,
         stud_primitives: &[String],
         unofficial_allowlist: &[String],
-        translucent: &HashSet<u32>,
+        colours: &ColourTable,
         table_depth: f64,
     ) -> bool {
         self.options.stud_primitives == stud_primitives
             && self.options.unofficial_allowlist == unofficial_allowlist
-            && &self.translucent == translucent
+            && &self.colours == colours
             && self.table_depth.to_bits() == table_depth.to_bits()
     }
 }
@@ -255,7 +301,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         library: &'a L,
         stud_primitives: Vec<String>,
         unofficial_allowlist: Vec<String>,
-        translucent: HashSet<u32>,
+        colours: ColourTable,
         table_depth: f64,
     ) -> Result<Self, BakeError> {
         let options = CompileOptions {
@@ -277,8 +323,8 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            opacity: Opacity::new(translucent.iter().copied()),
-            translucent,
+            opacity: Opacity::new(colours.translucent_codes()),
+            colours,
             options,
             index: HashMap::new(),
             records: None,
@@ -301,7 +347,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -316,7 +362,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             records: None,
@@ -334,7 +380,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -349,7 +395,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_meshes,
             stud_shape,
             stud_fit,
-            translucent,
+            colours,
             opacity,
             index,
             sources,
@@ -366,7 +412,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         }
         let source = match self.records.and_then(|shelf| shelf.get(reference)) {
             Some(record) => {
-                let solid = PartSolid::from_record(record).map_err(|error| BakeError::Record {
+                let solid = record.part_solid().map_err(|error| BakeError::Record {
                     part: reference.to_string(),
                     error,
                 })?;
@@ -482,6 +528,32 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             }
             Err(_) => Ok(unmoved(seating)),
         }
+    }
+
+    pub fn framed_by_origin<'d>(
+        &mut self,
+        drawn: &'d [ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> Result<SeatedModel<'d>, BakeError> {
+        self.slots(drawn)?;
+        let instances: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .map(|(instance, &shape)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors: &[],
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        Ok(SeatedModel {
+            instances: Cow::Borrowed(drawn),
+            seating: Seating {
+                lattice: origin_frame(&instances),
+                refused: Vec::new(),
+            },
+        })
     }
 
     pub fn seating(
@@ -616,6 +688,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 phase: lattice.phase,
                 layer_y: lattice.phase_layer_y,
                 framed: lattice.framed,
+                base_studs: lattice.base_studs,
             }),
             underside,
             shard,
@@ -634,7 +707,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
-    ) -> Result<Vec<Vehicle>, VehicleError> {
+    ) -> Result<Vec<Vehicle>, VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
         for name in &self.options.stud_primitives {
@@ -670,10 +743,21 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        detect_vehicles(self.library, drawn, faces, &placed, gear, known)
+        Ok(detect_vehicles(
+            self.library,
+            drawn,
+            faces,
+            &placed,
+            gear,
+            known,
+        )?)
     }
 
-    pub fn glyph(&mut self, drawn: &[ModelInstance]) -> Result<Glyph, BakeError> {
+    pub fn glyph(
+        &mut self,
+        drawn: &[ModelInstance],
+        file_colours: &[FileColour],
+    ) -> Result<Glyph, BakeError> {
         let slots = self.slots(drawn)?;
         let instances: Vec<GlyphInstance> = drawn
             .iter()
@@ -685,15 +769,18 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
             })
             .collect();
-        GlyphBaker::new(&self.stud_meshes, &self.translucent)
-            .model(&instances)
-            .map_err(BakeError::Glyph)
+        GlyphBaker::new(
+            &self.stud_meshes,
+            &self.colours.with_file_colours(file_colours),
+        )
+        .model(&instances)
+        .map_err(BakeError::Glyph)
     }
 
     pub fn part_glyph(&mut self, reference: &str) -> Result<Glyph, BakeError> {
         let slot = self.slot(reference)?;
         let source = &self.sources[slot];
-        GlyphBaker::new(&self.stud_meshes, &self.translucent)
+        GlyphBaker::new(&self.stud_meshes, &self.colours)
             .part(source.mesh(), source.studs())
             .map_err(BakeError::Glyph)
     }
@@ -716,7 +803,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
             })
             .collect();
-        match voxelize(&parts, lattice, &self.translucent) {
+        match voxelize(&parts, lattice, &self.colours.translucent_codes()) {
             Ok(grid) => Ok(FarVoxels::Grid(grid)),
             Err(reason @ VoxelError::FractionalPhaseLayer(_)) => Ok(FarVoxels::Omitted(reason)),
             Err(error) => Err(BakeError::Voxel(error)),

@@ -18,14 +18,18 @@ export function isLatticePose(x: number, z: number, yPlates: number): boolean {
   );
 }
 
+export function isPlacementLdu(ldu: number): boolean {
+  return isIntegerIn(ldu, INT32_MIN, INT32_MAX);
+}
+
 export function isStudLatticeLdu(ldu: number): boolean {
-  return isIntegerIn(ldu, INT32_MIN, INT32_MAX) && ldu % STUD_LDU === 0;
+  return isPlacementLdu(ldu) && ldu % STUD_LDU === 0;
 }
 
 export function isPlacementPose(x: number, z: number, yPlates: number, rot: number): boolean {
   return (
-    isStudLatticeLdu(x) &&
-    isStudLatticeLdu(z) &&
+    isPlacementLdu(x) &&
+    isPlacementLdu(z) &&
     isIntegerIn(yPlates, INT16_MIN, INT16_MAX) &&
     isRot90(rot)
   );
