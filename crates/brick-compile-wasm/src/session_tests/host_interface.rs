@@ -207,8 +207,12 @@ fn only_built_targets_changes_need_a_new_protocol() {
         let modules: Map<String, Value> = modules
             .iter()
             .map(|(target, exports)| {
-                let exports: Vec<Value> = exports.iter().map(|name| json!({ "name": name })).collect();
-                ((*target).to_string(), json!({ "imports": [], "exports": exports }))
+                let exports: Vec<Value> =
+                    exports.iter().map(|name| json!({ "name": name })).collect();
+                (
+                    (*target).to_string(),
+                    json!({ "imports": [], "exports": exports }),
+                )
             })
             .collect();
         json!({ "protocol": 1, "modules": modules })
