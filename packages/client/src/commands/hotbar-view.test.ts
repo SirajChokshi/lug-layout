@@ -67,15 +67,14 @@ const PICTURED_SET: CatalogItemView = {
 };
 describe("hotbar view", () => {
   it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, names a library part by its part and colour, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
-    const hotbar = hotbarWithPinToggled(
-      [
-        { item: PLATE.id, pick: PLATE.id },
-        { item: IMPORTED.id, pick: IMPORTED.id },
-        { item: EDITED.id, pick: EDITED.id },
-        { item: "ldraw:3470@2", pick: TREE.id },
-        { item: MISSING, pick: MISSING },
-      ].reduce(hotbarWith, EMPTY_HOTBAR),
-      0,
+    const hotbar = [
+      { item: IMPORTED.id, pick: IMPORTED.id },
+      { item: EDITED.id, pick: EDITED.id },
+      { item: "ldraw:3470@2", pick: TREE.id },
+      { item: MISSING, pick: MISSING },
+    ].reduce(
+      hotbarWith,
+      hotbarWithPinToggled(hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id }), 0),
     );
 
     expect(hotbarView(hotbar, [PLATE, IMPORTED, EDITED, TREE])).toEqual([

@@ -648,6 +648,12 @@ for (const viewport of PHONE_VIEWPORTS) {
     }) => {
       await openEditor(page, "station-street");
       await enterMode(page, "place");
+      const canvas = await page.locator("canvas.scene").boundingBox();
+      if (!canvas) throw new Error("the scene canvas isn't laid out");
+      await closeDrawers(page);
+      await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+      await page.mouse.down();
+      await page.mouse.up();
       await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
       const spills: Record<string, ReadonlyArray<string>> = {};
