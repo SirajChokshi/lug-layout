@@ -13494,15 +13494,9 @@ export class Editor implements IEditor, IEditedWorld {
         null,
         owners,
       );
-      const underside = this.heldUnderside(member.placeable, pose);
       for (let k = 0; k < count; k++) {
         const owner = this.searchModels.get(owners[k] ?? -1);
-        if (
-          owner !== undefined &&
-          !held.exempt.has(owner) &&
-          owner.bearsOnLevel(underside, this.holdsLevel, this.raisedFloorLdu())
-        )
-          return true;
+        if (owner !== undefined && !held.exempt.has(owner)) return true;
       }
       return false;
     });

@@ -39304,16 +39304,6 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
     };
   };
   const onFloor = await seatAt(0, 0);
-  const measured = editor as unknown as {
-    measurePartUnderCursor(count: number): void;
-    connectorsNearRay(reachLdu: number): number;
-    readonly partUnderCursorEnd: Float64Array;
-    readonly ray: Float64Array;
-  };
-  const gathered = measured.connectorsNearRay(0);
-  measured.measurePartUnderCursor(gathered);
-  const floorEnd = measured.partUnderCursorEnd[0] ?? Number.NaN;
-  const floorDepth = (MIDDLE_PLATES * PLATE_LDU - (measured.ray[1] ?? 0)) / (measured.ray[4] ?? 1);
   editor.chooseItem(null);
   heights.choose(null);
   const raisedPillar = await importUserFile(
@@ -39342,40 +39332,32 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
   heights.choose(MIDDLE_PLATES);
   await chosen(editor, brick);
   const onPillar = await seatAt(12 * STUD, -12 * STUD);
-  await seatAt(0, -12 * STUD);
-  const seating = editor as unknown as {
-    connectorsNearRay(reachLdu: number): number;
-    seatSeen(placed: number, x16: number, y16: number, z16: number): boolean;
-    readonly framePlaced: ReadonlyArray<{ readonly placeable: { readonly label: string } }>;
-  };
-  const pillarSeat = () => {
-    const count = seating.connectorsNearRay(0);
-    const at = seating.framePlaced
-      .slice(0, count)
-      .findIndex((placed) => placed.placeable.label === "my-raised-pillar.ldr");
-    expect(seating.framePlaced.slice(0, count).map((placed) => placed.placeable.label)).toContain(
-      "my-raised-pillar.ldr",
-    );
-    if (at < 0) return false;
-    const top = (MIDDLE_PLATES + 3) * PLATE_LDU * 16;
-    return seating.seatSeen(at, 0, top, -12 * STUD * 16);
-  };
-  const pillarSeatOnItsLevel = pillarSeat();
+  const besideUpper = -70;
+  const besideUpperOnLevel = await seatAt(besideUpper, -12 * STUD);
+  const tile = await importUserFile(
+    editor,
+    "my-tile.ldr",
+    userRoadFile("my-tile.ldr", ["0 !BRR FRAME ORIGIN", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 87079.dat"]),
+  );
+  await chosen(editor, tile);
+  const tileOnFloorEdge = await seatAt(30, 0);
+  const tileBesideUpperOnLevel = await seatAt(besideUpper, -12 * STUD);
+  heights.choose(null);
+  const tileBesideUpperUnfiltered = await seatAt(besideUpper, -12 * STUD);
+  await chosen(editor, brick);
+  const besideUpperUnfiltered = await seatAt(besideUpper, -12 * STUD);
   heights.choose(NEXT_PLATES);
-  await seatAt(0, -12 * STUD);
-  const pillarSeatAbove = pillarSeat();
   const abovePillar = await seatAt(12 * STUD, -12 * STUD);
   heights.choose(0);
   const tableOverDeck = await seatAt(100, -12 * STUD);
 
   expect(onFloor).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
-  expect(floorEnd).toBeGreaterThan(floorDepth);
-  expect(floorEnd).toBeLessThan(Number.POSITIVE_INFINITY);
   expect(onPillar).toEqual({ y: MIDDLE_PLATES + 3, joints: 8, refusal: null });
-  expect({ pillarSeatOnItsLevel, pillarSeatAbove }).toEqual({
-    pillarSeatOnItsLevel: true,
-    pillarSeatAbove: false,
-  });
+  expect(besideUpperUnfiltered).toEqual({ y: NEXT_PLATES + 3, joints: 4, refusal: null });
+  expect(besideUpperOnLevel).toEqual({ y: MIDDLE_PLATES + 3, joints: 6, refusal: null });
+  expect(tileOnFloorEdge).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
+  expect(tileBesideUpperUnfiltered).toEqual({ y: NEXT_PLATES + 3, joints: 8, refusal: null });
+  expect(tileBesideUpperOnLevel).toEqual({ y: MIDDLE_PLATES + 3, joints: 8, refusal: null });
   expect(abovePillar.joints).toBe(0);
   expect(abovePillar.refusal).not.toBeNull();
   expect(tableOverDeck.joints).toBe(0);
