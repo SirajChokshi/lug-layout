@@ -156,6 +156,7 @@ export class HeldPlanCheck {
   private bodyOf: Placeable | null = null;
   private bodyParts: ReadonlySet<number> | null = null;
   private localBody: Float64Array | null = null;
+  private bodyRuns = false;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private before: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private readonly shownMm = new Float64Array(3);
@@ -257,7 +258,7 @@ export class HeldPlanCheck {
       writePosedBox(this.localBody, x, z, yLdu, rot, body);
     }
     const shape = this.shapes.of(placeable, rot, parts ?? NO_INSTANCES);
-    const runBound = parts !== null && (this.carriedTrack(placeable, pose)?.runs ?? null) !== null;
+    const runBound = parts !== null && this.bodyRuns;
     for (let i = 0; i < regions.length; i++) {
       const region = regions[i];
       if (region === undefined) continue;
@@ -280,6 +281,8 @@ export class HeldPlanCheck {
     this.localBody = parts === null ? null : localBodyBox(placeable.partBoxes, parts);
     this.bodyOf = placeable;
     this.bodyParts = parts;
+    this.bodyRuns =
+      parts !== null && (this.carriedTrack(placeable, this.pose)?.runs ?? null) !== null;
   }
 
   private measureExactly(placeable: Placeable, region: PlanRegionContext): void {

@@ -702,8 +702,11 @@ export class TrackWorld implements ITrackWorld {
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
-    const key = `${placeable.id}:${frame.position.join(",")}:${frame.heading}`;
-    let runs = this.runInputs.get(key);
+    const key =
+      carried.runs.length === 0
+        ? ""
+        : `${placeable.id}:${frame.position.join(",")}:${frame.heading}`;
+    let runs = carried.runs.length === 0 ? null : this.runInputs.get(key);
     if (runs === undefined) {
       runs = attachRunJudge(
         carriedRunInput(frame, carried.runs, (catalogIndex) =>
