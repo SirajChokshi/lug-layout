@@ -378,13 +378,13 @@ fn sixteenths(ldu: f64) -> i32 {
 }
 
 fn surface(axis: usize, at: [f64; 2], from: f64, to: f64, radii: [f64; 2]) -> RollingSurface {
-    RollingSurface {
+    RollingSurface::grid(
         axis,
-        at: at.map(sixteenths),
-        from: sixteenths(from),
-        to: sixteenths(to),
-        radii: radii.map(sixteenths),
-    }
+        at.map(sixteenths),
+        sixteenths(from),
+        sixteenths(to),
+        radii.map(sixteenths),
+    )
 }
 
 #[test]

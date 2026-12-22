@@ -1,0 +1,354 @@
+use std::cmp::Ordering;
+
+use num_bigint::BigInt;
+
+use brick_math::exact::ExactRational;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BandStep {
+    value: ExactRational,
+    root: bool,
+}
+
+impl BandStep {
+    pub fn exact(steps: ExactRational) -> BandStep {
+        BandStep {
+            value: steps,
+            root: false,
+        }
+    }
+
+    pub fn root(square: ExactRational) -> BandStep {
+        match BandStep::rational_root(&square) {
+            Some(radius) => BandStep::exact(radius),
+            None => BandStep {
+                value: square,
+                root: true,
+            },
+        }
+    }
+
+    pub fn rational(&self) -> &ExactRational {
+        &self.value
+    }
+
+    pub fn is_root(&self) -> bool {
+        self.root
+    }
+
+    pub fn grid(&self) -> Option<i32> {
+        (!self.root && self.value.denominator() == &BigInt::from(1u32))
+            .then(|| i32::try_from(self.value.numerator()).ok())
+            .flatten()
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.value.sign() == Ordering::Equal
+    }
+
+    pub fn add(&self, other: &BandStep) -> BandStep {
+        BandStep::exact(self.value.add(&other.value))
+    }
+
+    pub fn sub(&self, other: &BandStep) -> BandStep {
+        self.add(&other.neg())
+    }
+
+    pub fn mul(&self, other: &BandStep) -> BandStep {
+        match (self.root, other.root) {
+            (false, false) => BandStep::exact(self.value.mul(&other.value)),
+            (true, true) => BandStep::root(self.value.mul(&other.value)),
+            (true, false) => {
+                let scaled = BandStep::root(self.value.mul(&other.value.mul(&other.value)));
+                if other.value.sign() == Ordering::Less {
+                    scaled.neg()
+                } else {
+                    scaled
+                }
+            }
+            (false, true) => other.mul(self),
+        }
+    }
+
+    pub fn div(&self, other: &BandStep) -> Option<BandStep> {
+        if other.is_zero() {
+            return None;
+        }
+        match (self.root, other.root) {
+            (false, false) => self.value.div(&other.value).map(BandStep::exact),
+            (true, true) => self.value.div(&other.value).map(BandStep::root),
+            (true, false) => {
+                let scaled = BandStep::root(self.value.div(&other.value.mul(&other.value))?);
+                Some(if other.value.sign() == Ordering::Less {
+                    scaled.neg()
+                } else {
+                    scaled
+                })
+            }
+            (false, true) => {
+                let scaled = BandStep::root(self.value.mul(&self.value).div(&other.value)?);
+                Some(if self.value.sign() == Ordering::Less {
+                    scaled.neg()
+                } else {
+                    scaled
+                })
+            }
+        }
+    }
+
+    pub fn neg(&self) -> BandStep {
+        BandStep {
+            value: self.value.neg(),
+            root: self.root,
+        }
+    }
+
+    pub fn to_f64(&self) -> f64 {
+        let value = self.value.to_f64();
+        if self.root {
+            value.signum() * value.abs().sqrt()
+        } else {
+            value
+        }
+    }
+
+    pub fn rational_root(square: &ExactRational) -> Option<ExactRational> {
+        if square.sign() == Ordering::Less {
+            return None;
+        }
+        let root = |value: &BigInt| {
+            let found = value.sqrt();
+            (&found * &found == *value).then_some(found)
+        };
+        ExactRational::new(root(square.numerator())?, root(square.denominator())?)
+    }
+
+    fn signed_square(&self) -> ExactRational {
+        let square = self.value.mul(&self.value);
+        if self.value.sign() == Ordering::Less {
+            square.neg()
+        } else {
+            square
+        }
+    }
+}
+
+impl From<i32> for BandStep {
+    fn from(steps: i32) -> BandStep {
+        BandStep::exact(ExactRational::integer(i64::from(steps)))
+    }
+}
+
+impl From<i64> for BandStep {
+    fn from(steps: i64) -> BandStep {
+        BandStep::exact(ExactRational::integer(steps))
+    }
+}
+
+impl Ord for BandStep {
+    fn cmp(&self, other: &BandStep) -> Ordering {
+        match (self.root, other.root) {
+            (false, false) | (true, true) => self.value.compare(&other.value),
+            (true, false) => self.value.compare(&other.signed_square()),
+            (false, true) => self.signed_square().compare(&other.value),
+        }
+    }
+}
+
+impl PartialOrd for BandStep {
+    fn partial_cmp(&self, other: &BandStep) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq<i32> for BandStep {
+    fn eq(&self, other: &i32) -> bool {
+        self.grid() == Some(*other)
+    }
+}
+
+impl PartialOrd<i32> for BandStep {
+    fn partial_cmp(&self, other: &i32) -> Option<Ordering> {
+        Some(self.cmp(&BandStep::from(*other)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RadicalSum {
+    terms: Vec<(ExactRational, ExactRational)>,
+}
+
+fn square_free(radicand: &ExactRational) -> (ExactRational, ExactRational) {
+    let whole = radicand.numerator() * radicand.denominator();
+    let mut outside = BigInt::from(1u32);
+    let mut inside = whole;
+    let mut factor = BigInt::from(2u32);
+    while &factor * &factor <= inside {
+        let square = &factor * &factor;
+        while (&inside % &square) == BigInt::from(0u32) {
+            inside /= &square;
+            outside *= &factor;
+        }
+        factor += 1u32;
+    }
+    let coefficient = ExactRational::new(outside, radicand.denominator().clone())
+        .expect("a positive denominator");
+    (
+        coefficient,
+        ExactRational::new(inside, BigInt::from(1u32)).expect("one is not zero"),
+    )
+}
+
+impl RadicalSum {
+    pub fn of(step: &BandStep) -> RadicalSum {
+        if step.is_zero() {
+            return RadicalSum { terms: Vec::new() };
+        }
+        if !step.is_root() {
+            return RadicalSum {
+                terms: vec![(step.rational().clone(), ExactRational::integer(1))],
+            };
+        }
+        let negative = step.rational().sign() == Ordering::Less;
+        let magnitude = if negative {
+            step.rational().neg()
+        } else {
+            step.rational().clone()
+        };
+        let (coefficient, radicand) = square_free(&magnitude);
+        RadicalSum {
+            terms: vec![(
+                if negative {
+                    coefficient.neg()
+                } else {
+                    coefficient
+                },
+                radicand,
+            )],
+        }
+    }
+
+    fn insert(&mut self, coefficient: ExactRational, radicand: ExactRational) {
+        if coefficient.sign() == Ordering::Equal {
+            return;
+        }
+        match self.terms.iter_mut().find(|(_, r)| *r == radicand) {
+            Some(term) => term.0 = term.0.add(&coefficient),
+            None => self.terms.push((coefficient, radicand)),
+        }
+        self.terms.retain(|(c, _)| c.sign() != Ordering::Equal);
+    }
+
+    pub fn add(&self, other: &RadicalSum) -> RadicalSum {
+        let mut out = self.clone();
+        for (c, r) in &other.terms {
+            out.insert(c.clone(), r.clone());
+        }
+        out
+    }
+
+    pub fn neg(&self) -> RadicalSum {
+        RadicalSum {
+            terms: self
+                .terms
+                .iter()
+                .map(|(c, r)| (c.neg(), r.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn sub(&self, other: &RadicalSum) -> RadicalSum {
+        self.add(&other.neg())
+    }
+
+    pub fn mul(&self, other: &RadicalSum) -> RadicalSum {
+        let mut out = RadicalSum { terms: Vec::new() };
+        for (c1, r1) in &self.terms {
+            for (c2, r2) in &other.terms {
+                let (factor, radicand) = square_free(&r1.mul(r2));
+                out.insert(c1.mul(c2).mul(&factor), radicand);
+            }
+        }
+        out
+    }
+
+    pub fn scale(&self, factor: &ExactRational) -> RadicalSum {
+        RadicalSum {
+            terms: self
+                .terms
+                .iter()
+                .map(|(c, r)| (c.mul(factor), r.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn sign(&self) -> Ordering {
+        match self.terms.len() {
+            0 => Ordering::Equal,
+            1 => self.terms[0].0.sign(),
+            _ => {
+                let first = RadicalSum {
+                    terms: vec![self.terms[0].clone()],
+                };
+                let rest = RadicalSum {
+                    terms: self.terms[1..].to_vec(),
+                };
+                let (a, b) = (first.sign(), rest.sign());
+                if a == b {
+                    return a;
+                }
+                match first.mul(&first).sub(&rest.mul(&rest)).sign() {
+                    Ordering::Equal => Ordering::Equal,
+                    Ordering::Greater => a,
+                    Ordering::Less => b,
+                }
+            }
+        }
+    }
+
+    pub fn compare(&self, other: &RadicalSum) -> Ordering {
+        self.sub(other).sign()
+    }
+
+    pub fn to_f64(&self) -> f64 {
+        self.terms
+            .iter()
+            .map(|(c, r)| c.to_f64() * r.to_f64().sqrt())
+            .sum()
+    }
+
+    pub fn inverse(&self) -> Option<RadicalSum> {
+        if self.terms.is_empty() {
+            return None;
+        }
+        let mut numerator = RadicalSum {
+            terms: vec![(ExactRational::integer(1), ExactRational::integer(1))],
+        };
+        let mut denominator = self.clone();
+        while denominator.rational().is_none() {
+            let (c, r) = denominator.terms[0].clone();
+            let conjugate = RadicalSum {
+                terms: vec![(c, r)],
+            }
+            .sub(&RadicalSum {
+                terms: denominator.terms[1..].to_vec(),
+            });
+            numerator = numerator.mul(&conjugate);
+            denominator = denominator.mul(&conjugate);
+        }
+        let rational = denominator.rational()?;
+        Some(numerator.scale(&ExactRational::integer(1).div(&rational)?))
+    }
+
+    pub fn terms(&self) -> &[(ExactRational, ExactRational)] {
+        &self.terms
+    }
+
+    pub fn rational(&self) -> Option<ExactRational> {
+        match self.terms.as_slice() {
+            [] => Some(ExactRational::integer(0)),
+            [(c, r)] if *r == ExactRational::integer(1) => Some(c.clone()),
+            _ => None,
+        }
+    }
+}

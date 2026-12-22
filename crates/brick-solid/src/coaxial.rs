@@ -7,13 +7,33 @@ use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{axis_unit, dot};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub use crate::band::{BandStep, RadicalSum};
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RollingSurface {
     pub axis: usize,
     pub at: [i32; 2],
-    pub from: i32,
-    pub to: i32,
-    pub radii: [i32; 2],
+    pub from: BandStep,
+    pub to: BandStep,
+    pub radii: [BandStep; 2],
+}
+
+impl RollingSurface {
+    pub fn grid(axis: usize, at: [i32; 2], from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {
+        RollingSurface {
+            axis,
+            at,
+            from: from.into(),
+            to: to.into(),
+            radii: radii.map(BandStep::from),
+        }
+    }
+
+    pub fn on_grid(&self) -> bool {
+        [&self.from, &self.to, &self.radii[0], &self.radii[1]]
+            .iter()
+            .all(|step| step.grid().is_some())
+    }
 }
 
 pub fn across(axis: usize) -> [usize; 2] {
@@ -24,13 +44,13 @@ pub fn across(axis: usize) -> [usize; 2] {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spindle {
     pub instance: usize,
     pub axis: usize,
     pub at: [i32; 2],
-    pub from: i32,
-    pub to: i32,
+    pub from: BandStep,
+    pub to: BandStep,
 }
 
 pub struct Cluster {
@@ -39,12 +59,12 @@ pub struct Cluster {
     pub bands: Vec<RollingSurface>,
 }
 
-fn outer_radius(surface: &RollingSurface) -> i32 {
-    surface.radii[0].max(surface.radii[1])
+fn outer_radius(surface: &RollingSurface) -> &BandStep {
+    surface.radii[0].max(&surface.radii[1])
 }
 
 fn round_band(surface: &RollingSurface) -> bool {
-    surface.radii[0] > 0 && surface.radii[1] > 0
+    surface.radii.iter().all(|radius| *radius > BandStep::from(0))
 }
 
 pub fn on_spindle(spindle: &Spindle, surface: &RollingSurface) -> bool {
@@ -60,13 +80,13 @@ pub fn spindle(instance: usize, surfaces: &[RollingSurface]) -> Option<Spindle> 
         instance,
         axis: outer.axis,
         at: outer.at,
-        from: outer.from,
-        to: outer.to,
+        from: outer.from.clone(),
+        to: outer.to.clone(),
     };
     for surface in surfaces {
         if on_spindle(&found, surface) {
-            found.from = found.from.min(surface.from);
-            found.to = found.to.max(surface.to);
+            found.from = found.from.min(surface.from.clone());
+            found.to = found.to.max(surface.to.clone());
         } else if round_band(surface) && outer_radius(surface) == outer_radius(outer) {
             return None;
         }
@@ -143,21 +163,22 @@ pub fn map_line(from: &Affine, to: &Affine, axis: usize, at: [i32; 2]) -> Option
 }
 
 impl MappedLine {
-    fn along(&self, t: i32) -> Option<i32> {
-        self.sign.checked_mul(t)?.checked_add(self.shift)
+    fn along(&self, t: &BandStep) -> BandStep {
+        t.mul(&BandStep::from(self.sign))
+            .add(&BandStep::from(self.shift))
     }
 
     pub fn band(&self, surface: &RollingSurface) -> Option<RollingSurface> {
-        let (a, b) = (self.along(surface.from)?, self.along(surface.to)?);
+        let (a, b) = (self.along(&surface.from), self.along(&surface.to));
         Some(RollingSurface {
             axis: self.axis,
             at: self.at,
-            from: a.min(b),
+            from: a.clone().min(b.clone()),
             to: a.max(b),
             radii: if self.sign < 0 {
-                [surface.radii[1], surface.radii[0]]
+                [surface.radii[1].clone(), surface.radii[0].clone()]
             } else {
-                surface.radii
+                surface.radii.clone()
             },
         })
     }
@@ -172,8 +193,8 @@ struct Member<'b> {
     instance: usize,
     axis: usize,
     at: [i32; 2],
-    from: i32,
-    to: i32,
+    from: BandStep,
+    to: BandStep,
     bands: &'b [RollingSurface],
 }
 
@@ -184,13 +205,13 @@ fn placed_on<'b>(
     matrix: &Affine,
 ) -> Option<Member<'b>> {
     let line = map_line(matrix, frame, spindle.axis, spindle.at)?;
-    let (a, b) = (line.along(spindle.from)?, line.along(spindle.to)?);
+    let (a, b) = (line.along(&spindle.from), line.along(&spindle.to));
     Some(Member {
-        own: *spindle,
+        own: spindle.clone(),
         instance: spindle.instance,
         axis: line.axis,
         at: line.at,
-        from: a.min(b),
+        from: a.clone().min(b.clone()),
         to: a.max(b),
         bands,
     })
@@ -204,23 +225,23 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
             continue;
         }
         used[seed] = true;
-        let (anchor, anchor_bands) = spindles[seed];
+        let (anchor, anchor_bands) = &spindles[seed];
         let frame = matrices[anchor.instance];
         let mut members = vec![Member {
-            own: anchor,
+            own: anchor.clone(),
             instance: anchor.instance,
             axis: anchor.axis,
             at: anchor.at,
-            from: anchor.from,
-            to: anchor.to,
+            from: anchor.from.clone(),
+            to: anchor.to.clone(),
             bands: anchor_bands,
         }];
         for other in seed + 1..spindles.len() {
             if used[other] {
                 continue;
             }
-            let (spindle, bands) = spindles[other];
-            let Some(member) = placed_on(frame, &spindle, bands, matrices[spindle.instance]) else {
+            let (spindle, bands) = &spindles[other];
+            let Some(member) = placed_on(frame, spindle, bands, matrices[spindle.instance]) else {
                 continue;
             };
             if member.axis != anchor.axis || member.at != anchor.at {
@@ -229,15 +250,18 @@ pub fn clusters(spindles: &[(Spindle, &[RollingSurface])], matrices: &[&Affine])
             used[other] = true;
             members.push(member);
         }
-        members.sort_by_key(|member| (member.from, member.instance));
+        members.sort_by(|a, b| (&a.from, a.instance).cmp(&(&b.from, b.instance)));
         let mut chain: Vec<Member> = Vec::new();
-        let mut reach = i32::MIN;
+        let mut reach: Option<BandStep> = None;
         for member in members {
-            if !chain.is_empty() && member.from > reach {
+            if reach.as_ref().is_some_and(|reach| member.from > *reach) {
                 close_chain(matrices, std::mem::take(&mut chain), &mut found);
-                reach = i32::MIN;
+                reach = None;
             }
-            reach = reach.max(member.to);
+            reach = Some(match reach {
+                Some(reach) => reach.max(member.to.clone()),
+                None => member.to.clone(),
+            });
             chain.push(member);
         }
         close_chain(matrices, chain, &mut found);
@@ -249,10 +273,11 @@ fn close_chain(matrices: &[&Affine], chain: Vec<Member>, found: &mut Vec<Cluster
     if chain.len() < 2 {
         return;
     }
-    let Some(owner) = chain
-        .iter()
-        .max_by_key(|member| (member.to - member.from, std::cmp::Reverse(member.instance)))
-    else {
+    let Some(owner) = chain.iter().max_by(|a, b| {
+        a.to.sub(&a.from)
+            .cmp(&b.to.sub(&b.from))
+            .then(b.instance.cmp(&a.instance))
+    }) else {
         return;
     };
     let owner = owner.instance;
