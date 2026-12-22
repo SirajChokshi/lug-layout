@@ -656,6 +656,7 @@ export function drawsStudGrid(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId
   return studGridAreas(sheet, layers).length > 0;
 }
 
+const GRID_CARRIERS: ReadonlyArray<SheetLayerId> = ["models", "roadway", "tables"];
 const xSpan = (area: LduRect): Span => [area.minX, area.maxX];
 const zSpan = (area: LduRect): Span => [area.minZ, area.maxZ];
 
@@ -786,7 +787,7 @@ export class PlanDrawing implements IPlanDrawing {
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const labels = this.sheetLabels(sheet, frame, layers, markers);
     const drawn: SheetLayer[] = [];
-    const gridLayer: SheetLayerId = layers.has("models") ? "models" : "tables";
+    const gridLayer = GRID_CARRIERS.find((id) => layers.has(id));
     for (const id of SHEET_LAYER_IDS) {
       if (!layers.has(id)) continue;
       const layered = this.layerItems(id, sheet, frame, options.heights, markers, labels);
