@@ -519,26 +519,32 @@ describe("the plan scene", () => {
     });
   });
 
-  it("skips an edge marker tile while its widest edge is under a pixel, and draws it again once the plan zooms in", () => {
+  it("draws every edge marker in one world-wide draw at the far tier and in chunk tiles once zoomed in", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },
-      { box: { ...markerBox(3 * CHUNK_LDU), maxX: 3 * CHUNK_LDU + 16 }, kind: "ramp" },
+      { box: markerBox(3 * CHUNK_LDU), kind: "open" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "ramp" },
     ]);
     const [overlays] = backend.plan.root.children;
-    const [markers] = overlays?.children ?? [];
-    const shown = () => (markers?.children ?? []).map((mesh) => mesh.visible);
-    backend.plan.prepare(planScale(1, 8));
-    const farOut = shown();
-    backend.plan.prepare(planScale(4, 4));
-    const closer = shown();
+    const drawn = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children.filter((mesh) => mesh.visible))
+        .map((mesh) => (mesh as Mesh).geometry as InstancedBufferGeometry)
+        .filter((geometry) => geometry.hasAttribute("markerBox"))
+        .map((geometry) => geometry.instanceCount);
+    backend.plan.prepare(planScale(1, 20));
+    const farOut = drawn();
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 0.5));
-    const near = shown();
+    const near = drawn();
+    backend.plan.prepare(planScale(1, 20));
+    const farAgain = drawn();
 
-    expect({ farOut, closer, near }).toEqual({
-      farOut: [false, true],
-      closer: [true, true],
-      near: [true, true],
+    expect({ farOut, near, farAgain }).toEqual({
+      farOut: [3],
+      near: [1, 1, 1],
+      farAgain: [3],
     });
   });
 
@@ -552,8 +558,6 @@ describe("the plan scene", () => {
     ]);
     const [overlays] = backend.plan.root.children;
     const [markers] = overlays?.children ?? [];
-    backend.plan.prepare(planScale(1, 1));
-    const shownWhileSmall = markers?.visible;
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
@@ -564,13 +568,11 @@ describe("the plan scene", () => {
     ]);
 
     expect({
-      shownWhileSmall,
       shown: markers?.visible,
       draws: meshes.length,
       count: geometry.instanceCount,
       colors,
     }).toEqual({
-      shownWhileSmall: true,
       shown: true,
       draws: 1,
       count: 4,
