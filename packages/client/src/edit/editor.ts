@@ -3098,6 +3098,10 @@ function fillSkips(
   return { changes: skipped, reasons };
 }
 
+function riderLost(rider: string, fresh: Placeable): string {
+  return `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`;
+}
+
 function keptSkips(kept: ReadonlyArray<KeptCopyView>): EditExtra {
   return {
     reasons: kept.map(({ label, x, z, reason }) =>
@@ -4962,7 +4966,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): { readonly replaced: ReadonlyArray<PlacedModel>; readonly kept: ReadonlyArray<KeptCopyView> } {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
-    const trial: number[] = [];
+    const standing = new Map<PlacedModel, SupportRider>();
     const connected = this.connectedOf(fresh);
     try {
       for (const copy of copies) {
@@ -4984,28 +4988,85 @@ export class Editor implements IEditor, IEditedWorld {
         }
         const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
-        this.search.add(id, connected, { x, z, yPlates, rot }, fresh.id);
-        trial.push(id);
+        const at = { x, z, yPlates, rot };
+        this.search.add(id, connected, at, fresh.id);
+        standing.set(copy, { placeable: fresh, pose: at, searchId: id });
         const stranding = this.strandedBy(
           new Set([...around, copy]),
-          new Set([...this.searchIdsOf(new Set(replaced)), ...trial]),
+          new Set([
+            ...this.searchIdsOf(new Set(replaced)),
+            ...[...standing.values()].map((rider) => rider.searchId),
+          ]),
           NO_LAID_SUPPORTS,
         );
         if (stranding.kind === "stranded") {
           this.search.remove(id);
-          trial.pop();
+          standing.delete(copy);
           const rider = stranding.rider.placeable.label;
-          keep(
-            `${rider} rests on it or connects through it, and the new ${fresh.label} wouldn't hold ${rider} there`,
-          );
+          keep(riderLost(rider, fresh));
           continue;
         }
         replaced.push(copy);
       }
+      this.keepStrandedReplacements(replaced, kept, standing, fresh);
     } finally {
-      for (const id of trial) this.search.remove(id);
+      for (const { searchId } of standing.values()) this.search.remove(searchId);
     }
     return { replaced, kept };
+  }
+
+  private keepStrandedReplacements(
+    replaced: PlacedModel[],
+    kept: KeptCopyView[],
+    standing: Map<PlacedModel, SupportRider>,
+    fresh: Placeable,
+  ): void {
+    const trialOf = new Map<PlacedModel, number>();
+    const riders = new Map<number, SupportRider>();
+    for (const [copy, rider] of standing) {
+      trialOf.set(copy, rider.searchId);
+      riders.set(rider.searchId, rider);
+    }
+    for (;;) {
+      const stranding = this.strandedBy(
+        replaced,
+        this.searchIdsOf(new Set(replaced)),
+        NO_LAID_SUPPORTS,
+        NOTHING_STAGED.placed,
+        riders,
+      );
+      if (stranding.kind === "none") return;
+      const culprit = this.strandingReplacement(stranding.rider, replaced, trialOf);
+      if (culprit === null) return;
+      const trial = trialOf.get(culprit);
+      if (trial !== undefined) {
+        this.search.remove(trial);
+        riders.delete(trial);
+        standing.delete(culprit);
+      }
+      replaced.splice(replaced.indexOf(culprit), 1);
+      kept.push({
+        label: culprit.placeable.label,
+        x: culprit.handle.x,
+        z: culprit.handle.z,
+        reason: riderLost(stranding.rider.placeable.label, fresh),
+      });
+    }
+  }
+
+  private strandingReplacement(
+    rider: SupportRider,
+    replaced: ReadonlyArray<PlacedModel>,
+    trialOf: ReadonlyMap<PlacedModel, number>,
+  ): PlacedModel | null {
+    const own = replaced.find((copy) => trialOf.get(copy) === rider.searchId);
+    if (own) return own;
+    const { x, z, yPlates, rot } = rider.pose;
+    const box = posedBox(rider.placeable.box, x, z, yPlates * PLATE_LDU, rot);
+    return (
+      this.carrierAmong(rider, replaced) ??
+      firstByPlacement(replaced, (copy) => plansTouch(copy.box, box))
+    );
   }
 
   private acceptedAround(
@@ -15412,11 +15473,12 @@ export class Editor implements IEditor, IEditedWorld {
     swapping: ReadonlySet<number>,
     laid: ReadonlyArray<LaidSupport> = NO_LAID_SUPPORTS,
     staged: ReadonlyArray<PlacedPiece> = NOTHING_STAGED.placed,
+    standing: ReadonlyMap<number, SupportRider> = NO_STAGED_RIDERS,
   ): ModelStranding {
     const ids = this.searchIdsInto(removed, this.strandIds);
     for (const { owner } of laid) this.strandIds.add(owner);
     if (ids.size === 0) return NOT_STRANDED;
-    const riders = this.stagedRiders(staged);
+    const riders = this.stagedRiders(staged, standing);
     try {
       const stranding = this.search.strandedByRemoval(ids, (other) => {
         if (swapping.has(other)) return true;
@@ -15439,13 +15501,18 @@ export class Editor implements IEditor, IEditedWorld {
         }
       }
     } finally {
-      if (riders.size > 0) for (const searchId of riders.keys()) this.search.remove(searchId);
+      for (const searchId of riders.keys()) {
+        if (!standing.has(searchId)) this.search.remove(searchId);
+      }
     }
   }
 
-  private stagedRiders(staged: ReadonlyArray<PlacedPiece>): ReadonlyMap<number, SupportRider> {
-    if (staged.length === 0) return NO_STAGED_RIDERS;
-    const riders = new Map<number, SupportRider>();
+  private stagedRiders(
+    staged: ReadonlyArray<PlacedPiece>,
+    standing: ReadonlyMap<number, SupportRider>,
+  ): ReadonlyMap<number, SupportRider> {
+    if (staged.length === 0) return standing;
+    const riders = new Map(standing);
     for (const { placeable, pose } of staged) {
       const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
       this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, placeable.id);

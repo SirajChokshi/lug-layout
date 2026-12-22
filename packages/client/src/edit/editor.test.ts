@@ -8084,7 +8084,10 @@ describe("replacing an updated module", () => {
     const updated = await importUserFile(
       editor,
       MODULE_FILE,
-      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+      membersModule(MODULE_FILE, "Alice Example", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 14 0 0 60 1 0 0 0 1 0 0 0 1 3003.dat",
+      ]),
     );
     editor.replacePlacedCopies(updated, 0);
 
@@ -8104,9 +8107,69 @@ describe("replacing an updated module", () => {
     expect(posesOf(editor)).toEqual(
       [
         `${pillars} 1660,640 y0`,
+        `${updated} 1600,620 y12`,
+        `${updated} 1760,620 y12`,
+        `${updated} 1820,620 y9`,
+      ].toSorted(),
+    );
+  }, 240_000);
+
+  it("keeps a placed copy whose new version would be left hanging once the copy holding it is replaced too, and keeps that copy rather than strand the old one", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const pillars = await importUserFile(
+      editor,
+      "my-pillars.ldr",
+      usersBricks(
+        "my-pillars.ldr",
+        [-80, 80].flatMap((x) =>
+          [0, 1, 2, 3].map((level) => `1 4 ${x} ${-24 * level} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+        ),
+      ),
+    );
+    const prop = await importUserFile(
+      editor,
+      "my-prop.ldr",
+      usersBricks(
+        "my-prop.ldr",
+        [0, 1, 2].map((level) => `1 4 0 ${-24 * level} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(pillars, 1660, 640);
+    await place(prop, 1840, 640);
+    for (const x of [1820, 1760, 1600]) await place(old, x, 640);
+    editor.chooseItem(null);
+    selectAt(editor, backend, 1870, 640);
+    editor.deleteSelection(0);
+
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 -20 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    const floating = expect.stringContaining("wouldn't hold");
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 1,
+      kept: [
+        { label: MODULE_FILE, x: 1820, z: 640, reason: floating },
+        { label: MODULE_FILE, x: 1760, z: 640, reason: floating },
+      ],
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${pillars} 1660,640 y0`,
         `${updated} 1580,640 y12`,
-        `${updated} 1740,640 y12`,
-        `${updated} 1800,640 y9`,
+        `${old} 1760,640 y12`,
+        `${old} 1820,640 y9`,
       ].toSorted(),
     );
   }, 240_000);
