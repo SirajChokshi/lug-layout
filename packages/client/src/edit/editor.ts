@@ -5062,7 +5062,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search.add(id, this.connectedOf(trial.placeable), trial.pose, trial.placeable.id);
         return id;
       });
-      const swapping = new Set([...this.searchIdsOf(new Set(replaced)), ...anchors]);
+      const swapping = this.searchIdsOf(new Set(replaced));
       let stranding: ModelStranding;
       try {
         stranding = this.strandedBy(
@@ -5076,6 +5076,8 @@ export class Editor implements IEditor, IEditedWorld {
       } finally {
         for (const id of anchors) this.search.remove(id);
       }
+      if (stranding.kind === "none")
+        stranding = this.ungroundedReplacement(replaced, standing, riders);
       if (stranding.kind === "none") return;
       const { rider } = stranding;
       const culprit = this.strandingReplacement(rider, replaced, trialOf);
@@ -5086,6 +5088,89 @@ export class Editor implements IEditor, IEditedWorld {
         this.keepCopy(copy, reason, replaced, kept, standing, riders);
       }
     }
+  }
+
+  private ungroundedReplacement(
+    replaced: ReadonlyArray<PlacedModel>,
+    standing: ReadonlyMap<PlacedModel, SupportRider>,
+    riders: ReadonlyMap<number, SupportRider>,
+  ): ModelStranding {
+    const oldIds = this.searchIdsOf(new Set(replaced));
+    const trialIds = new Set([...standing.values()].map((trial) => trial.searchId));
+    const bodies = this.replacementBodies([...oldIds, ...trialIds], riders);
+    const before = this.groundedBodies(bodies, trialIds);
+    const after = this.groundedBodies(bodies, oldIds);
+    for (const [copy, trial] of standing) {
+      const [oldId] = this.searchIdsOf(new Set([copy]));
+      if (oldId !== undefined && before.has(oldId) && !after.has(trial.searchId)) {
+        return { kind: "stranded", rider: trial };
+      }
+    }
+    for (const [id, body] of bodies) {
+      if (oldIds.has(id) || trialIds.has(id)) continue;
+      if (before.has(id) && !after.has(id)) return { kind: "stranded", rider: body };
+    }
+    return NOT_STRANDED;
+  }
+
+  private replacementBodies(
+    from: ReadonlyArray<number>,
+    riders: ReadonlyMap<number, SupportRider>,
+  ): Map<number, SupportRider> {
+    const bodies = new Map<number, SupportRider>();
+    const open = [...from];
+    const partners = new Set<number>();
+    while (open.length > 0) {
+      const id = open.pop() ?? 0;
+      if (bodies.has(id)) continue;
+      const body = riders.get(id) ?? (this.searchModels.has(id) ? this.riderOf(id) : null);
+      if (!body) continue;
+      bodies.set(id, body);
+      partners.clear();
+      this.search.matedPartners(id, partners);
+      for (const partner of partners) open.push(partner);
+      open.push(...this.carriersOf(body));
+      for (const other of this.searchModels.keys()) {
+        if (bodies.has(other)) continue;
+        if (this.carriersOf(this.riderOf(other)).includes(id)) open.push(other);
+      }
+      for (const [other, rider] of riders) {
+        if (bodies.has(other)) continue;
+        if (this.carriersOf(rider).includes(id)) open.push(other);
+      }
+    }
+    return bodies;
+  }
+
+  private groundedBodies(
+    bodies: ReadonlyMap<number, SupportRider>,
+    absent: ReadonlySet<number>,
+  ): Set<number> {
+    const grounded = new Set<number>();
+    const holders = new Map<number, Set<number>>();
+    for (const [id, body] of bodies) {
+      if (absent.has(id)) continue;
+      if (lowestOnTable(body.placeable, body.pose.yPlates)) grounded.add(id);
+      const held = new Set<number>();
+      this.search.holdingMates(id, held);
+      for (const carrier of this.carriersOf(body)) held.add(carrier);
+      holders.set(id, held);
+    }
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const [id, held] of holders) {
+        if (grounded.has(id)) continue;
+        for (const holder of held) {
+          if (holder === id || absent.has(holder)) continue;
+          if (bodies.has(holder) && !grounded.has(holder)) continue;
+          grounded.add(id);
+          grew = true;
+          break;
+        }
+      }
+    }
+    return grounded;
   }
 
   private keepCopy(

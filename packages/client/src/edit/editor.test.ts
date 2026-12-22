@@ -8273,6 +8273,60 @@ describe("replacing an updated module", () => {
     });
   }, 240_000);
 
+  it("keeps a stacked copy whose new version would float once the copy under it is kept, even when a rider still rests on that new version", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const post = await importUserFile(
+      editor,
+      "my-post.ldr",
+      usersBricks("my-post.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    const rider = await importUserFile(
+      editor,
+      "my-rider.ldr",
+      usersBricks("my-rider.ldr", [
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+        "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      ]),
+    );
+    const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
+    await place(post, 0, 0);
+    await place(old, 0, 0);
+    await place(old, 0, 0);
+    await place(rider, 0, 0);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", ["1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+    );
+    editor.replacePlacedCopies(updated, 0);
+
+    expect(before).toEqual(
+      [`${old} 0,0 y3`, `${old} 0,0 y6`, `${post} 0,0 y0`, `${rider} 0,0 y9`].toSorted(),
+    );
+    expect(editor.snapshot().modelImport?.replaced).toEqual({
+      name: MODULE_FILE,
+      replaced: 0,
+      kept: [
+        {
+          label: MODULE_FILE,
+          x: 0,
+          z: 0,
+          reason: expect.stringContaining("nothing here to rest on"),
+        },
+        { label: MODULE_FILE, x: 0, z: 0, reason: expect.stringContaining("wouldn't hold") },
+      ],
+    });
+    expect(posesOf(editor)).toEqual(before);
+  }, 240_000);
+
   it("lets go of the imported file's seating copy, which the editor held in its place over a builder's own post, when its placed copies are replaced", async () => {
     const { editor, backend } = await startModuleEditor();
     const encoder = new TextEncoder();
