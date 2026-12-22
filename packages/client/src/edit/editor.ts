@@ -2296,6 +2296,7 @@ interface LiftedClick {
 
 const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
 const REFILL_HEIGHT_KEYS = 4096;
+const THINNEST_PLATES = 1;
 
 function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
   if (a.size !== b.size) return false;
@@ -3715,6 +3716,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly refillPlateCache = new Map<number, RefillPlates>();
   private readonly refillLoads = new Map<number, "loading" | "settled">();
   private refillPending = false;
+  private refillAwaited = false;
   private lastRefillPlates: (RefillPlates & { readonly source: Placeable }) | null = null;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
@@ -7662,12 +7664,17 @@ export class Editor implements IEditor, IEditedWorld {
       return last;
     }
     const plates = this.refillPlatesOf(colorId, heightPlates);
-    if (plates !== null) this.lastRefillPlates = { ...plates, source: first.placeable };
+    if (plates === null) {
+      this.refillPending = true;
+      this.refillAwaited = true;
+    } else {
+      this.lastRefillPlates = { ...plates, source: first.placeable };
+    }
     return plates;
   }
 
   private prepareRefill(placeable: Placeable): void {
-    if (placeable.parts.count === 1) {
+    if (placeable.parts.count === 1 && placeable.cells.heightPlates <= THINNEST_PLATES) {
       this.refillPlatesOf(placeable.worldColor, placeable.cells.heightPlates);
     }
   }
@@ -7692,12 +7699,13 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const loads = this.refillLoads.get(key);
     if (waiting.length > 0 && loads !== "settled") {
-      this.refillPending = true;
       if (loads === undefined) {
         this.refillLoads.set(key, "loading");
         void Promise.allSettled(waiting.map((plate) => this.connectorTables.load(plate))).then(
           () => {
             this.refillLoads.set(key, "settled");
+            if (!this.refillAwaited) return;
+            this.refillAwaited = false;
             if (this.active && this.hovering) {
               this.query.leave();
               this.rehover();
