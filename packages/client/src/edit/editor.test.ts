@@ -21108,6 +21108,64 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
+it("a group of my own models dragged by one without holes, beside a placed module whose empty Technic holes line up with another of them, offers the pins that fit those holes, and dropping the group adds them in the same undo step", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  const selected = selectedItems(editor);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  const hint = await vi.waitFor(
+    async () => {
+      await frame();
+      const shown = shownHint(editor.snapshot()).detail ?? "";
+      expect(shown).toMatch(/Adds 6 × .+ to join /u);
+      return shown;
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = posesOf(editor);
+  const moved = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+  const undone = posesOf(editor);
+
+  const pin = dropped
+    .find((line) => !line.startsWith(module) && !line.startsWith(grip))
+    ?.split(" ")[0];
+  expect({ selected, hint, dropped, moved, undone }).toEqual({
+    selected: [grip, module].toSorted(),
+    hint: expect.stringContaining(`to join ${PIN_HOLE_MODULE}`),
+    dropped: [
+      `${module} 0,0 y0`,
+      `${module} 640,0 y0`,
+      `${grip} 640,600 y0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0`),
+    ].toSorted(),
+    moved: depth + 1,
+    undone: [`${module} 0,0 y0`, `${module} 2000,0 y0`, `${grip} 2000,600 y0`].toSorted(),
+  });
+}, 120_000);
+
 async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
   const library = await container.get(LIBRARY_PART_CATALOG).load();
   if (!library) throw new Error("the bundle ships no library parts file");
