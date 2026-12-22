@@ -230,6 +230,7 @@ export function sameBuildAs(earlier: Placeable, fresh: Placeable): boolean {
 
 export interface ModuleUpdate {
   readonly earlier: ReadonlyArray<string>;
+  readonly declined: ReadonlyArray<string>;
   readonly earlierCredit: ModelCredit;
   readonly earlierName: string;
   readonly match: ModuleMatch;
@@ -287,6 +288,7 @@ export function moduleUpdatedBy(
   const identity = moduleIdentity(chosen.credit);
   return {
     earlier,
+    declined: [...seen].filter((id) => !earlier.includes(id)),
     earlierCredit: chosen.credit,
     earlierName: identity.name,
     match: chosen.match,

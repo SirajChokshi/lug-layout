@@ -8502,6 +8502,8 @@ describe("replacing a module after the first attempt", () => {
       ]),
     );
     const afterUnrelatedStation = editor.snapshot().moduleUpdate;
+    const unrelatedOffered = standingUpdate(editor);
+    const unrelatedImported = editor.snapshot().modelImport?.item;
 
     await importUserFile(
       editor,
@@ -8527,10 +8529,79 @@ describe("replacing a module after the first attempt", () => {
     ).toEqual(["0,0,8", "8,0,0"]);
     expect(seatedBefore.filter((frame) => !seatedAfter.includes(frame))).toEqual([]);
     expect(afterSmall).toEqual(expect.objectContaining({ dismissed: true }));
-    expect(afterUnrelatedStation?.item).not.toBe(unrelatedStation);
-    expect(afterUnrelatedStation?.dismissed ?? true).toBe(true);
+    expect({
+      imported: unrelatedImported,
+      update: afterUnrelatedStation && {
+        item: afterUnrelatedStation.item,
+        earlier: afterUnrelatedStation.earlier,
+        copies: afterUnrelatedStation.copies,
+        dismissed: afterUnrelatedStation.dismissed,
+      },
+      offered: unrelatedOffered,
+    }).toEqual({
+      imported: unrelatedStation,
+      update: afterSmall && {
+        item: afterSmall.item,
+        earlier: afterSmall.earlier,
+        copies: 0,
+        dismissed: true,
+      },
+      offered: undefined,
+    });
     expect(offeredAgain?.dismissed).toBe(false);
     expect(afterNewWorld).toBeNull();
+  }, 240_000);
+
+  it("shows no update notice in a read-only world another tab holds", async () => {
+    const locks = new HeldElsewhereLocks();
+    const { editor, backend, container } = await startEditor(
+      [USER_BRICK],
+      new BundleDirectoryFetcher(),
+      [USER_BRICK],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          );
+        bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+        bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+      },
+    );
+    const notices = container.get(NOTICES);
+    const offers = () =>
+      notices.notices().filter((notice) => notice.action?.name === "update-placed-copies").length;
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]),
+    );
+    await placer(editor, backend)(old, 0, 0);
+    editor.chooseItem(null);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+    const world = editor.snapshot().world?.id;
+    if (!world) throw new Error("no current world");
+    expect(await editor.newWorld("Second")).toBe(true);
+    locks.held.add(world);
+    expect(await editor.openWorld(world)).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().readOnly).toBe(true));
+    const imported = await editor.importModelFile({
+      name: MODULE_FILE,
+      bytes: membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    });
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+
+    expect({
+      readOnly: editor.snapshot().readOnly,
+      imported,
+      standing: editor.snapshot().moduleUpdate?.copies ?? 0,
+      notices: offers(),
+    }).toEqual({ readOnly: true, imported: true, standing: 1, notices: 0 });
   }, 240_000);
 });
 

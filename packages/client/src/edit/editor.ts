@@ -978,6 +978,7 @@ export interface ModuleUpdateView {
   readonly item: string;
   readonly file: string;
   readonly earlier: ReadonlyArray<string>;
+  readonly declined: ReadonlyArray<string>;
   readonly earlierCredit: ModelCredit;
   readonly earlierName: string;
   readonly earlierAuthor: string;
@@ -1365,22 +1366,49 @@ function withLaterCopies(
   catalog: ReadonlyArray<CatalogItemView>,
   fresh: Placeable | null,
 ): ModuleUpdateView {
+  const known = (id: string) =>
+    id === standing.item || standing.earlier.includes(id) || standing.declined.includes(id);
+  if (
+    models.every(
+      ({ placeable }) =>
+        known(placeable.id) ||
+        !wholeImport(placeable.id) ||
+        !catalog.some((e) => e.id === placeable.id),
+    )
+  ) {
+    return standing;
+  }
   const order = new Map(catalog.map((entry, index) => [entry.id, index]));
   const listed = new Map(catalog.map((entry) => [entry.id, catalogItemOf(entry)]));
   const freshOrder = order.get(listed.get(standing.item) ?? standing.item) ?? catalog.length;
   const later: string[] = [];
+  const declined: string[] = [];
   for (const { placeable } of models) {
     const { id, credit } = placeable;
     if (id === standing.item || credit === null || !wholeImport(id)) continue;
-    if (standing.earlier.includes(id) || later.includes(id)) continue;
+    if (standing.earlier.includes(id) || standing.declined.includes(id)) continue;
+    if (later.includes(id) || declined.includes(id)) continue;
+    if (!listed.has(id)) continue;
     const source = listed.get(id) ?? id;
-    if (source === standing.item) continue;
     const sourceOrder = order.get(source) ?? catalog.length;
-    if (sourceOrder >= freshOrder) continue;
-    if (!sameEarlierModule(credit, standing.earlierCredit) || !fresh?.credit) continue;
+    if (
+      source === standing.item ||
+      sourceOrder >= freshOrder ||
+      !sameEarlierModule(credit, standing.earlierCredit) ||
+      !fresh?.credit
+    ) {
+      declined.push(id);
+      continue;
+    }
     if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh)) later.push(id);
+    else declined.push(id);
   }
-  return later.length === 0 ? standing : { ...standing, earlier: [...standing.earlier, ...later] };
+  if (later.length === 0 && declined.length === 0) return standing;
+  return {
+    ...standing,
+    earlier: later.length === 0 ? standing.earlier : [...standing.earlier, ...later],
+    declined: declined.length === 0 ? standing.declined : [...standing.declined, ...declined],
+  };
 }
 
 function moduleUpdateNow(
@@ -4957,6 +4985,7 @@ export class Editor implements IEditor, IEditedWorld {
       item,
       file: fresh.label,
       earlier: updated.earlier,
+      declined: updated.declined,
       earlierCredit: updated.earlierCredit,
       earlierName: updated.earlierName,
       earlierAuthor: updated.earlierAuthor,
