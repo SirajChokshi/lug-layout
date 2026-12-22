@@ -250,7 +250,6 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
     steps: 0,
 it("offers no layer to remove until one can go, keeps the base layer and the last notes layer, refuses a locked layer with its reason, and removes an empty one in one undo step", () => {
   const { editor, layers } = services();
-  const depth = editor.snapshot().history.undoDepth;
   const { container: root } = render(
     createElement(LayersPanel, {
       editor,
@@ -263,6 +262,7 @@ it("offers no layer to remove until one can go, keeps the base layer and the las
     }),
   );
   const none = offeredForRemoval();
+  addLayer("Notes", "Notes");
   addLayer("Notes", "Labels");
   addLayer("Parts", "Scenery");
   const choices = offeredForRemoval();
@@ -270,10 +270,11 @@ it("offers no layer to remove until one can go, keeps the base layer and the las
   click("Remove layer");
   const locked = root.querySelector(".layers-issue")?.textContent;
   click("Lock Scenery");
+  const beforeRemoval = editor.snapshot().history.undoDepth;
   click("Remove layer");
   const removed = {
     rows: shownRows(root),
-    steps: editor.snapshot().history.undoDepth - depth,
+    steps: editor.snapshot().history.undoDepth - beforeRemoval,
     issue: root.querySelector(".layers-issue")?.textContent ?? null,
   };
   act(() => editor.undo(0));
@@ -288,7 +289,7 @@ it("offers no layer to remove until one can go, keeps the base layer and the las
         "Notes (Notes) shown open",
         "Parts (Parts) shown open adds",
       ],
-      steps: 4,
+      steps: 1,
       issue: null,
     },
     undone: [

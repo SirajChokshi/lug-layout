@@ -4002,6 +4002,7 @@ describe("layers", () => {
       selected: editor.snapshot().selection?.layer,
       undo: editor.snapshot().history.undoLabel,
     };
+    editor.setSelectionFilter({ kinds: "track", layer: BASE_LAYER_ID, shape: "box" });
     pathSelected(editor, backend, [0, 12 * STUD], "run");
     editor.moveSelectionToLayer(scenery, 0);
     const moved = {
@@ -4012,11 +4013,9 @@ describe("layers", () => {
     };
     const heldRemoval = editor.removeLayer(scenery);
 
-    layers.setVisible(scenery, false);
     editor.undo(0);
     const trackUndone = trackLayers();
     editor.redo(0);
-    layers.setVisible(scenery, true);
 
     editor.setSelectionFilter({ kinds: "everything", layer: scenery, shape: "box" });
     editor.selectAll();
