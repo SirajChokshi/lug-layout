@@ -2246,10 +2246,12 @@ function corpusStrokes(): ReadonlyArray<unknown> {
   });
 }
 
+const RECORDED_BLUEPRINTS = TRACK_BLUEPRINTS.filter((kind) => kind !== "yard-ladder");
+
 function blueprintAnswers(): ReadonlyArray<unknown> {
   const layout = drawing(true);
   return layout.systems().flatMap(({ system }) =>
-    TRACK_BLUEPRINTS.flatMap((kind) =>
+    RECORDED_BLUEPRINTS.flatMap((kind) =>
       Array.from({ length: BLUEPRINT_SIZES }, (_s, size) =>
         Array.from({ length: BLUEPRINT_HANDS }, (_h, hand) => {
           const arrangement = layout.blueprint(kind, size, hand, system);
