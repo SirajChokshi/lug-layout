@@ -406,13 +406,6 @@ jobs:
           url=$(vercel deploy --prebuilt --prod)
           echo "deployed=true" >> "$GITHUB_OUTPUT"
           echo "Deployed $GITHUB_SHA to Production: $url" >> "$GITHUB_STEP_SUMMARY"
-      - name: Move current/latest.json to the bundle Production now pins, keeping the one it replaces as previous
-        if: steps.deploy.outputs.deployed == 'true'
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
-        run: node tools/asset-pipeline/src/pointer/cli.ts point
       - name: Wait until Production serves this build
         if: steps.deploy.outputs.deployed == 'true'
         run: |
@@ -422,6 +415,13 @@ jobs:
           done
           echo "::error::$PRODUCTION_URL still doesn't serve this build's index.html after 5 minutes."
           exit 1
+      - name: Move current/latest.json to the bundle Production now pins, keeping the one it replaces as previous
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
+        run: node tools/asset-pipeline/src/pointer/cli.ts point
       - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
         if: steps.deploy.outputs.deployed == 'true'
         env:
