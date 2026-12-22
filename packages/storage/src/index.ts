@@ -26,6 +26,7 @@ export {
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
   WorldNotStored,
+  WorldSavedElsewhere,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,

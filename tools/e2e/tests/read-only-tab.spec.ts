@@ -180,5 +180,64 @@ test("two tabs of one world take turns editing it: the following tab places a us
   expect(moved.poses).not.toEqual(placedBySecond.poses);
   expect(moved.poses).toHaveLength(placedBySecond.poses.length);
   await expect.poll(() => worldAndVerdict(first)).toEqual(moved);
+
   await secondTab.close();
+  await expect(page.getByText("Following another tab")).toHaveCount(0);
+  await first.placeAt(BASEPLATE, { x: NEXT_PLATE_AT.x, z: NEXT_PLATE_AT.z + 640 });
+  await first.escape();
+  await first.saved();
+  const afterClosing = await worldAndVerdict(first);
+  expect(afterClosing.poses).toHaveLength(moved.poses.length + 1);
+  const reopenedTab = await page.context().newPage();
+  const reopened = await EditorPage.open(reopenedTab);
+  await expect.poll(async () => (await reopened.poses()).length).toBe(afterClosing.poses.length);
+  await reopenedTab.close();
+});
+
+const REMOVED_AT: LatticePoint = { x: -480, z: 0 };
+const STALE_AT: LatticePoint = { x: -480, z: 640 };
+
+test("a stale tab on a browser without Web Locks can't save over the newer copy another tab saved, keeps its edit unsaved there, and opens the newer copy when asked", async ({
+  page,
+  context,
+}) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "locks", { get: () => undefined });
+  });
+  const stale = await EditorPage.open(page);
+  await stale.zoom(900);
+  await stale.placeAt(BASEPLATE, REMOVED_AT);
+  await stale.escape();
+  await stale.saved();
+
+  const newerTab = await context.newPage();
+  const newer = await EditorPage.open(newerTab);
+  await newer.zoom(900);
+  await stale.zoom(900);
+  await expect.poll(async () => (await newer.poses()).length).toBe(1);
+  await newer.select(REMOVED_AT);
+  await newer.press("Delete");
+  await newer.saved();
+  expect(await newer.poses()).toEqual([]);
+
+  await stale.placeAt(BASEPLATE, STALE_AT);
+  await stale.escape();
+  await expect(stale.root).toHaveAttribute("data-save", "failed");
+  await expect(page.getByText("Not saved: another tab saved newer work")).toHaveCount(1);
+  expect((await stale.poses()).toSorted(byPositionThenItem).map(({ x, z }) => [x, z])).toEqual([
+    [REMOVED_AT.x, REMOVED_AT.z],
+    [STALE_AT.x, STALE_AT.z],
+  ]);
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.locator('[data-action="open-newer-save"]').click();
+  await expect(stale.root).toHaveAttribute("data-save", "saved");
+  await expect(page.getByText("Not saved: another tab saved newer work")).toHaveCount(0);
+  expect(await stale.poses()).toEqual([]);
+
+  await stale.reload();
+  expect(await stale.poses()).toEqual([]);
+  await newer.reload();
+  expect(await newer.poses()).toEqual([]);
+  await newerTab.close();
 });

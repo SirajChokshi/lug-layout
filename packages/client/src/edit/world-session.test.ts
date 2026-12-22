@@ -4322,3 +4322,151 @@ describe("kits", () => {
     });
   });
 });
+
+async function storedColumns(origin: IDBFactory, id: string): Promise<number[]> {
+  const reader = await sessionOnIndexedDb({ origin });
+  const stored = await reader.repository.read(id);
+  if (!stored.ok) throw new Error("the world isn't stored");
+  return stored.value.shards
+    .flatMap((shard) => shard.placements.map((placement) => placement.x / BASEPLATE_LDU))
+    .toSorted((a, b) => a - b);
+}
+
+describe("a stale tab without Web Locks", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the newer work another tab saved, holds this tab's edits unsaved, and opens the newer copy when asked", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const origin = new IDBFactory();
+    const stale = await sessionOnIndexedDb({ origin });
+    stale.session.placementsEdited(stale.edited.place(0));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    const id = stale.session.view().world?.id ?? "";
+    const newer = await sessionOnIndexedDb({ origin });
+    newer.session.placementsEdited(newer.edited.place(1));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+
+    stale.session.placementsEdited(stale.edited.place(2));
+    await vi.waitFor(() => expect(stale.session.view().world?.save).toBe("failed"));
+    const afterStaleSave = await storedColumns(origin, id);
+    const held = {
+      savedElsewhere: stale.session.view().savedElsewhere,
+      readOnly: stale.session.view().readOnly,
+      unsavedEdits: stale.session.view().unsavedEdits,
+      shown: stale.edited.placements,
+    };
+    const retried = await stale.session.saveWorld();
+    await stale.session.keepStoredWorld();
+    const deleted = await stale.session.deleteWorld(id);
+    const afterOtherTries = await storedColumns(origin, id);
+    const opened = await stale.session.discardUnsavedEdits();
+    const shownNewer = stale.edited.placements;
+    stale.session.placementsEdited(stale.edited.place(3));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+
+    expect({
+      afterStaleSave,
+      held,
+      retried,
+      deleted,
+      afterOtherTries,
+      opened,
+      shownNewer,
+      readOnlyAfter: stale.session.view().readOnly,
+      afterReopened: await storedColumns(origin, id),
+    }).toEqual({
+      afterStaleSave: [0, 1],
+      held: { savedElsewhere: true, readOnly: true, unsavedEdits: true, shown: 2 },
+      retried: false,
+      deleted: false,
+      afterOtherTries: [0, 1],
+      opened: true,
+      shownNewer: 2,
+      readOnlyAfter: false,
+      afterReopened: [0, 1, 3],
+    });
+  });
+
+  it("says Save failed when it finds a newer save, keeps a refused print-sheet edit unsaved, and still guards the world after a delete that failed", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const origin = new IDBFactory();
+    let failRemoval = true;
+    const stale = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) =>
+        new Proxy(stored, {
+          get: (target, key, receiver) => {
+            if (key === "remove" && failRemoval) {
+              return () => Promise.reject(new Error("the database couldn't be deleted"));
+            }
+            const value: unknown = Reflect.get(target, key, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+    stale.session.placementsEdited(stale.edited.place(0));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    const id = stale.session.view().world?.id ?? "";
+    const newer = await sessionOnIndexedDb({ origin });
+    const deleteFailed = !(await stale.session.deleteWorld(id));
+    failRemoval = false;
+    newer.session.placementsEdited(newer.edited.place(1));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+
+    stale.session.placementsEdited(stale.edited.place(2));
+    const saved = await stale.session.saveWorld();
+    const sheets = stale.container.get(SHEET_SETS);
+    const afterSave = {
+      saved,
+      savedElsewhere: stale.session.view().savedElsewhere,
+      unsavedEdits: stale.session.view().unsavedEdits,
+    };
+    const opened = await stale.session.discardUnsavedEdits();
+    newer.session.placementsEdited(newer.edited.place(3));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await vi.waitFor(() => expect(sheets.loading()).toBe(false));
+    sheets.add("plan-0");
+    await vi.waitFor(() => expect(stale.session.view().savedElsewhere).toBe(true));
+
+    expect({
+      deleteFailed,
+      afterSave,
+      opened,
+      sheetEditUnsaved: stale.session.view().unsavedEdits,
+      stored: await storedColumns(origin, id),
+    }).toEqual({
+      deleteFailed: true,
+      afterSave: { saved: false, savedElsewhere: true, unsavedEdits: true },
+      opened: true,
+      sheetEditUnsaved: true,
+      stored: [0, 1, 3],
+    });
+  });
+
+  it("follows a newer save from another tab when this tab comes back with nothing unsaved", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const idle = await sessionOnIndexedDb({ origin });
+    idle.session.placementsEdited(idle.edited.place(0));
+    await vi.waitFor(() => expect(idle.session.view().unsavedEdits).toBe(false));
+    const newer = await sessionOnIndexedDb({ origin });
+    newer.session.placementsEdited(newer.edited.place(1));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+
+    await idle.session.keepStoredWorld();
+    await vi.waitFor(() => expect(idle.edited.placements).toBe(2));
+    idle.session.placementsEdited(idle.edited.place(2));
+    await vi.waitFor(() => expect(idle.session.view().unsavedEdits).toBe(false));
+    const id = idle.session.view().world?.id ?? "";
+
+    expect({
+      savedElsewhere: idle.session.view().savedElsewhere,
+      readOnly: idle.session.view().readOnly,
+      stored: await storedColumns(origin, id),
+    }).toEqual({ savedElsewhere: false, readOnly: false, stored: [0, 1, 2] });
+  });
+});
