@@ -55,17 +55,20 @@ function releasePointer(): void {
   settleHover(false);
 }
 
-export function followSwitchHover(): () => void {
+if (typeof document !== "undefined") {
   document.addEventListener("pointermove", trackPointer, { capture: true, passive: true });
   document.addEventListener("pointerdown", trackPointer, { capture: true, passive: true });
   document.documentElement.addEventListener("pointerleave", releasePointer);
-  return () => {
-    document.removeEventListener("pointermove", trackPointer, { capture: true });
-    document.removeEventListener("pointerdown", trackPointer, { capture: true });
-    document.documentElement.removeEventListener("pointerleave", releasePointer);
-    hovering = false;
-    forgetPointedSwitch();
-  };
+}
+
+export function followSwitchHover(): () => void {
+  if (hovering) {
+    const button = document.elementFromPoint(hoverX, hoverY)?.closest(".play-switch");
+    const index = Number(button?.getAttribute("data-switch"));
+    consoleHover = button && Number.isInteger(index) ? index : null;
+    settleHover(false);
+  }
+  return forgetPointedSwitch;
 }
 
 export function pointerSeen(): boolean {
