@@ -48,7 +48,43 @@ pub fn tile_exactly(
     budget: &mut usize,
 ) -> bool {
     placed.clear();
-    cells.width == 0 || fill_from(cells, 0, sizes, placed, budget)
+    if cells.width == 0 {
+        return true;
+    }
+    runs_fit(cells, sizes) && fill_from(cells, 0, sizes, placed, budget)
+}
+
+fn sums_of(sides: impl Iterator<Item = usize> + Clone, longest: usize) -> Vec<bool> {
+    let mut reachable = vec![false; longest + 1];
+    reachable[0] = true;
+    for length in 1..=longest {
+        reachable[length] = sides
+            .clone()
+            .any(|side| side > 0 && side <= length && reachable[length - side]);
+    }
+    reachable
+}
+
+fn runs_fit(cells: &OpenCells, sizes: &[TileSize]) -> bool {
+    let (width, depth) = (cells.width, cells.depth());
+    let across = sums_of(sizes.iter().map(|size| size.width), width);
+    let along = sums_of(sizes.iter().map(|size| size.depth), depth);
+    let rows = (0..depth).all(|z| {
+        let row = &cells.open[z * width..(z + 1) * width];
+        row.split(|&open| !open).all(|run| across[run.len()])
+    });
+    rows && (0..width).all(|x| {
+        let mut run = 0;
+        (0..depth).all(|z| {
+            if cells.open[z * width + x] {
+                run += 1;
+                return z + 1 < depth || along[run];
+            }
+            let fits = along[run];
+            run = 0;
+            fits
+        })
+    })
 }
 
 fn fill_from(
@@ -129,6 +165,24 @@ mod tests {
         for (c, &open) in open.iter().enumerate() {
             assert_eq!(count[c], u8::from(open), "cell {c}");
         }
+    }
+
+    #[test]
+    fn refuses_a_hole_whose_open_run_no_sum_of_sides_makes_without_spending_the_budget() {
+        let mut open = plate_without(32, (0, 0, 5, 5));
+        let mut placed = Vec::new();
+        let mut region = OpenCells {
+            open: &mut open,
+            width: 32,
+        };
+        let mut budget = 4096;
+        assert!(!tile_exactly(
+            &mut region,
+            &[SIXTEEN, LONG, DEEP],
+            &mut placed,
+            &mut budget
+        ));
+        assert_eq!(budget, 4096);
     }
 
     #[test]

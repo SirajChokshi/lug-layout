@@ -2295,7 +2295,6 @@ interface LiftedClick {
 }
 
 const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
-const REFILL_HEIGHT_KEYS = 4096;
 const THINNEST_PLATES = 1;
 
 function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
@@ -3714,7 +3713,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftRefill = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly refillTiles = new RefillTiles();
   private readonly refillPlateCache = new WeakMap<Placeable, RefillPlates>();
-  private readonly refillLoads = new Map<number, "loading" | "settled">();
+  private readonly refillLoads = new WeakMap<Placeable, "loading" | "settled">();
   private refillPending = false;
   private refillAwaited = false;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
@@ -7644,14 +7643,15 @@ export class Editor implements IEditor, IEditedWorld {
   private refillPlatesUnder(lifted: LiftedModels): RefillPlates | null {
     const first = lifted.modelAt(0);
     if (!first) return null;
-    const { colorId, layer, yPlates } = first.handle;
+    const { layer, yPlates } = first.handle;
     const { heightPlates } = first.placeable.cells;
+    const colour = this.plateColourOf(first.placeable);
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
       if (
         model?.placeable.parts.count !== 1 ||
         model.placeable.cells.heightPlates !== heightPlates ||
-        model.handle.colorId !== colorId ||
+        this.plateColourOf(model.placeable) !== colour ||
         model.handle.layer !== layer ||
         model.handle.yPlates !== yPlates
       ) {
@@ -7683,35 +7683,29 @@ export class Editor implements IEditor, IEditedWorld {
     plate: Placeable,
     catalog: ReadonlyArray<Placeable | null>,
   ): RefillPlates | null {
-    const colorId = plate.worldColor;
+    const colour = this.plateColourOf(plate);
     const { heightPlates } = plate.cells;
-    const key = colorId * REFILL_HEIGHT_KEYS + heightPlates;
     const placeables: Placeable[] = [];
-    const waiting: Placeable[] = [];
+    const starting: Placeable[] = [];
+    let loading = false;
     for (const placeable of catalog) {
       if (
-        placeable?.worldColor !== colorId ||
-        placeable.parts.count !== 1 ||
-        placeable.cells.heightPlates !== heightPlates
+        placeable?.parts.count !== 1 ||
+        placeable.cells.heightPlates !== heightPlates ||
+        this.plateColourOf(placeable) !== colour
       ) {
         continue;
       }
-      if (this.connectorTables.loaded(placeable)) placeables.push(placeable);
-      else waiting.push(placeable);
-    }
-    const loads = this.refillLoads.get(key);
-    if (waiting.length > 0 && loads !== "settled") {
-      if (loads === undefined) {
-        this.refillLoads.set(key, "loading");
-        void Promise.allSettled(
-          waiting.map((candidate) => this.connectorTables.load(candidate)),
-        ).then(() => {
-          this.refillLoads.set(key, "settled");
-          this.refillLoaded();
-        });
+      if (this.connectorTables.loaded(placeable)) {
+        placeables.push(placeable);
+        continue;
       }
-      return null;
+      const load = this.refillLoads.get(placeable);
+      if (load === undefined) starting.push(placeable);
+      loading ||= load !== "settled";
     }
+    if (starting.length > 0) this.loadRefillPlates(starting);
+    if (loading) return null;
     const plates = {
       catalogSize: catalog.length,
       placeables,
@@ -7719,6 +7713,18 @@ export class Editor implements IEditor, IEditedWorld {
     };
     this.refillPlateCache.set(plate, plates);
     return plates;
+  }
+
+  private loadRefillPlates(plates: ReadonlyArray<Placeable>): void {
+    for (const plate of plates) this.refillLoads.set(plate, "loading");
+    void Promise.allSettled(plates.map((plate) => this.connectorTables.load(plate))).then(() => {
+      for (const plate of plates) this.refillLoads.set(plate, "settled");
+      this.refillLoaded();
+    });
+  }
+
+  private plateColourOf(placeable: Placeable): number {
+    return this.catalog.colors().codeAt(placeable.parts.colorIndex[0] ?? 0);
   }
 
   private refillLoaded(): void {

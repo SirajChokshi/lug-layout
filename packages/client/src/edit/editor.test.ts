@@ -20358,6 +20358,72 @@ it("my own module on its own baseplate, held in a corner of a table plate, repla
 }, 120_000);
 
 const MY_LONG_MODULE_FILE = "my-long-module.ldr";
+const MY_LONG_MODULE_PARTS = [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3857.dat",
+  "1 15 -200 -24 -100 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 200 -24 100 1 0 0 0 1 0 0 0 1 3001.dat",
+];
+const BLACK_ROAD_PLATE = "ldraw:608p02@0";
+
+async function hoverThenClick(table: ModuleTable, item: string, x: number, z: number) {
+  const { editor, backend, frame } = table;
+  await chosen(editor, item);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const hint = shownHint(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  return hint;
+}
+
+it("a table plate from my own white plate file, with my 16 x 32 module held along one side, is refilled with a white 16 x 32 plate in its other half", async () => {
+  const table = await myModuleOverFourPlates();
+  const { editor, place } = table;
+  const white = await importUserFile(
+    editor,
+    "my-white-plate.ldr",
+    userRoadFile("my-white-plate.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const long = await importUserFile(
+    editor,
+    MY_LONG_MODULE_FILE,
+    userRoadFile(MY_LONG_MODULE_FILE, MY_LONG_MODULE_PARTS),
+  );
+  await place(white, 2000, 0);
+  const before = posesOf(editor);
+  const hint = await hoverThenClick(table, long, 2000, -160);
+
+  expect({ hint, placed: posesOf(editor) }).toEqual({
+    hint: "Magnetic · 0° · Click replaces 1 plate and lays 1 plate around it",
+    placed: [
+      ...before.filter((pose) => pose !== `${white} 2000,0 y0`),
+      `${long} 2000,-160 y0`,
+      "ldraw:3857@15 2000,160 y0",
+    ].toSorted(),
+  });
+}, 120_000);
+
+it("a black road plate with my module held in its corner lays no plates around it, though my own red 16 x 16 plate file would finish the hole", async () => {
+  const table = await myModuleOverFourPlates();
+  const { editor, module, place } = table;
+  const red = await importUserFile(
+    editor,
+    "my-red-quarter.ldr",
+    userRoadFile("my-red-quarter.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat"]),
+  );
+  await place(red, 4000, 0);
+  await place(BLACK_ROAD_PLATE, 3000, 0);
+  const before = posesOf(editor);
+  const hint = await hoverThenClick(table, module, 2840, -160);
+
+  expect({ hint, placed: posesOf(editor) }).toEqual({
+    hint: "Magnetic · 0° · Click replaces 1 plate",
+    placed: [
+      ...before.filter((pose) => pose !== `${BLACK_ROAD_PLATE} 3000,0 y0`),
+      `${module} 2840,-160 y0`,
+    ].toSorted(),
+  });
+}, 120_000);
 
 function turnedPosesOf(editor: IEditor) {
   const { refs, placements } = editor.dump();
@@ -20376,11 +20442,7 @@ it.each([1, 3])(
     const module = await importUserFile(
       editor,
       MY_LONG_MODULE_FILE,
-      userRoadFile(MY_LONG_MODULE_FILE, [
-        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3857.dat",
-        "1 15 -200 -24 -100 1 0 0 0 1 0 0 0 1 3001.dat",
-        "1 4 200 -24 100 1 0 0 0 1 0 0 0 1 3001.dat",
-      ]),
+      userRoadFile(MY_LONG_MODULE_FILE, MY_LONG_MODULE_PARTS),
     );
     const table = turnedPosesOf(editor);
     await chosen(editor, module);
