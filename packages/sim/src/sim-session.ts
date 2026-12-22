@@ -1,4 +1,4 @@
-import { NO_TRAIN } from "./blocks/block-keeper.ts";
+import { NO_TRAIN, SWITCH_AHEAD, SWITCH_BEHIND, SWITCH_FREE } from "./blocks/block-keeper.ts";
 import type { BlockTopology } from "./blocks/block-map.ts";
 import { VEHICLE_POSE_FLOATS, type SimTrack } from "@brr/domain";
 import {
@@ -69,7 +69,9 @@ export interface SimFrameLayout {
   readonly trainHeldStart: number;
   readonly switchHeldStart: number;
   readonly trainEndAheadStart: number;
-  readonly switchAheadStart: number;
+  readonly switchHoldStart: number;
+  readonly switchHoldAhead: number;
+  readonly switchHoldBehind: number;
   readonly floats: number;
 }
 
@@ -93,7 +95,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const trainHeldStart = trainBlockedStart + trains;
   const switchHeldStart = trainHeldStart + trains;
   const trainEndAheadStart = switchHeldStart + switches;
-  const switchAheadStart = trainEndAheadStart + trains;
+  const switchHoldStart = trainEndAheadStart + trains;
   return {
     poseFloatsPerVehicle: POSE_FLOATS_PER_VEHICLE,
     vehicles,
@@ -119,8 +121,10 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     trainHeldStart,
     switchHeldStart,
     trainEndAheadStart,
-    switchAheadStart,
-    floats: switchAheadStart + switches,
+    switchHoldStart,
+    switchHoldAhead: SWITCH_AHEAD,
+    switchHoldBehind: SWITCH_BEHIND,
+    floats: switchHoldStart + switches,
   };
 }
 
@@ -157,7 +161,7 @@ export class SimSession {
     for (let s = 0; s < layout.switches; s++) {
       out[layout.switchStart + s] = sim.switchStates[s] ?? 0;
       out[layout.switchHeldStart + s] = keeper ? keeper.switchHolder(s) + 1 : NOT_HELD;
-      out[layout.switchAheadStart + s] = keeper?.switchAhead(s, sim) ? 1 : 0;
+      out[layout.switchHoldStart + s] = keeper ? keeper.switchHold(s, sim) : SWITCH_FREE;
     }
     for (let t = 0; t < layout.trains; t++) {
       out[layout.arrivalsStart + t] = keeper?.arrivals[t] ?? 0;

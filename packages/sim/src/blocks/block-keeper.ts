@@ -4,6 +4,11 @@ import type { RoutePlanner } from "../routing/route-planner.ts";
 import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
 export const NO_TRAIN = -1;
+export const SWITCH_FREE = 0;
+export const SWITCH_ON = 1;
+export const SWITCH_AHEAD = 2;
+export const SWITCH_BEHIND = 3;
+export type SwitchHold = 0 | 1 | 2 | 3;
 export const BLOCK_CLEARANCE_LDU = STUD_LDU;
 const ARRIVAL_WINDOW_LDU = STUD_LDU;
 
@@ -195,22 +200,33 @@ export class BlockKeeper {
     return this.placementOwner[placement] ?? NO_TRAIN;
   }
 
-  switchAhead(switchId: number, trains: KeeperTrainBodies): boolean {
+  switchHold(switchId: number, trains: KeeperTrainBodies): SwitchHold {
     const holder = this.switchHolder(switchId);
-    if (holder === NO_TRAIN) return false;
-    const end = this.blocks.graph.switchEnd[switchId] ?? 0;
-    const placement = this.blocks.graph.endPlacement[end] ?? 0;
-    const sFront =
-      (this.ringStartS[this.frontSlot(holder)] ?? 0) + (trains.trainOffset[holder] ?? 0);
+    if (holder === NO_TRAIN) return SWITCH_FREE;
+    const { graph, edgeLengthLdu } = this.blocks;
+    const placement = graph.endPlacement[graph.switchEnd[switchId] ?? 0] ?? 0;
     const next = this.ringNext[holder] ?? 0;
-    let ahead = false;
+    const frontEdge = trains.trainEdge[holder] ?? 0;
+    let front = this.frontSeq[holder] ?? 0;
+    while (front + 1 < next && this.ringEdge[this.slot(holder, front)] !== frontEdge) front++;
+    const sFront =
+      (this.ringStartS[this.slot(holder, front)] ?? 0) + (trains.trainOffset[holder] ?? 0);
+    trains.solveBody(holder);
+    const sTail = sFront - (trains.trainBodyLength[holder] ?? 0);
+    let hold: SwitchHold = SWITCH_AHEAD;
     for (let seq = this.ringHead[holder] ?? 0; seq < next; seq++) {
       const at = this.slot(holder, seq);
-      if (this.placementOf(this.ringEdge[at] ?? 0) !== placement) continue;
-      if ((this.ringStartS[at] ?? 0) < sFront) return false;
-      ahead = true;
+      const edge = this.ringEdge[at] ?? 0;
+      if (this.placementOf(edge) !== placement) continue;
+      const start = this.ringStartS[at] ?? 0;
+      const end = start + (edgeLengthLdu[edge] ?? 0);
+      if (end <= sTail) {
+        if (hold === SWITCH_AHEAD) hold = SWITCH_BEHIND;
+        continue;
+      }
+      if (start <= sFront) return SWITCH_ON;
     }
-    return ahead;
+    return hold;
   }
 
   canThrow(switchId: number): boolean {

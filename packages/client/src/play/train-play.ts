@@ -46,12 +46,25 @@ export interface SwitchLock {
   readonly notice: string;
 }
 
-function switchLock(label: string, holder: string | null, ahead: boolean): SwitchLock | null {
+function switchLock(
+  label: string,
+  holder: string | null,
+  hold: number,
+  reversed: boolean,
+  layout: SimFrameLayout,
+): SwitchLock | null {
   if (holder === null) return null;
-  const where = ahead ? `${holder} is about to reach it` : `${holder} is on it`;
-  const unlock = ahead
-    ? `Back ${holder} away to unlock it`
-    : `Drive ${holder} off this switch to unlock it`;
+  const onward = reversed ? "Back" : "Forward";
+  const away = reversed ? "Forward" : "Back";
+  let where = `${holder} is on it`;
+  let unlock = `Drive ${holder} off this switch to unlock it`;
+  if (hold === layout.switchHoldAhead) {
+    where = `${holder} is about to reach it`;
+    unlock = `Use ${away} to move ${holder} away and unlock it`;
+  } else if (hold === layout.switchHoldBehind) {
+    where = `${holder} has only just left it`;
+    unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
+  }
   return {
     why: `Locked: ${where}`,
     unlock,
@@ -547,11 +560,25 @@ export class TrainPlay implements ITrainPlay {
   private lockedNotice(index: number, label: string): string {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
-    const holder =
-      frame && layout ? this.heldByLabel(frame.data[layout.switchHeldStart + index]) : null;
-    const ahead =
-      frame !== null && layout !== null && (frame.data[layout.switchAheadStart + index] ?? 0) === 1;
-    return switchLock(label, holder, ahead)?.notice ?? `${label} is locked`;
+    const lock = frame && layout ? this.lockOf(frame.data, layout, index, label) : null;
+    return lock?.notice ?? `${label} is locked`;
+  }
+
+  private lockOf(
+    data: Float64Array,
+    layout: SimFrameLayout,
+    index: number,
+    label: string,
+  ): SwitchLock | null {
+    const held = data[layout.switchHeldStart + index];
+    const reversed = held !== undefined && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+    return switchLock(
+      label,
+      this.heldByLabel(held),
+      data[layout.switchHoldStart + index] ?? 0,
+      reversed,
+      layout,
+    );
   }
 
   private heldByLabel(held: number | undefined): string | null {
@@ -806,10 +833,9 @@ export class TrainPlay implements ITrainPlay {
     });
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
     const held = data.subarray(layout.switchHeldStart, layout.switchHeldStart + layout.switches);
-    const ahead = data.subarray(layout.switchAheadStart, layout.switchAheadStart + layout.switches);
     this.releaseFreedSwitch(held);
-    const switches = this.switchesChanged(states, held, ahead)
-      ? this.switchViews(states, held, ahead)
+    const switches = this.switchesChanged(states, data, layout)
+      ? this.switchViews(states, data, layout)
       : this.state.switches;
     const driven = trains[this.state.driven];
     const previousLock = this.lockNotice;
@@ -860,8 +886,8 @@ export class TrainPlay implements ITrainPlay {
 
   private switchesChanged(
     states: ArrayLike<number>,
-    held: ArrayLike<number>,
-    ahead: ArrayLike<number>,
+    data: Float64Array,
+    layout: SimFrameLayout,
   ): boolean {
     let changed = false;
     for (let s = 0; s < this.state.switches.length; s++) {
@@ -874,8 +900,7 @@ export class TrainPlay implements ITrainPlay {
         changed = true;
       }
       if (
-        view.lock?.notice !==
-          switchLock(view.label, this.heldByLabel(held[s]), (ahead[s] ?? 0) === 1)?.notice ||
+        view.lock?.notice !== this.lockOf(data, layout, s, view.label)?.notice ||
         view.refused !== (s === this.refusedSwitch) ||
         view.setByTrain !== (this.setByTrain[s] === 1)
       ) {
@@ -887,17 +912,14 @@ export class TrainPlay implements ITrainPlay {
 
   private switchViews(
     states: ArrayLike<number>,
-    held: ArrayLike<number> | null,
-    ahead: ArrayLike<number> | null,
+    data: Float64Array | null,
+    layout: SimFrameLayout | null,
   ): PlaySwitchView[] {
     return (this.rails?.sites ?? []).map((site, index) => ({
       index,
       label: site.label,
       diverging: (states[index] ?? STRAIGHT) === DIVERGING,
-      lock:
-        held === null
-          ? null
-          : switchLock(site.label, this.heldByLabel(held[index]), (ahead?.[index] ?? 0) === 1),
+      lock: data === null || layout === null ? null : this.lockOf(data, layout, index, site.label),
       refused: index === this.refusedSwitch,
       setByTrain: this.setByTrain[index] === 1,
       x: site.x,

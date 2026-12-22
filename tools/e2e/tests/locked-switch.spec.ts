@@ -105,10 +105,10 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await lever.locator(".switch-lever-base").click();
   await expect(callout).toHaveText([
     `Locked: ${WAGONS} is about to reach it`,
-    `Back ${WAGONS} away to unlock it`,
+    `Use Back to move ${WAGONS} away and unlock it`,
   ]);
   await expect(panel.locator(".play-error")).toHaveText(
-    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Back ${WAGONS} away to unlock it.`,
+    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
   );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
