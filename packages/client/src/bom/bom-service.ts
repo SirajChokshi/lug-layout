@@ -98,10 +98,14 @@ export interface LeftOutLine {
   readonly quantity: number;
 }
 
+export function leftOutKey({ layout, name, reason }: LeftOutPiece): string {
+  return JSON.stringify([layout, name, reason]);
+}
+
 export function groupedLeftOut(pieces: Iterable<LeftOutPiece>): ReadonlyArray<LeftOutLine> {
   const lines = new Map<string, LeftOutLine>();
   for (const { layout, name, reason } of pieces) {
-    const key = JSON.stringify([layout, name, reason]);
+    const key = leftOutKey({ layout, name, reason });
     const known = lines.get(key);
     lines.set(key, { layout, name, reason, quantity: (known?.quantity ?? 0) + 1 });
   }

@@ -6176,7 +6176,9 @@ export class Editor implements IEditor, IEditedWorld {
         : {
             ...layout,
             leftOut: groupedLeftOut(
-              omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+              omitted.map(({ name, reason, x, z }) =>
+                leftOutRecord(file.name, name, reason, { x, z }),
+              ),
             ),
           };
     const [frame] = members;

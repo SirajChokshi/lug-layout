@@ -18,7 +18,6 @@ import {
 import {
   blueBrickAreaBeyondReach,
   blueBrickAreaInRange,
-  blueBrickAreaPastReach,
   blueBrickCentre,
   blueBrickDecimalInRange,
   blueBrickNotes,
@@ -73,7 +72,6 @@ export interface BlueBrickSite {
   readonly x: number;
   readonly z: number;
   readonly beyondReach: boolean;
-  readonly pastReach: boolean;
   readonly drawnAs: string;
 }
 
@@ -187,7 +185,6 @@ function sortedBricks(
         entry,
         ...blueBrickCentre(brick.area),
         beyondReach: blueBrickAreaBeyondReach(brick.area),
-        pastReach: blueBrickAreaPastReach(brick.area),
         drawnAs: `brick ${brickIndex + 1} on layer "${layer.name}"`,
       });
       if (outcome.kind === "model") parts.push({ brick: at, entry });

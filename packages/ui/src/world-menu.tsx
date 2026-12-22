@@ -4,6 +4,7 @@ import {
   replaceOfferText,
   type IEditor,
   type IOutcomes,
+  leftOutKey,
   type LeftOutLine,
   type ModelImportView,
   type ReportedOutcome,
@@ -62,7 +63,7 @@ function LeftOutReport({
               {plural(count, "piece", "pieces")}, not drawn, checked or counted
               <ul>
                 {pieces.map((piece) => (
-                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
+                  <li key={leftOutKey(piece)} data-piece={piece.name}>
                     {piece.quantity}×{" "}
                     {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
                     {piece.reason}

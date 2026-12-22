@@ -12,6 +12,7 @@ import {
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  leftOutKey,
   type LeftOutLine,
   type PartNames,
   type PlacementRegion,
@@ -302,7 +303,7 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
       </p>
       <ul>
         {lines.map((line) => (
-          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
+          <li key={leftOutKey(line)} data-piece={line.name}>
             {integer.format(line.quantity)}× {line.name} from {line.layout}: {line.reason}
           </li>
         ))}

@@ -714,6 +714,7 @@ export type {
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { leftOutKey } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
