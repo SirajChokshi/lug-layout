@@ -54,6 +54,10 @@ test("once a parts budget is loaded, library parts, track and an imported custom
   await expect(baseplate).toHaveText("2 left");
   await expect(cottage).toHaveText("All owned");
 
+  const sets = palette.locator('.palette-item-row [data-item^="omr:"]');
+  await expect(sets.first()).toBeVisible();
+  await expect(palette.locator('[data-library-budget^="omr:"]')).toHaveCount(await sets.count());
+
   await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
   await expect(baseplate).toHaveText("1 left");
   await expect(cottage).toHaveText("All owned");

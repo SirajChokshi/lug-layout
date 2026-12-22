@@ -56,6 +56,9 @@ function cachedBudget(budget: LibraryBudget, cache: ItemPartsCache): LibraryBudg
       if (cached) return cached;
       const loading = budget.itemParts(itemId).catch(() => null);
       known.set(itemId, loading);
+      void loading.then((lines) => {
+        if (lines === null) known.delete(itemId);
+      });
       return loading;
     },
   };

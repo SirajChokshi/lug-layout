@@ -11660,14 +11660,16 @@ export class Editor implements IEditor, IEditedWorld {
   async itemParts(itemId: string): Promise<ItemParts | null> {
     const colors = this.bundleColors;
     if (!colors) return null;
-    const counter = new BomCounter(
-      this.catalog.parts().map((part) => part.id),
-      colors.map((color) => color.code),
-    );
+    const newCounter = () =>
+      new BomCounter(
+        this.catalog.parts().map((part) => part.id),
+        colors.map((color) => color.code),
+      );
     const refId = this.catalog.itemRefId(itemId);
     if (refId !== null) {
       const placeable = await this.catalog.load(refId).catch(() => null);
       if (!placeable) return null;
+      const counter = newCounter();
       this.addPlaceableParts(counter, placeable);
       const model = { ...placeable, shortName: this.catalog.shortName(placeable) };
       return {
@@ -11687,6 +11689,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const instances = this.tracks.itemInstances(itemId);
     if (!instances) return null;
+    const counter = newCounter();
     const codes = this.catalog.colors();
     for (let i = 0; i < instances.count; i++) {
       counter.add(instances.partIndex[i] ?? 0, codes.codeAt(instances.colorIndex[i] ?? 0), 1);
