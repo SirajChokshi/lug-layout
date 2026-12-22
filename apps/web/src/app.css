@@ -3874,3 +3874,17 @@ footer a {
   gap: var(--space-2);
   align-items: center;
 }
+
+.builder-inventory-lots {
+  flex-basis: 100%;
+  max-height: calc(var(--space-8) * 4);
+  overflow-y: auto;
+  display: block;
+  border-collapse: collapse;
+}
+
+.builder-inventory-lots th,
+.builder-inventory-lots td {
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}

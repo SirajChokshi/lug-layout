@@ -153,6 +153,35 @@ function exportName(builder: ContributorRecordV2): string {
   return `${stem || "builder"}.inventory.csv`;
 }
 
+function InventoryLots({
+  view,
+  builder,
+}: {
+  readonly view: InventoryView;
+  readonly builder: string;
+}) {
+  return (
+    <table className="builder-inventory-lots" aria-label={`Parts ${builder} brings`}>
+      <thead>
+        <tr>
+          <th>Part</th>
+          <th>Colour</th>
+          <th>Brings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {view.owned.parts.map((lot) => (
+          <tr key={`${lot.part} ${lot.color}`}>
+            <td>{lot.part}</td>
+            <td>{lot.color}</td>
+            <td>{lot.quantity}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 interface BuilderInventoryProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
@@ -234,6 +263,7 @@ function BuilderInventory({
           </button>
         </>
       )}
+      {view && view.owned.parts.length > 0 && <InventoryLots view={view} builder={builder.name} />}
       {view && view.owned.rejected.length > 0 && (
         <p role="status">
           {`${view.owned.rejected.length} ${view.owned.rejected.length === 1 ? "row" : "rows"} of ${view.name} couldn't be read.`}
