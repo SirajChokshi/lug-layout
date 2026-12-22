@@ -35,8 +35,10 @@ import {
   rot90Cos,
   rot90Sin,
 } from "@brr/math";
+import { studPartsOf } from "../scene/stud-stream.ts";
 import {
   INSTANCE_MATRIX_FLOATS,
+  STUD_OF_UNOWNED_PART,
   type ChunkInstances,
   type FarModelPlacement,
   type IPlanSceneBackend,
@@ -1981,7 +1983,13 @@ export class PlacedChunks {
         const i = selectedStuds[slot] ?? 0;
         studs.primitiveIndex[slot] = placedStuds.primitiveIndex[i] ?? 0;
         studs.colorIndex[slot] = placedStuds.colorIndex[i] ?? 0;
-        studOwners[slot] = owner;
+        const studPart = studPartsOf(placedStuds)?.[i];
+        studOwners[slot] =
+          owner !== 0
+            ? owner
+            : studPart === undefined
+              ? 0
+              : (STUD_OF_UNOWNED_PART | studPart) >>> 0;
       }
     }
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;

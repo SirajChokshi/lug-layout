@@ -1631,6 +1631,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ownerChunks = new Map<number, Set<number>>();
   private readonly partOwners = new Map<number, Set<number>>();
   private readonly missingFarModels = new Set<number>();
+  private readonly retieredRecords: ChunkRecord[] = [];
 
   private pending(part: number, level: PaletteLevel): boolean {
     return (level === "far" ? this.farPending : this.detailedPending).has(part);
@@ -1829,14 +1830,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private maskStandIns(record: ChunkRecord): void {
-    if (this.renderer === undefined || record.storage === null || record.needsRebuild) return;
+    if (this.renderer === undefined || record.storage === null || this.meshesWait()) return;
     const page = record.page;
     const waiting = this.waitingOwners;
     const rows = record.rows.meshes;
     let anyHidden = false;
     for (let n = 0; n < page.instanceCount && !anyHidden; n++) {
       const owner = page.owners[n] ?? 0;
-      anyHidden = owner !== 0 && this.studWaits(owner);
+      anyHidden = owner !== 0 && this.studWaits(record, owner);
     }
     if (anyHidden) {
       if (record.maskedMatrices?.length !== page.matrices.length) {
@@ -1885,10 +1886,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  private studWaits(owner: number): boolean {
-    if (owner >= STUD_OF_UNOWNED_PART)
-      return this.pending(owner - STUD_OF_UNOWNED_PART, "detailed");
-    return this.waitingOwners.has(owner);
+  private studWaits(record: ChunkRecord, owner: number): boolean {
+    if (owner < STUD_OF_UNOWNED_PART) return this.waitingOwners.has(owner);
+    const part = owner - STUD_OF_UNOWNED_PART;
+    const tier = record.tier;
+    if (!record.tiered || tier === TIER_NEAR || tier === TIER_UNSET) {
+      return this.pending(part, "detailed");
+    }
+    if (this.pending(part, "far")) return true;
+    const far = this.farLevel.parts[part]?.source;
+    if (far !== undefined && far.mesh.positions.length > 0) return false;
+    return this.pending(part, "detailed");
   }
 
   private maskStuds(record: ChunkRecord, mesh: StudMesh, from: number, count: number): void {
@@ -1899,7 +1907,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const stud = from + i;
       const original = page.studBasisAndColorIndex[stud] ?? 0;
       const owner = page.owners[page.partCount + stud] ?? 0;
-      if (owner === 0 || !this.studWaits(owner)) {
+      if (owner === 0 || !this.studWaits(record, owner)) {
         basis[i] = original;
         continue;
       }
@@ -4292,6 +4300,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (tier !== record.tier) {
         this.staleShadows();
         this.chunkTiersChanged(record);
+        this.retieredRecords.push(record);
         if (record.needsRebuild) {
           this.rebuildKeys.push(record.key);
           continue;
@@ -4306,6 +4315,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record) this.placeChunk(key, record.page);
     }
     this.rebuildKeys.length = 0;
+    for (const record of this.retieredRecords) this.maskStandIns(record);
+    this.retieredRecords.length = 0;
     this.settleOwners();
   }
 

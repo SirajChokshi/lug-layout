@@ -938,6 +938,8 @@ describe("the plan scene", () => {
       drawnParts: drawnParts(),
       sameGlyph: standIns()[0]?.geometry === glyphGeometry,
     };
+    const record = backend["chunks"].get(0);
+    if (record) record.needsRebuild = true;
     backend.settleMissingMesh(2, "detailed");
     const stillWaiting = backend.plan.prepareStandIns();
     backend.plan.prepareStandIns();
