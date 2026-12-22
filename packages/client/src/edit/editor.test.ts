@@ -45632,7 +45632,7 @@ async function haltBesideLaid(
   editor.chooseItem(null);
   const [west] = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu);
   if (!west) throw new Error("my-wide-halt.ldr carries no track");
-  editor.undo();
+  editor.undo(0);
   const line = west.zLdu - HALT_AWAY;
   const laidEast = west.xLdu - gapStraights * 2 * HALT_HALF;
   editor.chooseItem(laid);

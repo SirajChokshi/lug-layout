@@ -24,6 +24,7 @@ import {
 } from "./placement-hover.ts";
 import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { mixedRailText } from "./mixed-rails.ts";
+import type { RailMismatch } from "./track-drag.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -86,6 +87,7 @@ type PlacementGestureView =
       readonly placement: PlacementHover | null;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
+      readonly mixedRails?: RailMismatch | null;
     }
   | { readonly kind: "train"; readonly refusal: string | null };
 
@@ -183,7 +185,7 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
   const mode = chosenMode(view);
   const plan = groupPlan(group);
   const placement = groupPlacement(group);
-  const mixed = group.kind === "train" ? null : group.mixedRails;
+  const mixed = group.kind === "train" ? null : (group.mixedRails ?? null);
   if (placement) {
     const hover = { refusal: group.refusal, placement };
     const placed = placementTone(hover);
