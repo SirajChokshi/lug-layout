@@ -49,12 +49,6 @@ import {
 import {
   GROUND_CENTRELINE_SRGB,
   RAISED_TRACK_MIN_LDU,
-  SUPPORT_FLOATS,
-  SUPPORT_MAX_X,
-  SUPPORT_MAX_Z,
-  SUPPORT_MIN_X,
-  SUPPORT_MIN_Z,
-  SUPPORT_Y,
 } from "../plan-track-levels.ts";
 import {
   COLOR_CHANNELS,
@@ -77,8 +71,6 @@ import {
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
-  DECK_EDGE_OUTWARD,
-  DECK_STROKE_CENTRED,
   TrackLevelScale,
   deckFillMaterial,
   deckStrokeMaterial,
@@ -124,15 +116,9 @@ const LINE_RENDER_ORDER = 2;
 const DECK_FILL_RENDER_ORDER = 0;
 const DECK_HALO_RENDER_ORDER = 0.25;
 const DECK_INK_RENDER_ORDER = 0.5;
-const SUPPORT_HALO_RENDER_ORDER = 1.25;
-const SUPPORT_INK_RENDER_ORDER = 1.5;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
-const SUPPORT_INK_COLOR = 0x1e1e1e;
 const DECK_HALO_EXTRA_PX = 2;
-const SUPPORT_INK_HALF_PX = 1;
-const SUPPORT_HALO_EXTRA_PX = 1.5;
-const SUPPORT_STROKES = 6;
 const SEGMENT_FLOATS = 4;
 const RGB = 3;
 const COLUMN_Y_X = 4;
@@ -440,21 +426,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     true,
   );
   private readonly deckInk = deckStrokeMaterial(0, null, this.lduPerPx.x, true);
-  private readonly supportHalo = deckStrokeMaterial(
-    SUPPORT_HALO_EXTRA_PX,
-    linearColor(DECK_HALO_COLOR),
-    this.lduPerPx.x,
-    true,
-  );
-  private readonly supportInk = deckStrokeMaterial(
-    0,
-    linearColor(SUPPORT_INK_COLOR),
-    this.lduPerPx.x,
-    true,
-  );
-  private readonly supportGroup = new Group();
-  private supportAnchorX = 0;
-  private supportAnchorZ = 0;
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
@@ -497,9 +468,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.overlays.matrixAutoUpdate = false;
     this.overlays.add(this.markerGroup, this.held.group);
     this.root.add(this.overlays);
-    this.supportGroup.matrixAutoUpdate = false;
-    this.supportGroup.visible = false;
-    this.root.add(this.supportGroup);
   }
 
   showOverlays(shown: boolean): void {
@@ -591,51 +559,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
-  setTrackSupports(supports: Float64Array): void {
-    disposeChildren(this.supportGroup);
-    this.source.changed();
-    const count = supports.length / SUPPORT_FLOATS;
-    if (count === 0) return;
-    const anchorX = chunkOf(supports[SUPPORT_MIN_X] ?? 0) * CHUNK_LDU;
-    const anchorZ = chunkOf(supports[SUPPORT_MIN_Z] ?? 0) * CHUNK_LDU;
-    const from = new Float32Array(count * SUPPORT_STROKES * VEC4);
-    const to = new Float32Array(count * SUPPORT_STROKES * VEC4);
-    let at = 0;
-    const stroke = (ax: number, az: number, bx: number, bz: number, y: number): void => {
-      from[at] = ax;
-      from[at + 1] = y;
-      from[at + 2] = az;
-      from[at + 3] = SUPPORT_INK_HALF_PX;
-      to[at] = bx;
-      to[at + 1] = y;
-      to[at + 2] = bz;
-      to[at + 3] = DECK_STROKE_CENTRED;
-      at += VEC4;
-    };
-    for (let s = 0; s < count; s++) {
-      const o = s * SUPPORT_FLOATS;
-      const minX = (supports[o + SUPPORT_MIN_X] ?? 0) - anchorX;
-      const minZ = (supports[o + SUPPORT_MIN_Z] ?? 0) - anchorZ;
-      const maxX = (supports[o + SUPPORT_MAX_X] ?? 0) - anchorX;
-      const maxZ = (supports[o + SUPPORT_MAX_Z] ?? 0) - anchorZ;
-      const y = supports[o + SUPPORT_Y] ?? 0;
-      stroke(minX, minZ, maxX, minZ, y);
-      stroke(maxX, minZ, maxX, maxZ, y);
-      stroke(maxX, maxZ, minX, maxZ, y);
-      stroke(minX, maxZ, minX, minZ, y);
-      stroke(minX, minZ, maxX, maxZ, y);
-      stroke(minX, maxZ, maxX, minZ, y);
-    }
-    const geometry = instancedQuad(count * SUPPORT_STROKES, { deckFrom: from, deckTo: to });
-    this.supportGroup.add(
-      strokeMesh(geometry, this.supportHalo, SUPPORT_HALO_RENDER_ORDER),
-      strokeMesh(geometry, this.supportInk, SUPPORT_INK_RENDER_ORDER),
-    );
-    this.supportAnchorX = anchorX;
-    this.supportAnchorZ = anchorZ;
-    this.placeGroup(this.supportGroup, anchorX, anchorZ);
-  }
-
   setSprite(id: number, sprite: PlanSprite): void {
     this.unpacked.push([id, sprite]);
     this.source.changed();
@@ -702,7 +625,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (const batch of this.batches.values())
       this.placeGroup(batch.group, batch.originX, batch.originZ);
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
-    this.placeGroup(this.supportGroup, this.supportAnchorX, this.supportAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
   }
 
@@ -721,7 +643,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const detail = detailAt(scale);
     if (detail === this.detail) return;
     this.detail = detail;
-    this.supportGroup.visible = detail !== NO_DETAIL;
     for (const batch of this.batches.values()) {
       for (const child of batch.group.children) {
         if (child instanceof Mesh || child instanceof LineSegments) {
@@ -1239,7 +1160,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         (e[m + 6] ?? 0) * y +
         (e[m + 10] ?? 0) * bz +
         (e[m + 14] ?? 0);
-      to[at + 3] = DECK_EDGE_OUTWARD;
       const height = bottomAt(page, part, bottomY, (ax + bx) / 2, (az + bz) / 2);
       from[at + 3] = this.levels.inkWidthAt(height) / 2;
       this.levels.inkAt(height, ink, at);

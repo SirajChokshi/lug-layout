@@ -37,5 +37,4 @@ export interface IPlanSceneBackend {
   setPartLines(partIndex: number, lines: PlanPartLines): void;
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void;
   setTrackLevels(heightsLdu: Float64Array): void;
-  setTrackSupports(supports: Float64Array): void;
 }

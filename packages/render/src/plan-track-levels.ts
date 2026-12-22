@@ -1,12 +1,6 @@
 import { PLATE_LDU } from "@brr/math";
 
 export const RAISED_TRACK_MIN_LDU = PLATE_LDU / 2;
-export const SUPPORT_FLOATS = 5;
-export const SUPPORT_MIN_X = 0;
-export const SUPPORT_MIN_Z = 1;
-export const SUPPORT_MAX_X = 2;
-export const SUPPORT_MAX_Z = 3;
-export const SUPPORT_Y = 4;
 export const GROUND_CENTRELINE_SRGB = 0xd96c1f;
 
 const FILL_STOPS_SRGB = [0xd3efe9, 0xcad8f6, 0xd8c6f0] as const;

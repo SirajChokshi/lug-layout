@@ -136,7 +136,6 @@ export interface ITrackWorld extends PlanTrackSource {
   loadSupport(): Promise<void> | null;
   support(): TrackSupport | null;
   drawing(): TrackDrawing | null;
-  placedModels(): PlacedModels;
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
@@ -313,10 +312,6 @@ export class TrackWorld implements ITrackWorld {
 
   drawing(): TrackDrawing | null {
     return this.track;
-  }
-
-  placedModels(): PlacedModels {
-    return this.placed;
   }
 
   pieceCatalog(): TrackCatalog["pieces"] {

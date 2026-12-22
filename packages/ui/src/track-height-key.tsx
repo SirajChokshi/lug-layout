@@ -58,20 +58,6 @@ export function TrackHeightKey({ view }: { readonly view: TrackHeightKeyView }) 
           </span>
           <span>On the table</span>
         </li>
-        {view.supports > 0 && (
-          <li data-supports={view.supports}>
-            <svg
-              className="height-key-swatch height-key-support"
-              viewBox="0 0 20 12"
-              aria-hidden="true"
-            >
-              <rect x="4" y="1" width="12" height="10" />
-              <line x1="4" y1="1" x2="16" y2="11" />
-              <line x1="4" y1="11" x2="16" y2="1" />
-            </svg>
-            <span>Support under raised track</span>
-          </li>
-        )}
       </ul>
     </section>
   );

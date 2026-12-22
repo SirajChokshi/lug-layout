@@ -87,12 +87,6 @@ export type { TrackLevelTone } from "./plan-track-levels.ts";
 export {
   GROUND_CENTRELINE_SRGB,
   RAISED_TRACK_MIN_LDU,
-  SUPPORT_FLOATS,
-  SUPPORT_MAX_X,
-  SUPPORT_MAX_Z,
-  SUPPORT_MIN_X,
-  SUPPORT_MIN_Z,
-  SUPPORT_Y,
   srgbHex,
   trackLevelTone,
   trackRampFootTone,

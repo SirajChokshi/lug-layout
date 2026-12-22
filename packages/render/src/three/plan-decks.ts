@@ -1,10 +1,8 @@
 import { Color, DoubleSide, MeshBasicNodeMaterial, type Node } from "three/webgpu";
-import { attribute, float, mix, normalize, positionGeometry, varying, vec2, vec3 } from "three/tsl";
+import { attribute, mix, normalize, positionGeometry, varying, vec2, vec3 } from "three/tsl";
 import { trackLevelTone, trackRampFootTone, type TrackLevelTone } from "../plan-track-levels.ts";
 
 const RGB = 3;
-export const DECK_EDGE_OUTWARD = 1;
-export const DECK_STROKE_CENTRED = 0;
 
 function sameHeights(a: Float64Array, b: Float64Array): boolean {
   if (a.length !== b.length) return false;
@@ -111,14 +109,8 @@ export function deckStrokeMaterial(
   const to = attribute("deckTo", "vec4");
   const along = normalize(to.xz.sub(from.xz));
   const across = vec2(along.y.negate(), along.x);
-  const half = from.w.add(extraHalfWidthPx).mul(lduPerPx);
   const outerEdge = from.w.mul(2).add(extraHalfWidthPx).mul(lduPerPx);
-  const cap = half.mul(to.w.oneMinus());
-  const inner = mix(half.negate(), float(0), to.w);
-  const outer = mix(half, outerEdge, to.w);
-  const point = mix(from.xz.sub(along.mul(cap)), to.xz.add(along.mul(cap)), corner.x).add(
-    across.mul(mix(inner, outer, corner.y)),
-  );
+  const point = mix(from.xz, to.xz, corner.x).add(across.mul(outerEdge.mul(corner.y)));
   material.positionNode = vec3(point.x, mix(from.y, to.y, corner.x), point.y);
   material.colorNode = color ?? varying(attribute("deckInk", "vec4").xyz);
   return material;

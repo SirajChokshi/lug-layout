@@ -15,7 +15,6 @@ import { PLAN_POSE_FLOATS, type PlanInstances, type PlanPartLines } from "../pla
 import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
-import { DECK_EDGE_OUTWARD } from "./plan-decks.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -218,7 +217,6 @@ function shadedTrack(backend: ThreeSceneBackend) {
       from[s * 4 + 2],
       to[s * 4],
       to[s * 4 + 2],
-      to[s * 4 + 3],
     ]),
   };
 }
@@ -451,10 +449,10 @@ describe("the plan scene", () => {
       groundCentre: { positions: [0, DECK_TOP_LDU, 0, 20, DECK_TOP_LDU, 0], color: ground },
       raisedCentreColors: [...low.ink, ...low.ink, ...high.ink, ...high.ink],
       edges: [
-        [0, LOW_DECK_LDU + DECK_TOP_LDU, 105, 20, 105, DECK_EDGE_OUTWARD],
-        [20, LOW_DECK_LDU + DECK_TOP_LDU, 95, 0, 95, DECK_EDGE_OUTWARD],
-        [0, HIGH_DECK_LDU + DECK_TOP_LDU, 205, 20, 205, DECK_EDGE_OUTWARD],
-        [20, HIGH_DECK_LDU + DECK_TOP_LDU, 195, 0, 195, DECK_EDGE_OUTWARD],
+        [0, LOW_DECK_LDU + DECK_TOP_LDU, 105, 20, 105],
+        [20, LOW_DECK_LDU + DECK_TOP_LDU, 95, 0, 95],
+        [0, HIGH_DECK_LDU + DECK_TOP_LDU, 205, 20, 205],
+        [20, HIGH_DECK_LDU + DECK_TOP_LDU, 195, 0, 195],
       ],
     });
     const foot = new Color(trackRampFootTone().fillSrgb);
@@ -467,47 +465,6 @@ describe("the plan scene", () => {
     ]);
   });
 
-  it("marks each support under raised track with a box and its diagonals, at the height of the deck it carries, once outlines show", () => {
-    const backend = backendWithPalette();
-    const minX = CHUNK_LDU + 20;
-    backend.plan.setTrackSupports(Float64Array.of(minX, 40, minX + 40, 120, HIGH_DECK_LDU));
-    const supports = backend.plan.root.children[1];
-    backend.plan.prepare(planScale(1, 1));
-    const hiddenWhileSmall = supports?.visible;
-    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
-    const [halo] = (supports?.children ?? []) as Mesh[];
-    const geometry = halo?.geometry as InstancedBufferGeometry | undefined;
-    const from = Array.from(geometry?.getAttribute("deckFrom").array ?? []);
-    const to = Array.from(geometry?.getAttribute("deckTo").array ?? []);
-    const strokes = Array.from({ length: geometry?.instanceCount ?? 0 }, (_, s) => [
-      from[s * 4],
-      from[s * 4 + 2],
-      to[s * 4],
-      to[s * 4 + 2],
-      from[s * 4 + 1],
-    ]);
-
-    expect({
-      hiddenWhileSmall,
-      shown: supports?.visible,
-      draws: supports?.children.length,
-      anchoredAt: supports?.position.x,
-      strokes,
-    }).toEqual({
-      hiddenWhileSmall: false,
-      shown: true,
-      draws: 2,
-      anchoredAt: CHUNK_LDU,
-      strokes: [
-        [20, 40, 60, 40, HIGH_DECK_LDU],
-        [60, 40, 60, 120, HIGH_DECK_LDU],
-        [60, 120, 20, 120, HIGH_DECK_LDU],
-        [20, 120, 20, 40, HIGH_DECK_LDU],
-        [20, 40, 60, 120, HIGH_DECK_LDU],
-        [20, 120, 60, 40, HIGH_DECK_LDU],
-      ],
-    });
-  });
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, {

@@ -1289,12 +1289,6 @@ button.plan-issue:hover {
   height: 2px;
 }
 
-.height-key-support {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
 .scale-bar-rule {
   box-sizing: border-box;
   height: 7px;
