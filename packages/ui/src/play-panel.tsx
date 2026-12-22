@@ -119,25 +119,25 @@ function ConsoleNotice({
   readonly play: ITrainPlay;
   readonly snapshot: PlaySnapshot;
 }) {
-  if (snapshot.derailSpeedLduPerS > 0) {
-    return (
-      <div className="play-derailed" role="alert">
-        <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
-        <button type="button" data-action="rerail" onClick={() => play.rerail()}>
-          Rerail ({shortcutText("rerail")})
-        </button>
-      </div>
-    );
-  }
   const pullAway = pullAwayText(snapshot);
-  if (pullAway !== null) {
-    return (
-      <p className="play-end-of-line" role="status">
-        {pullAway}
-      </p>
-    );
-  }
-  return snapshot.notice ? <p className="play-error">{snapshot.notice}</p> : null;
+  return (
+    <>
+      {snapshot.derailSpeedLduPerS > 0 && (
+        <div className="play-derailed" role="alert">
+          <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
+          <button type="button" data-action="rerail" onClick={() => play.rerail()}>
+            Rerail ({shortcutText("rerail")})
+          </button>
+        </div>
+      )}
+      {snapshot.derailSpeedLduPerS === 0 && pullAway !== null && (
+        <p className="play-end-of-line" role="status">
+          {pullAway}
+        </p>
+      )}
+      {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
+    </>
+  );
 }
 
 export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
@@ -232,12 +232,10 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 data-switch={view.index}
                 data-locked={view.lockedBy !== null}
                 aria-pressed={view.diverging}
-                aria-label={switchTitle(view)}
                 title={switchTitle(view)}
                 onClick={() => play.throwSwitch(view.index)}
               >
-                <span className="play-switch-number">{view.index + 1}</span>
-                {switchState(view)}
+                <span className="play-switch-number">{view.index + 1}</span> {switchState(view)}
               </button>
             </li>
           ))}
