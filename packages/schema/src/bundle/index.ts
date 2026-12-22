@@ -2311,6 +2311,7 @@ export const CompilerFlexibleDonors = v.strictObject({
     }),
   ),
   fallbackPrimitives: v.array(v.string()),
+  privateDonorPrefixes: v.array(v.string()),
 });
 
 export const CompilerEnvelope = v.strictObject({

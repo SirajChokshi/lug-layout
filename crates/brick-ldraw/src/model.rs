@@ -13,6 +13,7 @@ pub const MAX_SUBMODEL_DEPTH: usize = 32;
 const NO_FLEXIBLE_DONORS: FlexibleDonors = FlexibleDonors {
     donors: Vec::new(),
     fallback_primitives: Vec::new(),
+    private_donor_prefixes: Vec::new(),
 };
 const EDGE_COLOR: u32 = 24;
 const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
@@ -528,7 +529,8 @@ struct Section {
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
     frames_by_origin: bool,
-    body: String,
+    ldcad_path: Option<LdcadPath>,
+    generated_master: bool,
     path: Option<PathRebuild>,
     flexible: bool,
 }
@@ -693,6 +695,9 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         .zip(first_lines)
         .map(|((name, body), first_line)| {
             let file = ldraw::parse(body);
+            let ldcad_path = LdcadPath::read(body, |raw| {
+                file.source_lines.partition_point(|&line| line < raw)
+            });
             Section {
                 name: name.clone(),
                 header: file.header,
@@ -705,7 +710,8 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 synth: file.synth,
                 lsynth: file.lsynth,
                 frames_by_origin: frames_by_origin(body),
-                body: body.clone(),
+                ldcad_path,
+                generated_master: crate::ldcad_path::generated_master(body),
                 path: None,
                 flexible: false,
             }
@@ -723,10 +729,10 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
     let generated: Vec<bool> = sections
         .iter()
         .map(|section| {
-            crate::ldcad_path::generated_master(&section.body)
+            section.generated_master
                 && (section.has_geometry()
                     || section.lines.iter().any(|line| match line {
-                        Line::Subfile { reference, .. } => donors.falls_back_to(reference),
+                        Line::Subfile { reference, .. } => donors.is_fallback_primitive(reference),
                         _ => false,
                     }))
         })
@@ -739,9 +745,7 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
     };
     let mut rebuilds = Vec::new();
     for (at, section) in sections.iter().enumerate() {
-        let source_lines = section.source_lines.clone();
-        let line_index = move |raw: usize| source_lines.partition_point(|&line| line < raw);
-        let Some(path) = LdcadPath::read(&section.body, line_index) else {
+        let Some(path) = &section.ldcad_path else {
             continue;
         };
         let from = path.generated_at.unwrap_or(0);
@@ -760,7 +764,7 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             .collect();
         let content = PathContent { loose, references };
         if let Some(mut rebuild) = path.rebuild(&content, donors, &embedded, &fallback_section) {
-            if rebuild.mesh_section.is_some() {
+            if rebuild.unresolved {
                 let mesh = if loose {
                     Some(at)
                 } else {
@@ -771,12 +775,14 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                         _ => None,
                     })
                 };
-                match mesh {
-                    Some(mesh) if sections[mesh].has_geometry() => {
-                        rebuild.mesh_section = Some(mesh);
-                        rebuild.drop_loose = mesh == at;
-                    }
-                    _ => continue,
+                let Some(mesh) = mesh.filter(|&mesh| sections[mesh].has_geometry()) else {
+                    continue;
+                };
+                rebuild.mesh_section = Some(mesh);
+                if mesh == at {
+                    rebuild.drop_loose = true;
+                } else {
+                    rebuild.dropped_lines.clear();
                 }
             }
             rebuilds.push((at, rebuild));

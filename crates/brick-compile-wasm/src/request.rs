@@ -31,6 +31,7 @@ pub struct Envelope {
 pub struct FlexibleDonorsInput {
     pub donors: Vec<FlexibleDonorInput>,
     pub fallback_primitives: Vec<String>,
+    pub private_donor_prefixes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +58,7 @@ impl FlexibleDonorsInput {
                 })
                 .collect(),
             fallback_primitives: self.fallback_primitives.clone(),
+            private_donor_prefixes: self.private_donor_prefixes.clone(),
         }
     }
 }

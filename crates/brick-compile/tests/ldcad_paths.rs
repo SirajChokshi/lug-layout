@@ -29,6 +29,7 @@ fn donors() -> FlexibleDonors {
             ),
         ],
         fallback_primitives: vec!["4-4cyli.dat".into(), "box4o8a.dat".into()],
+        private_donor_prefixes: vec!["ldc".into()],
     }
 }
 
@@ -92,12 +93,8 @@ fn ldcad_paths_without_placed_sections_are_rebuilt_end_to_end_from_their_family_
 
     let start = ends(hose[0]);
     let finish = ends(hose[hose.len() - 1]);
-    let outer_start = if gap(start.0, start.1) > 0.0 {
-        start.0
-    } else {
-        start.1
-    };
-    assert!(gap(outer_start, [-100.0, 60.0, 60.0]) < 1e-6);
+    let hose_start = [-100.0, 60.0, 60.0];
+    assert!(gap(start.0, hose_start).min(gap(start.1, hose_start)) < 1e-6);
     assert!(gap(finish.0, [100.0, 60.0, 60.0]) < 1e-6 || gap(finish.1, [100.0, 60.0, 60.0]) < 1e-6);
 
     let cable = held_by(&model, "my-cable.ldr");

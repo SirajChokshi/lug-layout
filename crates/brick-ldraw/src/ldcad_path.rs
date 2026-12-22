@@ -31,6 +31,7 @@ pub struct FlexibleDonor {
 pub struct FlexibleDonors {
     pub donors: Vec<FlexibleDonor>,
     pub fallback_primitives: Vec<String>,
+    pub private_donor_prefixes: Vec<String>,
 }
 
 pub fn donor_key(reference: &str) -> String {
@@ -49,11 +50,14 @@ impl FlexibleDonors {
             .find(|donor| donor_key(&donor.donor) == key)
     }
 
-    pub fn falls_back_to(&self, reference: &str) -> bool {
-        self.is_fallback_primitive(reference)
+    fn is_private_donor(&self, reference: &str) -> bool {
+        let key = donor_key(reference);
+        self.private_donor_prefixes
+            .iter()
+            .any(|prefix| key.starts_with(&prefix.to_ascii_lowercase()))
     }
 
-    fn is_fallback_primitive(&self, reference: &str) -> bool {
+    pub fn is_fallback_primitive(&self, reference: &str) -> bool {
         let key = crate::ldraw::normalize_reference(reference);
         self.fallback_primitives
             .iter()
@@ -279,6 +283,7 @@ pub struct PathRebuild {
     pub dropped_lines: Vec<usize>,
     pub drop_loose: bool,
     pub mesh_section: Option<usize>,
+    pub unresolved: bool,
 }
 
 fn meta_words(line: &str) -> Option<(&str, &str)> {
@@ -739,7 +744,7 @@ fn resolve_skin<'a>(
     embedded: &dyn Fn(&str) -> bool,
 ) -> Option<ResolvedSkin<'a>> {
     if let Some(donor) = donors.find(&skin.part) {
-        if embedded(&skin.part) && donors.falls_back_to(&donor.part) {
+        if embedded(&skin.part) && donors.is_fallback_primitive(&donor.part) {
             return Some(ResolvedSkin {
                 skin,
                 reference: skin.part.clone(),
@@ -757,7 +762,7 @@ fn resolve_skin<'a>(
             to: donor.donor_to,
         });
     }
-    if embedded(&skin.part) || !skin.part.to_ascii_lowercase().contains("ldc") {
+    if embedded(&skin.part) || !donors.is_private_donor(&skin.part) {
         return Some(ResolvedSkin {
             skin,
             reference: skin.part.clone(),
@@ -808,9 +813,6 @@ impl LdcadPath {
         let generated = self.generated_at.is_some();
         let body_placed = placed.iter().any(|name| !cap_names.contains(name));
         if generated && !fallback && body_placed && !self.skins.iter().any(|s| s.deform) {
-            return None;
-        }
-        if !generated && self.caps.is_empty() && self.skins.is_empty() {
             return None;
         }
         let mut rebuild = PathRebuild {
@@ -908,7 +910,7 @@ impl LdcadPath {
         if unresolved {
             rebuild.pieces.clear();
             rebuild.dropped_lines.clear();
-            rebuild.mesh_section = Some(usize::MAX);
+            rebuild.unresolved = true;
             return Some(rebuild);
         }
         rebuild.drop_loose = content.loose;

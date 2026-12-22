@@ -17,4 +17,5 @@ export const FLEXIBLE_DONORS = {
     donorY: [...donorY],
   })),
   fallbackPrimitives: [...donors.fallbackPrimitives],
+  privateDonorPrefixes: [...donors.privateDonorPrefixes],
 };

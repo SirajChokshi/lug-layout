@@ -264,6 +264,7 @@ pub fn stem(reference: &str) -> String {
 }
 
 const FLEXIBLE_DONORS: &str = include_str!("../flexible-donors.json");
+const MALFORMED_DONOR: &str = "flexible-donors.json donor is malformed";
 
 pub fn flexible_donors() -> &'static FlexibleDonors {
     static TABLE: OnceLock<FlexibleDonors> = OnceLock::new();
@@ -271,37 +272,52 @@ pub fn flexible_donors() -> &'static FlexibleDonors {
 }
 
 fn read_flexible_donors(text: &str) -> FlexibleDonors {
-    let table: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let table: serde_json::Value =
+        serde_json::from_str(text).expect("flexible-donors.json is JSON");
+    let strings = |key: &str| -> Vec<String> {
+        table[key]
+            .as_array()
+            .expect("flexible-donors.json lists names")
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .expect("flexible-donors.json names are strings")
+                    .to_string()
+            })
+            .collect()
+    };
     let donors = table["donors"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|entry| {
+        .map(|entry| {
             let placement: Vec<f64> = entry["placement"]
-                .as_array()?
+                .as_array()
+                .expect(MALFORMED_DONOR)
                 .iter()
-                .map(|v| v.as_f64())
-                .collect::<Option<_>>()?;
-            let donor_y = entry["donorY"].as_array()?;
-            Some(FlexibleDonor {
-                donor: entry["donor"].as_str()?.to_string(),
-                part: entry["part"].as_str()?.to_string(),
+                .map(|v| v.as_f64().expect(MALFORMED_DONOR))
+                .collect::<Vec<_>>();
+            let donor_y = entry["donorY"].as_array().expect(MALFORMED_DONOR);
+            FlexibleDonor {
+                donor: entry["donor"].as_str().expect(MALFORMED_DONOR).to_string(),
+                part: entry["part"].as_str().expect(MALFORMED_DONOR).to_string(),
                 placement: Affine {
-                    m: placement.try_into().ok()?,
+                    m: placement.try_into().expect(MALFORMED_DONOR),
                 },
-                donor_from: donor_y.first()?.as_f64()?,
-                donor_to: donor_y.get(1)?.as_f64()?,
-            })
+                donor_from: donor_y
+                    .first()
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+                donor_to: donor_y
+                    .get(1)
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+            }
         })
-        .collect();
-    let fallback_primitives = table["fallbackPrimitives"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_string))
         .collect();
     FlexibleDonors {
         donors,
-        fallback_primitives,
+        fallback_primitives: strings("fallbackPrimitives"),
+        private_donor_prefixes: strings("privateDonorPrefixes"),
     }
 }

@@ -177,5 +177,6 @@
       "status": "unverified"
     }
   ],
-  "fallbackPrimitives": ["4-4cyli.dat", "box4o8a.dat"]
+  "fallbackPrimitives": ["4-4cyli.dat", "box4o8a.dat"],
+  "privateDonorPrefixes": ["ldc"]
 }
