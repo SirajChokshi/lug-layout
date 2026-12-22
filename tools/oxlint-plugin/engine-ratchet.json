@@ -77,7 +77,7 @@
     "packages/domain/src/road-fit.ts": 18,
     "packages/domain/src/road-joins.ts": 122,
     "packages/domain/src/road-meeting.ts": 28,
-    "packages/domain/src/solid-contact.ts": 648,
+    "packages/domain/src/solid-contact.ts": 656,
     "packages/domain/src/technic-fit.ts": 230,
     "packages/domain/src/track/clear-closure.ts": 64,
     "packages/domain/src/track/closure.ts": 599,
@@ -691,6 +691,7 @@
       "packages/domain/src/track/track-layout.ts#INT8_MIN"
     ],
     "packages/domain/src/layout-kernel.ts": [
+      "packages/domain/src/solid-contact.ts#PROBE_RAYS",
       "packages/domain/src/solid-contact.ts#SOLID_BOX_FLOATS",
       "packages/domain/src/solid-contact.ts#SOLID_MATRIX_FLOATS",
       "packages/domain/src/solid-contact.ts#SOLID_TRIANGLE_FLOATS"

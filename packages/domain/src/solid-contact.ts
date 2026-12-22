@@ -1,7 +1,3 @@
-import { PROBE_RAYS } from "./probe-rays.ts";
-
-export { PROBE_RAYS };
-
 export const SOLID_MATRIX_FLOATS = 12;
 export const SOLID_BOX_FLOATS = 6;
 export const SOLID_TRIANGLE_FLOATS = 9;
@@ -29,6 +25,18 @@ const ON_SURFACE = -1;
 const DEGENERATE = -2;
 const INITIAL_TRIANGLES = 256;
 const GROWTH = 2;
+export const PROBE_RAYS = Float64Array.of(
+  0.2838293811,
+  0.9182612753,
+  0.2763519473,
+  -0.4213480125,
+  0.8137529414,
+  0.4002183071,
+  0.3518520962,
+  0.7253791128,
+  -0.5915720381,
+);
+
 const sat = new Float64Array(24);
 const SAT_CA = 0;
 const SAT_EA = 3;

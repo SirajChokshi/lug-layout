@@ -1,9 +1,4 @@
-import {
-  PROBE_RAYS,
-  SOLID_BOX_FLOATS,
-  SOLID_MATRIX_FLOATS,
-  SOLID_TRIANGLE_FLOATS,
-} from "@brr/domain";
+import { SOLID_BOX_FLOATS, SOLID_MATRIX_FLOATS, SOLID_TRIANGLE_FLOATS } from "@brr/domain";
 import type { SimObstacleWords } from "./sim-engine.ts";
 
 export interface SimSolids {
@@ -76,8 +71,7 @@ export function obstacleWords(obstacles: SimObstacles): SimObstacleWords {
     at += column.length;
   }
   const floats = new Float64Array(
-    PROBE_RAYS.length +
-      (primitives + solidCount) * SOLID_BOX_FLOATS +
+    (primitives + solidCount) * SOLID_BOX_FLOATS +
       (primitiveTriangles + triangles) * SOLID_TRIANGLE_FLOATS +
       (studs + models + parts) * SOLID_MATRIX_FLOATS +
       models * SOLID_BOX_FLOATS +
@@ -85,7 +79,6 @@ export function obstacleWords(obstacles: SimObstacles): SimObstacleWords {
   );
   let ft = 0;
   for (const column of [
-    PROBE_RAYS,
     solids.primitiveBoxes.subarray(0, primitives * SOLID_BOX_FLOATS),
     solids.primitiveTriangles.subarray(0, primitiveTriangles * SOLID_TRIANGLE_FLOATS),
     solids.boxes.subarray(0, solidCount * SOLID_BOX_FLOATS),

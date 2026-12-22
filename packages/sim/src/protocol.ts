@@ -20,7 +20,6 @@ export interface SimLoaded {
   readonly tickHz: number;
   readonly maxEndResidualLdu: number;
   readonly maxEndHeadingResidualRadians: number;
-  readonly engineProtocol: number;
 }
 
 export interface SimFrameMessage {

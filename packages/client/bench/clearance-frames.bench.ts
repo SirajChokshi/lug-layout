@@ -239,6 +239,7 @@ container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
     ),
   },
   compiler: null,
+  sim: null,
 });
 const editor: IEditor = container.get(EDITOR);
 await editor.start(

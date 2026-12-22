@@ -12,7 +12,7 @@ export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 export async function layoutEngine(): Promise<EngineModuleSources> {
-  return { layout: { bytes: await layoutModuleBytes() }, compiler: null };
+  return { layout: { bytes: await layoutModuleBytes() }, compiler: null, sim: null };
 }
 
 export async function layoutKernelForTests(): Promise<LayoutKernel> {

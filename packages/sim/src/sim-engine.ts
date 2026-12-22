@@ -275,6 +275,19 @@ export class SimEngine {
     trains.blocked.set(this.blocked);
   }
 
+  pullTrain(train: number, switches: Uint8Array, trains: SimTrainMirrors): void {
+    this.settle();
+    switches.set(this.switches);
+    trains.edge[train] = this.edges[train] ?? 0;
+    trains.offset[train] = this.offsets[train] ?? 0;
+    trains.speed[train] = this.speeds[train] ?? 0;
+    trains.throttle[train] = this.throttles[train] ?? 0;
+    trains.body[train] = this.bodies[train] ?? 0;
+    trains.braking[train] = this.brakings[train] ?? 0;
+    trains.derail[train] = this.derails[train] ?? 0;
+    trains.blocked[train] = this.blocked[train] ?? 0;
+  }
+
   pullSeparation(out: Float64Array): void {
     out.set(this.separation);
   }

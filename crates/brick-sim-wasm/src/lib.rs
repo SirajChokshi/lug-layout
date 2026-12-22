@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use brick_layout::solid_contact::{
-    Bounds, Matrix, PartSolid, SolidTable, StudSolid, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS,
+    Bounds, Matrix, PartSolid, SolidTable, StudSolid, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAYS,
     TRIANGLE_FLOATS,
 };
 use lug_engine::rolling::gear::GEOMETRY_FIELDS;
@@ -149,8 +149,6 @@ impl Host {
         let vehicle_part_start = c.ints(vehicles + 1);
         let vehicle_solid = c.ints(parts);
         let vehicle_rigid = c.ints(parts);
-        let mut rays = [0.0; PROBE_RAY_FLOATS];
-        rays.copy_from_slice(&c.floats(PROBE_RAY_FLOATS));
         let primitive_boxes: Vec<Bounds> = c.chunks::<BOX_FLOATS>(primitives);
         let primitive_triangles =
             c.chunks::<TRIANGLE_FLOATS>(primitive_start[primitives].max(0) as usize);
@@ -170,7 +168,7 @@ impl Host {
                     .to_vec(),
             })
             .collect();
-        let mut table = SolidTable::new(rays, studs);
+        let mut table = SolidTable::new(PROBE_RAYS, studs);
         for s in 0..solids {
             let from = triangle_start[s] as usize;
             let to = triangle_start[s + 1] as usize;

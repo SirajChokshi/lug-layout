@@ -75,7 +75,6 @@ export class Simulation {
   private openEndRule: OpenEndRule;
   private readonly engine: SimEngine;
   private readonly mirrors: SimTrainMirrors;
-  readonly engineProtocol: number;
 
   constructor(
     track: SimTrack,
@@ -110,7 +109,6 @@ export class Simulation {
       blocked: this.trainBlockedBy,
     };
     this.engine = new SimEngine(track, capacity.trains, capacity.vehicles, openEnds === "derail");
-    this.engineProtocol = this.engine.protocol;
     const graph = keeper?.blocks.graph;
     if (graph) this.engine.placements(graph.edgePlacement, graph.placementCount);
     if (obstacles) this.engine.obstacles(obstacleWords(obstacles));
@@ -410,7 +408,7 @@ export class Simulation {
       keeper ? keeper.chain : NO_CHAIN,
       keeper ? keeper.chainLength : 0,
     );
-    this.pull();
+    this.engine.pullTrain(train, this.switchStates, this.mirrors);
   }
 }
 

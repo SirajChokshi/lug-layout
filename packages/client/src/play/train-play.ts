@@ -92,7 +92,6 @@ export interface PlaySnapshot {
   readonly derailAtOpenEnds: boolean;
   readonly camera: PlayCameraMode;
   readonly tick: number;
-  readonly engineProtocol: number | null;
 }
 
 export interface ITrainPlay {
@@ -225,7 +224,6 @@ const IDLE: PlaySnapshot = {
   derailAtOpenEnds: false,
   camera: "follow",
   tick: 0,
-  engineProtocol: null,
 };
 
 @injectable()
@@ -413,7 +411,6 @@ export class TrainPlay implements ITrainPlay {
     if (session !== this.session) return false;
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
-    this.update({ engineProtocol: loaded.engineProtocol });
     this.rails = rails;
     this.clearTrains();
     this.yard.park(true);
