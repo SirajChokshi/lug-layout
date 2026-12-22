@@ -37,6 +37,9 @@
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
+  --ref-cyan-500: #00a8cc;
+  --ref-version-red: #d93025;
+  --ref-orange-500: #e37400;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -78,6 +81,9 @@
   --status-danger: var(--ref-red-600);
   --status-danger-soft: var(--ref-red-50);
   --favorite: var(--ref-gold-500);
+  --version-added: var(--ref-cyan-500);
+  --version-removed: var(--ref-version-red);
+  --version-moved: var(--ref-orange-500);
 
   --tool-idle: var(--ref-gray-500);
   --tool-select: var(--ref-blue-600);

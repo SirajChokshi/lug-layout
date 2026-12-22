@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -54,6 +54,7 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) changes: Vec<f64>,
     pub(crate) solvers: crate::solver::Solvers,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
@@ -196,6 +197,7 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),

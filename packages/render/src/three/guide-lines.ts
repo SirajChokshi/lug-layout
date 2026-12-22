@@ -8,12 +8,23 @@ import {
 import type { GuideKind, GuideSegment } from "../scene-backend.ts";
 import { GUIDE_RENDER_ORDER } from "./render-orders.ts";
 
-const GUIDE_KINDS: ReadonlyArray<GuideKind> = ["ruler", "axis", "draft", "refused"];
+const GUIDE_KINDS: ReadonlyArray<GuideKind> = [
+  "ruler",
+  "axis",
+  "draft",
+  "refused",
+  "added",
+  "removed",
+  "moved",
+];
 const GUIDE_COLORS: Readonly<Record<GuideKind, number>> = {
   ruler: 0x1f62d1,
   axis: 0x16222c,
   draft: 0x2f74e8,
   refused: 0xd32f2f,
+  added: 0x00a8cc,
+  removed: 0xd93025,
+  moved: 0xe37400,
 };
 const FLOATS_PER_VERTEX = 3;
 const VERTICES_PER_SEGMENT = 2;

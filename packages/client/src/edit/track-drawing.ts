@@ -7617,6 +7617,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.byPieceId.has(ref) ? null : (this.movedPieceIds.get(ref) ?? null);
   }
 
+  pieceOutline(ref: string): {
+    readonly piece: string;
+    readonly outline: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+  } | null {
+    const part = this.pieceByRef(ref);
+    const shape = part && this.crossingShapes.get(part.catalogIndex);
+    return part && shape ? { piece: part.piece.id, outline: shape.planOutline } : null;
+  }
+
   laysPiece(ref: string): boolean {
     return this.pieceByRef(ref) !== undefined;
   }

@@ -305,6 +305,8 @@ class BaseplateWorld implements IEditedWorld {
     return shards.reduce((parts, shard) => parts + shard.placements.length, 0);
   }
 
+  async compareWith(): Promise<void> {}
+
   bomInput(): BomInput {
     throw new Error("this test counts no parts");
   }

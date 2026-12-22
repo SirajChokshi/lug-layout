@@ -263,7 +263,7 @@ export interface GroundSettings {
   readonly table: GroundRect | null;
 }
 
-export type GuideKind = "ruler" | "axis" | "draft" | "refused";
+export type GuideKind = "ruler" | "axis" | "draft" | "refused" | "added" | "removed" | "moved";
 
 export interface GuideSegment {
   readonly kind: GuideKind;

@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 26;
+export const LAYOUT_PROTOCOL = 27;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -496,6 +496,8 @@ export interface LayoutExports {
   readonly brr_layout_place: Call;
   readonly brr_layout_unplace: Call;
   readonly brr_layout_clear: Call;
+  readonly brr_layout_changes_compare: Call;
+  readonly brr_layout_changes_out: Call;
   readonly brr_layout_hold: Call;
   readonly brr_layout_release: Call;
   readonly brr_layout_snap: Call;
@@ -646,6 +648,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_place",
   "brr_layout_unplace",
   "brr_layout_clear",
+  "brr_layout_changes_compare",
+  "brr_layout_changes_out",
   "brr_layout_hold",
   "brr_layout_release",
   "brr_layout_snap",
@@ -820,6 +824,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_place: take("brr_layout_place"),
     brr_layout_unplace: take("brr_layout_unplace"),
     brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_changes_compare: take("brr_layout_changes_compare"),
+    brr_layout_changes_out: take("brr_layout_changes_out"),
     brr_layout_hold: take("brr_layout_hold"),
     brr_layout_release: take("brr_layout_release"),
     brr_layout_snap: take("brr_layout_snap"),
@@ -1321,6 +1327,60 @@ function checkWindow(window: KernelSnapWindow): void {
     throw new RangeError(
       `snap window at ${window.x}, ${window.z}, ${window.yPlates} of ${window.cells} cells, ${window.plates} plates and ${window.turns} turns from rotation ${window.rot} is not valid`,
     );
+  }
+}
+
+const FOOTPRINT_LATTICE = 0;
+const FOOTPRINT_FIELD = 1;
+const CHANGE_SEGMENT_FLOATS = 7;
+const BAD_CHANGES_STAGING = -200;
+const COEFFICIENT_BITS = 64;
+const UINT32_BITS = 0xffffffffn;
+const WORD_BITS = 32n;
+
+export interface KernelFootprint {
+  readonly item: number;
+  readonly frame: "lattice" | "field";
+  readonly position: ReadonlyArray<number | bigint>;
+  readonly turn: number;
+  readonly yPlates: number;
+  readonly risePlates: number;
+  readonly tag: number;
+  readonly unitsPerLdu: number;
+  readonly rings: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+}
+
+export interface KernelChanges {
+  readonly added: number;
+  readonly removed: number;
+  readonly moved: number;
+  readonly segments: Float64Array;
+}
+
+function stageFootprints(
+  side: ReadonlyArray<KernelFootprint>,
+  words: number[],
+  floats: number[],
+): void {
+  words.push(side.length);
+  for (const footprint of side) {
+    words.push(footprint.item, footprint.frame === "lattice" ? FOOTPRINT_LATTICE : FOOTPRINT_FIELD);
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const bits = BigInt.asUintN(COEFFICIENT_BITS, BigInt(footprint.position[k] ?? 0));
+      words.push(Number(bits & UINT32_BITS), Number(bits >> WORD_BITS));
+    }
+    words.push(
+      footprint.turn >>> 0,
+      footprint.yPlates >>> 0,
+      footprint.risePlates >>> 0,
+      footprint.tag,
+      footprint.unitsPerLdu,
+      footprint.rings.length,
+    );
+    for (const ring of footprint.rings) {
+      words.push(ring.length);
+      for (const [x, z] of ring) floats.push(x, z);
+    }
   }
 }
 
@@ -2921,6 +2981,34 @@ export class LayoutKernel {
     return { partner, point };
   }
 
+  compareFootprints(
+    before: ReadonlyArray<KernelFootprint>,
+    after: ReadonlyArray<KernelFootprint>,
+    guideY: number,
+  ): KernelChanges {
+    const staged: number[] = [];
+    const points: number[] = [guideY];
+    stageFootprints(before, staged, points);
+    stageFootprints(after, staged, points);
+    const words = Uint32Array.from(staged);
+    this.floatsView(points.length).set(points);
+    this.stageWords(words);
+    const count = this.exports.brr_layout_changes_compare(words.length, points.length);
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const added = ints[at] ?? 0;
+    const removed = ints[at + 1] ?? 0;
+    const moved = ints[at + 2] ?? 0;
+    const out = this.exports.brr_layout_changes_out() >>> 0;
+    const segments = new Float64Array(
+      this.exports.memory.buffer,
+      out,
+      count * CHANGE_SEGMENT_FLOATS,
+    ).slice();
+    return { added, removed, moved, segments };
+  }
+
   private stageWords(words: Uint32Array, length = words.length): void {
     const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
     const memory = this.memoryWords();
@@ -3516,6 +3604,8 @@ export class LayoutKernel {
         return new Error("the layout module has no guideway with that handle");
       case UNKNOWN_ENVELOPE:
         return new Error("the layout module has no envelope with that handle");
+      case BAD_CHANGES_STAGING:
+        return new RangeError("the layout module could not read the staged footprints");
       case BAD_ENVELOPE_STAGING:
         return new RangeError("the layout module could not read the staged guideway or envelope");
       case WORK_PENDING:

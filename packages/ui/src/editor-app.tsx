@@ -568,7 +568,13 @@ function EditorShell({
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
-      <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
+      <HotbarDock
+        editor={editor}
+        snapshot={snapshot}
+        hotbar={hotbar}
+        outcomes={outcomes}
+        shellMode={mode}
+      />
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>

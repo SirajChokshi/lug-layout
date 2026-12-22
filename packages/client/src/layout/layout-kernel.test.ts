@@ -42,6 +42,26 @@ function twoConnectorsStarting(starts: readonly number[]) {
   };
 }
 
+function fieldPiece(studs: bigint) {
+  return {
+    item: 9,
+    frame: "field" as const,
+    position: [studs, 0n, 0n, 0n, 0n, 0n, 0n, 0n],
+    turn: 4,
+    yPlates: 0,
+    risePlates: 0,
+    tag: 0,
+    unitsPerLdu: 1_000_000,
+    rings: [
+      [
+        [-60_000_000, 0],
+        [60_000_000, 0],
+        [60_000_000, 320_000_000],
+      ] as const,
+    ],
+  };
+}
+
 async function kernel() {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
@@ -180,5 +200,44 @@ describe("the brick-layout module through its driver", () => {
       loads: 2,
       kernel: true,
     });
+  });
+
+  it("compares two saved layouts, marking a turned and moved model, a removed track-like field piece and an added model", async () => {
+    const layout = await kernel();
+    const box = [
+      [
+        [-10, -20],
+        [10, -20],
+        [10, 20],
+        [-10, 20],
+      ],
+    ] as const;
+    const model = (item: number, x: number, z: number, turn = 0) => ({
+      item,
+      frame: "lattice" as const,
+      position: [x, 0, 0, 0, z, 0, 0, 0],
+      turn,
+      yPlates: 0,
+      risePlates: 0,
+      tag: 0,
+      unitsPerLdu: 1,
+      rings: box,
+    });
+    const changes = layout.compareFootprints(
+      [model(1, 0, 0), fieldPiece(4n)],
+      [model(1, 120, 0, 1), model(2, 0, 200)],
+      -4,
+    );
+    expect([changes.added, changes.removed, changes.moved]).toEqual([1, 1, 1]);
+    const segments = Array.from({ length: changes.segments.length / 7 }, (_, k) =>
+      Array.from(changes.segments.slice(7 * k, 7 * k + 7)).map((value) => Math.round(value)),
+    );
+    expect(segments.filter(([kind]) => kind === 1)).toEqual([
+      [1, 80, -4, -60, 80, -4, 60],
+      [1, 80, -4, 60, -240, -4, 60],
+      [1, -240, -4, 60, 80, -4, -60],
+    ]);
+    expect(segments.filter(([kind]) => kind === 2).at(-1)).toEqual([2, 0, -4, 0, 120, -4, 0]);
+    expect(layout.compareFootprints([model(1, 0, 0)], [model(1, 0, 0)], 0).segments.length).toBe(0);
   });
 });

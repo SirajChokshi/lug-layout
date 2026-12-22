@@ -140,7 +140,16 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
+  worldPlacements,
 } from "@brr/domain";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
+import {
+  versionFootprints,
+  versionMarks,
+  versionNumbering,
+  type VersionRecords,
+  type VersionShapes,
+} from "./version-marks.ts";
 import {
   BRICK_LDU,
   CHUNK_LDU,
@@ -701,6 +710,7 @@ import type {
   ReportedWorldExport,
   StoredContents,
   StoredPlan,
+  VersionComparison,
   WorldContents,
   WorldSessionView,
 } from "./world-session.ts";
@@ -1029,6 +1039,7 @@ export interface TrainClearanceView {
 export interface EditorSnapshot
   extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
+  readonly comparison: VersionComparison | null;
   readonly engine: EngineView;
   readonly trainClearance: TrainClearanceView;
   readonly error: string | null;
@@ -3528,6 +3539,8 @@ export class Editor implements IEditor, IEditedWorld {
     world: null,
     worlds: [],
     kits: [],
+    versions: [],
+    comparison: null,
     fileError: null,
     fileNote: null,
     storageError: null,
@@ -4048,6 +4061,14 @@ export class Editor implements IEditor, IEditedWorld {
   private tables: TableTool | null = null;
   private fillTool: FillTool | null = null;
   private reportedPlans: PlanState;
+  private guideY = 0;
+  private compared: {
+    readonly version: number;
+    readonly name: string;
+    readonly records: VersionRecords;
+  } | null = null;
+  private versionGuides: ReadonlyArray<GuideSegment> = [];
+  private versionStale = false;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
@@ -4545,7 +4566,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
-      this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
+      this.guideY = -index.tablePlane.depthBelowTopLdu;
+      this.measure = new MeasureTool(this.guideY);
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
@@ -6423,6 +6445,78 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
     await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
+  }
+
+  async compareWith(
+    compared: {
+      readonly version: number;
+      readonly name: string;
+      readonly stored: StoredContents;
+    } | null,
+  ): Promise<void> {
+    if (compared === null) {
+      this.compared = null;
+      this.versionGuides = [];
+      this.versionStale = false;
+      this.update({ comparison: null });
+      this.showGuides();
+      return;
+    }
+    const { stored } = compared;
+    await this.ensureStoredPlaceables(stored);
+    this.compared = {
+      version: compared.version,
+      name: compared.name,
+      records: {
+        placements: stored.shards.flatMap((shard) => shard.placements),
+        track: worldTrack(stored.shards),
+      },
+    };
+    this.versionStale = true;
+    this.showGuides();
+  }
+
+  private markVersionStale(): void {
+    if (this.compared === null || this.versionStale) return;
+    this.versionStale = true;
+    queueMicrotask(() => {
+      if (this.versionStale) this.showGuides();
+    });
+  }
+
+  private refreshVersionMarks(): void {
+    this.versionStale = false;
+    const compared = this.compared;
+    if (compared === null) return;
+    const kernel = this.layoutKernel.kernel ?? layoutEngineMissing();
+    const drawing = this.trackWorld.drawing();
+    const shapes: VersionShapes = {
+      modelBox: ({ ref, color }) => {
+        const target = this.catalog.resolveRef(ref, color);
+        const box = target ? this.catalog.placeables()[target.refId]?.box : undefined;
+        return box ? [box.min[0], box.min[2], box.max[0], box.max[2]] : null;
+      },
+      trackPiece: (ref) => drawing?.pieceOutline(ref) ?? null,
+    };
+    const { world, refs, track, unresolved } = this.contents();
+    const numbering = versionNumbering();
+    const before = versionFootprints(compared.records, shapes, numbering);
+    const after = versionFootprints(
+      { placements: [...worldPlacements(world, refs), ...unresolved], track },
+      shapes,
+      numbering,
+    );
+    const marks = versionMarks(kernel.compareFootprints(before, after, this.guideY));
+    this.versionGuides = marks.guides;
+    this.update({
+      comparison: {
+        version: compared.version,
+        name: compared.name,
+        added: marks.added,
+        removed: marks.removed,
+        moved: marks.moved,
+      },
+    });
   }
 
   cycleTier(): void {
@@ -10585,6 +10679,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    this.markVersionStale();
     this.update({
       ...NO_SELECTION_NOTES,
       placements: this.world.size,
@@ -11401,7 +11496,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
+    if (this.versionStale) this.refreshVersionMarks();
     const guides = [
+      ...this.versionGuides,
       ...(this.measure?.guides() ?? []),
       ...(tables?.guides() ?? []),
       ...this.cursorGuides(),
@@ -15602,6 +15699,7 @@ export class Editor implements IEditor, IEditedWorld {
     opening: "opened" | "reloaded",
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.markVersionStale();
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
@@ -15752,6 +15850,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update(this.unloadedState());
       return [];
     }
+    this.markVersionStale();
     const arrived = { shards: worldShards(placements, []), consists };
     await this.ensureStoredPlaceables(arrived);
     const trains = this.restoredConsists(consists);
@@ -16122,6 +16221,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   removeKit(id: string): Promise<boolean> {
     return this.session.removeKit(id);
+  }
+
+  saveVersion(name: string): Promise<boolean> {
+    return this.session.saveVersion(name);
+  }
+
+  compareWithVersion(version: number | null): Promise<boolean> {
+    return this.session.compareWithVersion(version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {
