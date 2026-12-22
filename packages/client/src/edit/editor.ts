@@ -7260,7 +7260,10 @@ export class Editor implements IEditor, IEditedWorld {
         this.hoverX = this.keptAimHoverX;
         this.hoverZ = this.keptAimHoverZ;
       } else {
-        const t = (planeY - (ray[1] ?? 0)) / (ray[4] ?? -1);
+        const originY = ray[1] ?? 0;
+        const directionY = ray[4] ?? 0;
+        if (directionY >= 0 || originY <= planeY) return false;
+        const t = (planeY - originY) / directionY;
         this.hitX = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
         this.hitZ = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
         this.hoverX = nearestStud(this.hitX);
