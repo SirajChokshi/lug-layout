@@ -206,6 +206,7 @@ function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeM
     page,
     texel,
     sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))),
+    sampled.a,
     CUE_INK_SRGB,
   );
   material.opacityNode = sampled.a;

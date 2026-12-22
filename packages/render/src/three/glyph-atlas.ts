@@ -61,6 +61,7 @@ export function rimmedGlyphColor(
   page: AtlasPage,
   texel: Node<"vec2">,
   fill: Node<"vec3">,
+  alpha: Node<"float">,
   rimSrgb: number,
 ): Node<"vec3"> {
   const texelsPerPx = max(fwidth(texel.mul(page.size)), vec2(LEAST_TEXELS_PER_PX));
@@ -74,7 +75,8 @@ export function rimmedGlyphColor(
   const rim = new Color(rimSrgb);
   const lightness = dot(fill, vec3(0.2126, 0.7152, 0.0722));
   const rimmed = smoothstep(LIGHT_FILL_FROM, LIGHT_FILL_FULL, lightness);
-  return mix(fill, vec3(rim.r, rim.g, rim.b), saturate(float(1).sub(neighbours)).mul(rimmed));
+  const edge = saturate(alpha.sub(neighbours)).div(max(alpha, float(1 / BYTE_MAX)));
+  return mix(fill, vec3(rim.r, rim.g, rim.b), edge.mul(rimmed));
 }
 
 function pageTexture(rows: number): DataTexture {
