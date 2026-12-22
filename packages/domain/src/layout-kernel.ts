@@ -321,6 +321,31 @@ export interface KernelEndMiss {
   readonly count: number;
 }
 
+export interface KernelPieceMove {
+  readonly piece: number;
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface KernelLadder {
+  readonly pieces: ReadonlyArray<ReadonlyArray<Pose16>>;
+  readonly turnout: {
+    readonly piece: number;
+    readonly points: number;
+    readonly straight: number;
+    readonly branch: number;
+  };
+  readonly moves: ReadonlyArray<KernelPieceMove>;
+  readonly sidings: number;
+}
+
+export interface KernelLaidPiece {
+  readonly piece: number;
+  readonly placement: KernelZetaPose;
+}
+
+const LADDER_PIECE_WORDS = 2 + ZETA_COEFFICIENTS;
+
 export interface KernelFitMiss {
   readonly aside: number;
   readonly along: number;
@@ -388,6 +413,7 @@ export interface LayoutExports {
   readonly brr_layout_track_kit_drop: Call;
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
+  readonly brr_layout_track_ladder: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -532,6 +558,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_kit_drop",
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
+  "brr_layout_track_ladder",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -700,6 +727,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
+    brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1681,6 +1709,46 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {
+    const ends = pieces.reduce((sum, piece) => sum + piece.length, 0);
+    const words = new Uint32Array(
+      1 + pieces.length + ends * NETWORK_POSE_WORDS + 4 + 1 + 3 * moves.length,
+    );
+    let at = 0;
+    words[at++] = pieces.length;
+    for (const piece of pieces) {
+      words[at++] = piece.length;
+      for (const end of piece) {
+        writeNetworkPose(words, at, end);
+        at += NETWORK_POSE_WORDS;
+      }
+    }
+    for (const word of [turnout.piece, turnout.points, turnout.straight, turnout.branch]) {
+      words[at++] = word;
+    }
+    words[at++] = moves.length;
+    for (const { piece, from, to } of moves) {
+      words[at++] = piece;
+      words[at++] = from;
+      words[at++] = to;
+    }
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_ladder(sidings, words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    return Array.from({ length: count }, (_, k) => {
+      const first = out + k * LADDER_PIECE_WORDS;
+      const position = Array.from({ length: ZETA_COEFFICIENTS }, (_unused, c) =>
+        BigInt(ints[first + 1 + c] ?? 0),
+      );
+      return {
+        piece: ints[first] ?? 0,
+        placement: { position, heading: ints[first + 1 + ZETA_COEFFICIENTS] ?? 0 },
+      };
+    });
   }
 
   private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
