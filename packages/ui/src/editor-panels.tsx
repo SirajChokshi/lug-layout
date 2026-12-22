@@ -99,6 +99,7 @@ const ANNOTATE_TOOLS: ReadonlyArray<{ readonly id: EditorActionId; readonly icon
   { id: "zone-tool", icon: "plan" },
   { id: "label-tool", icon: "text" },
   { id: "ruler-tool", icon: "ruler" },
+  { id: "legend-tool", icon: "stats" },
 ];
 
 function AnnotateMenu({
@@ -115,7 +116,7 @@ function AnnotateMenu({
     <Menu
       label="Annotate"
       trigger={{
-        title: "Annotate: zones, labels and rulers",
+        title: "Annotate: zones, labels, rulers and legends",
         active: active !== undefined,
         content: (
           <>

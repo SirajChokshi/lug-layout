@@ -1,10 +1,12 @@
 import {
+  NOTE_COVER_FLOATS,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   type EditorSnapshot,
   type IEditor,
+  type INoteEditSession,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
@@ -58,14 +60,30 @@ function placeLabels(
   points: Float64Array,
   shown: Float64Array,
   pills: Float64Array,
-  taken: Float64Array,
+  scratch: LabelScratch,
   placed: Array<PlacedLabel | null>,
+  notes: INoteEditSession,
 ): void {
   editor.projectLabels(points);
   const width = layer.clientWidth;
   const height = layer.clientHeight;
   const nodes = layer.children;
-  let takenCount = 0;
+  const room = (notes.texts().length + notes.legends().length) * NOTE_COVER_FLOATS;
+  if (scratch.cover.length < room) {
+    scratch.cover = new Float64Array(room);
+    scratch.taken = new Float64Array(room + count * PILL_FLOATS_PER_LABEL);
+  }
+  const reserved = scratch.cover;
+  const taken = scratch.taken;
+  let takenCount = notes.projectCover(reserved);
+  for (let t = 0; t < takenCount; t++) {
+    const o = t * NOTE_COVER_FLOATS;
+    const t4 = t * PILL_FLOATS_PER_LABEL;
+    taken[t4] = (((reserved[o] ?? 0) + 1) / 2) * width;
+    taken[t4 + 1] = ((1 - (reserved[o + 3] ?? 0)) / 2) * height;
+    taken[t4 + 2] = (((reserved[o + 2] ?? 0) + 1) / 2) * width;
+    taken[t4 + 3] = ((1 - (reserved[o + 1] ?? 0)) / 2) * height;
+  }
   for (let i = 0; i < count; i++) {
     const node = nodes[i];
     let label = placed[i] ?? null;
@@ -129,12 +147,18 @@ function fitPills(layer: SVGSVGElement, pills: Float64Array): void {
   }
 }
 
+interface LabelScratch {
+  taken: Float64Array;
+  cover: Float64Array;
+}
+
 interface SceneLabelsProps {
   readonly editor: IEditor;
+  readonly notes: INoteEditSession;
   readonly snapshot: EditorSnapshot;
 }
 
-export function SceneLabels({ editor, snapshot }: SceneLabelsProps) {
+export function SceneLabels({ editor, notes, snapshot }: SceneLabelsProps) {
   const layerRef = useRef<SVGSVGElement>(null);
   const { labels } = snapshot;
   const count = labels.length;
@@ -148,16 +172,19 @@ export function SceneLabels({ editor, snapshot }: SceneLabelsProps) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const shown = new Float64Array(count * SCREEN_FLOATS_PER_LABEL);
-    const taken = new Float64Array(count * PILL_FLOATS_PER_LABEL);
+    const scratch: LabelScratch = {
+      taken: new Float64Array(count * PILL_FLOATS_PER_LABEL),
+      cover: new Float64Array(0),
+    };
     const placed: Array<PlacedLabel | null> = [];
     let frame = 0;
     const tick = (): void => {
-      placeLabels(editor, layer, count, points, shown, pills, taken, placed);
+      placeLabels(editor, layer, count, points, shown, pills, scratch, placed, notes);
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [editor, count, pills]);
+  }, [editor, notes, count, pills]);
   return (
     <svg className="scene-labels" ref={layerRef} aria-hidden="true">
       {labels.map((label) => (

@@ -1,0 +1,87 @@
+import { STUD_LDU } from "@brr/math";
+import type { NoteEntry } from "@brr/domain";
+import { LABEL_MAX_LENGTH, type LegendNoteV2 } from "@brr/schema/world";
+import { TEXT_ADVANCE_EM } from "./text-frame.ts";
+
+export const LEGEND_HEIGHT_STUDS = 3;
+export const LEGEND_PAD_EM = 0.6;
+export const LEGEND_ROW_EM = 1.5;
+export const LEGEND_SWATCH_WIDTH_EM = 1.4;
+export const LEGEND_SWATCH_HEIGHT_EM = 0.9;
+export const LEGEND_GAP_EM = 0.5;
+export const LEGEND_TITLE = "Legend";
+
+const NAME_SEPARATOR = ", ";
+
+export type LegendEntry = LegendNoteV2["entries"][number];
+
+export interface LegendContent {
+  readonly title?: string | undefined;
+  readonly entries: ReadonlyArray<{ readonly label: string }>;
+}
+
+export interface LegendBox {
+  readonly widthEm: number;
+  readonly heightEm: number;
+  readonly titleRows: number;
+}
+
+export const LEGEND_HEIGHT_LDU = LEGEND_HEIGHT_STUDS * STUD_LDU;
+
+export function legendWidthEm(note: LegendContent): number {
+  let longest = 0;
+  for (let i = 0; i < note.entries.length; i++) {
+    longest = Math.max(longest, note.entries[i]?.label.length ?? 0);
+  }
+  const rowsWidth = LEGEND_SWATCH_WIDTH_EM + LEGEND_GAP_EM + longest * TEXT_ADVANCE_EM;
+  const titleWidth = (note.title?.length ?? 0) * TEXT_ADVANCE_EM;
+  return 2 * LEGEND_PAD_EM + Math.max(rowsWidth, titleWidth);
+}
+
+export function legendHeightEm(note: LegendContent): number {
+  const titleRows = note.title === undefined ? 0 : 1;
+  return 2 * LEGEND_PAD_EM + (titleRows + note.entries.length) * LEGEND_ROW_EM;
+}
+
+export function legendBox(note: LegendContent): LegendBox {
+  return {
+    widthEm: legendWidthEm(note),
+    heightEm: legendHeightEm(note),
+    titleRows: note.title === undefined ? 0 : 1,
+  };
+}
+
+export function legendContains(note: LegendNoteV2, x: number, z: number, margin: number): boolean {
+  const height = LEGEND_HEIGHT_LDU;
+  return (
+    x >= note.x - margin &&
+    z >= note.z - margin &&
+    x <= note.x + legendWidthEm(note) * height + margin &&
+    z <= note.z + legendHeightEm(note) * height + margin
+  );
+}
+
+export function legendCorners(note: LegendNoteV2): Float64Array {
+  const box = legendBox(note);
+  const height = LEGEND_HEIGHT_LDU;
+  const right = note.x + box.widthEm * height;
+  const bottom = note.z + box.heightEm * height;
+  return Float64Array.of(note.x, note.z, right, note.z, right, bottom, note.x, bottom);
+}
+
+export function zoneLegendEntries(
+  entries: ReadonlyArray<NoteEntry>,
+  shown: (layer: number) => boolean,
+): LegendEntry[] {
+  const rows = new Map<string, string[]>();
+  for (const { note } of entries) {
+    if (note.kind !== "zone" || !shown(note.layer)) continue;
+    const names = rows.get(note.color) ?? [];
+    if (!names.includes(note.name)) names.push(note.name);
+    rows.set(note.color, names);
+  }
+  return [...rows].map(([color, names]) => {
+    const joined = names.join(NAME_SEPARATOR);
+    return { color, label: joined.length <= LABEL_MAX_LENGTH ? joined : (names[0] ?? joined) };
+  });
+}

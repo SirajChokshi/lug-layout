@@ -129,4 +129,49 @@ test("zone, label and ruler tools draw notes through the UI in 3D and the 2D pla
     az: (after?.z ?? 0) - (before?.z ?? 0),
     bx: 400,
   });
+
+  await page.getByRole("toolbar").getByRole("button", { name: "Annotate", exact: true }).click();
+  await page.locator('.menu-list [data-action="legend-tool"]').click();
+  await expect(editor.root).toHaveAttribute("data-mode", "legend");
+  await editor.clickAt({ x: -600, z: 300 });
+  await expect(page.locator(".note-panel .legend-row")).toHaveCount(1);
+  await editor.escape();
+  await editor.escape();
+  const legend = page.locator(".note-texts .note-legend");
+  await expect(legend).toBeVisible();
+  await expect(legend.locator(".note-legend-label")).toHaveText(["Zone 1, Zone 2"]);
+  await expect(legend.locator(".note-legend-swatch")).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath("legend-plan.png") });
+
+  await editor.press("n");
+  await editor.clickAt({ x: 300, z: -120 });
+  await page.keyboard.type("Yard");
+  await page.keyboard.press("Enter");
+  await editor.escape();
+  await editor.escape();
+  await expect(page.locator(".note-texts .note-text")).toHaveText(["Ada's kiosk", "Yard"]);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const covers = [...document.querySelectorAll(".note-texts > g")]
+          .filter((node) => node.getAttribute("visibility") === "visible")
+          .map((node) => node.getBoundingClientRect());
+        return [...document.querySelectorAll("svg.scene-labels g.scene-label")]
+          .filter((node) => node.getAttribute("visibility") === "visible")
+          .flatMap((node) => {
+            const pill = node.querySelector("rect")?.getBoundingClientRect();
+            if (!pill) return [];
+            return covers.some(
+              (cover) =>
+                pill.left < cover.right &&
+                cover.left < pill.right &&
+                pill.top < cover.bottom &&
+                cover.top < pill.bottom,
+            )
+              ? [node.textContent ?? ""]
+              : [];
+          });
+      }),
+    )
+    .toEqual([]);
 });

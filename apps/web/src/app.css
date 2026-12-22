@@ -2292,6 +2292,38 @@ button.plan-issue:hover {
   stroke-opacity: 0.85;
 }
 
+.note-legend-card {
+  fill: var(--surface-panel-solid);
+  stroke: var(--border-control);
+  stroke-width: 6px;
+}
+
+.note-legend-swatch {
+  stroke: var(--border-control);
+  stroke-width: 4px;
+}
+
+.note-legend-title {
+  fill: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
+.note-legend-label {
+  fill: var(--text-primary);
+}
+
+.note-legend-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.legend-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
 .note-panel .selection-field select {
   box-sizing: border-box;
   width: 100%;

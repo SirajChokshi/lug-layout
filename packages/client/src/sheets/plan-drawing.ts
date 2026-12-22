@@ -2,6 +2,16 @@ import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/do
 import { lduFromMm, mmFromLdu } from "@brr/math";
 import { inject, injectable } from "inversify";
 import { cmText, lengthText } from "../edit/size-labels.ts";
+import {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
+  legendHeightEm,
+  LEGEND_HEIGHT_LDU,
+  legendWidthEm,
+} from "../notes/legend-frame.ts";
 import { mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
 import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
 import { SHEET_TYPEFACE } from "../tokens.ts";
@@ -161,6 +171,7 @@ const TABLE_NUMBER_RADIUS_MM = 6;
 const TABLE_NUMBER_TEXT_MM = 5;
 const ZONE_FILL_OPACITY = 0.18;
 const ZONE_STROKE_MM = 0.4;
+const HALF_CAP = 0.3;
 const RULER_STROKE_MM = 0.35;
 const QUARTER_TURNS_UPRIGHT = 2;
 
@@ -176,6 +187,10 @@ function notePaint(color: string, filled: boolean): Paint {
 }
 
 export const NOTE_PAINT: Paint = notePaint("#d9822b", true);
+
+function swatchPaint(color: string): Paint {
+  return { ...notePaint(color, true), fillOpacity: 1 };
+}
 
 function outlineMiddle(
   outline: ReadonlyArray<readonly [number, number]>,
@@ -303,6 +318,7 @@ function noteShapes(note: SheetNote, frame: DrawingFrame): DrawItem[] {
     case "zone":
       return [path("note zone", notePaint(note.color, true), frame.localRings([note.outline]))];
     case "text":
+    case "legend":
       return [];
     case "ruler": {
       const [from, to] = frame.localRings([[note.from, note.to]])[0] ?? [];
@@ -342,6 +358,8 @@ function noteText(note: SheetNote, frame: DrawingFrame): TextItem | null {
         turn: note.rot % QUARTER_TURNS_UPRIGHT === 1 ? "counterclockwise" : "none",
       };
     }
+    case "legend":
+      return null;
     case "ruler":
       if (note.textElsewhere) return null;
       return {
@@ -362,12 +380,26 @@ function noteText(note: SheetNote, frame: DrawingFrame): TextItem | null {
   }
 }
 
+export function legendOutline(note: Extract<SheetNote, { readonly kind: "legend" }>): OutlineRing {
+  const height = LEGEND_HEIGHT_LDU;
+  const right = note.x + legendWidthEm(note) * height;
+  const bottom = note.z + legendHeightEm(note) * height;
+  return [
+    [note.x, note.z],
+    [right, note.z],
+    [right, bottom],
+    [note.x, bottom],
+  ];
+}
+
 export function noteBounds(note: SheetNote): LduRect {
   switch (note.kind) {
     case "zone":
       return ringsBounds([note.outline]);
     case "text":
       return ringsBounds([[[note.x, note.z]]]);
+    case "legend":
+      return ringsBounds([legendOutline(note)]);
     case "ruler":
       return ringsBounds([[note.from, note.to]]);
     default: {
@@ -823,16 +855,71 @@ export class PlanDrawing implements IPlanDrawing {
       );
   }
 
+  private legendItems(
+    note: Extract<SheetNote, { readonly kind: "legend" }>,
+    frame: DrawingFrame,
+  ): DrawItem[] {
+    if (note.textElsewhere) return [];
+    const size = Math.max(frame.type.smallMm, LEGEND_HEIGHT_LDU * frame.mmPerLdu);
+    const left = frame.x(note.x);
+    const top = frame.z(note.z);
+    const pad = LEGEND_PAD_EM * size;
+    const row = LEGEND_ROW_EM * size;
+    const titleRows = note.title === undefined ? 0 : 1;
+    const body = textStyle(size);
+    const items: DrawItem[] = [
+      rectItem("note legend", PAINTS.number, {
+        x: left,
+        y: top,
+        width: legendWidthEm(note) * size,
+        height: legendHeightEm(note) * size,
+      }),
+    ];
+    const line = (x: number, middle: number, text: string, bold: boolean): TextItem => ({
+      kind: "text",
+      role: "note legend",
+      style: bold ? textStyle(size, { bold: true }) : body,
+      at: [x, middle + size * HALF_CAP],
+      text,
+      turn: "none",
+    });
+    if (note.title !== undefined)
+      items.push(line(left + pad, top + pad + row / 2, note.title, true));
+    note.entries.forEach((entry, i) => {
+      const middle = top + pad + (titleRows + i + 0.5) * row;
+      const swatchHeight = LEGEND_SWATCH_HEIGHT_EM * size;
+      items.push(
+        rectItem("note legend-swatch", swatchPaint(entry.color), {
+          x: left + pad,
+          y: middle - swatchHeight / 2,
+          width: LEGEND_SWATCH_WIDTH_EM * size,
+          height: swatchHeight,
+        }),
+        line(
+          left + pad + (LEGEND_SWATCH_WIDTH_EM + LEGEND_GAP_EM) * size,
+          middle,
+          entry.label,
+          false,
+        ),
+      );
+    });
+    return items;
+  }
+
   private noteItems(
     notes: ReadonlyArray<SheetNote>,
     frame: DrawingFrame,
     texts: ReadonlyArray<TextItem>,
   ): DrawItem[] {
     const shapes = notes.flatMap((note) => noteShapes(note, frame));
+    const legends = notes.flatMap((note) =>
+      note.kind === "legend" ? this.legendItems(note, frame) : [],
+    );
     return [
       ...(shapes.length > 0
         ? [group("note-shapes", shapes, frame.lduTransform, frame.localClip)]
         : []),
+      ...(legends.length > 0 ? [group("note-legends", legends, IDENTITY, frame.clip)] : []),
       ...(texts.length > 0 ? [group("note-texts", texts, IDENTITY, frame.clip)] : []),
     ];
   }
@@ -866,7 +953,16 @@ export class PlanDrawing implements IPlanDrawing {
           this.boxesOf(fitted.flatMap((note) => note.text ?? [])),
         )
       : [];
-    const taken = this.boxesOf(dimensions);
+    const taken = [
+      ...this.boxesOf(dimensions),
+      ...(layers.has("notes")
+        ? sheet.notes.flatMap((note) =>
+            note.kind === "legend" && !note.textElsewhere
+              ? this.boxesOf(this.legendItems(note, frame).slice(0, 1))
+              : [],
+          )
+        : []),
+    ];
     const written = fitted.map((note): WrittenNote => {
       if (note.text === null) return note;
       const cleared = this.clearedText(

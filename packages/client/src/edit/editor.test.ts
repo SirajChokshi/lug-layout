@@ -42859,7 +42859,7 @@ function tableSetupSheets(
 }
 
 describe("notes on sheets", () => {
-  it("prints the zones, labels and rulers of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
+  it("prints the zones, labels, rulers and legends of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
     const { editor, backend, container } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -42913,6 +42913,14 @@ describe("notes on sheets", () => {
         to: { on: "point", x: 600, z: 600 },
         color: "#c62828",
       }),
+      annotations.add({
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: 100,
+        z: -560,
+        title: "Key to zones",
+        entries: [{ color: "#2e7d32", label: "Station" }],
+      }),
     ];
     const printed = async () => {
       const bom = await container
@@ -42923,11 +42931,11 @@ describe("notes on sheets", () => {
     const shown = await printed();
     layers.setVisible(NOTES_LAYER.id, false);
     const hidden = await printed();
-    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
+    const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm", "Key to zones"];
 
-    expect(added.map((note) => note.ok)).toEqual([true, true, true]);
-    expect(notes.map((text) => shown.includes(text))).toEqual([true, true, true]);
-    expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false]);
+    expect(added.map((note) => note.ok)).toEqual([true, true, true, true]);
+    expect(notes.map((text) => shown.includes(text))).toEqual([true, true, true, true]);
+    expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false, false]);
   }, 240_000);
 
   it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {
