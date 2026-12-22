@@ -170,19 +170,10 @@ export class HeldSupport implements SupportModel {
   }
 
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean {
-    return posedSeatsStudAt(
-      this.placeable,
-      this.x,
-      this.z,
-      this.rot,
-      this.yLdu,
-      cellX,
-      cellZ,
-      baseLdu,
-    );
+    return this.studAt(cellX, cellZ, baseLdu, "seats");
   }
 
-  studTopAt(cellX: number, cellZ: number, baseLdu: number): boolean {
+  studAt(cellX: number, cellZ: number, baseLdu: number, studs: "seats" | "tops"): boolean {
     return posedSeatsStudAt(
       this.placeable,
       this.x,
@@ -192,7 +183,7 @@ export class HeldSupport implements SupportModel {
       cellX,
       cellZ,
       baseLdu,
-      "tops",
+      studs,
     );
   }
 

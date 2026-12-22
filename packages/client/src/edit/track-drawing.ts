@@ -3289,7 +3289,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     let studs = 0;
     for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
       for (let cellX = cellX0; cellX <= cellX1; cellX++) {
-        if (!band.seats.has(cellKey(cellX, cellZ))) continue;
+        const key = cellKey(cellX, cellZ);
+        if (!(band.seats.hasTop?.(key) ?? band.seats.has(key))) continue;
         cells[2 * studs] = cellX;
         cells[2 * studs + 1] = cellZ;
         studs++;
