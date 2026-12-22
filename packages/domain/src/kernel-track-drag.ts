@@ -273,13 +273,12 @@ export class ClearanceMirror {
     return this.engine;
   }
 
-  handle(): number {
+  handle(limit = this.outlines.length): number {
     const engine = this.current();
-    if (this.mirrored < this.outlines.length) {
-      for (; this.mirrored < this.outlines.length; this.mirrored++) {
-        const outline = this.outlines[this.mirrored];
-        if (outline) engine.clearanceAdd(this.bound, outline);
-      }
+    const end = Math.min(limit, this.outlines.length);
+    for (; this.mirrored < end; this.mirrored++) {
+      const outline = this.outlines[this.mirrored];
+      if (outline) engine.clearanceAdd(this.bound, outline);
     }
     return this.bound;
   }

@@ -49,7 +49,7 @@ class ClearanceMirrors {
     const paced = Math.min(this.paced.get(clearance) ?? 0, clearance.count);
     return {
       clearance,
-      handle: clearance.engineHandle(),
+      handle: clearance.mirror.handle(paced),
       count: clearance.count,
       paced,
     };
@@ -60,8 +60,8 @@ class ClearanceMirrors {
     if (clearance.count < count) {
       throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
     }
-    clearance.engineHandle();
     const to = Math.min(count, target.paced + work * MIRRORED_OUTLINES_PER_WORK);
+    clearance.mirror.handle(to);
     if (to <= target.paced) return work;
     const spent = Math.ceil((to - target.paced) / MIRRORED_OUTLINES_PER_WORK);
     target.paced = to;
