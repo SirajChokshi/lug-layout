@@ -1,5 +1,6 @@
 import { isMarker, type LduRect, type OutlineRing, type TableTop } from "@brr/domain";
-import { lduFromMm, mmFromLdu } from "@brr/math";
+import { lduFromMm, mmFromLdu, STUD_LDU } from "@brr/math";
+import { studGridSteps } from "./drawing-scale.ts";
 import { inject, injectable } from "inversify";
 import { cmText, lengthText } from "../edit/size-labels.ts";
 import { mergedIssue, type PlacementIssue } from "../plan/issue-labels.ts";
@@ -403,7 +404,7 @@ class DrawingFrame {
   constructor(
     private readonly sheet: PlanSheet,
     framing: Framing,
-    denominator: number,
+    readonly denominator: number,
   ) {
     this.mmPerLdu = mmFromLdu(1) / denominator;
     this.type = framing.type;
@@ -634,6 +635,105 @@ function placementRole(placement: SheetPlacement): string {
   return `${placement.segment}${issueRole(placement)}`;
 }
 
+type Span = readonly [number, number];
+
+function studGridAreas(
+  sheet: PlanSheet,
+  layers: ReadonlySet<SheetLayerId>,
+): ReadonlyArray<LduRect> {
+  const tables = layers.has("tables")
+    ? sheet.tables.map((table) => table.surface).filter(isFiniteRect)
+    : [];
+  const models = layers.has("models")
+    ? sheet.placements
+        .filter((placement) => placement.segment === "model" && drawableRings(placement.rings))
+        .map((placement) => ringsBounds(placement.rings))
+    : [];
+  return [...tables, ...models];
+}
+
+export function drawsStudGrid(sheet: PlanSheet, layers: ReadonlySet<SheetLayerId>): boolean {
+  return studGridAreas(sheet, layers).length > 0;
+}
+
+const xSpan = (area: LduRect): Span => [area.minX, area.maxX];
+const zSpan = (area: LduRect): Span => [area.minZ, area.maxZ];
+
+function gridSpans(
+  areas: ReadonlyArray<LduRect>,
+  stepLdu: number,
+  along: (area: LduRect) => Span,
+  across: (area: LduRect) => Span,
+): Map<number, Span[]> {
+  const lines = new Map<number, Span[]>();
+  for (const area of areas) {
+    const [low, high] = across(area);
+    const span = along(area);
+    if (!(span[0] < span[1])) continue;
+    for (let k = Math.floor(low / stepLdu) + 1; k * stepLdu < high; k++) {
+      const spans = lines.get(k);
+      if (spans) spans.push(span);
+      else lines.set(k, [span]);
+    }
+  }
+  for (const [k, spans] of lines) {
+    const sorted = spans.toSorted((a, b) => a[0] - b[0]);
+    const merged: Span[] = [];
+    for (const span of sorted) {
+      const last = merged.at(-1);
+      if (last && span[0] <= last[1])
+        merged[merged.length - 1] = [last[0], Math.max(last[1], span[1])];
+      else merged.push(span);
+    }
+    lines.set(k, merged);
+  }
+  return lines;
+}
+
+function studGridItems(
+  sheet: PlanSheet,
+  frame: DrawingFrame,
+  layers: ReadonlySet<SheetLayerId>,
+): DrawItem[] {
+  const areas = studGridAreas(sheet, layers);
+  const steps = studGridSteps(frame.denominator);
+  if (areas.length === 0 || steps === null) return [];
+  const { minor, major } = steps;
+  const step = minor * STUD_LDU;
+  const majorEvery = major / minor;
+  const { originX, originZ } = sheet;
+  const axes = [
+    {
+      lines: gridSpans(areas, step, zSpan, xSpan),
+      ends: (at: number, from: number, to: number): readonly [Point, Point] => [
+        [at - originX, from - originZ],
+        [at - originX, to - originZ],
+      ],
+    },
+    {
+      lines: gridSpans(areas, step, xSpan, zSpan),
+      ends: (at: number, from: number, to: number): readonly [Point, Point] => [
+        [from - originX, at - originZ],
+        [to - originX, at - originZ],
+      ],
+    },
+  ];
+  return axes.flatMap(({ lines, ends }) =>
+    [...lines].flatMap(([k, spans]) =>
+      spans.map(([from, to]): DrawItem => {
+        const [start, end] = ends(k * step, from, to);
+        return {
+          kind: "line",
+          role: "stud grid",
+          paint: k % majorEvery === 0 ? PAINTS.studGridMajor : PAINTS.studGrid,
+          from: start,
+          to: end,
+        };
+      }),
+    ),
+  );
+}
+
 @injectable()
 export class PlanDrawing implements IPlanDrawing {
   private readonly bounds: DrawBounds;
@@ -686,9 +786,12 @@ export class PlanDrawing implements IPlanDrawing {
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const labels = this.sheetLabels(sheet, frame, layers, markers);
     const drawn: SheetLayer[] = [];
+    const gridLayer: SheetLayerId = layers.has("models") ? "models" : "tables";
     for (const id of SHEET_LAYER_IDS) {
       if (!layers.has(id)) continue;
-      const items = this.layerItems(id, sheet, frame, options.heights, markers, labels);
+      const layered = this.layerItems(id, sheet, frame, options.heights, markers, labels);
+      const items =
+        id === gridLayer ? [...layered, ...studGridItems(sheet, frame, layers)] : layered;
       if (items.length === 0) continue;
       drawn.push({
         id,

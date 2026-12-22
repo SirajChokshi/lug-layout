@@ -6,7 +6,12 @@ import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PLAN_DRAWING, SHEET_TILER, SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import { group, IDENTITY, translation, type Box, type DrawItem, type Point } from "./draw-list.ts";
-import { ISO_SCALE_DENOMINATORS, largestFittingScale, scaleText } from "./drawing-scale.ts";
+import {
+  ISO_SCALE_DENOMINATORS,
+  largestFittingScale,
+  scaleText,
+  studGridText,
+} from "./drawing-scale.ts";
 import {
   orientationsFor,
   pageSize,
@@ -17,6 +22,7 @@ import {
 } from "./paper.ts";
 import {
   GEOMETRY_LAYERS,
+  drawsStudGrid,
   segmentLayer,
   type DrawingOptions,
   type IPlanDrawing,
@@ -203,6 +209,11 @@ function widestPageLabel(digits: number): string {
 
 function tileLine(grid: TileGrid, column: number, row: number, page: string): string {
   return `tile ${grid.name(column, row)} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · ${page}`;
+}
+
+function tileGridNote(job: SheetJob, denominator: number): string {
+  const grid = drawsStudGrid(job.sheet, job.layers) ? studGridText(denominator) : null;
+  return grid === null ? "" : `; ${grid}`;
 }
 
 function joinsLine(grid: TileGrid, column: number, row: number): string {
@@ -788,7 +799,7 @@ export class SheetComposer implements ISheetComposer {
       below: [
         ...(plan.tileBeside ? [] : [tile]),
         ...(plan.joinsBeside ? [] : [joins]),
-        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}${tileGridNote(job, denominator)}`,
         job.sheet.disclaimer,
         SHEET_CREDIT,
       ],
@@ -1231,6 +1242,7 @@ export class SheetComposer implements ISheetComposer {
       name: job.title,
       summary,
       denominator,
+      studGrid: drawsStudGrid(sheet, job.layers),
       lines: [
         ...(event === null ? [] : [{ text: event, bold: true }]),
         ...eventLines(sheet),
