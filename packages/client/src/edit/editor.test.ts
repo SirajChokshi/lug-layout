@@ -26013,8 +26013,7 @@ describe("selection groups with laid track", () => {
       return { joins, openEnds, poses };
     };
 
-    const picked = selectAt(editor, backend, 0, 0);
-    if (picked?.item !== file) throw new Error(JSON.stringify({ laid }));
+    expect(selectAt(editor, backend, 0, 0)?.item).toBe(file);
     editor.rotate(0, 1);
     const turned = { hint: shown(), ...counts() };
     editor.undo(0);
