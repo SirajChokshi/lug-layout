@@ -11,6 +11,7 @@ const PLAN_HEIGHT_PX = 500;
 const SCALE_BAR_FROM = [100, 460] as const;
 const SCALE_BAR_TO = [500, 460] as const;
 const SCALE_BAR_M = 10;
+const PNG_HEADER_BYTES = 24;
 
 async function drawnFloorPlan(page: Page): Promise<Buffer> {
   const bytes = await page.evaluate(
@@ -67,6 +68,17 @@ test("a floor plan scaled by its 10 m scale bar stays with the world through a r
   await writeFile(planFile, png);
   await openPlanPanel(editor, page);
   const section = underlaySection(page);
+  await expect(section).toHaveAttribute("data-underlay", "");
+
+  const truncated = test.info().outputPath("truncated-hall.png");
+  await writeFile(truncated, png.subarray(0, PNG_HEADER_BYTES));
+  await section
+    .locator('input[aria-label="Choose a PNG or JPEG floor plan"]')
+    .setInputFiles(truncated);
+  await expect(section.locator("[data-underlay-problem]")).toHaveText(
+    "truncated-hall.png couldn't be drawn: this browser can't decode it",
+  );
+  await expect(page.locator(".underlay-calibrator")).toHaveCount(0);
   await expect(section).toHaveAttribute("data-underlay", "");
 
   await section

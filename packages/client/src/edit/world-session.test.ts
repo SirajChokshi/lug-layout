@@ -4372,11 +4372,18 @@ describe("floor-plan underlay", () => {
     expect({
       manifest: stored.ok && stored.value.manifest.underlay,
       file: (await repository.importedFile(HALL_SHA256))?.bytes,
-      drawn: drawn && { ...drawn, image: drawn.image.type },
+      drawn: drawn && { ...drawn, image: drawn.image.type, undrawn: typeof drawn.undrawn },
     }).toEqual({
       manifest: RECORD,
       file: HALL.bytes,
-      drawn: { image: "image/png", cornerX: -1360, cornerZ: -1000, lduPerPixel: 20, opacity: 0.5 },
+      drawn: {
+        image: "image/png",
+        cornerX: -1360,
+        cornerZ: -1000,
+        lduPerPixel: 20,
+        opacity: 0.5,
+        undrawn: "function",
+      },
     });
 
     expect(await session.newWorld("Other")).toBe(true);
@@ -4436,5 +4443,42 @@ describe("floor-plan underlay", () => {
     expect(session.view().fileError).toBe(
       `import failed: imports/${HALL_SHA256}: is the floor-plan underlay but missing`,
     );
+  });
+});
+
+describe("an underlay image the browser can't decode", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is refused when picked, and a world that already holds one reports it couldn't be drawn", async () => {
+    const { session, underlay, backend } = await sessionOnIndexedDb();
+    const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
+    const truncated = { name: "truncated-hall.png", bytes: PNG };
+    const reason = "truncated-hall.png couldn't be drawn: this browser can't decode it";
+    const scaled = {
+      from: [0, 0],
+      to: [400, 0],
+      distanceMm: 8000,
+      x: 0,
+      z: 0,
+    } satisfies UnderlayPatch;
+    expect(await underlay.edit(scaled, truncated)).toEqual([]);
+
+    vi.stubGlobal("createImageBitmap", () =>
+      Promise.reject(new DOMException("the image could not be decoded", "InvalidStateError")),
+    );
+    backend.ground?.underlay?.undrawn();
+    expect(underlay.view()?.undrawn).toBe(reason);
+    await underlay.edit({ opacity: 70 });
+    expect(underlay.view()?.undrawn).toBe(reason);
+
+    expect(await underlay.imageIssue(truncated)).toBe(reason);
+    expect(await underlay.edit({ ...scaled, x: 640 }, truncated)).toEqual([
+      { path: "underlay.image", message: reason },
+    ]);
+    expect(underlay.view()?.record.x).toBe(0);
+    await session.newWorld("Other");
+    expect(underlay.view()).toBeNull();
   });
 });

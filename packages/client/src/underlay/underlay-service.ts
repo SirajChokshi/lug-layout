@@ -1,12 +1,7 @@
 import { CHUNK_LDU, lduFromMm } from "@brr/math";
 import type { GroundUnderlay } from "@brr/render";
 import { decode, type Issue } from "@brr/schema/decode";
-import {
-  OPACITY_PERCENT_MAX,
-  UnderlayRecordV2,
-  type ImportedFile,
-  type PixelPoint,
-} from "@brr/schema/world";
+import { OPACITY_PERCENT_MAX, UnderlayRecordV2, type PixelPoint } from "@brr/schema/world";
 import { contentSha256 } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
@@ -14,7 +9,11 @@ import { errorText } from "../edit/error-text.ts";
 import { worldReadOnly, type IWorldSession, type WorldUnderlay } from "../edit/world-session.ts";
 import type { ITableGround } from "../ground/table-ground.ts";
 import { EDITOR_CAMERA, TABLE_GROUND, WORLD_SESSION } from "../tokens.ts";
-import { NOT_AN_UNDERLAY_IMAGE, underlayImageType } from "./underlay-image.ts";
+import {
+  UNDECODABLE_UNDERLAY_IMAGE,
+  underlayImageIssue,
+  underlayImageType,
+} from "./underlay-image.ts";
 
 const UNDERLAY_DEFAULT_OPACITY_PERCENT = 50;
 const PATH = "underlay";
@@ -35,11 +34,13 @@ export interface UnderlayView {
   readonly name: string;
   readonly image: Blob;
   readonly mmPerPixel: number;
+  readonly undrawn: string | null;
 }
 
 export interface IUnderlayService {
   subscribe(listener: () => void): () => void;
   view(): UnderlayView | null;
+  imageIssue(file: UnderlayFile): Promise<string | null>;
   edit(patch: UnderlayPatch, file?: UnderlayFile): Promise<ReadonlyArray<Issue>>;
   remove(): Promise<ReadonlyArray<Issue>>;
 }
@@ -57,16 +58,24 @@ function pixelSpan(from: PixelPoint, to: PixelPoint): number {
   return Math.hypot(to[0] - from[0], to[1] - from[1]);
 }
 
-function underlayView({ record, file }: WorldUnderlay, image: Blob): UnderlayView {
+function underlayView(
+  { record, file }: WorldUnderlay,
+  image: Blob,
+  undrawn: string | null,
+): UnderlayView {
   return {
     record,
     name: file.name,
     image,
     mmPerPixel: record.distanceMm / pixelSpan(record.from, record.to),
+    undrawn,
   };
 }
 
-function groundUnderlay({ record, image, mmPerPixel }: UnderlayView): GroundUnderlay {
+function groundUnderlay(
+  { record, image, mmPerPixel }: UnderlayView,
+  undrawn: () => void,
+): GroundUnderlay {
   const lduPerPixel = lduFromMm(mmPerPixel);
   return {
     image,
@@ -74,13 +83,8 @@ function groundUnderlay({ record, image, mmPerPixel }: UnderlayView): GroundUnde
     cornerZ: record.z - record.from[1] * lduPerPixel,
     lduPerPixel,
     opacity: record.opacity / OPACITY_PERCENT_MAX,
+    undrawn,
   };
-}
-
-async function imageFile(file: UnderlayFile): Promise<ImportedFile | null> {
-  if (underlayImageType(file.bytes) === null) return null;
-  const bytes = file.bytes.slice();
-  return { sha256: await contentSha256(bytes), name: file.name, bytes };
 }
 
 @injectable()
@@ -105,6 +109,10 @@ export class UnderlayService implements IUnderlayService {
 
   view(): UnderlayView | null {
     return this.current;
+  }
+
+  imageIssue(file: UnderlayFile): Promise<string | null> {
+    return underlayImageIssue(file.name, file.bytes);
   }
 
   edit(patch: UnderlayPatch, file?: UnderlayFile): Promise<ReadonlyArray<Issue>> {
@@ -147,14 +155,12 @@ export class UnderlayService implements IUnderlayService {
       file !== undefined || Object.keys(patch).some((key) => !EDITABLE_WHEN_LOCKED.has(key));
     const locked = this.locked(before, touchesLocked);
     if (locked) return { held: before, issues: refusal(PATH, locked) };
-    const image = file ? await imageFile(file) : before?.file;
+    const issue = file ? await this.imageIssue(file) : null;
+    if (issue !== null) return { held: before, issues: refusal(`${PATH}.image`, issue) };
+    const bytes = file?.bytes.slice();
+    const image =
+      file && bytes ? { sha256: await contentSha256(bytes), name: file.name, bytes } : before?.file;
     if (image === undefined) return { held: before, issues: refusal(`${PATH}.image`, NO_IMAGE) };
-    if (image === null) {
-      return {
-        held: before,
-        issues: refusal(`${PATH}.image`, `${file?.name ?? ""} ${NOT_AN_UNDERLAY_IMAGE}`),
-      };
-    }
     const record = decode(
       UnderlayRecordV2,
       { ...(before?.record ?? this.newRecord()), ...patch, image: image.sha256 },
@@ -190,8 +196,17 @@ export class UnderlayService implements IUnderlayService {
           type: underlayImageType(underlay.file.bytes) ?? "",
         });
     this.shown = underlay;
-    this.current = underlay && image ? underlayView(underlay, image) : null;
-    this.ground.setUnderlay(this.current && groundUnderlay(this.current));
+    const undrawn = sameImage ? (this.current?.undrawn ?? null) : null;
+    this.current = underlay && image ? underlayView(underlay, image, undrawn) : null;
+    const current = this.current;
+    this.ground.setUnderlay(current && groundUnderlay(current, () => this.undrawn(current.image)));
+    for (const listener of this.listeners) listener();
+  }
+
+  private undrawn(image: Blob): void {
+    const current = this.current;
+    if (current?.image !== image || current.undrawn !== null) return;
+    this.current = { ...current, undrawn: `${current.name} ${UNDECODABLE_UNDERLAY_IMAGE}` };
     for (const listener of this.listeners) listener();
   }
 }

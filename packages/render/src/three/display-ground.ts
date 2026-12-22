@@ -236,6 +236,7 @@ class UnderlayPaint {
   private underlay: GroundUnderlay | null = null;
   private picture: UnderlayPicture | null = null;
   private decoding: Blob | null = null;
+  private failed: Blob | null = null;
   private originX = 0;
   private originZ = 0;
 
@@ -254,12 +255,15 @@ class UnderlayPaint {
     this.originZ = originZ;
     const image = underlay?.image ?? null;
     if (image === null) {
-      if (this.picture === null && this.decoding === null) return this.place();
+      if (this.picture === null && this.decoding === null && this.failed === null) {
+        return this.place();
+      }
       this.decoding = null;
+      this.failed = null;
       this.map.value = this.blank;
       releasePicture(this.picture);
       this.picture = null;
-    } else if (image !== this.picture?.image && image !== this.decoding) {
+    } else if (image !== this.picture?.image && image !== this.decoding && image !== this.failed) {
       this.decode(image);
     }
     this.place();
@@ -267,6 +271,7 @@ class UnderlayPaint {
 
   private decode(image: Blob): void {
     this.decoding = image;
+    this.failed = null;
     decodedUnderlay(image).then(
       (picture) => {
         if (this.decoding !== image) {
@@ -281,7 +286,10 @@ class UnderlayPaint {
         this.redraw();
       },
       () => {
-        if (this.decoding === image) this.decoding = null;
+        if (this.decoding !== image) return;
+        this.decoding = null;
+        this.failed = image;
+        this.underlay?.undrawn();
       },
     );
   }

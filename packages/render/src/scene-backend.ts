@@ -262,6 +262,7 @@ export interface GroundUnderlay {
   readonly cornerZ: number;
   readonly lduPerPixel: number;
   readonly opacity: number;
+  readonly undrawn: () => void;
 }
 
 export interface GroundSettings {

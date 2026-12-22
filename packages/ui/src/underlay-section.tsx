@@ -316,10 +316,11 @@ export function UnderlaySection({
     if (!file) return;
     void file
       .arrayBuffer()
-      .then((buffer) => {
-        const bytes = new Uint8Array(buffer);
-        setProblem(null);
-        setPicked({ imageUrl: URL.createObjectURL(file), file: { name: file.name, bytes } });
+      .then(async (buffer) => {
+        const chosen = { name: file.name, bytes: new Uint8Array(buffer) };
+        const issue = await underlay.imageIssue(chosen);
+        setProblem(issue);
+        if (issue === null) setPicked({ imageUrl: URL.createObjectURL(file), file: chosen });
       })
       .finally(() => {
         field.value = "";
@@ -379,9 +380,9 @@ export function UnderlaySection({
         aria-label="Choose a PNG or JPEG floor plan"
         onChange={onPick}
       />
-      {problem && (
+      {(problem ?? view?.undrawn) && (
         <p className="plan-errors" data-underlay-problem="">
-          {problem}
+          {problem ?? view?.undrawn}
         </p>
       )}
       {picked && (
