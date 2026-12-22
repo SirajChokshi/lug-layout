@@ -116,4 +116,72 @@ describe("floor-plan underlay texture", () => {
     await settle();
     expect({ live: live(), made: made.length }).toEqual({ live: [], made: 4 });
   });
+
+  it("keeps drawing when a decode the GPU limit superseded fails late", async () => {
+    const held: {
+      failFirst: (reason: Error) => void;
+      finishSecond: (value: FakeBitmap) => void;
+    } = { failFirst: () => undefined, finishSecond: () => undefined };
+    let calls = 0;
+    const made: FakeBitmap[] = [];
+    const bitmap = (width: number, height: number): FakeBitmap => {
+      const fake: FakeBitmap = {
+        width,
+        height,
+        closed: false,
+        close() {
+          fake.closed = true;
+        },
+      };
+      made.push(fake);
+      return fake;
+    };
+    vi.stubGlobal(
+      "createImageBitmap",
+      (_source: Blob | FakeBitmap, options?: { resizeWidth: number; resizeHeight: number }) => {
+        calls++;
+        if (calls === 1) {
+          return new Promise<FakeBitmap>((_resolve, reject) => {
+            held.failFirst = reject;
+          });
+        }
+        if (calls === 2) {
+          return new Promise<FakeBitmap>((resolve) => {
+            held.finishSecond = resolve;
+          });
+        }
+        return Promise.resolve(
+          options ? bitmap(options.resizeWidth, options.resizeHeight) : bitmap(3000, 1500),
+        );
+      },
+    );
+    const ground = new DisplayGround(new Group(), 100_000, () => {});
+    let undrawn = 0;
+    ground.configure({
+      topYLdu: -8,
+      floorYLdu: -1887,
+      grid: true,
+      table: null,
+      underlay: {
+        image: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }),
+        cornerX: 0,
+        cornerZ: 0,
+        lduPerPixel: 1,
+        opacity: 1,
+        undrawn: () => {
+          undrawn++;
+        },
+      },
+    });
+    ground.anchor(0, 0);
+    ground.limitUnderlay(1024);
+    await settle();
+    held.failFirst(new DOMException("late failure of the superseded decode", "InvalidStateError"));
+    await settle();
+    held.finishSecond(bitmap(3000, 1500));
+    await settle();
+    await settle();
+    const drawn = made.filter((each) => !each.closed).map((each) => [each.width, each.height]);
+    expect({ undrawn, drawn }).toEqual({ undrawn: 0, drawn: [[1024, 512]] });
+  });
 });
