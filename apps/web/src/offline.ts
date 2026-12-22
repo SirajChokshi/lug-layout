@@ -6,19 +6,25 @@ function keepResources(urls: readonly string[]): void {
   controller.postMessage(urls, []);
 }
 
+function fetchedBeforeWorker(entries: readonly PerformanceEntry[]): readonly string[] {
+  return entries
+    .filter(
+      (entry): entry is PerformanceResourceTiming =>
+        entry instanceof PerformanceResourceTiming &&
+        entry.workerStart === 0 &&
+        entry.name.startsWith("http"),
+    )
+    .map((entry) => entry.name);
+}
+
 function keepSeenResources(): void {
-  keepResources(
-    performance
-      .getEntriesByType("resource")
-      .map((entry) => entry.name)
-      .filter((url) => url.startsWith("http")),
-  );
+  keepResources(fetchedBeforeWorker(performance.getEntriesByType("resource")));
 }
 
 function keepLaterResources(): void {
   performance.setResourceTimingBufferSize(RESOURCE_TIMING_ENTRIES);
   new PerformanceObserver((list) => {
-    keepResources(list.getEntries().map((entry) => entry.name));
+    keepResources(fetchedBeforeWorker(list.getEntries()));
   }).observe({ type: "resource" });
 }
 

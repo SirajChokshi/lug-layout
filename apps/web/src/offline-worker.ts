@@ -107,27 +107,55 @@ async function keptFile(cacheName: string, url: string): Promise<Response | unde
   return caches.match(url);
 }
 
+const dataWrites = new Map<string, Promise<void>>();
+
+function trackDataWrite(url: string, write: Promise<void>): Promise<void> {
+  const settled = write.finally(() => {
+    if (dataWrites.get(url) === settled) dataWrites.delete(url);
+  });
+  dataWrites.set(url, settled);
+  return settled;
+}
+
 async function cacheFirst(
   request: Request,
   cacheName: string,
   event: LifetimeEvent,
 ): Promise<Response> {
   const cache = await caches.open(cacheName);
+  if (cacheName === DATA_CACHE) await dataWrites.get(request.url);
   const kept = await keptFile(cacheName, request.url);
   if (kept !== undefined) {
     if (cacheName === DATA_CACHE) event.waitUntil(noteReads([request.url]));
     return kept;
   }
-  const response = await readable(request);
-  if (response.ok) {
-    event.waitUntil(
-      cache
-        .put(request.url, response.clone())
-        .then(() => (cacheName === DATA_CACHE ? noteReads([request.url]) : undefined))
-        .catch(() => undefined),
-    );
+  const fetching = readable(request);
+  if (cacheName !== DATA_CACHE) {
+    const response = await fetching;
+    if (response.ok)
+      event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
+    return response;
   }
-  return response;
+  const written = Promise.withResolvers<void>();
+  trackDataWrite(request.url, written.promise);
+  try {
+    const response = await fetching;
+    if (response.ok) {
+      event.waitUntil(
+        cache
+          .put(request.url, response.clone())
+          .then(() => noteReads([request.url]))
+          .catch(() => undefined)
+          .finally(written.resolve),
+      );
+    } else {
+      written.resolve();
+    }
+    return response;
+  } catch (error) {
+    written.resolve();
+    throw error;
+  }
 }
 
 function withinNetworkWait(network: Promise<Response>): Promise<Response> {
@@ -164,10 +192,18 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
   const cache = await caches.open(DATA_CACHE);
   await Promise.all(
     data.map(async (url) => {
+      if (dataWrites.has(url)) return;
       if ((await cache.match(url)) !== undefined) return;
+      if (dataWrites.has(url)) return;
       const sameOrigin = new URL(url).origin === origin;
-      const response = sameOrigin ? await fetch(url) : await keptRead(url);
-      if (response.ok) await cache.put(url, response);
+      const write = (async () => {
+        const response = sameOrigin ? await fetch(url) : await keptRead(url);
+        if (response.ok) await cache.put(url, response);
+      })();
+      await trackDataWrite(
+        url,
+        write.catch(() => undefined),
+      );
     }),
   )
     .then(() => noteReads(data))
