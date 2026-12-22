@@ -8,8 +8,6 @@ import {
   type PartSolid,
   type StudSolid,
 } from "./solid-contact.ts";
-import type { MoveFrame } from "./track/kit-outlines.ts";
-import type { ObstacleSkips } from "./track/track-clearance.ts";
 export const LAYOUT_PROTOCOL = 27;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
@@ -399,13 +397,6 @@ export type PlacePiece<Frame> = (
   coefficients: Float64Array,
   heading: number,
 ) => Float64Array;
-
-declare module "./track/clear-closure.ts" {
-  interface SupportSite {
-    clears?: ClearsModel<MoveFrame, ObstacleSkips> | null;
-    place?: PlacePiece<MoveFrame> | null;
-  }
-}
 
 export function clearQueryStuds(query: Int32Array, at: number): number {
   CLEAR_QUERY_BITS[0] = query[at] ?? 0;
@@ -1976,25 +1967,6 @@ export class LayoutKernel {
       position: [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)],
       heading: (((query[SUPPORT_QUERY_HEADING] ?? 0) % KIT_HEADINGS) + KIT_HEADINGS) % KIT_HEADINGS,
     };
-  }
-
-  answerClearing<Frame, Skips>(
-    query: Int32Array,
-    frame: Frame,
-    skips: Skips,
-    clears: ClearsModel<Frame, Skips> | null | undefined,
-  ): boolean {
-    const clearing = this.closureClearing(query);
-    return (
-      clears?.(
-        clearing[0] ?? -1,
-        frame,
-        clearing[1] ?? 0,
-        clearing[2] ?? 0,
-        clearing[3] ?? 0,
-        skips,
-      ) ?? false
-    );
   }
 
   closureClearing(query: Int32Array): Float64Array {

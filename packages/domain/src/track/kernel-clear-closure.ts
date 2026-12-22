@@ -115,14 +115,25 @@ class KernelClosureJob implements ClearClosureJob {
     }
   }
 
-  private answered(clearing: boolean): boolean {
+  private answered(clearingAsked: boolean): boolean {
     const { query, skips } = this.owner;
     const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
     if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
     skips.clear();
-    if (!clearing)
+    if (!clearingAsked)
       return this.site.support.supported(frame, this.owner.kernel.closureEnd(this.start, query));
-    return this.owner.kernel.answerClearing(query, frame, skips, this.site.support.clears);
+    const clearing = this.owner.kernel.closureClearing(query);
+    const clears = this.site.support.clears;
+    return (
+      clears?.(
+        clearing[0] ?? -1,
+        frame,
+        clearing[1] ?? 0,
+        clearing[2] ?? 0,
+        clearing[3] ?? 0,
+        skips,
+      ) ?? false
+    );
   }
 
   drop(): void {
