@@ -436,7 +436,9 @@ export function BomPanel({
         <summary>
           <h2>Parts list</h2>
           <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
-            {glanceText(bom, error, updating)}
+            {overview
+              ? counted(builders.length, "builder", "builders")
+              : glanceText(bom, error, updating)}
           </span>
         </summary>
         <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
@@ -508,7 +510,6 @@ export function BomPanel({
             source={source}
             builders={builders}
             revision={revision}
-            layout={bom?.layout ?? ""}
             onOpen={setBuilder}
           />
         )}
@@ -523,10 +524,7 @@ export function BomPanel({
               <button
                 type="button"
                 onClick={() =>
-                  openMemberSheets(
-                    [{ member, color: memberColor(builders, builder), bom }],
-                    bom.layout,
-                  )
+                  openMemberSheets([{ member, color: memberColor(builders, builder), bom }])
                 }
               >
                 Open member sheet
@@ -604,7 +602,13 @@ export function BomPanel({
           <>
             {bom.tables && <BomTables needs={bom.tables} />}
             <PartsListDownloads
-              title={member === null ? "Whole list" : `${member}'s list`}
+              title={
+                member === null
+                  ? "Whole list"
+                  : builder === null
+                    ? "Unowned list"
+                    : `${member}'s list`
+              }
               files={bom.files}
               stem={bom.name}
             />

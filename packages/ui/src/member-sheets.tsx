@@ -48,10 +48,14 @@ function counted(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
-export function openMemberSheets(sheets: ReadonlyArray<MemberSheet>, layout: string): void {
+const SHEET_URL_LIFETIME_MS = 60_000;
+
+export function openMemberSheets(sheets: ReadonlyArray<MemberSheet>): void {
+  const layout = sheets[0]?.bom.layout ?? "";
   const url = URL.createObjectURL(
     new Blob([memberSheetsHtml(sheets, layout)], { type: "text/html" }),
   );
+  setTimeout(() => URL.revokeObjectURL(url), SHEET_URL_LIFETIME_MS);
   const opened = window.open(url, "_blank");
   if (opened === null) {
     const link = document.createElement("a");
@@ -83,14 +87,12 @@ export function MemberOverview({
   source,
   builders,
   revision,
-  layout,
   onOpen,
 }: {
   readonly service: IBomService;
   readonly source: IBomSource;
   readonly builders: ReadonlyArray<ContributorRecordV2>;
   readonly revision: string;
-  readonly layout: string;
   readonly onOpen: (builder: number | null) => void;
 }) {
   const members = membersOf(builders);
@@ -155,7 +157,6 @@ export function MemberOverview({
                   color: member.color,
                   bom,
                 })),
-                layout,
               )
             }
           >
