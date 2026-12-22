@@ -42858,6 +42858,28 @@ function tableSetupSheets(
   return setSheets(container, editor, planId, "Table setup sheets", notes);
 }
 
+interface SheetBox {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+function boxOf(x: number, y: number, width: number, height: number): SheetBox {
+  return { minX: x, minY: y, maxX: x + width, maxY: y + height };
+}
+
+function svgRects(pattern: RegExp, text: string): SheetBox[] {
+  return [...text.matchAll(pattern)].map((match) => {
+    const [x, y, width, height] = match.slice(1, 5).map(Number) as [number, number, number, number];
+    return boxOf(x, y, width, height);
+  });
+}
+
+function sheetBoxesOverlap(a: SheetBox, b: SheetBox): boolean {
+  return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY;
+}
+
 describe("notes on sheets", () => {
   it("prints the zones, labels, rulers and legends of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
     const { editor, backend, container } = await startEditor(
@@ -43000,6 +43022,94 @@ describe("notes on sheets", () => {
           box.minX < left + width && left < box.maxX && box.minY < top + height && top < box.maxY,
       ),
     }).toEqual({ legend: true, sizes: 2, overLegend: [] });
+  }, 240_000);
+
+  it("keeps a model's number off a legend drawn over a user's own cottage and prints a legend by the table's edge whole", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -4000, minZ: 2000, maxX: -3000, maxZ: 3000 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 200, 200);
+    editor.chooseItem(null);
+    const added = [
+      annotations.add({
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: -100,
+        z: 0,
+        entries: [
+          { color: "#2e7d32", label: "Cottage" },
+          { color: "#c62828", label: "Cottage roof" },
+          { color: "#1565c0", label: "Cottage door" },
+        ],
+      }),
+      annotations.add({
+        kind: "legend",
+        layer: NOTES_LAYER.id,
+        x: 600,
+        z: -500,
+        entries: [{ color: "#2e7d32", label: "Goods yard and sidings" }],
+      }),
+    ];
+    const pages = await setPages(container, editor, planId, "Main plan", { kind: "whole" });
+    const svg = pages.map((page) => page.svg).join("\n");
+    const cards = svgRects(
+      /<rect class="note legend" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/gu,
+      svg,
+    );
+    const [drawing] = svgRects(
+      /<clipPath id="[^"]+"><rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"\/><\/clipPath>\s*<g class="note-legends"/gu,
+      svg,
+    );
+    const numbers = /<g class="layer-numbers">([\s\S]*?)<\/g>\s*<\/g>/u.exec(svg)?.[1] ?? "";
+    const marks = [
+      ...[
+        ...numbers.matchAll(
+          /<circle class="number[^"]*" cx="(-?[\d.]+)" cy="(-?[\d.]+)" r="([\d.]+)"/gu,
+        ),
+      ].map((match) => {
+        const [cx, cy, r] = match.slice(1, 4).map(Number) as [number, number, number];
+        return boxOf(cx - r, cy - r, 2 * r, 2 * r);
+      }),
+      ...[
+        ...numbers.matchAll(
+          /<text class="name[^"]*" x="(-?[\d.]+)" y="(-?[\d.]+)" font-size="([\d.]+)"[^>]*>([^<]*)<\/text>/gu,
+        ),
+      ].map((match) => {
+        const [x, y, size] = match.slice(1, 4).map(Number) as [number, number, number];
+        const half = ((match[4] ?? "").length * 0.6 * size) / 2;
+        return boxOf(x - half, y - size * 0.8, 2 * half, size);
+      }),
+    ];
+
+    expect({
+      added: added.map((note) => note.ok),
+      cards: cards.length,
+      marks: marks.length > 0,
+      clipped: cards.filter(
+        (card) =>
+          drawing === undefined ||
+          card.minX < drawing.minX - 0.01 ||
+          card.minY < drawing.minY - 0.01 ||
+          card.maxX > drawing.maxX + 0.01 ||
+          card.maxY > drawing.maxY + 0.01,
+      ),
+      overLegend: marks.filter((mark) => cards.some((card) => sheetBoxesOverlap(mark, card))),
+    }).toEqual({ added: [true, true], cards: 2, marks: true, clipped: [], overLegend: [] });
   }, 240_000);
 
   it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {

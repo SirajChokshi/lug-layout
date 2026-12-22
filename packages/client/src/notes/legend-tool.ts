@@ -115,7 +115,7 @@ export class LegendTool implements NoteTool {
     const moving = this.moving;
     if (!moving) return;
     const { legend, dx, dz } = moving;
-    out.frame(legendCorners({ ...legend, x: legend.x + dx, z: legend.z + dz }), DRAFT_RGB);
+    out.frame(legendCorners(legend, dx, dz), DRAFT_RGB);
   }
 
   private place(at: NotePoint): void {

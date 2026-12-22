@@ -135,12 +135,37 @@ test("zone, label and ruler tools draw notes through the UI in 3D and the 2D pla
   await expect(editor.root).toHaveAttribute("data-mode", "legend");
   await editor.clickAt({ x: -600, z: 300 });
   await expect(page.locator(".note-panel .legend-row")).toHaveCount(1);
-  await editor.escape();
-  await editor.escape();
   const legend = page.locator(".note-texts .note-legend");
   await expect(legend).toBeVisible();
   await expect(legend.locator(".note-legend-label")).toHaveText(["Zone 1, Zone 2"]);
   await expect(legend.locator(".note-legend-swatch")).toHaveCount(1);
+  await page
+    .locator(".note-panel")
+    .getByRole("textbox", { name: "Row 1" })
+    .fill("WWWWW MMMMM WWWWW");
+  await page.locator(".note-panel").getByRole("textbox", { name: "Row 1" }).press("Enter");
+  await editor.escape();
+  await editor.escape();
+  await expect(legend.locator(".note-legend-label")).toHaveText(["WWWWW MMMMM WWWWW"]);
+  await expect
+    .poll(() =>
+      legend.evaluate((node) => {
+        const card = node.querySelector(".note-legend-card")?.getBoundingClientRect();
+        if (!card) return ["no card"];
+        return [...node.querySelectorAll("text")]
+          .filter((text) => {
+            const box = text.getBoundingClientRect();
+            return (
+              box.left < card.left ||
+              box.right > card.right ||
+              box.top < card.top ||
+              box.bottom > card.bottom
+            );
+          })
+          .map((text) => text.textContent ?? "");
+      }),
+    )
+    .toEqual([]);
   await page.screenshot({ path: test.info().outputPath("legend-plan.png") });
 
   await editor.press("n");

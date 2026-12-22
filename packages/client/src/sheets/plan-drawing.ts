@@ -6,6 +6,7 @@ import {
   LEGEND_GAP_EM,
   LEGEND_PAD_EM,
   LEGEND_ROW_EM,
+  LEGEND_TITLE,
   LEGEND_SWATCH_HEIGHT_EM,
   LEGEND_SWATCH_WIDTH_EM,
   legendHeightEm,
@@ -102,6 +103,7 @@ interface SheetLabels {
   readonly notes: ReadonlyArray<TextItem>;
   readonly leftOff: ReadonlyArray<LeftOffNote>;
   readonly dimensions: ReadonlyArray<DrawItem>;
+  readonly legends: ReadonlyArray<Box>;
 }
 
 interface WrittenNote {
@@ -414,6 +416,7 @@ interface Framing {
   readonly crop: LduRect | null;
   readonly bandMm: number;
   readonly type: SheetType;
+  readonly legends: boolean;
 }
 
 function framingOf(
@@ -422,14 +425,24 @@ function framingOf(
   options: DrawingOptions,
 ): Framing {
   const crop = options.crop !== null && isFiniteRect(options.crop) ? options.crop : null;
-  return { bounds: crop ?? sheetBounds(sheet), crop, bandMm: bandFor(layers), type: options.type };
+  return {
+    bounds: crop ?? sheetBounds(sheet),
+    crop,
+    bandMm: bandFor(layers),
+    type: options.type,
+    legends: layers.has("notes"),
+  };
+}
+
+function legendSize(type: SheetType, mmPerLdu: number): number {
+  return Math.max(type.smallMm, LEGEND_HEIGHT_LDU * mmPerLdu);
 }
 
 class DrawingFrame {
   readonly mmPerLdu: number;
   readonly bounds: LduRect;
   readonly type: SheetType;
-  private readonly bandMm: number;
+  readonly extent: Box;
   private readonly crop: LduRect | null;
 
   constructor(
@@ -441,7 +454,25 @@ class DrawingFrame {
     this.type = framing.type;
     this.crop = framing.crop;
     this.bounds = framing.bounds;
-    this.bandMm = framing.bandMm;
+    const band = framing.bandMm;
+    let left = -band;
+    let top = -band;
+    let right = (this.bounds.maxX - this.bounds.minX) * this.mmPerLdu + band;
+    let bottom = (this.bounds.maxZ - this.bounds.minZ) * this.mmPerLdu + band;
+    if (framing.legends && framing.crop === null) {
+      const size = legendSize(framing.type, this.mmPerLdu);
+      for (const note of sheet.notes) {
+        if (note.kind !== "legend" || note.textElsewhere) continue;
+        const x = (note.x - this.bounds.minX) * this.mmPerLdu;
+        const y = (note.z - this.bounds.minZ) * this.mmPerLdu;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + legendWidthEm(note) * size);
+        bottom = Math.max(bottom, y + legendHeightEm(note) * size);
+      }
+    }
+    this.extent = { x: left, y: top, width: right - left, height: bottom - top };
   }
 
   shows(rect: LduRect): boolean {
@@ -454,15 +485,6 @@ class DrawingFrame {
 
   get clip(): Box | null {
     return this.crop === null ? null : this.extent;
-  }
-
-  get extent(): Box {
-    return {
-      x: -this.bandMm,
-      y: -this.bandMm,
-      width: (this.bounds.maxX - this.bounds.minX) * this.mmPerLdu + 2 * this.bandMm,
-      height: (this.bounds.maxZ - this.bounds.minZ) * this.mmPerLdu + 2 * this.bandMm,
-    };
   }
 
   get lduTransform(): Similarity {
@@ -526,6 +548,23 @@ class DrawingFrame {
     }
     return segments;
   }
+}
+
+function legendCard(
+  note: Extract<SheetNote, { readonly kind: "legend" }>,
+  frame: DrawingFrame,
+): Box | null {
+  if (note.textElsewhere) return null;
+  const size = legendSize(frame.type, frame.mmPerLdu);
+  const width = legendWidthEm(note) * size;
+  const height = legendHeightEm(note) * size;
+  const x = frame.x(note.x);
+  const y = frame.z(note.z);
+  const clip = frame.clip;
+  if (clip === null) return { x, y, width, height };
+  const dx = shiftInto(x, width, clip.x, clip.width);
+  const dy = shiftInto(y, height, clip.y, clip.height);
+  return dx === null || dy === null ? null : { x: x + dx, y: y + dy, width, height };
 }
 
 function rectItem(role: string, paint: Paint, box: Box): DrawItem {
@@ -816,7 +855,7 @@ export class PlanDrawing implements IPlanDrawing {
       case "numbers":
         return [...markers];
       case "table-numbers":
-        return this.tableNumberItems(sheet, frame);
+        return this.tableNumberItems(sheet, frame, labels.legends);
       default: {
         const unhandled: never = id;
         throw new Error(`unhandled sheet layer ${String(unhandled)}`);
@@ -860,10 +899,11 @@ export class PlanDrawing implements IPlanDrawing {
     note: Extract<SheetNote, { readonly kind: "legend" }>,
     frame: DrawingFrame,
   ): DrawItem[] {
-    if (note.textElsewhere) return [];
-    const size = Math.max(frame.type.smallMm, LEGEND_HEIGHT_LDU * frame.mmPerLdu);
-    const left = frame.x(note.x);
-    const top = frame.z(note.z);
+    const card = legendCard(note, frame);
+    if (card === null) return [];
+    const size = legendSize(frame.type, frame.mmPerLdu);
+    const left = card.x;
+    const top = card.y;
     const pad = LEGEND_PAD_EM * size;
     const row = LEGEND_ROW_EM * size;
     const titleRows = note.title === undefined ? 0 : 1;
@@ -979,12 +1019,21 @@ export class PlanDrawing implements IPlanDrawing {
         ? { ...note, text: null, reason: "no-clear-spot" }
         : { ...note, text: cleared };
     });
+    const legendsLeftOff = (layers.has("notes") ? sheet.notes : []).flatMap((note): LeftOffNote[] =>
+      note.kind === "legend" && !note.textElsewhere && legendCard(note, frame) === null
+        ? [{ kind: "legend", text: note.title ?? LEGEND_TITLE, reason: "too-big" }]
+        : [],
+    );
     return {
       notes: written.flatMap((note) => note.text ?? []),
-      leftOff: written.flatMap(({ note, wording, text, reason }) =>
-        text === null ? [{ kind: note.kind, text: wording, reason }] : [],
-      ),
+      leftOff: [
+        ...written.flatMap(({ note, wording, text, reason }) =>
+          text === null ? [{ kind: note.kind, text: wording, reason }] : [],
+        ),
+        ...legendsLeftOff,
+      ],
       dimensions,
+      legends,
     };
   }
 
@@ -1104,7 +1153,9 @@ export class PlanDrawing implements IPlanDrawing {
   ): ReadonlyArray<Box> {
     return this.boxesOf([
       ...markers,
-      ...(layers.has("table-numbers") ? this.tableNumberItems(sheet, frame) : []),
+      ...(layers.has("table-numbers")
+        ? this.tableNumberItems(sheet, frame, this.legendBoxes(sheet, frame, layers))
+        : []),
     ]);
   }
 
@@ -1194,13 +1245,17 @@ export class PlanDrawing implements IPlanDrawing {
     });
   }
 
-  private tableNumberItems(sheet: PlanSheet, frame: DrawingFrame): DrawItem[] {
+  private tableNumberItems(
+    sheet: PlanSheet,
+    frame: DrawingFrame,
+    legends: ReadonlyArray<Box>,
+  ): DrawItem[] {
     const sizeMm = frame.type.mm(TABLE_NUMBER_TEXT_MM);
     return sheet.tables.flatMap((table): DrawItem[] => {
       if (!frame.shows(table.surface)) return [];
       const cx = frame.x((table.surface.minX + table.surface.maxX) / 2);
       const cz = frame.z((table.surface.minZ + table.surface.maxZ) / 2);
-      return [
+      const items: DrawItem[] = [
         {
           kind: "circle",
           role: "table-number",
@@ -1217,6 +1272,9 @@ export class PlanDrawing implements IPlanDrawing {
           turn: "none",
         },
       ];
+      return this.boxesOf(items).some((box) => legends.some((legend) => boxesOverlap(box, legend)))
+        ? []
+        : items;
     });
   }
 
@@ -1238,9 +1296,12 @@ export class PlanDrawing implements IPlanDrawing {
     const small = footprints
       .filter((footprint) => !this.markerFits(frame, footprint))
       .map(({ box }) => box);
-    const reserved = this.reservedTableNames(sheet, frame, small);
+    const legends = this.legendBoxes(sheet, frame, layers);
+    const reserved = this.reservedTableNames(sheet, frame, [...small, ...legends]);
     const placer = new LabelPlacer(this.bounds, frame.extent, small);
+    placer.reserve(legends);
     const besides = new LabelPlacer(this.bounds, frame.extent, [...small, ...reserved]);
+    besides.reserve(legends);
     const named = new Set<number>();
     const names = markers
       .filter((marker) => marker.named)

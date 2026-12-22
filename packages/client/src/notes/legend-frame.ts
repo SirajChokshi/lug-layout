@@ -12,6 +12,42 @@ export const LEGEND_GAP_EM = 0.5;
 export const LEGEND_TITLE = "Legend";
 
 const NAME_SEPARATOR = ", ";
+const MEASURE_PX = 100;
+const UI_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const BODY_FONT = `400 ${MEASURE_PX}px ${UI_FONT}`;
+const TITLE_FONT = `600 ${MEASURE_PX}px ${UI_FONT}`;
+
+let measurer: OffscreenCanvasRenderingContext2D | null | undefined;
+const editorWidths = new WeakMap<LegendContent, number>();
+
+function measuringContext(): OffscreenCanvasRenderingContext2D | null {
+  if (measurer === undefined) {
+    measurer =
+      typeof OffscreenCanvas === "undefined" ? null : new OffscreenCanvas(1, 1).getContext("2d");
+  }
+  return measurer;
+}
+
+function textEm(context: OffscreenCanvasRenderingContext2D, text: string, font: string): number {
+  context.font = font;
+  return context.measureText(text).width / MEASURE_PX;
+}
+
+export function editorLegendWidthEm(note: LegendContent): number {
+  const known = editorWidths.get(note);
+  if (known !== undefined) return known;
+  const context = measuringContext();
+  if (context === null) return legendWidthEm(note);
+  let longest = 0;
+  for (let i = 0; i < note.entries.length; i++) {
+    longest = Math.max(longest, textEm(context, note.entries[i]?.label ?? "", BODY_FONT));
+  }
+  const rowsWidth = LEGEND_SWATCH_WIDTH_EM + LEGEND_GAP_EM + longest;
+  const titleWidth = note.title === undefined ? 0 : textEm(context, note.title, TITLE_FONT);
+  const width = 2 * LEGEND_PAD_EM + Math.max(rowsWidth, titleWidth);
+  editorWidths.set(note, width);
+  return width;
+}
 
 export type LegendEntry = LegendNoteV2["entries"][number];
 
@@ -45,7 +81,7 @@ export function legendHeightEm(note: LegendContent): number {
 
 export function legendBox(note: LegendContent): LegendBox {
   return {
-    widthEm: legendWidthEm(note),
+    widthEm: editorLegendWidthEm(note),
     heightEm: legendHeightEm(note),
     titleRows: note.title === undefined ? 0 : 1,
   };
@@ -56,17 +92,19 @@ export function legendContains(note: LegendNoteV2, x: number, z: number, margin:
   return (
     x >= note.x - margin &&
     z >= note.z - margin &&
-    x <= note.x + legendWidthEm(note) * height + margin &&
+    x <= note.x + editorLegendWidthEm(note) * height + margin &&
     z <= note.z + legendHeightEm(note) * height + margin
   );
 }
 
-export function legendCorners(note: LegendNoteV2): Float64Array {
+export function legendCorners(note: LegendNoteV2, dx = 0, dz = 0): Float64Array {
   const box = legendBox(note);
   const height = LEGEND_HEIGHT_LDU;
-  const right = note.x + box.widthEm * height;
-  const bottom = note.z + box.heightEm * height;
-  return Float64Array.of(note.x, note.z, right, note.z, right, bottom, note.x, bottom);
+  const x = note.x + dx;
+  const z = note.z + dz;
+  const right = x + box.widthEm * height;
+  const bottom = z + box.heightEm * height;
+  return Float64Array.of(x, z, right, z, right, bottom, x, bottom);
 }
 
 export function zoneLegendEntries(

@@ -36,7 +36,7 @@ import {
   legendCorners,
   legendHeightEm,
   LEGEND_HEIGHT_LDU,
-  legendWidthEm,
+  editorLegendWidthEm,
   zoneLegendEntries,
   type LegendEntry,
 } from "./legend-frame.ts";
@@ -108,6 +108,7 @@ export interface NoteLegendView {
 }
 
 export const NOTE_COVER_FLOATS = 4;
+const DEPTH_EDGE_STEPS = 10;
 
 export interface INoteEditSession {
   subscribe(listener: () => void): () => void;
@@ -163,7 +164,8 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   private textViews: ReadonlyArray<NoteTextView> = [];
   private legendViews: ReadonlyArray<NoteLegendView> = [];
   private textedVersion = -1;
-  private readonly cover = new Float64Array(PROJECTION_FLOATS);
+  private readonly cover = new Float64Array(4 * PROJECTION_FLOATS);
+  private readonly clipped = new Float64Array(PROJECTION_FLOATS);
   private readonly corners = new Float64Array(8);
 
   constructor(
@@ -345,7 +347,7 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
         const moving = legend.id === this.legendTool.draggedId;
         const x = legend.note.x + (moving ? this.legendTool.draggedDx : 0);
         const z = legend.note.z + (moving ? this.legendTool.draggedDz : 0);
-        const right = x + legendWidthEm(legend.note) * height;
+        const right = x + editorLegendWidthEm(legend.note) * height;
         const bottom = z + legendHeightEm(legend.note) * height;
         corners[0] = x;
         corners[1] = z;
@@ -360,18 +362,36 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
       let minY = Number.POSITIVE_INFINITY;
       let maxX = Number.NEGATIVE_INFINITY;
       let maxY = Number.NEGATIVE_INFINITY;
-      let inView = false;
+      const projected = this.cover;
+      let inView = 0;
       for (let c = 0; c < 4; c++) {
-        this.backend.projectToNdc(corners[c * 2] ?? 0, y, corners[c * 2 + 1] ?? 0, this.cover, 0);
-        const nx = this.cover[PROJECTED_NDC_X] ?? 0;
-        const ny = this.cover[PROJECTED_NDC_Y] ?? 0;
-        if (this.cover[PROJECTED_IN_VIEW] === 1) inView = true;
+        const at = c * PROJECTION_FLOATS;
+        this.backend.projectToNdc(corners[c * 2] ?? 0, y, corners[c * 2 + 1] ?? 0, projected, at);
+        if (projected[at + PROJECTED_IN_VIEW] !== 1) continue;
+        const nx = projected[at + PROJECTED_NDC_X] ?? 0;
+        const ny = projected[at + PROJECTED_NDC_Y] ?? 0;
+        inView++;
         minX = Math.min(minX, nx);
         minY = Math.min(minY, ny);
         maxX = Math.max(maxX, nx);
         maxY = Math.max(maxY, ny);
       }
-      if (!inView) continue;
+      if (inView === 0) continue;
+      if (inView < 4) {
+        for (let c = 0; c < 4; c++) {
+          const next = (c + 1) % 4;
+          const from = projected[c * PROJECTION_FLOATS + PROJECTED_IN_VIEW] === 1;
+          const to = projected[next * PROJECTION_FLOATS + PROJECTED_IN_VIEW] === 1;
+          if (from === to) continue;
+          const edge = this.depthEdge(corners, from ? c : next, from ? next : c, y);
+          const nx = edge[PROJECTED_NDC_X] ?? 0;
+          const ny = edge[PROJECTED_NDC_Y] ?? 0;
+          minX = Math.min(minX, nx);
+          minY = Math.min(minY, ny);
+          maxX = Math.max(maxX, nx);
+          maxY = Math.max(maxY, ny);
+        }
+      }
       const o = written * NOTE_COVER_FLOATS;
       out[o] = minX;
       out[o + 1] = minY;
@@ -380,6 +400,29 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
       written++;
     }
     return written;
+  }
+
+  private depthEdge(
+    corners: Float64Array,
+    inside: number,
+    outside: number,
+    y: number,
+  ): Float64Array {
+    const ax = corners[inside * 2] ?? 0;
+    const az = corners[inside * 2 + 1] ?? 0;
+    const bx = corners[outside * 2] ?? 0;
+    const bz = corners[outside * 2 + 1] ?? 0;
+    const edge = this.clipped;
+    let kept = 0;
+    let dropped = 1;
+    for (let step = 0; step < DEPTH_EDGE_STEPS; step++) {
+      const t = (kept + dropped) / 2;
+      this.backend.projectToNdc(ax + (bx - ax) * t, y, az + (bz - az) * t, edge, 0);
+      if (edge[PROJECTED_IN_VIEW] === 1) kept = t;
+      else dropped = t;
+    }
+    this.backend.projectToNdc(ax + (bx - ax) * kept, y, az + (bz - az) * kept, edge, 0);
+    return edge;
   }
 
   projectTexts(out: Float64Array): void {

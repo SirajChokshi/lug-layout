@@ -2292,6 +2292,10 @@ button.plan-issue:hover {
   stroke-opacity: 0.85;
 }
 
+.note-legend {
+  font-family: var(--font-ui);
+}
+
 .note-legend-card {
   fill: var(--surface-panel-solid);
   stroke: var(--border-control);
