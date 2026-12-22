@@ -5489,7 +5489,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     switch (blueprint) {
       case "oval":
         return true;
-      case "double-oval": {
+      case "double-oval":
+      case "yard-ladder": {
         const kit = this.systemKits.get(system);
         return (
           kit !== undefined && this.blueprintIn(kit, blueprint, SMALLEST_BLUEPRINT, 0) !== null
@@ -5499,12 +5500,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       case "crossover":
       case "reversing-loop":
         return this.turnouts(system, 0) !== null;
-      case "yard-ladder": {
-        const kit = this.systemKits.get(system);
-        return (
-          kit !== undefined && this.blueprintIn(kit, blueprint, SMALLEST_BLUEPRINT, 0) !== null
-        );
-      }
       default: {
         const unhandled: never = blueprint;
         throw new Error(`unhandled blueprint ${String(unhandled)}`);

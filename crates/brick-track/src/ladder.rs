@@ -3,8 +3,8 @@ use brick_math::zeta16::{
     ZERO,
 };
 
-pub const MIN_SIDINGS: usize = 2;
-pub const MAX_SIDINGS: usize = 6;
+const MIN_SIDINGS: usize = 2;
+const MAX_SIDINGS: usize = 6;
 const MAX_RUNG_MOVES: usize = 4;
 const STUB_STRAIGHTS: i64 = 2;
 const QUARTER_TURN: usize = (ORDER / 4) as usize;

@@ -17,7 +17,7 @@ mod layout;
 pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use kit::{Frame, KitFrames, HEADINGS};
-pub use ladder::{yard_ladder, LaidPiece, PieceMove, Turnout, MAX_SIDINGS, MIN_SIDINGS};
+pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
 pub use miss::{end_miss, fit_miss, EndAt, EndMiss, FitMiss};
 #[cfg(feature = "layout")]

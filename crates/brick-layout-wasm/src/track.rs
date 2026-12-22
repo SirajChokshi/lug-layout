@@ -233,18 +233,13 @@ impl State {
         };
         self.out.clear();
         for piece in &laid {
-            let Ok(coefficients) = piece
-                .placement
-                .position
-                .map(i32::try_from)
-                .into_iter()
-                .collect::<Result<Vec<i32>, _>>()
-            else {
-                return BAD_TRACK_STAGING;
-            };
             self.out.push(piece.piece as u32);
-            self.out
-                .extend(coefficients.iter().map(|&c| c.cast_unsigned()));
+            for &coefficient in &piece.placement.position {
+                let Ok(coefficient) = i32::try_from(coefficient) else {
+                    return BAD_TRACK_STAGING;
+                };
+                self.out.push(coefficient.cast_unsigned());
+            }
             self.out.push(piece.placement.heading as u32);
         }
         laid.len() as i32
