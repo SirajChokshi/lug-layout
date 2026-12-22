@@ -86,14 +86,27 @@ const CASES: ReadonlyArray<FitCase> = [
     fitted: rect(-320, -320, -160, 320),
   },
   {
-    name: "neighbours on two sides stop the table the same way in either order",
+    name: "neighbours on the same side stop the table the same way in either order",
     tables: [
-      table(1, rect(0, 0, 240, 240)),
-      table(2, rect(320, -320, 480, 200)),
-      table(3, rect(-320, 320, 200, 480)),
+      table(1, rect(0, 0, 480, 480)),
+      table(2, rect(480, -160, 640, 160)),
+      table(3, rect(480, 320, 640, 640)),
     ],
-    models: [rect(0, 0, 400, 400)],
-    fitted: rect(0, 0, 320, 320),
+    models: [rect(60, 20, 660, 500)],
+    fitted: rect(0, 0, 480, 640),
+  },
+  {
+    name: "a table already overlapping its neighbour keeps the cut on its own surface",
+    tables: [table(1, rect(0, 0, 400, 320)), table(2, rect(300, 0, 500, 320))],
+    models: [rect(100, 40, 900, 280)],
+    fitted: rect(0, 0, 300, 320),
+  },
+  {
+    name: "a room that leaves none of the table's own surface gives none",
+    tables: [table(1, rect(0, 0, 640, 320))],
+    models: [rect(0, 40, 100, 280)],
+    rooms: [rect(480, 0, 1000, 320)],
+    fitted: null,
   },
   {
     name: "an edge stops flush at an obstacle or aisle",
