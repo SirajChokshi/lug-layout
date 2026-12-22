@@ -604,6 +604,9 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/fric.dat` | Technic Pin Friction Rib Short with Rounded End | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/hipstud.dat` | Stud for Minifig Hips | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/hipstudh.dat` | Stud for Minifig Hips with Hole | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8ball.dat` | Joint-8 Ball with Straight Bar | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8socket1.dat` | Joint-8 Socket with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/joint8socket3.dat` | Joint-8 Socket with Friction without Backside | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/knob1.dat` | Minifig Arm Knob | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/npeghol18.dat` | Technic Peg Hole Corner 0.125 Without Lower Faces | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/npeghol18a.dat` | Technic Peg Hole Corner 0.125 without Faces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -784,6 +787,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/11949.dat` | Technic Steering Wheel Bearing w/ 2 Pegholes & 2 Ball Joint Arms | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/12825.dat` | Tile 1 x 1 with Clip with Rounded Tips | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/13971.dat` | Wheel Rim 8 x 18 with Deep Centre Groove, Deep Spokes and Peghole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/14417.dat` | Plate 1 x 2 with Ball Joint-8 on Side | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/14418.dat` | Plate 1 x 2 with Socket Joint-8 with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14719.dat` | Tile 2 x 2 Corner | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14769p0c.dat` | Tile 2 x 2 Round with Round Underside Stud with Octan Logo and Classic "OCTAN GAS" Pattern | Ulrich Röder [UR] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/15068.dat` | Slope Brick Curved 2 x 2 x 0.667 | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1707,6 +1712,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/11575s03.dat` | ~Animal Poodle Nose Area Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11575s04.dat` | ~Animal Poodle Chest Area Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/13971s01.dat` | ~Spokes for Wheel Rim 8 x 18 with Deep Centre Groove, Deep Spokes and Peghole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/14418s01.dat` | ~Plate 1 x 2 with Socket Joint-8 with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14719s01.dat` | ~Tile 2 x 2 Corner without Top Face | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14769p06s01.dat` | ~Tile 2 x 2 Round with Round Underside Stud with Black and Dark Bluish Grey Grid Pattern - Pattern | Damien Roux [Darats] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/14769s01.dat` | ~Tile 2 x 2 Round with Round Underside Stud without Top Face | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2436,6 +2442,12 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-raised-deck.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-viaduct-module.ldr` | `` | lug-layout screening | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-ball-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-own-ball-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-flower-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |

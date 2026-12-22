@@ -21,7 +21,7 @@ import {
 import type { LatticePose } from "./candidate-poses.ts";
 import { PLATE_SIXTEENTHS, turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
-import { CAP_FAR, CAP_ROOT, type SnapShapes } from "./snap-shapes.ts";
+import { CAP_FAR, CAP_ROOT, SECTION_SPHERE, type SnapShapes } from "./snap-shapes.ts";
 import {
   ALL_COORDINATES,
   IdentifiedPoint,
@@ -62,18 +62,17 @@ export const REGION_MAX_X = 3;
 export const REGION_MAX_Y = 4;
 export const REGION_MAX_Z = 5;
 export const REGION_FLOATS = 6;
-const SPAN_BOX_FLOATS = 6;
 let reachingScratch = new Uint32Array(0);
 const NO_CONNECTORS = new Uint32Array(0);
-const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
+const reachingSpan = new Float64Array(REGION_FLOATS);
 const X = 0;
 const Y = 1;
 const Z = 2;
 const NO_MATE_PAIRS = new MatePairs(
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
+  NO_CONNECTORS,
+  NO_CONNECTORS,
+  NO_CONNECTORS,
+  NO_CONNECTORS,
   new Uint8Array(0),
   new Int8Array(0),
   new Int32Array(0),
@@ -108,6 +107,16 @@ function allocateFrames(count: number): Frames {
     connector: new Uint32Array(count),
     piece: new Uint16Array(count),
   };
+}
+
+const apartBox = new Float64Array(REGION_FLOATS);
+
+function apart(b: Float64Array): boolean {
+  const r = apartBox;
+  for (let k = 0; k < VECTOR_FLOATS; k++)
+    if ((b[k + VECTOR_FLOATS] ?? 0) < (r[k] ?? 0) || (b[k] ?? 0) > (r[k + VECTOR_FLOATS] ?? 0))
+      return true;
+  return false;
 }
 
 function axisVector(part: ConnectorTable, connector: number, out: Float64Array): void {
@@ -276,10 +285,6 @@ class MateRecorder {
   private offset = new Int32Array(INITIAL_MATES);
   private size = 0;
 
-  get count(): number {
-    return this.size;
-  }
-
   append(male: number, female: number, pass: MatePass, offset: number): void {
     if (this.size === this.male.length) {
       this.male = doubled(this.male, (length) => new Uint32Array(length));
@@ -411,7 +416,13 @@ class InternalMates {
     this.size = 0;
   }
 
-  add(connector: number, axis: number, origin: Int32Array): void {
+  add(connector: number, given: number, origin: Int32Array): void {
+    const shapes = this.mating.shapes;
+    const shape = this.frames.shape[connector] ?? 0;
+    const axis =
+      shapes.internedCode(shapes.firstSection(shape)) === SECTION_SPHERE
+        ? (this.frames.gender[connector] ?? X)
+        : given;
     const n = this.size++;
     const dimension = axisDimension(axis);
     const k = n * LINE_KEYS;
@@ -666,31 +677,19 @@ export class ModelConnectors {
     const highY = (region[REGION_MAX_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
     const span = reachingSpan;
     const bounds = this.spanBounds ?? this.measureSpans(shapes);
-    if (
-      (bounds[X + VECTOR_FLOATS] ?? 0) < lowX ||
-      (bounds[X] ?? 0) > highX ||
-      (bounds[Y + VECTOR_FLOATS] ?? 0) < lowY ||
-      (bounds[Y] ?? 0) > highY ||
-      (bounds[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
-      (bounds[Z] ?? 0) > highZ
-    ) {
-      return (this.reachingNone ??= this.subset(NO_CONNECTORS));
-    }
+    apartBox[REGION_MIN_X] = lowX;
+    apartBox[REGION_MIN_Y] = lowY;
+    apartBox[REGION_MIN_Z] = lowZ;
+    apartBox[REGION_MAX_X] = highX;
+    apartBox[REGION_MAX_Y] = highY;
+    apartBox[REGION_MAX_Z] = highZ;
+    if (apart(bounds)) return (this.reachingNone ??= this.subset(NO_CONNECTORS));
     if (reachingScratch.length < this.count) reachingScratch = new Uint32Array(this.count);
     const keep = reachingScratch;
     let kept = 0;
     for (let i = 0; i < this.count; i++) {
       this.spanOf(shapes, i, span);
-      if (
-        (span[X + VECTOR_FLOATS] ?? 0) < lowX ||
-        (span[X] ?? 0) > highX ||
-        (span[Y + VECTOR_FLOATS] ?? 0) < lowY ||
-        (span[Y] ?? 0) > highY ||
-        (span[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
-        (span[Z] ?? 0) > highZ
-      ) {
-        continue;
-      }
+      if (apart(span)) continue;
       keep[kept++] = i;
     }
     return kept === this.count ? this : this.subset(keep.subarray(0, kept));

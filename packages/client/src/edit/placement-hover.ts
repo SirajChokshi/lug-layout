@@ -3,7 +3,7 @@ import type { Reason } from "@brr/schema/outcome";
 
 export type ConnectorGender = "male" | "female";
 
-export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger";
+export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger" | "sphere";
 
 export interface ConnectorSectionView {
   readonly profile: SectionProfile;

@@ -7,6 +7,7 @@ export const SECTION_FLARE_JOINS_PREVIOUS = COMPILER_WIRE.section.flareJoinsPrev
 export const SECTION_FLARE_JOINS_NEXT = COMPILER_WIRE.section.flareJoinsNext;
 export const SECTION_MALE_FINGER = COMPILER_WIRE.section.maleFinger;
 export const SECTION_FEMALE_FINGER = COMPILER_WIRE.section.femaleFinger;
+export const SECTION_SPHERE = COMPILER_WIRE.section.sphere;
 export const FINGER_RADIUS_UNSTATED = COMPILER_WIRE.sectionSize.fingerRadiusUnstated;
 export const CAP_ROOT = COMPILER_WIRE.cap.root;
 export const CAP_FAR = COMPILER_WIRE.cap.far;
@@ -153,7 +154,6 @@ export class SnapShapes {
   groupName(shape: number): string {
     return this.groupNames[this.group(shape)] ?? NO_GROUP;
   }
-
   caps(shape: number): number {
     return this.capsOf[shape] ?? 0;
   }
@@ -165,7 +165,6 @@ export class SnapShapes {
   grouped(shape: number): boolean {
     return this.group(shape) !== NO_GROUP_TOKEN;
   }
-
   slides(shape: number): boolean {
     return this.slideOf[shape] === 1;
   }

@@ -17,6 +17,8 @@ pub const FLARE_JOINS_PREVIOUS: u8 = constants::section::FLARE_JOINS_PREVIOUS;
 pub const FLARE_JOINS_NEXT: u8 = constants::section::FLARE_JOINS_NEXT;
 pub const MALE_FINGER: u8 = constants::section::MALE_FINGER;
 pub const FEMALE_FINGER: u8 = constants::section::FEMALE_FINGER;
+pub const SPHERE: u8 = constants::section::SPHERE;
+const BALL_AXIS: Vec3 = [1.0, 0.0, 0.0];
 pub const FINGER_RADIUS_UNSTATED: f64 = constants::section_size::FINGER_RADIUS_UNSTATED;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,6 +198,52 @@ fn contact_faces(connector: &Connector, gender: Gender, radius: f64) -> Vec<Mati
         .collect()
 }
 
+pub fn ball_direction(sections: &[FaceSection], gender: Gender) -> Option<u8> {
+    matches!(sections, [only] if only.code == SPHERE).then_some(match gender {
+        Gender::Male => 0,
+        Gender::Female => 1,
+    })
+}
+
+pub fn is_ball(connector: &Connector) -> bool {
+    matches!(
+        connector.shape,
+        Shape::Generic {
+            bounding: Bounding::Sphere { .. },
+            matching: None | Some(GenericMatch::Size),
+            ..
+        }
+    )
+}
+
+fn sphere_faces(connector: &Connector, gender: Gender, radius: f64) -> Vec<MatingFace> {
+    let axis = BALL_AXIS;
+    connector
+        .grid
+        .map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets())
+        .into_iter()
+        .map(|offset| connector.placement.apply(offset))
+        .map(|origin| MatingFace {
+            source: connector.source,
+            status: connector.status,
+            group: connector.group.clone(),
+            gender,
+            origin,
+            axis,
+            sixteenths: on_grid(origin),
+            direction: direction_code(axis),
+            sections: vec![FaceSection {
+                code: SPHERE,
+                size: radius,
+                length: 0.0,
+            }],
+            caps: 0,
+            slide: false,
+            piece: connector.piece(),
+        })
+        .collect()
+}
+
 pub fn mating_faces(connector: &Connector) -> Result<Vec<MatingFace>, Unreadable> {
     let (genders, sections, closed, center, slide) = match &connector.shape {
         Shape::Cylinder {
@@ -254,6 +302,13 @@ pub fn mating_faces(connector: &Connector) -> Result<Vec<MatingFace>, Unreadable
             free_placement: false,
         } if connector.group.is_some() && *length == 0.0 => {
             return Ok(contact_faces(connector, *gender, *radius))
+        }
+        Shape::Generic {
+            gender,
+            bounding: Bounding::Sphere { radius },
+            ..
+        } if is_ball(connector) && *radius > 0.0 => {
+            return Ok(sphere_faces(connector, *gender, *radius))
         }
         Shape::Generic { .. } => return Err(Unreadable::Generic),
     };

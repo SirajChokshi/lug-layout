@@ -6,7 +6,7 @@ use brick_compile::compile::stud_primitives_from_table;
 use brick_connect::{
     mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
     Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -78,6 +78,24 @@ fn pinned(folder: &str) -> MemoryLibrary {
         }
     }
     MemoryLibrary(files)
+}
+
+fn pinned_mirror() -> PathBuf {
+    let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache");
+    let named = cache.join("ldraw-library");
+    if named.is_dir() {
+        return named;
+    }
+    fs::read_dir(&cache)
+        .expect("pinned inputs are restored")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("ldraw-library-"))
+        })
+        .expect("the LDraw library mirror is restored")
 }
 
 fn pinned_file(path: &str) -> String {
@@ -714,6 +732,7 @@ fn every_pinned_primitive_the_shadow_library_makes_a_table_stud_is_a_table_stud(
 #[test]
 fn the_primitive_table_matches_the_pinned_primitive_geometry() {
     let library = pinned("ldraw");
+    let mirror = pinned_mirror();
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
     PrimitiveTable::from_json(&table).expect("the shipped table parses");
@@ -721,6 +740,41 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
     assert!(!entries.is_empty());
     for entry in entries {
         let file = entry["file"].as_str().expect("file");
+        let spheres: Vec<String> = entry["snaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|snap| snap.starts_with("SNAP_GEN [") && snap.contains("[bounding=sph "))
+            .map(str::to_string)
+            .collect();
+        if !spheres.is_empty() {
+            let source = fs::read_to_string(mirror.join(file)).expect("pinned joint primitive");
+            for snap in &spheres {
+                let parsed = brick_extract::parse_metas(&format!("0 !LDCAD {snap}"));
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
+                    ..
+                }) = &parsed[0]
+                else {
+                    panic!("{file}: snap descriptor");
+                };
+                let faces = mating_faces(connector).expect("a ball joint reads");
+                assert_eq!(faces.len(), 1, "{file}");
+                assert_eq!(faces[0].origin, [0.0; 3], "{file}");
+                let radius = faces[0].sections[0].size;
+                let drawn = source.lines().any(|l| {
+                    let t: Vec<&str> = l.split_whitespace().collect();
+                    t.first() == Some(&"1")
+                        && t.last() == Some(&"8-8sphe.dat")
+                        && t[5].parse::<f64>() == Ok(radius)
+                });
+                if faces[0].gender == Gender::Male {
+                    assert!(drawn, "{file}: no sphere of radius {radius} at the origin");
+                }
+            }
+            continue;
+        }
         let lines = subfiles(&library, file);
         let cylinder = |radius: f64, from: f64, to: f64| {
             lines.iter().any(|(reference, m)| {
@@ -997,7 +1051,7 @@ fn caps_read_as_attached_male_ends_and_blind_female_ends() {
         ),
         (
             "SNAP_GEN",
-            "[gender=M] [bounding=sph 8]",
+            "[gender=M] [bounding=box 8 8 8]",
             Unreadable::Generic,
         ),
     ] {
@@ -2305,6 +2359,54 @@ fn an_included_clear_scoped_to_an_id_flags_only_faces_with_that_id() {
             ("rebore".to_string(), Status::Verified),
         ]
     );
+}
+
+#[test]
+fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_a_genderless_sphere_pair_stays_unread()
+{
+    let library = pinned("ldraw");
+    let custom = "0 My Hitch\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 joint8ball.dat\n1 16 0 0 -40 1 0 0 0 1 0 0 0 1 joint8socket3.dat\n";
+    let mirror = pinned_mirror();
+    let joint =
+        |name: &str| fs::read_to_string(mirror.join("p").join(name)).expect("joint primitive");
+    let library = with_parts(
+        library,
+        &[
+            ("parts/my-hitch.dat", custom.to_string()),
+            ("p/joint8ball.dat", joint("joint8ball.dat")),
+            ("p/joint8socket3.dat", joint("joint8socket3.dat")),
+        ],
+    );
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let table = PrimitiveTable::from_json(&table).expect("table");
+    let (found, _) = PrimitiveConnectors::new(&library, table).connectors("parts/my-hitch.dat");
+    let mut balls: Vec<(Gender, [f64; 3], u8)> = faces_of(&found)
+        .iter()
+        .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
+        .map(|face| (face.gender, face.origin, face.sections[0].code))
+        .collect();
+    balls.sort_by(|a, b| a.1[2].partial_cmp(&b.1[2]).expect("finite"));
+    assert_eq!(
+        balls,
+        vec![
+            (Gender::Male, [0.0, 0.0, 0.0], SPHERE),
+            (Gender::Female, [0.0, 0.0, 40.0], SPHERE),
+        ]
+    );
+    let shadow = memory(&[(
+        "parts/part.dat",
+        "0 !LDCAD SNAP_GEN [group=pair] [gender=M] [bounding=sph 20] [pos=0 0 8]\n0 !LDCAD SNAP_GEN [group=pair] [gender=F] [bounding=sph 20] [pos=0 0 8] [ori=1 0 0 0 -1 0 0 0 -1]\n0 !LDCAD SNAP_GEN [gender=F] [bounding=sph 8] [pos=0 4 -22]\n",
+    )]);
+    let extraction = ShadowSnaps::new(&pinned("ldraw"), &shadow).snaps("parts/part.dat");
+    let records = PartRecords::of(&extraction);
+    assert_eq!(
+        records.connectivity.unreadable,
+        vec![Unreadable::Generic; 2]
+    );
+    assert_eq!(records.connectivity.faces.len(), 1);
+    assert_eq!(records.connectivity.faces[0].origin, [0.0, -4.0, 22.0]);
+    assert_eq!(records.connectivity.faces[0].sections[0].code, SPHERE);
 }
 
 #[test]

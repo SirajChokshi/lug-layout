@@ -1830,7 +1830,7 @@ impl SeenFace {
     fn own(face: &PartFace) -> SeenFace {
         SeenFace {
             origin: face.origin.map(i64::from),
-            direction: face.direction,
+            direction: face.paired_direction(),
         }
     }
 
@@ -1845,7 +1845,7 @@ impl SeenFace {
                 sixteenths(origin[1])?,
                 sixteenths(origin[2])?,
             ],
-            direction: lattice_direction(rotate(pose, direction_unit(face.direction)?))?,
+            direction: face.turned_direction(pose)?,
         })
     }
 

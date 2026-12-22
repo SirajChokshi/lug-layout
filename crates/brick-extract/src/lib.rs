@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use brick_connect::{
     column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
-    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
+    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE, SPHERE,
 };
 use brick_ldraw::library::Library;
 use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
@@ -410,13 +410,22 @@ fn anchor_keys(connector: &Connector) -> Vec<SlotKey> {
     slots(connector).into_iter().map(SlotKey::Anchor).collect()
 }
 
+const SPHERE_POLARITY: u8 = 2;
+
 fn face_slot(face: &MatingFace) -> Slot {
-    let polarity = match face.gender {
-        Gender::Male => 0,
-        Gender::Female => 1,
+    let sphere = if face.sections.iter().any(|section| section.code == SPHERE) {
+        SPHERE_POLARITY
+    } else {
+        0
     };
+    let polarity = sphere
+        + match face.gender {
+            Gender::Male => 0,
+            Gender::Female => 1,
+        };
     let lattice = face.origin.map(sixteenths);
-    match (lattice, direction_code(face.axis)) {
+    let direction = direction_code(face.axis).map(|axis| if sphere > 0 { 0 } else { axis });
+    match (lattice, direction) {
         ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
             polarity,
             sixteenths: [x, y, z],

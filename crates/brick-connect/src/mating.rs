@@ -1,6 +1,6 @@
 use crate::faces::{
     FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 use crate::model::Gender;
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -141,6 +141,10 @@ impl SnapShape {
         self.length
     }
 
+    pub fn ball(&self) -> bool {
+        matches!(self.sections.as_slice(), [only] if only.code == SPHERE)
+    }
+
     pub fn caps(&self) -> u8 {
         self.caps
     }
@@ -223,6 +227,13 @@ fn inside(inner: f64, outer: f64) -> Fit {
 }
 
 fn containment(male: Reading, female: Reading) -> Fit {
+    if male.code == SPHERE || female.code == SPHERE {
+        return if male.code == SPHERE && female.code == SPHERE && male.size == female.size {
+            Fit::Touching
+        } else {
+            Fit::Misfit
+        };
+    }
     let symmetric = has_reading(male.code);
     match female.code {
         AXLE if male.code == AXLE => inside(male.size, female.size),
@@ -293,7 +304,11 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
         (Gender::Female, Gender::Male) => (b, a),
         _ => return None,
     };
-    let offset = axial_offset(male.pose, female.pose)?;
+    let offset = if male.shape.ball() && female.shape.ball() {
+        (male.pose.sixteenths == female.pose.sixteenths).then_some(0)?
+    } else {
+        axial_offset(male.pose, female.pose)?
+    };
     let engaged = i32::try_from(offset)
         .is_ok_and(|at| Mate::new(male.shape, female.shape).offsets().contains(at));
     engaged.then_some(offset)
