@@ -14,11 +14,18 @@ pub struct PlacedTile {
 pub struct OpenCells<'a> {
     pub open: &'a mut [bool],
     pub width: usize,
+    pub excluded: &'a [bool],
 }
 
 impl OpenCells<'_> {
     fn depth(&self) -> usize {
         self.open.len() / self.width.max(1)
+    }
+
+    fn admits(&self, x: usize, z: usize, index: usize, size: TileSize) -> bool {
+        let kinds = self.excluded.len() / self.open.len().max(1);
+        let banned = kinds > 0 && self.excluded[(z * self.width + x) * kinds + index];
+        !banned && self.fits(x, z, size)
     }
 
     fn fits(&self, x: usize, z: usize, size: TileSize) -> bool {
@@ -103,7 +110,7 @@ fn fill_from(
         if *budget == 0 {
             return false;
         }
-        if !cells.fits(x, z, size) {
+        if !cells.admits(x, z, index, size) {
             continue;
         }
         *budget -= 1;
@@ -145,10 +152,18 @@ pub struct CoverTile {
     pub plate: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExcludedTile {
+    pub min_x: i32,
+    pub min_z: i32,
+    pub plate: usize,
+}
+
 #[derive(Default)]
 pub struct TilingCover {
     pub tiles: Vec<CoverTile>,
     pub bare: usize,
+    excluded: Vec<bool>,
     open: Vec<bool>,
     placed: Vec<PlacedTile>,
     sizes: Vec<TileSize>,
@@ -177,6 +192,7 @@ impl TilingCover {
         blocked: &[BoxLdu],
         plates: &[TilingPlate],
         held: TileSize,
+        excluded: &[ExcludedTile],
         limit: usize,
     ) {
         self.tiles.clear();
@@ -205,6 +221,20 @@ impl TilingCover {
                 let r1 = (first_cell(block.max_z) - z0).clamp(0, depth as i64) as usize;
                 for row in r0..r1 {
                     self.open[row * width + c0..row * width + c1].fill(false);
+                }
+            }
+            self.excluded.clear();
+            self.excluded
+                .resize(width * depth * self.kinds.len(), false);
+            let kinds = self.kinds.len();
+            for ban in excluded {
+                let c = floor_cell(ban.min_x) - x0;
+                let r = floor_cell(ban.min_z) - z0;
+                if c < 0 || r < 0 || c >= width as i64 || r >= depth as i64 {
+                    continue;
+                }
+                if let Some(kind) = self.kinds.iter().position(|&k| k == ban.plate) {
+                    self.excluded[(r as usize * width + c as usize) * kinds + kind] = true;
                 }
             }
             self.cover_components(index, width, &mut budget);
@@ -294,22 +324,28 @@ impl TilingCover {
             let w = c1 - c0 + 1;
             let h = r1 - r0 + 1;
             let mut cells = vec![false; w * h];
+            let kinds = self.kinds.len();
+            let mut banned = vec![false; w * h * kinds];
             for r in 0..h {
                 for c in 0..w {
                     let at = (r0 + r) * width + c0 + c;
                     cells[r * w + c] = self.open[at] && seen[at] == component;
+                    banned[(r * w + c) * kinds..(r * w + c + 1) * kinds]
+                        .copy_from_slice(&self.excluded[at * kinds..(at + 1) * kinds]);
                 }
             }
             let cells_open = cells.iter().filter(|&&o| o).count();
             let mut open = OpenCells {
                 open: &mut cells,
                 width: w,
+                excluded: &banned,
             };
             if !tile_exactly(&mut open, &self.sizes, &mut self.placed, budget) {
                 trim_unsummable(&mut cells, w, &self.sizes);
                 let mut open = OpenCells {
                     open: &mut cells,
                     width: w,
+                    excluded: &banned,
                 };
                 let mut retry = *budget;
                 if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut retry) {
@@ -333,25 +369,64 @@ impl TilingCover {
     }
 }
 
+fn open_sums(open: &[bool], width: usize) -> Vec<u32> {
+    let depth = open.len() / width.max(1);
+    let stride = width + 1;
+    let mut sums = vec![0u32; stride * (depth + 1)];
+    for z in 0..depth {
+        for x in 0..width {
+            sums[(z + 1) * stride + x + 1] = u32::from(open[z * width + x])
+                + sums[z * stride + x + 1]
+                + sums[(z + 1) * stride + x]
+                - sums[z * stride + x];
+        }
+    }
+    sums
+}
+
 fn seal_uncoverable(open: &mut [bool], width: usize, sizes: &[TileSize], bare: &mut usize) {
     let depth = open.len() / width.max(1);
+    let stride = width + 1;
     loop {
         let mut changed = false;
-        let mut coverable = vec![false; open.len()];
-        let probe = OpenCells { open, width };
+        let sums = open_sums(open, width);
+        let mut marks = vec![0i32; stride * (depth + 1)];
         for z in 0..depth {
             for x in 0..width {
-                if !probe.open[z * width + x] {
+                if !open[z * width + x] {
                     continue;
                 }
                 for &size in sizes {
-                    if probe.fits(x, z, size) {
-                        for row in z..z + size.depth {
-                            let start = row * width + x;
-                            coverable[start..start + size.width].fill(true);
-                        }
+                    let (x1, z1) = (x + size.width, z + size.depth);
+                    if x1 > width || z1 > depth {
+                        continue;
+                    }
+                    let inside = sums[z1 * stride + x1] + sums[z * stride + x]
+                        - sums[z * stride + x1]
+                        - sums[z1 * stride + x];
+                    if inside as usize == size.width * size.depth {
+                        marks[z * stride + x] += 1;
+                        marks[z * stride + x1] -= 1;
+                        marks[z1 * stride + x] -= 1;
+                        marks[z1 * stride + x1] += 1;
                     }
                 }
+            }
+        }
+        let mut coverable = vec![false; open.len()];
+        for z in 0..depth {
+            for x in 0..width {
+                let at = z * stride + x;
+                if z > 0 {
+                    marks[at] += marks[at - stride];
+                }
+                if x > 0 {
+                    marks[at] += marks[at - 1];
+                }
+                if z > 0 && x > 0 {
+                    marks[at] -= marks[at - stride - 1];
+                }
+                coverable[z * width + x] = marks[at] > 0;
             }
         }
         for (cell, &can) in coverable.iter().enumerate() {
@@ -416,7 +491,11 @@ fn tile_greedily(cells: &mut OpenCells, sizes: &[TileSize], placed: &mut Vec<Pla
             continue;
         }
         let (x, z) = (cell % cells.width, cell / cells.width);
-        if let Some(index) = sizes.iter().position(|&size| cells.fits(x, z, size)) {
+        if let Some(index) = sizes
+            .iter()
+            .enumerate()
+            .position(|(index, &size)| cells.admits(x, z, index, size))
+        {
             cells.set(x, z, sizes[index], false);
             placed.push(PlacedTile { x, z, size: index });
         }
@@ -452,7 +531,11 @@ mod tests {
 
     fn tiles(open: &mut [bool], width: usize, sizes: &[TileSize]) -> Option<Vec<PlacedTile>> {
         let mut placed = Vec::new();
-        let mut region = OpenCells { open, width };
+        let mut region = OpenCells {
+            open,
+            width,
+            excluded: &[],
+        };
         let mut budget = 4096;
         tile_exactly(&mut region, sizes, &mut placed, &mut budget).then_some(placed)
     }
@@ -479,6 +562,7 @@ mod tests {
         let mut region = OpenCells {
             open: &mut open,
             width: 32,
+            excluded: &[],
         };
         let mut budget = 4096;
         assert!(!tile_exactly(
@@ -578,6 +662,7 @@ mod tests {
                 width: 32,
                 depth: 32,
             },
+            &[],
             1024,
         );
         cover
@@ -618,6 +703,7 @@ mod tests {
             &[at(16, 0, 32, 48), at(0, 16, 16, 32)],
             &plates,
             SIXTEEN,
+            &[],
             1024,
         );
         let mut hits = std::collections::HashSet::new();
@@ -630,6 +716,36 @@ mod tests {
         }
         assert_eq!(cover.bare, 0);
         assert_eq!(cover.tiles.len(), 5);
+    }
+
+    #[test]
+    fn tiles_around_an_excluded_plate_with_smaller_plates() {
+        let mut cover = super::TilingCover::default();
+        let region = super::BoxLdu {
+            min_x: 0,
+            min_z: 0,
+            max_x: 32 * 20,
+            max_z: 32 * 20,
+        };
+        let plates = green_plates();
+        cover.cover(
+            &[region],
+            &[],
+            &plates,
+            TileSize {
+                width: 32,
+                depth: 32,
+            },
+            &[super::ExcludedTile {
+                min_x: 0,
+                min_z: 0,
+                plate: 0,
+            }],
+            1024,
+        );
+        assert_eq!(cover.bare, 0);
+        assert!(cover.tiles.iter().all(|tile| tile.plate != 0));
+        assert_eq!(cover.tiles.len(), 2);
     }
 
     #[test]

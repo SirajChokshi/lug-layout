@@ -11516,12 +11516,14 @@ export class Editor implements IEditor, IEditedWorld {
       blocked.push(minX, minZ, maxX, maxZ);
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
+    const excluded: number[] = [];
     const layer = this.layers.activeLayer();
     const cover = this.tableCover;
     let requests: PlacementRequest[] = [];
     let heldCount = 0;
     let other = 0;
     let refused = 0;
+    let dropped = 0;
     let cause: Reason | null = null;
     let refusal: string | null = null;
     for (let round = 0; round < TILING_ROUNDS; round++) {
@@ -11531,6 +11533,7 @@ export class Editor implements IEditor, IEditedWorld {
           regions,
           blocked,
           plates: sizes,
+          excluded,
           limit: MAX_FILL_TILES,
         },
         cover,
@@ -11539,6 +11542,7 @@ export class Editor implements IEditor, IEditedWorld {
       heldCount = 0;
       other = 0;
       refused = 0;
+      dropped = 0;
       const rejects: number[] = [];
       for (let t = 0; t < cover.tiles.length; t += TILING_TILE_WORDS) {
         const plate = plates[cover.tiles[t] ?? -1];
@@ -11569,7 +11573,13 @@ export class Editor implements IEditor, IEditedWorld {
           }
           const left = x - plate.offsetX;
           const top = z - plate.offsetZ;
-          rejects.push(left, top, left + plate.wide * STUD_LDU, top + plate.deep * STUD_LDU);
+          dropped += plate.wide * plate.deep;
+          for (let k = 0; k < plates.length; k++) {
+            const same = plates[k];
+            if (same && same.wide === plate.wide && same.deep === plate.deep) {
+              rejects.push(left, top, k);
+            }
+          }
           continue;
         }
         if (plate.refId === this.activeRefId) heldCount++;
@@ -11589,7 +11599,7 @@ export class Editor implements IEditor, IEditedWorld {
         });
       }
       if (rejects.length === 0) break;
-      for (const word of rejects) blocked.push(word);
+      for (const word of rejects) excluded.push(word);
     }
     const there = this.platesAlreadyOn(tables);
     const result: FillResult = {
@@ -11601,7 +11611,7 @@ export class Editor implements IEditor, IEditedWorld {
         requests.length === 0 && there === 0
           ? (refusal ?? `No whole ${held.label} fits there.`)
           : refusal,
-      leftovers: { held: heldCount, other, bareStuds: cover.bare },
+      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped },
     };
     const extra = fillSkips(result, cause);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);

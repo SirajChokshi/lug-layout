@@ -176,6 +176,7 @@ export const ROAD_REFILL_TILE_WORDS = 4;
 export const TILING_HELD_WORDS = 2;
 export const TILING_BOX_WORDS = 4;
 export const TILING_PLATE_WORDS = 3;
+export const TILING_EXCLUDED_WORDS = 3;
 export const TILING_TILE_WORDS = 3;
 
 export interface TilingInput {
@@ -183,6 +184,7 @@ export interface TilingInput {
   readonly regions: ArrayLike<number>;
   readonly blocked: ArrayLike<number>;
   readonly plates: ArrayLike<number>;
+  readonly excluded: ArrayLike<number>;
   readonly limit: number;
 }
 
@@ -3553,20 +3555,27 @@ export class LayoutKernel {
   }
 
   tilingFill(input: TilingInput, into: TilingCover): void {
-    const { held, regions, blocked, plates, limit } = input;
+    const { held, regions, blocked, plates, excluded, limit } = input;
     const regionCount = regions.length / TILING_BOX_WORDS;
     const blockedCount = blocked.length / TILING_BOX_WORDS;
     const plateCount = plates.length / TILING_PLATE_WORDS;
+    const excludedCount = excluded.length / TILING_EXCLUDED_WORDS;
     const at = this.reserveWords(
-      TILING_HELD_WORDS + regions.length + blocked.length + plates.length,
+      TILING_HELD_WORDS + regions.length + blocked.length + plates.length + excluded.length,
     );
     const words = this.wordView;
     let w = at;
-    for (const list of [held, regions, blocked, plates]) {
+    for (const list of [held, regions, blocked, plates, excluded]) {
       for (let i = 0; i < list.length; i++) words[w++] = list[i] ?? 0;
     }
     const count = this.roads(
-      this.exports.brr_layout_tiling_fill(regionCount, blockedCount, plateCount, limit),
+      this.exports.brr_layout_tiling_fill(
+        regionCount,
+        blockedCount,
+        plateCount,
+        excludedCount,
+        limit,
+      ),
     );
     const out = this.outSignedWords();
     const first = this.outAt();

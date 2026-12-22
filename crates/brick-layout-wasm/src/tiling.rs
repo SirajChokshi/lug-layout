@@ -1,4 +1,4 @@
-use brick_layout::tiling::{BoxLdu, TileSize, TilingCover, TilingPlate};
+use brick_layout::tiling::{BoxLdu, ExcludedTile, TileSize, TilingCover, TilingPlate};
 
 use crate::lattice::BAD_STAGING;
 use crate::state::State;
@@ -7,6 +7,14 @@ use crate::STATE;
 const HELD_WORDS: usize = 2;
 const BOX_WORDS: usize = 4;
 const PLATE_WORDS: usize = 3;
+const EXCLUDED_WORDS: usize = 3;
+
+struct Counts {
+    regions: usize,
+    blocked: usize,
+    plates: usize,
+    excluded: usize,
+}
 
 fn boxes(words: &[u32]) -> Vec<BoxLdu> {
     words
@@ -23,16 +31,27 @@ fn boxes(words: &[u32]) -> Vec<BoxLdu> {
 }
 
 impl State {
-    fn tiling_fill(&mut self, regions: usize, blocked: usize, plates: usize, limit: usize) -> i32 {
+    fn tiling_fill(&mut self, counts: Counts, limit: usize) -> i32 {
+        let Counts {
+            regions,
+            blocked,
+            plates,
+            excluded,
+        } = counts;
         let staged = regions
             .checked_mul(BOX_WORDS)
             .zip(blocked.checked_mul(BOX_WORDS))
             .zip(plates.checked_mul(PLATE_WORDS))
-            .and_then(|((r, b), p)| {
-                let total = HELD_WORDS.checked_add(r)?.checked_add(b)?.checked_add(p)?;
-                self.words.get(..total).map(|words| (words, r, b))
+            .zip(excluded.checked_mul(EXCLUDED_WORDS))
+            .and_then(|(((r, b), p), e)| {
+                let total = HELD_WORDS
+                    .checked_add(r)?
+                    .checked_add(b)?
+                    .checked_add(p)?
+                    .checked_add(e)?;
+                self.words.get(..total).map(|words| (words, r, b, p))
             });
-        let Some((words, r, b)) = staged else {
+        let Some((words, r, b, p)) = staged else {
             return BAD_STAGING;
         };
         let held = TileSize {
@@ -41,7 +60,7 @@ impl State {
         };
         let region_boxes = boxes(&words[HELD_WORDS..HELD_WORDS + r]);
         let blocked_boxes = boxes(&words[HELD_WORDS + r..HELD_WORDS + r + b]);
-        let sizes: Vec<TilingPlate> = words[HELD_WORDS + r + b..]
+        let sizes: Vec<TilingPlate> = words[HELD_WORDS + r + b..HELD_WORDS + r + b + p]
             .as_chunks::<PLATE_WORDS>()
             .0
             .iter()
@@ -53,8 +72,18 @@ impl State {
                 preference,
             })
             .collect();
+        let bans: Vec<ExcludedTile> = words[HELD_WORDS + r + b + p..]
+            .as_chunks::<EXCLUDED_WORDS>()
+            .0
+            .iter()
+            .map(|&[min_x, min_z, plate]| ExcludedTile {
+                min_x: min_x as i32,
+                min_z: min_z as i32,
+                plate: plate as usize,
+            })
+            .collect();
         let mut cover = TilingCover::default();
-        cover.cover(&region_boxes, &blocked_boxes, &sizes, held, limit);
+        cover.cover(&region_boxes, &blocked_boxes, &sizes, held, &bans, limit);
         let stud = brick_math::units::STUD_LDU;
         self.out.clear();
         self.out.push(cover.bare as u32);
@@ -76,13 +105,17 @@ pub extern "C" fn brr_layout_tiling_fill(
     regions: u32,
     blocked: u32,
     plates: u32,
+    excluded: u32,
     limit: u32,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
         state.tiling_fill(
-            regions as usize,
-            blocked as usize,
-            plates as usize,
+            Counts {
+                regions: regions as usize,
+                blocked: blocked as usize,
+                plates: plates as usize,
+                excluded: excluded as usize,
+            },
             limit as usize,
         )
     })
