@@ -9211,6 +9211,31 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  private groupPinsStarting(held: GroupEdit, placement: GroupTargets): PinOffers {
+    const reach = STUD_LDU;
+    const carried = held.models.map((member, index) => {
+      const { x, z, yPlates, rot } = placement.modelPoses[index] ?? member.pose;
+      const box = posedBox(member.placeable.box, x, z, yPlates * PLATE_LDU, rot);
+      return {
+        ...box,
+        minX: box.minX - reach,
+        maxX: box.maxX + reach,
+        minZ: box.minZ - reach,
+        maxZ: box.maxZ + reach,
+      };
+    });
+    const partners = this.placed
+      .models()
+      .filter(
+        (model) => !held.exempt.has(model) && carried.some((near) => plansTouch(model.box, near)),
+      )
+      .map(modelView);
+    return {
+      ...PINS_STARTING,
+      counts: [{ pin: null, holes: 0, partners, waiting: true }],
+    };
+  }
+
   private awaitHeldTables(held: GroupEdit): void {
     if (this.awaitedTables === held.models) return;
     this.awaitedTables = held.models;
@@ -9242,14 +9267,14 @@ export class Editor implements IEditor, IEditedWorld {
     if (!this.heldTablesLoaded(held)) {
       if (this.failedTables === held.models) return NO_PIN_OFFERS;
       this.awaitHeldTables(held);
-      return PINS_STARTING;
+      return this.groupPinsStarting(held, placement);
     }
     if (
       held.models.some((member) =>
         this.holePins.startingFor(this.connectedOf(member.placeable).technic),
       )
     ) {
-      return PINS_STARTING;
+      return this.groupPinsStarting(held, placement);
     }
     const poses = [
       ...placement.modelPoses.map(({ x, z, yPlates, rot }) => `${x},${z},${yPlates},${rot}`),

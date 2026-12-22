@@ -20788,14 +20788,87 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
   });
 }, 120_000);
 
-function startPinEditor() {
+function startPinEditor(
+  loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
+  rebind: (bound: Container) => void = () => undefined,
+) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
+    const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+    rebind(bound);
   });
+}
+
+async function groupBesideHoleModule(editor: IEditor, backend: HeadlessBackend) {
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const grip = await importUserFile(
+    editor,
+    "my-grip-brick.ldr",
+    usersBricks("my-grip-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  return { module, grip };
+}
+
+function pinsIn(poses: ReadonlyArray<string>, module: string, grip: string): number {
+  return poses.filter((line) => !line.startsWith(module) && !line.startsWith(grip)).length;
+}
+
+const PIN_OFFER_CALLERS = /\.(?:heldTablesLoaded|groupPinOffers|carryGroup)\b/u;
+
+function askedForPins(stack: string): boolean {
+  return PIN_OFFER_CALLERS.test(stack);
+}
+
+class HeldTables implements IConnectorTables {
+  private withholding: string | null = null;
+  private waiting: Array<() => void> = [];
+  private failure: Error | null = null;
+
+  constructor(private readonly tables: IConnectorTables) {}
+
+  withhold(id: string): void {
+    this.withholding = id;
+    this.failure = null;
+  }
+
+  release(): void {
+    this.withholding = null;
+    for (const resume of this.waiting.splice(0)) resume();
+  }
+
+  fail(reason: string): void {
+    this.failure = new Error(reason);
+    for (const resume of this.waiting.splice(0)) resume();
+  }
+
+  loaded(placeable: Parameters<IConnectorTables["loaded"]>[0]): PlaceableConnectorTables | null {
+    if (placeable.id !== this.withholding) return this.tables.loaded(placeable);
+    return askedForPins(new Error().stack ?? "") ? null : this.tables.loaded(placeable);
+  }
+
+  async load(
+    placeable: Parameters<IConnectorTables["load"]>[0],
+  ): Promise<PlaceableConnectorTables> {
+    if (placeable.id === this.withholding) {
+      await new Promise<void>((resume) => this.waiting.push(resume));
+      if (this.failure) throw this.failure;
+    }
+    return this.tables.load(placeable);
+  }
 }
 
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -21192,6 +21265,121 @@ function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<Readonl
   });
   return runs.filter((run) => run.length > 1);
 }
+
+it("a group drop that waits for a laid track's shape replays with the pins its lined-up holes take, in the same undo step as the move", async () => {
+  const straight = await straightMeshPath();
+  const holder: { held: HeldPartMeshLoader | null } = { held: null };
+  const { editor, backend, frame } = await startPinEditor(
+    (loader) => (holder.held = new HeldPartMeshLoader(loader, [])),
+  );
+  const { module, grip } = await groupBesideHoleModule(editor, backend);
+  trackDrawer(editor, backend)([-800, -1200], [1600, -1200]);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  holder.held?.close((path) => path === straight);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  await frame();
+  editor.selectDragEnd(0, 0, 0);
+  const queued = {
+    pins: pinsIn(posesOf(editor), module, grip),
+    stillAway: posesOf(editor).includes(`${grip} 2000,600 y0`),
+  };
+  holder.held?.open();
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(pinsIn(posesOf(editor), module, grip)).toBe(PIN_COLUMNS.length);
+    },
+    { timeout: 30_000 },
+  );
+  const dropped = posesOf(editor);
+  const moved = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+  const undone = posesOf(editor);
+
+  expect({
+    queued,
+    landed: dropped.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+    moved,
+    undone: undone.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+    undonePins: pinsIn(undone, module, grip),
+  }).toEqual({
+    queued: { pins: 0, stillAway: true },
+    landed: [`${module} 0,0 y0`, `${module} 640,0 y0`, `${grip} 640,600 y0`].toSorted(),
+    moved: depth + 1,
+    undone: [`${module} 0,0 y0`, `${module} 2000,0 y0`, `${grip} 2000,600 y0`].toSorted(),
+    undonePins: 0,
+  });
+}, 120_000);
+
+it.each(["lands", "fails"] as const)(
+  "a group member whose connector tables arrive late keeps the group finding pins while they are awaited (%s), and the drop adds the pins only when they load",
+  async (outcome) => {
+    const holder: { tables: HeldTables | null } = { tables: null };
+    const { editor, backend, frame, container } = await startPinEditor(undefined, (bound) => {
+      holder.tables = new HeldTables(bound.get(CONNECTOR_TABLES));
+      bound.rebind(CONNECTOR_TABLES).toConstantValue(holder.tables);
+    });
+    const tables = holder.tables;
+    if (!tables) throw new Error("the editor didn't take the held tables");
+    const { module, grip } = await groupBesideHoleModule(editor, backend);
+    const gripPlaceable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), grip);
+    tables.withhold(gripPlaceable.id);
+    const depth = editor.snapshot().history.undoDepth;
+    backend.aim(2000, 600);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(660, 600);
+    editor.selectDragMove(0, 0);
+    await frame();
+    await frame();
+    const whileHeld = shownHint(editor.snapshot()).detail ?? "";
+    if (outcome === "lands") tables.release();
+    else tables.fail("the grip's connectors didn't load");
+    const settled = await vi.waitFor(
+      async () => {
+        await frame();
+        const shown = shownHint(editor.snapshot()).detail ?? "";
+        expect(shown).not.toContain("Finding pins");
+        expect({
+          offered: /Adds 6 × .+ to join /u.test(shown),
+          failed: editor.snapshot().catalogError?.includes("didn't load") ?? false,
+        }).toEqual(
+          outcome === "lands" ? { offered: true, failed: false } : { offered: false, failed: true },
+        );
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    editor.selectDragEnd(0, 0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(editor.snapshot().gesture).toBeNull();
+        expect(editor.snapshot().history.undoDepth).toBe(depth + 1);
+      },
+      { timeout: 30_000 },
+    );
+    const dropped = posesOf(editor);
+
+    expect({
+      whileHeld: whileHeld.includes(`Finding pins to join ${PIN_HOLE_MODULE}`),
+      settled: /Adds 6 × /u.test(settled),
+      pins: pinsIn(dropped, module, grip),
+      grip: dropped.includes(`${grip} ${outcome === "lands" ? 640 : 660},600 y0`),
+    }).toEqual({
+      whileHeld: true,
+      settled: outcome === "lands",
+      pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
+      grip: true,
+    });
+  },
+  120_000,
+);
 
 it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
