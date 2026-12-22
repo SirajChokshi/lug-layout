@@ -614,6 +614,13 @@ pub struct VolumeIndex {
     free_rows: Vec<u32>,
     near_stamps: Vec<u32>,
     near_stamp: u32,
+    owners: FxHashMap<i32, OwnerRows>,
+}
+
+#[derive(Default)]
+struct OwnerRows {
+    rows: Vec<u32>,
+    lowest: Option<i32>,
 }
 
 impl VolumeIndex {
@@ -650,7 +657,26 @@ impl VolumeIndex {
             y_ldu,
         };
         self.link_buckets(row, cell_x0, cell_z0, width, depth, true)?;
+        self.owners.entry(owner).or_default().rows.push(row);
+        self.settle_lowest(owner);
         Ok(row)
+    }
+
+    fn settle_lowest(&mut self, owner: i32) {
+        let Some(entry) = self.owners.get_mut(&owner) else {
+            return;
+        };
+        entry.lowest = entry
+            .rows
+            .iter()
+            .filter_map(|&row| {
+                let row = &self.rows[row as usize];
+                row.grid
+                    .as_ref()
+                    .filter(|grid| grid.lowest != i32::MAX)
+                    .map(|grid| grid.lowest + row.y_ldu * SIXTEENTHS_PER_LDU)
+            })
+            .min();
     }
 
     pub fn remove(&mut self, row: u32) -> Result<(), VolumeError> {
@@ -667,6 +693,15 @@ impl VolumeIndex {
         self.link_buckets(row, x0, z0, width, depth, false)?;
         self.rows[row as usize].grid = None;
         self.free_rows.push(row);
+        let owner = self.rows[row as usize].owner;
+        if let Some(entry) = self.owners.get_mut(&owner) {
+            entry.rows.retain(|&r| r != row);
+            if entry.rows.is_empty() {
+                self.owners.remove(&owner);
+            } else {
+                self.settle_lowest(owner);
+            }
+        }
         Ok(())
     }
 
@@ -677,6 +712,7 @@ impl VolumeIndex {
         self.rows.clear();
         self.used = 0;
         self.free_rows.clear();
+        self.owners.clear();
     }
 
     fn link_buckets(
@@ -1035,16 +1071,7 @@ impl VolumeIndex {
     }
 
     pub fn lowest_of(&self, owner: i32) -> Option<i32> {
-        self.rows
-            .iter()
-            .filter(|row| row.owner == owner)
-            .filter_map(|row| {
-                row.grid
-                    .as_ref()
-                    .filter(|grid| grid.lowest != i32::MAX)
-                    .map(|grid| grid.lowest + row.y_ldu * SIXTEENTHS_PER_LDU)
-            })
-            .min()
+        self.owners.get(&owner).and_then(|entry| entry.lowest)
     }
 
     pub fn cell_boxes_at(&self, cell_x: i32, cell_z: i32, mut visit: impl FnMut(i32, CellBox)) {

@@ -84,6 +84,29 @@ const BAR = {
   ].join("\n"),
 };
 
+const STEPPED_TILE = {
+  file: "my-stepped-tile.ldr",
+  text: [
+    "0 My stepped tile",
+    "0 Name: my-stepped-tile.ldr",
+    "0 Author: Brick Railroad e2e",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3070b.dat",
+    `1 0 10 4 -5 ${ALONG_X} 87994.dat`,
+    "",
+  ].join("\n"),
+};
+
+const OPEN_EDGE_BAR = {
+  file: "my-open-edge-bar.ldr",
+  text: [
+    "0 My open edge bar",
+    "0 Name: my-open-edge-bar.ldr",
+    "0 Author: Brick Railroad e2e",
+    `1 1 0 -4 15 ${ALONG_X} 87994.dat`,
+    "",
+  ].join("\n"),
+};
+
 async function staysAtCursor(
   editor: EditorPage,
   placedItem: string,
@@ -243,4 +266,23 @@ test("a user's own cantilever's overhang and the gap between two bars in one stu
     [4, 0],
     [5, 0],
   ]);
+});
+
+test("a bar facing only the open part of a partly covered side snaps flush against it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const tile = await importModel(editor, STEPPED_TILE);
+  const bar = await importModel(editor, OPEN_EDGE_BAR);
+  await editor.placeAt(tile, { x: 0, z: 0 });
+  const [placed] = await editor.poses();
+  if (!placed) throw new Error("my-stepped-tile.ldr wasn't placed");
+  const flush = { x: placed.x + 2 * STUD, z: placed.z - STUD, yPlates: placed.yPlates, rot: 0 };
+  await editor.hoverPlacementAt(bar, { x: flush.x + 2 * STUD, z: flush.z });
+  const hover = await editor.hoverIn("assist");
+  const label = "bar two studs from the open part of the stepped side";
+  expect(hover.placement?.accepted, `${label} is accepted`).toBe(true);
+  expect(hover.placement?.pose, `${label} snaps flush against it`).toEqual(flush);
+  expect(hover.placement?.joints, `${label} counts no join`).toBe(0);
 });

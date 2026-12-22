@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use rustc_hash::FxHashMap;
 
 use crate::units::{STUD_LDU, STUD_SIXTEENTHS};
@@ -105,8 +107,8 @@ fn overlaps(a0: i32, a1: i32, b0: i32, b1: i32) -> bool {
 
 #[derive(Default)]
 pub struct SideFlush {
-    held: FxHashMap<(i32, i32), Vec<Footing>>,
-    placed: FxHashMap<(i32, i32, i32), Vec<Footing>>,
+    held: Vec<((i32, i32), Footing)>,
+    placed: Vec<((i32, i32, i32), Footing)>,
     covers: Vec<(i32, i32)>,
     held_faces: Vec<Face>,
     placed_faces: Vec<Face>,
@@ -114,7 +116,6 @@ pub struct SideFlush {
     held_boxes: Vec<CellBox>,
     placed_boxes: Vec<(i32, i32, i32, CellBox)>,
     corner_runs: Vec<(u32, u32)>,
-    owner_lowest: FxHashMap<i32, i32>,
     pub ranked: Vec<FlushPose>,
 }
 
@@ -176,10 +177,11 @@ impl SideFlush {
             let key = (held.cell_x[c], held.cell_z[c]);
             held.cell_boxes(c, |_| {
                 if let Some(&b) = boxes.next().filter(|b| b.bottom == lowest) {
-                    self.held.entry(key).or_default().push(footing(b));
+                    self.held.push((key, footing(b)));
                 }
             });
         }
+        self.held.sort_unstable_by_key(|(key, _)| *key);
     }
 
     fn gather_placed(&mut self, index: &VolumeIndex, exemptions: &Exemptions, margin: i32) {
@@ -188,15 +190,13 @@ impl SideFlush {
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         let mut held_bottom = i32::MAX;
         let mut held_top = i32::MIN;
-        for (&(x, z), footings) in &self.held {
+        for &((x, z), footing) in &self.held {
             x0 = x0.min(x);
             z0 = z0.min(z);
             x1 = x1.max(x);
             z1 = z1.max(z);
-            for footing in footings {
-                held_bottom = held_bottom.min(footing.bottom);
-                held_top = held_top.max(footing.top);
-            }
+            held_bottom = held_bottom.min(footing.bottom);
+            held_top = held_top.max(footing.top);
         }
         for x in x0 - margin..=x1 + margin {
             for z in z0 - margin..=z1 + margin {
@@ -207,74 +207,57 @@ impl SideFlush {
                 });
             }
         }
-        let owner_lowest = &mut self.owner_lowest;
-        owner_lowest.clear();
-        for &(owner, _, _, _) in &self.placed_boxes {
-            owner_lowest
-                .entry(owner)
-                .or_insert_with(|| index.lowest_of(owner).unwrap_or(i32::MAX));
-        }
         for &(owner, x, z, b) in &self.placed_boxes {
-            let Some(&low) = owner_lowest.get(&owner) else {
+            let Some(low) = index.lowest_of(owner) else {
                 continue;
             };
             if b.bottom != low || !overlaps(b.bottom, b.top, held_bottom, held_top) {
                 continue;
             }
-            self.placed
-                .entry((owner, x, z))
-                .or_default()
-                .push(footing(b));
+            self.placed.push(((owner, x, z), footing(b)));
         }
+        self.placed.sort_unstable_by_key(|(key, _)| *key);
     }
 
     fn find_faces(&mut self) {
         self.held_faces.clear();
         self.placed_faces.clear();
-        for (&(x, z), footings) in &self.held {
+        for (at, &((x, z), footing)) in self.held.iter().enumerate() {
+            let same = group(&self.held, (x, z));
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
-                let next = self
-                    .held
-                    .get(&(x + sx, z + sz))
-                    .map_or(&[][..], Vec::as_slice);
-                for (k, &footing) in footings.iter().enumerate() {
-                    let around = Around {
-                        same: footings,
-                        at: k,
-                        next,
-                    };
-                    exposed(
-                        (0, s),
-                        footing,
-                        around,
-                        &mut self.covers,
-                        &mut self.held_faces,
-                    );
-                }
+                let around = Around {
+                    same: same.clone(),
+                    at: at - same.start,
+                    next: group(&self.held, (x + sx, z + sz)),
+                };
+                exposed(
+                    (0, s),
+                    footing,
+                    &self.held,
+                    around,
+                    &mut self.covers,
+                    &mut self.held_faces,
+                );
             }
         }
-        for (&(owner, x, z), footings) in &self.placed {
+        for (at, &((owner, x, z), footing)) in self.placed.iter().enumerate() {
+            let same = group(&self.placed, (owner, x, z));
             for (s, side) in SIDES.iter().enumerate() {
                 let (sx, sz) = side.step();
-                let next = self
-                    .placed
-                    .get(&(owner, x + sx, z + sz))
-                    .map_or(&[][..], Vec::as_slice);
-                for (k, &footing) in footings.iter().enumerate() {
-                    let around = Around {
-                        same: footings,
-                        at: k,
-                        next,
-                    };
-                    exposed(
-                        (owner, s),
-                        footing,
-                        around,
-                        &mut self.covers,
-                        &mut self.placed_faces,
-                    );
-                }
+                let around = Around {
+                    same: same.clone(),
+                    at: at - same.start,
+                    next: group(&self.placed, (owner, x + sx, z + sz)),
+                };
+                exposed(
+                    (owner, s),
+                    footing,
+                    &self.placed,
+                    around,
+                    &mut self.covers,
+                    &mut self.placed_faces,
+                );
             }
         }
         join_runs(&mut self.held_faces);
@@ -341,16 +324,23 @@ fn hides(side: Side, footing: Footing, other: Footing) -> bool {
         && overlaps(footing.bottom, footing.top, other.bottom, other.top)
 }
 
-struct Around<'a> {
-    same: &'a [Footing],
-    at: usize,
-    next: &'a [Footing],
+fn group<K: Ord + Copy>(footings: &[(K, Footing)], key: K) -> Range<usize> {
+    let start = footings.partition_point(|(k, _)| *k < key);
+    let end = start + footings[start..].partition_point(|(k, _)| *k == key);
+    start..end
 }
 
-fn exposed(
+struct Around {
+    same: Range<usize>,
+    at: usize,
+    next: Range<usize>,
+}
+
+fn exposed<K>(
     (owner, s): (i32, usize),
     footing: Footing,
-    around: Around<'_>,
+    footings: &[(K, Footing)],
+    around: Around,
     covers: &mut Vec<(i32, i32)>,
     faces: &mut Vec<Face>,
 ) {
@@ -359,12 +349,12 @@ fn exposed(
     let along = side.along();
     let (from, to) = (footing.plan[along], footing.plan[along + 2]);
     covers.clear();
-    let others = same
+    let others = footings[same.clone()]
         .iter()
         .enumerate()
         .filter(|(k, _)| *k != at)
-        .map(|(_, o)| *o)
-        .chain(next.iter().copied());
+        .map(|(_, (_, o))| *o)
+        .chain(footings[next].iter().map(|(_, o)| *o));
     for other in others {
         if !hides(side, footing, other) {
             continue;
@@ -452,18 +442,31 @@ mod tests {
     }
 
     fn volumes(all: &[(i32, i32, [i32; 4], [i32; 2])]) -> LocalVolumes {
-        let n = all.len();
+        let mut sorted = all.to_vec();
+        sorted.sort_by_key(|c| (c.0, c.1));
+        let mut cells: Vec<(i32, i32, i32, i32, u32)> = Vec::new();
+        for (k, c) in sorted.iter().enumerate() {
+            match cells.last_mut() {
+                Some(last) if (last.0, last.1) == (c.0, c.1) => {
+                    last.2 = last.2.min(c.3[0] / 16);
+                    last.3 = last.3.max(c.3[1] / 16);
+                }
+                _ => cells.push((c.0, c.1, c.3[0] / 16, c.3[1] / 16, k as u32)),
+            }
+        }
+        let mut start: Vec<u32> = cells.iter().map(|c| c.4).collect();
+        start.push(sorted.len() as u32);
         LocalVolumes {
-            cell_x: all.iter().map(|c| c.0).collect(),
-            cell_z: all.iter().map(|c| c.1).collect(),
-            bottom_ldu: all.iter().map(|c| c.3[0] / 16).collect(),
-            top_ldu: all.iter().map(|c| c.3[1] / 16).collect(),
-            parts_at: (0..n as i32).collect(),
+            cell_x: cells.iter().map(|c| c.0).collect(),
+            cell_z: cells.iter().map(|c| c.1).collect(),
+            bottom_ldu: cells.iter().map(|c| c.2).collect(),
+            top_ldu: cells.iter().map(|c| c.3).collect(),
+            parts_at: (0..cells.len() as i32).collect(),
             parts: Rc::new(CellParts {
-                start: (0..=n as u32).collect(),
-                instance: (0..n as i32).collect(),
-                cell_box: all.iter().map(|c| c.2).collect(),
-                height_box: all.iter().map(|c| c.3).collect(),
+                start,
+                instance: (0..sorted.len() as i32).collect(),
+                cell_box: sorted.iter().map(|c| c.2).collect(),
+                height_box: sorted.iter().map(|c| c.3).collect(),
             }),
             turn: 0,
             sixteenths_up: 0,
@@ -539,13 +542,18 @@ mod tests {
 
     #[test]
     fn a_side_partly_covered_by_the_next_cell_keeps_its_open_edge() {
-        let half = STUD_SIXTEENTHS / 2;
+        let third = STUD_SIXTEENTHS / 4;
         let full = [0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS];
         let placed = volumes(&[
             (0, 0, full, [0, 64]),
-            (1, 0, [0, 0, STUD_SIXTEENTHS, half], [0, 64]),
+            (1, 0, [0, 0, STUD_SIXTEENTHS, third], [0, 64]),
         ]);
-        let held = volumes(&[(0, 0, [0, half, STUD_SIXTEENTHS, STUD_SIXTEENTHS], [0, 64])]);
+        let held = volumes(&[(
+            0,
+            0,
+            [0, STUD_SIXTEENTHS - third, STUD_SIXTEENTHS, STUD_SIXTEENTHS],
+            [0, 64],
+        )]);
         let poses = ranked(held, placed, (40, 0));
         assert_eq!(poses.first(), Some(&(20, 0)));
     }
@@ -565,8 +573,10 @@ mod tests {
             (0, 0, [0, 0, STUD_SIXTEENTHS, 80], [0, 64]),
             (0, 0, [0, 240, STUD_SIXTEENTHS, STUD_SIXTEENTHS], [0, 64]),
         ]);
-        let held = volumes(&[(0, 0, [0, 120, STUD_SIXTEENTHS, 200], [0, 64])]);
-        assert!(ranked(held, placed, (40, 0)).is_empty());
+        let held = volumes(&[(0, 0, [0, 80, STUD_SIXTEENTHS, 160], [0, 64])]);
+        let poses = ranked(held, placed, (40, 0));
+        assert!(!poses.contains(&(20, 0)), "{poses:?}");
+        assert_eq!(poses, vec![(0, 0)]);
     }
 
     #[test]
