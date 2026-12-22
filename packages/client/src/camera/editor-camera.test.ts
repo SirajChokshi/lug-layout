@@ -210,3 +210,51 @@ it("puts a box in context: three times its plan span, centred on it, at its own 
     maxZ: 840,
   });
 });
+
+it("brings a low 3D view back to the opening pitch on Fit all, keeping its heading, and leaves a readable pitch and Frame selection's angle alone", () => {
+  const camera = editorCamera();
+  let nowMs = 0;
+  const settled = () => {
+    camera.frame(nowMs);
+    nowMs += SETTLED_MS;
+    camera.frame(nowMs);
+    return camera.savedView();
+  };
+  const opening = settled().pitch;
+  camera.orbit(300, -400);
+  const low = settled();
+  camera.fitAll();
+  const fitted = settled();
+  camera.orbit(0, 120);
+  const high = settled();
+  camera.fitAll();
+  const keptHigh = settled();
+  camera.orbit(0, -400);
+  const lowAgain = settled();
+  camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 0, maxZ: 640 });
+  const focused = settled();
+  camera.setMode("plan");
+  const plan = settled();
+  camera.fitAll();
+  const fittedPlan = settled();
+  camera.setMode("orbit");
+  const backIn3d = settled();
+
+  expect({
+    lowIsBelowReadable: low.pitch < 0.5,
+    fitted: fitted.pitch,
+    headingKept: fitted.yaw === low.yaw,
+    keptHigh: keptHigh.pitch === high.pitch,
+    focusKeptLow: focused.pitch === lowAgain.pitch,
+    planStaysFlat: fittedPlan.pitch === plan.pitch,
+    backIn3d: backIn3d.pitch,
+  }).toEqual({
+    lowIsBelowReadable: true,
+    fitted: opening,
+    headingKept: true,
+    keptHigh: true,
+    focusKeptLow: true,
+    planStaysFlat: true,
+    backIn3d: opening,
+  });
+});
