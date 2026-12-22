@@ -1484,6 +1484,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private blockerObjects: Anchored[] = [];
   private shownBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
   private readonly blockerStrokes = new BoxStrokes(BLOCKER_STROKE, ISSUE_RENDER_ORDER);
+  private readonly blockerStroke = (): Group => this.blockerStrokes.box();
   private readonly planBlockers = new PlanSelection(PLAN_BLOCKER_STYLE);
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
@@ -2841,8 +2842,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
     if (sameWorldBoxes(blockers, this.shownBlockers)) return;
     this.shownBlockers = blockers;
-    this.blockerObjects = this.fitBoxes(this.blockerGroup, this.blockerObjects, blockers, () =>
-      this.blockerStrokes.box(),
+    this.blockerObjects = this.fitBoxes(
+      this.blockerGroup,
+      this.blockerObjects,
+      blockers,
+      this.blockerStroke,
     );
     this.planBlockers.set(blockers);
   }
