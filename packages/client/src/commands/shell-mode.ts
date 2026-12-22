@@ -32,6 +32,7 @@ export function enterShellMode(
   }
   play.stop();
   if (mode === "build") editor.setTableTool(false);
+  if (mode === "plan" && editor.snapshot().mode === "track") editor.chooseItem(null);
   camera.setMode(mode === "plan" ? "plan" : "orbit");
 }
 
