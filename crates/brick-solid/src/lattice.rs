@@ -69,6 +69,7 @@ pub struct ModelLattice {
     pub framed: bool,
     pub seat_offset: [f64; 2],
     pub base_studs: Option<[u32; 2]>,
+    pub seats_at_underside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,13 +320,31 @@ fn has_upright_stud(instances: &[LatticeInstance]) -> bool {
     })
 }
 
-fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
-    instances.iter().any(|instance| {
-        instance.receptors.iter().any(|receptor| {
-            downward(instance.matrix.rotate(receptor.axis))
-                && sixteenths(instance.matrix.apply(receptor.origin)[1]) == Some(underside)
-        })
+fn instance_faces_down_at(instance: &LatticeInstance, underside: i64) -> bool {
+    instance.receptors.iter().any(|receptor| {
+        downward(instance.matrix.rotate(receptor.axis))
+            && sixteenths(instance.matrix.apply(receptor.origin)[1]) == Some(underside)
     })
+}
+
+fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
+    instances
+        .iter()
+        .any(|instance| instance_faces_down_at(instance, underside))
+}
+
+fn lowest_y(instance: &LatticeInstance) -> f64 {
+    corners(instance.bounds_min, instance.bounds_max)
+        .iter()
+        .map(|&corner| instance.matrix.apply(corner)[1])
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn every_part_at_underside_faces_down(instances: &[LatticeInstance], underside: i64) -> bool {
+    instances
+        .iter()
+        .filter(|instance| sixteenths(lowest_y(instance)) == Some(underside))
+        .all(|instance| instance_faces_down_at(instance, underside))
 }
 
 fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
@@ -409,6 +428,7 @@ pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
         framed: true,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside: false,
     })
 }
 
@@ -439,6 +459,9 @@ pub fn model_lattice_by(
             phases,
         );
     }
+    let underside = sixteenths(aabb_min[1]);
+    let seats_at_underside =
+        underside.is_some_and(|underside| every_part_at_underside_faces_down(instances, underside));
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
         phase_layer_y: layer_y + 0.0,
@@ -449,8 +472,8 @@ pub fn model_lattice_by(
         framed: false,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside,
     };
-    let underside = sixteenths(aabb_min[1]);
     let standing = underside.and_then(|underside| stood_on(instances, underside));
     let Some((&layer, phases)) = studs.iter().next() else {
         return match standing {
@@ -537,6 +560,7 @@ pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, Latti
         framed: true,
         seat_offset: [0.0, 0.0],
         base_studs: None,
+        seats_at_underside: false,
     })
 }
 

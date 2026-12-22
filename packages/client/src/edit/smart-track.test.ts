@@ -2021,8 +2021,6 @@ const PELL_RUNS = [
   { numerator: 0n, denominator: 0n, zStuds: 50n },
   { numerator: 0n, denominator: 0n, zStuds: 150n },
 ] as const;
-const BLUEPRINT_SIZES = 4;
-const BLUEPRINT_HANDS = 2;
 const STRAIGHT_STUDS = 16n;
 const COMB_STRAIGHTS = 4;
 const DETOUR_STUDS = 40;
@@ -2246,29 +2244,32 @@ function corpusStrokes(): ReadonlyArray<unknown> {
   });
 }
 
-function blueprintAnswers(): ReadonlyArray<unknown> {
+interface RecordedBlueprint {
+  readonly system: string;
+  readonly kind: string;
+  readonly size: number;
+  readonly hand: number;
+}
+
+function blueprintAnswers(recorded: ReadonlyArray<RecordedBlueprint>): ReadonlyArray<unknown> {
   const layout = drawing(true);
-  return layout.systems().flatMap(({ system }) =>
-    TRACK_BLUEPRINTS.flatMap((kind) =>
-      Array.from({ length: BLUEPRINT_SIZES }, (_s, size) =>
-        Array.from({ length: BLUEPRINT_HANDS }, (_h, hand) => {
-          const arrangement = layout.blueprint(kind, size, hand, system);
-          return {
-            system,
-            kind,
-            size,
-            hand,
-            pieces:
-              arrangement?.pieces.map(({ piece, placement }) => [
-                bundle.trackCatalog.pieces[piece]?.id ?? piece,
-                placement.heading,
-                placement.position.join(","),
-              ]) ?? null,
-          };
-        }),
-      ).flat(),
-    ),
-  );
+  return recorded.map(({ system, kind, size, hand }) => {
+    const blueprint = TRACK_BLUEPRINTS.find((known) => known === kind);
+    const arrangement =
+      blueprint === undefined ? null : layout.blueprint(blueprint, size, hand, system);
+    return {
+      system,
+      kind,
+      size,
+      hand,
+      pieces:
+        arrangement?.pieces.map(({ piece, placement }) => [
+          bundle.trackCatalog.pieces[piece]?.id ?? piece,
+          placement.heading,
+          placement.position.join(","),
+        ]) ?? null,
+    };
+  });
 }
 
 function seededRandom(seed: number): () => number {
@@ -2285,14 +2286,18 @@ function seededRandom(seed: number): () => number {
 it(
   "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did",
   async () => {
+    const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
+    const recordedAnswers = JSON.parse(recorded) as {
+      readonly blueprints: ReadonlyArray<RecordedBlueprint>;
+      readonly corpus: ReadonlyArray<unknown>;
+      readonly layouts: ReadonlyArray<unknown>;
+    };
     const observed = {
-      blueprints: blueprintAnswers(),
+      blueprints: blueprintAnswers(recordedAnswers.blueprints),
       corpus: corpusStrokes(),
       layouts: await closureLayoutStrokes(),
     };
     const text = JSON.stringify(observed);
-    const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
-    const recordedAnswers = JSON.parse(recorded) as typeof observed;
     for (const part of ["blueprints", "corpus", "layouts"] as const) {
       recordedAnswers[part].forEach((answer, k) => {
         expect(JSON.stringify(observed[part][k])).toBe(JSON.stringify(answer));

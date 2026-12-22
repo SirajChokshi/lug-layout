@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { readWorldArchive, worldArchiveFiles } from "@brr/schema/world";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const IMPORTS = "imports/";
@@ -16,13 +16,10 @@ function older(ref: string): string {
 }
 
 async function exportedWorld(page: Page): Promise<ReadonlyMap<string, Uint8Array>> {
-  const menu = page.locator(".world-menu > summary");
-  await menu.click();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  await chooseFromFileMenu(page, "export-world");
   const exported = test.info().outputPath("exported.brr.zip");
   await (await download).saveAs(exported);
-  await menu.click();
   const zip = await readZip(new Uint8Array(await readFile(exported)));
   if (!zip.ok) throw new Error("the exported world isn't a zip");
   return zip.value;
@@ -75,7 +72,7 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
   await expect(root).not.toHaveAttribute("data-world", open);
-  const imported = await page.locator(".world-glance strong").textContent();
+  const imported = await page.locator(".world-title-name").textContent();
   await expect(page.locator(".toast p")).toHaveText(
     `Imported world "${imported}": undo history starts again in each world you open; your changes there are saved; Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
   );

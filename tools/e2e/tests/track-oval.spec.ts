@@ -8,6 +8,7 @@ const QUARTER_TURN = HEADINGS / 4;
 const SWITCH_PIECE = /^track-piece:ldraw:7554[12]-/u;
 const STRAIGHT_PIECE = "track-piece:ldraw:74746";
 const SWITCH_STRAIGHT_ENDS = 2;
+const CROSSOVER = "track-blueprint:crossover:ldraw:74746";
 
 test("a straight run closed into an oval joins every end exactly", async ({ page }) => {
   const editor = await EditorPage.open(page);
@@ -149,4 +150,28 @@ test("an end that can't be joined, a refused drag, a blocked next piece and a he
   expect(held).toMatch(/crosses the Train Track 9V \w+ laid there/u);
   expect(held).toContain("refused here");
   expect(await editor.laidTrack()).toHaveLength(laid);
+});
+
+test("a crossover held over a straight of a hand-drawn single-line oval is refused, saying there's no second line and how to get one", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -1280, z: 0 }, { x: 1280, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has ends facing east and west`);
+  const oval = await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  expect(oval.openEnds).toBe(0);
+
+  await editor.escape();
+  await editor.choose(CROSSOVER);
+  const over = await editor.screenOf({ x: 0, z: 0 });
+  await page.mouse.move(over.sx, over.sy);
+  await expect.poll(() => editor.toolHint()).toContain("no second line here to cross over to");
+  await page.mouse.click(over.sx, over.sy);
+
+  expect(await editor.trackCounts()).toMatchObject({ pieces: oval.pieces, openEnds: 0 });
 });

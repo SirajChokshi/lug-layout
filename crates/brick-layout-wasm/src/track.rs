@@ -1,9 +1,12 @@
+use brick_math::zeta16::Pose16;
+use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, Algebraic, ClearClosure, Clearance, ClosureEnds, EndAt, EndMiss, Frame,
-    KitFrames, Outcome, Step, HEADINGS,
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
+    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
+    HEADINGS,
 };
 
-use crate::network::{position_of, POSITION_WORDS};
+use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
 use crate::state::State;
 use crate::STATE;
 
@@ -175,7 +178,75 @@ pub struct Begin {
     pub words: usize,
 }
 
+struct Staged<'a> {
+    words: &'a [u32],
+    at: usize,
+}
+
+impl Staged<'_> {
+    fn word(&mut self) -> Option<usize> {
+        let word = *self.words.get(self.at)?;
+        self.at += 1;
+        usize::try_from(word).ok()
+    }
+
+    fn pose(&mut self) -> Option<Pose16> {
+        let pose = pose_of(self.words.get(self.at..)?)?;
+        self.at += POSE_WORDS;
+        Some(pose)
+    }
+
+    fn piece_move(&mut self) -> Option<PieceMove> {
+        Some(PieceMove {
+            piece: self.word()?,
+            from: self.word()?,
+            to: self.word()?,
+        })
+    }
+}
+
+fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMove>)> {
+    let mut staged = Staged { words, at: 0 };
+    let pieces = (0..staged.word()?)
+        .map(|_| (0..staged.word()?).map(|_| staged.pose()).collect())
+        .collect::<Option<Vec<Vec<Pose16>>>>()?;
+    let turnout = Turnout {
+        piece: staged.word()?,
+        points: staged.word()?,
+        straight: staged.word()?,
+        branch: staged.word()?,
+    };
+    let moves = (0..staged.word()?)
+        .map(|_| staged.piece_move())
+        .collect::<Option<Vec<PieceMove>>>()?;
+    Some((pieces, turnout, moves))
+}
+
 impl State {
+    pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
+        let Some((pieces, turnout, moves)) = self.words.get(..words).and_then(ladder_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(&straight) = moves.first() else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(laid) = yard_ladder(&pieces, turnout, straight, &moves, sidings as usize) else {
+            return 0;
+        };
+        self.out.clear();
+        for piece in &laid {
+            self.out.push(piece.piece as u32);
+            for &coefficient in &piece.placement.position {
+                let Ok(coefficient) = i32::try_from(coefficient) else {
+                    return BAD_TRACK_STAGING;
+                };
+                self.out.push(coefficient.cast_unsigned());
+            }
+            self.out.push(piece.placement.heading as u32);
+        }
+        laid.len() as i32
+    }
+
     pub fn track_end_miss(&mut self, held: [i32; 2], open: [i32; 2]) -> i32 {
         let (Some(held_at), Some(open_at)) = (
             self.words.get(..POSITION_WORDS).and_then(position_of),
@@ -287,6 +358,45 @@ impl State {
             }
         }
         clearance.count() as i32
+    }
+
+    pub fn track_studded_rest(&self, studless_tops: u32, floats: usize, studs: usize) -> i32 {
+        let (Some(outline), Some(cells)) = (
+            self.floats.get(..floats),
+            studs
+                .checked_mul(POINT_FLOATS)
+                .and_then(|words| self.words.get(..words)),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        if !floats.is_multiple_of(POINT_FLOATS) || floats < MIN_POLYGON_POINTS * POINT_FLOATS {
+            return ODD_OUTLINE;
+        }
+        let Some(tops) = get(&self.tracks.clearances, studless_tops) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let cells: Vec<[i32; 2]> = cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, z]| [x.cast_signed(), z.cast_signed()])
+            .collect();
+        let mut normals = Vec::new();
+        edge_normals(outline, &mut normals);
+        let bounds = outline_box(outline);
+        let piece = Placed {
+            outline: Polygon {
+                points: outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 0.0,
+            z: 0.0,
+        };
+        match rests_on_studded_top(piece, &cells, tops) {
+            Ok(rests) => i32::from(rests),
+            Err(_) => CELL_OUT_OF_RANGE,
+        }
     }
 
     pub fn track_kit_new(&mut self, frames: usize, floats: usize) -> i32 {
@@ -430,6 +540,12 @@ impl State {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_ladder(sidings, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_clearance_new() -> i32 {
     STATE.with_borrow_mut(State::clearance_new)
 }
@@ -456,6 +572,16 @@ pub extern "C" fn brr_layout_clearance_truncate(handle: u32, count: usize) -> i3
 #[no_mangle]
 pub extern "C" fn brr_layout_clearance_add(handle: u32, outlines: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.clearance_add(handle, outlines, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_studded_rest(
+    studless_tops: u32,
+    floats: usize,
+    studs: usize,
+) -> i32 {
+    STATE.with_borrow(|state| state.track_studded_rest(studless_tops, floats, studs))
 }
 
 #[allow(unsafe_code)]

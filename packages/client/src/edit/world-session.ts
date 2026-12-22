@@ -214,7 +214,7 @@ class WorldDeleted extends Error {
 
 class WorldGone extends Error {
   constructor(name: string | undefined, kept: string | null) {
-    const gone = `${name === undefined ? "That world" : `"${name}"`} is no longer in this browser. If you exported it, bring it back with Import .brr.zip.`;
+    const gone = `${name === undefined ? "That world" : `"${name}"`} is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).`;
     super(kept === null ? gone : `${kept} ${gone}`);
   }
 }
@@ -755,7 +755,7 @@ function unfinishedOpenText(name: string, error: unknown): string {
 }
 
 function skippedModelsText(name: string, refusals: ReadonlyArray<string>): string {
-  return `"${name}" opened without some of its models: ${refusals.join("; ")}. Their placements are kept and listed as not loaded in the world menu.`;
+  return `"${name}" opened without some of its models: ${refusals.join("; ")}. Their placements are kept and listed as not loaded in the World section.`;
 }
 
 function ownBuffer(bytes: Uint8Array): Uint8Array {

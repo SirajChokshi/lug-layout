@@ -8,7 +8,7 @@ import {
 } from "@brr/catalog";
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { importRef } from "@brr/schema/world";
+import { importRef, pieceOfRef, PIECE_REF_PREFIX } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
@@ -37,6 +37,9 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogRow } from "./catalog-results.ts";
+import { catalogItemOf } from "./catalog-listing.ts";
+import { YOUR_MODELS } from "./library-shelves.ts";
+import type { SetAssemblyView } from "./set-assemblies.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -50,6 +53,7 @@ import {
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
+  ASSEMBLY_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -83,6 +87,7 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
+  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -414,6 +419,7 @@ function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
     case "set":
       return row.set.theme;
     case "part":
+    case "assembly":
       return undefined;
     default: {
       const unhandled: never = row;
@@ -448,6 +454,8 @@ function titleOf(row: CatalogRow | undefined): string {
       return row.row.entry.title;
     case "set":
       return row.set.name;
+    case "assembly":
+      return row.assembly.title;
     default:
       return "";
   }
@@ -1748,7 +1756,11 @@ describe("parts library", () => {
         lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
-          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+          hits.length +
+            unplaceable.length +
+            (library?.total ?? 0) +
+            (omrSets?.total ?? 0) +
+            ranked.filter((row) => row.kind === "assembly").length,
       };
     };
     const results = [];
@@ -1756,7 +1768,8 @@ describe("parts library", () => {
       const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
       results.push({
         query,
-        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        placeableFirst:
+          first?.kind === "part" || first?.kind === "item" || first?.kind === "assembly",
         namesIt: titleOf(first)
           .toLowerCase()
           .split(/[^a-z0-9]+/u)
@@ -2054,6 +2067,190 @@ describe("parts library", () => {
       color: RED,
       reason: "the part library didn't answer for 3001.dat. Try again",
       transient: true,
+    });
+  }, 120_000);
+});
+
+async function pinnedSetFile(
+  set: string,
+): Promise<{ readonly source: string; readonly bytes: Buffer<ArrayBuffer> }> {
+  const palette = decodedOrThrow(
+    decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+    "palette",
+  );
+  const model = palette.models.find((entry) => `omr:${entry.name}` === set);
+  if (!model) throw new Error(`the palette pins no ${set}`);
+  declarePinnedSetParts(model.name);
+  return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
+}
+
+describe("assemblies from a set", () => {
+  it("finds a set's minifigs by the titles its own file gives them, holds one as a piece of the set's pinned file listed as that assembly, with the set's file listed as the set and nothing under Your models, and holds a second without downloading the set's file again", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const [first, second] = found;
+    if (first === undefined || second === undefined) {
+      throw new Error("fewer than two assemblies of 2150-1 matched");
+    }
+    const setFile = await pinnedSetFile(first.set);
+    const minifigsInFile = [
+      ...setFile.bytes.toString("utf8").matchAll(/^0 FILE (.*minifig.*)\.ldr\s*$/gimu),
+    ]
+      .map(([, name]) => name)
+      .toSorted();
+    let downloads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      downloads += 1;
+      return new Response(setFile.bytes);
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
+
+    const placed = await placer.place(first);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === first.item);
+    const held = heldItem(editor.snapshot())?.item === view?.id;
+    const placedSecond = await placer.place(second);
+
+    expect({
+      titles: found.map((assembly) => assembly.title).toSorted(),
+      sets: [...new Set(found.map((assembly) => assembly.setLabel))],
+      placed,
+      held,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      shelf: view?.shelf,
+      label: view?.label,
+      yours: editor.snapshot().catalog.filter((item) => item.shelf?.id === YOUR_MODELS.id).length,
+      wholeFileListedAs: editor
+        .snapshot()
+        .catalog.filter((item) => item.listing?.kind === "copy")
+        .map(catalogItemOf),
+      placedSecond,
+      downloads,
+    }).toEqual({
+      titles: minifigsInFile,
+      sets: ["2150-1 Train Station (1996)"],
+      placed: true,
+      held: true,
+      piece: true,
+      shelf: null,
+      label: `${first.title}, from 2150-1 Train Station (1996)`,
+      yours: 0,
+      wholeFileListedAs: [first.set],
+      placedSecond: true,
+      downloads: 1,
+    });
+  }, 120_000);
+
+  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+    const { container } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig 2");
+    const [minifig] = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    if (minifig === undefined) throw new Error("no assembly of 2150-1 matched");
+    const setFile = await pinnedSetFile(minifig.set);
+    let arrivesWhole = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      if (arrivesWhole) return new Response(setFile.bytes);
+      return new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("connection reset")),
+        }),
+      );
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
+
+    const brokenOff = await placer.place(minifig);
+    const refused = placer.view();
+    arrivesWhole = true;
+    const placed = await placer.place(minifig);
+
+    expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
+      brokenOff: false,
+      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      placed: true,
+      after: { pending: null, refused: null },
+    });
+  }, 120_000);
+
+  it("lists the named sub-models of a user's own .mpd as assemblies from that file, and holds one as a piece of it seated by its own connectors", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = new TextEncoder().encode(
+      [
+        "0 FILE my-depot.mpd",
+        "0 My depot",
+        "0 Name: my-depot.mpd",
+        "0 Author: lug-layout test",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+        "0 NOFILE",
+        "0 FILE my-cart.ldr",
+        "0 My cart",
+        "0 Name: my-cart.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "0 FILE my-wall.ldr",
+        "0 My wall",
+        "0 Name: my-wall.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "",
+      ].join("\n"),
+    );
+    expect(await editor.importModelFile({ name: "my-depot.mpd", bytes })).toBe(true);
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("my depot");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const cart = found.find((assembly) => assembly.title === "my-cart");
+    if (cart === undefined) throw new Error("the depot's cart isn't offered as an assembly");
+
+    const placed = await container.get(ASSEMBLY_PLACER).place(cart);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === cart.item);
+
+    expect({
+      titles: found.map((assembly) => `${assembly.title} ${assembly.parts}`).toSorted(),
+      placed,
+      held: heldItem(editor.snapshot())?.item === view?.id,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      ownSeat: view === undefined ? null : pieceOfRef(view.id)?.seat,
+      label: view?.label,
+      parts: view?.parts,
+    }).toEqual({
+      titles: ["my-cart 2", "my-wall 2"],
+      placed: true,
+      held: true,
+      piece: true,
+      ownSeat: "own",
+      label: `my-cart, from ${cart.setLabel}`,
+      parts: 2,
     });
   }, 120_000);
 });
