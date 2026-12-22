@@ -3353,7 +3353,11 @@ export class WorldSession implements IWorldSession {
         const archive = await this.repository.readArchive((await this.storedKit(id)).bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
-        await this.placeCarried(manifest.bundleVersion, shards, imports, "the kit is held", () =>
+        const placed = referencedImports(shards, []);
+        const models = imports.filter(
+          (file) => file.sha256 !== manifest.underlay?.image || placed.has(file.sha256),
+        );
+        await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
           this.editedWorld().holdKit(manifest.name, shards),
         );
       },

@@ -4431,6 +4431,29 @@ describe("floor-plan underlay", () => {
     });
   });
 
+  it("places a kit file that also carries a floor-plan underlay, leaving the open world's underlay alone", async () => {
+    const { session, repository, underlay } = await sessionOnIndexedDb();
+    const shards = worldShards([PLATE], []);
+    const kit = repository.packArchive({
+      manifest: worldManifest(
+        { ...SHOW, name: "Hall kit", underlay: RECORD },
+        shards.map(shardEntry),
+      ),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [{ ...HALL, sha256: HALL_SHA256 }],
+    });
+    expect(await session.addKitFile(kit)).toBe(true);
+    const [added] = session.view().kits;
+    if (!added) throw new Error("the kit wasn't added");
+    expect(await session.placeKit(added.id)).toBe(true);
+    expect({ error: session.view().fileError, underlay: underlay.view() }).toEqual({
+      error: null,
+      underlay: null,
+    });
+  });
+
   it("refuses an image that isn't PNG or JPEG, and an archive whose underlay image is missing", async () => {
     const { session, repository, underlay } = await sessionOnIndexedDb();
     const gif = { name: "plan.gif", bytes: new TextEncoder().encode("GIF89a") };
