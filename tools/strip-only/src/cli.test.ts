@@ -42,7 +42,9 @@ const CLEAN_REPO: Record<string, string> = {
       parity: "node --experimental-transform-types src/parity.ts",
     },
   }),
-  "tools/build/run.sh": "node ../../src/worker.ts\n",
+  "tools/build/run.sh":
+    "node ../../src/worker.ts\nnode --expose-gc ../../src/bench.js ../../src/shape.ts\n# node ../../src/removed.ts\n",
+  "src/bench.js": "\n",
   "README.md": "Run `node src/documented.ts --app <dist>` from the root.\n",
   ".oxlintrc.json": JSON.stringify({ jsPlugins: ["./src/plugin.ts"] }),
   ".github/actions/scope/action.yml":

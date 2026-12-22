@@ -79,7 +79,7 @@ function nodeScripts(text: string): string[] {
         if (
           next !== undefined &&
           (SEPARATE_VALUE_FLAG.test(word) ||
-            (!word.includes("=") && !next.startsWith("-") && !SCRIPT_PATH.test(scriptPath(next))))
+            (!word.includes("=") && !next.startsWith("-") && !MODULE_FILE.test(scriptPath(next))))
         ) {
           index++;
         }
@@ -91,6 +91,11 @@ function nodeScripts(text: string): string[] {
     }
   }
   return scripts;
+}
+
+interface OxlintConfig {
+  readonly jsPlugins?: ReadonlyArray<string | { readonly specifier: string }>;
+  readonly overrides?: ReadonlyArray<OxlintConfig>;
 }
 
 function stripOnlyEntries(root: string): string[] {
@@ -105,12 +110,12 @@ function stripOnlyEntries(root: string): string[] {
       entries.add(!existsSync(preferred) && existsSync(fallback) ? fallback : preferred);
     }
     if (file.endsWith("/.oxlintrc.json")) {
-      const { jsPlugins } = readJson(file) as {
-        jsPlugins?: ReadonlyArray<string | { readonly specifier: string }>;
-      };
-      for (const entry of jsPlugins ?? []) {
-        const plugin = typeof entry === "string" ? entry : entry.specifier;
-        if (SCRIPT_PATH.test(plugin)) entries.add(resolve(dirname(file), plugin));
+      const config = readJson(file) as OxlintConfig;
+      for (const { jsPlugins } of [config, ...(config.overrides ?? [])]) {
+        for (const entry of jsPlugins ?? []) {
+          const plugin = typeof entry === "string" ? entry : entry.specifier;
+          if (SCRIPT_PATH.test(plugin)) entries.add(resolve(dirname(file), plugin));
+        }
       }
     }
   }
