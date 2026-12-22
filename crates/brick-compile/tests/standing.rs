@@ -8,7 +8,7 @@ use brick_compile::compile::stud_primitives_from_table;
 use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
 use brick_extract::{
     verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
-    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, NO_COPIES,
 };
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
@@ -371,7 +371,7 @@ impl Bench {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
-                copies: &[],
+                copies: &NO_COPIES,
             }),
             PrimitiveConnectors::new(
                 &self.library,

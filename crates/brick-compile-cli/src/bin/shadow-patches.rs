@@ -17,7 +17,7 @@ use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
     parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal, InferredFeatures,
     Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches,
-    ShadowSnaps,
+    ShadowSnaps, NO_COPIES,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};
@@ -34,6 +34,7 @@ const MEASURED_CAPS: &str = "measuredCaps";
 const MEASURED_GENDER: &str = "measuredGender";
 const MEASURED_POSITION: &str = "measuredPosition";
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
+const SHADOW_GEOMETRY: &str = "shadow-geometry.json";
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -573,7 +574,7 @@ fn sections_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         })
         .snaps(&path);
     let snaps = upstream
@@ -773,7 +774,7 @@ fn caps_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         })
         .snaps(&path)
         .connectors;
@@ -979,7 +980,7 @@ fn position_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         })
         .snaps(&path)
         .connectors;
@@ -1121,7 +1122,7 @@ fn gender_round_trip(
         .patched(ShadowPatches {
             files: &generated,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         })
         .snaps(&path)
         .connectors;
@@ -1244,7 +1245,7 @@ fn drawn_round_trip(
         ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
             files: &generated,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         }),
         PrimitiveConnectors::new(library, inputs.table.clone()),
         InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
@@ -1285,7 +1286,7 @@ fn survey_shard(
         ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
             files: &patches,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         }),
         PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
         InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
@@ -1366,7 +1367,7 @@ fn round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
-            copies: &[],
+            copies: &NO_COPIES,
         })
         .snaps(&path);
     let status = if entry.status == VERIFIED {
@@ -1464,7 +1465,7 @@ fn coverage(
     let mut snaps = ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
         files: &generated,
         verified,
-        copies: &[],
+        copies: &NO_COPIES,
     });
     let mut rows = Vec::new();
     for path in reached {
@@ -1535,6 +1536,71 @@ fn ldraw_source(lock: &Value) -> Result<Value, String> {
         "archive": archive,
         "sha256": sha256,
     }))
+}
+
+fn shadow_files(root: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "dat") {
+                let relative = path.strip_prefix(root).map_err(|e| e.to_string())?;
+                out.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn shadow_geometry(ldraw_root: &Path, shadow_root: &Path) -> Result<Value, String> {
+    let files = shadow_files(shadow_root)?;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let chunk = files.len().div_ceil(threads).max(1);
+    let rows: Vec<Value> = std::thread::scope(|scope| {
+        let workers: Vec<_> = files
+            .chunks(chunk)
+            .map(|share| {
+                scope.spawn(move || {
+                    let library = LazyLibrary::new(ldraw_root.to_path_buf());
+                    share
+                        .iter()
+                        .filter_map(|file| {
+                            let stem = file.strip_suffix(".dat")?;
+                            let part = match stem.strip_prefix("parts/") {
+                                Some(name) if !name.contains('/') => name,
+                                _ => stem,
+                            };
+                            let copy = GeometryCopy::measured(&library, part)?;
+                            Some(json!({ "part": copy.part, "geometry": copy.json() }))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a geometry worker"))
+            .collect()
+    });
+    let mut library_files: Vec<String> = ["parts", "p"]
+        .iter()
+        .map(|folder| {
+            shadow_files(&ldraw_root.join(folder)).map(|files| {
+                files
+                    .into_iter()
+                    .map(move |file| format!("{folder}/{file}"))
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    library_files.sort();
+    Ok(json!({ "library": library_files, "shadow": rows }))
 }
 
 fn run() -> Result<bool, String> {
@@ -1737,11 +1803,8 @@ fn run() -> Result<bool, String> {
                     .iter()
                     .map(drawn_receptor_json)
                     .collect::<Result<Vec<_>, _>>()?;
-                let geometry = GeometryCopy::measured(&library, &entry.part)
-                    .ok_or(format!("{} draws no geometry", entry.part))?
-                    .json();
                 measured_rows.push((
-                    json!({ "title": patch.title, "receptors": receptors, "geometry": geometry }),
+                    json!({ "title": patch.title, "receptors": receptors }),
                     None,
                 ));
                 drawn_checks.push((entry, patch));
@@ -1866,11 +1929,19 @@ fn run() -> Result<bool, String> {
     if let Some(rows) = updated["patches"].as_array_mut() {
         for (row, (measured, upstream)) in rows.iter_mut().zip(measured_rows) {
             row["measured"] = measured;
+            let part = text(row, "part")?;
+            row["geometry"] = GeometryCopy::measured(&library, &part)
+                .ok_or(format!("{part} draws no geometry"))?
+                .json();
             if let Some(upstream) = upstream {
                 row["upstream"] = upstream;
             }
         }
     }
+    let shadow_index = match values.get("--shadow") {
+        Some(shadow_root) => Some(shadow_geometry(&ldraw_root, Path::new(shadow_root))?),
+        None => None,
+    };
     if let Some(rows) = updated[REFUSALS].as_array_mut() {
         for (row, (measured, upstream)) in rows.iter_mut().zip(refused_rows) {
             row["measured"] = measured;
@@ -1889,6 +1960,17 @@ fn run() -> Result<bool, String> {
             drift.push(file.display().to_string());
         }
     }
+    let index_path = patches_root.join(SHADOW_GEOMETRY);
+    let index_text = shadow_index
+        .as_ref()
+        .map(|index| serde_json::to_string(index).map(|text| text + "\n"))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if let Some(text) = &index_text {
+        if fs::read_to_string(&index_path).ok().as_ref() != Some(text) {
+            drift.push(index_path.display().to_string());
+        }
+    }
     if check {
         for file in &drift {
             eprintln!("shadow-patches: {file} differs from its measurement");
@@ -1902,6 +1984,9 @@ fn run() -> Result<bool, String> {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    if let Some(text) = &index_text {
+        fs::write(&index_path, text).map_err(|e| format!("{}: {e}", index_path.display()))?;
     }
     let pretty = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
     fs::write(&manifest_path, pretty).map_err(|e| format!("{}: {e}", manifest_path.display()))?;

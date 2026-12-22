@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use crate::shadow::patch_path;
 
-const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 const FNV_OFFSETS: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x8422_2325_cbf2_9ce4];
 const PERMUTATIONS: [[usize; 3]; 6] = [
@@ -218,13 +217,19 @@ impl GeometryCopy {
     }
 
     pub fn of_manifest(manifest: &Value) -> Vec<GeometryCopy> {
+        let mut seen = std::collections::HashSet::new();
         manifest["patches"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|entry| entry["feature"] == DRAWN_RECEPTORS)
+            .chain(
+                manifest["shadowGeometry"]["shadow"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
             .filter_map(|entry| {
-                let geometry = &entry["measured"]["geometry"];
+                let geometry = &entry["geometry"];
                 let frames = geometry["frames"]
                     .as_array()?
                     .iter()
@@ -239,8 +244,12 @@ impl GeometryCopy {
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
+                let part = entry["part"].as_str()?.to_string();
+                if !seen.insert(part.clone()) {
+                    return None;
+                }
                 Some(GeometryCopy {
-                    part: entry["part"].as_str()?.to_string(),
+                    part,
                     digest: geometry["digest"].as_str()?.to_string(),
                     shape: geometry["shape"].as_str()?.to_string(),
                     triangles: usize::try_from(geometry["triangles"].as_u64()?).ok()?,
@@ -264,5 +273,35 @@ impl GeometryCopy {
             }
         }
         out
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GeometryCopies {
+    pub copies: Vec<GeometryCopy>,
+    library: std::collections::BTreeSet<String>,
+}
+
+pub static NO_COPIES: GeometryCopies = GeometryCopies {
+    copies: Vec::new(),
+    library: std::collections::BTreeSet::new(),
+};
+
+impl GeometryCopies {
+    pub fn of_manifest(manifest: &Value) -> GeometryCopies {
+        GeometryCopies {
+            copies: GeometryCopy::of_manifest(manifest),
+            library: manifest["shadowGeometry"]["library"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    pub fn embedded(&self, path: &str) -> bool {
+        !self.copies.is_empty() && !self.library.contains(path)
     }
 }

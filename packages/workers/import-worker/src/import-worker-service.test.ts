@@ -420,8 +420,12 @@ async function libraryFile(path: string, shadow: ShadowFiles): Promise<string | 
 
 async function shadowPatchManifest(): Promise<ShadowPatchManifest> {
   const path = new URL("manifest.json", shadowPatchesRoot);
+  const geometry = new URL("shadow-geometry.json", shadowPatchesRoot);
   return decodedOrThrow(
-    decode(ShadowPatchManifest, JSON.parse(await readFile(path, "utf8"))),
+    decode(ShadowPatchManifest, {
+      ...JSON.parse(await readFile(path, "utf8")),
+      shadowGeometry: JSON.parse(await readFile(geometry, "utf8")),
+    }),
     path.pathname,
   );
 }

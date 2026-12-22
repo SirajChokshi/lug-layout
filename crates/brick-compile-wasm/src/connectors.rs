@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use brick_extract::{
-    record_json, verified_patch_paths, ConnectorExtractor, GeometryCopy, InferredFeatures,
+    record_json, verified_patch_paths, ConnectorExtractor, GeometryCopies, InferredFeatures,
     PartRecords, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches,
     ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
@@ -34,7 +34,7 @@ pub struct ConnectorInference<'r> {
     vocabulary: SectionVocabulary,
     cavity_probe: &'r str,
     verified_patches: Option<HashSet<String>>,
-    copies: Vec<GeometryCopy>,
+    copies: GeometryCopies,
 }
 
 fn published(part: &str, license: &str, record: &TierRecord) -> Option<Value> {
@@ -55,7 +55,7 @@ impl<'r> ConnectorInference<'r> {
             copies: inputs
                 .shadow_patch_manifest
                 .as_ref()
-                .map(GeometryCopy::of_manifest)
+                .map(GeometryCopies::of_manifest)
                 .unwrap_or_default(),
         })
     }

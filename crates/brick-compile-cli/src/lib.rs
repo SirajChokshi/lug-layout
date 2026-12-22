@@ -244,6 +244,12 @@ pub fn strings(palette: &serde_json::Value, key: &str) -> Result<Vec<String>, St
         .collect()
 }
 
+pub fn read_patch_manifest(patches: &Path) -> Result<serde_json::Value, String> {
+    let mut manifest = read_json(&patches.join("manifest.json"))?;
+    manifest["shadowGeometry"] = read_json(&patches.join("shadow-geometry.json"))?;
+    Ok(manifest)
+}
+
 pub fn read_json(path: &Path) -> Result<serde_json::Value, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))

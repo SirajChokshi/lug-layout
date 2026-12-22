@@ -7,12 +7,12 @@ use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, Malf
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
-use super::geometry_copy::{canonical_of, GeometryCopy, Outline};
+use super::geometry_copy::{canonical_of, inverted, GeometryCopies, Outline};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
 };
-use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
+use brick_connect::{joined_pieces, mating_faces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
 const PART_FOLDER: &str = "parts/";
@@ -60,7 +60,7 @@ pub fn verified_patch_paths(manifest: &serde_json::Value) -> HashSet<String> {
 pub struct ShadowPatches<'a, S: Library + ?Sized> {
     pub files: &'a S,
     pub verified: &'a HashSet<String>,
-    pub copies: &'a [GeometryCopy],
+    pub copies: &'a GeometryCopies,
 }
 
 #[derive(Clone, Copy)]
@@ -298,7 +298,8 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
-        if let Some(text) = self.shadow.source(path) {
+        let named_shadow = self.shadow.source(path);
+        if let Some(text) = named_shadow {
             self.read_tier(path, text, upstream, depth, &mut out);
         }
         if let Some(patches) = &self.patches {
@@ -312,7 +313,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             };
             match patches.files.source(path) {
                 Some(text) => self.read_tier(path, text, tier, depth, &mut out),
-                None => self.copy_by_geometry(path, tier, depth, &mut out),
+                None if named_shadow.is_none() => {
+                    self.copy_by_geometry(path, upstream, depth, &mut out)
+                }
+                None => {}
             }
         }
         let gathered = Rc::new(out);
@@ -320,14 +324,14 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         gathered
     }
 
-    fn copy_by_geometry(&mut self, path: &str, tier: Tier, depth: usize, out: &mut Gathered) {
+    fn copy_by_geometry(&mut self, path: &str, upstream: Tier, depth: usize, out: &mut Gathered) {
         let Some(patches) = &self.patches else {
             return;
         };
-        if patches.copies.is_empty() || self.library.source(path).is_none() {
+        if !patches.copies.embedded(path) || self.library.source(path).is_none() {
             return;
         }
-        let copies = patches.copies;
+        let copies = &patches.copies.copies;
         let files = patches.files;
         let verified = patches.verified;
         let Some(outline) = Outline::of(self.library, path) else {
@@ -339,59 +343,100 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         let Some(here) = canonical_of(&outline) else {
             return;
         };
+        let shadow = self.shadow;
+        let mut candidates: Vec<Candidate> = Vec::new();
         for copy in copies {
             let source = patch_path(&copy.part);
             if source == path {
                 continue;
             }
             let placements = copy.placements_into(&here);
-            let Some(text) = files.source(&source).filter(|_| !placements.is_empty()) else {
+            if placements.is_empty() {
                 continue;
-            };
-            let status = if verified.contains(&source) {
-                Status::Verified
+            }
+            let mut tiers: Vec<(&str, Tier)> = Vec::new();
+            if let Some(text) = shadow.source(&source) {
+                tiers.push((text, upstream));
+            }
+            if let Some(text) = files.source(&source) {
+                tiers.push((
+                    text,
+                    Tier {
+                        source: Source::Patch,
+                        status: if verified.contains(&source) {
+                            Status::Verified
+                        } else {
+                            Status::Unverified
+                        },
+                    },
+                ));
+            }
+            if tiers.is_empty() {
+                continue;
+            }
+            let identity = placements.contains(&Affine::IDENTITY);
+            let placements = if identity {
+                vec![Affine::IDENTITY]
             } else {
-                Status::Unverified
+                placements
             };
-            let mut read = Gathered::default();
-            self.read_tier(
-                &source,
-                text,
-                Tier {
-                    source: tier.source,
-                    status,
-                },
-                depth,
-                &mut read,
-            );
-            let moved = |at: &Affine| -> Vec<Connector> {
-                read.connectors
-                    .iter()
-                    .map(|traced| placed(&traced.connector, at))
-                    .collect()
-            };
-            let chosen = moved(&placements[0]);
-            let agreed = placements[1..].iter().all(|at| {
-                let other = moved(at);
-                other.len() == chosen.len()
-                    && chosen
-                        .iter()
-                        .all(|c| other.iter().any(|o| same_connector(c, o)))
+            let mut replayed: Vec<Gathered> = placements
+                .iter()
+                .map(|at| self.replay(out, at, &source, &tiers, depth))
+                .collect();
+            let chosen = &replayed[0];
+            let agreed = replayed[1..].iter().all(|other| {
+                same_connectors(&chosen.connectors, &other.connectors)
+                    && same_connectors(&chosen.suppressed, &other.suppressed)
             });
             if !agreed {
                 continue;
             }
-            out.issues.extend(read.issues.iter().cloned());
-            for connector in chosen {
-                if !out
-                    .connectors
-                    .iter()
-                    .any(|held| same_connector(&held.connector, &connector))
-                {
-                    out.connectors.push(Traced::declared(connector));
-                }
-            }
+            let replayed = replayed.swap_remove(0);
+            let faces = face_set(&replayed.connectors);
+            candidates.push(Candidate {
+                replayed,
+                faces,
+                identity,
+            });
+        }
+        if candidates.iter().any(|c| c.identity) {
+            candidates.retain(|c| c.identity);
+        }
+        let Some(fullest) = fullest(&candidates) else {
             return;
+        };
+        let Candidate { replayed, .. } = candidates.swap_remove(fullest);
+        out.connectors = replayed.connectors;
+        out.suppressed = replayed.suppressed;
+        out.issues = replayed.issues;
+    }
+
+    fn replay(
+        &mut self,
+        out: &Gathered,
+        at: &Affine,
+        source: &str,
+        tiers: &[(&str, Tier)],
+        depth: usize,
+    ) -> Gathered {
+        let back = inverted(at);
+        let mut inside = Gathered {
+            connectors: out.connectors.iter().map(|t| moved(t, &back)).collect(),
+            suppressed: out.suppressed.iter().map(|t| moved(t, &back)).collect(),
+            issues: out.issues.clone(),
+            children: Vec::new(),
+            curated: out.curated,
+        };
+        for &(text, tier) in tiers {
+            self.read_tier(source, text, tier, depth, &mut inside);
+        }
+        Gathered {
+            connectors: inside.connectors.iter().map(|t| moved(t, at)).collect(),
+            suppressed: inside.suppressed.iter().map(|t| moved(t, at)).collect(),
+            issues: inside.issues,
+            children: Vec::new(),
+            curated: out.curated,
         }
     }
 
@@ -484,6 +529,83 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     })
                 }));
             }
+        }
+    }
+}
+
+fn moved(traced: &Traced, at: &Affine) -> Traced {
+    Traced {
+        connector: placed(&traced.connector, at),
+        trail: traced.trail.clone(),
+    }
+}
+
+struct Candidate {
+    replayed: Gathered,
+    faces: Option<Vec<String>>,
+    identity: bool,
+}
+
+fn fullest(candidates: &[Candidate]) -> Option<usize> {
+    let first = candidates.first()?;
+    if candidates.len() == 1 {
+        return Some(0);
+    }
+    let holds = |outer: &[String], inner: &[String]| {
+        let mut rest = outer.iter().peekable();
+        inner.iter().all(|face| rest.any(|o| o == face))
+    };
+    candidates
+        .iter()
+        .position(|candidate| {
+            let Some(faces) = &candidate.faces else {
+                return false;
+            };
+            candidates.iter().all(|other| {
+                other
+                    .faces
+                    .as_ref()
+                    .is_some_and(|other| holds(faces, other))
+            })
+        })
+        .or_else(|| {
+            candidates
+                .iter()
+                .all(|other| {
+                    same_connectors(&first.replayed.connectors, &other.replayed.connectors)
+                })
+                .then_some(0)
+        })
+}
+
+fn face_set(traced: &[Traced]) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for t in traced {
+        for face in mating_faces(&t.connector).ok()? {
+            out.push(format!(
+                "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
+                face.source,
+                face.status,
+                face.group,
+                face.gender,
+                face.origin.map(|v| (v * 1e6).round() as i64),
+                face.axis.map(|v| (v * 1e6).round() as i64),
+                face.sections,
+                face.caps
+            ));
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
+fn same_connectors(a: &[Traced], b: &[Traced]) -> bool {
+    match (face_set(a), face_set(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|x| b.iter().any(|y| same_connector(&x.connector, &y.connector)))
         }
     }
 }

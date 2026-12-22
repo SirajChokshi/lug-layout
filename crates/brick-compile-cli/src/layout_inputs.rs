@@ -3,14 +3,16 @@ use std::path::Path;
 
 use brick_connect::{Gender as SnapGender, MatingFace, ShapeError, SnapShape};
 use brick_extract::{
-    published_faces, ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors,
+    published_faces, ConnectorExtractor, GeometryCopies, InferredFeatures, PrimitiveConnectors,
     PrimitiveTable, ShadowPatches, ShadowSnaps,
 };
 use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 use brick_ldraw::model::bake_model;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use crate::{
+    read_json, read_patch_manifest, read_section_vocabulary, verified_patch_paths, LazyLibrary,
+};
 
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
@@ -24,9 +26,9 @@ pub fn library_faces(
     let shadow = LazyLibrary::new(root.join(".cache/ldcad-shadow-bundle"));
     let patch_root = root.join("tools/asset-pipeline/shadow-patches");
     let patches = LazyLibrary::new(patch_root.clone());
-    let patch_manifest = read_json(&patch_root.join("manifest.json"))?;
+    let patch_manifest = read_patch_manifest(&patch_root)?;
     let verified = verified_patch_paths(&patch_manifest);
-    let copies = GeometryCopy::of_manifest(&patch_manifest);
+    let copies = GeometryCopies::of_manifest(&patch_manifest);
     let inferred = read_json(&root.join("tools/asset-pipeline/inferred-connectors.json"))?;
     let probe = inferred["cavityProbe"]
         .as_str()

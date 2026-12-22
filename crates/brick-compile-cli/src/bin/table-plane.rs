@@ -9,10 +9,11 @@ use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
 use brick_compile_cli::{
-    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+    read_json, read_patch_manifest, read_section_vocabulary, stem, verified_patch_paths,
+    LazyLibrary,
 };
 use brick_extract::{
-    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    ConnectorExtractor, GeometryCopies, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::Flattener;
@@ -25,7 +26,6 @@ use brick_solid::table::{table_depth, table_footing, TableFooting};
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";
-const PATCH_MANIFEST: &str = "manifest.json";
 const DERIVATION: &str = "h = (lowest upright stud layer at whole-LDU x and z − underside) mod 8 LDU, read from the exact LDraw decimals of every part the bundle ships. A part counts when it can stand only on the table: no receptor from any connector tier sits at its underside, the faces lying at its underside cover the plan of every face it draws (compared exactly), and h ≠ 0. A part with h = 0 lands on the plate lattice with its underside on it, so it never needs the table. Every counted part must share one h, which is the depth; any disagreement fails the pipeline.";
 
 struct Args {
@@ -161,9 +161,9 @@ fn run(args: &Args) -> Result<Value, String> {
     ))?;
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
+    let patch_manifest = read_patch_manifest(&args.patches)?;
     let verified = verified_patch_paths(&patch_manifest);
-    let copies = GeometryCopy::of_manifest(&patch_manifest);
+    let copies = GeometryCopies::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,

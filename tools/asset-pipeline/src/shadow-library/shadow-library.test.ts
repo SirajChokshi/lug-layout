@@ -35,8 +35,13 @@ const SHADOW_FILES = {
 const PATCH_FILES = {
   "parts/2959.dat": "0 !LDCAD SNAP_CYL [gender=F]\n",
   "manifest.json": '{"ldraw":{},"patches":[{"part":"2959","status":"verified"}]}',
+  "shadow-geometry.json": '{"library":["parts/2959.dat"],"shadow":[{"part":"2959","geometry":{}}]}',
   "LICENSE.md": "Attribution-ShareAlike 4.0 International\n",
 };
+const PUBLISHED_MANIFEST = `${JSON.stringify({
+  ...JSON.parse(PATCH_FILES["manifest.json"]),
+  shadowGeometry: JSON.parse(PATCH_FILES["shadow-geometry.json"]),
+})}\n`;
 const directories: string[] = [];
 
 afterEach(async () => {
@@ -93,14 +98,14 @@ class RecordingStore implements ObjectStore {
 }
 
 it("indexes every shadow and patch file by its library path under its content address, under CC BY-SA with the connectivity package's attribution", async () => {
-  const { pin, out, patchesRoot } = await assembled();
+  const { pin, out } = await assembled();
   const indexText = await readFile(join(out, SHADOW_LIBRARY_INDEX_FILE), "utf8");
   const index = decodedOrThrow(decode(ShadowLibraryIndex, JSON.parse(indexText)), "index");
 
   expect(pin).toEqual({
     index: { file: SHADOW_LIBRARY_INDEX_FILE, sha256: sha256(indexText) },
     archive: { file: archive.file, sha256: archive.sha256 },
-    patchManifest: sha256(PATCH_FILES["manifest.json"]),
+    patchManifest: sha256(PUBLISHED_MANIFEST),
     files: { shadow: 2, patches: 1 },
   });
   expect(
@@ -127,9 +132,7 @@ it("indexes every shadow and patch file by its library path under its content ad
       expect(await readFile(join(out, file), "utf8")).toBe(text);
     }
   }
-  expect(await readFile(join(out, index.patchManifest.file), "utf8")).toBe(
-    await readFile(join(patchesRoot, "manifest.json"), "utf8"),
-  );
+  expect(await readFile(join(out, index.patchManifest.file), "utf8")).toBe(PUBLISHED_MANIFEST);
   expect(await readFile(join(out, index.licenseText.file), "utf8")).toBe(PATCH_FILES["LICENSE.md"]);
 });
 
