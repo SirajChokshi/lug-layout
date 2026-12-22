@@ -228,6 +228,8 @@ export class SimEngine {
     held: Int32Array,
     heldCount: number,
   ): void {
+    const needed = ADVANCE_INT_HEADER + heldCount * HELD_INTS;
+    if (needed > this.intLength) this.reserve(needed, 0);
     const i = this.ints;
     i[0] = keeper ? 1 : 0;
     i[1] = runsOff ? 1 : 0;

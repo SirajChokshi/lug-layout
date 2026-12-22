@@ -136,12 +136,6 @@ fn gap(a: &Bounds, b: &Bounds) -> f64 {
     squared.sqrt()
 }
 
-fn overlap(a: &Bounds, b: &Bounds) -> f64 {
-    (0..3)
-        .map(|axis| (a[3 + axis].min(b[3 + axis]) - a[axis].max(b[axis])).max(0.0))
-        .product()
-}
-
 pub fn posed_bounds(m: &Matrix, b: &Bounds) -> Bounds {
     let mut out = [0.0; BOX_FLOATS];
     for row in 0..3 {
@@ -170,16 +164,7 @@ pub struct PlayClearance {
     stamp: u32,
     near: Vec<u32>,
     stretch: f64,
-    last: Option<Contact>,
-    held: Vec<Contact>,
-    probe: Vec<Contact>,
-}
-
-#[derive(Clone, Copy)]
-struct Contact {
-    part: usize,
-    obstacle: usize,
-    depth: f64,
+    contact: Option<(usize, usize)>,
 }
 
 impl PlayClearance {
@@ -216,9 +201,7 @@ impl PlayClearance {
             stamp: 0,
             near: Vec::with_capacity(models),
             stretch: (1.0 + swing) * STRETCH_MARGIN,
-            last: None,
-            held: Vec::with_capacity(parts),
-            probe: Vec::with_capacity(parts),
+            contact: None,
         }
     }
 
@@ -281,8 +264,20 @@ impl PlayClearance {
             .unwrap_or(false)
     }
 
-    fn collect_contacts(&mut self, from: usize, to: usize) {
-        self.probe.clear();
+    pub fn first_owner_met(&mut self, poses: &[f64], first: usize, vehicles: usize) -> i32 {
+        let (from, to) = self.pose_parts(poses, first, vehicles);
+        if to == from || self.obstacles.model_owner.is_empty() {
+            return NO_OWNER;
+        }
+        if let Some((part, obstacle)) = self.contact {
+            if part >= from
+                && part < to
+                && meets(&self.obstacles.model_boxes[obstacle], &self.boxes[part])
+                && self.crosses(part, obstacle)
+            {
+                return self.obstacles.model_owner[obstacle];
+            }
+        }
         let bounds = self.bounds;
         self.gather(&bounds);
         for k in 0..self.near.len() {
@@ -295,84 +290,9 @@ impl PlayClearance {
                     continue;
                 }
                 if self.crosses(e, m) {
-                    let depth = overlap(&self.obstacles.model_boxes[m], &self.boxes[e]);
-                    self.probe.push(Contact {
-                        part: e,
-                        obstacle: m,
-                        depth,
-                    });
+                    self.contact = Some((e, m));
+                    return self.obstacles.model_owner[m];
                 }
-            }
-        }
-    }
-
-    pub fn begin_tick(&mut self, poses: &[f64], first: usize, vehicles: usize) {
-        let (from, to) = self.pose_parts(poses, first, vehicles);
-        if to == from || self.obstacles.model_owner.is_empty() {
-            self.probe.clear();
-        } else {
-            self.collect_contacts(from, to);
-        }
-        self.accept();
-    }
-
-    pub fn accept(&mut self) {
-        self.held.clear();
-        self.held.extend_from_slice(&self.probe);
-    }
-
-    pub fn first_owner_met(&mut self, poses: &[f64], first: usize, vehicles: usize) -> i32 {
-        let (from, to) = self.pose_parts(poses, first, vehicles);
-        if to == from || self.obstacles.model_owner.is_empty() {
-            self.probe.clear();
-            return NO_OWNER;
-        }
-        if self.held.is_empty() {
-            if let Some(contact) = self.last {
-                if contact.part >= from
-                    && contact.part < to
-                    && meets(
-                        &self.obstacles.model_boxes[contact.obstacle],
-                        &self.boxes[contact.part],
-                    )
-                    && self.crosses(contact.part, contact.obstacle)
-                {
-                    return self.obstacles.model_owner[contact.obstacle];
-                }
-            }
-            let bounds = self.bounds;
-            self.gather(&bounds);
-            for k in 0..self.near.len() {
-                let m = self.near[k] as usize;
-                if !meets(&self.obstacles.model_boxes[m], &bounds) {
-                    continue;
-                }
-                for e in from..to {
-                    if !meets(&self.obstacles.model_boxes[m], &self.boxes[e]) {
-                        continue;
-                    }
-                    if self.crosses(e, m) {
-                        self.last = Some(Contact {
-                            part: e,
-                            obstacle: m,
-                            depth: 0.0,
-                        });
-                        return self.obstacles.model_owner[m];
-                    }
-                }
-            }
-            self.probe.clear();
-            return NO_OWNER;
-        }
-        self.collect_contacts(from, to);
-        for contact in &self.probe {
-            let kept = self
-                .held
-                .iter()
-                .find(|h| h.part == contact.part && h.obstacle == contact.obstacle);
-            match kept {
-                Some(h) if contact.depth < h.depth => {}
-                _ => return self.obstacles.model_owner[contact.obstacle],
             }
         }
         NO_OWNER

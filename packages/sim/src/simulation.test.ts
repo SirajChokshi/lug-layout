@@ -759,15 +759,17 @@ const BLOCK_HI = [30, 60, 30];
 const BODY_LO = [-150, 0, -30];
 const BODY_HI = [150, 60, 30];
 
-function blockAt(x: number, z: number): SimObstacles {
-  const block = boxTriangles(BLOCK_LO, BLOCK_HI);
+function blockAt(x: number, z: number, half = BLOCK_HI[0] ?? 0): SimObstacles {
+  const lo = [-half, BLOCK_LO[1] ?? 0, -half];
+  const hi = [half, BLOCK_HI[1] ?? 0, half];
+  const block = boxTriangles(lo, hi);
   const body = boxTriangles(BODY_LO, BODY_HI);
   const at = [...IDENTITY];
   at[3] = x;
   at[11] = z;
   return {
     solids: {
-      boxes: Float64Array.of(...BLOCK_LO, ...BLOCK_HI, ...BODY_LO, ...BODY_HI),
+      boxes: Float64Array.of(...lo, ...hi, ...BODY_LO, ...BODY_HI),
       triangleStart: Int32Array.of(0, block.length / 9, (block.length + body.length) / 9),
       bodyTriangles: Int32Array.of(block.length / 9, body.length / 9),
       triangles: Float64Array.from([...block, ...body]),
@@ -779,7 +781,7 @@ function blockAt(x: number, z: number): SimObstacles {
       primitiveTriangles: new Float64Array(0),
     },
     modelMatrices: Float64Array.from(at),
-    modelBoxes: Float64Array.of(x - 30, 0, z - 30, x + 30, 60, z + 30),
+    modelBoxes: Float64Array.of(x - half, 0, z - half, x + half, 60, z + half),
     modelSolid: Int32Array.of(0),
     modelOwner: Int32Array.of(0),
     vehiclePartStart: Int32Array.of(0, 1, 2),
@@ -878,20 +880,23 @@ describe("A train meeting a thin wall between ticks", () => {
 });
 
 describe("A train already inside a model's part", () => {
-  it("stays blocked by the part it is inside instead of driving on through it", () => {
-    const scout = createSimSession(circle()).simulation;
-    const poses = new Float64Array(2 * 15);
-    scout.writePoses(null, 0, poses, 0);
-    const sim = createSimSession({
-      ...circle(),
-      obstacles: blockAt(poses[0] ?? 0, poses[1] ?? 0),
-    }).simulation;
-    const start = { edge: sim.trainEdge[0], offset: sim.trainOffset[0] };
-    sim.drive(0, 300);
-    run(sim, 4);
-    expect({ edge: sim.trainEdge[0], offset: sim.trainOffset[0] }).toEqual(start);
-    expect(sim.trainBlockedBy[0]).toBe(1);
-  });
+  it.each([30, 100, 250])(
+    "stays blocked by a block %i LDU out from its centre that it starts inside",
+    (half) => {
+      const scout = createSimSession(circle()).simulation;
+      const poses = new Float64Array(2 * 15);
+      scout.writePoses(null, 0, poses, 0);
+      const sim = createSimSession({
+        ...circle(),
+        obstacles: blockAt(poses[0] ?? 0, poses[1] ?? 0, half),
+      }).simulation;
+      const start = { edge: sim.trainEdge[0], offset: sim.trainOffset[0] };
+      sim.drive(0, 300);
+      run(sim, 4);
+      expect({ edge: sim.trainEdge[0], offset: sim.trainOffset[0] }).toEqual(start);
+      expect(sim.trainBlockedBy[0]).toBe(1);
+    },
+  );
 });
 
 describe("A track of many short edges", () => {

@@ -758,12 +758,6 @@ impl Railway {
         train.solved_tick = NOT_SOLVED;
     }
 
-    fn accept_contacts(&mut self) {
-        if let Some(clearance) = self.clearance.as_mut() {
-            clearance.accept();
-        }
-    }
-
     fn owner_met(&mut self, t: usize) -> i32 {
         self.pose_train(t, false, true);
         let train = self.trains[t];
@@ -800,15 +794,12 @@ impl Railway {
             &self.upcoming[..crossed],
         );
         self.place_along(t, before.trail, 0.0);
-        self.pose_train(t, false, true);
-        if let Some(clearance) = self.clearance.as_mut() {
-            clearance.begin_tick(&self.poses, before.vehicle_start, before.vehicle_count);
-        }
         let mut clear_at = 0.0;
-        let mut hit: Option<(f64, i32)> = None;
+        let inside = self.owner_met(t);
+        let mut hit: Option<(f64, i32)> = (inside != NOBODY).then_some((0.0, inside));
         self.switches_after
             .copy_from_slice(&self.state.switch_states);
-        loop {
+        while hit.is_none() {
             let step = self.safe_step(t);
             let next = (clear_at + step).min(total);
             self.place_along(t, before.trail, next);
@@ -817,7 +808,6 @@ impl Railway {
                 hit = Some((next, owner));
                 break;
             }
-            self.accept_contacts();
             clear_at = next;
             if next >= total {
                 break;
@@ -835,7 +825,6 @@ impl Railway {
                     let mid = (low + high) / 2.0;
                     self.place_along(t, before.trail, mid);
                     if self.owner_met(t) == NOBODY {
-                        self.accept_contacts();
                         low = mid;
                     } else {
                         high = mid;
