@@ -4380,3 +4380,27 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
   expect(callsAfterFrame).toBe(callsAtCancel);
   expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
 });
+
+it("keeps a builder's owner on track replaced in place, whatever order the replaced pieces are lifted in", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
+  layPiece(yard, straight, studPose(0, 0, 0));
+  layPiece(yard, straight, studPose(16, 0, 0));
+  const owned = yard.laidPiece(0);
+  yard.applyTrack({ lift: [owned], lay: [{ ...owned, owner: 7 }] });
+  const order = [1, 0].map((at) => yard.laidPiece(at));
+  const replacement = {
+    pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+  };
+  const change = yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1]));
+  yard.applyTrack(change);
+  const owners = Array.from({ length: yard.pieceCount }, (_, at) => {
+    const laid = yard.laidPiece(at);
+    return `${laid.pose.position[0]} ${laid.owner ?? "none"}`;
+  }).toSorted();
+
+  expect(owners).toEqual(["0 7", "16 none"]);
+});

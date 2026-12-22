@@ -1,4 +1,19 @@
+import type { WorldBox } from "@brr/render";
+
 const UNOWNED = -1;
+const SHARED_GROUND = 0.5;
+
+function groundArea(box: WorldBox): number {
+  return Math.max(0, box.maxX - box.minX) * Math.max(0, box.maxZ - box.minZ);
+}
+
+export function sharesGround(a: WorldBox, b: WorldBox): boolean {
+  const overlap =
+    Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) *
+    Math.max(0, Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ));
+  const smaller = Math.min(groundArea(a), groundArea(b));
+  return smaller > 0 && overlap / smaller > SHARED_GROUND;
+}
 const FIRST_CAPACITY = 16;
 
 export class TrackOwners {

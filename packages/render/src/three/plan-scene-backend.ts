@@ -464,6 +464,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
   private readonly partSprites: Array<PlanSprite | undefined> = [];
   private readonly laidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
+  private readonly paintedLaidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
   private paintColors: ReadonlySet<number> = new Set();
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
@@ -610,6 +611,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.unpackedParts.push([partIndex, sprite, outline]);
     this.partSprites[partIndex] = sprite;
     this.laidSlots[partIndex] = undefined;
+    this.paintedLaidSlots[partIndex] = undefined;
     if (this.partLines[partIndex]) for (const batch of this.batches.values()) this.markDirty(batch);
     if (this.heldGlyphs?.parts) this.heldStale = true;
     this.source.changed();
@@ -985,17 +987,18 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPaintColors(colorIndices: ReadonlyArray<number>): void {
     this.paintColors = new Set(colorIndices);
-    this.laidSlots.length = 0;
     for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
   private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
     const sprite = this.partSprites[part];
     if (!sprite || !this.partLines[part]) return null;
-    const slots = (this.laidSlots[part] ??= new Map());
+    const paints = this.paintColors.has(color);
+    const cache = paints ? this.paintedLaidSlots : this.laidSlots;
+    const slots = (cache[part] ??= new Map());
     let slot = slots.get(color);
     if (slot === undefined) {
-      const painted = this.paintColors.has(color) ? paintedSprite(sprite) : sprite;
+      const painted = paints ? paintedSprite(sprite) : sprite;
       slot = this.atlas.add(painted, this.source.ldrawColor, this.source.paletteColor(color));
       slots.set(color, slot);
     }

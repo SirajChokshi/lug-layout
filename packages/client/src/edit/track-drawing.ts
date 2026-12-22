@@ -296,7 +296,7 @@ import { trackPieceSize } from "./track-piece-size.ts";
 import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import type { ItemSize } from "./size-labels.ts";
 import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
-import { TrackOwners } from "./track-owners.ts";
+import { sharesGround, TrackOwners } from "./track-owners.ts";
 
 export type {
   ClosureState,
@@ -5418,9 +5418,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         layer: BASE_LAYER_ID,
         group: null,
         color: this.drawnColor(entry.part),
-        ...(lifted[i] === undefined ? {} : this.ownerTag(lifted[i] ?? 0)),
+        ...this.replacedOwner(
+          lift,
+          this.pieceBox(entry.part.catalogIndex, entry.placement, entry.yPlates, entry.rise),
+        ),
       })),
     };
+  }
+
+  private replacedOwner(
+    lift: ReadonlyArray<TrackPieceAt>,
+    box: WorldBox,
+  ): { readonly owner?: number } {
+    let owner: number | null | undefined;
+    for (const at of lift) {
+      if (!sharesGround(box, this.pieceBox(at.piece, at.pose, at.yPlates, at.rise))) continue;
+      const held = at.owner ?? null;
+      if (owner !== undefined && owner !== held) return {};
+      owner = held;
+    }
+    return owner === undefined || owner === null ? {} : { owner };
   }
 
   applyTrack(change: TrackChange): ReadonlyArray<number> {
@@ -6499,7 +6516,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         layer: BASE_LAYER_ID,
         group: null,
         color: this.drawnColor(this.pieceByIndex(piece)),
-        ...(lift[i]?.owner === undefined ? {} : { owner: lift[i].owner }),
+        ...this.replacedOwner(lift, this.pieceBox(piece, composePose16(placement, local), yPlates)),
       })),
     };
   }

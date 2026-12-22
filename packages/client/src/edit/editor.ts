@@ -10938,12 +10938,12 @@ export class Editor implements IEditor, IEditedWorld {
   private regroupShown(change: AppliedGroupChange): void {
     this.groupTable = change.after;
     this.paint.follow(this.groupTable.groups);
-    if (this.paint.enabled) this.repaintBuilders();
     if (change.pieces.length > 0) {
       const track = this.trackWorld.drawing();
       if (!track) throw new Error("a group edit retags track pieces with no track drawing");
       track.regroupPieces(change.pieces);
     }
+    if (this.paint.enabled) this.repaintBuilders();
     this.session.groupsEdited(change);
   }
 
@@ -15823,16 +15823,19 @@ export class Editor implements IEditor, IEditedWorld {
       pose,
       component: WHOLE_GROUP_COMPONENT,
     }));
-    const pieces = laid.value.map(({ piece, pose, yPlates, rise, layer, group, color }) => ({
-      index: null,
-      piece,
-      pose,
-      yPlates,
-      rise,
-      layer,
-      group,
-      color,
-    }));
+    const pieces = laid.value.map(
+      ({ piece, pose, yPlates, rise, layer, group, color, owner }): PieceMember => ({
+        index: null,
+        piece,
+        pose,
+        yPlates,
+        rise,
+        layer,
+        group,
+        color,
+        ...(owner === undefined ? {} : { owner }),
+      }),
+    );
     return { ok: true, value: { models, pieces } };
   }
 
