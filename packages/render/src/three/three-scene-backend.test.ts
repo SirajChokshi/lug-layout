@@ -47,6 +47,7 @@ import type {
   FarModelPlacement,
   FrameStats,
   GhostSideMarks,
+  GhostStreetSide,
   GhostVerdict,
   GuideSegment,
   LookSettings,
@@ -868,7 +869,7 @@ it("leaves a placed ghost where it is, asking for no frame, when placed at the s
   expect(ghost?.position.x).toBe(80);
 });
 
-function streetMarks(streets: GhostSideMarks["streets"]): GhostSideMarks {
+function streetMarks(streets: ReadonlyArray<GhostStreetSide>): GhostSideMarks {
   return {
     count: 0,
     x: new Float64Array(0),
