@@ -3,4 +3,3 @@
 pub mod circle;
 pub mod clip;
 pub mod homogeneous;
-pub mod vectors;

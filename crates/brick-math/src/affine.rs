@@ -86,3 +86,51 @@ impl Affine {
             .then(&Affine::LDRAW_TO_Y_UP)
     }
 }
+
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+pub fn length(v: Vec3) -> f64 {
+    dot(v, v).sqrt()
+}
+
+pub fn unit(v: Vec3) -> Option<Vec3> {
+    let l = length(v);
+    (l > 0.0).then(|| v.map(|c| c / l))
+}
+
+pub fn across(axis: usize) -> [usize; 2] {
+    match axis {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    }
+}
+
+pub fn axis_direction(axis: usize) -> Vec3 {
+    let mut direction = [0.0; 3];
+    direction[axis] = 1.0;
+    direction
+}
+
+pub fn centroid(points: &[Vec3; 3]) -> Vec3 {
+    [0, 1, 2].map(|k| (points[0][k] + points[1][k] + points[2][k]) / 3.0)
+}
+
+pub fn planar_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+    (dx * dx + dy * dy).sqrt()
+}

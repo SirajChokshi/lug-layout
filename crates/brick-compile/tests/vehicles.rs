@@ -56,10 +56,6 @@ const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
-const BROKEN_TREAD_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 3-4cyli.dat
-1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
-";
-
 const CROWNED_TREAD_WHEEL: &str = "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 1 16 3.663 0 0 0 18.7 0 18.7 0 0 0 0 18.7 t04o1250.dat
 1 16 3.663 0 0 0 18.7 0 0 0 -18.7 18.7 0 0 t04o1250.dat
@@ -490,20 +486,6 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
             "{contact:?}"
         );
     }
-    let broken = with_my_wheelsets(BROKEN_TREAD_WHEEL);
-    assert_eq!(broken.vehicles(WAGON_ON_MY_WHEELSETS), Ok(Vec::new()));
-    assert_eq!(
-        broken.unread_wheels(WAGON_ON_MY_WHEELSETS).as_deref(),
-        Some("my-wheelset.dat has wheels whose round bands couldn't be read, so the car it carries isn't read as a train")
-    );
-    assert_eq!(
-        with_my_wheelsets(FLANGED_WHEEL).unread_wheels(WAGON_ON_MY_WHEELSETS),
-        None
-    );
-    assert_eq!(
-        with_my_wheelsets(PLAIN_WHEEL).unread_wheels(WAGON_ON_MY_WHEELSETS),
-        None
-    );
 }
 
 fn running_shape(vehicle: &Vehicle) -> impl PartialEq + std::fmt::Debug {

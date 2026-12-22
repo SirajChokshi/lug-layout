@@ -12,8 +12,8 @@ use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, R
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
 use crate::record::{BakeRecord, RecordError};
 use crate::vehicle::{
-    detect_vehicles_reporting, DetectedVehicles, KnownParts, PartFace, PartSurface, RailHeadBand,
-    RunningGear, Vehicle, VehicleError,
+    detect_vehicles, KnownParts, PartFace, PartSurface, RailHeadBand, RunningGear, Vehicle,
+    VehicleError,
 };
 use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
@@ -709,16 +709,6 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<Vec<Vehicle>, VehiclesError> {
-        self.vehicles_reporting(drawn, faces, rails)
-            .map(|detected| detected.vehicles)
-    }
-
-    pub fn vehicles_reporting(
-        &mut self,
-        drawn: &[ModelInstance],
-        faces: &[&[PartFace]],
-        rails: &[RailHeadBand],
-    ) -> Result<DetectedVehicles, VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
         for name in &self.options.stud_primitives {
@@ -754,7 +744,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        Ok(detect_vehicles_reporting(
+        Ok(detect_vehicles(
             self.library,
             drawn,
             faces,
