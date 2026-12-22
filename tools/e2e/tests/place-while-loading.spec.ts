@@ -100,9 +100,14 @@ test("a library part picked from search says at the cursor that it is loading un
   await page.locator("input.model-file-import").setInputFiles(file);
   await page.mouse.move(point.sx + 40, point.sy + 20);
   await expect(chip).toContainText("Loading my-shed…");
+  const spindleLoaded = page.waitForResponse((response) => SPINDLE_SOURCE.test(response.url()));
   spindleRelease();
-  await expect(page.locator(SPINDLE_ROW)).not.toContainText("loading…");
-  await page.waitForTimeout(800);
+  await spindleLoaded;
+  await expect(page.locator(`${SPINDLE_ROW} .palette-result-main`)).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  await expect(page.locator("#edit-state")).not.toHaveAttribute("data-held-item", /^.+$/u);
   await expect(chip).toContainText("Loading my-shed…");
   shedRelease();
   await expect(chip).not.toContainText("Loading");
@@ -140,4 +145,15 @@ test("a pick whose load fails says at the cursor that it can't be loaded, until 
   await expect(chip).toContainText(`${TREE_NAME} can't be loaded`);
   await page.mouse.click(point.sx, point.sy);
   await expect(chip).not.toContainText("can't be loaded");
+
+  const file = test.info().outputPath(SHED);
+  await writeFile(file, shed());
+  const failShed = await heldRequests(page, SHED_SOURCE, "fail");
+  await page.locator("input.model-file-import").setInputFiles(file);
+  await page.mouse.move(point.sx + 30, point.sy);
+  await expect(chip).toContainText("Loading my-shed…");
+  failShed();
+  await expect(chip).toContainText("my-shed can't be loaded");
+  await editor.escape();
+  await expect(chip).toBeHidden();
 });

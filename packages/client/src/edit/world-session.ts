@@ -425,7 +425,11 @@ export interface IEditedWorld extends IPlanSheetSource {
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
-  holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
+  holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    stillPicked: () => boolean,
+  ): Promise<ReadonlyArray<Issue>>;
   holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
@@ -451,7 +455,7 @@ export interface IWorldFiles {
   openPlan(file: ModelFileInput): Promise<boolean>;
   addToWorld(file: ModelFileInput): Promise<boolean>;
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null>;
-  placeKit(id: string): Promise<boolean>;
+  placeKit(id: string, stillPicked?: () => boolean): Promise<boolean>;
   addKitFile(bytes: Uint8Array): Promise<boolean>;
   exportKit(id: string): Promise<ExportedWorld | null>;
   removeKit(id: string): Promise<boolean>;
@@ -3253,7 +3257,7 @@ export class WorldSession implements IWorldSession {
     return saved;
   }
 
-  placeKit(id: string): Promise<boolean> {
+  placeKit(id: string, stillPicked: () => boolean = () => true): Promise<boolean> {
     return this.fileAction(
       "placing the kit",
       async () => {
@@ -3261,7 +3265,7 @@ export class WorldSession implements IWorldSession {
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         await this.placeCarried(manifest.bundleVersion, shards, imports, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(manifest.name, shards, stillPicked),
         );
       },
       true,

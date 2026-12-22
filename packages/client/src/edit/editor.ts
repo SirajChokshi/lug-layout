@@ -301,6 +301,7 @@ import {
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
+import { assemblyTitle } from "../catalog/set-assemblies.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -2431,6 +2432,7 @@ const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 interface ImportBatch {
   cancelled: boolean;
   pick: number | null;
+  uncancelled: boolean;
 }
 
 interface PendingCheck {
@@ -5904,7 +5906,7 @@ export class Editor implements IEditor, IEditedWorld {
     files: ReadonlyArray<ChosenFile>,
     begun: number | null,
   ): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, pick: null };
+    const batch: ImportBatch = { cancelled: false, pick: null, uncancelled: false };
     this.importBatches.add(batch);
     const model = files.findLast((file) => chosenFileKind(file.name) === "model");
     batch.pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
@@ -5920,7 +5922,7 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       const imported = await turn;
       if (batch.pick !== null) {
-        this.endPick(batch.pick, imported.offered === 0 && !batch.cancelled);
+        this.endPick(batch.pick, imported.offered === 0 && !batch.cancelled && batch.uncancelled);
       }
       return imported;
     } catch (error) {
@@ -5937,8 +5939,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private chooseForBatch(batch: ImportBatch, item: string | null): void {
     if (!this.ownsPick(batch)) return;
+    const cue = this.state.pickCue;
     this.chooseItem(item);
-    if (batch.pick !== null) batch.pick = this.pickSerial;
+    if (batch.pick === null) return;
+    batch.pick = this.pickSerial;
+    if (item === null && cue !== null) this.update({ pickCue: cue });
   }
 
   private async startBatch(
@@ -6008,10 +6013,12 @@ export class Editor implements IEditor, IEditedWorld {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      batch.uncancelled = true;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const bytes = await readChosen(file);
     if (!(bytes instanceof Uint8Array)) {
+      batch.uncancelled = true;
       const result = {
         kind: "refused",
         file: file.name,
@@ -6023,6 +6030,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {
+      if (added.retry !== "cancelled") batch.uncancelled = true;
       const skips = added.skips ?? NO_SKIPS;
       const result: ImportedFileResult =
         added.retry === "cancelled"
@@ -6068,9 +6076,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private pickSerial = 0;
-  private kitPick = -1;
-
   private beginPick(name: string): number {
+    if (!this.state.readOnly) this.chooseItem(null);
     const serial = ++this.pickSerial;
     if (!this.state.readOnly) this.update({ pickCue: { name, failed: false } });
     return serial;
@@ -6080,6 +6087,10 @@ export class Editor implements IEditor, IEditedWorld {
     const cue = this.state.pickCue;
     if (serial !== this.pickSerial || cue === null) return;
     this.update({ pickCue: failed ? { name: cue.name, failed: true } : null });
+  }
+
+  private dismissFailedPick(): void {
+    if (this.state.pickCue?.failed === true) this.forgetPick();
   }
 
   private forgetPick(): void {
@@ -6122,12 +6133,12 @@ export class Editor implements IEditor, IEditedWorld {
         }
         return added;
       },
-      (added) => added.kind === "refused",
+      (added) => added.kind === "refused" && added.retry !== "cancelled",
     );
   }
 
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
-    const pick = this.beginPick(submodel.replaceAll("_", " "));
+    const pick = this.beginPick(assemblyTitle(submodel).replaceAll("_", " "));
     return this.duringPick(
       pick,
       () => this.setPiece(set, submodel, pick),
@@ -6259,6 +6270,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.holdLayout(layout, members, frame, omitted));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -6584,6 +6596,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragStart(ndcX: number, ndcY: number): boolean {
+    this.dismissFailedPick();
     this.cancelFill();
     this.fillTool?.end();
     if (noteToolOf(this.state.mode) !== null) return this.noteDragStart(ndcX, ndcY);
@@ -7091,7 +7104,9 @@ export class Editor implements IEditor, IEditedWorld {
             activeItem: null,
             pendingItem: null,
             catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
-            pickCue: { name: this.labelOf(id), failed: true },
+            ...(this.state.pickCue === null
+              ? { pickCue: { name: this.labelOf(id), failed: true } }
+              : {}),
           });
           this.settleQueuedClick();
         },
@@ -9361,7 +9376,7 @@ export class Editor implements IEditor, IEditedWorld {
     pick: () => SelectionMember | null,
     eventTimeMs: number,
   ): void {
-    if (this.state.pickCue?.failed === true) this.forgetPick();
+    this.dismissFailedPick();
     const mode = this.state.mode;
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
@@ -9655,6 +9670,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   toggleSelected(ndcX: number, ndcY: number): void {
     if (this.state.mode !== "select" || this.gesture) return;
+    this.dismissFailedPick();
     const picked = this.pickAt(ndcX, ndcY);
     if (!picked) return;
     const refusal = this.selectionRefusal(picked);
@@ -9691,6 +9707,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.selectPlacements(keys));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     const members = this.placementMembers(keys);
     this.select(members);
@@ -10981,6 +10998,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setMeasuring(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.update({ mode: "measure", activeItem: null, heldVehicleIssue: null });
@@ -11000,6 +11018,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setTableTool(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.tables?.planChanged();
@@ -11070,6 +11089,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setNoteTool(tool));
       return;
     }
+    this.forgetPick();
     if (current === null) {
       this.holdItem(null);
       this.select([]);
@@ -11548,6 +11568,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setPlayView(on: boolean): void {
     if (on === this.playView) return;
+    this.forgetPick();
     this.playView = on;
     this.showMarkers();
   }
@@ -12574,6 +12595,7 @@ export class Editor implements IEditor, IEditedWorld {
   pasteClipboard(): void {
     const copied = this.copied;
     if (!copied) return;
+    this.forgetPick();
     if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.holdCopied(copied, null));
       return;
@@ -12581,10 +12603,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    stillPicked: () => boolean,
+  ): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
     const stored = await this.storedMembers(shards);
-    if (this.kitPick !== this.pickSerial) return stored.ok ? [] : stored.issues;
+    if (!stillPicked()) return stored.ok ? [] : stored.issues;
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
@@ -12773,6 +12799,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
+    this.forgetPick();
     this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
     const grabbedSet = grabbed?.kind === "model" && this.selection.child?.model === grabbed.model;
@@ -15711,6 +15738,7 @@ export class Editor implements IEditor, IEditedWorld {
     opening: "opened" | "reloaded",
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.forgetPick();
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
@@ -16219,10 +16247,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   placeKit(id: string): Promise<boolean> {
     const kit = this.session.view().kits.find((entry) => entry.id === id);
-    this.kitPick = this.beginPick(kit?.name ?? id);
+    const pick = this.beginPick(kit?.name ?? id);
     return this.duringPick(
-      this.kitPick,
-      () => this.session.placeKit(id),
+      pick,
+      () => this.session.placeKit(id, () => this.pickSerial === pick),
       (placed) => !placed,
     );
   }
