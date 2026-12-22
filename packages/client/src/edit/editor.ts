@@ -7026,7 +7026,7 @@ export class Editor implements IEditor, IEditedWorld {
         () => {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
-          this.holdItem(id);
+          this.continueHold(id);
           if (queued?.item === id) this.replayQueued(queued);
         },
         (error: unknown) => {
@@ -7055,7 +7055,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdFrameVariant(variant: string): void {
     this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
-    this.holdItem(variant);
+    this.continueHold(variant);
+  }
+
+  private continueHold(id: string): void {
+    const cursor = this.state.keyboardCursor;
+    this.holdItem(id);
+    if (cursor === null || this.state.keyboardCursor !== null) return;
+    if (this.state.mode !== "place" || this.state.activeItem === null) return;
+    this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
   }
 
   private replayFrameClick(queued: QueuedClick): void {

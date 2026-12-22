@@ -228,3 +228,34 @@ test("the Draw track tool hands focus to the canvas when it starts from the keyb
   await expect(draw).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#layout")).toBeFocused();
 });
+
+const OFFICIAL_SETS = ["omr:10190-1", "omr:7936-1", "omr:10014-1"];
+
+test("official sets picked with Enter stay aimed once they finish loading", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.locator("#layout").focus();
+  await page.locator('.palette [role="tab"][data-filter="sets"]').click();
+
+  for (const item of OFFICIAL_SETS) {
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const model = `**/bundle/standard/model-${item.slice("omr:".length)}.*`;
+    await page.route(model, async (route) => {
+      await released;
+      await route.continue();
+    });
+    const set = page.locator(`#library button[data-item="${item}"]`);
+    await set.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", item);
+    await expect(page.locator("#layout")).toBeFocused();
+    release();
+    await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready", {
+      timeout: 120_000,
+    });
+    await page.waitForTimeout(500);
+    await expectCursorAimed(page);
+    await page.unroute(model);
+    await dropHeld(page);
+  }
+});
