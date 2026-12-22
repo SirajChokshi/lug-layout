@@ -9493,12 +9493,13 @@ export class Editor implements IEditor, IEditedWorld {
   private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
     const source = this.catalog.modelSource(placeable);
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
-    const bytes = await pinnedSourceBytes(source);
-    if (typeof bytes === "string") return bytes;
-    const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
-    const copy = setCopyRef(source.sha256, source.model);
-    return this.catalog.wholeFile(copy, placeable.worldColor);
+    if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
+      const bytes = await pinnedSourceBytes(source);
+      if (typeof bytes === "string") return bytes;
+      const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+      if (added.kind === "refused") return added.reason;
+    }
+    return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);
   }
 
   private refusedForChild(verb: string): boolean {

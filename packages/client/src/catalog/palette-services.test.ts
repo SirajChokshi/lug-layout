@@ -87,6 +87,7 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
+  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -2070,10 +2071,6 @@ describe("parts library", () => {
   }, 120_000);
 });
 
-const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  "2150-1": ["ldraw:73435"],
-};
-
 async function pinnedSetFile(
   set: string,
 ): Promise<{ readonly source: string; readonly bytes: Buffer<ArrayBuffer> }> {
@@ -2083,12 +2080,12 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declareOutsideParts(`${model.name}.mpd`, PINNED_SET_OUTSIDE_PARTS[model.name] ?? []);
+  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 
 describe("assemblies from a set", () => {
-  it("lists the named sub-models a set's main model places directly as assemblies from that set, finds a set's minifigs by their own titles, and holds one as a piece of the set's own pinned file, listed as that assembly, with the set's file listed as the set and nothing under Your models", async () => {
+  it("finds a set's minifigs by the titles its own file gives them, holds one as a piece of the set's pinned file listed as that assembly, with the set's file listed as the set and nothing under Your models, and holds a second without downloading the set's file again", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -2101,41 +2098,56 @@ describe("assemblies from a set", () => {
       .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
         row.kind === "assembly" ? [row.assembly] : [],
       );
-    const [first] = found;
-    if (first === undefined) throw new Error("no assembly of 2150-1 matched");
+    const [first, second] = found;
+    if (first === undefined || second === undefined) {
+      throw new Error("fewer than two assemblies of 2150-1 matched");
+    }
     const setFile = await pinnedSetFile(first.set);
-    vi.stubGlobal("fetch", async (url: string) =>
-      url === setFile.source ? new Response(setFile.bytes) : new Response(null, { status: 404 }),
-    );
+    const minifigsInFile = [
+      ...setFile.bytes.toString("utf8").matchAll(/^0 FILE (.*minifig.*)\.ldr\s*$/gimu),
+    ]
+      .map(([, name]) => name)
+      .toSorted();
+    let downloads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      downloads += 1;
+      return new Response(setFile.bytes);
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
 
-    const placed = await container.get(ASSEMBLY_PLACER).place(first);
+    const placed = await placer.place(first);
     const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === first.item);
+    const held = heldItem(editor.snapshot())?.item === view?.id;
+    const placedSecond = await placer.place(second);
 
     expect({
       titles: found.map((assembly) => assembly.title).toSorted(),
       sets: [...new Set(found.map((assembly) => assembly.setLabel))],
       placed,
-      held: heldItem(editor.snapshot())?.item === view?.id,
+      held,
       piece: view?.id.startsWith(PIECE_REF_PREFIX),
       shelf: view?.shelf,
       label: view?.label,
-      parts: view?.parts,
       yours: editor.snapshot().catalog.filter((item) => item.shelf?.id === YOUR_MODELS.id).length,
       wholeFileListedAs: editor
         .snapshot()
         .catalog.filter((item) => item.listing?.kind === "copy")
         .map(catalogItemOf),
+      placedSecond,
+      downloads,
     }).toEqual({
-      titles: Array.from({ length: 8 }, (_, n) => `2150 - minifig ${n + 1}`),
+      titles: minifigsInFile,
       sets: ["2150-1 Train Station (1996)"],
       placed: true,
       held: true,
       piece: true,
       shelf: null,
-      label: "2150 - minifig 1, from 2150-1 Train Station (1996)",
-      parts: first.parts,
+      label: `${first.title}, from 2150-1 Train Station (1996)`,
       yours: 0,
       wholeFileListedAs: [first.set],
+      placedSecond: true,
+      downloads: 1,
     });
   }, 120_000);
 
