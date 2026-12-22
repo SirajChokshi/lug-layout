@@ -50,6 +50,7 @@ import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
@@ -536,8 +537,7 @@ export class PlanFacts {
   }
 
   private writeHeld(model: PlacedModel, id: number): void {
-    const kernel = this.kernel();
-    if (!kernel) throw new Error("support needs the layout module");
+    const kernel = this.kernel() ?? layoutEngineMissing();
     const holders = this.holders;
     holders.clear();
     let anchored = this.stands(model, id);

@@ -40439,6 +40439,90 @@ it("holds a user's Technic brick hanging on a user's pinned brick at a user's mo
   });
 }, 180_000);
 
+it("says a user's plate set on a floating pinned pair while its studs are checked isn't held because what holds it doesn't reach the table, before and after its studs land", async () => {
+  const repository = new MemoryRepository();
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(loader, servedConnectors(loader)),
+      );
+      importer.release();
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    },
+  );
+  const pinned = await importUserFile(
+    editor,
+    "my-pinned-brick.ldr",
+    userRoadFile("my-pinned-brick.ldr", PINNED_BRICK),
+  );
+  const hanging = await importUserFile(
+    editor,
+    "my-technic-brick.ldr",
+    userRoadFile("my-technic-brick.ldr", PLAIN_TECHNIC_BRICK),
+  );
+  const place = placer(editor, backend);
+  const built = await builtWorld(
+    editor,
+    repository,
+    "Pinned pair",
+    async () => {
+      await place(pinned, 1600, 1200);
+      await place(hanging, 2000, 1200);
+    },
+    2,
+  );
+  const floating = await repository.copyWith(built, "Floating pair", (placements) => {
+    const pin = placements.find((placement) => placement.ref === pinned);
+    const brick = placements.find((placement) => placement.ref === hanging);
+    if (!pin || !brick) return [];
+    return [
+      { ...pin, x: PIN_AT[0], z: PIN_AT[1], yPlates: MODULE_TOP_PLATES, rot: 0 },
+      { ...brick, x: HANGING_AT[0], z: HANGING_AT[1], yPlates: MODULE_TOP_PLATES, rot: 0 },
+    ];
+  });
+  await openedWorld(editor, floating);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(PAIR_PLAN);
+  const unheld = async (): Promise<ReadonlyArray<string>> => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  };
+  (importer as StudsLandLaterImporter | null)?.holdAgain();
+  expect(
+    await editor.importModelFile({
+      name: "my-plate.ldr",
+      bytes: userRoadFile("my-plate.ldr", ["1 4 0 -8 0 0 0 1 0 1 0 -1 0 0 3023.dat"]),
+    }),
+  ).toBe(true);
+  const plate = editor.snapshot().modelImport?.item ?? "";
+  await place(plate, ...HANGING_AT);
+  editor.chooseItem(null);
+  const checking = editor.snapshot().studChecks;
+  const whileChecking = await unheld();
+  (importer as StudsLandLaterImporter | null)?.release();
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 0);
+
+  const unheldStack = [
+    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+    "my-plate.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+  ];
+  expect({ checking, whileChecking, studsLanded: await unheld() }).toEqual({
+    checking: 1,
+    whileChecking: unheldStack,
+    studsLanded: unheldStack,
+  });
+}, 180_000);
+
 describe("track read from a part's own geometry at import", () => {
   it("reads a user's file placing the 74747c04 shortcut as the four 74747 its own file places, with exactly the ends, joins and poses of those four placed directly at its decimals: its second curve is printed 0.00056 LDU per coordinate off the first's exact exit, so past the lead-in straight and the first curve they join only in a run frame, and the last stays unanchored", async () => {
     const curves = await placementLines("74747c04");
