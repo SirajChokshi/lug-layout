@@ -1082,6 +1082,7 @@ export interface PieceSnap {
   readonly replaces: ReadonlySet<number>;
   readonly ends: InsertionEnds | null;
   readonly offJointStuds: number | null;
+  readonly lineUnmet: boolean;
   readonly newOpenEnds: number;
   readonly shortfall: HeldShortfall | null;
   readonly hangs: number;
@@ -5808,6 +5809,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces: NO_PLACEMENTS,
       ends: null,
       offJointStuds: null,
+      lineUnmet: false,
       newOpenEnds: Math.max(connectors.length - joins, 0),
       shortfall,
       hangs: this.hangingPieces(arrangement, placement, yPlates),
@@ -5844,6 +5846,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!chosen) return null;
     const { placement, yPlates, joins, replaces, ends } = chosen;
     const connector = normalizeConnector(choice, arrangement.ends.length || 1);
+    const newOpenEnds = this.newOpenEndsOf(arrangement, chosen);
     const offJointStuds = ranked.reduce<number | null>((nearest, { insertion }) => {
       const off = insertion.offJointStuds;
       return off !== null && (nearest === null || off < nearest) ? off : nearest;
@@ -5858,7 +5861,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       replaces,
       ends,
       offJointStuds,
-      newOpenEnds: this.newOpenEndsOf(arrangement, chosen),
+      lineUnmet:
+        !pick.blocked &&
+        chosen.otherRuns === 0 &&
+        offJointStuds === null &&
+        newOpenEnds === arrangement.ends.length - ENDS_PER_RUN &&
+        this.crossesLines(arrangement),
+      newOpenEnds,
       shortfall:
         pick.blocked && offJointStuds === null
           ? this.shortfallNear(arrangement, xLdu, zLdu, chosen)
@@ -5886,8 +5895,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
     const straightStuds = Math.round(straight.studs);
     if (straightStuds < Math.round(span.firstLine)) return { kind: "short", straightStuds };
-    const eachLineThrough = arrangement.ends.length === ENDS_PER_RUN * span.lines;
-    if (span.lines > 1 && eachLineThrough && (chosen === null || chosen.otherRuns === 0)) {
+    if (this.crossesLines(arrangement) && (chosen === null || chosen.otherRuns === 0)) {
       return BESIDE_SHORTFALL;
     }
     return null;
@@ -5914,6 +5922,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (bare < support.antiStudCount(catalogIndex)) resting++;
     }
     return resting > 0 ? hanging : 0;
+  }
+
+  private crossesLines(arrangement: TrackArrangement): boolean {
+    const lines = this.spanOf(arrangement)?.lines ?? 0;
+    return lines > 1 && arrangement.ends.length === ENDS_PER_RUN * lines;
   }
 
   private spanOf(arrangement: TrackArrangement): ArrangementSpan | null {
