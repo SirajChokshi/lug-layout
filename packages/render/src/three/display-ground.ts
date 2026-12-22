@@ -53,6 +53,7 @@ const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
 const CARRIED_STAGE_GRID = 0.45;
+const PLAN_TABLE_SHADOW_SHARE = 0.31;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -286,6 +287,10 @@ export class DisplayGround {
 
   planTableTop(tableSrgb: number): Node<"vec3"> {
     return gridded(tableSrgb, this.gridShown);
+  }
+
+  planTableShadow(): Node<"vec3"> {
+    return linearRgb(TABLE_TOP_COLOR).mul(PLAN_TABLE_SHADOW_SHARE);
   }
 
   carryPlanTables(carries: boolean): void {

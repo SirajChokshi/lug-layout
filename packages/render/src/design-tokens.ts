@@ -1,14 +1,4 @@
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
-
-export const PLAN_TABLE_BODY_LDU = 5 * PLATE_LDU;
-export const PLAN_TABLE_RIM_LDU = 2 * STUD_LDU;
-export const PLAN_TABLE_SHADOW_LDU = 1.5 * STUD_LDU;
 export const PLAN_TABLE_RIM_SRGB = 0xf3e6cc;
-export const PLAN_TABLE_RIM_LIGHTEN = 0.55;
-export const PLAN_TABLE_BODY_SHADE = 0.55;
-export const PLAN_TABLE_EDGE_SHADE = 0.35;
-export const PLAN_TABLE_SHADOW_SRGB = 0xbdbdbd;
-
 export const ACCENT_SRGB = 0x1d63c9;
 export const CUE_HOVER_SRGB = 0x7aa8ea;
 export const CUE_JOINED_SRGB = 0x1fbf4a;

@@ -13,10 +13,8 @@ import {
   Color,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
-  CustomBlending,
-  DstColorFactor,
   InstancedMesh,
-  ZeroFactor,
+  type MeshBasicNodeMaterial,
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
@@ -1660,17 +1658,14 @@ it("shades the stage only beside a plan table, never under the table or a table 
     depthTest: shadowMaterial?.depthTest ?? null,
     depthWrite: shadowMaterial?.depthWrite ?? null,
     transparent: shadowMaterial?.transparent ?? null,
-    multipliesGround:
-      shadowMaterial?.blending === CustomBlending &&
-      shadowMaterial.blendSrc === DstColorFactor &&
-      shadowMaterial.blendDst === ZeroFactor,
+    followsGround: (shadowMaterial as MeshBasicNodeMaterial | null)?.colorNode != null,
     inside,
   }).toEqual({
     shaded: true,
     depthTest: true,
     depthWrite: false,
     transparent: false,
-    multipliesGround: true,
+    followsGround: true,
     inside: [],
   });
 });

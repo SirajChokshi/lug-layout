@@ -4,10 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry as LineGeometry,
   Color,
-  CustomBlending,
   DoubleSide,
-  DstColorFactor,
-  ZeroFactor,
   DataTexture,
   Float32BufferAttribute,
   FloatType,
@@ -27,7 +24,6 @@ import {
   NodeFrame,
   NoColorSpace,
   Object3D,
-  OneFactor,
   OrthographicCamera,
   PerspectiveCamera,
   Quaternion,
@@ -105,18 +101,8 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, chunkOfAt } from "@brr/math";
-import {
-  CUE_HOVER_SRGB,
-  PLAN_TABLE_BODY_LDU,
-  PLAN_TABLE_BODY_SHADE,
-  PLAN_TABLE_EDGE_SHADE,
-  PLAN_TABLE_RIM_LDU,
-  PLAN_TABLE_RIM_LIGHTEN,
-  PLAN_TABLE_RIM_SRGB,
-  PLAN_TABLE_SHADOW_LDU,
-  PLAN_TABLE_SHADOW_SRGB,
-} from "../design-tokens.ts";
+import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
+import { CUE_HOVER_SRGB, PLAN_TABLE_RIM_SRGB } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
@@ -383,6 +369,12 @@ const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
 const PLAN_TABLE_RIM_LIGHT = new Color(PLAN_TABLE_RIM_SRGB);
+const PLAN_TABLE_RIM_LIGHTEN = 0.55;
+const PLAN_TABLE_BODY_SHADE = 0.55;
+const PLAN_TABLE_EDGE_SHADE = 0.35;
+const PLAN_TABLE_RIM_LDU = 2 * STUD_LDU;
+const PLAN_TABLE_BODY_LDU = 5 * PLATE_LDU;
+const PLAN_TABLE_SHADOW_LDU = 1.5 * STUD_LDU;
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -3278,22 +3270,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         PLAN_TABLE_BODY_RENDER_ORDER,
       ),
     );
-    if (!shadows.empty)
-      group.add(
-        shadows.mesh(
-          new MeshBasicNodeMaterial({
-            color: PLAN_TABLE_SHADOW_SRGB,
-            blending: CustomBlending,
-            blendSrc: DstColorFactor,
-            blendDst: ZeroFactor,
-            blendSrcAlpha: ZeroFactor,
-            blendDstAlpha: OneFactor,
-            depthTest: true,
-            depthWrite: false,
-          }),
-          PLAN_TABLE_BODY_RENDER_ORDER,
-        ),
-      );
+    if (!shadows.empty) {
+      const shadowMaterial = new MeshBasicNodeMaterial({ depthTest: true, depthWrite: false });
+      shadowMaterial.colorNode = this.ground.planTableShadow();
+      group.add(shadows.mesh(shadowMaterial, PLAN_TABLE_BODY_RENDER_ORDER));
+    }
     for (const [srgb, top] of tops)
       group.add(top.mesh(this.planTableMaterial(srgb), PLAN_TABLE_TOP_RENDER_ORDER));
     group.add(
