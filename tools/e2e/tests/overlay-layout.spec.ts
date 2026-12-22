@@ -640,25 +640,31 @@ for (const pointer of POINTERS) {
         });
       }
 
-      if (pointer.name === "coarse") {
-        test("the open File menu stays on screen, and its last item scrolls into view inside the list", async ({
-          page,
-        }) => {
-          await openEditor(page);
-          await page.locator(".menubar .menu-button", { hasText: "File" }).click();
-          const placement = await page.locator(".menu-list").evaluate((list) => {
-            const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
-            last?.scrollIntoView({ block: "nearest" });
-            const box = list.getBoundingClientRect();
-            const end = last?.getBoundingClientRect();
-            return {
-              listOnScreen: box.top >= 0 && box.bottom <= window.innerHeight,
-              lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
-            };
+      test("the open File menu stays on screen, each label stays inside its row, and its last item scrolls into view inside the list", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        await page.locator(".menubar .menu-button", { hasText: "File" }).click();
+        const placement = await page.locator(".menu-list").evaluate((list) => {
+          const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
+          last?.scrollIntoView({ block: "nearest" });
+          const box = list.getBoundingClientRect();
+          const end = last?.getBoundingClientRect();
+          const spilling = [...list.querySelectorAll('[role="menuitem"]')].flatMap((item) => {
+            const row = item.getBoundingClientRect();
+            const label = item.querySelector(".menu-item-label")?.getBoundingClientRect();
+            return label && label.top >= row.top && label.bottom <= row.bottom
+              ? []
+              : [item.getAttribute("data-action")];
           });
-          expect(placement).toEqual({ listOnScreen: true, lastInList: true });
+          return {
+            listOnScreen: box.top >= 0 && box.bottom <= window.innerHeight,
+            lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+            spilling,
+          };
         });
-      }
+        expect(placement).toEqual({ listOnScreen: true, lastInList: true, spilling: [] });
+      });
 
       test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
