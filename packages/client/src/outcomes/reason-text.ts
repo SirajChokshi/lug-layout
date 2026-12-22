@@ -351,6 +351,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is turned ${turnDegrees(count ?? 0)}° to it, and a model turns only a quarter turn at a time`,
   [TRACK_REASON.endShort]: ({ subjects, count }) =>
     `its track stops ${counted(count ?? 0, "stud", "studs")} short of the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endPast]: ({ subjects, count }) =>
+    `its track runs ${counted(count ?? 0, "stud", "studs")} past the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endLeft]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its left`,
+  [TRACK_REASON.endRight]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
+  [TRACK_REASON.endSkewed]: ({ subjects }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,

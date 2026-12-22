@@ -69,6 +69,7 @@ import {
   type ChunkTier,
   type FarModelPlacement,
   type GeometrySet,
+  type FitGhostPose,
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostTone,
@@ -211,7 +212,7 @@ import {
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
-import { setQuarterTurns } from "./quarter-turn.ts";
+import { QUARTER_TURN_RADIANS, setQuarterTurns } from "./quarter-turn.ts";
 import { RetiredRows } from "./retired-rows.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
@@ -769,6 +770,13 @@ function copyRange(
   const array = target.array;
   for (let i = 0; i < length; i++) array[i] = source[from + i] ?? 0;
   target.needsUpdate = true;
+}
+
+function duplicateInstances(attribute: InstancedBufferAttribute, n: number): void {
+  const values = attribute.array;
+  const length = n * attribute.itemSize;
+  for (let i = 0; i < length; i++) values[length + i] = values[i] ?? 0;
+  attribute.needsUpdate = true;
 }
 
 function ghostHolder(): Group {
@@ -1475,6 +1483,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
+  private fitPose: FitGhostPose | null = null;
+  private readonly fitMatrix = new Matrix4();
+  private readonly fitInverse = new Matrix4();
+  private readonly fitInstance = new Float64Array(MATRIX4_FLOATS);
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
@@ -2470,6 +2482,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     sides?: GhostSideMarks | null,
   ): void {
     if (model === this.ghostModel) return;
+    this.fitPose = null;
     this.ghostModel = model;
     this.changed = true;
     this.showStageExtent();
@@ -2499,6 +2512,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.showGhostHit();
     holder.visible = false;
     if (!page) {
+      this.plan.placeFitHeld(null, this.ghostBox);
       this.ghost = undefined;
       this.retireGhostRows();
       holder.removeFromParent();
@@ -2511,6 +2525,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.outlineGhost(holder, page);
     this.orderGhostChildren(holder);
     this.ghost = holder;
+    this.applyFitInstances();
     if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
       this.ghostNeeds = held;
       return;
@@ -2609,7 +2624,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < pool.length; i++) {
       const candidate = pool[i];
       if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
-      if (candidate.capacity >= count) {
+      if (candidate.capacity >= 2 * count) {
         found = candidate;
         break;
       }
@@ -2683,7 +2698,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   ): GhostPartRow {
     const pool = this.ghostPartRows;
     const old = outgrown >= 0 ? pool[outgrown] : undefined;
-    const capacity = old ? grownCapacity(old.capacity, count) : count;
+    const capacity = old ? grownCapacity(old.capacity, 2 * count) : 2 * count;
     const kind = meshes.kind[row] ?? 0;
     const matrices = new InstancedBufferAttribute(
       new Float32Array(capacity * MATRIX4_FLOATS),
@@ -2743,7 +2758,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < pool.length; i++) {
       const candidate = pool[i];
       if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
-      if (candidate.capacity >= count && candidate.source === source) {
+      if (candidate.capacity >= 2 * count && candidate.source === source) {
         found = candidate;
         break;
       }
@@ -2786,7 +2801,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   ): GhostStudRow {
     const pool = this.ghostStudRows;
     const old = outgrown >= 0 ? pool[outgrown] : undefined;
-    const capacity = old ? grownCapacity(old.capacity, count) : count;
+    const capacity = old ? grownCapacity(old.capacity, 2 * count) : 2 * count;
     const translations = new InstancedBufferAttribute(
       new Float32Array(capacity * TRANSLATION_FLOATS),
       TRANSLATION_FLOATS,
@@ -2862,6 +2877,89 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ghost.updateMatrixWorld(true);
     ghost.visible = true;
     this.showGhostHit();
+    if (this.fitPose) this.applyFitInstances();
+  }
+
+  placeFitGhost(fit: FitGhostPose | null): void {
+    const ghost = this.ghost;
+    this.fitPose = fit;
+    if (!ghost) {
+      this.plan.placeFitHeld(null, this.ghostBox);
+      return;
+    }
+    this.applyFitInstances();
+    this.plan.placeFitHeld(fit, this.ghostBox);
+    this.changed = true;
+  }
+
+  private applyFitInstances(): void {
+    const ghost = this.ghost;
+    const fit = this.fitPose;
+    const shown = ghost !== undefined && ghost.visible && this.ghostPosed && fit !== null;
+    if (shown && ghost && fit) {
+      const local = this.fitMatrix;
+      local.makeRotationY(fit.rot * QUARTER_TURN_RADIANS);
+      local.setPosition(fit.x - this.renderOriginX, fit.yLdu, fit.z - this.renderOriginZ);
+      local.premultiply(this.fitInverse.copy(ghost.matrix).invert());
+      const e = local.elements;
+      const m = this.fitInstance;
+      for (const row of this.ghostPartRows) {
+        if (!row.active) continue;
+        const n = row.mesh.count > row.capacity / 2 ? row.mesh.count / 2 : row.mesh.count;
+        const matrices = row.matrices.array;
+        for (let i = 0; i < n; i++) {
+          const o = i * MATRIX4_FLOATS;
+          const t = (n + i) * MATRIX4_FLOATS;
+          for (let col = 0; col < 4; col++) {
+            for (let r = 0; r < 4; r++) {
+              let sum = 0;
+              for (let k = 0; k < 4; k++)
+                sum += (e[k * 4 + r] ?? 0) * (matrices[o + col * 4 + k] ?? 0);
+              m[col * 4 + r] = sum;
+            }
+          }
+          for (let k = 0; k < MATRIX4_FLOATS; k++) matrices[t + k] = m[k] ?? 0;
+        }
+        row.matrices.needsUpdate = true;
+        if (row.colors) duplicateInstances(row.colors, n);
+        duplicateInstances(row.colorIndices, n);
+        duplicateInstances(row.amber, n);
+        row.mesh.count = 2 * n;
+        fitInstancedSphere(row.mesh);
+      }
+      for (const row of this.ghostStudRows) {
+        if (!row.active) continue;
+        const mesh = row.mesh;
+        const n =
+          mesh.geometry.instanceCount > row.capacity / 2
+            ? mesh.geometry.instanceCount / 2
+            : mesh.geometry.instanceCount;
+        const t = row.translations.array;
+        for (let i = 0; i < n; i++) {
+          const o = i * TRANSLATION_FLOATS;
+          const x = t[o] ?? 0;
+          const y = t[o + 1] ?? 0;
+          const z = t[o + 2] ?? 0;
+          const d = (n + i) * TRANSLATION_FLOATS;
+          t[d] = (e[0] ?? 0) * x + (e[4] ?? 0) * y + (e[8] ?? 0) * z + (e[12] ?? 0);
+          t[d + 1] = (e[1] ?? 0) * x + (e[5] ?? 0) * y + (e[9] ?? 0) * z + (e[13] ?? 0);
+          t[d + 2] = (e[2] ?? 0) * x + (e[6] ?? 0) * y + (e[10] ?? 0) * z + (e[14] ?? 0);
+        }
+        row.translations.needsUpdate = true;
+        duplicateInstances(row.basisAndColorIndex, n);
+        duplicateInstances(row.amber, n);
+        mesh.geometry.instanceCount = 2 * n;
+        mesh.computeBoundingSphere();
+      }
+      return;
+    }
+    for (const row of this.ghostPartRows) {
+      if (row.active && row.mesh.count > row.capacity / 2) row.mesh.count /= 2;
+    }
+    for (const row of this.ghostStudRows) {
+      if (row.active && row.mesh.geometry.instanceCount > row.capacity / 2)
+        row.mesh.geometry.instanceCount /= 2;
+    }
   }
 
   setGhostVerdict(verdict: GhostVerdict | null): void {

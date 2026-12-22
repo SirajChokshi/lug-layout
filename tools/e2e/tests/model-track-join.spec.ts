@@ -257,3 +257,66 @@ test("a user's wide halt held two studs short of a drawn run's open end is drawn
     byTheDoubledEnd: { at: shortOfTheDoubledEnd, joins: "0 of 2" },
   });
 });
+
+const NINE_VOLT_STRAIGHT = "track:ldraw:74746";
+const MODULE_RUN_WEST = -960;
+const MODULE_RUN_EAST = -320;
+
+const STATION_MODULE = userFile("my-station-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  ...[-240, -80, 80, 240].flatMap((x) => [
+    `1 71 ${x} -16 -140 1 0 0 0 1 0 0 0 1 3020.dat`,
+    `1 71 ${x} -16 140 1 0 0 0 1 0 0 0 1 3020.dat`,
+  ]),
+  "1 4 -160 -40 -220 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 160 -40 -220 1 0 0 0 1 0 0 0 1 3001.dat",
+]);
+
+const RAISED_STATION_MODULE = userFile("my-raised-station-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 3811.dat",
+  ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
+    (x) => `1 71 ${x} -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+  ),
+  "1 16 -160 -32 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -32 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+async function heldHint(editor: EditorPage, item: string, at: LatticePoint): Promise<string> {
+  await editor.aim(item, at, 0).catch(async () => {
+    const point = await editor.screenOfPoint(at.x, 0, at.z);
+    await editor.page.mouse.move(point.sx, point.sy);
+  });
+  await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
+  return editor.toolHint();
+}
+
+test("a user's station module imported from their .ldr says how far its track misses a laid end, short, past, aside or plates off, and still joins only exactly", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(NINE_VOLT_STRAIGHT);
+  await editor.dragTrack({ x: MODULE_RUN_WEST, z: 0 }, { x: MODULE_RUN_EAST, z: 0 });
+  await editor.escape();
+  const station = await imported(editor, "my-station-module.ldr", STATION_MODULE);
+  const raised = await imported(editor, "my-raised-station-module.ldr", RAISED_STATION_MODULE);
+  const precise = editor.placementSwitch();
+  if ((await precise.getAttribute("aria-checked")) !== "true") await precise.click();
+  const [sx, , sz] = await editor.frameShift(station);
+  const join = { x: MODULE_RUN_EAST + STRAIGHT_LDU - sx, z: -sz };
+
+  const short = await heldHint(editor, station, { x: join.x + STUD, z: join.z });
+  const aside = await heldHint(editor, station, { x: join.x + TWO_STUDS, z: join.z + TWO_STUDS });
+  const past = await heldHint(editor, station, { x: join.x - STUD, z: join.z });
+  const higher = await heldHint(editor, raised, join);
+  const exact = await heldHint(editor, station, join);
+
+  expect(short).toContain("its track stops 1 stud short of the end of the Train Track 9V Straight");
+  expect(aside).toContain("its track stops 2 studs short");
+  expect(aside).toMatch(/2 studs to its (left|right)/u);
+  expect(past).toContain("its track runs 1 stud past the end of the Train Track 9V Straight");
+  expect(higher).toContain("3 plates lower");
+  expect(exact).toContain("track joins at 1 of 2 ends");
+  expect(exact).not.toContain("short of");
+});
