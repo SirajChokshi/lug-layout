@@ -24191,6 +24191,80 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
   });
 }, 120_000);
 
+it("says after an arrow-key nudge or an R which model a user's own tower unjoined from, and while a held tower is turned, as a held move does, and says nothing when it stays joined", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  editor.setPlacementMode("precise");
+  const place = placer(editor, backend);
+  const module = await importUserFile(
+    editor,
+    "my-brick-plate.ldr",
+    userRoadFile("my-brick-plate.ldr", ["1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const tower = await importUserFile(
+    editor,
+    "my-tower.ldr",
+    userRoadFile("my-tower.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(module, 320, 320);
+  const unjoins = "unjoins from my-brick-plate.ldr";
+  const shown = () => toolHints(editor.snapshot()).detail;
+  const selectTower = (at: Ground) => {
+    expect(selectAt(editor, backend, ...at)?.item).toBe(tower);
+  };
+  const edits = (at: Ground) => {
+    selectTower(at);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { hint: shown(), poses: posesOf(editor) };
+    editor.undo(0);
+    const undone = shown();
+    selectTower(at);
+    editor.rotate(0, 1);
+    const turned = shown();
+    editor.undo(0);
+    return { nudged, undone, turned };
+  };
+
+  const middle: Ground = [320, 600];
+  const edge: Ground = [660, 600];
+  await place(tower, ...middle);
+  const staysJoined = edits(middle);
+  selectTower(middle);
+  editor.deleteSelection(0);
+
+  await place(tower, ...edge);
+  const laid = posesOf(editor);
+  const leaves = edits(edge);
+  selectTower(edge);
+  backend.aim(...edge);
+  editor.selectDragStart(0, 0, false);
+  editor.rotate(0, 1);
+  const held = await settledGesture(editor, frame);
+  const heldTurn = shown();
+  editor.cancelGesture();
+
+  expect(staysJoined).toMatchObject({
+    nudged: { hint: "0°" },
+    turned: "90°",
+  });
+  expect(leaves).toMatchObject({
+    nudged: {
+      hint: `0° · ${unjoins}`,
+      poses: laid.map((pose) =>
+        pose.replace(` ${edge[0]},${edge[1]} `, ` ${edge[0] + STUD},${edge[1]} `),
+      ),
+    },
+    undone: "0°",
+    turned: `90° · ${unjoins}`,
+  });
+  expect({
+    heldTurn,
+    leaves: held?.kind === "move" ? held.leaves.map(({ placed }) => placed.item) : null,
+  }).toEqual({ heldTurn: `by 0, 0 studs · ${unjoins}`, leaves: [module] });
+}, 120_000);
+
 const OFF_THE_MODULE_X = [2560, 2580, 2600];
 const MESH_FILE = ".glb";
 const SLOW_CLOCK_STEP_MS = 1;
