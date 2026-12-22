@@ -81,7 +81,11 @@ import {
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveRealSetInputs } from "./catalog/real-set-inputs.ts";
 import { SetInventories } from "./catalog/set-inventory.ts";
-import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
+import {
+  deriveLibraryParts,
+  readLibrarySeats,
+  type DerivedLibraryParts,
+} from "./catalog/library-parts.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
@@ -1583,6 +1587,7 @@ async function bundleCommand(): Promise<void> {
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
       partGroups: await readPartGroups(catalog, catalogRoot),
+      unseated: await readLibrarySeats(join(repoRoot, BUNDLE_DATA_FILES.librarySeats)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );

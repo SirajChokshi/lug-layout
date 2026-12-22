@@ -449,6 +449,12 @@ export const LibraryMoves = v.strictObject({
 });
 export type LibraryMoves = v.InferOutput<typeof LibraryMoves>;
 
+export const LibrarySeats = v.strictObject({
+  rule: v.string(),
+  unplaceable: v.array(v.string()),
+});
+export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
+
 const modelSectionEntries = {
   name: v.string(),
   title: v.string(),
@@ -1701,6 +1707,7 @@ export const LibraryPartsFile = v.pipe(
     categories: v.array(v.string()),
     groups: v.array(v.string()),
     parts: LibraryPartColumns,
+    unplaceable: v.exactOptional(v.array(v.string())),
   }),
   v.check(({ categories, groups, parts }) => {
     const count = parts.id.length;

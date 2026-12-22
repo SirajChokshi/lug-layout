@@ -23,8 +23,17 @@ function item(key: string): RankedItem {
   };
 }
 
-function part(id: string, quality: MatchQuality): LibraryPartHit {
-  const view = { id, title: id, category: "", group: null, uses: 0, rebrickable: id, colors: [] };
+function part(id: string, quality: MatchQuality, unplaceable = false): LibraryPartHit {
+  const view = {
+    id,
+    title: id,
+    category: "",
+    group: null,
+    uses: 0,
+    rebrickable: id,
+    colors: [],
+    ...(unplaceable ? { unplaceable: true as const } : {}),
+  };
   return { part: view, colors: [], quality };
 }
 
@@ -34,18 +43,19 @@ function set(number: string, modelled: boolean, quality: MatchQuality): OmrSetHi
 }
 
 describe("one ranked catalog list", () => {
-  it("ranks every exact match above every partial one, and within each, what places now, then sets with a model to download, then sets without one", () => {
+  it("lists everything a builder can place before anything it can't, and within each, exact matches above partial ones, and within those, what places now before sets with a model to download", () => {
     const rows = rankedRows({
       items: [
         { row: item("omr:7936-1"), quality: "exact" },
         { row: item("ldraw:3811"), quality: "fuzzy" },
       ],
       unplaceable: [],
-      parts: [part("3470", "exact"), part("2435", "prefix")],
+      parts: [part("3470", "exact"), part("2435", "prefix"), part("30102", "exact", true)],
       sets: [
         set("1000-1", false, "exact"),
         set("2150-1", true, "exact"),
         set("3000-1", true, "prefix"),
+        set("5000-1", false, "fuzzy"),
       ],
     });
 
@@ -53,10 +63,12 @@ describe("one ranked catalog list", () => {
       "item:omr:7936-1",
       "part:3470",
       "set:2150-1",
-      "set:1000-1",
       "part:2435",
       "set:3000-1",
       "item:ldraw:3811",
+      "part:30102",
+      "set:1000-1",
+      "set:5000-1",
     ]);
   });
 });
