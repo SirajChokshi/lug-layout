@@ -4406,7 +4406,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   surfaceAtPointer(out: Float64Array): boolean {
-    if (!this.aimKept(this.pointerNdcX, this.pointerNdcY)) {
+    if (
+      !(
+        this.keptAim &&
+        this.aimStillKept() &&
+        this.pointerNdcX === this.keptAimNdcX &&
+        this.pointerNdcY === this.keptAimNdcY
+      )
+    ) {
       return this.surfaceAt(this.pointerNdcX, this.pointerNdcY, out);
     }
     const ray = this.keptAimRay;
@@ -6505,7 +6512,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragStart(ndcX: number, ndcY: number): boolean {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     this.cancelFill();
     this.fillTool?.end();
     if (noteToolOf(this.state.mode) !== null) return this.noteDragStart(ndcX, ndcY);
@@ -6540,7 +6553,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragMove(ndcX: number, ndcY: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     if (this.railDragging) return;
     if (noteToolOf(this.state.mode) !== null) {
       const pointer = this.notePointer(ndcX, ndcY);
@@ -6570,7 +6589,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     if (this.railDragging) {
       this.railDragging = false;
       this.click(ndcX, ndcY, eventTimeMs);
@@ -7231,26 +7256,16 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private followPointer(ndcX: number, ndcY: number): void {
-    if (this.aimStillKept() && (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)) {
-      this.keptAim = false;
-    }
-  }
-
-  private aimKept(ndcX: number, ndcY: number): boolean {
-    return this.aimStillKept() && ndcX === this.keptAimNdcX && ndcY === this.keptAimNdcY;
-  }
-
-  private rayAt(ndcX: number, ndcY: number, out: Float64Array): void {
-    if (this.aimKept(ndcX, ndcY)) out.set(this.keptAimRay);
-    else this.backend.rayThrough(ndcX, ndcY, out);
-  }
-
   private groundHit(ndcX: number, ndcY: number): boolean {
     this.pointerNdcX = ndcX;
     this.pointerNdcY = ndcY;
     const drawing = this.drawingTrack();
-    if (this.aimKept(ndcX, ndcY)) {
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      ndcX === this.keptAimNdcX &&
+      ndcY === this.keptAimNdcY
+    ) {
       const ray = this.keptAimRay;
       const planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
       this.ray.set(ray);
@@ -8138,7 +8153,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private castSideRay(px: number): boolean {
-    if (this.aimKept(this.pointerNdcX, this.pointerNdcY)) {
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      this.pointerNdcX === this.keptAimNdcX &&
+      this.pointerNdcY === this.keptAimNdcY
+    ) {
       const track = px === TRACK_END_PICK_PX;
       const at = track ? 6 : 0;
       for (let i = 0; i < 6; i++) this.sideRay[i] = this.keptAimSideRays[at + i] ?? 0;
@@ -8883,7 +8903,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   pointerMove(ndcX: number, ndcY: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     this.hovering = this.groundHit(ndcX, ndcY);
     this.aimed();
   }
@@ -9388,7 +9414,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     this.clickWith(
       () => this.groundHit(ndcX, ndcY),
       () => this.pickAt(ndcX, ndcY, true),
@@ -9693,7 +9725,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   toggleSelected(ndcX: number, ndcY: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     if (this.state.mode !== "select" || this.gesture) return;
     const picked = this.pickAt(ndcX, ndcY);
     if (!picked) return;
@@ -9707,7 +9745,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     if (this.state.mode !== "select" || this.gesture) return false;
     const picked = this.pickAt(ndcX, ndcY);
     if (picked?.kind !== "track") return false;
@@ -9849,7 +9893,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private pickAt(ndcX: number, ndcY: number, drill = false): SelectionMember | null {
-    this.rayAt(ndcX, ndcY, this.ray);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      ndcX === this.keptAimNdcX &&
+      ndcY === this.keptAimNdcY
+    )
+      this.ray.set(this.keptAimRay);
+    else this.backend.rayThrough(ndcX, ndcY, this.ray);
     return this.pickOnRay(this.ray, this.clickHit, drill) ? this.clickHit.member() : null;
   }
 
@@ -11486,7 +11537,13 @@ export class Editor implements IEditor, IEditedWorld {
     const x = this.hitX;
     const z = this.hitZ;
     const widthPx = this.canvas?.clientWidth ?? 0;
-    if (widthPx > 0 && this.aimKept(ndcX, ndcY)) {
+    if (
+      widthPx > 0 &&
+      this.keptAim &&
+      this.aimStillKept() &&
+      ndcX === this.keptAimNdcX &&
+      ndcY === this.keptAimNdcY
+    ) {
       const reach = this.screenReachLdu(TRACK_END_PICK_PX, this.keptAimPlaneY);
       return Math.max(STUD_LDU, (reach * HANDLE_TOLERANCE_PX) / TRACK_END_PICK_PX);
     }
@@ -12814,7 +12871,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
@@ -12862,7 +12925,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdTrain(train: ConsistHandle, ndcX: number, ndcY: number): void {
-    this.rayAt(ndcX, ndcY, this.ray);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      ndcX === this.keptAimNdcX &&
+      ndcY === this.keptAimNdcY
+    )
+      this.ray.set(this.keptAimRay);
+    else this.backend.rayThrough(ndcX, ndcY, this.ray);
     const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
     const standing = this.railYard.seatOf(train);
     const turned =
@@ -12874,7 +12944,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private aimHeldTrain(held: HeldTrain): RailAim {
-    this.rayAt(held.ndcX, held.ndcY, this.ray);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      held.ndcX === this.keptAimNdcX &&
+      held.ndcY === this.keptAimNdcY
+    )
+      this.ray.set(this.keptAimRay);
+    else this.backend.rayThrough(held.ndcX, held.ndcY, this.ray);
     const label = this.trainLabelOf(held.train.pose);
     const aim = this.clearedRailAim(
       this.railYard.aimStanding(held.train, this.ray, held.reversed),
@@ -12954,7 +13031,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragMove(ndcX: number, ndcY: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     const gesture = this.gesture;
     if (!gesture) return;
     if (gesture.kind === "box") {
@@ -12969,7 +13052,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.followPointer(ndcX, ndcY);
+    if (
+      this.keptAim &&
+      this.aimStillKept() &&
+      (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)
+    ) {
+      this.keptAim = false;
+    }
     const gesture = this.gesture;
     if (!gesture || gesture.kind === "paste") return;
     if (gesture.kind === "box") {
