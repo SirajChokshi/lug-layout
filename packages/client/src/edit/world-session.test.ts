@@ -4454,6 +4454,31 @@ describe("floor-plan underlay", () => {
     });
   });
 
+  it("warns that a world holding only a floor plan is unsaved when this browser can't store it", async () => {
+    const source = await sessionOnIndexedDb();
+    const archive = hallArchive(source.repository, [{ ...HALL, sha256: HALL_SHA256 }]);
+    const { session, underlay } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        new Proxy(stored, {
+          get(target, key, receiver) {
+            if (key === "list") {
+              return async () => {
+                throw new Error("storage is off");
+              };
+            }
+            const value: unknown = Reflect.get(target, key, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+    expect(session.view().storageError).not.toBeNull();
+    expect(await session.importWorld(archive)).toBe(true);
+    expect({ image: underlay.view()?.record.image, unsaved: session.view().unsavedEdits }).toEqual({
+      image: HALL_SHA256,
+      unsaved: true,
+    });
+  });
+
   it("refuses an image that isn't PNG or JPEG, and an archive whose underlay image is missing", async () => {
     const { session, repository, underlay } = await sessionOnIndexedDb();
     const gif = { name: "plan.gif", bytes: new TextEncoder().encode("GIF89a") };

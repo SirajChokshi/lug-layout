@@ -1929,7 +1929,12 @@ export class WorldSession implements IWorldSession {
   private unstoredContent(): boolean {
     if (this.state.storageError === null) return false;
     const { world, notes } = this.editedWorld().contents();
-    return world.size > 0 || notes.length > 0 || this.plans.regions.length > 0;
+    return (
+      world.size > 0 ||
+      notes.length > 0 ||
+      this.plans.regions.length > 0 ||
+      (this.current?.underlay ?? null) !== null
+    );
   }
 
   private setWorldView(current: OpenWorld, patch: Partial<WorldFileView>): void {
