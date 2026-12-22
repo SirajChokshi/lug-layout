@@ -56,14 +56,39 @@ function heldByTable(
   return held;
 }
 
-function clearOf(fitted: LduRect, held: LduRect, blocker: LduRect): LduRect | null {
+function spansMeet(aMin: number, aMax: number, bMin: number, bMax: number): boolean {
+  return aMin < bMax && bMin < aMax;
+}
+
+function stoppedAt(fitted: LduRect, surface: LduRect, blocks: ReadonlyArray<LduRect>): LduRect {
+  let minX = fitted.minX;
+  let minZ = fitted.minZ;
+  let maxX = fitted.maxX;
+  let maxZ = fitted.maxZ;
+  for (const block of blocks) {
+    const acrossX = spansMeet(block.minZ, block.maxZ, fitted.minZ, fitted.maxZ);
+    const acrossZ = spansMeet(block.minX, block.maxX, fitted.minX, fitted.maxX);
+    if (acrossX && block.minX >= surface.maxX) maxX = Math.min(maxX, block.minX);
+    if (acrossX && block.maxX <= surface.minX) minX = Math.max(minX, block.maxX);
+    if (acrossZ && block.minZ >= surface.maxZ) maxZ = Math.min(maxZ, block.minZ);
+    if (acrossZ && block.maxZ <= surface.minZ) minZ = Math.max(minZ, block.maxZ);
+  }
+  return { minX, minZ, maxX, maxZ };
+}
+
+function clearOf(
+  fitted: LduRect,
+  held: LduRect,
+  surface: LduRect,
+  blocker: LduRect,
+): LduRect | null {
   if (sharedArea(fitted, blocker) === 0) return fitted;
   const cuts: LduRect[] = [
     { ...fitted, maxX: blocker.minX },
     { ...fitted, minX: blocker.maxX },
     { ...fitted, maxZ: blocker.minZ },
     { ...fitted, minZ: blocker.maxZ },
-  ].filter((cut) => cut.maxX > cut.minX && cut.maxZ > cut.minZ);
+  ].filter((cut) => sharedArea(cut, surface) > 0);
   return cuts.reduce<LduRect | null>((best, cut) => {
     if (best === null) return cut;
     const kept = sharedArea(cut, held) - sharedArea(best, held);
@@ -71,20 +96,64 @@ function clearOf(fitted: LduRect, held: LduRect, blocker: LduRect): LduRect | nu
   }, null);
 }
 
+function covered(box: LduRect, rooms: ReadonlyArray<LduRect>): boolean {
+  const inside = rooms.filter((room) => sharedArea(room, box) > 0);
+  const xs = [...new Set([box.minX, box.maxX, ...inside.flatMap((r) => [r.minX, r.maxX])])]
+    .filter((x) => x >= box.minX && x <= box.maxX)
+    .toSorted((a, b) => a - b);
+  const zs = [...new Set([box.minZ, box.maxZ, ...inside.flatMap((r) => [r.minZ, r.maxZ])])]
+    .filter((z) => z >= box.minZ && z <= box.maxZ)
+    .toSorted((a, b) => a - b);
+  for (let i = 0; i + 1 < xs.length; i++) {
+    for (let j = 0; j + 1 < zs.length; j++) {
+      const x = ((xs[i] ?? 0) + (xs[i + 1] ?? 0)) / 2;
+      const z = ((zs[j] ?? 0) + (zs[j + 1] ?? 0)) / 2;
+      if (!inside.some((r) => r.minX <= x && x <= r.maxX && r.minZ <= z && z <= r.maxZ)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function insideRooms(fitted: LduRect, surface: LduRect, rooms: ReadonlyArray<LduRect>): LduRect {
+  if (rooms.length === 0 || covered(fitted, rooms)) return fitted;
+  let room: LduRect | null = null;
+  let most = 0;
+  for (const candidate of rooms) {
+    const shared = sharedArea(candidate, surface);
+    if (shared > most) {
+      room = candidate;
+      most = shared;
+    }
+  }
+  if (room === null) return fitted;
+  return {
+    minX: Math.max(fitted.minX, room.minX),
+    minZ: Math.max(fitted.minZ, room.minZ),
+    maxX: Math.min(fitted.maxX, room.maxX),
+    maxZ: Math.min(fitted.maxZ, room.maxZ),
+  };
+}
+
 function tableAroundItsModels(
   table: TableTop,
   held: LduRect | undefined,
-  tables: ReadonlyArray<TableTop>,
+  floor: FitFloor,
 ): LduRect | null {
   if (table.typeId !== undefined || held === undefined) return null;
-  let fitted = guideGridAround(held);
-  for (const other of tables) {
-    if (other.id === table.id) continue;
-    const cleared = clearOf(fitted, held, other.surface);
+  const { surface } = table;
+  const blocks = [
+    ...floor.tables.filter((other) => other.id !== table.id).map((other) => other.surface),
+    ...floor.obstacles,
+  ];
+  let fitted = stoppedAt(insideRooms(guideGridAround(held), surface, floor.rooms), surface, blocks);
+  for (const block of blocks) {
+    const cleared = clearOf(fitted, held, surface, block);
     if (cleared === null) return null;
     fitted = cleared;
   }
-  const { surface } = table;
+  if (sharedArea(fitted, surface) === 0) return null;
   return fitted.minX === surface.minX &&
     fitted.minZ === surface.minZ &&
     fitted.maxX === surface.maxX &&
@@ -93,13 +162,20 @@ function tableAroundItsModels(
     : fitted;
 }
 
+export interface FitFloor {
+  readonly tables: ReadonlyArray<TableTop>;
+  readonly obstacles: ReadonlyArray<LduRect>;
+  readonly rooms: ReadonlyArray<LduRect>;
+}
+
 export function tablesAroundTheirModels(
   view: PlanPlacementsView,
-  tables: ReadonlyArray<TableTop>,
+  floor: FitFloor,
 ): ReadonlyMap<string, LduRect | null> {
+  const { tables } = floor;
   const held = heldByTable(view, tables);
   return new Map(
-    tables.map((table) => [table.id, tableAroundItsModels(table, held.get(table.id), tables)]),
+    tables.map((table) => [table.id, tableAroundItsModels(table, held.get(table.id), floor)]),
   );
 }
 

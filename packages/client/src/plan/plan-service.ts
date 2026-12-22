@@ -447,6 +447,13 @@ function withPlacedTable(
   };
 }
 
+function tableBlocks(plan: PlanRegion): LduRect[] {
+  const { obstacles, aisles } = plan.footprint;
+  return [...obstacles.filter((obstacle) => !isMarker(obstacle)), ...aisles].map((area) =>
+    mmRectInWorld(plan, area.rect),
+  );
+}
+
 function withTurnedTable(plan: PlanRegion, tableId: string): PlanRegion {
   const tables = plan.footprint.tables.map((t) => (t.id === tableId ? turnedTable(t) : t));
   const turned = tables.find((t) => t.id === tableId);
@@ -1352,8 +1359,15 @@ export class PlanService implements IPlanService {
   fittedTable(planId: string, tableId: string): LduRect | null {
     if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
     if (this.fits?.changes !== this.changes) {
-      const tables = this.tableRegions().flatMap((region) => region.tables);
-      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, tables) };
+      const regions = this.tableRegions();
+      const floor = {
+        tables: regions.flatMap((region) => region.tables),
+        obstacles: regions.flatMap((region) => tableBlocks(region.region)),
+        rooms: regions.flatMap((region) =>
+          region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
+        ),
+      };
+      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, floor) };
     }
     return this.fits.fitted.get(tableId) ?? null;
   }
