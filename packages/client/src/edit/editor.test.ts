@@ -20080,6 +20080,8 @@ const FOUR_PLATES_REFILLED = [
   "ldraw:4187@2 320,-240 y0",
   "ldraw:4187@2 560,320 y0",
 ];
+const TAN_BASEPLATE = "ldraw:3811@19";
+const GROUPED_TRACK_X = 3800;
 const FOUR_PLATES_OFFER = "Magnetic · 0° · Click replaces 4 plates and lays 12 plates around it";
 
 async function myModuleOverFourPlates() {
@@ -20317,6 +20319,81 @@ it("my own module on its own baseplate, held in a corner of a table plate, repla
     ].toSorted(),
     undoDepth: depth + 1,
     undone: table,
+  });
+}, 120_000);
+
+it("my own module held across a green and a tan table plate replaces both and lays no plates around it, as the plates it would lay take one colour, and one undo puts both back", async () => {
+  const { editor, backend, frame, catalog } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
+  await loadCatalogItem(catalog, TAN_BASEPLATE);
+  const place = placer(editor, backend);
+  await place(BASEPLATE, -320, -320);
+  await place(TAN_BASEPLATE, 320, -320);
+  const table = posesOf(editor);
+  await chosen(editor, module);
+  backend.aim(0, -160);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const hint = shownHint(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  const placed = posesOf(editor);
+  editor.undo(0);
+
+  expect({
+    pose: hover?.placement?.pose,
+    refills: hover?.placement?.refills,
+    hint,
+    placed,
+    undone: posesOf(editor),
+  }).toEqual({
+    pose: { x: 0, z: -160, yPlates: 0, rot: 0 },
+    refills: undefined,
+    hint: "Magnetic · 0° · Click replaces 2 plates",
+    placed: [`${module} 0,-160 y0`],
+    undone: table,
+  });
+}, 120_000);
+
+it("my own module moved onto a table plate's corner together with laid track replaces the plate and lays no plates around it, as only a model moved alone has them laid", async () => {
+  const { editor, backend, frame, module, place, hintAtCentre } = await myModuleOverFourPlates();
+  await hintAtCentre();
+  await place(module, MODULE_AWAY_X, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [GROUPED_TRACK_X, 0], [GROUPED_TRACK_X + 320, 0]);
+  const laid = editor.dump().laidTrack.length;
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(GROUPED_TRACK_X + 80, 0);
+  editor.toggleSelected(0, 0);
+  const members = editor.snapshot().selection?.members.length;
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(160, 160);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "move" ? gesture.placement : null;
+  editor.selectDragEnd(0, 0, 0);
+  const placed = posesOf(editor).filter((pose) => !pose.startsWith(BASEPLATE));
+
+  expect({
+    laid: laid > 0,
+    members,
+    lifts: held?.lifts.length,
+    refills: held?.refills,
+    placed,
+  }).toEqual({
+    laid: true,
+    members: 2,
+    lifts: 1,
+    refills: undefined,
+    placed: [`${module} 160,160 y0`],
   });
 }, 120_000);
 
@@ -22010,6 +22087,7 @@ it("my own MILS straight without its pins, held flush beside a placed copy so it
 }, 120_000);
 
 const MY_ONE_PLATE_FILE = "my-white-plate.ldr";
+const MY_ROAD_MODULE_FILE = "my-road-module.ldr";
 
 async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) {
   const { editor, backend, frame } = await startImportingEditor();
@@ -22047,6 +22125,24 @@ it.each([
         new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
       ),
     hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+  },
+  {
+    name: "my own road module, a 44336 road plate with a brick at two corners, in an .ldr,",
+    hold: (editor: IEditor) =>
+      importUserFile(
+        editor,
+        MY_ROAD_MODULE_FILE,
+        userRoadFile(MY_ROAD_MODULE_FILE, [
+          "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+          "1 15 -260 -24 -260 1 0 0 0 1 0 0 0 1 3001.dat",
+          "1 4 260 -24 260 1 0 0 0 1 0 0 0 1 3001.dat",
+        ]),
+      ),
+    hint: {
+      tone: "caution",
+      detail:
+        "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+    },
   },
 ])(
   "$name held exactly over a filled table's 3811 lifts that plate, its own underside covering all of it, and the click swaps it in with one undo step",
