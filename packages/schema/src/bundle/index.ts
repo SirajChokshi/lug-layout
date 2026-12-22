@@ -725,6 +725,7 @@ export type ModelErratum = v.InferOutput<typeof ModelErratum>;
 
 export const PinnedOmrErrataFile = v.strictObject({
   files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
 });
 export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
 

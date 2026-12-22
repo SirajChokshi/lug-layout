@@ -87,7 +87,6 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
-  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -2080,7 +2079,6 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 

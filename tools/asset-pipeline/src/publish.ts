@@ -233,10 +233,12 @@ export function attachRealSetInputs(directory: string, realSetInputs: unknown): 
 
 export async function attachOmrErrata(directory: string, errata: OmrErrata): Promise<void> {
   const files: Record<string, ModelErratum[]> = {};
-  for (const { sha256: pinned, line, from, to, evidence } of errata.errata) {
+  const models: Record<string, string> = {};
+  for (const { sha256: pinned, model, line, from, to, evidence } of errata.errata) {
     (files[pinned] ??= []).push({ line, from, to, summary: evidence.summary });
+    models[pinned] = model;
   }
-  const pinnedFiles: v.InferOutput<typeof PinnedOmrErrataFile> = { files };
+  const pinnedFiles: v.InferOutput<typeof PinnedOmrErrataFile> = { files, models };
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);

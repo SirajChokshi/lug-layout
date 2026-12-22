@@ -295,8 +295,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   declareOutsideParts,
-  declarePinnedSetParts,
-  PINNED_SET_OUTSIDE_PARTS,
+  UNCORRECTED_SET_OUTSIDE_PARTS,
   servedConnectors,
   type OutsidePart,
   wholeLibraryImporter,
@@ -2407,6 +2406,49 @@ it("credits every imported file a world archive or plan file carries, with the l
       "a plan file holds the plan's models, track, print sheets and event, so it leaves out the train 10017-1 Hopper Wagon + 1; export the world (.brr.zip) to keep everything",
   });
 }, 480_000);
+
+it("credits an imported pinned set's file as Modified from OMR in the exported world, and leaves a builder's copy one byte different unmarked", async () => {
+  const station = "2150-1";
+  const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+  const copy = new TextEncoder().encode(
+    new TextDecoder().decode(pinned).replace("\n0 main", "\n0 maim"),
+  );
+  const { editor, backend, container } = await startImportingEditor(
+    undefined,
+    [station],
+    undefined,
+    [{ file: "my-train-station.mpd", part: "ldraw:73435" }],
+  );
+  const official = await importUserFile(editor, `${station}.mpd`, pinned);
+  const own = await importUserFile(editor, "my-train-station.mpd", copy);
+  const place = placer(editor, backend);
+  await place(official, 4000, 2000);
+  await place(own, 4000, 6000);
+  editor.chooseItem(null);
+  const world = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  const imported = world.ok ? credited(world.value.credits).imported : [];
+  const marked = (name: string) => {
+    const start = imported.findIndex((line) => line.startsWith(`  ${name} (sha256 `));
+    const end = imported.findIndex((line, i) => i > start && /^ {2}\S/u.test(line));
+    return imported
+      .slice(start, end < 0 ? undefined : end)
+      .filter((line) => line.startsWith("    Modified from OMR, line "))
+      .map((line) => Number(/^ {4}Modified from OMR, line (\d+):/u.exec(line)?.[1]));
+  };
+  const errata = JSON.parse(
+    await readFile(
+      new URL("../../../../tools/asset-pipeline/omr-errata.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { errata: ReadonlyArray<{ model: string; line: number }> };
+
+  expect({ official: marked(`${station}.mpd`), own: marked("my-train-station.mpd") }).toEqual({
+    official: errata.errata.filter((erratum) => erratum.model === station).map((e) => e.line),
+    own: [],
+  });
+}, 240_000);
 
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
@@ -6731,11 +6773,14 @@ function differencesFromSet(
   return differences;
 }
 
-async function ownImportOfPinnedSet(set: string) {
-  declarePinnedSetParts(set);
+async function ownImportOfPinnedSet(set: string, edit?: (text: string) => string) {
   const { editor, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
-  const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
-  const own = await importUserFile(editor, `${set}.mpd`, bytes);
+  const pinned = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
+  const bytes =
+    edit === undefined ? pinned : new TextEncoder().encode(edit(new TextDecoder().decode(pinned)));
+  const file = edit === undefined ? `${set}.mpd` : `my-${set}.mpd`;
+  if (edit !== undefined) declareOutsideParts(file, UNCORRECTED_SET_OUTSIDE_PARTS[set] ?? []);
+  const own = await importUserFile(editor, file, bytes);
   await loadCatalogItem(catalog, `omr:${set}`);
   const user = await catalog.load(catalog.itemRefId(own) ?? -1);
   const copy = await catalog.load(catalog.itemRefId(`omr:${set}`) ?? -1);
@@ -6805,7 +6850,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
   it.each(["2150-1", "10264-1"])(
     "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
     async (set) => {
-      declarePinnedSetParts(set);
       const pinned = servingPinnedOmrFiles();
       try {
         const repository = new MemoryRepository();
@@ -6878,7 +6922,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
 
   it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
     const set = "10218-1";
-    declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
       const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
@@ -6930,7 +6973,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
     const set = "10264-1";
-    declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
       const { editor, backend, catalog } = await startEditor(
@@ -7039,7 +7081,6 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startSeatingEditor(repository);
   const catalog = container.get(PLACEABLE_CATALOG);
-  declarePinnedSetParts("2150-1");
   const station = await importUserFile(
     editor,
     "2150-1.mpd",
@@ -7266,7 +7307,6 @@ it("seats a pin connector picked on its own seat from a palette set's corrected 
     "my-pin-connector.ldr",
     encoder.encode(MY_PIN_CONNECTOR),
   );
-  declarePinnedSetParts(GARAGE);
   const garage = await importUserFile(
     editor,
     `${GARAGE}.mpd`,
@@ -7307,7 +7347,6 @@ it("places a minifig of 10218-1 picked on its own seat from the set's corrected 
         .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     },
   );
-  declarePinnedSetParts(set);
   const pinned = await importUserFile(
     editor,
     `${set}.mpd`,
@@ -7371,12 +7410,20 @@ it("names a piece picked on its own seat from a user's kit by its label, never i
 }, 180_000);
 
 describe("a user's own import of a palette set's pinned file", () => {
-  it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
+  it("imports the identical bytes of 2150-1's pinned file with the set's recorded errata, so it matches the set's copy, and leaves a copy one byte different as printed, its 3020 at line 57 half a stud west of where the set's copy puts it", async () => {
     const { own, differences } = await ownImportOfPinnedSet("2150-1");
+    const edited = await ownImportOfPinnedSet("2150-1", (text) =>
+      text.replace("\n0 main", "\n0 maim"),
+    );
 
-    expect({ own, differences: [...differences] }).toEqual({
+    expect({
+      own,
+      differences: [...differences],
+      edited: [...edited.differences],
+    }).toEqual({
       own: expect.stringMatching(/^import:[0-9a-f]{64}$/u),
-      differences: [
+      differences: [],
+      edited: [
         [50, "ldraw:3020 in 7 moved by -10, 0, 0"],
         [160, "ldraw:73435 in 15 where the set has ldraw:73194c01 in 15"],
         [482, "ldraw:3855b in 0 where the set has ldraw:3855b in 47"],
@@ -7384,22 +7431,10 @@ describe("a user's own import of a palette set's pinned file", () => {
     });
   }, 480_000);
 
-  it("imports the identical bytes of 10264-1's pinned file as the user's own file, identified by the one rule the set's record was made with, so every part lands where the set's copy puts it, instance 541 at x -26 and z 16 for its printed -26.015 and 16.01, with none of the set's recorded errata", async () => {
+  it("imports the identical bytes of 10264-1's pinned file with the set's recorded errata, identified by the one rule the set's record was made with, so every part lands where the set's copy puts it, instance 541 at x -26 and z 16 for its printed -26.015 and 16.01", async () => {
     const { differences } = await ownImportOfPinnedSet("10264-1");
-    const moved = [...differences.values()].filter((difference) => / moved by /u.test(difference));
 
-    expect({
-      instance541: differences.get(541),
-      errata: [318, 319, 321, 322].map((at) => differences.get(at)),
-      moved,
-    }).toEqual({
-      instance541: undefined,
-      errata: Array.from(
-        { length: 4 },
-        () => "ldraw:11253 in 80 where the set has ldraw:11253 in 179",
-      ),
-      moved: [],
-    });
+    expect([...differences]).toEqual([]);
   }, 480_000);
 });
 
@@ -11864,7 +11899,7 @@ function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string) {
     ]);
 }
 
-it("gives a builder's copy of a pinned set's file, one byte different, the same never-produced issues as the pinned file: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
+it("clears the never-produced pairs of a pinned set's file with its recorded errata and keeps them on a builder's copy one byte different: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and only the pinned file is named in the Real set row", async () => {
   const station = "2150-1";
   const official = await pinnedOmrModel(`${station}.mpd`);
   const copy = official.replace("\n0 main", "\n0 maim");
@@ -11883,11 +11918,10 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     rect: { x: 0, z: 0, width: 4000, depth: 4000 },
     heightMm: 750,
   });
-  declarePinnedSetParts(station);
   const pinned = await importUserFile(editor, `${station}.mpd`, bytes);
   const own = await importUserFile(
     editor,
-    declareOutsideParts("my-train-station.mpd", PINNED_SET_OUTSIDE_PARTS[station] ?? []),
+    declareOutsideParts("my-train-station.mpd", UNCORRECTED_SET_OUTSIDE_PARTS[station] ?? []),
     new TextEncoder().encode(copy),
   );
   const place = placer(editor, backend);
@@ -11895,13 +11929,7 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
   await place(own, 4000, 6000);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
   const issues = plans.issues(planId);
-  const sameIssues = [
-    [
-      "realElements",
-      "error",
-      true,
-      "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
-    ],
+  const sharedIssues = [
     [
       "realElements",
       "warning",
@@ -11923,8 +11951,16 @@ it("gives a builder's copy of a pinned set's file, one byte different, the same 
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
-    pinned: sameIssues,
-    own: sameIssues,
+    pinned: sharedIssues,
+    own: [
+      [
+        "realElements",
+        "error",
+        true,
+        "uses 2 part and colour pairs that were never produced: 3855b in Black ×1; 73435 in White ×1.",
+      ],
+      ...sharedIssues,
+    ],
     realSets: "2150-1 Train Station (1996) at stud 200, 100: 36 pieces aren't in set 2150-1",
   });
 }, 240_000);
@@ -40882,7 +40918,6 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
-      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
