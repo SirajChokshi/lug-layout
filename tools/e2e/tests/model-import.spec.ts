@@ -601,6 +601,7 @@ const FRACTION_YARD = new URL(
   import.meta.url,
 );
 const FRACTION_YARD_PIECES = 5;
+const FRACTION_YARD_OFFSETS = ["shed.ldr by 0.5 LDU in x", "sign.ldr by 0.4375 LDU in z"];
 
 test("a user's layout pieces authored between whole LDU are all placed and stay placed after the world reopens", async ({
   page,
@@ -613,6 +614,7 @@ test("a user's layout pieces authored between whole LDU are all placed and stay 
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).not.toContain("Left out");
+  for (const offset of FRACTION_YARD_OFFSETS) expect(held.text).toContain(offset);
   await editor.zoom(400);
   await editor.clickAt(ORIGIN);
   await editor.escape();
@@ -623,6 +625,10 @@ test("a user's layout pieces authored between whole LDU are all placed and stay 
   await editor.reload();
   await expect.poll(async () => (await editor.poses()).length).toBe(FRACTION_YARD_PIECES);
   expect(await editor.poses()).toEqual(placed);
+  await openWorldSection(page);
+  const reopened = page.locator(".model-import");
+  await expect(reopened).toContainText("Kept as authored, off the stud grid");
+  for (const offset of FRACTION_YARD_OFFSETS) await expect(reopened).toContainText(offset);
 });
 
 test("track far from an imported layout's centre is identified from its double-precision transforms, and a piece a tenth of an LDU off, which the identification leaves as authored, is not", async ({
