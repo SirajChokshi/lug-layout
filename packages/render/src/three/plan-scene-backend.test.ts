@@ -23,7 +23,13 @@ import {
 } from "../plan-scene.ts";
 import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
-import { VIEW_FLOATS, VIEW_PLAN_HALF_HEIGHT, writePerspectiveView } from "../scene-backend.ts";
+import {
+  STUD_OF_UNOWNED_PART,
+  VIEW_FLOATS,
+  VIEW_PLAN_HALF_HEIGHT,
+  writePerspectiveView,
+} from "../scene-backend.ts";
+import { StudMesh } from "./stud-mesh.ts";
 import {
   DisposeWatch,
   drawState,
@@ -847,6 +853,60 @@ describe("the plan scene", () => {
       missingOne: { drawsHeld: false, visible: false },
       allDrawn: { drawsHeld: true, visible: true },
     });
+  });
+
+  it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    const chunk = chunkWithStuds(0, UPRIGHT);
+    backend.setChunk(7, {
+      ...chunk,
+      studOwners: Uint32Array.of((STUD_OF_UNOWNED_PART | 0) >>> 0),
+    });
+    const studBases = () => {
+      const bases: number[] = [];
+      for (const row of backend["chunks"].get(7)?.meshes ?? []) {
+        if (!(row instanceof StudMesh)) continue;
+        const basis = row.studBasisAndColorIndex.array;
+        for (let i = 0; i < row.near.instanceCount; i++) {
+          const index = (basis[i] ?? 0) & 0xffff;
+          const columns = backend["studBases"].columns;
+          bases.push(columns.subarray(index * 12, index * 12 + 12).some((v) => v !== 0) ? 1 : 0);
+        }
+      }
+      return bases;
+    };
+    const waiting = studBases();
+    backend.settleMissingMesh(0, "detailed");
+    const settled = studBases();
+    expect({ waiting, settled }).toEqual({ waiting: [0], settled: [1] });
+  });
+
+  it("hides a laid part's studs again when its area moves to a tier whose far mesh is still loading", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.setFarStuds([studPrimitive()]);
+    backend.forceTier("near");
+    backend.expectMesh(0, "far");
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, UPRIGHT),
+      studOwners: Uint32Array.of((STUD_OF_UNOWNED_PART | 0) >>> 0),
+    });
+    const studShown = () => {
+      const row = backend["chunks"].get(7)?.meshes.find((mesh) => mesh instanceof StudMesh);
+      if (!(row instanceof StudMesh)) return null;
+      const index = (row.studBasisAndColorIndex.array[0] ?? 0) & 0xffff;
+      return backend["studBases"].columns
+        .subarray(index * 12, index * 12 + 12)
+        .some((v) => v !== 0);
+    };
+    const near = studShown();
+    backend.forceTier("far");
+    const far = studShown();
+    backend.forceTier("near");
+    const back = studShown();
+    expect({ near, far, back }).toEqual({ near: true, far: false, back: true });
   });
 
   it("stands in a laid part's glyph until that part's mesh arrives", () => {

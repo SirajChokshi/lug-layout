@@ -381,6 +381,8 @@ class PlanBatch {
   standInWaits = false;
   standInShown = 0;
   readonly standInLayers: StandInLayer[] = [];
+  indexedOwners: ReadonlyArray<number> = [];
+  indexedParts: ReadonlyArray<number> = [];
 
   constructor(
     readonly key: number,
@@ -880,23 +882,43 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.waitingBatches.push(batch);
   }
 
+  private unindexStandIns(batch: PlanBatch): void {
+    for (const owner of batch.indexedOwners) {
+      if (this.ownerStandIns.get(owner) === batch) this.ownerStandIns.delete(owner);
+    }
+    for (const part of batch.indexedParts) {
+      const batches = this.partStandIns.get(part);
+      batches?.delete(batch);
+      if (batches?.size === 0) this.partStandIns.delete(part);
+    }
+    batch.indexedOwners = [];
+    batch.indexedParts = [];
+  }
+
   private indexStandIns(batch: PlanBatch): void {
+    this.unindexStandIns(batch);
+    const owners = new Set<number>();
+    const parts = new Set<number>();
     for (const instances of batch.placements.values()) {
       for (let i = 0; i < instances.count; i++) {
         const owner = instances.owner[i] ?? 0;
-        if (owner !== 0) this.ownerStandIns.set(owner, batch);
-        const end = instances.partStarts[i + 1] ?? 0;
-        for (let k = instances.partStarts[i] ?? 0; k < end; k++) {
-          this.addPartStandIn(instances.parts[k] ?? 0, batch);
+        if (owner !== 0) {
+          this.ownerStandIns.set(owner, batch);
+          owners.add(owner);
         }
+        const end = instances.partStarts[i + 1] ?? 0;
+        for (let k = instances.partStarts[i] ?? 0; k < end; k++) parts.add(instances.parts[k] ?? 0);
       }
     }
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
         const part = page.shape[n] ?? 0;
-        if (this.partSprites[part]) this.addPartStandIn(part, batch);
+        if (this.partSprites[part]) parts.add(part);
       }
     }
+    for (const part of parts) this.addPartStandIn(part, batch);
+    batch.indexedOwners = [...owners];
+    batch.indexedParts = [...parts];
   }
 
   private addPartStandIn(part: number, batch: PlanBatch): void {
@@ -933,6 +955,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     batch.standInLayers.length = 0;
     batch.standInShown = 0;
     if (batch.empty) {
+      this.unindexStandIns(batch);
       this.standIns.remove(batch.standIn);
       return;
     }
@@ -1002,6 +1025,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       disposeChildren(batch.standIn);
       batch.standInLayers.length = 0;
       batch.standInShown = 0;
+      this.unindexStandIns(batch);
       this.standIns.remove(batch.standIn);
       this.batches.delete(batch.key);
       return;

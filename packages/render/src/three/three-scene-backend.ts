@@ -1829,6 +1829,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.detailedPending.size > 0 || this.farPending.size > 0;
   }
 
+  private chunkWaits(record: ChunkRecord): boolean {
+    if (this.waitingOwners.size === 0 && !this.laidPending()) return false;
+    const owners = record.page.owners;
+    for (let n = 0; n < record.page.instanceCount; n++) {
+      const owner = owners[n] ?? 0;
+      if (owner !== 0 && this.studWaits(record, owner)) return true;
+    }
+    return false;
+  }
+
   private maskStandIns(record: ChunkRecord): void {
     if (this.renderer === undefined || record.storage === null || this.meshesWait()) return;
     const page = record.page;
@@ -4315,7 +4325,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record) this.placeChunk(key, record.page);
     }
     this.rebuildKeys.length = 0;
-    for (const record of this.retieredRecords) this.maskStandIns(record);
+    for (const record of this.retieredRecords) {
+      if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
+    }
     this.retieredRecords.length = 0;
     this.settleOwners();
   }
