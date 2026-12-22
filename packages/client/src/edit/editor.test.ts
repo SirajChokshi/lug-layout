@@ -42938,6 +42938,70 @@ describe("notes on sheets", () => {
     expect(notes.map((text) => hidden.includes(text))).toEqual([false, false, false, false]);
   }, 240_000);
 
+  it("keeps a table's size labels off a legend drawn beside the table's edge, with a user's own cottage on the table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: -4000, minZ: 2000, maxX: -3000, maxZ: 3000 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(cottage, 200, 200);
+    editor.chooseItem(null);
+    const legend = annotations.add({
+      kind: "legend",
+      layer: NOTES_LAYER.id,
+      x: -860,
+      z: -80,
+      entries: [{ color: "#2e7d32", label: "S" }],
+    });
+    const pages = await setPages(container, editor, planId, "Main plan", { kind: "whole" });
+    const svg = pages.map((page) => page.svg).join("\n");
+    const card =
+      /<rect class="note legend" x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)"/u.exec(
+        svg,
+      );
+    if (!card) throw new Error("the sheet draws no legend");
+    const [left, top, width, height] = card.slice(1).map(Number) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const sizes = [
+      ...svg.matchAll(
+        /<text class="label" x="(-?[\d.]+)" y="(-?[\d.]+)" font-size="([\d.]+)"[^>]*>(64 studs · 51\.2 cm)<\/text>/gu,
+      ),
+    ].map((match) => {
+      const [x, y, size] = match.slice(1, 4).map(Number) as [number, number, number];
+      const half = ((match[4] ?? "").length * 0.6 * size) / 2;
+      const turned = match[0].includes("rotate(-90");
+      return turned
+        ? { minX: x - size * 0.8, maxX: x + size * 0.2, minY: y - half, maxY: y + half }
+        : { minX: x - half, maxX: x + half, minY: y - size * 0.8, maxY: y + size * 0.2 };
+    });
+
+    expect({
+      legend: legend.ok,
+      sizes: sizes.length,
+      overLegend: sizes.filter(
+        (box) =>
+          box.minX < left + width && left < box.maxX && box.minY < top + height && top < box.maxY,
+      ),
+    }).toEqual({ legend: true, sizes: 2, overLegend: [] });
+  }, 240_000);
+
   it("prints on a table's own setup sheet only the notes on that table, leaves a table without notes at the scale it has without them, and prints every note on the whole room's sheet, with a user's own cottage on each table", async () => {
     const { editor, backend, container } = await startEditor(
       [],

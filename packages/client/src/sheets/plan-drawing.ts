@@ -745,6 +745,7 @@ export class PlanDrawing implements IPlanDrawing {
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
     const keptClear = [
       ...this.badgeBoxes(sheet, frame, layers, markers),
+      ...this.legendBoxes(sheet, frame, layers),
       ...(layers.has("notes") ? this.boxesOf(this.noteTexts(sheet.notes, frame)) : []),
     ];
     return (window) => {
@@ -906,6 +907,17 @@ export class PlanDrawing implements IPlanDrawing {
     return items;
   }
 
+  private legendBoxes(
+    sheet: PlanSheet,
+    frame: DrawingFrame,
+    layers: ReadonlySet<SheetLayerId>,
+  ): Box[] {
+    if (!layers.has("notes")) return [];
+    return sheet.notes.flatMap((note) =>
+      note.kind === "legend" ? this.boxesOf(this.legendItems(note, frame).slice(0, 1)) : [],
+    );
+  }
+
   private noteItems(
     notes: ReadonlyArray<SheetNote>,
     frame: DrawingFrame,
@@ -944,25 +956,17 @@ export class PlanDrawing implements IPlanDrawing {
     markers: ReadonlyArray<DrawItem>,
   ): SheetLabels {
     const fitted = layers.has("notes") ? this.fittedNotes(sheet.notes, frame) : [];
+    const legends = this.legendBoxes(sheet, frame, layers);
     const dimensions = layers.has("dimensions")
       ? this.dimensionItems(
           sheet,
           frame,
-          this.badgeBoxes(sheet, frame, layers, markers),
+          [...this.badgeBoxes(sheet, frame, layers, markers), ...legends],
           null,
           this.boxesOf(fitted.flatMap((note) => note.text ?? [])),
         )
       : [];
-    const taken = [
-      ...this.boxesOf(dimensions),
-      ...(layers.has("notes")
-        ? sheet.notes.flatMap((note) =>
-            note.kind === "legend" && !note.textElsewhere
-              ? this.boxesOf(this.legendItems(note, frame).slice(0, 1))
-              : [],
-          )
-        : []),
-    ];
+    const taken = [...this.boxesOf(dimensions), ...legends];
     const written = fitted.map((note): WrittenNote => {
       if (note.text === null) return note;
       const cleared = this.clearedText(
