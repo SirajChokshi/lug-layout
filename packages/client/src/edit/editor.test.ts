@@ -28409,17 +28409,23 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
     let holding = false;
     const gate = new HeldText(
       new PerPartConnectorBundle(),
-      (path) => holding && path.includes("/connectivity-") && !path.includes("/connectivity-3811."),
+      (path) =>
+        holding &&
+        path.includes("/connectivity-") &&
+        !path.includes("/connectivity-3811.") &&
+        !path.includes("/connectivity-3857."),
     );
-    const { editor, container } = await startEditor([], gate);
+    const { editor, backend, container } = await startEditor([], gate);
     holding = true;
     const plans = container.get(PLAN_SERVICE);
     plans.drawTable({ minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU });
     await chosen(editor, BASEPLATE);
     await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
+    if (after === "undone") await placer(editor, backend)(BASEPLATE, -640, 0);
+    expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
 
     editor.fillTables(0);
-    expect(editor.snapshot().placements).toBe(0);
+    expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
     switch (after) {
       case "kept":
         break;
@@ -28434,7 +28440,7 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
         editor.redo(0);
         break;
       case "another item":
-        editor.chooseItem(null);
+        editor.chooseItem("ldraw:3857@2");
         break;
       case "another plan": {
         const other = plans.createPlan({
@@ -28461,9 +28467,14 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     const filled = editor.snapshot().placements > 0;
-    expect({ filled, reported: editor.snapshot().lastFill !== null }).toEqual({
+    expect({
+      filled,
+      reported: editor.snapshot().lastFill !== null,
+      held: editor.snapshot().activeItem,
+    }).toEqual({
       filled: after === "kept",
       reported: after === "kept",
+      held: after === "another item" ? "ldraw:3857@2" : BASEPLATE,
     });
   },
   120_000,
