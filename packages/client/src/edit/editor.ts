@@ -10941,7 +10941,20 @@ export class Editor implements IEditor, IEditedWorld {
     const armed = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     if (!armed) return null;
     const type = this.plans.tableTypes().find((t) => t.id === armed.typeId);
-    return type ? { ...armed, name: type.name, ...tableTypeSize(type, armed.turn) } : null;
+    if (!type) return null;
+    const { widthMm, depthMm } = tableTypeSize(type, armed.turn);
+    const shown = this.state.armedTable;
+    if (
+      shown !== null &&
+      shown.typeId === armed.typeId &&
+      shown.turn === armed.turn &&
+      shown.name === type.name &&
+      shown.widthMm === widthMm &&
+      shown.depthMm === depthMm
+    ) {
+      return shown;
+    }
+    return { typeId: armed.typeId, turn: armed.turn, name: type.name, widthMm, depthMm };
   }
 
   clearRulers(): void {
