@@ -849,6 +849,36 @@ describe("the plan scene", () => {
     });
   });
 
+  it("stands in a laid part's glyph until that part's mesh arrives", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.setChunk(7, chunkWithStuds(0, []));
+    const shown = () =>
+      backend.plan.standIns.children.flatMap((batch) =>
+        batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
+      ).length;
+    const waiting = backend.plan.prepareStandIns() && shown() > 0;
+    backend.setPartMeshes([
+      {
+        index: 0,
+        level: "detailed",
+        part: {
+          ...trackPart(),
+          mesh: {
+            positions: Float32Array.of(0, 0, 0, 20, 0, 0, 0, 0, 20),
+            normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
+            groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
+          },
+        },
+      },
+    ]);
+    const after = backend.plan.prepareStandIns() || shown() > 0;
+    expect({ waiting, after }).toEqual({ waiting: true, after: false });
+  });
+
   it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;

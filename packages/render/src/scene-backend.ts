@@ -85,6 +85,8 @@ export interface NeededMeshListener {
   setWaiting?(waiting: boolean): void;
 }
 
+export const STUD_OF_UNOWNED_PART = 0x80000000;
+
 export interface PartMeshUpdate {
   readonly index: number;
   readonly level: PaletteLevel;

@@ -80,6 +80,7 @@ import {
   type LdrawColor,
   type LookSettings,
   type NeededMeshListener,
+  STUD_OF_UNOWNED_PART,
   type PaletteLevel,
   type PartMeshUpdate,
   type PaletteColors,
@@ -1707,7 +1708,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private laidWaits(key: number, page: InstancePage, n: number): boolean {
     const record = this.chunks.get(key);
-    if (!record || record.page !== page || (page.owners[n] ?? 0) !== 0) return false;
+    if (!record || record.page !== page) return false;
+    const owner = page.owners[n] ?? 0;
+    if (owner !== 0) return this.waitingOwners.has(owner);
     const runs = page.partRuns;
     let low = 0;
     let high = runs.shape.length - 1;
@@ -1723,7 +1726,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const owner of this.partOwners.get(part) ?? NO_KEYS) this.dirtyOwners.add(owner);
     this.plan.partChanged(part);
     this.settleOwners();
+    this.remaskUnownedStuds(part);
     this.changed = true;
+  }
+
+  private remaskUnownedStuds(part: number): void {
+    if (this.renderer === undefined) return;
+    const wanted = (STUD_OF_UNOWNED_PART | part) >>> 0;
+    for (let i = 0; i < this.chunkList.length; i++) {
+      const record = this.chunkList[i];
+      if (!record) continue;
+      const owners = record.page.owners;
+      for (let n = record.page.partCount; n < record.page.instanceCount; n++) {
+        if (owners[n] === wanted) {
+          this.maskStandIns(record);
+          break;
+        }
+      }
+    }
   }
 
   private settleOwners(): void {
@@ -1735,7 +1755,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (waits) this.waitingOwners.add(owner);
       else this.waitingOwners.delete(owner);
       this.plan.ownerChanged(owner);
-      for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) flipped.add(key);
+      for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) {
+        flipped.add(key);
+        this.plan.chunkStandInsChanged(key);
+      }
     }
     this.dirtyOwners.clear();
     for (const key of flipped) {
@@ -1813,7 +1836,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     let anyHidden = false;
     for (let n = 0; n < page.instanceCount && !anyHidden; n++) {
       const owner = page.owners[n] ?? 0;
-      anyHidden = owner !== 0 && waiting.has(owner);
+      anyHidden = owner !== 0 && this.studWaits(owner);
     }
     if (anyHidden) {
       if (record.maskedMatrices?.length !== page.matrices.length) {
@@ -1822,7 +1845,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       record.maskedMatrices.set(page.matrices.subarray(0, page.partCount * MATRIX4_FLOATS));
       for (let n = 0; n < page.partCount; n++) {
         const owner = page.owners[n] ?? 0;
-        if (owner !== 0 && waiting.has(owner)) collapseMatrix(record.maskedMatrices, n);
+        if (owner !== 0 && owner < STUD_OF_UNOWNED_PART && waiting.has(owner)) {
+          collapseMatrix(record.maskedMatrices, n);
+        }
       }
     } else {
       record.maskedMatrices = null;
@@ -1860,6 +1885,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
+  private studWaits(owner: number): boolean {
+    if (owner >= STUD_OF_UNOWNED_PART)
+      return this.pending(owner - STUD_OF_UNOWNED_PART, "detailed");
+    return this.waitingOwners.has(owner);
+  }
+
   private maskStuds(record: ChunkRecord, mesh: StudMesh, from: number, count: number): void {
     const page = record.page;
     const basis = mesh.studBasisAndColorIndex.array;
@@ -1868,7 +1899,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const stud = from + i;
       const original = page.studBasisAndColorIndex[stud] ?? 0;
       const owner = page.owners[page.partCount + stud] ?? 0;
-      if (owner === 0 || !this.waitingOwners.has(owner)) {
+      if (owner === 0 || !this.studWaits(owner)) {
         basis[i] = original;
         continue;
       }
@@ -2440,6 +2471,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       for (const index of arrived) {
         for (const owner of this.partOwners.get(index) ?? NO_KEYS) this.dirtyOwners.add(owner);
         this.plan.partChanged(index);
+        this.remaskUnownedStuds(index);
       }
       this.settleOwners();
       this.changed = true;

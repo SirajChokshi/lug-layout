@@ -121,7 +121,7 @@ const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const STAND_IN_FLAT_LDU = 8;
-const STAND_IN_LIFT_LDU = 4;
+const STAND_IN_CLEARANCE_LDU = 4;
 const DOT_RENDER_ORDER = 1;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
@@ -893,7 +893,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
-        if ((page.owners[n] ?? 0) !== 0) continue;
         const part = page.shape[n] ?? 0;
         if (this.partSprites[part]) this.addPartStandIn(part, batch);
       }
@@ -990,9 +989,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       const key = keys[at] ?? 0;
       const page = batch.parts.get(key);
       return (
-        page !== undefined &&
-        page === pages[at] &&
-        this.source.laidWaits(key, page, index[at] ?? 0)
+        page !== undefined && page === pages[at] && this.source.laidWaits(key, page, index[at] ?? 0)
       );
     });
   }
@@ -1029,7 +1026,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const top = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
     if (!this.filling) return top;
     const rest = instances.rest[i] ?? 0;
-    return top - rest <= STAND_IN_FLAT_LDU ? top : rest + STAND_IN_LIFT_LDU;
+    return (
+      (top - rest <= STAND_IN_FLAT_LDU ? top : rest + STAND_IN_FLAT_LDU) + STAND_IN_CLEARANCE_LDU
+    );
   }
 
   private slotOf(sprite: number): AtlasSlot | null {
@@ -1159,7 +1158,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           const slot = this.laidStandInSlot(page, n);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
-          const top = this.partLines[part]?.topY ?? 0;
+          const top =
+            (this.partLines[part]?.topY ?? 0) + (this.filling ? STAND_IN_CLEARANCE_LDU : 0);
           const xx = e[m] ?? 0;
           const xz = e[m + 2] ?? 0;
           const zx = e[m + 8] ?? 0;
@@ -1204,7 +1204,6 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   private laidStandInSlot(page: InstancePage, n: number): AtlasSlot | null {
-    if (this.filling && (page.owners[n] ?? 0) !== 0) return null;
     return this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
   }
 

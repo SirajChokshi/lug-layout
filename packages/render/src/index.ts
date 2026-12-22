@@ -37,6 +37,7 @@ export type {
   WorldBox,
 } from "./scene-backend.ts";
 export {
+  STUD_OF_UNOWNED_PART,
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
