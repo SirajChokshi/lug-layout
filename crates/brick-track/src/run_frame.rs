@@ -864,9 +864,27 @@ fn reaches_tables(outline: &Outline, shift: &Shift, scene: &Scene) -> bool {
         .any(|table| outline.meets(&shift.grown(table)))
 }
 
-fn clearing(runs: &[Run], seam: &Seam) -> (f64, f64) {
+fn crossed(runs: &[Run], seam: &Seam) -> bool {
+    runs.iter().any(|run| {
+        run.outlines
+            .iter()
+            .any(|outline| seam_verdict(outline, &run.shift, seam) != Verdict::Clear)
+    })
+}
+
+fn clearing(runs: &[Run], seams: &[Seam], seam: &Seam) -> (f64, f64) {
     let stud = f64::from(STUD_LDU);
-    let line = seam.line.approx();
+    let mut lowest = seam.line.approx();
+    let mut highest = lowest;
+    for other_seam in seams
+        .iter()
+        .filter(|other_seam| other_seam.across == seam.across)
+    {
+        if crossed(runs, other_seam) {
+            lowest = lowest.min(other_seam.line.approx());
+            highest = highest.max(other_seam.line.approx());
+        }
+    }
     let mut low_extent = f64::NEG_INFINITY;
     let mut high_extent = f64::INFINITY;
     for run in runs {
@@ -876,8 +894,8 @@ fn clearing(runs: &[Run], seam: &Seam) -> (f64, f64) {
             high_extent = high_extent.min(outline.bounds.min(seam.across).approx() + span.low);
         }
     }
-    let toward_low = -((low_extent - line) / stud).ceil().max(1.0) * stud;
-    let toward_high = ((line - high_extent) / stud).ceil().max(1.0) * stud;
+    let toward_low = -((low_extent - lowest) / stud).ceil().max(1.0) * stud;
+    let toward_high = ((highest - high_extent) / stud).ceil().max(1.0) * stud;
     (toward_low, toward_high)
 }
 
@@ -889,9 +907,7 @@ fn clears_line(runs: &[Run], seams: &[Seam], seam: &Seam, by: f64) -> bool {
         for run in runs {
             let moved = moved_shift(&run.shift, seam.across, by);
             for outline in &run.outlines {
-                let now = seam_verdict(outline, &run.shift, other_seam);
-                let after = seam_verdict(outline, &moved, other_seam);
-                if after != Verdict::Clear && now == Verdict::Clear {
+                if seam_verdict(outline, &moved, other_seam) != Verdict::Clear {
                     return false;
                 }
             }
@@ -1121,13 +1137,11 @@ fn answer(scene: &Scene, runs: &[Run], moves: &[(Axis, f64)]) -> Vec<f64> {
                 verdict = verdict.join(seam_verdict(outline, &run.shift, seam));
             }
         }
-        let (toward_low, toward_high) = clearing(runs, seam);
+        let (toward_low, toward_high) = clearing(runs, &scene.seams, seam);
         let low_ok = clears_line(runs, &scene.seams, seam, toward_low)
-            && stays(runs, scene, &edges, seam.across, toward_low)
-            && run_clear_of(runs, seam, toward_low);
+            && stays(runs, scene, &edges, seam.across, toward_low);
         let high_ok = clears_line(runs, &scene.seams, seam, toward_high)
-            && stays(runs, scene, &edges, seam.across, toward_high)
-            && run_clear_of(runs, seam, toward_high);
+            && stays(runs, scene, &edges, seam.across, toward_high);
         out.push(verdict.code());
         out.push(if low_ok { toward_low } else { f64::NAN });
         out.push(if high_ok { toward_high } else { f64::NAN });
@@ -1139,15 +1153,6 @@ fn answer(scene: &Scene, runs: &[Run], moves: &[(Axis, f64)]) -> Vec<f64> {
         out.push(if allowed { 1.0 } else { 0.0 });
     }
     out
-}
-
-fn run_clear_of(runs: &[Run], seam: &Seam, by: f64) -> bool {
-    runs.iter().all(|run| {
-        let moved = moved_shift(&run.shift, seam.across, by);
-        run.outlines
-            .iter()
-            .all(|outline| seam_verdict(outline, &moved, seam) == Verdict::Clear)
-    })
 }
 
 #[cfg(test)]
@@ -1197,6 +1202,27 @@ mod tests {
         let across = judge_line(-4.0, -0.0001, 0.0001);
         assert_eq!(across[3], FAULT);
         assert_eq!(across[4], -100.0);
+    }
+
+    #[test]
+    fn a_run_across_two_parallel_seams_is_offered_a_move_past_both() {
+        let mut input = vec![
+            3.0, -1200.0, -400.0, 0.0, 400.0, 0.0, -400.0, 200.0, 400.0, 200.0, -400.0, 1200.0,
+            400.0, 0.0, 2.0, 1.0, 0.0, -400.0, 400.0, 1.0, 200.0, -400.0, 400.0, 0.0,
+        ];
+        input.extend([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        input.extend([1.0, -0.0001, -0.0001, 0.0001, 0.0001, 2.0]);
+        input.extend(line(0));
+        let mut second = line(0);
+        second[0] = 10.0;
+        input.extend(second);
+        let out = judge(&input).unwrap();
+        assert_eq!(out[3], FAULT);
+        assert_eq!(out[6], FAULT);
+        assert_eq!(out[4], -380.0);
+        assert_eq!(out[5], 380.0);
+        assert_eq!(out[7], -380.0);
+        assert_eq!(out[8], 380.0);
     }
 
     #[test]
