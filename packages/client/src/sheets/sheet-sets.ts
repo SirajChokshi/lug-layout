@@ -1,4 +1,4 @@
-import type { PlanRegion } from "@brr/domain";
+import { survivingTables, type PlanRegion, type PlanTable } from "@brr/domain";
 import type { SheetAreaV2, SheetSetRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
@@ -392,45 +392,51 @@ export class SheetSets implements ISheetSets {
   private serial = 0;
   private revision = 0;
 
-  private tableIdsSeen = new Map<string, ReadonlyArray<string>>();
+  private tablesSeen = new Map<string, ReadonlyArray<PlanTable>>();
 
   constructor(@inject(PLAN_SERVICE) private readonly plans: IPlanService) {
-    this.tableIdsSeen = this.currentTableIds();
+    this.tablesSeen = this.currentTables();
     plans.onRenamed((renames) => this.follow(renames));
     plans.subscribe(() => this.followTableIds());
   }
 
-  private currentTableIds(): Map<string, ReadonlyArray<string>> {
-    return new Map(
-      this.plans.plans().map((plan) => [plan.id, plan.footprint.tables.map((table) => table.id)]),
-    );
+  private currentTables(): Map<string, ReadonlyArray<PlanTable>> {
+    return new Map(this.plans.plans().map((plan) => [plan.id, plan.footprint.tables]));
+  }
+
+  private setsFollowing(
+    sets: ReadonlyArray<SheetSet>,
+    before: ReadonlyArray<PlanTable>,
+    after: ReadonlyArray<PlanTable>,
+  ): ReadonlyArray<SheetSet> {
+    const movedIds = new Map<string, string>();
+    for (const [was, now] of survivingTables(before, after)) {
+      if (was.id !== now.id) movedIds.set(was.id, now.id);
+    }
+    if (movedIds.size === 0) return sets;
+    let moved = false;
+    const followed = sets.map((set) => {
+      const now = set.area.kind === "table" ? movedIds.get(set.area.tableId) : undefined;
+      if (now === undefined) return set;
+      moved = true;
+      return { ...set, area: { kind: "table" as const, tableId: now } };
+    });
+    return moved ? followed : sets;
   }
 
   private followTableIds(): void {
-    const before = this.tableIdsSeen;
-    const after = this.currentTableIds();
-    this.tableIdsSeen = after;
+    const before = this.tablesSeen;
+    const after = this.currentTables();
+    this.tablesSeen = after;
     let moved = false;
-    for (const [planId, ids] of after) {
+    for (const [planId, tables] of after) {
       const was = before.get(planId);
-      if (was === undefined || was.length !== ids.length) continue;
-      const movedIds = new Map<string, string>();
-      was.forEach((id, i) => {
-        const now = ids[i] ?? id;
-        if (now !== id) movedIds.set(id, now);
-      });
-      if (movedIds.size === 0) continue;
       const sets = this.byPlan.get(planId);
-      if (!sets) continue;
-      this.byPlan.set(
-        planId,
-        sets.map((set) => {
-          const now = set.area.kind === "table" ? movedIds.get(set.area.tableId) : undefined;
-          if (now === undefined) return set;
-          moved = true;
-          return { ...set, area: { kind: "table", tableId: now } };
-        }),
-      );
+      if (was === undefined || !sets) continue;
+      const followed = this.setsFollowing(sets, was, tables);
+      if (followed === sets) continue;
+      this.byPlan.set(planId, followed);
+      moved = true;
     }
     if (moved) this.changed();
   }
@@ -450,14 +456,24 @@ export class SheetSets implements ISheetSets {
       this.byPlan.clear();
       this.customised.clear();
       this.ofDroppedPlan = new WeakMap();
+      this.tablesSeen = this.currentTables();
       this.told();
       return;
     }
     if (this.unread !== null) this.renamedWhileUnread.push(renames);
+    const before = this.tablesSeen;
+    const after = this.currentTables();
+    this.tablesSeen = after;
     const kept = this.followed({ byPlan: this.byPlan, customised: this.customised }, renames);
     this.byPlan = kept.byPlan;
     this.customised = kept.customised;
-    this.tableIdsSeen = this.currentTableIds();
+    for (const [planId, sets] of this.byPlan) {
+      const from = [...renames.renamed].find(([, to]) => to === planId)?.[0] ?? planId;
+      const returned = renames.returned.get(planId);
+      const was = returned ? returned.footprint.tables : before.get(from);
+      const now = after.get(planId);
+      if (was && now) this.byPlan.set(planId, this.setsFollowing(sets, was, now));
+    }
     this.changed();
   }
 

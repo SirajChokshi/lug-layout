@@ -1,6 +1,7 @@
 import {
   mmRectInWorld,
   regionContext,
+  survivingTables,
   type LduRect,
   type PlanChange,
   type PlanRegion,
@@ -63,12 +64,7 @@ function changedTables(change: PlanChange): ChangedTable[] {
   for (const after of change.after.regions) {
     const before = change.before.regions.find((region) => region.id === after.id);
     if (!before) continue;
-    for (const [at, table] of before.footprint.tables.entries()) {
-      const now =
-        before.footprint.tables.length === after.footprint.tables.length
-          ? after.footprint.tables[at]
-          : after.footprint.tables.find((candidate) => candidate.id === table.id);
-      if (!now) continue;
+    for (const [table, now] of survivingTables(before.footprint.tables, after.footprint.tables)) {
       const was = mmRectInWorld(before, table.rect);
       const placed = mmRectInWorld(after, now.rect);
       if (sameRect(was, placed)) continue;
@@ -109,17 +105,27 @@ function tableSubject(table: PlanTable): Subject {
   return { kind: SUBJECT.table, id: table.id, name: table.name };
 }
 
-function tablesIn(state: PlanChange["before"]): Map<string, PlanTable> {
-  return new Map(
-    state.regions.flatMap((region) => region.footprint.tables.map((table) => [table.id, table])),
-  );
-}
-
 function tableCountChange(change: PlanChange): PlanEditOutcome | null {
-  const before = tablesIn(change.before);
-  const after = tablesIn(change.after);
-  const added = [...after.values()].filter((table) => !before.has(table.id));
-  const removed = [...before.values()].filter((table) => !after.has(table.id));
+  const added: PlanTable[] = [];
+  const removed: PlanTable[] = [];
+  for (const region of change.after.regions) {
+    const earlier = change.before.regions.find((candidate) => candidate.id === region.id);
+    const kept = new Set(
+      earlier
+        ? survivingTables(earlier.footprint.tables, region.footprint.tables).map(([, now]) => now)
+        : [],
+    );
+    added.push(...region.footprint.tables.filter((table) => !kept.has(table)));
+  }
+  for (const region of change.before.regions) {
+    const later = change.after.regions.find((candidate) => candidate.id === region.id);
+    const kept = new Set(
+      later
+        ? survivingTables(region.footprint.tables, later.footprint.tables).map(([was]) => was)
+        : [],
+    );
+    removed.push(...region.footprint.tables.filter((table) => !kept.has(table)));
+  }
   if (added.length > 0 && removed.length === 0) {
     return {
       action: { name: "Add", done: "Added" },

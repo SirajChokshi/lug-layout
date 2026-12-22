@@ -1036,11 +1036,10 @@ export class PlanService implements IPlanService {
   }
 
   restore(state: PlanState): void {
-    const renames = this.replace(state);
-    if (renames) this.announce(renames);
+    this.replace(state, true);
   }
 
-  private replace(state: PlanState): PlanRenames | null {
+  private replace(state: PlanState, announceFirst = false): PlanRenames | null {
     if (this.sameState(state)) return null;
     const renames = sameRegionIds(this.regions, state.regions)
       ? null
@@ -1060,6 +1059,7 @@ export class PlanService implements IPlanService {
     }
     this.regions = target;
     this.active = state.activePlanId;
+    if (announceFirst && renames) this.announce(renames);
     this.afterChange(true);
     return renames;
   }
@@ -1148,10 +1148,10 @@ export class PlanService implements IPlanService {
       this.active =
         active === planId ? (plans[0]?.id ?? null) : active && (renamed.get(active) ?? active);
       this.uncheckedIssues.clear();
+      const dropped = new Map(removed ? [[planId, removed]] : []);
+      this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
       this.afterChange(true);
     });
-    const dropped = new Map(removed ? [[planId, removed]] : []);
-    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
   }
 
   activatePlan(planId: string | null): void {

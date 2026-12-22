@@ -64,6 +64,60 @@ function numbersFromNames(tables: ReadonlyArray<PlanTable>): Int32Array {
   return numbers;
 }
 
+function alike(a: PlanTable, b: PlanTable): number {
+  const sameRect =
+    a.rect.x === b.rect.x &&
+    a.rect.z === b.rect.z &&
+    a.rect.width === b.rect.width &&
+    a.rect.depth === b.rect.depth;
+  return (sameRect ? 4 : 0) + (a.name === b.name ? 2 : 0) + (a.number === b.number ? 1 : 0);
+}
+
+function gapAlignment(longer: ReadonlyArray<PlanTable>, shorter: ReadonlyArray<PlanTable>): number {
+  let best = longer.length - 1;
+  let bestScore = -1;
+  for (let gap = longer.length - 1; gap >= 0; gap--) {
+    let score = 0;
+    for (let i = 0; i < shorter.length; i++) {
+      const a = longer[i < gap ? i : i + 1];
+      const b = shorter[i];
+      if (a && b) score += alike(a, b);
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = gap;
+    }
+  }
+  return best;
+}
+
+export function survivingTables(
+  before: ReadonlyArray<PlanTable>,
+  after: ReadonlyArray<PlanTable>,
+): ReadonlyArray<readonly [PlanTable, PlanTable]> {
+  const pairs: Array<readonly [PlanTable, PlanTable]> = [];
+  const pair = (b: number, a: number): void => {
+    const was = before[b];
+    const now = after[a];
+    if (was && now) pairs.push([was, now]);
+  };
+  if (before.length === after.length) {
+    before.forEach((_, i) => pair(i, i));
+  } else if (before.length === after.length + 1) {
+    const gap = gapAlignment(before, after);
+    after.forEach((_, i) => pair(i < gap ? i : i + 1, i));
+  } else if (after.length === before.length + 1) {
+    const gap = gapAlignment(after, before);
+    before.forEach((_, i) => pair(i, i < gap ? i : i + 1));
+  } else {
+    for (const was of before) {
+      const now = after.find((candidate) => candidate.id === was.id);
+      if (now) pairs.push([was, now]);
+    }
+  }
+  return pairs;
+}
+
 export function numberedByName(region: PlanRegion): PlanRegion {
   const { tables, joinedTables } = region.footprint;
   const numbers = numbersFromNames(tables);

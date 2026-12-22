@@ -277,6 +277,7 @@ export {
   retypedRegion,
   tableName,
   tableNeeds,
+  survivingTables,
   tableTypeRect,
   tableTypeSize,
   turnedTable,

@@ -1,6 +1,7 @@
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { planEditOutcome } from "../outcomes/plan-outcome.ts";
 import { BASE_LAYER } from "@brr/schema/world";
 import { NO_PLANS, planStateOf, tableIdOf, withPlanState } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
@@ -493,4 +494,87 @@ it("a sheet set stored beside a world by table number before tables took their n
       : undefined;
 
   expect([table?.name, table?.number]).toEqual(["Table 2", 2]);
+});
+
+it("a table's sheet set stays on that table when removing or adding another table renumbers it, and when its plan is removed and brought back", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const hall = plans.createPlan({ name: "Hall", ...NEW_PLAN });
+  const named = (planId: string, setId: string): string => {
+    const area = sets.sets(planId).find((set) => set.id === setId)?.area;
+    if (area?.kind !== "table") return area?.kind ?? "none";
+    const table = plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.find((candidate) => candidate.id === area.tableId);
+    return table ? `${table.name}@${table.rect.x}` : "no table";
+  };
+  const onTable = (planId: string, tableId: string): string => {
+    const set = sets.add(planId);
+    sets.update(planId, set.id, { area: { kind: "table", tableId } });
+    return set.id;
+  };
+  const tables = (planId: string) =>
+    plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 1920, maxZ: 320 });
+  const [one, two] = tables(hall);
+  if (!one || !two) throw new Error("two tables were drawn");
+  plans.updateTable(hall, two.id, { name: "Table 1" });
+  const survivor = tables(hall)[1];
+  if (!survivor) throw new Error("the second table is there");
+  const kept = onTable(hall, survivor.id);
+  plans.removeTable(hall, tables(hall)[0]?.id ?? "");
+  const removal = changes.at(-1);
+  const afterRemoval = named(hall, kept);
+  const removalAction = removal ? planEditOutcome(removal, [])?.action.name : undefined;
+
+  const yardPlan = plans.createPlan({ name: "Yard hall", ...NEW_PLAN });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 1920, maxZ: 320 });
+  const [yardOne, yardTwo] = tables(yardPlan);
+  if (!yardOne || !yardTwo) throw new Error("two tables were drawn");
+  plans.updateTable(yardPlan, yardOne.id, { name: "Yard" });
+  plans.updateTable(yardPlan, yardTwo.id, { name: "Table 2" });
+  const yardTable = tables(yardPlan)[0];
+  if (!yardTable) throw new Error("Yard is there");
+  const yardSet = onTable(yardPlan, yardTable.id);
+  plans.removeTable(yardPlan, tables(yardPlan)[1]?.id ?? "");
+  plans.addTable(yardPlan, {
+    name: "Table 1",
+    rect: { x: 1024, z: 0, width: 256, depth: 128 },
+    heightMm: 760,
+  });
+  const added = changes.at(-1);
+  const afterAddition = named(yardPlan, yardSet);
+  const additionAction = added ? planEditOutcome(added, [])?.action.name : undefined;
+  if (added) plans.restore(added.before);
+  if (added) plans.restore(added.after);
+  const afterRedo = named(yardPlan, yardSet);
+
+  plans.removePlan(hall);
+  const removedHall = changes.at(-1);
+  if (removedHall) plans.restore(removedHall.before);
+  const hallAgain = plans.plans().find((plan) => plan.name === "Hall")?.id ?? "";
+  const afterPlanUndo = named(hallAgain, kept);
+
+  expect({
+    afterRemoval,
+    removalAction,
+    afterAddition,
+    additionAction,
+    afterRedo,
+    afterPlanUndo,
+  }).toEqual({
+    afterRemoval: "Table 1@512",
+    removalAction: "Remove",
+    additionAction: "Add",
+    afterAddition: "Yard@0",
+    afterRedo: "Yard@0",
+    afterPlanUndo: "Table 1@512",
+  });
 });
