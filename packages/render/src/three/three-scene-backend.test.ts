@@ -1661,6 +1661,24 @@ it("shades the stage only beside a plan table, never under the table or a table 
   }).toEqual({ shaded: true, depthTest: true, depthWrite: false, transparent: false, inside: [] });
 });
 
+it("leaves out the outline along an edge two plan tables share", () => {
+  const backend = edgeBackend();
+  const shared = (gap: number) => {
+    const left = { ...worldBox(0, 0, 640), srgb: null };
+    const right = { ...worldBox(640 + gap, 0, 640), srgb: null };
+    backend.setPlanOverlays([{ ...room(0), floors: [], tables: [left, right] }]);
+    let segments = 0;
+    const group: Object3D = backend["planOverlayGroup"];
+    group.traverse((child) => {
+      if (child.type === "LineSegments" && child.renderOrder > 0) {
+        segments += (child as LineSegments).geometry.getAttribute("position").count / 2;
+      }
+    });
+    return segments;
+  };
+  expect([shared(0), shared(40)]).toEqual([6, 8]);
+});
+
 const FAR_MODEL: FarModelPlacement = {
   modelIndex: 0,
   originX: 0,

@@ -53,7 +53,6 @@ const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
 const CARRIED_STAGE_GRID = 0.45;
-const CARRIED_STAGE_FADE = 0.5;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -214,7 +213,9 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      gridded(FLOOR_COLOR, this.floorGridShown.mul(this.gridFade())).mul(
+        this.floorShade(positionWorld.xz),
+      ),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -266,13 +267,8 @@ export class DisplayGround {
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
-    const carried = this.carriesPlanTables;
-    const mat = linearRgb(FLOOR_COLOR).mul(CARRIED_STAGE_FADE);
-    const side = vec4(
-      mix(cloth.mul(faceShade()), mat, carried),
-      mix(shown, float(1).sub(inLip).mul(shown).mul(CARRIED_STAGE_FADE), carried),
-    );
-    const stageGrid = this.gridShown.mul(mix(float(1), float(CARRIED_STAGE_GRID), carried));
+    const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
+    const stageGrid = this.gridShown.mul(this.gridFade());
     const top = vec4(gridded(TABLE_TOP_COLOR, stageGrid), 1);
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
@@ -282,6 +278,10 @@ export class DisplayGround {
   beyondStage(): Node<"float"> {
     const beyond = abs(positionWorld.xz.sub(this.tableCentre)).sub(this.tableHalf);
     return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
+  }
+
+  private gridFade(): Node<"float"> {
+    return mix(float(1), float(CARRIED_STAGE_GRID), this.carriesPlanTables);
   }
 
   planTableTop(tableSrgb: number): Node<"vec3"> {

@@ -565,69 +565,111 @@ function planTableShadowRects(table: WorldBox, tables: ReadonlyArray<WorldBox>):
   return rects;
 }
 
-function planTableSides(batch: PlanQuads, table: WorldBox, x: number, z: number, color: Color) {
-  const minX = table.minX - x;
-  const maxX = table.maxX - x;
-  const minZ = table.minZ - z;
-  const maxZ = table.maxZ - z;
+interface TableEdge {
+  readonly alongX: boolean;
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+  readonly inward: 1 | -1;
+}
+
+function coveredAlong(edge: TableEdge, other: WorldBox): [number, number] | null {
+  const [acrossMin, acrossMax, alongMin, alongMax] = edge.alongX
+    ? [other.minZ, other.maxZ, other.minX, other.maxX]
+    : [other.minX, other.maxX, other.minZ, other.maxZ];
+  const across =
+    edge.inward === 1
+      ? acrossMin < edge.at && acrossMax >= edge.at
+      : acrossMax > edge.at && acrossMin <= edge.at;
+  if (!across) return null;
+  const from = Math.max(edge.from, alongMin);
+  const to = Math.min(edge.to, alongMax);
+  return from < to ? [from, to] : null;
+}
+
+function openTableEdges(table: WorldBox, tables: ReadonlyArray<WorldBox>): TableEdge[] {
+  const sides: TableEdge[] = [
+    { alongX: true, at: table.minZ, from: table.minX, to: table.maxX, inward: 1 },
+    { alongX: true, at: table.maxZ, from: table.minX, to: table.maxX, inward: -1 },
+    { alongX: false, at: table.minX, from: table.minZ, to: table.maxZ, inward: 1 },
+    { alongX: false, at: table.maxX, from: table.minZ, to: table.maxZ, inward: -1 },
+  ];
+  return sides.flatMap((side) => {
+    let open = [side];
+    for (const other of tables) {
+      if (other === table) continue;
+      open = open.flatMap((edge) => {
+        const covered = coveredAlong(edge, other);
+        if (!covered) return [edge];
+        return [
+          { ...edge, to: covered[0] },
+          { ...edge, from: covered[1] },
+        ].filter((part) => part.from < part.to);
+      });
+    }
+    return open;
+  });
+}
+
+function edgePoint(edge: TableEdge, along: number, inset: number): [number, number] {
+  const across = edge.at + inset * edge.inward;
+  return edge.alongX ? [along, across] : [across, along];
+}
+
+function planTableBodyAndRim(
+  bodies: PlanQuads,
+  rims: PlanQuads,
+  table: WorldBox,
+  open: ReadonlyArray<TableEdge>,
+  x: number,
+  z: number,
+  srgb: number,
+): void {
   const top = table.maxY;
   const bottom = top - Math.min(PLAN_TABLE_BODY_LDU, top - table.minY);
-  batch.quad([minX, top, minZ, maxX, top, minZ, maxX, bottom, minZ, minX, bottom, minZ], color);
-  batch.quad([minX, top, maxZ, maxX, top, maxZ, maxX, bottom, maxZ, minX, bottom, maxZ], color);
-  batch.quad([minX, top, minZ, minX, top, maxZ, minX, bottom, maxZ, minX, bottom, minZ], color);
-  batch.quad([maxX, top, minZ, maxX, top, maxZ, maxX, bottom, maxZ, maxX, bottom, minZ], color);
+  const rim = Math.min(
+    PLAN_TABLE_RIM_LDU,
+    (table.maxX - table.minX) / 4,
+    (table.maxZ - table.minZ) / 4,
+  );
+  const bodyColor = new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE);
+  const rimColor = new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN);
+  for (const edge of open) {
+    const [ax, az] = edgePoint(edge, edge.from, 0);
+    const [bx, bz] = edgePoint(edge, edge.to, 0);
+    bodies.quad(
+      [ax - x, top, az - z, bx - x, top, bz - z, bx - x, bottom, bz - z, ax - x, bottom, az - z],
+      bodyColor,
+    );
+    const [cx, cz] = edgePoint(edge, edge.to, rim);
+    rims.flat(
+      Math.min(ax, cx) - x,
+      Math.min(az, cz) - z,
+      Math.max(ax, cx) - x,
+      Math.max(az, cz) - z,
+      top,
+      rimColor,
+    );
+  }
 }
 
-function planTableRimRects(batch: PlanQuads, table: WorldBox, x: number, z: number, color: Color) {
-  const minX = table.minX - x;
-  const maxX = table.maxX - x;
-  const minZ = table.minZ - z;
-  const maxZ = table.maxZ - z;
-  const rim = Math.min(PLAN_TABLE_RIM_LDU, (maxX - minX) / 4, (maxZ - minZ) / 4);
-  const y = table.maxY;
-  batch.flat(minX, minZ, maxX, minZ + rim, y, color);
-  batch.flat(minX, maxZ - rim, maxX, maxZ, y, color);
-  batch.flat(minX, minZ + rim, minX + rim, maxZ - rim, y, color);
-  batch.flat(maxX - rim, minZ + rim, maxX, maxZ - rim, y, color);
-}
-
-function planTableEdges(tables: PlanOverlay["tables"], x: number, z: number): LineSegments {
+function planTableEdges(
+  overlay: PlanOverlay,
+  tables: ReadonlyArray<WorldBox>,
+  x: number,
+  z: number,
+): LineSegments {
   const positions: number[] = [];
   const colors: number[] = [];
-  for (const table of tables) {
-    const minX = table.minX - x;
-    const maxX = table.maxX - x;
-    const minZ = table.minZ - z;
-    const maxZ = table.maxZ - z;
+  for (const table of overlay.tables) {
     const y = table.maxY + GRID_LIFT_LDU;
-    positions.push(
-      minX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      maxZ,
-      maxX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      minZ,
-    );
     const color = new Color(table.srgb ?? TABLE_COLOR).multiplyScalar(PLAN_TABLE_EDGE_SHADE);
-    for (let c = 0; c < 8; c++) colors.push(color.r, color.g, color.b);
+    for (const edge of openTableEdges(table, tables)) {
+      const [ax, az] = edgePoint(edge, edge.from, 0);
+      const [bx, bz] = edgePoint(edge, edge.to, 0);
+      positions.push(ax - x, y, az - z, bx - x, y, bz - z);
+      colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
   }
   const geometry = new LineGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
@@ -3218,20 +3260,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const top = tops.get(srgb) ?? new PlanQuads();
       tops.set(srgb, top);
       top.flat(table.minX - x, table.minZ - z, table.maxX - x, table.maxZ - z, table.maxY, null);
-      planTableSides(bodies, table, x, z, new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE));
-      planTableRimRects(
-        rims,
-        table,
-        x,
-        z,
-        new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN),
-      );
+      planTableBodyAndRim(bodies, rims, table, openTableEdges(table, tables), x, z, srgb);
       for (const rect of planTableShadowRects(table, tables))
         shadows.flat(rect.x0 - x, rect.z0 - z, rect.x1 - x, rect.z1 - z, table.maxY, null);
     }
     group.add(
       bodies.mesh(
-        new MeshBasicNodeMaterial({ ...backdrop, vertexColors: true, side: DoubleSide }),
+        new MeshBasicNodeMaterial({ vertexColors: true, side: DoubleSide }),
         PLAN_TABLE_BODY_RENDER_ORDER,
       ),
     );
@@ -3253,7 +3288,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         new MeshBasicNodeMaterial({ ...backdrop, vertexColors: true }),
         PLAN_TABLE_RIM_RENDER_ORDER,
       ),
-      planTableEdges(overlay.tables, x, z),
+      planTableEdges(overlay, tables, x, z),
     );
   }
 
