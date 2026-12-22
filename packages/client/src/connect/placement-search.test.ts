@@ -63,7 +63,7 @@ import type { PartTechnic } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
@@ -2245,7 +2245,7 @@ describe("PlacementSearch stranding by removal", () => {
     ]);
   });
 
-  it("evaluates only the model a removed model holds, once, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
+  it("strands the model a removed model holds, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
     const f = fixture();
     const live = new LiveWorld(f.search);
     live.place(50, block(f, 2, 1, BRICK_LDU), ORIGIN);
@@ -2266,20 +2266,9 @@ describe("PlacementSearch stranding by removal", () => {
     const pinnedAt = { ...ORIGIN, z: PINNED_AWAY_STUDS * STUD_LDU, yPlates: RAISED_Y_PLATES };
     live.place(70, pinnedBlock(f, STUD_LDU), pinnedAt);
     live.place(71, boredBlock(f), pinnedAt);
-    const evaluate = vi.spyOn(f.solver, "evaluate");
-    const removing = (placement: number) => {
-      evaluate.mockClear();
-      const answer = live.stranded(new Set([placement]));
-      const evaluated = evaluate.mock.calls.map(([, pose]) => ({
-        z: pose.z,
-        yPlates: pose.yPlates,
-      }));
-      return { answer, evaluated };
-    };
-
-    expect([removing(50), removing(70)]).toEqual([
-      { answer: stranded(51), evaluated: [{ z: seated.z, yPlates: seated.yPlates }] },
-      { answer: stranded(71), evaluated: [{ z: pinnedAt.z, yPlates: pinnedAt.yPlates }] },
+    expect([live.stranded(new Set([50])), live.stranded(new Set([70]))]).toEqual([
+      stranded(51),
+      stranded(71),
     ]);
   });
 

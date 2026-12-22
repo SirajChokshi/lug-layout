@@ -70,6 +70,7 @@ pub struct RestFaces {
     shapes: FxHashMap<PartKey, Shape>,
     placed: FxHashMap<PlacementId, (PartKey, LatticePose)>,
     cells: FxHashMap<(i32, i32), Vec<Top>>,
+    footings: FxHashMap<(i32, i32, i32), Vec<PlacementId>>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
 }
@@ -257,6 +258,17 @@ impl RestFaces {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(RestError::PoseOutOfReach(pose))?;
+        let stood = shape
+            .footings
+            .iter()
+            .map(|footing| {
+                Some((
+                    world_cell(pose, footing.cell_x, footing.cell_z)?,
+                    base.checked_add(footing.bottom)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(RestError::PoseOutOfReach(pose))?;
         shape.placed += 1;
         for (cell, top) in posed {
             self.cells.entry(cell).or_default().push(Top {
@@ -264,8 +276,41 @@ impl RestFaces {
                 owner: placement,
             });
         }
+        for ((x, z), bottom) in stood {
+            self.footings
+                .entry((x, z, bottom))
+                .or_default()
+                .push(placement);
+        }
         self.placed.insert(placement, (part, pose));
         Ok(())
+    }
+
+    pub fn placement(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
+        self.placed.get(&placement).copied()
+    }
+
+    pub fn standing_on(&self, placement: PlacementId, out: &mut Vec<PlacementId>) {
+        let Some(&(part, pose)) = self.placed.get(&placement) else {
+            return;
+        };
+        let Some(shape) = self.shapes.get(&part) else {
+            return;
+        };
+        let Ok((_, base, _)) = reach(pose) else {
+            return;
+        };
+        for face in shape.tops.iter() {
+            let Some(cell) = world_cell(pose, face.cell_x, face.cell_z) else {
+                continue;
+            };
+            let Some(top) = base.checked_add(face.top) else {
+                continue;
+            };
+            if let Some(standing) = self.footings.get(&(cell.0, cell.1, top)) {
+                out.extend(standing.iter().copied().filter(|&other| other != placement));
+            }
+        }
     }
 
     pub fn remove(&mut self, placement: PlacementId) -> Result<(), RestError> {
@@ -288,6 +333,25 @@ impl RestFaces {
                 }
             }
         }
+        if let Ok((_, base, _)) = reach(pose) {
+            for footing in shape.footings.iter() {
+                let Some(cell) = world_cell(pose, footing.cell_x, footing.cell_z) else {
+                    continue;
+                };
+                let Some(bottom) = base.checked_add(footing.bottom) else {
+                    continue;
+                };
+                let key = (cell.0, cell.1, bottom);
+                if let Some(standing) = self.footings.get_mut(&key) {
+                    if let Some(at) = standing.iter().position(|&other| other == placement) {
+                        standing.swap_remove(at);
+                    }
+                    if standing.is_empty() {
+                        self.footings.remove(&key);
+                    }
+                }
+            }
+        }
         if shape.released && shape.placed == 0 {
             self.shapes.remove(&part);
         }
@@ -297,6 +361,7 @@ impl RestFaces {
     pub fn clear(&mut self) {
         self.placed.clear();
         self.cells.clear();
+        self.footings.clear();
         self.shapes.retain(|_, shape| !shape.released);
         for shape in self.shapes.values_mut() {
             shape.placed = 0;

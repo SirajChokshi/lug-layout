@@ -27,6 +27,8 @@ pub struct Network {
     pub(crate) index: TrackNetwork,
     held: Option<HeldTrack>,
     held_ends: Vec<HeldEnd>,
+    owned: std::collections::HashMap<u32, HeldTrack>,
+    generation: u32,
     poses: Vec<LatticePose>,
     mates: Vec<Mate>,
     ends: Vec<EndRef>,
@@ -35,12 +37,48 @@ pub struct Network {
     pub(crate) probes: NetworkProbes,
 }
 
+impl Network {
+    pub(crate) fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    pub(crate) fn own_ends(&mut self, owner: u32, words: &[u32]) -> Option<()> {
+        held_ends_into(words, &mut self.held_ends)?;
+        self.owned.insert(owner, HeldTrack::new(&self.held_ends));
+        Some(())
+    }
+}
+
+pub(crate) const fn held_end_words() -> usize {
+    HELD_END_WORDS
+}
+
+impl brick_layout::edit_checks::Joints for Network {
+    fn has_ends(&self, owner: i32) -> bool {
+        self.owned
+            .get(&unsigned(owner))
+            .is_some_and(|held| !held.is_empty())
+    }
+
+    fn partners(&mut self, owner: i32, pose: LatticePose, out: &mut Vec<i32>) {
+        out.clear();
+        let Some(held) = self.owned.get(&unsigned(owner)) else {
+            return;
+        };
+        self.index
+            .mates(held, pose, Some(unsigned(owner)), &mut self.mates);
+        out.extend(self.mates.iter().map(|mate| signed(mate.owner)));
+    }
+}
+
 impl Default for Network {
     fn default() -> Self {
         Network {
             index: TrackNetwork::new(),
             held: None,
             held_ends: Vec::new(),
+            owned: std::collections::HashMap::new(),
+            generation: 0,
             poses: Vec::new(),
             mates: Vec::new(),
             ends: Vec::new(),
@@ -160,6 +198,8 @@ impl State {
     pub fn network_clear(&mut self) {
         self.network.index.clear();
         self.network.held = None;
+        self.network.owned.clear();
+        self.network.generation = self.network.generation.wrapping_add(1);
     }
 
     pub fn network_insert(&mut self, insert: Insert) -> i32 {

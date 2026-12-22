@@ -8,7 +8,6 @@
   "files": {
     "packages/client/src/catalog/part-solids.ts": 204,
     "packages/client/src/connect/body-index.ts": 142,
-    "packages/client/src/connect/connector-boxes.ts": 276,
     "packages/client/src/connect/connector-lines.ts": 106,
     "packages/client/src/connect/connector-snap.ts": 271,
     "packages/client/src/connect/connector-tables.ts": 142,
@@ -20,7 +19,7 @@
     "packages/client/src/connect/part-boxes.ts": 42,
     "packages/client/src/connect/placeable-volumes.ts": 146,
     "packages/client/src/connect/placement-order.ts": 14,
-    "packages/client/src/connect/placement-search.ts": 879,
+    "packages/client/src/connect/placement-search.ts": 769,
     "packages/client/src/connect/posed-cells.ts": 88,
     "packages/client/src/connect/rest-faces.ts": 47,
     "packages/client/src/connect/stud-solids.ts": 268,

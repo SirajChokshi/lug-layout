@@ -161,8 +161,10 @@ export class PlanFacts {
   private readonly heldByUnheldIds = new Set<number>();
   private readonly supportNodes = new Map<number, number>();
   private readonly reheld = new Set<PlacedModel>();
-  private readonly holders = new Set<number>();
-  private holderNodes = new Uint32Array(8);
+  private asked = new Int32Array(16);
+  private answered = new Int32Array(8);
+  private readonly heldConnections = new Map<number, number>();
+  private readonly queuedHeld: PlacedModel[] = [];
   private readonly onTrack = new Set<PlacedModel>();
   private readonly overTrack = new Set<PlacedModel>();
   private coverage: TableCellCovered = () => false;
@@ -325,6 +327,7 @@ export class PlanFacts {
     out.length = 0;
     this.standing.clear();
     this.trackBridges.forget();
+    this.holdAll();
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -386,7 +389,8 @@ export class PlanFacts {
 
   private writeConnections(model: PlacedModel, id: number): boolean {
     const facts = model.facts;
-    const connections = model.carried === null ? 0 : this.search.connections(id);
+    const connections =
+      model.carried === null ? 0 : (this.heldConnections.get(id) ?? this.search.connections(id));
     if (facts[FACT_CONNECTIONS] === connections) return false;
     facts[FACT_CONNECTIONS] = connections;
     return true;
@@ -536,21 +540,48 @@ export class PlanFacts {
     return true;
   }
 
-  private writeHeld(model: PlacedModel, id: number): void {
-    const kernel = this.kernel() ?? layoutEngineMissing();
-    const holders = this.holders;
-    holders.clear();
-    let anchored = this.stands(model, id);
-    if (!anchored) this.search.holdingMates(id, holders);
-    if (this.holderNodes.length < holders.size) this.holderNodes = new Uint32Array(holders.size);
-    let count = 0;
-    for (const holder of holders) {
-      if (holder === id) continue;
-      if (!this.searched.modelAt(holder)) anchored = true;
-      else this.holderNodes[count++] = holder;
+  private holdAll(): void {
+    this.queuedHeld.length = 0;
+    for (const model of this.dirty) {
+      if (this.placed.contains(model)) this.queuedHeld.push(model);
     }
-    this.supportNodes.set(model.id, id);
-    kernel.supportSet(id, anchored, this.holderNodes, count);
+    for (const model of this.nearby) {
+      if (this.dirty.has(model) || !this.placed.contains(model)) continue;
+      this.queuedHeld.push(model);
+    }
+    this.writeHeldAll();
+  }
+
+  private writeHeldAll(): void {
+    this.heldConnections.clear();
+    let count = 0;
+    if (this.asked.length < this.queuedHeld.length * 2) {
+      this.asked = new Int32Array(this.queuedHeld.length * 4);
+      this.answered = new Int32Array(this.queuedHeld.length * 2);
+    }
+    for (let q = 0; q < this.queuedHeld.length; q++) {
+      const model = this.queuedHeld[q];
+      if (model === undefined) continue;
+      const id = this.measurableIdOf(model);
+      if (id === NOT_PLACED) continue;
+      this.asked[count * 2] = id;
+      this.asked[count * 2 + 1] = this.stands(model, id) ? 1 : 0;
+      this.supportNodes.set(model.id, id);
+      count++;
+    }
+    if (count === 0) return;
+    if (this.kernel() === null) layoutEngineMissing();
+    this.search.heldBy(this.asked, count, this.answered);
+    for (let k = 0; k < count; k++) {
+      this.heldConnections.set(this.asked[k * 2] ?? NOT_PLACED, this.answered[k] ?? 0);
+    }
+  }
+
+  private writeHeld(model: PlacedModel, id: number): void {
+    if (this.heldConnections.has(id)) return;
+    this.queuedHeld.length = 0;
+    this.queuedHeld.push(model);
+    this.writeHeldAll();
   }
 
   private forgetSupport(model: PlacedModel): void {
@@ -579,10 +610,11 @@ export class PlanFacts {
   };
 
   private settleSupport(): void {
+    this.queuedHeld.length = 0;
     for (const model of this.reheld) {
-      const id = this.placed.contains(model) ? this.measurableIdOf(model) : NOT_PLACED;
-      if (id !== NOT_PLACED) this.writeHeld(model, id);
+      if (this.placed.contains(model)) this.queuedHeld.push(model);
     }
+    this.writeHeldAll();
     this.reheld.clear();
     this.kernel()?.supportSettle(this.noteSupport);
   }

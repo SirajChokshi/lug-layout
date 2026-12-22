@@ -691,6 +691,9 @@ export {
   SOLVER_FAMILIES,
   type SolverFamily,
   NOT_JOINED,
+  ownedEndsWords,
+  writeOwnedEnds,
+  type EditCheckOp,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
 } from "./layout-kernel.ts";
