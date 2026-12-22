@@ -135,6 +135,7 @@ export const ConsistRecordV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
+    name: v.exactOptional(v.pipe(v.string(), v.minLength(1, "is empty: leave it out instead"))),
     leadReversed: v.exactOptional(
       v.literal(true, "is written only when the lead vehicle faces backward"),
     ),

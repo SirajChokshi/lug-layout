@@ -14,6 +14,7 @@ import {
 import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
+import { TrainRename } from "./train-rename.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -118,7 +119,13 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
         <ul className="play-trains" aria-label="Trains on the rails">
           {listed.map(({ train, index }) => (
             <li key={index} data-on-rails={train.onRails}>
-              {train.label}
+              {train.label}{" "}
+              <TrainRename
+                name={train.label}
+                named={train.named}
+                disabled={editor.snapshot().readOnly}
+                onRename={(name, eventTimeMs) => editor.renameTrain(index, name, eventTimeMs)}
+              />
               {!train.onRails && (
                 <>
                   <span className="play-error"> — off the rails</span>{" "}
@@ -157,6 +164,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
   const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
   const max = snapshot.maxSpeedLduPerS;
   const onRails = editorSnapshot.trains.filter((train) => train.onRails).length;
+  const drivenTrain = snapshot.trains[snapshot.driven];
   return (
     <section
       className="inspector play-panel"
@@ -193,9 +201,12 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       )}
       {running && (
         <div className="play-controls">
+          <p className="play-driving" aria-live="polite">
+            Driving <strong>{drivenTrain ? trainName(drivenTrain) : ""}</strong>
+          </p>
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.index}>
+              <li key={train.index} className="play-train-row">
                 <button
                   type="button"
                   data-train={train.index}
@@ -210,6 +221,12 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                   <span className="play-train-name">{trainName(train)}</span>
                   <span className="play-train-state">{trainStateText(train)}</span>
                 </button>
+                <TrainRename
+                  name={train.label}
+                  named={train.named}
+                  disabled={editorSnapshot.readOnly}
+                  onRename={(name, eventTimeMs) => play.renameTrain(train.index, name, eventTimeMs)}
+                />
               </li>
             ))}
           </ul>

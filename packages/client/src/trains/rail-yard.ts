@@ -341,8 +341,17 @@ function rayInPartFrame(
   return true;
 }
 
+const memberTrains = new WeakMap<ReadonlyArray<TrainMember>, ConsistHandle>();
+
+export function trainNamed(members: ReadonlyArray<TrainMember>): boolean {
+  return memberTrains.get(members)?.pose.name !== undefined;
+}
+
 export function trainLabel(members: ReadonlyArray<TrainMember>): string {
-  return consistLabel(members.map((member) => member.model.label));
+  return (
+    memberTrains.get(members)?.pose.name ??
+    consistLabel(members.map((member) => member.model.label))
+  );
 }
 
 function joinedBoxes(parts: ReadonlyArray<Float64Array>): Float64Array {
@@ -717,6 +726,7 @@ export class RailYard implements IRailYard {
   }
 
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void {
+    memberTrains.set(members, handle);
     const parked: Parked = { handle, members, seat: null, bodies: null, remainders: [] };
     this.parked.push(parked);
     this.changes++;

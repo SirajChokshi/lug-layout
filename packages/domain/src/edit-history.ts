@@ -13,6 +13,7 @@ import {
   ConsistLayout,
   consistPoseProblem,
   type ConsistHandle,
+  onlyRenamed,
   type ConsistPose,
 } from "./rail/consist-layout.ts";
 import { INT8_MAX, INT8_MIN } from "./track/track-layout.ts";
@@ -775,6 +776,19 @@ export class EditHistory {
     for (const change of edit.consists) {
       const from = backwards ? change.after : change.before;
       const to = backwards ? change.before : change.after;
+      const kept = change.ref.handle;
+      if (from !== null && to !== null && kept !== null && onlyRenamed(from, to)) {
+        kept.pose = to;
+        applied.push({
+          consist: change.ref,
+          from,
+          to,
+          removed: null,
+          added: null,
+          ridesAlong: change.ridesAlong,
+        });
+        continue;
+      }
       const removed = from === null ? null : change.ref.handle;
       if (from !== null) {
         if (removed === null) throw new Error("edit history is out of step with the layout");

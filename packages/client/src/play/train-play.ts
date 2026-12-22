@@ -1,4 +1,4 @@
-import { rigidLift } from "@brr/domain";
+import { rigidLift, type ConsistHandle } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
@@ -32,7 +32,13 @@ import {
 } from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
-import { trainLabel, vehicleBoxes, type IRailYard } from "../trains/rail-yard.ts";
+import {
+  trainLabel,
+  trainNamed,
+  vehicleBoxes,
+  type IRailYard,
+  type TrainMember,
+} from "../trains/rail-yard.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
@@ -55,6 +61,7 @@ export interface PlaySwitchView {
 export interface PlayTrainView {
   readonly index: number;
   readonly label: string;
+  readonly named: boolean;
   readonly vehicles: number;
   readonly lengthLdu: number;
   readonly speedLduPerS: number;
@@ -101,6 +108,7 @@ export interface ITrainPlay {
   stop(): void;
   drive(signedSpeedLduPerS: number): void;
   chooseDriven(train: number): void;
+  renameTrain(train: number, name: string, eventTimeMs: number): void;
   throwSwitch(index: number): void;
   rerail(): void;
   setCamera(mode: PlayCameraMode): void;
@@ -190,7 +198,8 @@ function footprintDistance(
 }
 
 interface RunningTrain {
-  readonly label: string;
+  readonly members: ReadonlyArray<TrainMember>;
+  readonly handle: ConsistHandle;
   readonly bodies: ConsistBodies;
   readonly firstVehicle: number;
   readonly lengthLdu: number;
@@ -422,7 +431,8 @@ export class TrainPlay implements ITrainPlay {
         vehicleLengths: Float64Array.from(vehicles, (vehicle) => vehicle.spec.lengthLdu),
         halfWidths: Float64Array.from(halfWidths),
         heights: Float64Array.from(heights),
-        label: trainLabel(train.members),
+        members: train.members,
+        handle: train.handle,
         bodies: new ConsistBodies(this.backend, this.vehicleIds, {
           vehicles,
           vehicleModels,
@@ -494,6 +504,13 @@ export class TrainPlay implements ITrainPlay {
     this.frameWhenReady = this.state.camera === "follow";
   }
 
+  renameTrain(train: number, name: string, eventTimeMs: number): void {
+    const renamed = this.running[train];
+    if (this.state.status !== "running" || !renamed) return;
+    this.editor.renameRailTrain(renamed.handle, name, eventTimeMs);
+    this.publishStatus();
+  }
+
   drive(signedSpeedLduPerS: number): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
@@ -535,7 +552,8 @@ export class TrainPlay implements ITrainPlay {
 
   private heldByLabel(held: number | undefined): string | null {
     if (held === undefined || held === NOT_HELD) return null;
-    return this.running[held - 1]?.label ?? null;
+    const train = this.running[held - 1];
+    return train ? trainLabel(train.members) : null;
   }
 
   rerail(): void {
@@ -768,7 +786,8 @@ export class TrainPlay implements ITrainPlay {
       }
       return {
         index: t,
-        label: train.label,
+        label: trainLabel(train.members),
+        named: trainNamed(train.members),
         vehicles: train.bodies.consist.vehicles.length,
         lengthLdu: train.lengthLdu,
         speedLduPerS: data[layout.trainSpeedStart + t] ?? 0,
@@ -820,7 +839,7 @@ export class TrainPlay implements ITrainPlay {
       train.targetLduPerS = 0;
       if (t !== this.state.driven) continue;
       const model = this.obstacleLabels[blockedBy - 1] ?? "a model";
-      notice = `${train.label} stopped at ${model}`;
+      notice = `${trainLabel(train.members)} stopped at ${model}`;
     }
     return notice;
   }

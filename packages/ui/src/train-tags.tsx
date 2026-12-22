@@ -12,9 +12,23 @@ import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
 const TAG_RISE_PX = 34;
+const DRIVEN_POINTER_PX = 10;
+const DRIVEN_BADGE_PADDING_X = 10;
 const TAG_LABEL_CHARACTERS = 26;
 const TAG_HIT_MIN_PX = 28;
 const TAG_HIT_PADDING_PX = 6;
+
+const orderedNodes: Array<Element | undefined> = [];
+
+function tagNodes(layer: SVGSVGElement, count: number): ReadonlyArray<Element | undefined> {
+  orderedNodes.length = count;
+  orderedNodes.fill(undefined);
+  for (const node of layer.children) {
+    const index = Number(node.getAttribute("data-train"));
+    if (index >= 0 && index < count) orderedNodes[index] = node;
+  }
+  return orderedNodes;
+}
 
 function placeTags(
   play: ITrainPlay,
@@ -26,7 +40,7 @@ function placeTags(
   play.projectTrains(points);
   const width = layer.clientWidth;
   const height = layer.clientHeight;
-  const nodes = layer.children;
+  const nodes = tagNodes(layer, count);
   for (let i = 0; i < count; i++) {
     let tag = placed[i] ?? null;
     if (tag?.node !== nodes[i]) {
@@ -48,7 +62,7 @@ function placeTags(
 }
 
 export function trainName(train: PlayTrainView): string {
-  return `${train.index + 1} · ${train.label}`;
+  return train.named ? train.label : `${train.index + 1} · ${train.label}`;
 }
 
 function shortName(train: PlayTrainView): string {
@@ -71,17 +85,26 @@ function Tag({
 }) {
   const textRef = useRef<SVGTextElement>(null);
   const hitRef = useRef<SVGRectElement>(null);
-  const label = `${driven ? "▸ " : ""}${shortName(train)} · ${speedText(train)}`;
+  const pointerRef = useRef<SVGPathElement>(null);
+  const name = shortName(train);
+  const speed = speedText(train);
+  const label = driven ? `Driving · ${name} · ${speed}` : `${name} · ${speed}`;
   useLayoutEffect(() => {
     const text = textRef.current;
     const hit = hitRef.current;
     if (!text || !hit) return;
     const box = text.getBBox();
+    const padding = driven ? DRIVEN_BADGE_PADDING_X : TAG_HIT_PADDING_PX;
     const height = Math.max(box.height + 2 * TAG_HIT_PADDING_PX, TAG_HIT_MIN_PX);
-    hit.setAttribute("x", String(box.x - TAG_HIT_PADDING_PX));
+    const bottom = box.y + box.height / 2 + height / 2;
+    hit.setAttribute("x", String(box.x - padding));
     hit.setAttribute("y", String(box.y + box.height / 2 - height / 2));
-    hit.setAttribute("width", String(box.width + 2 * TAG_HIT_PADDING_PX));
+    hit.setAttribute("width", String(box.width + 2 * padding));
     hit.setAttribute("height", String(height));
+    pointerRef.current?.setAttribute(
+      "d",
+      `M${-DRIVEN_POINTER_PX} ${bottom}L0 ${bottom + DRIVEN_POINTER_PX}L${DRIVEN_POINTER_PX} ${bottom}Z`,
+    );
   });
   return (
     <g
@@ -96,7 +119,8 @@ function Tag({
       onClick={() => play.chooseDriven(train.index)}
     >
       <title>{driven ? `Driving ${trainName(train)}` : `Click to drive ${trainName(train)}`}</title>
-      <rect ref={hitRef} className="train-tag-hit" />
+      <rect ref={hitRef} className="train-tag-hit" rx={driven ? 6 : 0} />
+      {driven && <path ref={pointerRef} className="train-tag-pointer" />}
       <text ref={textRef} className="train-tag-text" textAnchor="middle">
         {label}
       </text>
@@ -124,9 +148,11 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
   if (count === 0) return null;
   return (
     <svg className="train-tags" ref={layerRef} role="group" aria-label="Trains on the table">
-      {trains.map((train) => (
-        <Tag key={train.index} play={play} train={train} driven={train.index === driven} />
-      ))}
+      {trains
+        .toSorted((a, b) => Number(a.index === driven) - Number(b.index === driven))
+        .map((train) => (
+          <Tag key={train.index} play={play} train={train} driven={train.index === driven} />
+        ))}
     </svg>
   );
 }

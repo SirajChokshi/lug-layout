@@ -41,6 +41,7 @@ export interface ConsistPose {
   readonly refId: number;
   readonly colorId: number;
   readonly leadReversed: boolean;
+  readonly name?: string;
   readonly anchor: ConsistAnchor;
   readonly coupled: ReadonlyArray<CoupledVehicle>;
 }
@@ -55,6 +56,7 @@ export function consistMembers(pose: ConsistPose): ReadonlyArray<CoupledVehicle>
 export function consistOf(
   members: ReadonlyArray<CoupledVehicle>,
   anchor: ConsistAnchor,
+  name?: string,
 ): ConsistPose {
   const [lead, ...coupled] = members;
   if (!lead) throw new RangeError("a consist holds at least one vehicle");
@@ -62,9 +64,27 @@ export function consistOf(
     refId: lead.refId,
     colorId: lead.colorId,
     leadReversed: lead.reversed,
+    ...(name === undefined ? {} : { name }),
     anchor,
     coupled,
   };
+}
+
+export function namedConsist(pose: ConsistPose, name: string): ConsistPose {
+  const { name: _, ...unnamed } = pose;
+  const kept = name.trim();
+  return kept.length === 0 ? unnamed : { ...unnamed, name: kept };
+}
+
+export function onlyRenamed(from: ConsistPose, to: ConsistPose): boolean {
+  return (
+    from.name !== to.name &&
+    from.refId === to.refId &&
+    from.colorId === to.colorId &&
+    from.leadReversed === to.leadReversed &&
+    from.anchor === to.anchor &&
+    from.coupled === to.coupled
+  );
 }
 
 export function turnedRound(members: ReadonlyArray<CoupledVehicle>): ReadonlyArray<CoupledVehicle> {
@@ -95,7 +115,7 @@ export function membersSwapped(
 export class ConsistHandle {
   live = true;
 
-  constructor(readonly pose: ConsistPose) {}
+  constructor(public pose: ConsistPose) {}
 }
 
 function isCount(value: number): boolean {
