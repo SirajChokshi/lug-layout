@@ -131,6 +131,21 @@ async function publicationFileList<TPin>(
   return files;
 }
 
+function listedOrNull<TPin>(
+  publication: Publication<TPin>,
+  file: string,
+  bytes: Uint8Array,
+  pin: TPin,
+): IndexListing | null {
+  const digest = sha256Hex(bytes);
+  if (!file.endsWith(`.${digest.slice(0, CONTENT_HASH_HEX_DIGITS)}${extname(file)}`)) return null;
+  try {
+    return publication.list(file, bytes, pin);
+  } catch {
+    return null;
+  }
+}
+
 export async function missingPublicationFiles<TPin>(
   publication: Publication<TPin>,
   root: string,
@@ -154,8 +169,9 @@ export async function missingPublicationFiles<TPin>(
       if (seen.has(file)) continue;
       seen.add(file);
       const nested = await readFile(join(root, file)).catch(() => null);
-      if (nested === null) missing.push(file);
-      else await descend(publication.list(file, nested, pin));
+      const nestedListing = nested === null ? null : listedOrNull(publication, file, nested, pin);
+      if (nestedListing === null) missing.push(file);
+      else await descend(nestedListing);
     }
   };
   await descend(publication.list(publication.indexFile, index, pin));
