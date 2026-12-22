@@ -184,17 +184,26 @@ fn tread_of(
 
 fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Option<SideWheel> {
     let flange_radius = members.iter().map(SideBand::widest_radius).max()?;
-    let at_flange: Vec<i64> = members
+    let mut crests: Vec<[i64; 2]> = members
         .iter()
-        .flat_map(|band| {
-            [
-                (band.inner_radius == flange_radius).then_some(band.inner),
-                (band.outer_radius == flange_radius).then_some(band.outer),
-            ]
+        .filter_map(|band| {
+            let inner = if band.inner_radius == flange_radius {
+                band.inner
+            } else if band.outer_radius == flange_radius {
+                band.outer
+            } else {
+                return None;
+            };
+            let outer = if band.outer_radius == flange_radius {
+                band.outer
+            } else {
+                band.inner
+            };
+            Some([inner, outer])
         })
-        .flatten()
         .collect();
-    let flange = [*at_flange.iter().min()?, *at_flange.iter().max()?];
+    crests.sort_unstable();
+    let flange = merged(crests).into_iter().next()?;
     if run_start >= flange[0] {
         return None;
     }
@@ -413,8 +422,27 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_under_the_tread_and_a_stub_beyond_it_leave_the_tread_and_an_axle_seen_only_as_stubs_still_joins_the_pair(
+    fn a_hub_under_the_tread_a_stub_or_outer_rim_beyond_it_leave_the_tread_and_an_axle_seen_only_as_stubs_still_joins_the_pair(
     ) {
+        let rimmed = [mirrored(&[
+            band(360, 672, [60, 60]),
+            band(672, 704, [464, 464]),
+            band(704, 744, [464, 336]),
+            band(744, 832, [336, 336]),
+            band(832, 848, [336, 464]),
+            band(848, 880, [464, 464]),
+        ])]
+        .concat();
+        assert_eq!(
+            wheelsets(&rimmed)
+                .iter()
+                .map(|profile| profile.wheels)
+                .collect::<Vec<_>>(),
+            vec![[
+                wheel((-832, -744, [336, 336]), (-704, -672, 464)),
+                wheel((744, 832, [336, 336]), (672, 704, 464)),
+            ]]
+        );
         let stubs = [mirrored(&[
             band(360, 672, [60, 60]),
             band(672, 704, [464, 464]),

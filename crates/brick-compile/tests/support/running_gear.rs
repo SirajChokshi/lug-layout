@@ -216,6 +216,16 @@ impl Pipeline {
         self.baker().vehicles(instances, &drawn, &self.rails)
     }
 
+    pub fn unread_wheels(&self, text: &str) -> Option<String> {
+        let model = bake_model(text).expect("the model reads");
+        let faces = self.faces(&model.instances);
+        let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
+        self.baker()
+            .vehicles_reporting(&model.instances, &drawn, &self.rails)
+            .expect("vehicles are detected")
+            .unread_wheels
+    }
+
     pub fn part_bounds(&self, part: &str) -> [[f64; 3]; 2] {
         part_bounds(&self.library, part).unwrap_or_else(|e| panic!("{part} has bounds: {e:?}"))
     }

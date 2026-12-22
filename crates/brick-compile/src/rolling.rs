@@ -102,7 +102,34 @@ impl RawExtent {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnreadSpan {
+    pub axis: usize,
+    pub at: [i32; 2],
+    pub from: f64,
+    pub to: f64,
+}
+
 impl UnreadRow {
+    pub fn on_line(self) -> Option<UnreadSpan> {
+        let (axis, at) = match self.band {
+            UnreadBand::Unoriented | UnreadBand::Centre { .. } | UnreadBand::Facing(_) => {
+                return None
+            }
+            UnreadBand::Radius { axis, at, .. } | UnreadBand::Width { axis, at, .. } => (axis, at),
+            UnreadBand::Faceted(place)
+            | UnreadBand::Partial(place)
+            | UnreadBand::Irregular(place)
+            | UnreadBand::Arcs(place) => (place.axis, place.at?),
+        };
+        Some(UnreadSpan {
+            axis,
+            at,
+            from: f64::from_bits(self.raw.ends[0]),
+            to: f64::from_bits(self.raw.ends[1]),
+        })
+    }
+
     fn json(self) -> Value {
         let mut out = self.band.json();
         out["raw"] = self.raw.json();
@@ -1445,22 +1472,22 @@ impl BandCandidate {
         let Some(at) = self.at() else {
             return self.centre_unread();
         };
-        match (radii, self.radii) {
-            ([Some(r0), Some(r1)], [Some(raw0), Some(raw1)]) => BandReading::Read(ReadBand {
-                axis: self.axis,
-                at,
-                lo: self.lo,
-                hi: self.hi,
-                radii: [r0, r1],
-                raw_radii: [raw0, raw1],
-            }),
-            _ => BandReading::Unread(self.row(UnreadBand::Radius {
+        let [Some(raw0), Some(raw1)] = self.radii else {
+            return BandReading::Unread(self.row(UnreadBand::Radius {
                 axis: self.axis,
                 at,
                 radii,
                 ends: self.ends(),
-            })),
-        }
+            }));
+        };
+        BandReading::Read(ReadBand {
+            axis: self.axis,
+            at,
+            lo: self.lo,
+            hi: self.hi,
+            radii: [lattice_steps(raw0), lattice_steps(raw1)],
+            raw_radii: [raw0, raw1],
+        })
     }
 }
 
@@ -1736,17 +1763,44 @@ impl ReadBand {
     }
 
     fn surface(&self) -> Option<RollingSurface> {
-        let cylinder = self.radii[0] == self.radii[1];
-        let from = end_sixteenths(self.lo, cylinder, f64::ceil)?;
-        let to = end_sixteenths(self.hi, cylinder, f64::floor)?;
-        (from < to).then_some(RollingSurface {
+        let identified = self
+            .raw_radii
+            .iter()
+            .all(|&radius| sixteenths_of(radius).is_some());
+        let cylinder = self.radii[0] == self.radii[1] && identified;
+        let exact_ends = sixteenths_of(self.lo).is_some() && sixteenths_of(self.hi).is_some();
+        if identified && (cylinder || exact_ends) {
+            let from = end_sixteenths(self.lo, cylinder, f64::ceil)?;
+            let to = end_sixteenths(self.hi, cylinder, f64::floor)?;
+            return (from < to).then_some(RollingSurface {
+                axis: self.axis,
+                at: self.at,
+                from,
+                to,
+                radii: self.radii,
+            });
+        }
+        let from = lattice_steps(self.lo);
+        let to = lattice_steps(self.hi);
+        (from < to).then(|| RollingSurface {
             axis: self.axis,
             at: self.at,
             from,
             to,
-            radii: self.radii,
+            radii: [from, to].map(|end| lattice_steps(self.radius_at(end))),
         })
     }
+
+    fn radius_at(&self, end: i32) -> f64 {
+        let along = f64::from(end) / f64::from(SIXTEENTHS_PER_LDU);
+        let [r0, r1] = self.raw_radii;
+        let share = (along - self.lo) / (self.hi - self.lo);
+        (r0 + (r1 - r0) * share).max(0.0)
+    }
+}
+
+fn lattice_steps(value: f64) -> i32 {
+    sixteenths_of(value).unwrap_or_else(|| (value * f64::from(SIXTEENTHS_PER_LDU)).round() as i32)
 }
 
 fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i32> {

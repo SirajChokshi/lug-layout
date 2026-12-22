@@ -212,6 +212,8 @@ fn custom_wheel() -> String {
     let off_grid_centre = Band::along(1, at(60.01, 0.0, -60.0), -8.0, 0.0, [10.0, 10.0]);
     let off_grid_end = Band::along(1, at(60.0, 0.0, 60.0), -10.003, 0.0, [10.0, 10.0]);
     let off_grid_cone_end = Band::along(1, at(-100.0, 0.0, 60.0), -10.003, 0.0, [10.0, 12.0]);
+    let thinner_than_a_sixteenth =
+        Band::along(1, at(-140.0, 0.0, 60.0), -10.003, -9.99, [10.0, 12.0]);
     let split_by_prints = Band {
         missing: &[2, 3, 4, 5, 10, 11, 12, 13],
         ..Band::along(1, at(140.0, 0.0, 0.0), -8.0, 0.0, [10.0, 10.0])
@@ -310,6 +312,7 @@ fn custom_wheel() -> String {
         off_grid_centre,
         off_grid_end,
         off_grid_cone_end,
+        thinner_than_a_sixteenth,
         split_by_prints,
         notched,
         cut_on_every_meridian,
@@ -406,6 +409,8 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
             surface(0, [40.0, 60.0], 40.0, 50.0, [8.0, 8.0]),
             surface(0, [80.0, 0.0], 40.0, 45.0, [8.0, 8.0]),
             surface(0, [160.0, 0.0], 60.0, 70.0, [8.0, 8.0]),
+            surface(1, [-100.0, -60.0], 0.0, 10.0, [12.0, 10.0]),
+            surface(1, [-60.0, -60.0], 0.0, 8.0, [10.0, 10.0]),
             surface(1, [-60.0, 0.0], 0.0, 8.0, [10.0, 10.0]),
             surface(1, [0.0, -60.0], 0.0, 24.0, [8.0, 8.0]),
             surface(1, [60.0, -60.0], 0.0, 10.0, [10.0, 10.0]),
@@ -452,15 +457,7 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
             { "reason": "unoriented" },
             { "reason": "centre", "axis": 1, "radii": [160, 160], "from": 0, "to": 128 },
             { "reason": "centre", "axis": 1, "radii": [192, 192], "from": 0, "to": 128 },
-            {
-                "reason": "radius",
-                "axis": 1,
-                "at": [-960, -960],
-                "radii": [null, null],
-                "from": 0,
-                "to": 128
-            },
-            { "reason": "width", "axis": 1, "at": [-1600, -960], "radii": [192, 160], "from": 0 },
+            { "reason": "width", "axis": 1, "at": [-2240, -960], "radii": [192, 160] },
             {
                 "reason": "faceted",
                 "axis": 2,

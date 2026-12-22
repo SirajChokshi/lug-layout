@@ -170,7 +170,7 @@ fn the_guard_agrees_with_exact_decimals_at_the_limit_across_magnitudes() {
 }
 
 #[test]
-fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_beyond_the_limit_read_inward_or_stay_unread(
+fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_a_cone_beyond_the_limit_reads_on_the_grid(
 ) {
     let bands = [
         band_along_y(0.0, 0.0, -20.063, -0.063, [10.0, 10.0], STANDARD_FACETS),
@@ -208,7 +208,8 @@ fn band_ends_at_odd_sixteenths_identify_at_every_magnitude_and_beyond_the_limit_
             (-640, -1601, -321),
             (0, 1, 321),
             (640, 321, 1601),
-            (1280, -321, -1)
+            (1280, -321, -1),
+            (1920, 1, 128)
         ]
     );
 }
