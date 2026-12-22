@@ -436,6 +436,32 @@ describe("the plan scene", () => {
     });
   });
 
+  it("draws each chunk's stud dots on their own, bounded by that chunk's studs", () => {
+    const backend = backendWithPalette();
+    const upright = [...UPRIGHT];
+    upright[3] = 30;
+    upright[11] = 50;
+    backend.setChunk(0, chunkWithStuds(0, upright));
+    backend.setChunk(3, chunkWithStuds(3 * CHUNK_LDU, upright));
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const dots = meshesOf(backend).filter((mesh) => mesh.geometry.hasAttribute("dotCentre"));
+
+    expect(
+      dots.map((mesh) => {
+        const geometry = mesh.geometry as InstancedBufferGeometry;
+        const sphere = geometry.boundingSphere;
+        return {
+          count: geometry.instanceCount,
+          centreX: Math.round(mesh.parent ? mesh.parent.position.x + (sphere?.center.x ?? 0) : 0),
+          withinChunk: (sphere?.radius ?? Infinity) < CHUNK_LDU,
+        };
+      }),
+    ).toEqual([
+      { count: 1, centreX: 30, withinChunk: true },
+      { count: 1, centreX: 3 * CHUNK_LDU + 30, withinChunk: true },
+    ]);
+  });
+
   it("dots only the studs that stand upright, at their tops, once studs are big enough to see", () => {
     const backend = backendWithPalette();
     const upright = [...UPRIGHT];

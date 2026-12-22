@@ -45588,3 +45588,28 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it("keeps the road-edge markers it already drew when an edit leaves every road edge as it was, and draws them again when a road edge changes or the edges are hidden", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 0, 0);
+  const drawn = backend.markers;
+  await place(BASEPLATE_32, 4000, 4000);
+  const afterFarBaseplate = backend.markers;
+  await place(ROAD_STRAIGHT, 0, 320);
+  const afterSecondRoad = backend.markers;
+  editor.setShowJoins(false);
+  const hidden = backend.markers;
+
+  expect({
+    drew: drawn.length > 0,
+    keptAfterFarBaseplate: afterFarBaseplate === drawn,
+    redrawnAfterSecondRoad: afterSecondRoad !== drawn && afterSecondRoad.length > drawn.length,
+    hidden: hidden.length,
+  }).toEqual({
+    drew: true,
+    keptAfterFarBaseplate: true,
+    redrawnAfterSecondRoad: true,
+    hidden: 0,
+  });
+}, 120_000);
