@@ -614,7 +614,10 @@ test("a user's layout pieces authored between whole LDU are all placed and stay 
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).not.toContain("Left out");
-  for (const offset of FRACTION_YARD_OFFSETS) expect(held.text).toContain(offset);
+  await openWorldSection(page);
+  for (const offset of FRACTION_YARD_OFFSETS) {
+    await expect(page.locator(".model-import")).toContainText(offset);
+  }
   await editor.zoom(400);
   await editor.clickAt(ORIGIN);
   await editor.escape();
