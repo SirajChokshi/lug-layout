@@ -1461,23 +1461,26 @@ export class PlanEvaluation {
     const rows = this.rows;
     const box = rows.box;
     this.scratch.prefetch(state.ctx, rows);
-    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
-      const at = row * BOX_STRIDE;
-      if (!placementInside(state.ctx, box, at)) continue;
-      state.inside[row] = 1;
-      state.insideCount++;
-      state.addSums(rows, row, 1);
-      const regionsIn = this.regionsIn[row] ?? 0;
-      if (regionsIn === 0) this.sandboxCount--;
-      this.regionsIn[row] = regionsIn + 1;
-      const count = this.issueCountOf(state, row);
-      if (count === 0) continue;
-      state.issues[row] = count;
-      state.rowIssueCount += count;
-      this.flagged[row] = (this.flagged[row] ?? 0) + count;
+    try {
+      for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+        if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
+        const at = row * BOX_STRIDE;
+        if (!placementInside(state.ctx, box, at)) continue;
+        state.inside[row] = 1;
+        state.insideCount++;
+        state.addSums(rows, row, 1);
+        const regionsIn = this.regionsIn[row] ?? 0;
+        if (regionsIn === 0) this.sandboxCount--;
+        this.regionsIn[row] = regionsIn + 1;
+        const count = this.issueCountOf(state, row);
+        if (count === 0) continue;
+        state.issues[row] = count;
+        state.rowIssueCount += count;
+        this.flagged[row] = (this.flagged[row] ?? 0) + count;
+      }
+    } finally {
+      this.scratch.dropPrefetch();
     }
-    this.scratch.dropPrefetch();
   }
 
   private withdrawRegion(state: RegionState): void {

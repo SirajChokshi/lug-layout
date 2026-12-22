@@ -663,6 +663,7 @@ function fitArm(coverage: CoverageContext, box: Float64Array, offset: number): n
 let prefetching: CoverageScratch | null = null;
 
 function prefetchRowFits(ctx: PlanRegionContext, rows: PlanRows, scratch: CoverageScratch): void {
+  prefetching = null;
   const box = rows.box;
   const capacity = box.length / BOX_STRIDE;
   if (scratch.fits.length < capacity) scratch.fits = new Uint8Array(capacity);
