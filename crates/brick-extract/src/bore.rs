@@ -563,14 +563,9 @@ pub(crate) fn measured_interior(
         return None;
     }
     let mut depths = mesh.depths();
-    if !depths.iter().any(|&d| identifies(d - counterbore)) {
-        depths.push(counterbore);
-        depths.sort_by(f64::total_cmp);
-    }
-    if !depths.iter().any(|&d| identifies(d - mouth.far)) {
-        depths.push(mouth.far);
-        depths.sort_by(f64::total_cmp);
-    }
+    depths.extend([counterbore, mouth.far]);
+    depths.sort_by(f64::total_cmp);
+    depths.dedup_by(|a, b| identifies(*a - *b));
     let mut sections = vec![BoreSection {
         shape: BoreShape::Round {
             radius: mouth.counterbore_radius,

@@ -24,6 +24,7 @@ use super::meta::{parse_metas, Meta};
 use super::primitive::{HolePair, InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
+use super::technic::is_circular_primitive;
 use super::{finished, Issue};
 use brick_connect::NO_PIECE;
 use brick_connect::{
@@ -620,11 +621,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let borrowed = Borrowed(self.library);
         let pieces = self.numbering.map(path);
-        let circular = crate::technic::is_circular_primitive;
         let mut flattener = Flattener::new(&borrowed, Lod::Standard, &[])
             .numbering_pieces(&pieces)
             .exact_geometry()
-            .recording_spans(&circular);
+            .recording_spans(&is_circular_primitive);
         let flattened = flattener.flatten(path);
         let mut issues: Vec<Issue> = flattener
             .malformed()
