@@ -1,6 +1,5 @@
 import {
   EMPTY_COLUMN,
-  INHERIT_COLOR,
   PART_CELL_HEIGHT_INTS,
   PART_CELL_PLAN_INTS,
   type InstanceFooting,
@@ -69,7 +68,6 @@ export interface Placeable {
   readonly groupLabel: string;
   readonly kind: PlaceableKind;
   readonly worldColor: number;
-  readonly inheritedColor: number;
   readonly parts: ChunkPartInstances;
   readonly partTransforms: PartInstances;
   readonly studs: StudInstances;
@@ -774,7 +772,6 @@ export function modelPlaceable(
     groupLabel: label,
     kind: "model",
     worldColor: 0,
-    inheritedColor: INHERIT_COLOR,
     parts: local,
     partTransforms,
     studs,
@@ -871,7 +868,6 @@ export function partPlaceable(
     groupLabel: partTitle(part.id, part.title),
     kind: road ? "road-plate" : "baseplate",
     worldColor: ldrawColor,
-    inheritedColor: ldrawColor,
     parts: local,
     partTransforms,
     studs,
