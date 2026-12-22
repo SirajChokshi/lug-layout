@@ -186,20 +186,20 @@ fn wheel_on_run(members: &[SideBand], run_start: i64, axle_radius: i32) -> Optio
     let flange_radius = members.iter().map(SideBand::widest_radius).max()?;
     let mut crests: Vec<[i64; 2]> = members
         .iter()
-        .filter_map(|band| {
-            let inner = if band.inner_radius == flange_radius {
-                band.inner
-            } else if band.outer_radius == flange_radius {
-                band.outer
-            } else {
-                return None;
-            };
-            let outer = if band.outer_radius == flange_radius {
-                band.outer
-            } else {
-                band.inner
-            };
-            Some([inner, outer])
+        .filter(|band| band.widest_radius() == flange_radius)
+        .map(|band| {
+            [
+                if band.inner_radius == flange_radius {
+                    band.inner
+                } else {
+                    band.outer
+                },
+                if band.outer_radius == flange_radius {
+                    band.outer
+                } else {
+                    band.inner
+                },
+            ]
         })
         .collect();
     crests.sort_unstable();
