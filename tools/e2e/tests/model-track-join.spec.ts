@@ -262,14 +262,15 @@ const NINE_VOLT_HALT = WIDE_HALT.replaceAll("53401.dat", "74746.dat").replaceAll
   "my-wide-halt.ldr",
   "my-nine-volt-halt.ldr",
 );
-const PLASTIC_ON_NINE_VOLT =
-  "Mixed track systems: 6 Studs Wide meets 9V (rails 6.2 vs 6.25 LDU wide)";
-const NINE_VOLT_ON_PLASTIC =
-  "Mixed track systems: 9V meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)";
-const CROSSING_IN_PLASTIC = "Mixed track systems: 9V Crossing 32087 in a 6 Studs Wide run";
+const TWELVE_VOLT_TRACK = "track:ldraw:3240bc01";
+const PLASTIC_ON_NINE_VOLT = "6 Studs Wide meets 9V (rails 6.2 vs 6.25 LDU wide)";
+const NINE_VOLT_ON_PLASTIC = "9V meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)";
+const NINE_VOLT_ON_TWELVE_VOLT =
+  "Mixed track systems: 9V meets 12V Slotted (rails 6.25 vs 4 LDU wide)";
+const CROSSING_IN_PLASTIC = "9V Crossing 32087 in a 6 Studs Wide run";
 const MIXED = "Mixed track systems";
 
-test("a user's own halt held where its track joins track of the other kind of rails says the track systems are mixed, both ways, and still joins; the same kind of rails join with no warning, and a Smart stroke that puts a 9V crossing into a 6-wide run says so too", async ({
+test("a user's own halt held where its track joins rails that carry other wheelsets says the track systems are mixed and still joins; rails that carry the same wheelsets only note their widths, both ways and for a Smart stroke that puts a 9V crossing into a 6-wide run", async ({
   page,
 }) => {
   const editor = await openEditor(page);
@@ -291,6 +292,7 @@ test("a user's own halt held where its track joins track of the other kind of ra
   const plasticMeetsNineVolt = await meet(TRACK_ITEM, plastic, RUN_Z);
   const nineVoltMeetsPlastic = await meet(WIDE_TRACK, nineVolt, RUN_Z + 2 * STRAIGHT_LDU);
   const plasticMeetsPlastic = await meet(WIDE_TRACK, plastic, RUN_Z + 4 * STRAIGHT_LDU);
+  const nineVoltMeetsTwelveVolt = await meet(TWELVE_VOLT_TRACK, nineVolt, RUN_Z + 6 * STRAIGHT_LDU);
   const joins = await editor.trackCounts();
 
   const below = RUN_Z - 3 * STRAIGHT_LDU;
@@ -309,19 +311,26 @@ test("a user's own halt held where its track joins track of the other kind of ra
     plasticMeetsNineVolt: [
       plasticMeetsNineVolt.split(" | ")[0],
       plasticMeetsNineVolt.includes(PLASTIC_ON_NINE_VOLT),
+      plasticMeetsNineVolt.includes(MIXED),
     ],
     nineVoltMeetsPlastic: [
       nineVoltMeetsPlastic.split(" | ")[0],
       nineVoltMeetsPlastic.includes(NINE_VOLT_ON_PLASTIC),
+      nineVoltMeetsPlastic.includes(MIXED),
     ],
     plasticMeetsPlastic: [plasticMeetsPlastic.split(" | ")[0], plasticMeetsPlastic.includes(MIXED)],
+    nineVoltMeetsTwelveVolt: [
+      nineVoltMeetsTwelveVolt.split(" | ")[0],
+      nineVoltMeetsTwelveVolt.includes(NINE_VOLT_ON_TWELVE_VOLT),
+    ],
     openEnds: joins.openEnds,
-    crossed: crossed.includes(CROSSING_IN_PLASTIC),
+    crossed: [crossed.includes(CROSSING_IN_PLASTIC), crossed.includes(MIXED)],
   }).toEqual({
-    plasticMeetsNineVolt: ["1 of 2", true],
-    nineVoltMeetsPlastic: ["1 of 2", true],
+    plasticMeetsNineVolt: ["1 of 2", true, false],
+    nineVoltMeetsPlastic: ["1 of 2", true, false],
     plasticMeetsPlastic: ["1 of 2", false],
-    openEnds: 6,
-    crossed: true,
+    nineVoltMeetsTwelveVolt: ["1 of 2", true],
+    openEnds: 8,
+    crossed: [true, false],
   });
 });

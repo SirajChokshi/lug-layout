@@ -27,7 +27,7 @@ pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
     TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
-pub use rails::{rail_meeting, rail_meetings, EndRail, RailHead, RailMeeting, UNMEASURED};
+pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
 pub use studded_top::rests_on_studded_top;
 pub use wide::{Position, WidePose};
 

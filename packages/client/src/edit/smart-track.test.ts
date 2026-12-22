@@ -1378,7 +1378,7 @@ it(
       { name: "9V switch", mismatched: [] },
       {
         name: "6-wide crossing",
-        mismatched: [crossingIn("6 Studs Wide", "6.2", true)],
+        mismatched: [crossingIn("6 Studs Wide", "6.2", false)],
       },
       {
         name: "6-wide switch",
@@ -1389,7 +1389,7 @@ it(
             run: "6 Studs Wide",
             pieceRailsLdu: "6.25",
             runRailsLdu: "6.2",
-            mixedSystems: true,
+            mixedSystems: false,
           },
         ],
       },

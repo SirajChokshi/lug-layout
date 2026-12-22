@@ -3,7 +3,7 @@ use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON
 use lug_engine::track::{
     end_miss, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
     Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Frame, KitFrames, Outcome, PieceMove, Placed,
-    RailHead, Step, Turnout, HEADINGS,
+    Step, Turnout, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -222,28 +222,14 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
     Some((pieces, turnout, moves))
 }
 
-const RAIL_HEAD_UNREAD: &str = "0";
-const RAIL_HEAD_CONTACT: &str = "1";
-const RAIL_HEAD_PLAIN: &str = "2";
-
-fn rail_head(token: &str) -> Option<RailHead> {
-    match token {
-        RAIL_HEAD_UNREAD => Some(RailHead::Unread),
-        RAIL_HEAD_CONTACT => Some(RailHead::Contact),
-        RAIL_HEAD_PLAIN => Some(RailHead::Plain),
-        _ => None,
-    }
-}
-
 fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
     let mut tokens = text.split_ascii_whitespace();
     let mut rails = Vec::new();
     for _ in 0..count {
         let inner = tokens.next()?;
         let outer = tokens.next()?;
-        let head = rail_head(tokens.next()?)?;
         let riders = tokens.next()?;
-        rails.push(EndRail::read(inner, outer, head, riders)?);
+        rails.push(EndRail::read(inner, outer, riders)?);
     }
     tokens.next().is_none().then_some(rails)
 }

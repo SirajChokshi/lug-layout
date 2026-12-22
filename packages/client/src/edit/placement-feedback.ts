@@ -197,14 +197,14 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = warnedTone(placed, plan.length > 0 || mixed !== null);
+    const tone = warnedTone(placed, plan.length > 0 || mixed?.mixedSystems === true);
     if (plan.length > 0 && tone === "warns") lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
     return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  const tone = warnedTone("fits", plan.length > 0 || mixed !== null);
-  if (tone !== "warns") return { tone, mode, lines: NO_LINES };
+  const tone = warnedTone("fits", plan.length > 0 || mixed?.mixedSystems === true);
+  if (tone !== "warns" && mixed === null) return { tone, mode, lines: NO_LINES };
   const lines = mixed === null ? [] : [line("rails", mixedRailText(mixed))];
   if (plan.length > 0) lines.push(line("plan", heldPlanText(plan)));
   return { tone, mode, lines };
@@ -644,7 +644,7 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
 
 function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
   const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
-  const railsMix = hover.placement?.mixedRails !== undefined;
+  const railsMix = hover.placement?.mixedRails?.mixedSystems === true;
   return planWarns || railsMix || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 

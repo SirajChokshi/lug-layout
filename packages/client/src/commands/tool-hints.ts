@@ -222,7 +222,7 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "move":
       return {
-        tone: hintTone(tone, drag.mixedRails ? "caution" : "select"),
+        tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
@@ -235,7 +235,7 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "paste":
       return {
-        tone: hintTone(tone, drag.mixedRails ? "caution" : "place"),
+        tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "place"),
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],

@@ -697,9 +697,6 @@ export {
   type NetworkEndsJoined,
   RAILS_MIXED,
   RAILS_BAND_ONLY,
-  RAIL_HEAD_UNREAD,
-  RAIL_HEAD_CONTACT,
-  RAIL_HEAD_PLAIN,
   type KernelEndRail,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";

@@ -2753,13 +2753,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private mixedRails(): MixedRails {
-    this.railMeetings ??= MixedRails.of(
-      this.kernel(),
-      this.pieces,
-      this.railHeads,
-      this.contactColors,
-      this.railRides,
-    );
+    this.railMeetings ??= MixedRails.of(this.kernel(), this.pieces, this.railHeads, this.railRides);
     return this.railMeetings;
   }
 
@@ -2787,7 +2781,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     yPlates: number,
     leaving: ReadonlySet<number> = NO_REPLACED,
   ): RailMismatch | null {
-    return this.mixedJoinsOf(carried.placed(frame, yPlates), leaving)[0] ?? null;
+    const joins = this.mixedJoinsOf(carried.placed(frame, yPlates), leaving);
+    return joins.find((join) => join.mixedSystems) ?? joins[0] ?? null;
   }
 
   carriedRailsOf(moved: ReadonlyArray<MixedRailPiece>): CarriedRails {
@@ -2941,10 +2936,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         const met = this.combined.piece(owner);
         const metPiece = this.pieces[met];
         if (!metPiece) continue;
-        if (!rails.mixed(piece.catalogIndex, e - first, met, graph.endConnector[metEnd] ?? 0)) {
-          continue;
+        const metEndConnector = graph.endConnector[metEnd] ?? 0;
+        const mixedSystems = rails.mixed(piece.catalogIndex, e - first, met, metEndConnector);
+        if (!mixedSystems) {
+          if (named.size > 0) continue;
+          if (!rails.differs(piece.catalogIndex, e - first, met, metEndConnector)) continue;
         }
-        const joined = this.railJoin(spec, metPiece);
+        const joined = { ...this.railJoin(spec, metPiece), mixedSystems };
         const shown = named.has(i) ? this.namedJoin(piece.catalogIndex, joined) : joined;
         found ??= [];
         if (!found.some((other) => other.piece === shown.piece && other.run === shown.run)) {
@@ -5105,7 +5103,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       new Set(run.lifts),
       new Set(run.lifts.length > 0 ? run.replaces.partAt : []),
     );
-    const notes = run.lifts.length > 0 ? this.bandNotes(run) : NO_MISMATCHES;
+    const notes =
+      run.lifts.length > 0
+        ? this.bandNotes(run).filter(
+            (note) => !joined.some((join) => join.piece === note.piece && join.run === note.run),
+          )
+        : NO_MISMATCHES;
     const found = notes.length === 0 ? joined : [...joined, ...notes];
     this.runRails.set(run, { graph: this.graph, found });
     return found;

@@ -13958,7 +13958,7 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   const turnedOn = said();
 
   expect(lineToLine.released).toMatch(
-    /(^|; )Smart track: [a-z][^;]*(; Mixed track systems: [^;]*)?$/u,
+    /(^|; )Smart track: [a-z][^;]*; 9V meets 6 Studs Wide \(rails 6\.25 vs 6\.2 LDU wide\)$/u,
   );
   expect(quiet).toEqual([]);
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
@@ -14137,10 +14137,9 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
     [110 * STUD, 40 * STUD],
   ]);
   const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
-  const crossingInSixWide =
-    "Mixed track systems: 9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
   const switchInSixWide =
-    "Mixed track systems: 9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
+    "9V Switch Right 75541 in a 6 Studs Wide run (rails 6.25 vs 6.2 LDU wide)";
 
   expect({ crossing, branch }).toEqual({
     crossing: {
@@ -14185,8 +14184,7 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
     },
   );
   const camera = container.get(EDITOR_CAMERA);
-  const crossingInSixWide =
-    "Mixed track systems: 9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
+  const crossingInSixWide = "9V Crossing 32087 in a 6 Studs Wide run (rails 7 vs 6.2 LDU wide)";
   editor.chooseItem(PLASTIC_TRACK);
   dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -32610,7 +32608,7 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
   expect(drawing).toEqual({
     title: "Laying crossing 32087 and 3 straights",
     detail:
-      "replaces 1 straight; Mixed track systems: 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
+      "replaces 1 straight; 9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide); 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,
@@ -45896,16 +45894,20 @@ const MIXED_RAILS = "Mixed track systems";
 
 type MixedRailsEditor = Awaited<ReturnType<typeof startImportingEditor>>;
 
+const NINE_VOLT_HALT_PARTS = WIDE_HALT_PARTS.map((part) => part.replace("53401.dat", "74746.dat"));
+const WIDTH_NOTE = "LDU wide)";
+
 async function haltBesideLaid(
   laid: string,
   gapStraights: number,
+  parts: ReadonlyArray<string> = WIDE_HALT_PARTS,
 ): Promise<MixedRailsEditor & { readonly halt: string; readonly line: number }> {
   const started = await startImportingEditor();
   const { editor, backend } = started;
   const halt = await importUserFile(
     editor,
     "my-wide-halt.ldr",
-    userRoadFile("my-wide-halt.ldr", WIDE_HALT_PARTS),
+    userRoadFile("my-wide-halt.ldr", parts),
   );
   await placer(editor, backend)(halt, 0, HALT_AWAY);
   editor.chooseItem(null);
@@ -45921,16 +45923,24 @@ async function haltBesideLaid(
   return { ...started, halt, line };
 }
 
-function mixedSaid(editor: IEditor): boolean {
+function railsSaid(editor: IEditor): string {
   const snapshot = editor.snapshot();
-  const said = [
+  return [
     toolHints(snapshot).detail ?? "",
     ...(placementFeedback(snapshot)?.lines ?? []).map(lineText),
     ...(snapshot.track?.loops.closures ?? []).map((closure) =>
       "mixedRails" in closure ? String(closure.mixedRails ?? "") : "",
     ),
-  ];
-  return said.some((text) => text.includes(MIXED_RAILS));
+  ].join(" | ");
+}
+
+function mixedSaid(editor: IEditor): boolean {
+  return railsSaid(editor).includes(MIXED_RAILS);
+}
+
+function railNotes(editor: IEditor) {
+  const said = railsSaid(editor);
+  return { mixed: said.includes(MIXED_RAILS), widths: said.includes(WIDTH_NOTE) };
 }
 
 function chipWord(editor: IEditor): string | null {
@@ -45945,7 +45955,7 @@ async function movedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof ha
   editor.selectDragStart(0, 0, false);
   backend.aim(0, 0);
   editor.selectDragMove(0, 0);
-  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor) };
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor), notes: railNotes(editor) };
   editor.selectDragEnd(0, 0, 0);
   return seen;
 }
@@ -45959,7 +45969,7 @@ async function pastedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof h
   editor.pointerMove(0, 0);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
-  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor) };
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor), notes: railNotes(editor) };
   editor.click(0, 0, 0);
   return seen;
 }
@@ -45972,9 +45982,10 @@ async function extendedHalt(
   editor.chooseItem(brush);
   backend.aim(HALT_HALF, line + HALT_AWAY);
   editor.pointerMove(0, 0);
-  const offered = mixedSaid(editor);
+  const offered = railNotes(editor);
   editor.extendTrack("straight", 0);
-  return { chip: null, mixed: offered || mixedSaid(editor) };
+  const laid = railNotes(editor);
+  return { notes: { mixed: offered.mixed || laid.mixed, widths: offered.widths || laid.widths } };
 }
 
 async function closedGap(
@@ -45986,38 +45997,84 @@ async function closedGap(
   editor.dropTrackEnd();
   const [gap] = (await scannedLoops(editor, frame)).closures;
   if (!gap) throw new Error("no loop closes the gap beside my-wide-halt.ldr");
-  const offered = mixedSaid(editor);
+  const offered = railNotes(editor);
   editor.closeTrackLoop(gap.key, 0);
-  return { chip: null, mixed: offered || mixedSaid(editor) };
+  const laid = railNotes(editor);
+  return { notes: { mixed: offered.mixed || laid.mixed, widths: offered.widths || laid.widths } };
 }
 
-it("reads Fits, with a warning on the chip by the pointer when a builder's own plastic-track halt is moved or pasted onto laid 9V track", async () => {
-  const moved = await movedHalt(await haltBesideLaid(TRACK_ITEM_ID, 0));
-  const pasted = await pastedHalt(await haltBesideLaid(TRACK_ITEM_ID, 0));
-  expect({ moved: moved.chip, pasted: pasted.chip }).toEqual({
-    moved: "Fits, with a warning",
-    pasted: "Fits, with a warning",
-  });
-}, 240_000);
+it.each([
+  {
+    name: "6 Studs Wide halt on 9V",
+    laid: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    chip: "Fits",
+    mixed: false,
+  },
+  {
+    name: "9V halt on 12V",
+    laid: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    chip: "Fits, with a warning",
+    mixed: true,
+  },
+])(
+  "reads $chip on the chip by the pointer when a builder's own $name track is moved or pasted",
+  async ({ laid, parts, chip, mixed }) => {
+    const moved = await movedHalt(await haltBesideLaid(laid, 0, parts));
+    const pasted = await pastedHalt(await haltBesideLaid(laid, 0, parts));
+    expect({
+      moved: { chip: moved.chip, mixed: moved.mixed },
+      pasted: { chip: pasted.chip, mixed: pasted.mixed },
+    }).toEqual({ moved: { chip, mixed }, pasted: { chip, mixed } });
+  },
+  240_000,
+);
 
 it.each([
-  { laid: "9V", brush: TRACK_ITEM_ID, mixed: true },
-  { laid: "6 Studs Wide", brush: PLASTIC_TRACK, mixed: false },
+  {
+    name: "6 Studs Wide halt against laid 9V",
+    laid: TRACK_ITEM_ID,
+    brush: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    mixed: false,
+    widths: true,
+  },
+  {
+    name: "6 Studs Wide halt against laid 6 Studs Wide",
+    laid: PLASTIC_TRACK,
+    brush: PLASTIC_TRACK,
+    parts: WIDE_HALT_PARTS,
+    mixed: false,
+    widths: false,
+  },
+  {
+    name: "9V halt against laid 12V",
+    laid: TWELVE_VOLT_TRACK,
+    brush: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    mixed: true,
+    widths: true,
+  },
 ])(
-  "warns of mixed track systems on a builder's own plastic-track halt against laid $laid track only when the rails differ, moving it, pasting it, extending from it and closing a gap beside it",
-  async ({ brush, mixed }) => {
+  "calls a builder's own $name track mixed track systems only when the rails carry different wheelsets, moving it, pasting it, extending from it and closing a gap beside it",
+  async ({ laid, brush, parts, mixed, widths }) => {
     const seen = {
-      move: (await movedHalt(await haltBesideLaid(brush, 0))).mixed,
-      paste: (await pastedHalt(await haltBesideLaid(brush, 0))).mixed,
-      extension: (await extendedHalt(await haltBesideLaid(brush, 0), brush)).mixed,
-      loop: (await closedGap(await haltBesideLaid(brush, 1), brush)).mixed,
+      move: (await movedHalt(await haltBesideLaid(laid, 0, parts))).notes,
+      paste: (await pastedHalt(await haltBesideLaid(laid, 0, parts))).notes,
+      extension: (await extendedHalt(await haltBesideLaid(laid, 0, parts), brush)).notes,
+      loop: (await closedGap(await haltBesideLaid(laid, 1, parts), brush)).notes,
     };
-    expect(seen).toEqual({ move: mixed, paste: mixed, extension: mixed, loop: mixed });
+    const expected = { mixed, widths };
+    expect(seen).toEqual({
+      move: expected,
+      paste: expected,
+      extension: expected,
+      loop: expected,
+    });
   },
   480_000,
 );
-
-const NINE_VOLT_HALT_PARTS = WIDE_HALT_PARTS.map((part) => part.replace("53401.dat", "74746.dat"));
 
 async function heldHaltChip(laid: string, parts: ReadonlyArray<string>) {
   const { editor, backend } = await haltBesideLaid(laid, 0);
@@ -46029,16 +46086,28 @@ async function heldHaltChip(laid: string, parts: ReadonlyArray<string>) {
   await chosen(editor, halt);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
-  return { chip: chipWord(editor), mixed: mixedSaid(editor) };
+  return { chip: chipWord(editor), ...railNotes(editor) };
 }
 
 it.each([
-  { name: "6 Studs Wide halt on 9V", laid: TRACK_ITEM_ID, parts: WIDE_HALT_PARTS },
-  { name: "9V halt on 12V", laid: TWELVE_VOLT_TRACK, parts: NINE_VOLT_HALT_PARTS },
+  {
+    name: "6 Studs Wide halt on 9V",
+    laid: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    chip: "Fits",
+    mixed: false,
+  },
+  {
+    name: "9V halt on 12V",
+    laid: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    chip: "Fits, with a warning",
+    mixed: true,
+  },
 ])(
-  "warns of mixed track systems on the pointer chip for a $name",
-  async ({ laid, parts }) => {
-    expect(await heldHaltChip(laid, parts)).toEqual({ chip: "Fits, with a warning", mixed: true });
+  "notes the rails on the pointer chip for a $name and reads $chip",
+  async ({ laid, parts, chip, mixed }) => {
+    expect(await heldHaltChip(laid, parts)).toEqual({ chip, mixed, widths: true });
   },
   240_000,
 );
