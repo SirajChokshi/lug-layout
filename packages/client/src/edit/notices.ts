@@ -52,6 +52,8 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
+const BLUEBRICK_MAP = /\.bbm$/iu;
+
 function addedText({ file, numbered }: ModelImportView): string {
   return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
 }
@@ -77,7 +79,9 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
-      return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
+      return BLUEBRICK_MAP.test(view.file)
+        ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
+        : `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     case "opened":

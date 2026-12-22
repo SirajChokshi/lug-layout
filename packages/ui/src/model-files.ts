@@ -5,15 +5,30 @@ export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 export const BLUEBRICK_FILE_ACCEPT = ".bbm";
 const BLUEBRICK_FILE = /\.bbm$/iu;
 
-function chosenFiles(files: Iterable<File>): ChosenFile[] {
-  return [...files].map((file) => ({
+function chosenFile(file: File, folder: boolean): ChosenFile {
+  return {
     name: file.name,
     read: async () => new Uint8Array(await file.arrayBuffer()),
-  }));
+    ...(folder ? { folder } : {}),
+  };
 }
 
 export function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<ImportedFiles> {
-  return editor.importModelFiles(chosenFiles(files));
+  return editor.importModelFiles([...files].map((file) => chosenFile(file, false)));
+}
+
+function isDirectory(item: DataTransferItem | undefined): boolean {
+  return item?.kind === "file" && item.webkitGetAsEntry()?.isDirectory === true;
+}
+
+export function importDroppedFiles(
+  editor: IEditor,
+  transfer: DataTransfer,
+): Promise<ImportedFiles> {
+  const items = [...transfer.items].filter((item) => item.kind === "file");
+  return editor.importModelFiles(
+    [...transfer.files].map((file, at) => chosenFile(file, isDirectory(items[at]))),
+  );
 }
 
 export function blueBrickFile(files: Iterable<File>): File | null {

@@ -10684,7 +10684,7 @@ async function startTrainEditor(
 
 const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_NAME} + 1`;
 
-it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, and refuses to delete a track piece a train stands on", async () => {
+it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, refuses to delete a track piece a train stands on, and says a copy of everything left the train out", async () => {
   const { editor, backend, catalog, wagons } = await startTrainEditor([LOCOMOTIVE]);
   const place = placer(editor, backend);
   await place(LOCOMOTIVE, 0, 0);
@@ -10706,6 +10706,17 @@ it("selects a train rather than the track it stands on wherever its parts are dr
   expect(missed).toEqual([]);
   expect(refusal).toContain("stands on this track piece");
   expect(editor.snapshot().track?.pieces).toBe(laid);
+
+  editor.selectAll();
+  const selected = editor.snapshot().selection?.members.length ?? 0;
+  editor.copySelection();
+  expect({
+    clipboard: editor.snapshot().clipboard,
+    note: editor.snapshot().selectionNote,
+  }).toEqual({
+    clipboard: selected,
+    note: `Copied ${selected}: trains on the rails aren't copied yet; the models and track they stand on are`,
+  });
 }, 120_000);
 
 it("a press and drag with a builder's own wagons held follows the rails and sets them where it's released, as a click there does, and never starts an area fill", async () => {
@@ -41256,8 +41267,9 @@ describe("BlueBrick maps", () => {
     expect(layerNames()).not.toContain("Platform zone");
   }, 240_000);
 
-  it("refuse a map that draws nothing, or a file that isn't a map, without making a world", async () => {
-    const { editor } = await startImportingEditor();
+  it("refuse a map that draws nothing, or a file that isn't a map, without making a world, and say so where the builder sees it", async () => {
+    const { editor, container } = await startImportingEditor();
+    const notices = container.get(NOTICES);
     const world = editor.snapshot().world?.id;
     const worlds = editor.snapshot().worlds.length;
     const empty = new TextEncoder().encode(
@@ -41276,6 +41288,14 @@ describe("BlueBrick maps", () => {
     expect(editor.snapshot().modelImport?.status).toBe("refused");
     expect(editor.snapshot().world?.id).toBe(world);
     expect(editor.snapshot().worlds).toHaveLength(worlds);
+    expect(notices.notices().map((notice) => [notice.tone, notice.text])).toEqual([
+      ["warn", expect.stringMatching(/^Import notes\.bbm as a world: ./u)],
+    ]);
+
+    await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    expect(notices.notices().map((notice) => notice.text)).toContain(
+      '"club-square.bbm" opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).',
+    );
   }, 240_000);
 
   it("attach a ruler end drawn on a part to that part, so it follows the part once the map is open", async () => {

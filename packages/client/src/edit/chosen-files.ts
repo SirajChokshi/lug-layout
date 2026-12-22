@@ -1,5 +1,6 @@
 export interface ChosenFile {
   readonly name: string;
+  readonly folder?: boolean;
   read(): Promise<Uint8Array>;
 }
 
