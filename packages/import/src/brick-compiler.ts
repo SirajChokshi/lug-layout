@@ -587,8 +587,12 @@ export class BrickCompiler {
     ).wheelsets;
   }
 
-  trackGeometry(query: TrackGeometryQuery, library: LibraryFiles): CompilerTrackGeometry {
-    const { header } = this.call({ op: "trackGeometry", query }, {}, library);
+  trackGeometry(
+    query: TrackGeometryQuery,
+    library: LibraryFiles,
+    records: RecordFiles | null = null,
+  ): CompilerTrackGeometry {
+    const { header } = this.call({ op: "trackGeometry", query }, {}, library, records);
     return decodedOrThrow(
       decode(CompilerReplies.trackGeometry, header),
       "brick-compile trackGeometry",

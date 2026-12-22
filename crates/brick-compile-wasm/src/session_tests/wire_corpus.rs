@@ -1905,6 +1905,22 @@ fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {
         json!([
             {"id": "custom:my-brick", "reference": "my-brick.dat"},
             {"id": "ldraw:missing-brick", "reference": "missing-brick.dat"},
+            {
+                "id": "ldraw:screened-pin",
+                "reference": "screened-pin.dat",
+                "screen": {
+                    "unreadable": false,
+                    "faces": [{
+                        "gender": 0,
+                        "origin": [0, 0, 0],
+                        "direction": 0,
+                        "caps": 0,
+                        "slide": false,
+                        "group": null,
+                        "sections": [[0, 8.0, 20.0]],
+                    }],
+                },
+            },
         ]),
         json!({"courses": measured["courses"], "caps": measured["caps"]}),
     );

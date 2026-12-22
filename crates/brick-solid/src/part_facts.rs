@@ -14,8 +14,15 @@ pub struct FactsPart<'a> {
     pub top_surface: Option<&'a TopSurface>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Refused,
+    Mesh,
+    TopSurface,
+}
+
 pub trait FactsLedger {
-    fn admits(&self, records: &PartRecords) -> bool;
+    fn admits(&self, records: &PartRecords) -> Admission;
     fn note(&mut self, part: FactsPart<'_>);
     fn finish(self: Box<Self>) -> Value;
 }

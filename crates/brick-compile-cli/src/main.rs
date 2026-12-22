@@ -39,7 +39,7 @@ use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, ModelLattice};
-use brick_solid::part_facts::{FactsLedger, FactsPart};
+use brick_solid::part_facts::{Admission, FactsLedger, FactsPart};
 use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
 
@@ -379,7 +379,7 @@ impl PierCourses {
             return Err(format!("part summary {summary} needs an id and a path"));
         };
         let records = PartRecords::of(extraction(extractor, extractions, path));
-        if self.ledger.admits(&records) {
+        if self.ledger.admits(&records) != Admission::Refused {
             self.ledger.note(FactsPart {
                 id,
                 records,

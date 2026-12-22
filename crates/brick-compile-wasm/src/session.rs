@@ -216,7 +216,7 @@ impl Session {
                 },
             ),
             Operation::TrackGeometry { query } if crate::facts::handles(query) => {
-                let result = crate::facts::measure(query, &self.library);
+                let result = crate::facts::measure(query, &self.library, &self.records);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
                     return Ok(Reply::Need { paths });

@@ -5,7 +5,7 @@ use brick_extract::PartRecords;
 use brick_ldraw::flatten::StudReference;
 use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
-use brick_solid::part_facts::{FactsLedger, FactsPart, PartFacts};
+use brick_solid::part_facts::{Admission, FactsLedger, FactsPart, PartFacts};
 use brick_solid::top_surface::{TopCell, TopSurface};
 use serde_json::{json, Value};
 
@@ -405,10 +405,6 @@ fn cap_level(records: &PartRecords) -> bool {
     })
 }
 
-pub fn may_be_pier(records: &PartRecords) -> bool {
-    course_level(records).is_some() || cap_level(records)
-}
-
 pub fn pier_course(
     records: &PartRecords,
     mesh: &Mesh,
@@ -560,8 +556,14 @@ struct PierLedger {
 }
 
 impl FactsLedger for PierLedger {
-    fn admits(&self, records: &PartRecords) -> bool {
-        may_be_pier(records)
+    fn admits(&self, records: &PartRecords) -> Admission {
+        if course_level(records).is_some() {
+            Admission::Mesh
+        } else if cap_level(records) {
+            Admission::TopSurface
+        } else {
+            Admission::Refused
+        }
     }
 
     fn note(&mut self, part: FactsPart<'_>) {

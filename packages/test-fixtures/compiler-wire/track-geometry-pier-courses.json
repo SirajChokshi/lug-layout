@@ -1553,7 +1553,25 @@
         "op": "pier-courses",
         "parts": [
           {"id":"custom:my-brick","reference":"my-brick.dat"},
-          {"id":"ldraw:missing-brick","reference":"missing-brick.dat"}
+          {"id":"ldraw:missing-brick","reference":"missing-brick.dat"},
+          {
+            "id": "ldraw:screened-pin",
+            "reference": "screened-pin.dat",
+            "screen": {
+              "faces": [
+                {
+                  "caps": 0,
+                  "direction": 0,
+                  "gender": 0,
+                  "group": null,
+                  "origin": [0,0,0],
+                  "sections": [[0,8.0,20.0]],
+                  "slide": false
+                }
+              ],
+              "unreadable": false
+            }
+          }
         ],
         "studPrimitives": [
           "stud.dat",

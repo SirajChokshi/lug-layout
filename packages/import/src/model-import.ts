@@ -50,11 +50,13 @@ import {
   type KeptAuthored,
   type LibraryBakePart,
   type MalformedFinding,
+  type PierScreen,
   type PrimitiveConnectorTable,
   type RecordedIdentification,
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { PieceSeat } from "@brr/schema/world";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import { CORE_REASON, reasonFor, type Reason } from "@brr/schema/outcome";
@@ -351,6 +353,53 @@ function refusedRecords(
 function loadedConnectors(loads: ReadonlyArray<ConnectorLoad>): Array<PartConnectors | null> {
   return loads.map((load) => (load.kind === "loaded" ? load.connectors : null));
 }
+
+function pierScreen({
+  count,
+  gender,
+  caps,
+  slide,
+  group,
+  origin,
+  axis,
+  sectionStart,
+  sectionCount,
+  sectionCode,
+  sectionSize,
+  sectionLength,
+  unreadable,
+}: PartConnectors): PierScreen {
+  return {
+    unreadable: unreadable.length > 0,
+    faces: Array.from({ length: count }, (_, face) => {
+      const along = axis[face] ?? FREE_AXIS;
+      const start = sectionStart[face] ?? 0;
+      return {
+        gender: gender[face] ?? 0,
+        origin:
+          along === FREE_AXIS
+            ? null
+            : [
+                origin[face * VECTOR_FLOATS] ?? 0,
+                origin[face * VECTOR_FLOATS + 1] ?? 0,
+                origin[face * VECTOR_FLOATS + 2] ?? 0,
+              ],
+        direction: along === FREE_AXIS ? null : along,
+        caps: caps[face] ?? 0,
+        slide: (slide[face] ?? 0) !== 0,
+        group: (group[face] ?? "") === "" ? null : (group[face] ?? null),
+        sections: Array.from(
+          { length: sectionCount[face] ?? 0 },
+          (_unused, section): [number, number, number] => [
+            sectionCode[start + section] ?? 0,
+            sectionSize[start + section] ?? 0,
+            sectionLength[start + section] ?? 0,
+          ],
+        ),
+      };
+    }),
+  };
+}
 const NOTHING_INFERRED: ReadonlyArray<string> = [];
 const RESOLVER_DIRECTORIES: ReadonlyArray<string> = ["p/8/", "parts/", "p/"];
 const NOTHING_PROBED: Probe = { found: new Map(), absent: [] };
@@ -361,6 +410,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const VECTOR_FLOATS = 3;
+const FREE_AXIS = COMPILER_WIRE.free.axis;
 const MATRIX_TRANSLATION_X = 3;
 const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
@@ -865,7 +916,15 @@ export class ModelImportEngine {
     const loads = await loading;
     const connectors = loadedConnectors(loads);
     const track = await this.deriveTrack(job, library, custom, spent);
-    const pierCourses = await this.derivePiers(job, library, custom, assembled.result, spent);
+    const pierCourses = await this.derivePiers(
+      job,
+      library,
+      custom,
+      assembled.result,
+      loads,
+      recordFiles,
+      spent,
+    );
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
@@ -921,6 +980,8 @@ export class ModelImportEngine {
     library: ImportLibrary,
     custom: CustomPass,
     shape: Pick<ImportResult, "partIds" | "partIndex" | "ldrawColor" | "instanceCount">,
+    loads: ReadonlyArray<ConnectorLoad>,
+    records: RecordFiles | null,
     spent: TimeSpent,
   ): Promise<ImportedPierCourses> {
     const known = job.track?.pierCourses;
@@ -954,9 +1015,19 @@ export class ModelImportEngine {
     if (candidates.size === 0) return NO_PIER_COURSES;
     const inference = await this.connectorInference(job, spent);
     if (inference.kind !== "inferred") return NO_PIER_COURSES;
+    const screens = new Map<string, PierScreen>();
+    shape.partIds.forEach((partId, index) => {
+      const load = loads[index];
+      if (load?.kind === "loaded" && candidates.has(partId)) {
+        screens.set(partId, pierScreen(load.connectors));
+      }
+    });
     const query = {
       op: "pier-courses" as const,
-      parts: [...candidates.values()].map(({ id, reference }) => ({ id, reference })),
+      parts: [...candidates.values()].map(({ id, reference }) => {
+        const screen = screens.get(id);
+        return screen === undefined ? { id, reference } : { id, reference, screen };
+      }),
       known: { courses: [...known.courses], caps: [...known.caps] },
       studPrimitives: [...job.studPrimitives],
       unofficialAllowlist: [...custom.unofficialAllowlist],
@@ -969,7 +1040,9 @@ export class ModelImportEngine {
       },
     };
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
-      const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
+      const reply = spent.inside("trackMs", () =>
+        this.compiler.trackGeometry(query, library, records),
+      );
       if (reply.status === "geometry") {
         return importedPierCourses(reply.result, candidates);
       }

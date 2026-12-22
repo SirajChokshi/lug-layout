@@ -1503,6 +1503,23 @@ const PierMatingShape = v.strictObject({
   sections: v.array(v.tuple([Integer, v.number(), v.number()])),
 });
 
+const PierScreen = v.strictObject({
+  unreadable: v.boolean(),
+  faces: v.array(
+    v.strictObject({
+      gender: Integer,
+      origin: v.nullable(v.tuple([Integer, Integer, Integer])),
+      direction: v.nullable(Integer),
+      caps: Integer,
+      slide: v.boolean(),
+      group: v.nullable(v.string()),
+      sections: v.array(v.tuple([Integer, v.number(), v.number()])),
+    }),
+  ),
+});
+
+export type PierScreen = v.InferOutput<typeof PierScreen>;
+
 const PierMating = v.strictObject({
   studs: v.array(PierMatingShape),
   holes: v.array(PierMatingShape),
@@ -2026,7 +2043,13 @@ export const TrackGeometryQuery = v.pipe(
     }),
     v.strictObject({
       op: v.literal("pier-courses"),
-      parts: v.array(v.strictObject({ id: v.string(), reference: v.string() })),
+      parts: v.array(
+        v.strictObject({
+          id: v.string(),
+          reference: v.string(),
+          screen: v.optional(PierScreen),
+        }),
+      ),
       known: v.optional(KnownPierCourses),
       studPrimitives: StringList,
       unofficialAllowlist: StringList,
