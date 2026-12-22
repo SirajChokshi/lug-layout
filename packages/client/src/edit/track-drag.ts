@@ -84,6 +84,7 @@ export interface RailMismatch {
   readonly run: string;
   readonly pieceRailsLdu: string | null;
   readonly runRailsLdu: string | null;
+  readonly mixedSystems: boolean;
 }
 
 export const NO_RAIL_MISMATCHES: ReadonlyArray<RailMismatch> = [];

@@ -1279,8 +1279,15 @@ function catalogKinds(pieces: ReadonlyArray<{ readonly piece: number }>): Readon
   return pieces.map((at) => bundle.trackCatalog.pieces[at.piece]?.kind ?? "").toSorted();
 }
 
-function crossingIn(run: string, runRailsLdu: string): RailMismatch {
-  return { piece: "9V Crossing", part: "32087", run, pieceRailsLdu: "7", runRailsLdu };
+function crossingIn(run: string, runRailsLdu: string, mixedSystems: boolean): RailMismatch {
+  return {
+    piece: "9V Crossing",
+    part: "32087",
+    run,
+    pieceRailsLdu: "7",
+    runRailsLdu,
+    mixedSystems,
+  };
 }
 
 function nineVoltLine(layout: TrackDrawing): Promise<unknown> {
@@ -1367,11 +1374,11 @@ it(
       { name: "open ground", inserted: null },
     ]);
     expect(observed.map(({ name, mismatched }) => ({ name, mismatched }))).toEqual([
-      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "9V crossing", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "9V switch", mismatched: [] },
       {
         name: "6-wide crossing",
-        mismatched: [crossingIn("9V", "6.25"), crossingIn("6 Studs Wide", "6.2")],
+        mismatched: [crossingIn("6 Studs Wide", "6.2", true)],
       },
       {
         name: "6-wide switch",
@@ -1382,10 +1389,11 @@ it(
             run: "6 Studs Wide",
             pieceRailsLdu: "6.25",
             runRailsLdu: "6.2",
+            mixedSystems: true,
           },
         ],
       },
-      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25")] },
+      { name: "yard crossings", mismatched: [crossingIn("9V", "6.25", false)] },
       { name: "yard crossover", mismatched: [] },
       { name: "open ground", mismatched: null },
     ]);

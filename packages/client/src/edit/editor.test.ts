@@ -46016,3 +46016,50 @@ it.each([
   },
   480_000,
 );
+
+const NINE_VOLT_HALT_PARTS = WIDE_HALT_PARTS.map((part) => part.replace("53401.dat", "74746.dat"));
+
+async function heldHaltChip(laid: string, parts: ReadonlyArray<string>) {
+  const { editor, backend } = await haltBesideLaid(laid, 0);
+  const halt = await importUserFile(
+    editor,
+    "my-wide-halt.ldr",
+    userRoadFile("my-wide-halt.ldr", parts),
+  );
+  await chosen(editor, halt);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  return { chip: chipWord(editor), mixed: mixedSaid(editor) };
+}
+
+it.each([
+  { name: "6 Studs Wide halt on 9V", laid: TRACK_ITEM_ID, parts: WIDE_HALT_PARTS },
+  { name: "9V halt on 12V", laid: TWELVE_VOLT_TRACK, parts: NINE_VOLT_HALT_PARTS },
+])(
+  "warns of mixed track systems on the pointer chip for a $name",
+  async ({ laid, parts }) => {
+    expect(await heldHaltChip(laid, parts)).toEqual({ chip: "Fits, with a warning", mixed: true });
+  },
+  240_000,
+);
+
+it("notes only the rail widths, without calling them mixed track systems, when a Smart stroke lays a 9V crossing into 9V track", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true)),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  const crossing = heldTrackStroke(editor, backend, catalog, [
+    [72 * STUD, -40 * STUD],
+    [72 * STUD, 40 * STUD],
+  ]);
+  const note = "9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide)";
+  expect({
+    noted: crossing.detail?.includes(note) ?? false,
+    released: crossing.released.detail?.includes(note) ?? false,
+    headline: `${crossing.detail} ${crossing.released.detail}`.includes(MIXED_RAILS),
+  }).toEqual({ noted: true, released: true, headline: false });
+}, 240_000);

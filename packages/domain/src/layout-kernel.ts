@@ -318,6 +318,7 @@ const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 const UNMEASURED_RAIL = "-";
 export const RAILS_MIXED = 2;
+export const RAILS_BAND_ONLY = 3;
 export const RAIL_HEAD_UNREAD = 0;
 export const RAIL_HEAD_CONTACT = 1;
 export const RAIL_HEAD_PLAIN = 2;
@@ -325,6 +326,7 @@ export interface KernelEndRail {
   readonly inner: string | null;
   readonly outer: string | null;
   readonly head: typeof RAIL_HEAD_UNREAD | typeof RAIL_HEAD_CONTACT | typeof RAIL_HEAD_PLAIN;
+  readonly riders: ReadonlyArray<string> | null;
 }
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
@@ -1713,7 +1715,8 @@ export class LayoutKernel {
   trackRailMeetings(rails: ReadonlyArray<KernelEndRail>): Uint8Array {
     const text = rails
       .map(
-        (rail) => `${rail.inner ?? UNMEASURED_RAIL} ${rail.outer ?? UNMEASURED_RAIL} ${rail.head}`,
+        (rail) =>
+          `${rail.inner ?? UNMEASURED_RAIL} ${rail.outer ?? UNMEASURED_RAIL} ${rail.head} ${rail.riders === null ? UNMEASURED_RAIL : rail.riders.join(",")}`,
       )
       .join("\n");
     const count = this.exports.brr_layout_track_rail_meetings(rails.length, this.stageText(text));

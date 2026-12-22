@@ -10,6 +10,7 @@ import {
   type TrackBrushId,
   type TrackInterlock,
   type TrackPartFrame,
+  type RailRides,
   type TrackPiece,
   type TrackShape,
   type TrackStudSurface,
@@ -1881,6 +1882,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private mixedPowerGraph: TrackGraph | null = null;
   private mixedPowerLoops: MixedPowerLoops = NO_MIXED_POWER_LOOPS;
   private readonly contactColors: ReadonlySet<number>;
+  private readonly railRides: ReadonlyArray<RailRides>;
   private catalogRails: Uint8Array;
   private placementRails = new Uint8Array(0);
   private readonly sidings = new SidingEndFinder();
@@ -1948,6 +1950,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ) {
     this.pieces = catalog.pieces;
     this.contactColors = new Set(catalog.contactColors ?? []);
+    this.railRides = catalog.railRides ?? [];
     this.catalogRails = this.railsOf(catalog.pieces);
     this.railHeads = compiler?.vehicles?.railHeads ?? [];
     this.railHeadWidths = railHeadWidths(this.railHeads);
@@ -2755,6 +2758,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.pieces,
       this.railHeads,
       this.contactColors,
+      this.railRides,
     );
     return this.railMeetings;
   }
@@ -2968,6 +2972,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       run: this.systemName(run.system),
       pieceRailsLdu: pieceRail === null ? null : (this.railHeadWidths.get(pieceRail) ?? null),
       runRailsLdu: runRail === null ? null : (this.railHeadWidths.get(runRail) ?? null),
+      mixedSystems: true,
     };
   }
 
@@ -5095,11 +5100,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private dragJoinedRails(run: DragRun): ReadonlyArray<RailMismatch> {
     const known = this.runRails.get(run);
     if (known && known.graph === this.graph) return known.found;
-    return this.joinedRailMismatches(
+    const joined = this.joinedRailMismatches(
       run,
       new Set(run.lifts),
       new Set(run.lifts.length > 0 ? run.replaces.partAt : []),
     );
+    const notes = run.lifts.length > 0 ? this.bandNotes(run) : NO_MISMATCHES;
+    const found = notes.length === 0 ? joined : [...joined, ...notes];
+    this.runRails.set(run, { graph: this.graph, found });
+    return found;
+  }
+
+  private bandNotes({ moves, replaces: { pieces, partAt } }: DragRun): ReadonlyArray<RailMismatch> {
+    const rails = this.mixedRails();
+    const found: RailMismatch[] = [];
+    for (let i = 0; i < pieces.length; i++) {
+      const move = moves[partAt[i] ?? -1];
+      const laid = pieces[i];
+      if (!move || laid === undefined) continue;
+      const inserted = this.movePart(move);
+      const replaced = this.placedAt(laid).part;
+      if (!rails.bandOnly(inserted.catalogIndex, replaced.catalogIndex)) continue;
+      const note = {
+        ...this.namedJoin(inserted.catalogIndex, this.railJoin(inserted.piece, replaced.piece)),
+        mixedSystems: false,
+      };
+      if (!found.some((other) => other.piece === note.piece && other.run === note.run)) {
+        found.push(note);
+      }
+    }
+    return found;
   }
 
   private smartDragView(view: TrackDragView, run: DragRun): TrackDragView {

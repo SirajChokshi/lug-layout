@@ -242,7 +242,8 @@ fn end_rails(text: &str, count: usize) -> Option<Vec<EndRail>> {
         let inner = tokens.next()?;
         let outer = tokens.next()?;
         let head = rail_head(tokens.next()?)?;
-        rails.push(EndRail::read(inner, outer, head)?);
+        let riders = tokens.next()?;
+        rails.push(EndRail::read(inner, outer, head, riders)?);
     }
     tokens.next().is_none().then_some(rails)
 }
