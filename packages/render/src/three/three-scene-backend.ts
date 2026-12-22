@@ -213,7 +213,7 @@ import {
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
-import { QUARTER_TURN_RADIANS, setQuarterTurns } from "./quarter-turn.ts";
+import { setQuarterTurns } from "./quarter-turn.ts";
 import { RetiredRows } from "./retired-rows.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
@@ -706,6 +706,11 @@ function needsSameNearParts(needs: ChunkNeeds, page: InstancePage, seen: Uint8Ar
 class GhostPartRow {
   active = false;
   filled = 0;
+  fitBound = false;
+  fitMatrices: InstancedBufferAttribute | null = null;
+  fitColors: InstancedBufferAttribute | null = null;
+  fitColorIndices: InstancedBufferAttribute | null = null;
+  fitAmber: InstancedBufferAttribute | null = null;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   alpha = -1;
@@ -739,6 +744,10 @@ class GhostPartRow {
 class GhostStudRow {
   active = false;
   filled = 0;
+  fitBound = false;
+  fitTranslations: InstancedBufferAttribute | null = null;
+  fitBasisAndColorIndex: InstancedBufferAttribute | null = null;
+  fitAmber: InstancedBufferAttribute | null = null;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   material: MeshStandardNodeMaterial | null = null;
@@ -775,11 +784,61 @@ function copyRange(
   target.needsUpdate = true;
 }
 
-function duplicateInstances(attribute: InstancedBufferAttribute, n: number): void {
-  const values = attribute.array;
-  const length = n * attribute.itemSize;
-  for (let i = 0; i < length; i++) values[length + i] = values[i] ?? 0;
-  attribute.needsUpdate = true;
+const QUARTER_COS = Float64Array.of(1, 0, -1, 0);
+const QUARTER_SIN = Float64Array.of(0, 1, 0, -1);
+
+function relativeFit(
+  out: Float64Array,
+  ghost: ArrayLike<number>,
+  fit: FitGhostPose,
+  originX: number,
+  originZ: number,
+): void {
+  const turn = ((fit.rot % 4) + 4) % 4;
+  const fc = QUARTER_COS[turn] ?? 1;
+  const fs = QUARTER_SIN[turn] ?? 0;
+  const gc = ghost[0] ?? 1;
+  const gs = ghost[8] ?? 0;
+  const dx = fit.x - originX - (ghost[12] ?? 0);
+  const dy = fit.yLdu - (ghost[13] ?? 0);
+  const dz = fit.z - originZ - (ghost[14] ?? 0);
+  out[0] = gc * fc + gs * fs;
+  out[1] = 0;
+  out[2] = -gs * fc + gc * fs;
+  out[3] = 0;
+  out[4] = 0;
+  out[5] = 1;
+  out[6] = 0;
+  out[7] = 0;
+  out[8] = gc * fs - gs * fc;
+  out[9] = 0;
+  out[10] = gs * fs + gc * fc;
+  out[11] = 0;
+  out[12] = gc * dx - gs * dz;
+  out[13] = dy;
+  out[14] = gs * dx + gc * dz;
+  out[15] = 1;
+}
+
+function fitCopy(attribute: InstancedBufferAttribute, n: number): InstancedBufferAttribute {
+  const Ctor = attribute.array.constructor as typeof Float32Array;
+  return new InstancedBufferAttribute(new Ctor(2 * n * attribute.itemSize), attribute.itemSize);
+}
+
+function copyFitTwice(
+  source: InstancedBufferAttribute,
+  target: InstancedBufferAttribute,
+  n: number,
+): void {
+  const from = source.array;
+  const to = target.array;
+  const length = n * source.itemSize;
+  for (let i = 0; i < length; i++) {
+    const value = from[i] ?? 0;
+    to[i] = value;
+    to[length + i] = value;
+  }
+  target.needsUpdate = true;
 }
 
 function ghostHolder(): Group {
@@ -1487,11 +1546,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private viewHeightPx = 1;
   private ghost: Group | undefined;
   private fitPose: FitGhostPose | null = null;
-  private readonly fitShown = new Set<GhostPartRow | GhostStudRow>();
-  private readonly fitSwaps = new Map<InstancedBufferAttribute, InstancedBufferAttribute>();
-  private readonly fitMatrix = new Matrix4();
-  private readonly fitInverse = new Matrix4();
-  private readonly fitInstance = new Float64Array(MATRIX4_FLOATS);
+  private readonly fitRelative = new Float64Array(MATRIX4_FLOATS);
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
@@ -2508,21 +2563,42 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private dropFitInstances(): void {
-    for (const row of this.ghostPartRows) {
-      if (!this.fitShown.has(row)) continue;
-      this.swapFitParts(row, false);
+    const parts = this.ghostPartRows;
+    for (let r = 0; r < parts.length; r++) {
+      const row = parts[r];
+      if (!row || !row.fitBound) continue;
+      row.fitBound = false;
+      row.mesh.instanceMatrix = row.matrices;
+      if (row.colors) row.mesh.instanceColor = row.colors;
+      (row.mesh as ColorIndexedMesh).recolor(row.colorIndices);
+      showPieceStageAmber(row.mesh, row.amber);
       row.mesh.count = row.filled;
       fitInstancedSphere(row.mesh);
+      row.fitMatrices?.dispose();
+      row.fitColors?.dispose();
+      row.fitColorIndices?.dispose();
+      row.fitAmber?.dispose();
+      row.fitMatrices = null;
+      row.fitColors = null;
+      row.fitColorIndices = null;
+      row.fitAmber = null;
     }
-    for (const row of this.ghostStudRows) {
-      if (!this.fitShown.has(row)) continue;
-      this.swapFitStuds(row, false);
+    const studs = this.ghostStudRows;
+    for (let r = 0; r < studs.length; r++) {
+      const row = studs[r];
+      if (!row || !row.fitBound) continue;
+      row.fitBound = false;
+      row.mesh.bind(row.translations, row.basisAndColorIndex);
+      showPieceStageAmber(row.mesh, row.amber);
       row.mesh.setInstanceCount(row.filled);
       row.mesh.computeBoundingSphere();
+      row.fitTranslations?.dispose();
+      row.fitBasisAndColorIndex?.dispose();
+      row.fitAmber?.dispose();
+      row.fitTranslations = null;
+      row.fitBasisAndColorIndex = null;
+      row.fitAmber = null;
     }
-    for (const swapped of this.fitSwaps.values()) swapped.dispose();
-    this.fitSwaps.clear();
-    this.fitShown.clear();
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -2918,33 +2994,36 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
   }
 
-  private fitInstancesOf(attribute: InstancedBufferAttribute, n: number): InstancedBufferAttribute {
-    const length = n * attribute.itemSize;
-    let swapped = this.fitSwaps.get(attribute);
-    if (!swapped || swapped.array.length < 2 * length) {
-      const Ctor = attribute.array.constructor as typeof Float32Array;
-      swapped?.dispose();
-      swapped = new InstancedBufferAttribute(new Ctor(2 * length), attribute.itemSize);
-      this.fitSwaps.set(attribute, swapped);
-    }
-    swapped.array.set(attribute.array.subarray(0, length) as Float32Array);
-    swapped.needsUpdate = true;
-    return swapped;
+  private bindFitParts(row: GhostPartRow): void {
+    const n = row.filled;
+    const matrices = fitCopy(row.matrices, n);
+    const colors = row.colors ? fitCopy(row.colors, n) : null;
+    const colorIndices = fitCopy(row.colorIndices, n);
+    const amber = fitCopy(row.amber, n);
+    row.fitMatrices = matrices;
+    row.fitColors = colors;
+    row.fitColorIndices = colorIndices;
+    row.fitAmber = amber;
+    row.fitBound = true;
+    row.mesh.instanceMatrix = matrices;
+    if (colors) row.mesh.instanceColor = colors;
+    (row.mesh as ColorIndexedMesh).recolor(colorIndices);
+    showPieceStageAmber(row.mesh, amber);
+    row.mesh.count = 2 * n;
   }
 
-  private swapFitParts(row: GhostPartRow, on: boolean): void {
-    const mesh = row.mesh;
-    const pick = (a: InstancedBufferAttribute) => (on ? (this.fitSwaps.get(a) ?? a) : a);
-    mesh.instanceMatrix = pick(row.matrices);
-    if (row.colors) mesh.instanceColor = pick(row.colors);
-    (mesh as ColorIndexedMesh).recolor(pick(row.colorIndices));
-    showPieceStageAmber(mesh, pick(row.amber));
-  }
-
-  private swapFitStuds(row: GhostStudRow, on: boolean): void {
-    const pick = (a: InstancedBufferAttribute) => (on ? (this.fitSwaps.get(a) ?? a) : a);
-    row.mesh.bind(pick(row.translations), pick(row.basisAndColorIndex));
-    showPieceStageAmber(row.mesh, pick(row.amber));
+  private bindFitStuds(row: GhostStudRow): void {
+    const n = row.filled;
+    const translations = fitCopy(row.translations, n);
+    const basisAndColorIndex = fitCopy(row.basisAndColorIndex, n);
+    const amber = fitCopy(row.amber, n);
+    row.fitTranslations = translations;
+    row.fitBasisAndColorIndex = basisAndColorIndex;
+    row.fitAmber = amber;
+    row.fitBound = true;
+    row.mesh.bind(translations, basisAndColorIndex);
+    showPieceStageAmber(row.mesh, amber);
+    row.mesh.setInstanceCount(2 * n);
   }
 
   private applyFitInstances(): void {
@@ -2956,60 +3035,76 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       return;
     }
     if (ghost && fit) {
-      const local = this.fitMatrix;
-      local.makeRotationY(fit.rot * QUARTER_TURN_RADIANS);
-      local.setPosition(fit.x - this.renderOriginX, fit.yLdu, fit.z - this.renderOriginZ);
-      local.premultiply(this.fitInverse.copy(ghost.matrix).invert());
-      const e = local.elements;
-      const m = this.fitInstance;
-      for (const row of this.ghostPartRows) {
-        if (!row.active) continue;
+      const e = this.fitRelative;
+      relativeFit(e, ghost.matrix.elements, fit, this.renderOriginX, this.renderOriginZ);
+      const m00 = e[0] ?? 1;
+      const m20 = e[2] ?? 0;
+      const m02 = e[8] ?? 0;
+      const m22 = e[10] ?? 1;
+      const m03 = e[12] ?? 0;
+      const m13 = e[13] ?? 0;
+      const m23 = e[14] ?? 0;
+      const parts = this.ghostPartRows;
+      for (let r = 0; r < parts.length; r++) {
+        const row = parts[r];
+        if (!row || !row.active) continue;
+        if (!row.fitBound) this.bindFitParts(row);
         const n = row.filled;
-        this.fitShown.add(row);
-        const matrices = this.fitInstancesOf(row.matrices, n).array;
-        for (let i = 0; i < n; i++) {
-          const o = i * MATRIX4_FLOATS;
-          const t = (n + i) * MATRIX4_FLOATS;
-          for (let col = 0; col < 4; col++) {
-            for (let r = 0; r < 4; r++) {
-              let sum = 0;
-              for (let k = 0; k < 4; k++)
-                sum += (e[k * 4 + r] ?? 0) * (matrices[o + col * 4 + k] ?? 0);
-              m[col * 4 + r] = sum;
-            }
+        const matrices = row.fitMatrices;
+        if (!matrices) continue;
+        const from = row.matrices.array;
+        const to = matrices.array;
+        const span = n * MATRIX4_FLOATS;
+        for (let o = 0; o < span; o += MATRIX4_FLOATS) {
+          const t = span + o;
+          for (let col = 0; col < MATRIX4_FLOATS; col += 4) {
+            const c0 = from[o + col] ?? 0;
+            const c1 = from[o + col + 1] ?? 0;
+            const c2 = from[o + col + 2] ?? 0;
+            const c3 = from[o + col + 3] ?? 0;
+            to[o + col] = c0;
+            to[o + col + 1] = c1;
+            to[o + col + 2] = c2;
+            to[o + col + 3] = c3;
+            to[t + col] = m00 * c0 + m02 * c2 + m03 * c3;
+            to[t + col + 1] = c1 + m13 * c3;
+            to[t + col + 2] = m20 * c0 + m22 * c2 + m23 * c3;
+            to[t + col + 3] = c3;
           }
-          for (let k = 0; k < MATRIX4_FLOATS; k++) matrices[t + k] = m[k] ?? 0;
         }
-        this.fitInstancesOf(row.matrices, n).needsUpdate = true;
-        if (row.colors) duplicateInstances(this.fitInstancesOf(row.colors, n), n);
-        duplicateInstances(this.fitInstancesOf(row.colorIndices, n), n);
-        duplicateInstances(this.fitInstancesOf(row.amber, n), n);
-        this.swapFitParts(row, true);
-        row.mesh.count = 2 * n;
+        matrices.needsUpdate = true;
+        if (row.colors && row.fitColors) copyFitTwice(row.colors, row.fitColors, n);
+        if (row.fitColorIndices) copyFitTwice(row.colorIndices, row.fitColorIndices, n);
+        if (row.fitAmber) copyFitTwice(row.amber, row.fitAmber, n);
         fitInstancedSphere(row.mesh);
       }
-      for (const row of this.ghostStudRows) {
-        if (!row.active) continue;
-        const mesh = row.mesh;
+      const studs = this.ghostStudRows;
+      for (let r = 0; r < studs.length; r++) {
+        const row = studs[r];
+        if (!row || !row.active) continue;
+        if (!row.fitBound) this.bindFitStuds(row);
         const n = row.filled;
-        this.fitShown.add(row);
-        const t = this.fitInstancesOf(row.translations, n).array;
-        for (let i = 0; i < n; i++) {
-          const o = i * TRANSLATION_FLOATS;
-          const x = t[o] ?? 0;
-          const y = t[o + 1] ?? 0;
-          const z = t[o + 2] ?? 0;
-          const d = (n + i) * TRANSLATION_FLOATS;
-          t[d] = (e[0] ?? 0) * x + (e[4] ?? 0) * y + (e[8] ?? 0) * z + (e[12] ?? 0);
-          t[d + 1] = (e[1] ?? 0) * x + (e[5] ?? 0) * y + (e[9] ?? 0) * z + (e[13] ?? 0);
-          t[d + 2] = (e[2] ?? 0) * x + (e[6] ?? 0) * y + (e[10] ?? 0) * z + (e[14] ?? 0);
+        const translations = row.fitTranslations;
+        if (!translations) continue;
+        const from = row.translations.array;
+        const to = translations.array;
+        const span = n * TRANSLATION_FLOATS;
+        for (let o = 0; o < span; o += TRANSLATION_FLOATS) {
+          const x = from[o] ?? 0;
+          const y = from[o + 1] ?? 0;
+          const z = from[o + 2] ?? 0;
+          to[o] = x;
+          to[o + 1] = y;
+          to[o + 2] = z;
+          to[span + o] = m00 * x + m02 * z + m03;
+          to[span + o + 1] = y + m13;
+          to[span + o + 2] = m20 * x + m22 * z + m23;
         }
-        this.fitInstancesOf(row.translations, n).needsUpdate = true;
-        duplicateInstances(this.fitInstancesOf(row.basisAndColorIndex, n), n);
-        duplicateInstances(this.fitInstancesOf(row.amber, n), n);
-        this.swapFitStuds(row, true);
-        mesh.setInstanceCount(2 * n);
-        mesh.computeBoundingSphere();
+        translations.needsUpdate = true;
+        if (row.fitBasisAndColorIndex)
+          copyFitTwice(row.basisAndColorIndex, row.fitBasisAndColorIndex, n);
+        if (row.fitAmber) copyFitTwice(row.amber, row.fitAmber, n);
+        row.mesh.computeBoundingSphere();
       }
     }
   }
