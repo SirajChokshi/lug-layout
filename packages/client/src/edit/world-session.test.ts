@@ -4380,6 +4380,63 @@ describe("a stale tab without Web Locks", () => {
     });
   });
 
+  it("says Save failed when it finds a newer save, keeps a refused print-sheet edit unsaved, and still guards the world after a delete that failed", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const origin = new IDBFactory();
+    let failRemoval = true;
+    const stale = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) =>
+        new Proxy(stored, {
+          get: (target, key, receiver) => {
+            if (key === "remove" && failRemoval) {
+              return () => Promise.reject(new Error("the database couldn't be deleted"));
+            }
+            const value: unknown = Reflect.get(target, key, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+    });
+    stale.session.placementsEdited(stale.edited.place(0));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    const id = stale.session.view().world?.id ?? "";
+    const newer = await sessionOnIndexedDb({ origin });
+    const deleteFailed = !(await stale.session.deleteWorld(id));
+    failRemoval = false;
+    newer.session.placementsEdited(newer.edited.place(1));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+
+    stale.session.placementsEdited(stale.edited.place(2));
+    const saved = await stale.session.saveWorld();
+    const sheets = stale.container.get(SHEET_SETS);
+    const afterSave = {
+      saved,
+      savedElsewhere: stale.session.view().savedElsewhere,
+      unsavedEdits: stale.session.view().unsavedEdits,
+    };
+    const opened = await stale.session.discardUnsavedEdits();
+    newer.session.placementsEdited(newer.edited.place(3));
+    await vi.waitFor(() => expect(newer.session.view().unsavedEdits).toBe(false));
+    await vi.waitFor(() => expect(sheets.loading()).toBe(false));
+    sheets.add("plan-0");
+    await vi.waitFor(() => expect(stale.session.view().savedElsewhere).toBe(true));
+
+    expect({
+      deleteFailed,
+      afterSave,
+      opened,
+      sheetEditUnsaved: stale.session.view().unsavedEdits,
+      stored: await storedColumns(origin, id),
+    }).toEqual({
+      deleteFailed: true,
+      afterSave: { saved: false, savedElsewhere: true, unsavedEdits: true },
+      opened: true,
+      sheetEditUnsaved: true,
+      stored: [0, 1, 3],
+    });
+  });
+
   it("follows a newer save from another tab when this tab comes back with nothing unsaved", async () => {
     vi.stubGlobal("navigator", {});
     const origin = new IDBFactory();

@@ -2102,9 +2102,17 @@ export class WorldSession implements IWorldSession {
     const { id } = current;
     if (id === null || this.current?.id !== id) return;
     if (!this.unsavedContent() && !this.sheetSetsUnsaved() && !this.saveFailed) {
-      await this.loadWorld(id, "reloaded").catch(() => {
+      this.update({ readOnly: true });
+      const reloaded = await this.loadWorld(id, "reloaded").then(
+        () => true,
+        () => false,
+      );
+      if (this.current?.id !== id) return;
+      if (reloaded) {
+        this.update({ readOnly: !this.lease?.exclusive });
+      } else {
         this.holdNewerSave(current);
-      });
+      }
       return;
     }
     this.holdNewerSave(current);
@@ -2112,6 +2120,7 @@ export class WorldSession implements IWorldSession {
 
   private holdNewerSave(current: OpenWorld): void {
     const fileError = savedElsewhereText(current.name);
+    this.saveFailed = true;
     this.lastSaveError = fileError;
     this.setWorldView(current, { save: "failed" });
     this.update({ savedElsewhere: true, readOnly: true, fileError });
@@ -2169,6 +2178,13 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       const current = this.current;
       if (error instanceof WorldSavedElsewhere && current?.id === worldId) {
+        const fileError = savedElsewhereText(current.name);
+        this.unstoredSheetSets = {
+          worldId,
+          reason: errorText(error),
+          fileError,
+          fileErrorOnceStored: null,
+        };
         this.holdNewerSave(current);
         return false;
       }
