@@ -63,8 +63,11 @@ function changedTables(change: PlanChange): ChangedTable[] {
   for (const after of change.after.regions) {
     const before = change.before.regions.find((region) => region.id === after.id);
     if (!before) continue;
-    for (const table of before.footprint.tables) {
-      const now = after.footprint.tables.find((candidate) => candidate.id === table.id);
+    for (const [at, table] of before.footprint.tables.entries()) {
+      const now =
+        before.footprint.tables.length === after.footprint.tables.length
+          ? after.footprint.tables[at]
+          : after.footprint.tables.find((candidate) => candidate.id === table.id);
       if (!now) continue;
       const was = mmRectInWorld(before, table.rect);
       const placed = mmRectInWorld(after, now.rect);

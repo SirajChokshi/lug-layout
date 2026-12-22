@@ -84,6 +84,7 @@ import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
   planIdAt,
+  storedTableIdsOf,
   tableIdOf,
   venueItemIdOf,
   venueOf,
@@ -183,6 +184,7 @@ export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
   plans(): ReadonlyArray<PlanRegion>;
+  storedTableIds(): ReadonlyMap<string, ReadonlyArray<string>>;
   activePlanId(): string | null;
   tableTopY(): number;
   regionView(planId: string): PlanView;
@@ -515,6 +517,7 @@ export class PlanService implements IPlanService {
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
   private readonly renameListeners = new Set<(renames: PlanRenames) => void>();
   private readonly shiftedFrom = new WeakMap<PlanRegion, PlanRegion>();
+  private storedIds: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   private regions: ReadonlyArray<PlanRegion> = [];
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
@@ -918,10 +921,11 @@ export class PlanService implements IPlanService {
       this.evaluation.resetChanges();
       const index = this.regions.findIndex((plan) => plan.id === planId);
       const plan = this.regions[index];
-      const replaced = plan && next(plan);
+      const edited = plan && next(plan);
+      const replaced = edited && numberedByName(edited);
       if (plan && replaced && replaced !== plan) {
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
-        if (geometry) this.evaluation.replaceRegion(index, replaced);
+        if (geometry || replaced !== edited) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
       }
       this.afterChange(true);
@@ -1015,12 +1019,18 @@ export class PlanService implements IPlanService {
     return { renamed, dropped, returned, opened: false, reloaded: false };
   }
 
+  storedTableIds(): ReadonlyMap<string, ReadonlyArray<string>> {
+    return this.storedIds;
+  }
+
   open(state: PlanState): void {
+    this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
     this.announce(OPENED);
   }
 
   reload(state: PlanState): void {
+    this.storedIds = storedTableIdsOf(state.regions);
     this.replace(state);
     this.announce(RELOADED);
   }
@@ -1126,7 +1136,7 @@ export class PlanService implements IPlanService {
       const plans = this.regions
         .filter((p) => p.id !== planId)
         .map((region, i) => {
-          if (i < index) return region;
+          if (i < index) return numberedByName(region);
           const shifted = withPlanIds(region, i);
           this.shiftedFrom.set(shifted, region);
           renamed.set(region.id, shifted.id);
@@ -1194,17 +1204,20 @@ export class PlanService implements IPlanService {
 
   addTable(planId: string, table: TableInput): string {
     const number = lowestFreeTableNumber(this.regionOf(planId)?.footprint.tables ?? []);
-    const id = tableIdOf(planId, number);
+    let id = tableIdOf(planId, number);
     this.editRegion(
       planId,
       (plan) => {
         const { tables } = plan.footprint;
         const added = { ...table, id, number };
-        return numberedByName({
+        const numbered = numberedByName({
           ...plan,
           footprint: { ...plan.footprint, tables: [...tables, added] },
         });
+        id = numbered.footprint.tables.at(-1)?.id ?? id;
+        return numbered;
       },
+
       true,
     );
     return id;
@@ -1236,16 +1249,15 @@ export class PlanService implements IPlanService {
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
     this.editRegion(
       planId,
-      (plan) =>
-        numberedByName({
-          ...plan,
-          footprint: {
-            ...plan.footprint,
-            tables: plan.footprint.tables.map((t) =>
-              t.id === tableId ? withTypeKept({ ...t, ...patch }, this.types) : t,
-            ),
-          },
-        }),
+      (plan) => ({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: plan.footprint.tables.map((t) =>
+            t.id === tableId ? withTypeKept({ ...t, ...patch }, this.types) : t,
+          ),
+        },
+      }),
       !onlyName(patch),
     );
   }

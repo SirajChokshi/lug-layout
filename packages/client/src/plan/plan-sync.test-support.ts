@@ -425,7 +425,9 @@ class TodaysPlanService {
 
   private replacePlan(planId: string, next: (plan: PlanRegion) => PlanRegion): void {
     this.commit({
-      plans: this.state.plans.map((plan) => (plan.id === planId ? next(plan) : plan)),
+      plans: this.state.plans.map((plan) =>
+        plan.id === planId ? numberedByName(next(plan)) : plan,
+      ),
     });
   }
 
@@ -487,16 +489,18 @@ class TodaysPlanService {
 
   addTable(planId: string, table: TableInput): string {
     const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
-    const id = tableIdOf(planId, number);
-    this.replacePlan(planId, (plan) =>
-      numberedByName({
+    let id = tableIdOf(planId, number);
+    this.replacePlan(planId, (plan) => {
+      const numbered = numberedByName({
         ...plan,
         footprint: {
           ...plan.footprint,
           tables: [...plan.footprint.tables, { ...table, id, number }],
         },
-      }),
-    );
+      });
+      id = numbered.footprint.tables.at(-1)?.id ?? id;
+      return numbered;
+    });
     return id;
   }
 

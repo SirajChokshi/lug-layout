@@ -583,6 +583,23 @@ it("a plan file reopened after a table was removed numbers each table by the num
   ]);
 });
 
+it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId, tableId } = plans.drawTable(tableRectAt(0));
+
+  plans.updateTable(planId, tableId, { name: "Table 5" });
+  plans.drawTable(tableRectAt(1280));
+
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  expect(tables.map((table) => [table.id, table.number, table.name])).toEqual([
+    [`${planId}-table-5`, 5, "Table 5"],
+    [`${planId}-table-1`, 1, "Table 1"],
+  ]);
+});
+
 it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));

@@ -1,7 +1,8 @@
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { tableIdOf } from "../plan/plan-document.ts";
+import { BASE_LAYER } from "@brr/schema/world";
+import { NO_PLANS, planStateOf, tableIdOf, withPlanState } from "../plan/plan-document.ts";
 import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
@@ -371,4 +372,125 @@ it("writes each sheet's area into its plan's record, the room left out and one t
       ["Second table", { kind: "table", tableId: reopened.tables[1] }],
     ],
   });
+});
+
+it("a table's own sheet set still names that table after it is renamed, saved and reopened", async () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
+  const first = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 }).tableId;
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 1920, maxZ: 320 });
+  const saved: StoredSheetSets[] = [];
+  sets.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  sets.update(planId, sets.add(planId).id, {
+    name: "First table",
+    area: { kind: "table", tableId: first },
+  });
+
+  plans.updateTable(planId, first, { name: "Table 5" });
+  plans.drawTable({ minX: 2560, minZ: 0, maxX: 3200, maxZ: 320 });
+  const records = sets.records(planId);
+  const stored = saved.at(-1);
+  const document = withPlanState(
+    { layers: [BASE_LAYER] },
+    { ...NO_PLANS, regions: [...plans.plans()], activePlanId: planId },
+  );
+  const state = planStateOf(document);
+  if (!records || !stored || !state.ok) throw new Error("the plan and its sheets were saved");
+
+  const fresh = container();
+  const freshPlans = fresh.get(PLAN_SERVICE);
+  const freshSets = fresh.get(SHEET_SETS);
+  freshPlans.open(state.value);
+  freshSets.restore(planId, records);
+  const named = (tableId: string): string =>
+    freshPlans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.find((table) => table.id === tableId)?.name ?? "no table";
+  const areaOf = (sheets: typeof freshSets): string => {
+    const area = sheets.sets(planId).find((set) => set.name === "First table")?.area;
+    return area?.kind === "table" ? named(area.tableId) : (area?.kind ?? "none");
+  };
+  const fromWorld = areaOf(freshSets);
+
+  const reopened = container();
+  const reopenedSets = reopened.get(SHEET_SETS);
+  reopened.get(PLAN_SERVICE).open(state.value);
+  reopenedSets.showWorld({
+    load: () => Promise.resolve(stored),
+    save: () => undefined,
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(reopenedSets.loading()).toBe(false));
+  const storedArea = reopenedSets.sets(planId).find((set) => set.name === "First table")?.area;
+  const fromBrowser = storedArea?.kind === "table" ? named(storedArea.tableId) : storedArea?.kind;
+
+  expect({ fromWorld, fromBrowser }).toEqual({ fromWorld: "Table 5", fromBrowser: "Table 5" });
+});
+
+it("a sheet set stored beside a world by table number before tables took their names' numbers still names the same table when that world opens", async () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 1920, maxZ: 320 });
+  const region = plans.plans()[0];
+  if (!region) throw new Error("the plan is there");
+  const numbered = withPlanState(
+    { layers: [BASE_LAYER] },
+    { ...NO_PLANS, regions: [region], activePlanId: planId },
+  );
+  const older = {
+    ...numbered,
+    plans: (numbered.plans ?? []).map((plan) => ({
+      ...plan,
+      footprint: {
+        ...plan.footprint,
+        tables: plan.footprint.tables.map((table, at) => ({
+          ...table,
+          number: at + 1,
+          name: `Table ${2 - at}`,
+        })),
+      },
+    })),
+  };
+  const state = planStateOf(older);
+  if (!state.ok) throw new Error("the older world reads");
+  const legacy = {
+    version: 2,
+    plans: {
+      [planId]: [
+        {
+          ...services.get(SHEET_SETS).add(planId),
+          name: "Hall table",
+          area: { kind: "table", tableId: tableIdOf(planId, 1) },
+        },
+      ],
+    },
+  };
+
+  const opened = container();
+  const openedPlans = opened.get(PLAN_SERVICE);
+  const sets = opened.get(SHEET_SETS);
+  openedPlans.open(state.value);
+  sets.showWorld({
+    load: () => Promise.resolve(legacy),
+    save: () => undefined,
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  const area = sets.sets(planId)[0]?.area;
+  const table =
+    area?.kind === "table"
+      ? openedPlans.plans()[0]?.footprint.tables.find((candidate) => candidate.id === area.tableId)
+      : undefined;
+
+  expect([table?.name, table?.number]).toEqual(["Table 2", 2]);
 });

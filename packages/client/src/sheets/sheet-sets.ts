@@ -53,7 +53,12 @@ export interface UnreadableSheetSets {
 
 export interface StoredSheetSets {
   readonly version: number;
-  readonly plans: Readonly<Record<string, ReadonlyArray<Omit<SheetSet, "id">>>>;
+  readonly plans: Readonly<
+    Record<
+      string,
+      ReadonlyArray<Omit<SheetSet, "id" | "area"> & { readonly area: StoredSheetArea }>
+    >
+  >;
 }
 
 export interface ISheetSets {
@@ -276,17 +281,40 @@ const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
   tables: TABLE_PLAN.area,
 };
 
-function storedArea(value: unknown, content: SheetContent): SheetArea | null {
+type StoredSheetArea =
+  | SheetAreaV2
+  | { readonly kind: "room" }
+  | { readonly kind: "table"; readonly tableId: string };
+
+function storedSheetArea(area: SheetArea, tables: ReadonlyArray<string>): StoredSheetArea {
+  if (area.kind === "table" && !tables.includes(area.tableId)) return area;
+  return areaRecord(area, tables).area ?? { kind: "room" };
+}
+
+function storedArea(
+  value: unknown,
+  content: SheetContent,
+  tables: ReadonlyArray<string>,
+  storedIds: ReadonlyArray<string>,
+): SheetArea | null {
   if (value === undefined) return UNSTATED_AREA[content];
   const kind = field(value, "kind");
-  const tableId = field(value, "tableId");
   if (kind === "room") return ROOM_AREA;
   if (kind === "tables") return TABLES_AREA;
   if (kind === "each-table") return EACH_TABLE_AREA;
-  return kind === "table" && typeof tableId === "string" ? { kind, tableId } : null;
+  if (kind !== "table") return null;
+  const legacy = field(value, "tableId");
+  const table = typeof legacy === "string" ? storedIds.indexOf(legacy) + 1 : field(value, "table");
+  if (typeof legacy === "string" && table === 0) return { kind: "table", tableId: legacy };
+  return typeof table === "number" ? recordArea({ kind: "table", table }, tables) : null;
 }
 
-function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | null {
+function storedSet(
+  value: unknown,
+  version: unknown,
+  tables: ReadonlyArray<string>,
+  storedIds: ReadonlyArray<string>,
+): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
   const format = field(value, "format");
@@ -294,7 +322,7 @@ function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | nul
   const kind = field(field(value, "layout"), "kind");
   const choices = storedChoices(field(value, "choices"));
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
-  const area = storedArea(field(value, "area"), content);
+  const area = storedArea(field(value, "area"), content, tables, storedIds);
   if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
   const layout = layoutIn(kind, choices);
   if (sheetLayoutProblems(layout).length > 0) return null;
@@ -364,8 +392,47 @@ export class SheetSets implements ISheetSets {
   private serial = 0;
   private revision = 0;
 
+  private tableIdsSeen = new Map<string, ReadonlyArray<string>>();
+
   constructor(@inject(PLAN_SERVICE) private readonly plans: IPlanService) {
+    this.tableIdsSeen = this.currentTableIds();
     plans.onRenamed((renames) => this.follow(renames));
+    plans.subscribe(() => this.followTableIds());
+  }
+
+  private currentTableIds(): Map<string, ReadonlyArray<string>> {
+    return new Map(
+      this.plans.plans().map((plan) => [plan.id, plan.footprint.tables.map((table) => table.id)]),
+    );
+  }
+
+  private followTableIds(): void {
+    const before = this.tableIdsSeen;
+    const after = this.currentTableIds();
+    this.tableIdsSeen = after;
+    let moved = false;
+    for (const [planId, ids] of after) {
+      const was = before.get(planId);
+      if (was === undefined || was.length !== ids.length) continue;
+      const movedIds = new Map<string, string>();
+      was.forEach((id, i) => {
+        const now = ids[i] ?? id;
+        if (now !== id) movedIds.set(id, now);
+      });
+      if (movedIds.size === 0) continue;
+      const sets = this.byPlan.get(planId);
+      if (!sets) continue;
+      this.byPlan.set(
+        planId,
+        sets.map((set) => {
+          const now = set.area.kind === "table" ? movedIds.get(set.area.tableId) : undefined;
+          if (now === undefined) return set;
+          moved = true;
+          return { ...set, area: { kind: "table", tableId: now } };
+        }),
+      );
+    }
+    if (moved) this.changed();
   }
 
   private follow(renames: PlanRenames): void {
@@ -390,6 +457,7 @@ export class SheetSets implements ISheetSets {
     const kept = this.followed({ byPlan: this.byPlan, customised: this.customised }, renames);
     this.byPlan = kept.byPlan;
     this.customised = kept.customised;
+    this.tableIdsSeen = this.currentTableIds();
     this.changed();
   }
 
@@ -531,9 +599,11 @@ export class SheetSets implements ISheetSets {
     if (!readable || typeof plans !== "object" || !plans) return new Map();
     return new Map(
       Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
+        const tables = this.tableIds(planId);
+        const storedIds = this.plans.storedTableIds().get(planId) ?? tables;
         const sets = Array.isArray(stored)
           ? stored.flatMap((value) => {
-              const set = storedSet(value, version);
+              const set = storedSet(value, version, tables, storedIds);
               return set ? [this.created(set)] : [];
             })
           : [];
@@ -548,7 +618,16 @@ export class SheetSets implements ISheetSets {
       plans: Object.fromEntries(
         [...this.byPlan]
           .filter(([planId]) => this.customised.has(planId))
-          .map(([planId, sets]) => [planId, sets.map(({ id: _id, ...set }) => set)]),
+          .map(([planId, sets]) => {
+            const tables = this.tableIds(planId);
+            return [
+              planId,
+              sets.map(({ id: _id, area, ...set }) => ({
+                ...set,
+                area: storedSheetArea(area, tables),
+              })),
+            ];
+          }),
       ),
     };
   }

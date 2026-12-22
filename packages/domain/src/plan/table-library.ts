@@ -67,7 +67,10 @@ function numbersFromNames(tables: ReadonlyArray<PlanTable>): Int32Array {
 export function numberedByName(region: PlanRegion): PlanRegion {
   const { tables, joinedTables } = region.footprint;
   const numbers = numbersFromNames(tables);
-  if (tables.every((table, i) => table.number === numbers[i])) return region;
+  const idOf = (i: number): string => `${region.id}-table-${numbers[i] ?? 0}`;
+  if (tables.every((table, i) => table.number === numbers[i] && table.id === idOf(i))) {
+    return region;
+  }
   const moved = new Map(tables.map((table, i) => [table.number, numbers[i] ?? table.number]));
   const renumbered = (number: number): number => moved.get(number) ?? number;
   return {
@@ -76,7 +79,8 @@ export function numberedByName(region: PlanRegion): PlanRegion {
       ...region.footprint,
       tables: tables.map((table, i) => {
         const number = numbers[i] ?? table.number;
-        return number === table.number ? table : { ...table, number };
+        const id = idOf(i);
+        return number === table.number && id === table.id ? table : { ...table, id, number };
       }),
       ...(joinedTables === undefined
         ? {}
