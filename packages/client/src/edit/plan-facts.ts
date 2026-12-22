@@ -46,7 +46,7 @@ import {
   type PlacementKey,
   type RoadJoinReport,
 } from "@brr/domain";
-import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
+import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
@@ -58,7 +58,8 @@ import type { ElementCounts } from "../plan/real-elements-text.ts";
 import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
-const STUD_RISE_LDU = PLATE_LDU / 2;
+const STUD_BOX_LOW_Y = 1;
+const STUD_BOX_HIGH_Y = 4;
 
 export type ElementsCheck = (placeable: Placeable) => ElementCounts | null;
 
@@ -357,13 +358,23 @@ export class PlanFacts {
 
   private withStudRise(box: WorldBox): WorldBox {
     const reach = this.studReach;
+    const rise = this.tallestStudRise();
     reach.minX = box.minX;
     reach.maxX = box.maxX;
     reach.minZ = box.minZ;
     reach.maxZ = box.maxZ;
-    reach.minY = box.minY - STUD_RISE_LDU;
-    reach.maxY = box.maxY + STUD_RISE_LDU;
+    reach.minY = box.minY - rise;
+    reach.maxY = box.maxY + rise;
     return reach;
+  }
+
+  private tallestStudRise(): number {
+    let rise = 0;
+    for (const stud of this.catalog.studPrimitiveBoxes()) {
+      const span = (stud[STUD_BOX_HIGH_Y] ?? 0) - (stud[STUD_BOX_LOW_Y] ?? 0);
+      if (Number.isFinite(span) && span > rise) rise = span;
+    }
+    return Math.ceil(rise);
   }
 
   private nearbyOf(model: PlacedModel): void {
