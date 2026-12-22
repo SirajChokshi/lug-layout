@@ -53,20 +53,32 @@ test("once a parts budget is loaded, library parts, track and an imported custom
   await loadBudget(page, budget);
   const baseplate = palette.locator(`[data-library-budget="${GREEN_BASEPLATE}"]`);
   const cottage = palette.locator(`[data-library-budget="${imported.item}"]`);
+  const cottageTile = palette.locator(`.palette-item-row [data-item="${imported.item}"]`);
+  const baseplateTile = palette.locator(`[data-item="${GREEN_BASEPLATE}"]`);
+  await baseplateTile.scrollIntoViewIfNeeded();
   await expect(baseplate).toHaveText("2 left");
+  await cottageTile.scrollIntoViewIfNeeded();
   await expect(cottage).toHaveText("All owned");
 
-  const sets = palette.locator('.palette-item-row [data-item^="omr:"]');
-  await expect(sets.first()).toBeVisible();
-  await expect(palette.locator('[data-library-budget^="omr:"]')).toHaveCount(await sets.count());
+  const set = palette.locator('.palette-item-row [data-item^="omr:"]').first();
+  await set.scrollIntoViewIfNeeded();
+  const setId = (await set.getAttribute("data-item")) ?? "";
+  await expect(palette.locator(`[data-library-budget="${setId}"]`)).toHaveAttribute(
+    "data-to-buy",
+    /^[1-9]\d*$/u,
+  );
 
   await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await baseplateTile.scrollIntoViewIfNeeded();
   await expect(baseplate).toHaveText("1 left");
+  await cottageTile.scrollIntoViewIfNeeded();
   await expect(cottage).toHaveText("All owned");
 
   await editor.placeAt(GREEN_BASEPLATE, { x: 640, z: 0 });
   await editor.escape();
+  await baseplateTile.scrollIntoViewIfNeeded();
   await expect(baseplate).toHaveText("1 to buy");
+  await cottageTile.scrollIntoViewIfNeeded();
   await expect(cottage).toHaveText("1 to buy");
 
   await editor.placeAt(imported.item, { x: 0, z: 640 });
@@ -74,7 +86,9 @@ test("once a parts budget is loaded, library parts, track and an imported custom
   await expect(cottage).toHaveText("1 to buy");
   await editor.undo();
   await editor.undo();
+  await baseplateTile.scrollIntoViewIfNeeded();
   await expect(baseplate).toHaveText("1 left");
+  await cottageTile.scrollIntoViewIfNeeded();
   await expect(cottage).toHaveText("All owned");
 
   await editor.chooseTrackSystem(NINE_VOLT_TRACK);

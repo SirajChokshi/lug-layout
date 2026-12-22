@@ -2042,6 +2042,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return brush ? this.useBrush(brush.key) : this.useSystem(tool);
   }
 
+  private brushForTool(tool: string): TrackBrushView | null {
+    const brush = this.brushOfTool(tool);
+    if (brush) return brush;
+    const active = this.activeBrush;
+    if (active?.system === tool) return active;
+    return this.brushList.find((candidate) => candidate.system === tool) ?? null;
+  }
+
   private brushOfTool(tool: string): TrackBrushView | null {
     return this.brushList.find((candidate) => toolKeyOf(candidate) === tool) ?? null;
   }
@@ -3711,13 +3719,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.piecesGhost(lifted, ORIGIN_FRAME);
   }
 
-  laidInstances(pieces: ReadonlyArray<ArrangedPiece>): ChunkInstances {
+  laidInstances(pieces: ReadonlyArray<ArrangedPiece>, tool: string | null): ChunkInstances {
+    const brush = tool === null ? this.activeBrush : this.brushForTool(tool);
     const lifted = pieces.map(({ piece, placement }) => ({
       piece,
       pose: placement,
       yPlates: 0,
       rise: 0,
-      color: this.drawnColor(this.pieceByIndex(piece)),
+      color: this.colorIn(brush, this.pieceByIndex(piece)),
     }));
     return this.piecesGhost(lifted, ORIGIN_FRAME);
   }

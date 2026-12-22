@@ -1877,7 +1877,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!track) return null;
     const source = this.sourceOf(track, id);
     const pieces = (source && this.arrangementOf(track, source)?.pieces) ?? [];
-    return pieces.length === 0 ? null : track.laidInstances(pieces);
+    return pieces.length === 0 ? null : track.laidInstances(pieces, toolOfRow(id, source));
   }
 
   itemInstances(id: string): ChunkInstances | null {

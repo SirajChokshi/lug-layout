@@ -113,14 +113,38 @@ export function LibraryBudgetProvider({
   );
 }
 
-export function useBudgetCost(itemId: string | undefined): BudgetCost | null {
+const BUDGET_LOOKAHEAD = "200px";
+const BUDGET_ANCHOR = "library-budget-anchor";
+
+export function useBudgetShown(node: HTMLElement | null): boolean {
+  const budget = useContext(LibraryBudgetContext);
+  const active = budget !== null;
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !active || node === null) return;
+    const watched = node.classList.contains(BUDGET_ANCHOR) ? (node.parentElement ?? node) : node;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setSeen(true);
+        observer.disconnect();
+      },
+      { rootMargin: BUDGET_LOOKAHEAD },
+    );
+    observer.observe(watched);
+    return () => observer.disconnect();
+  }, [seen, active, node]);
+  return seen;
+}
+
+export function useBudgetCost(itemId: string | undefined, shown: boolean): BudgetCost | null {
   const budget = useContext(LibraryBudgetContext);
   const [found, setFound] = useState<{
     readonly itemId: string;
     readonly lines: ReadonlyArray<BomLine> | null;
   } | null>(null);
   useEffect(() => {
-    if (budget === null || itemId === undefined) return;
+    if (budget === null || itemId === undefined || !shown) return;
     let current = true;
     void budget.itemParts(itemId).then((lines) => {
       if (current) setFound({ itemId, lines });
@@ -128,14 +152,17 @@ export function useBudgetCost(itemId: string | undefined): BudgetCost | null {
     return () => {
       current = false;
     };
-  }, [budget, itemId]);
+  }, [budget, itemId, shown]);
   if (budget === null || found === null || found.itemId !== itemId || !found.lines) return null;
   return budget.costOf(found.lines);
 }
 
 export function BudgetBadge({ itemId }: { readonly itemId: string | undefined }) {
-  const cost = useBudgetCost(itemId);
-  if (cost === null) return null;
+  const budget = useContext(LibraryBudgetContext);
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  const cost = useBudgetCost(itemId, useBudgetShown(node));
+  if (budget === null || itemId === undefined) return null;
+  if (cost === null) return <span ref={setNode} className={BUDGET_ANCHOR} hidden />;
   return (
     <span
       className="library-budget"

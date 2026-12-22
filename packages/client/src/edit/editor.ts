@@ -110,6 +110,7 @@ import {
   roadwayCells,
   trackRuns,
   PartTally,
+  type BomLine,
   type PartSink,
   outlinesOverlap,
   GENDER_MALE,
@@ -3445,6 +3446,25 @@ interface HeldTrackMiss {
 }
 
 const LIBRARY_PART_ITEM = /^(?<part>ldraw:.+)@(?<color>\d+)$/u;
+
+class ItemPartLines implements PartSink {
+  private readonly counted = new Map<string, BomLine>();
+
+  constructor(private readonly parts: ReadonlyArray<PartAsset>) {}
+
+  add(partIndex: number, ldrawColor: number, quantity: number): void {
+    const part = this.parts[partIndex]?.id;
+    if (part === undefined)
+      throw new RangeError(`part index ${partIndex} is not in the part table`);
+    const key = `${part}\u0000${ldrawColor}`;
+    const known = this.counted.get(key);
+    this.counted.set(key, { part, ldrawColor, quantity: (known?.quantity ?? 0) + quantity });
+  }
+
+  lines(): ReadonlyArray<BomLine> {
+    return [...this.counted.values()];
+  }
+}
 
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
@@ -11660,11 +11680,7 @@ export class Editor implements IEditor, IEditedWorld {
   async itemParts(itemId: string): Promise<ItemParts | null> {
     const colors = this.bundleColors;
     if (!colors) return null;
-    const newCounter = () =>
-      new BomCounter(
-        this.catalog.parts().map((part) => part.id),
-        colors.map((color) => color.code),
-      );
+    const newCounter = () => new ItemPartLines(this.catalog.parts());
     const refId = this.catalog.itemRefId(itemId);
     if (refId !== null) {
       const placeable = await this.catalog.load(refId).catch(() => null);

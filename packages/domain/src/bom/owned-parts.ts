@@ -256,6 +256,7 @@ export function partsBudgetAfter(
       let parts = 0;
       let toBuy = 0;
       let available = 0;
+      const sheetsToBuy = new Set<string>();
       for (const line of candidate) {
         if (isCustomPartId(line.part)) continue;
         parts += line.quantity;
@@ -267,7 +268,12 @@ export function partsBudgetAfter(
         if (parts === line.quantity && left.sheets.get(budget.key) !== true) {
           available = left.available.get(budget.key) ?? 0;
         }
-        toBuy += line.quantity - take(stock, budget, line.quantity);
+        const missing = line.quantity - take(stock, budget, line.quantity);
+        if (!budget.stickerSheet) toBuy += missing;
+        else if (missing > 0 && !sheetsToBuy.has(budget.key)) {
+          sheetsToBuy.add(budget.key);
+          toBuy += ONE_SHEET;
+        }
       }
       return parts === 0 ? null : { parts, toBuy, left: available };
     },

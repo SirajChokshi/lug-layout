@@ -45,7 +45,7 @@ import {
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
-import { BudgetBadge, costLabel, useBudgetCost } from "./library-budget.tsx";
+import { BudgetBadge, costLabel, useBudgetCost, useBudgetShown } from "./library-budget.tsx";
 import {
   LibraryPartRow,
   PartShelves,
@@ -221,7 +221,8 @@ function PaintedRow({
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
-  const cost = useBudgetCost(chosen?.id);
+  const [label, setLabel] = useState<HTMLElement | null>(null);
+  const cost = useBudgetCost(chosen?.id, useBudgetShown(label));
   const name = [
     [entry.size, entry.title].filter((part) => part !== "").join(" "),
     chosen?.color ? colorDisplayName(chosen.color.name) : null,
@@ -235,6 +236,7 @@ function PaintedRow({
       <Thumbnail item={shown} />
       <div className="palette-row-head">
         <button
+          ref={setLabel}
           type="button"
           className="palette-row-label"
           data-item={chosen?.id}
