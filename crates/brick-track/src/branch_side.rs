@@ -208,6 +208,26 @@ mod tests {
             vec![0, 1, 2, 3]
         );
         assert_eq!(chain(&[ahead(0, 0), ahead(16, 2), ahead(32, 0)]), vec![0]);
+        let beside = |x: i64, z: i64, heading: i64| {
+            let mut position = ZERO;
+            position[0] = x;
+            position[4] = z;
+            vec![Pose16::new(position, heading)]
+        };
+        assert_eq!(
+            chain(&[
+                ahead(0, 0),
+                ahead(16, 0),
+                beside(32, 8, 0),
+                ahead(48, 0),
+                ahead(64, 0)
+            ]),
+            vec![0, 1]
+        );
+        assert_eq!(
+            chain(&[ahead(0, 0), beside(16, -8, HALF_TURN), ahead(32, 0)]),
+            vec![0]
+        );
     }
 
     #[test]
