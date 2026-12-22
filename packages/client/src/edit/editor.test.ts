@@ -20666,7 +20666,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
     joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
     below:
-      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+      "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
@@ -40138,7 +40138,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     expect(shown).toEqual([expected, expected, expected]);
   }, 180_000);
 
-  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the lower one, with its real part title and the same cell", async () => {
+  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the upper one, which stops the tower from replacing the lower one, with its real part title and the same cell", async () => {
     const repository = new MemoryRepository();
     const bricks = ["my-first-brick.ldr", "my-second-brick.ldr"]
       .map((name) => ({ name, bytes: userRoadFile(name, ONE_BY_ONE_BRICK) }))
@@ -40188,7 +40188,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `Overlaps ${lower.name.replace(/\.ldr$/u, "")}`,
+      refusal: `Overlaps ${upper.name.replace(/\.ldr$/u, "")}`,
       part: "Brick 1 x 1",
       cell: [30, 30],
     };

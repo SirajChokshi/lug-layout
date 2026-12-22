@@ -2268,13 +2268,13 @@ const TRACK_KEPT: SupportAfter = { kind: "kept" };
 
 type LiftUnder =
   | { readonly kind: "lifts"; readonly lifted: LiftedModels }
-  | { readonly kind: "withheld"; readonly reason: Reason }
+  | { readonly kind: "withheld"; readonly reason: Reason; readonly endsGroup: boolean }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
 
-function withheldLift(reason: Reason): LiftUnder {
-  return { kind: "withheld", reason };
+function withheldLift(reason: Reason, endsGroup = false): LiftUnder {
+  return { kind: "withheld", reason, endsGroup };
 }
 const NO_SEARCH_IDS: ReadonlySet<number> = new Set();
 
@@ -7760,7 +7760,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seats = this.seatsAfterLift(held, lifted);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return withheldLift(liftStrandsReason(modelSubject(seats.model)));
+      return withheldLift(liftStrandsReason(modelSubject(seats.model)), true);
     }
     const stranded = this.liftBlocked(lifted);
     if (stranded !== null) return withheldLift(stranded);
@@ -7771,7 +7771,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "pending":
         return NO_LIFT;
       case "lost":
-        return withheldLift(liftStrandsReason(this.pieceSubject(track.piece)));
+        return withheldLift(liftStrandsReason(this.pieceSubject(track.piece)), true);
       default: {
         const exhaustive: never = track;
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
@@ -13298,6 +13298,7 @@ export class Editor implements IEditor, IEditedWorld {
     const withheld = this.heldSearchIds(held.exempt);
     const lifted = this.groupLifted;
     lifted.clear();
+    let stopped: Reason | null = null;
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets.modelPoses[index];
@@ -13310,14 +13311,17 @@ export class Editor implements IEditor, IEditedWorld {
         this.groupLiftUnder,
         withheld,
       );
-      if (lift.kind === "withheld") return lift;
+      if (lift.kind === "withheld" && lift.endsGroup) return lift;
+      if (lift.kind === "withheld") stopped ??= lift.reason;
       if (lift.kind !== "lifts") continue;
       for (let i = 0; i < lift.lifted.size; i++) {
         const model = lift.lifted.modelAt(i);
         if (model) lifted.add(model);
       }
     }
-    if (lifted.size === 0) return NO_GROUP_LIFT;
+    const unlifted: GroupLift =
+      stopped === null ? NO_GROUP_LIFT : { kind: "withheld", reason: stopped };
+    if (lifted.size === 0) return unlifted;
     const exempt = this.groupLiftExempt;
     exempt.clear();
     for (const model of held.exempt) exempt.add(model);
@@ -13329,7 +13333,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = this.groupRefusal(edit, targets);
     return refusal === null
       ? { kind: "lifted", placement: { ...targets, refusal, waits: false, lifts: [...lifted] } }
-      : NO_GROUP_LIFT;
+      : unlifted;
   }
 
   private shiftedTargets(
