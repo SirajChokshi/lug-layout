@@ -18572,8 +18572,8 @@ it("turns a held modular's street facing as the view orbits from the keyboard wi
     const facing = editor.snapshot().hover?.streetFacing ?? null;
     return {
       sides: facing?.sides ?? null,
-      inDetail:
-        facing !== null && (toolHints(editor.snapshot()).detail ?? "").includes(streetText(facing)),
+      shown:
+        facing !== null && (shownHint(editor.snapshot()).detail ?? "").includes(streetText(facing)),
     };
   };
   const held = read();
@@ -18583,8 +18583,8 @@ it("turns a held modular's street facing as the view orbits from the keyboard wi
   await frame();
 
   expect({ held, orbited: read() }).toEqual({
-    held: { sides: ["right"], inDetail: true },
-    orbited: { sides: ["left"], inDetail: true },
+    held: { sides: ["right"], shown: true },
+    orbited: { sides: ["left"], shown: true },
   });
 }, 120_000);
 
@@ -44907,10 +44907,12 @@ function parityRandom(seed: number): () => number {
   };
 }
 
+const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
+
 function parityText(value: unknown): string {
   const plain: unknown = JSON.parse(
     JSON.stringify(value, (key, v: unknown) =>
-      key.endsWith("Ms") || typeof v === "function"
+      key.endsWith("Ms") || typeof v === "function" || NEWER_THAN_RECORDING.has(key)
         ? undefined
         : typeof v === "bigint"
           ? v.toString()
