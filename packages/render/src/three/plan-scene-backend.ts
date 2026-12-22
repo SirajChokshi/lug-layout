@@ -2,6 +2,7 @@ import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
   AlwaysDepth,
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -234,7 +235,7 @@ function dotMaterial(): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
-    side: DoubleSide,
+    side: BackSide,
     alphaTest: ALPHA_FLOOR / 2,
   });
   const corner = positionGeometry.xz;
@@ -256,7 +257,7 @@ function dotMaterial(): MeshBasicNodeMaterial {
 
 function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
-    side: DoubleSide,
+    side: BackSide,
     transparent: true,
     alphaTest: STROKE_SHOWN_THRESHOLD,
   });
@@ -367,6 +368,44 @@ function midY(lines: PlanPartLines): number {
   return (lines.topY + lines.bottomY) / 2;
 }
 
+interface MarkerTile {
+  readonly mesh: Mesh;
+  readonly geometry: InstancedBufferGeometry;
+  readonly bounds: Bounds;
+  readonly markers: ReadonlyArray<EdgeMarker>;
+}
+
+function holdsMarkers(
+  held: ReadonlyArray<EdgeMarker>,
+  markers: ReadonlyArray<EdgeMarker>,
+  tile: ReadonlyArray<number>,
+): boolean {
+  if (held.length !== tile.length) return false;
+  for (let m = 0; m < tile.length; m++) {
+    const a = held[m];
+    const b = markers[tile[m] ?? -1];
+    if (a === b) continue;
+    if (
+      !a ||
+      !b ||
+      a.kind !== b.kind ||
+      a.box.minX !== b.box.minX ||
+      a.box.minZ !== b.box.minZ ||
+      a.box.maxX !== b.box.maxX ||
+      a.box.maxY !== b.box.maxY ||
+      a.box.maxZ !== b.box.maxZ
+    )
+      return false;
+  }
+  return true;
+}
+
+function disposeMesh(mesh: Mesh): void {
+  mesh.geometry.dispose();
+  mesh.dispose();
+  mesh.removeFromParent();
+}
+
 class PlanBatch {
   readonly group = new Group();
   readonly placements = new Map<number, PlanInstances>();
@@ -447,6 +486,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly dirty: PlanBatch[] = [];
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
+  private markerTiles = new Map<number, MarkerTile>();
+  private markerPaddingScale = -1;
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
   private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
@@ -529,17 +570,52 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
-    disposeChildren(this.markerGroup);
     this.source.changed();
-    const first = markers[0];
-    if (!first) return;
-    const anchorX = chunkOf(first.box.minX) * CHUNK_LDU;
-    const anchorZ = chunkOf(first.box.minZ) * CHUNK_LDU;
-    const box = new Float32Array(markers.length * VEC4);
-    const color = new Float32Array(markers.length * VEC4);
-    const rhythm = new Float32Array(markers.length * VEC4);
-    const bounds = new Bounds();
+    const tiles = new Map<number, number[]>();
     markers.forEach((marker, m) => {
+      const key = chunkKey(chunkOf(marker.box.minX), chunkOf(marker.box.minZ));
+      const tile = tiles.get(key);
+      if (tile) tile.push(m);
+      else tiles.set(key, [m]);
+    });
+    const kept = new Map<number, MarkerTile>();
+    for (const [key, tile] of tiles) {
+      const previous = this.markerTiles.get(key);
+      if (previous && holdsMarkers(previous.markers, markers, tile)) {
+        kept.set(key, previous);
+        continue;
+      }
+      if (previous) disposeMesh(previous.mesh);
+      kept.set(key, this.addMarkerTile(markers, tile));
+    }
+    for (const [key, previous] of this.markerTiles) {
+      if (!kept.has(key)) disposeMesh(previous.mesh);
+    }
+    this.markerTiles = kept;
+    const children = this.markerGroup.children;
+    let at = 0;
+    for (const tile of kept.values()) children[at++] = tile.mesh;
+    this.markerAnchorX = 0;
+    this.markerAnchorZ = 0;
+    this.placeGroup(this.markerGroup, 0, 0);
+    this.padMarkerTiles();
+  }
+
+  private addMarkerTile(
+    markers: ReadonlyArray<EdgeMarker>,
+    tile: ReadonlyArray<number>,
+  ): MarkerTile {
+    const head = markers[tile[0] ?? 0];
+    if (!head) throw new Error("a marker tile holds no marker");
+    const anchorX = chunkOf(head.box.minX) * CHUNK_LDU;
+    const anchorZ = chunkOf(head.box.minZ) * CHUNK_LDU;
+    const box = new Float32Array(tile.length * VEC4);
+    const color = new Float32Array(tile.length * VEC4);
+    const rhythm = new Float32Array(tile.length * VEC4);
+    const bounds = new Bounds();
+    tile.forEach((index, m) => {
+      const marker = markers[index];
+      if (!marker) return;
       const o = m * VEC4;
       box[o] = marker.box.minX - anchorX;
       box[o + 1] = marker.box.minZ - anchorZ;
@@ -554,7 +630,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       bounds.add(box[o] ?? 0, marker.box.maxY, box[o + 1] ?? 0);
       bounds.add(box[o + 2] ?? 0, marker.box.maxY, box[o + 3] ?? 0);
     });
-    const geometry = instancedQuad(markers.length, {
+    const geometry = instancedQuad(tile.length, {
       markerBox: box,
       markerColor: color,
       markerRhythm: rhythm,
@@ -563,10 +639,19 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
     mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
+    mesh.position.set(anchorX, 0, anchorZ);
+    mesh.updateMatrix();
     this.markerGroup.add(mesh);
-    this.markerAnchorX = anchorX;
-    this.markerAnchorZ = anchorZ;
-    this.placeGroup(this.markerGroup, anchorX, anchorZ);
+    return { mesh, geometry, bounds, markers: tile.map((index) => markers[index] ?? head) };
+  }
+
+  private padMarkerTiles(): void {
+    const margin = (LEAST_MARKER_PX * this.lduPerPx.value.x) / 2;
+    for (const tile of this.markerTiles.values()) {
+      tile.bounds.sphereOf(tile.geometry);
+      const sphere = tile.geometry.boundingSphere;
+      if (sphere) sphere.radius += margin;
+    }
   }
 
   setTrackLevels(heightsLdu: Float64Array): void {
@@ -662,6 +747,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.lduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerGroup.visible = true;
+    if (this.lduPerPx.value.x !== this.markerPaddingScale) {
+      this.markerPaddingScale = this.lduPerPx.value.x;
+      this.padMarkerTiles();
+    }
     const detail = detailAt(scale);
     if (detail === this.detail) return;
     this.detail = detail;
@@ -991,21 +1080,19 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private addDots(batch: PlanBatch): void {
     const columns = this.source.studBases().columns;
-    let count = 0;
+    const colors = this.source.linearColors();
     for (const page of batch.parts.values()) {
+      let count = 0;
       for (let n = 0; n < page.instanceCount - page.partCount; n++) {
         if (uprightStud(page, n, columns)) count++;
       }
-    }
-    if (count === 0) return;
-    const colors = this.source.linearColors();
-    const centre = new Float32Array(count * VEC4);
-    const color = new Float32Array(count * VEC4);
-    const bounds = new Bounds();
-    let at = 0;
-    for (const page of batch.parts.values()) {
+      if (count === 0) continue;
+      const centre = new Float32Array(count * VEC4);
+      const color = new Float32Array(count * VEC4);
+      const bounds = new Bounds();
       const offsetX = page.originX - batch.originX;
       const offsetZ = page.originZ - batch.originZ;
+      let at = 0;
       for (let n = 0; n < page.instanceCount - page.partCount; n++) {
         if (!uprightStud(page, n, columns)) continue;
         const shape = this.studShapes[page.shape[page.partCount + n] ?? 0];
@@ -1032,10 +1119,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         bounds.add(x + radius, y, z + radius);
         at++;
       }
+      const geometry = instancedQuad(count, { dotCentre: centre, dotColor: color });
+      bounds.sphereOf(geometry);
+      this.addMesh(batch, geometry, this.dots, DOT_RENDER_ORDER);
     }
-    const geometry = instancedQuad(count, { dotCentre: centre, dotColor: color });
-    bounds.sphereOf(geometry);
-    this.addMesh(batch, geometry, this.dots, DOT_RENDER_ORDER);
   }
 
   private addMesh(

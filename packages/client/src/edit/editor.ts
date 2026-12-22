@@ -1631,6 +1631,34 @@ const EMPTY_ROADS: RoadJoinView = {
   toLookAt: [],
 };
 
+const NO_ROAD_SEGMENTS: ReadonlyArray<RoadEdgeSegment> = [];
+const NO_EDGE_MARKERS: ReadonlyArray<EdgeMarker> = [];
+
+function sameRoadSegments(
+  a: ReadonlyArray<RoadEdgeSegment>,
+  b: ReadonlyArray<RoadEdgeSegment>,
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) continue;
+    if (
+      !x ||
+      !y ||
+      x.side !== y.side ||
+      x.line !== y.line ||
+      x.from !== y.from ||
+      x.to !== y.to ||
+      x.topLdu !== y.topLdu ||
+      x.status !== y.status
+    )
+      return false;
+  }
+  return true;
+}
+
 function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
   const minY = segment.topLdu + MARKER_LIFT_LDU;
   const maxY = minY + MARKER_HEIGHT_LDU;
@@ -3888,6 +3916,10 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSupportLoad: Promise<void> | null = null;
   private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
+  private shownMarkers: {
+    readonly segments: ReadonlyArray<RoadEdgeSegment>;
+    readonly ramps: ReadonlyArray<EdgeMarker>;
+  } | null = null;
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
   private shownRoadReadout: ShownRoadReadout | null = null;
@@ -10828,11 +10860,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showMarkers(): void {
-    const joins: EdgeMarker[] =
-      this.state.showJoins && !this.playView
-        ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
-        : [];
-    const ramps = this.playView ? [] : this.rampMarkers();
+    const segments =
+      this.state.showJoins && !this.playView ? this.liveRoads.report.segments : NO_ROAD_SEGMENTS;
+    const ramps = this.playView ? NO_EDGE_MARKERS : this.rampMarkers();
+    const shown = this.shownMarkers;
+    if (shown && shown.ramps === ramps && sameRoadSegments(shown.segments, segments)) return;
+    this.shownMarkers = { segments, ramps };
+    const joins = segments.map((segment) => this.joinMarkerOf(segment));
     this.backend.setMarkers(ramps.length === 0 ? joins : [...joins, ...ramps]);
   }
 

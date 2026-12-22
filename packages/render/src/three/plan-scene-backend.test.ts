@@ -462,6 +462,37 @@ describe("the plan scene", () => {
     });
   });
 
+  it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
+    const before = [...(markers?.children ?? [])];
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { box: markerBox(3 * CHUNK_LDU + 20), kind: "open" },
+    ]);
+    const after = markers?.children ?? [];
+    const bounds = before.map((mesh) => {
+      const sphere = (mesh as Mesh).geometry.boundingSphere;
+      return sphere ? Math.round(mesh.position.x + sphere.center.x) : null;
+    });
+
+    expect({
+      draws: before.length,
+      bounds,
+      keptNear: after[0] === before[0],
+      keptFar: after[1] === before[1],
+    }).toEqual({
+      draws: 2,
+      bounds: [2, 3 * CHUNK_LDU + 2],
+      keptNear: true,
+      keptFar: false,
+    });
+  });
+
   it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
