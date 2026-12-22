@@ -33,6 +33,13 @@ interface PosedPlaceable {
 interface CachedPicture {
   readonly savedAt: number;
   readonly url: Promise<string | null>;
+  readonly fromLiveRails: boolean;
+  fallback: boolean;
+}
+
+interface Drawn {
+  readonly url: string | null;
+  readonly fallback: boolean;
 }
 
 interface StoredPicture {
@@ -193,24 +200,40 @@ export class WorldPictures implements IWorldPictures {
 
   picture(entry: WorldIndexEntry, isOpen: () => boolean): Promise<string | null> {
     const cached = this.cache.get(entry.id);
-    if (cached?.savedAt === entry.savedAt) return cached.url;
-    const url = this.queue.then(() => this.draw(entry, isOpen).catch(() => null));
+    const open = isOpen();
+    if (cached?.savedAt === entry.savedAt && (!open || cached.fromLiveRails || !cached.fallback)) {
+      return cached.url;
+    }
+    const liveTrains = open ? this.rails.standingGhosts() : null;
+    const drawn = this.queue
+      .then(() => this.draw(entry, liveTrains))
+      .catch((): Drawn => ({ url: null, fallback: true }));
+    const url = drawn.then((picture) => picture.url);
+    const pending: CachedPicture = {
+      savedAt: entry.savedAt,
+      url,
+      fromLiveRails: liveTrains !== null,
+      fallback: true,
+    };
     this.queue = url;
-    this.cache.set(entry.id, { savedAt: entry.savedAt, url });
-    void url.then((drawn) => {
-      if (drawn === null && this.cache.get(entry.id)?.url === url) this.cache.delete(entry.id);
+    this.cache.set(entry.id, pending);
+    void drawn.then((picture) => {
+      if (this.cache.get(entry.id) !== pending) return;
+      if (picture.url === null && picture.fallback) this.cache.delete(entry.id);
+      else pending.fallback = picture.fallback;
     });
     return url;
   }
 
   private async draw(
     { id, savedAt }: WorldIndexEntry,
-    isOpen: () => boolean,
-  ): Promise<string | null> {
+    liveTrains: ReadonlyArray<RailGhost> | null,
+  ): Promise<Drawn> {
     const kept = storedPicture(await this.repository.picture(id).catch(() => null));
-    if (kept?.savedAt === savedAt) return kept.url;
+    if (kept?.savedAt === savedAt) return { url: kept.url, fallback: false };
+    const stale: Drawn = { url: kept?.url ?? null, fallback: true };
     const stored = await this.repository.read(id);
-    if (!stored.ok) return kept?.url ?? null;
+    if (!stored.ok) return stale;
     const { manifest, shards } = stored.value;
     const placements = shards.flatMap((shard) => shard.placements);
     const track = worldTrack(shards);
@@ -219,13 +242,14 @@ export class WorldPictures implements IWorldPictures {
       (sha256) => this.catalog.resolveRef(importRef(sha256), 0) === null,
     );
     const carriedTrains = consists.some((consist) => consist.track.on === "model");
-    if (missing || (carriedTrains && !isOpen() && kept !== null)) return kept?.url ?? null;
+    const trainsUnknown = carriedTrains && liveTrains === null;
+    if (missing || (trainsUnknown && kept !== null)) return stale;
     await this.catalog.ensurePieces([
       ...placements,
       ...consists.flatMap((consist) => [consist, ...(consist.coupled ?? [])]),
     ]);
     const posed = await this.pose(placements);
-    const trains = isOpen() ? this.rails.standingGhosts() : await this.trains(track, consists);
+    const trains = liveTrains ?? (await this.trains(track, consists));
     const drawing = this.track.drawing();
     if (track.length > 0) this.track.requestPieceMeshes();
     const trackInstances =
@@ -243,12 +267,13 @@ export class WorldPictures implements IWorldPictures {
     }
     if (trackInstances !== null) sink.add(trackInstances, trackInstances.studs, 0, 0, 0, 0);
     for (const { instances, x, z } of trains) sink.add(instances, instances.studs, x, 0, z, 0);
-    if (sink.partCount() === 0) return null;
+    if (sink.partCount() === 0) return { url: null, fallback: false };
     const instances = sink.build(sink.partCount() <= STUDS_UP_TO_PARTS);
     const thumbnail = await this.catalog.instancesThumbnail(instances, false);
     const url = await this.renderer.renderThumbnail(thumbnail);
+    if (trainsUnknown) return { url, fallback: true };
     await this.repository.putPicture(id, { savedAt, url }).catch(() => undefined);
-    return url;
+    return { url, fallback: false };
   }
 
   private async trains(
