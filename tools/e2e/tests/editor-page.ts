@@ -10,6 +10,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
+const WORKING_VIEW_ZOOM_PX = -231;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
@@ -422,6 +423,7 @@ export class EditorPage {
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
     const editor = await EditorPage.load(page, query, api);
     await startEmpty(page);
+    await editor.zoom(WORKING_VIEW_ZOOM_PX);
     return editor;
   }
 
