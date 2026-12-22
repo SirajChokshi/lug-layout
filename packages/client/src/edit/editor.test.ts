@@ -28310,6 +28310,165 @@ it.each([
   120_000,
 );
 
+async function tableUnderOverhang() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [USER_BRICK]);
+  const { editor, backend, catalog, container } = started;
+  const table = { minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU };
+  container.get(PLAN_SERVICE).drawTable(table);
+  await loadCatalogItem(catalog, HELD_BRICK);
+  const place = placer(editor, backend);
+  await place(HELD_BRICK, -60, 320);
+  await place(HELD_BRICK, -60, 320);
+  for (let x = -40; x <= 320; x += 20) await place(HELD_BRICK, x, 320);
+  return { ...started, table };
+}
+
+function platesOnTable(editor: IEditor) {
+  const dump = editor.dump();
+  const { refId, x, z } = dump.placements;
+  return refId
+    .map((r, i) => ({ ref: dump.refs[r] ?? "", x: x[i] ?? 0, z: z[i] ?? 0 }))
+    .filter((pose) => pose.ref.startsWith("ldraw:"));
+}
+
+it("lays a baseplate refused at one table corner at the other corner, fills around the refused spot with smaller plates, and says why", async () => {
+  const { editor, catalog, table } = await tableUnderOverhang();
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const plates = platesOnTable(editor);
+  const cover = tableCover(editor, catalog, [table]);
+  const lastFill = editor.snapshot().lastFill;
+
+  expect(plates.filter((p) => p.ref === BASEPLATE)).toEqual([{ ref: BASEPLATE, x: 960, z: 320 }]);
+  expect(plates.filter((p) => p.x < 640).map((p) => p.ref)).toEqual([
+    "ldraw:3857@2",
+    "ldraw:3857@2",
+  ]);
+  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
+  expect(lastFill?.leftovers?.bareStuds).toBe(cover.bare);
+}, 120_000);
+
+it("counts the stud a refused spot blocks among the studs left bare when no plate fits there", async () => {
+  const { editor, catalog, table } = await tableUnderOverhang();
+  await loadCatalogItem(catalog, "ldraw:3811@4");
+  await chosen(editor, "ldraw:3811@4");
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const lastFill = editor.snapshot().lastFill;
+  const laid = platesOnTable(editor);
+
+  expect(laid).toEqual([]);
+  expect(lastFill?.leftovers?.bareStuds).toBe(
+    ((table.maxX - table.minX) / STUD_LDU) * ((table.maxZ - table.minZ) / STUD_LDU),
+  );
+  expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
+}, 120_000);
+
+it("covers two overlapping tables once each", async () => {
+  const { editor, catalog, container } = await startEditor([]);
+  const plans = container.get(PLAN_SERVICE);
+  const tables = [
+    { minX: 0, minZ: 0, maxX: 40 * STUD_LDU, maxZ: 40 * STUD_LDU },
+    { minX: 16 * STUD_LDU, minZ: 8 * STUD_LDU, maxX: 56 * STUD_LDU, maxZ: 48 * STUD_LDU },
+  ];
+  for (const table of tables) plans.drawTable(table);
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+  const cover = tableCover(editor, catalog, tables);
+
+  expect(cover.doubled).toBe(0);
+  expect(cover.outside).toBe(0);
+  expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(cover.bare);
+}, 120_000);
+
+it("says Nothing filled when no plate fits a table too small for any baseplate", async () => {
+  const { editor, container } = await startEditor([]);
+  container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: 0, minZ: 0, maxX: 4 * STUD_LDU, maxZ: 4 * STUD_LDU });
+  await chosen(editor, BASEPLATE);
+
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+  expect(editor.snapshot().placements).toBe(0);
+  expect(toolHints(editor.snapshot())).toMatchObject({
+    title: "Nothing filled",
+    detail: `${4 * 4} studs left bare`,
+  });
+}, 120_000);
+
+it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"] as const)(
+  "runs a Fill tables held back while plates load only for the same item and plan: %s",
+  async (after) => {
+    let holding = false;
+    const gate = new HeldText(
+      new PerPartConnectorBundle(),
+      (path) => holding && path.includes("/connectivity-") && !path.includes("/connectivity-3811."),
+    );
+    const { editor, container } = await startEditor([], gate);
+    holding = true;
+    const plans = container.get(PLAN_SERVICE);
+    plans.drawTable({ minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU });
+    await chosen(editor, BASEPLATE);
+    await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
+
+    editor.fillTables(0);
+    expect(editor.snapshot().placements).toBe(0);
+    switch (after) {
+      case "kept":
+        break;
+      case "cancelled":
+        editor.cancelGesture();
+        break;
+      case "undone":
+        editor.undo(0);
+        break;
+      case "redone":
+        editor.undo(0);
+        editor.redo(0);
+        break;
+      case "another item":
+        editor.chooseItem(null);
+        break;
+      case "another plan": {
+        const other = plans.createPlan({
+          name: "Yard",
+          roomWidthMm: 2000,
+          roomDepthMm: 1000,
+          originChunkX: 8,
+          originChunkZ: 8,
+        });
+        plans.activatePlan(other);
+        break;
+      }
+      default: {
+        const unhandled: never = after;
+        throw new Error(`unhandled case ${String(unhandled)}`);
+      }
+    }
+    gate.open();
+    await settledChoice(editor);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const deadline = Date.now() + (after === "kept" ? 5000 : 0);
+    while (editor.snapshot().placements === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const filled = editor.snapshot().placements > 0;
+    expect({ filled, reported: editor.snapshot().lastFill !== null }).toEqual({
+      filled: after === "kept",
+      reported: after === "kept",
+    });
+  },
+  120_000,
+);
+
 it("says how many studs stay bare on a 35 × 32-stud table whose 3-stud strip no baseplate fits", async () => {
   const { editor, container } = await startEditor([]);
   container

@@ -1,3 +1,5 @@
+use brick_math::units::STUD_LDU;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileSize {
     pub width: usize,
@@ -126,7 +128,6 @@ fn fill_from(
 }
 
 pub const COVER_BUDGET: usize = 200_000;
-use brick_math::units::STUD_LDU;
 
 const CELL_LDU: i32 = STUD_LDU;
 
@@ -347,8 +348,7 @@ impl TilingCover {
                     width: w,
                     excluded: &banned,
                 };
-                let mut retry = *budget;
-                if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut retry) {
+                if !tile_exactly(&mut open, &self.sizes, &mut self.placed, budget) {
                     tile_greedily(&mut open, &self.sizes, &mut self.placed);
                 }
             }
@@ -746,6 +746,126 @@ mod tests {
         assert_eq!(cover.bare, 0);
         assert!(cover.tiles.iter().all(|tile| tile.plate != 0));
         assert_eq!(cover.tiles.len(), 2);
+    }
+
+    #[test]
+    fn lays_a_plate_excluded_at_one_corner_at_another_corner() {
+        let mut cover = super::TilingCover::default();
+        let region = super::BoxLdu {
+            min_x: 0,
+            min_z: 0,
+            max_x: 64 * 20,
+            max_z: 32 * 20,
+        };
+        let plates = green_plates();
+        cover.cover(
+            &[region],
+            &[],
+            &plates,
+            TileSize {
+                width: 32,
+                depth: 32,
+            },
+            &[super::ExcludedTile {
+                min_x: 0,
+                min_z: 0,
+                plate: 0,
+            }],
+            1024,
+        );
+        let whole: Vec<(usize, usize)> = cover
+            .tiles
+            .iter()
+            .filter(|tile| tile.plate == 0)
+            .map(|tile| (tile.x, tile.z))
+            .collect();
+        assert_eq!(whole, [(32, 0)]);
+        assert_eq!(cover.bare, 0);
+        let at_corner: usize = cover
+            .tiles
+            .iter()
+            .filter(|tile| tile.x < 32)
+            .map(|tile| plates[tile.plate].size.width * plates[tile.plate].size.depth)
+            .sum();
+        assert_eq!(at_corner, 32 * 32);
+    }
+
+    #[test]
+    fn covers_an_island_inside_a_u_shaped_areas_bounds_once() {
+        let at = |a: i32, b: i32, c: i32, d: i32| super::BoxLdu {
+            min_x: a * 20,
+            min_z: b * 20,
+            max_x: c * 20,
+            max_z: d * 20,
+        };
+        let plates: Vec<super::TilingPlate> = [(16, 16), (16, 8), (8, 16), (8, 8)]
+            .into_iter()
+            .map(|(width, depth)| super::TilingPlate {
+                size: TileSize { width, depth },
+                preference: 0,
+            })
+            .collect();
+        let mut cover = super::TilingCover::default();
+        cover.cover(
+            &[at(0, 0, 48, 40)],
+            &[
+                at(0, 0, 8, 8),
+                at(8, 0, 16, 24),
+                at(32, 0, 40, 24),
+                at(16, 16, 32, 24),
+            ],
+            &plates,
+            SIXTEEN,
+            &[],
+            1024,
+        );
+        let mut hits = std::collections::HashSet::new();
+        let mut area = 0;
+        for tile in &cover.tiles {
+            let size = plates[tile.plate].size;
+            for z in tile.z..tile.z + size.depth {
+                for x in tile.x..tile.x + size.width {
+                    assert!(hits.insert((x, z)), "({x}, {z}) covered twice");
+                    area += 1;
+                }
+            }
+        }
+        assert_eq!(cover.bare, 0);
+        assert_eq!(area, 1_344);
+    }
+
+    #[test]
+    fn covers_overlapping_regions_once() {
+        let at = |a: i32, b: i32, c: i32, d: i32| super::BoxLdu {
+            min_x: a * 20,
+            min_z: b * 20,
+            max_x: c * 20,
+            max_z: d * 20,
+        };
+        let plates = green_plates();
+        let mut cover = super::TilingCover::default();
+        cover.cover(
+            &[at(0, 0, 40, 40), at(16, 8, 56, 48)],
+            &[],
+            &plates,
+            TileSize {
+                width: 32,
+                depth: 32,
+            },
+            &[],
+            1024,
+        );
+        let mut hits = std::collections::HashSet::new();
+        for tile in &cover.tiles {
+            let size = plates[tile.plate].size;
+            let (ox, oz) = [(0, 0), (16, 8)][tile.region];
+            for z in tile.z..tile.z + size.depth {
+                for x in tile.x..tile.x + size.width {
+                    assert!(hits.insert((ox + x, oz + z)), "({x}, {z}) covered twice");
+                }
+            }
+        }
+        assert!(cover.tiles.iter().any(|tile| tile.region == 1));
     }
 
     #[test]

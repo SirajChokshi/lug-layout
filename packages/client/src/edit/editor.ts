@@ -884,7 +884,6 @@ export interface FillResult {
 }
 
 const QUARTER_TURN_COUNT = 4;
-const TILING_ROUNDS = 8;
 
 interface TilingPlate {
   readonly refId: number;
@@ -3165,6 +3164,23 @@ function withLoopClosed(extra: EditExtra | null): EditExtra {
     ...base,
     changes: [...base.changes, { kind: "extension", code: CHANGE.loopClosed, subjects: [] }],
   };
+}
+
+function blockedStudsInTables(
+  blocks: ReadonlyArray<number>,
+  tables: ReadonlyArray<LduRect>,
+): number {
+  const blockedStuds = new Set<string>();
+  for (let b = 0; b < blocks.length; b += 4) {
+    const left = blocks[b] ?? 0;
+    const top = blocks[b + 1] ?? 0;
+    const inTable = tables.some(
+      (t) =>
+        left >= t.minX && top >= t.minZ && left + STUD_LDU <= t.maxX && top + STUD_LDU <= t.maxZ,
+    );
+    if (inTable) blockedStuds.add(`${left},${top}`);
+  }
+  return blockedStuds.size;
 }
 
 function fillSkips(
@@ -11526,7 +11542,8 @@ export class Editor implements IEditor, IEditedWorld {
     let dropped = 0;
     let cause: Reason | null = null;
     let refusal: string | null = null;
-    for (let round = 0; round < TILING_ROUNDS; round++) {
+    let blockedBare = 0;
+    for (let retrying = false; ; retrying = true) {
       kernel.tilingFill(
         {
           held: [held.cells.width, held.cells.depth],
@@ -11575,7 +11592,7 @@ export class Editor implements IEditor, IEditedWorld {
           const left = x - plate.offsetX;
           const top = z - plate.offsetZ;
           dropped += plate.wide * plate.deep;
-          if (!this.banRefusedAt(plates, plate, left, top, rejects)) {
+          if (!retrying && !this.banRefusedAt(plates, plate, left, top, rejects)) {
             blocks.push(left, top, left + STUD_LDU, top + STUD_LDU);
           }
           continue;
@@ -11596,9 +11613,10 @@ export class Editor implements IEditor, IEditedWorld {
           },
         });
       }
-      if (rejects.length === 0 && blocks.length === 0) break;
+      if (retrying || (rejects.length === 0 && blocks.length === 0)) break;
       for (const word of rejects) excluded.push(word);
       for (const word of blocks) blocked.push(word);
+      blockedBare += blockedStudsInTables(blocks, tables);
     }
     const there = this.platesAlreadyOn(tables);
     const result: FillResult = {
@@ -11610,7 +11628,7 @@ export class Editor implements IEditor, IEditedWorld {
         requests.length === 0 && there === 0
           ? (refusal ?? `No whole ${held.label} fits there.`)
           : refusal,
-      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped },
+      leftovers: { held: heldCount, other, bareStuds: cover.bare + dropped + blockedBare },
     };
     const extra = fillSkips(result, cause);
     if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
