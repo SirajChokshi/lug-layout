@@ -250,6 +250,7 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
   };
   const before = await pier();
   await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
+  const importedCourses = catalog.pierCourses().courses.map((course) => course.part);
   const label = `Track pier 2 x 4, ${PIER_PLATES} plates`;
   const summary = (found: Awaited<ReturnType<typeof pier>>) =>
     found.map(({ label: shown, parts }) => ({ label: shown, parts }));
@@ -257,6 +258,13 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     before: [{ label, parts: 3 }],
     after: [{ label, parts: 1 }],
   });
+  expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(importedCourses);
+  expect(
+    catalog
+      .parts()
+      .filter((part) => part.id.startsWith("custom:"))
+      .map((part) => part.id),
+  ).toEqual(importedCourses.filter((part) => part.startsWith("custom:")));
   const abandoned = editor.importModelFile({
     name: "my-abandoned-brick.mpd",
     bytes: new TextEncoder().encode(tall.replaceAll("my-tall-brick.dat", "my-abandoned-brick.dat")),

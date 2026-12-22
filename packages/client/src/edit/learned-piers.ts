@@ -14,6 +14,7 @@ type KitFile = { readonly name: string; readonly text: string };
 type KitBuilder<K> = (courses: PierCourses) => K;
 const PIER_PARTS_LOD: BundleLod = "standard";
 const LDR_SUFFIX = /\.ldr$/u;
+const EMBEDDED_END = "brr-embedded-end.ldr";
 const PART_EXTENSION = /\.dat$/u;
 
 type PierWriter<K, S> = (kit: K, stack: S, colors: ReadonlyArray<number>) => KitFile | null;
@@ -229,7 +230,10 @@ export class PierKitBook<K> {
     const embedded = [...reserved].map(
       ([section, body]) => `0 FILE ${section}\n${body.endsWith("\n") ? body : `${body}\n`}`,
     );
-    return { name: file, text: `0 FILE ${file}\n${written.text}${embedded.join("")}` };
+    return {
+      name: file,
+      text: `0 FILE ${file}\n${written.text}${embedded.join("")}0 FILE ${EMBEDDED_END}\n`,
+    };
   }
 
   private async courses(learned: LearnedPierCourses): Promise<PierCourses> {
