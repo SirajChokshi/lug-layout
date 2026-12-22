@@ -494,22 +494,34 @@ function sharedCornerAt(
   reachZ: number,
   tables: ReadonlyArray<TableHandle>,
 ): SharedCorner | null {
-  let best: { readonly x: number; readonly z: number; readonly distance: number } | null = null;
+  let best: {
+    readonly x: number;
+    readonly z: number;
+    readonly distance: number;
+    readonly shared: boolean;
+  } | null = null;
   for (const owner of tables) {
     for (const cx of [owner.rect.minX, owner.rect.maxX]) {
       for (const cz of [owner.rect.minZ, owner.rect.maxZ]) {
         const dx = Math.abs(cx - x);
         const dz = Math.abs(cz - z);
         if (dx > reachX || dz > reachZ || !touchesBoundary(cx, cz, table.rect)) continue;
+        const shared = tables.some(
+          (other) => other.id !== owner.id && touchesBoundary(cx, cz, other.rect),
+        );
+        if (!shared && owner.id !== table.id) continue;
         const distance = Math.max(dx, dz);
-        if (best !== null && distance >= best.distance) continue;
-        const meeting = tables.filter((other) => touchesBoundary(cx, cz, other.rect));
-        if (meeting.length < 2) continue;
-        best = { x: cx, z: cz, distance };
+        if (
+          best !== null &&
+          (distance > best.distance || (distance === best.distance && best.shared))
+        ) {
+          continue;
+        }
+        best = { x: cx, z: cz, distance, shared };
       }
     }
   }
-  if (best === null) return null;
+  if (best === null || !best.shared) return null;
   const { x: cx, z: cz } = best;
   const seams = tables.flatMap((other): SeamTable[] => {
     const onX = seamSide(other, "x", cx, cz, tables);

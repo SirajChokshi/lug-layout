@@ -487,6 +487,11 @@ it("moves the seams of a block of tables together from any corner they share, al
     { minX: WIDE, minZ: 16 * STUD_LDU, maxX: 80 * STUD_LDU, maxZ: 40 * STUD_LDU },
   ];
   const heldOverlap = layoutOf(overlapping)([WIDE - 1, DEEP - 1], [WIDE - 1 - STEP, DEEP - 1]);
+  const besideOwnCorner = { minX: WIDE / 2, minZ: DEEP, maxX: WIDE - OFF, maxZ: 2 * DEEP };
+  const ownCorner = layoutOf([table(0, 0), besideOwnCorner])(
+    [WIDE - 1, DEEP - 1],
+    [WIDE - 1 + STEP, DEEP - 1],
+  );
 
   expect({
     inside,
@@ -506,6 +511,7 @@ it("moves the seams of a block of tables together from any corner they share, al
     },
     farBeside: farBeside.tables[0]?.maxX,
     heldOverlap,
+    ownCorner,
   }).toEqual({
     inside: { stoppedAt: null, tables: block },
     editsAfterInside: 1,
@@ -546,6 +552,10 @@ it("moves the seams of a block of tables together from any corner they share, al
     narrowAlong: { x: WIDE, z: DEEP + STEP },
     farBeside: WIDE + STEP,
     heldOverlap: { stoppedAt: 3, tables: overlapping },
+    ownCorner: {
+      stoppedAt: null,
+      tables: [{ ...table(0, 0), maxX: WIDE + STEP }, besideOwnCorner],
+    },
   });
 });
 
