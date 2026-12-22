@@ -266,6 +266,70 @@ fn circle_primitives_draw_one_stud_receptor_on_the_rock_that_no_tier_holds_until
         .is_empty());
 }
 
+fn drawn_length(drawn: &brick_extract::DrawnReceptor) -> f64 {
+    match &drawn.receptor.shape {
+        Shape::Cylinder { sections, .. } => sections.iter().map(|s| s.length).sum(),
+        _ => panic!("a round drawn receptor"),
+    }
+}
+
+#[test]
+fn patched_drawn_bores_keep_the_whole_drawn_walls_depth() {
+    let bores: [(&str, [f64; 3], f64); 4] = [
+        (ROCK, [-ROCK_STUD_X, ROCK_UNDERSIDE_Y, 0.0], 28.0),
+        ("parts/6017.dat", [0.0, 0.0, 0.0], 5.0),
+        ("parts/95347.dat", [0.0, -240.0, 0.0], 4.0),
+        ("parts/41749.dat", [-30.0, -24.0, 0.0], 4.0),
+    ];
+    let upstream = Inputs::upstream();
+    let committed = Inputs::committed();
+    for (path, origin, depth) in bores {
+        let mut extractor = upstream.extractor();
+        let extraction = extractor.extract(path);
+        let measured: Vec<f64> = extractor
+            .missing_drawn_receptors(path, &extraction)
+            .iter()
+            .filter(|drawn| {
+                let m = &drawn.receptor.placement.m;
+                identifies(m[3] - origin[0])
+                    && identifies(-m[7] - origin[1])
+                    && identifies(-m[11] - origin[2])
+            })
+            .map(drawn_length)
+            .collect();
+        assert_eq!(measured, [depth], "{path} measured");
+        let patched: Vec<(f64, Source)> = committed
+            .faces(path)
+            .iter()
+            .filter(|face| {
+                face.gender == Gender::Female
+                    && face.axis == DOWN
+                    && (0..3).all(|k| identifies(face.origin[k] - origin[k]))
+            })
+            .map(|face| (face.sections.iter().map(|s| s.length).sum(), face.source))
+            .collect();
+        assert_eq!(patched, [(depth, Source::Patch)], "{path} patched");
+    }
+}
+
+#[test]
+fn a_drawn_bore_stacked_from_two_walls_is_measured_to_its_whole_depth() {
+    let plate = "parts/69958.dat";
+    let upstream = Inputs::upstream();
+    let mut extractor = upstream.extractor();
+    let extraction = extractor.extract(plate);
+    let measured: Vec<f64> = extractor
+        .missing_drawn_receptors(plate, &extraction)
+        .iter()
+        .filter(|drawn| {
+            let m = &drawn.receptor.placement.m;
+            identifies(m[3] + 120.0) && identifies(m[7] - 4.0) && identifies(m[11] + 140.0)
+        })
+        .map(drawn_length)
+        .collect();
+    assert_eq!(measured, [12.0]);
+}
+
 #[test]
 fn a_full_stud_wall_drawn_by_circle_primitives_that_no_tier_holds_is_reported_too() {
     let slope = "parts/41749.dat";
