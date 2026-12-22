@@ -203,7 +203,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
-import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
+import { checksHeldWarning, toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
@@ -23474,6 +23474,7 @@ it("warns while laid track drawn off my own plastic halt is moved across a table
       plan: (placementFeedback(snapshot)?.lines ?? [])
         .filter(({ kind }) => kind === "plan")
         .map(({ text }) => text),
+      checks: checksHeldWarning(snapshot),
     };
   };
   backend.aim(grabX, grabZ);
@@ -23498,13 +23499,15 @@ it("warns while laid track drawn off my own plastic halt is moved across a table
 
   expect({
     stillOnTable,
-    acrossTheSeam: acrossTheSeam.plan,
-    overTheEdge: overTheEdge.plan.some((line) => line.startsWith("would overhang the tables")),
-    offTheTables: offTheTables.plan.includes("would stand off the tables"),
+    acrossTheSeam: acrossTheSeam.checks,
+    overTheEdge: overTheEdge.checks?.startsWith("Moved laid track would overhang the tables"),
+    offTheTables: offTheTables.checks?.includes("stand off the tables"),
+    chips: [acrossTheSeam.plan, offTheTables.plan.includes("would stand off the tables")],
     dropped: rows,
   }).toEqual({
-    stillOnTable: { tone: "select", plan: [] },
-    acrossTheSeam: ["would stand across a table seam"],
+    stillOnTable: { tone: "select", plan: [], checks: null },
+    chips: [["would stand across a table seam"], true],
+    acrossTheSeam: "Moved laid track would stand across a table seam",
     overTheEdge: true,
     offTheTables: true,
     dropped: [true],

@@ -57,7 +57,8 @@ test("laid track drawn off a user's own halt says while it is moved that it woul
     const at = await editor.screenOf(target);
     await page.mouse.move(at.sx, at.sy, { steps: DRAG_STEPS });
     await expect.poll(() => editor.toolHint()).toContain("Moving 1 track piece");
-    return editor.toolHint();
+    const checks = page.locator("details.layout-checks [data-checks-held]");
+    return (await checks.count()) === 0 ? null : await checks.innerText();
   };
   const onTable = await holdAt({ x: grab.x - 240, z: grab.z + 240 });
   const acrossSeam = await holdAt({ x: 0, z: grab.z + 240 });
@@ -67,9 +68,15 @@ test("laid track drawn off a user's own halt says while it is moved that it woul
     .poll(async () => (await editor.laidTrack())[0]?.position.join(","))
     .not.toBe(laid[0]?.position.join(","));
 
-  expect(onTable).not.toMatch(/would /u);
-  expect(acrossSeam).toContain("would stand across a table seam");
-  expect(overEdge).toContain("would overhang the tables");
+  expect({
+    onTable,
+    acrossSeam,
+    overEdge: overEdge?.startsWith("Moved laid track would overhang the tables"),
+  }).toEqual({
+    onTable: null,
+    acrossSeam: "Moved laid track would stand across a table seam",
+    overEdge: true,
+  });
   await expect
     .poll(async () => (await editor.planRows()).map((row) => row.rule))
     .toContain("trackOffTable");
