@@ -25,7 +25,6 @@ import {
   NoColorSpace,
   Object3D,
   OrthographicCamera,
-  PlaneGeometry,
   PerspectiveCamera,
   Quaternion,
   RGBAFormat,
@@ -102,8 +101,18 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
-import { CUE_HOVER_SRGB } from "../design-tokens.ts";
+import { CHUNK_LDU, chunkOfAt } from "@brr/math";
+import {
+  CUE_HOVER_SRGB,
+  PLAN_TABLE_BODY_LDU,
+  PLAN_TABLE_BODY_SHADE,
+  PLAN_TABLE_EDGE_SHADE,
+  PLAN_TABLE_RIM_LDU,
+  PLAN_TABLE_RIM_LIGHTEN,
+  PLAN_TABLE_RIM_SRGB,
+  PLAN_TABLE_SHADOW_LDU,
+  PLAN_TABLE_SHADOW_OPACITY,
+} from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
@@ -151,6 +160,7 @@ import {
   NOTE_FILL_RENDER_ORDER,
   PART_RENDER_ORDER,
   PLAN_TABLE_BODY_RENDER_ORDER,
+  PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
@@ -368,14 +378,7 @@ const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
-const PLAN_TABLE_RIM_LIGHT = new Color(0xf3e6cc);
-const PLAN_TABLE_RIM_LIGHTEN = 0.55;
-const PLAN_TABLE_BODY_SHADE = 0.55;
-const PLAN_TABLE_EDGE_SHADE = 0.35;
-const PLAN_TABLE_RIM_LDU = 2 * STUD_LDU;
-const PLAN_TABLE_BODY_LDU = 5 * PLATE_LDU;
-const PLAN_TABLE_SHADOW_LDU = 1.5 * STUD_LDU;
-const PLAN_TABLE_SHADOW_OPACITY = 0.45;
+const PLAN_TABLE_RIM_LIGHT = new Color(PLAN_TABLE_RIM_SRGB);
 const OBSTACLE_COLOR = 0xc0392b;
 const OBSTACLE_OPACITY = 0.45;
 const MARKER_COLOR = 0xf1c40f;
@@ -498,163 +501,140 @@ function flatRects(
   return mesh;
 }
 
-function planTableTop(
-  table: WorldBox,
-  anchorX: number,
-  anchorZ: number,
-  material: MeshBasicNodeMaterial,
-): Mesh {
-  const geometry = new PlaneGeometry(table.maxX - table.minX, table.maxZ - table.minZ);
-  geometry.rotateX(-Math.PI / 2);
-  const mesh = new Mesh(geometry, material);
-  mesh.position.set(
-    (table.minX + table.maxX) / 2 - anchorX,
-    table.maxY,
-    (table.minZ + table.maxZ) / 2 - anchorZ,
-  );
-  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
-  mesh.name = "plan-table-top";
-  return mesh;
+class PlanQuads {
+  readonly positions: number[] = [];
+  readonly colors: number[] = [];
+  private readonly indices: number[] = [];
+
+  quad(corners: ReadonlyArray<number>, color: Color | null): void {
+    const base = this.positions.length / 3;
+    this.positions.push(...corners);
+    if (color) for (let c = 0; c < 4; c++) this.colors.push(color.r, color.g, color.b);
+    this.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+
+  flat(x0: number, z0: number, x1: number, z1: number, y: number, color: Color | null): void {
+    if (x1 <= x0 || z1 <= z0) return;
+    this.quad([x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1], color);
+  }
+
+  geometry(): LineGeometry {
+    const geometry = new LineGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute(this.positions, 3));
+    if (this.colors.length > 0)
+      geometry.setAttribute("color", new Float32BufferAttribute(this.colors, 3));
+    geometry.setIndex(this.indices);
+    return geometry;
+  }
+
+  mesh(material: MeshBasicNodeMaterial, renderOrder: number): Mesh {
+    const mesh = new Mesh(this.geometry(), material);
+    mesh.renderOrder = renderOrder;
+    return mesh;
+  }
 }
 
-function planTableBody(table: WorldBox, anchorX: number, anchorZ: number, color: number): Mesh {
-  const thick = Math.min(PLAN_TABLE_BODY_LDU, table.maxY - table.minY);
-  const geometry = new BoxGeometry(table.maxX - table.minX, thick, table.maxZ - table.minZ);
-  const mesh = new Mesh(
-    geometry,
-    new MeshBasicNodeMaterial({ color, depthTest: false, depthWrite: false }),
-  );
-  mesh.position.set(
-    (table.minX + table.maxX) / 2 - anchorX,
-    table.maxY - thick / 2,
-    (table.minZ + table.maxZ) / 2 - anchorZ,
-  );
-  mesh.renderOrder = PLAN_TABLE_BODY_RENDER_ORDER;
-  mesh.name = "plan-table-body";
-  return mesh;
+interface FlatRect {
+  readonly x0: number;
+  readonly z0: number;
+  readonly x1: number;
+  readonly z1: number;
 }
 
-function planTableShadow(table: WorldBox, anchorX: number, anchorZ: number): Mesh {
+function outsideTable(rect: FlatRect, table: WorldBox): FlatRect[] {
+  const x0 = Math.max(rect.x0, table.minX);
+  const x1 = Math.min(rect.x1, table.maxX);
+  const z0 = Math.max(rect.z0, table.minZ);
+  const z1 = Math.min(rect.z1, table.maxZ);
+  if (x0 >= x1 || z0 >= z1) return [rect];
+  return [
+    { x0: rect.x0, z0: rect.z0, x1: x0, z1: rect.z1 },
+    { x0: x1, z0: rect.z0, x1: rect.x1, z1: rect.z1 },
+    { x0, z0: rect.z0, x1, z1: z0 },
+    { x0, z0: z1, x1, z1: rect.z1 },
+  ].filter((part) => part.x1 > part.x0 && part.z1 > part.z0);
+}
+
+function planTableShadowRects(table: WorldBox, tables: ReadonlyArray<WorldBox>): FlatRect[] {
   const grow = PLAN_TABLE_SHADOW_LDU;
-  const geometry = new PlaneGeometry(
-    table.maxX - table.minX + 2 * grow,
-    table.maxZ - table.minZ + 2 * grow,
-  );
-  geometry.rotateX(-Math.PI / 2);
-  const mesh = new Mesh(
-    geometry,
-    new MeshBasicNodeMaterial({
-      color: 0x000000,
-      transparent: true,
-      opacity: PLAN_TABLE_SHADOW_OPACITY,
-      depthTest: false,
-      depthWrite: false,
-    }),
-  );
-  mesh.position.set(
-    (table.minX + table.maxX) / 2 - anchorX + grow / 2,
-    table.maxY,
-    (table.minZ + table.maxZ) / 2 - anchorZ + grow / 2,
-  );
-  mesh.renderOrder = PLAN_TABLE_BODY_RENDER_ORDER;
-  mesh.name = "plan-table-shadow";
-  return mesh;
+  let rects: FlatRect[] = [
+    { x0: table.maxX, z0: table.minZ, x1: table.maxX + grow, z1: table.maxZ + grow },
+    { x0: table.minX, z0: table.maxZ, x1: table.maxX, z1: table.maxZ + grow },
+  ];
+  for (const other of tables) rects = rects.flatMap((rect) => outsideTable(rect, other));
+  return rects;
 }
 
-function planTableRim(table: WorldBox, anchorX: number, anchorZ: number, color: number): Mesh {
-  const minX = table.minX - anchorX;
-  const minZ = table.minZ - anchorZ;
-  const maxX = table.maxX - anchorX;
-  const maxZ = table.maxZ - anchorZ;
+function planTableSides(batch: PlanQuads, table: WorldBox, x: number, z: number, color: Color) {
+  const minX = table.minX - x;
+  const maxX = table.maxX - x;
+  const minZ = table.minZ - z;
+  const maxZ = table.maxZ - z;
+  const top = table.maxY;
+  const bottom = top - Math.min(PLAN_TABLE_BODY_LDU, top - table.minY);
+  batch.quad([minX, top, minZ, maxX, top, minZ, maxX, bottom, minZ, minX, bottom, minZ], color);
+  batch.quad([minX, top, maxZ, maxX, top, maxZ, maxX, bottom, maxZ, minX, bottom, maxZ], color);
+  batch.quad([minX, top, minZ, minX, top, maxZ, minX, bottom, maxZ, minX, bottom, minZ], color);
+  batch.quad([maxX, top, minZ, maxX, top, maxZ, maxX, bottom, maxZ, maxX, bottom, minZ], color);
+}
+
+function planTableRimRects(batch: PlanQuads, table: WorldBox, x: number, z: number, color: Color) {
+  const minX = table.minX - x;
+  const maxX = table.maxX - x;
+  const minZ = table.minZ - z;
+  const maxZ = table.maxZ - z;
   const rim = Math.min(PLAN_TABLE_RIM_LDU, (maxX - minX) / 4, (maxZ - minZ) / 4);
-  const strips = [
-    minX,
-    minZ,
-    maxX,
-    minZ + rim,
-    minX,
-    maxZ - rim,
-    maxX,
-    maxZ,
-    minX,
-    minZ + rim,
-    minX + rim,
-    maxZ - rim,
-    maxX - rim,
-    minZ + rim,
-    maxX,
-    maxZ - rim,
-  ];
+  const y = table.maxY;
+  batch.flat(minX, minZ, maxX, minZ + rim, y, color);
+  batch.flat(minX, maxZ - rim, maxX, maxZ, y, color);
+  batch.flat(minX, minZ + rim, minX + rim, maxZ - rim, y, color);
+  batch.flat(maxX - rim, minZ + rim, maxX, maxZ - rim, y, color);
+}
+
+function planTableEdges(tables: PlanOverlay["tables"], x: number, z: number): LineSegments {
   const positions: number[] = [];
-  const indices: number[] = [];
-  for (let s = 0; s < strips.length; s += RECT_CORNERS) {
-    const x0 = strips[s] ?? 0;
-    const z0 = strips[s + 1] ?? 0;
-    const x1 = strips[s + 2] ?? 0;
-    const z1 = strips[s + 3] ?? 0;
-    const base = positions.length / 3;
-    positions.push(x0, table.maxY, z0, x1, table.maxY, z0, x1, table.maxY, z1, x0, table.maxY, z1);
-    indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  const colors: number[] = [];
+  for (const table of tables) {
+    const minX = table.minX - x;
+    const maxX = table.maxX - x;
+    const minZ = table.minZ - z;
+    const maxZ = table.maxZ - z;
+    const y = table.maxY + GRID_LIFT_LDU;
+    positions.push(
+      minX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      minZ,
+      maxX,
+      y,
+      maxZ,
+      maxX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      maxZ,
+      minX,
+      y,
+      minZ,
+    );
+    const color = new Color(table.srgb ?? TABLE_COLOR).multiplyScalar(PLAN_TABLE_EDGE_SHADE);
+    for (let c = 0; c < 8; c++) colors.push(color.r, color.g, color.b);
   }
   const geometry = new LineGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  const mesh = new Mesh(
-    geometry,
-    new MeshBasicNodeMaterial({
-      color,
-      side: DoubleSide,
-      depthTest: false,
-      depthWrite: false,
-    }),
-  );
-  mesh.renderOrder = PLAN_TABLE_TOP_RENDER_ORDER;
-  mesh.name = "plan-table-rim";
-  return mesh;
-}
-
-function planTableEdge(
-  table: WorldBox,
-  anchorX: number,
-  anchorZ: number,
-  srgb: number,
-): LineSegments {
-  const minX = table.minX - anchorX;
-  const minZ = table.minZ - anchorZ;
-  const maxX = table.maxX - anchorX;
-  const maxZ = table.maxZ - anchorZ;
-  const y = table.maxY + GRID_LIFT_LDU;
-  const edge = lineSegments(
-    [
-      minX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      minZ,
-      maxX,
-      y,
-      maxZ,
-      maxX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      maxZ,
-      minX,
-      y,
-      minZ,
-    ],
-    new Color(srgb).multiplyScalar(PLAN_TABLE_EDGE_SHADE).getHex(),
-  );
-  edge.renderOrder = STAGE_EXTENT_RENDER_ORDER;
-  return edge;
+  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  const edges = new LineSegments(geometry, new LineBasicNodeMaterial({ vertexColors: true }));
+  edges.renderOrder = STAGE_EXTENT_RENDER_ORDER;
+  return edges;
 }
 
 function disposeTree(root: Anchored["object"]): void {
@@ -3205,7 +3185,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.planOverlayGroup.clear();
     for (const anchored of this.planObjects) disposeTree(anchored.object);
     this.reachBands = [];
-    this.planObjects = overlays.map((overlay) => this.planGroup(overlay));
+    const tables = overlays.flatMap((overlay) => overlay.tables);
+    this.planObjects = overlays.map((overlay) => this.planGroup(overlay, tables));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);
@@ -3219,7 +3200,66 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return material;
   }
 
-  private planGroup(overlay: PlanOverlay): Anchored {
+  private planTables(
+    group: Group,
+    overlay: PlanOverlay,
+    tables: ReadonlyArray<WorldBox>,
+    x: number,
+    z: number,
+  ): void {
+    if (overlay.tables.length === 0) return;
+    const bodies = new PlanQuads();
+    const shadows = new PlanQuads();
+    const rims = new PlanQuads();
+    const tops = new Map<number, PlanQuads>();
+    const backdrop = { depthTest: false, depthWrite: false };
+    for (const table of overlay.tables) {
+      const srgb = table.srgb ?? TABLE_COLOR;
+      const top = tops.get(srgb) ?? new PlanQuads();
+      tops.set(srgb, top);
+      top.flat(table.minX - x, table.minZ - z, table.maxX - x, table.maxZ - z, table.maxY, null);
+      planTableSides(bodies, table, x, z, new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE));
+      planTableRimRects(
+        rims,
+        table,
+        x,
+        z,
+        new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN),
+      );
+      for (const rect of planTableShadowRects(table, tables))
+        shadows.flat(rect.x0 - x, rect.z0 - z, rect.x1 - x, rect.z1 - z, table.maxY, null);
+    }
+    group.add(
+      bodies.mesh(
+        new MeshBasicNodeMaterial({ ...backdrop, vertexColors: true, side: DoubleSide }),
+        PLAN_TABLE_BODY_RENDER_ORDER,
+      ),
+    );
+    if (shadows.positions.length > 0)
+      group.add(
+        shadows.mesh(
+          new MeshBasicNodeMaterial({
+            color: 0x000000,
+            transparent: true,
+            opacity: PLAN_TABLE_SHADOW_OPACITY,
+            depthTest: true,
+            depthWrite: false,
+          }),
+          PLAN_TABLE_BODY_RENDER_ORDER,
+        ),
+      );
+    for (const [srgb, top] of tops)
+      group.add(top.mesh(this.planTableMaterial(srgb), PLAN_TABLE_TOP_RENDER_ORDER));
+    group.add(
+      rims.mesh(
+        new MeshBasicNodeMaterial({ ...backdrop, vertexColors: true }),
+        PLAN_TABLE_RIM_RENDER_ORDER,
+      ),
+      planTableEdges(overlay.tables, x, z),
+    );
+  }
+
+  private planGroup(overlay: PlanOverlay, tables: ReadonlyArray<WorldBox>): Anchored {
     const { room } = overlay;
     const x = room.minX;
     const z = room.minZ;
@@ -3275,24 +3315,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         ROOM_OUTLINE_COLOR,
       ),
     );
-    const tableMaterials = new Map<number, MeshBasicNodeMaterial>();
-    for (const table of overlay.tables) {
-      const srgb = table.srgb ?? TABLE_COLOR;
-      const material = tableMaterials.get(srgb) ?? this.planTableMaterial(srgb);
-      tableMaterials.set(srgb, material);
-      group.add(
-        planTableShadow(table, x, z),
-        planTableBody(table, x, z, new Color(srgb).multiplyScalar(PLAN_TABLE_BODY_SHADE).getHex()),
-        planTableTop(table, x, z, material),
-        planTableRim(
-          table,
-          x,
-          z,
-          new Color(srgb).lerp(PLAN_TABLE_RIM_LIGHT, PLAN_TABLE_RIM_LIGHTEN).getHex(),
-        ),
-        planTableEdge(table, x, z, srgb),
-      );
-    }
+    this.planTables(group, overlay, tables, x, z);
     const obstacleMaterial = translucent(OBSTACLE_COLOR, OBSTACLE_OPACITY);
     for (const obstacle of overlay.obstacles) group.add(boxMesh(obstacle, x, z, obstacleMaterial));
     const markerMaterial = new MeshStandardNodeMaterial({ color: MARKER_COLOR, roughness: 0.6 });

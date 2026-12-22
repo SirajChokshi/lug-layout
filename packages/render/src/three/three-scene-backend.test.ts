@@ -1594,6 +1594,72 @@ function room(minX: number): PlanOverlay {
   };
 }
 
+function planMeshes(backend: ThreeSceneBackend): Mesh[] {
+  const group: Object3D = backend["planOverlayGroup"];
+  const meshes: Mesh[] = [];
+  group.traverse((child) => {
+    if (child instanceof Mesh) meshes.push(child);
+  });
+  return meshes;
+}
+
+function rowOfTables(count: number, colors: number): PlanOverlay {
+  const tables = Array.from({ length: count }, (_, at) => ({
+    ...worldBox(at * 640 + (at % 2) * 7, (at % 3) * 11, 640),
+    srgb: [0xb58b5a, 0x6a8f4e, 0x8a4b6b][at % colors] ?? null,
+  }));
+  return { ...room(0), floors: [], tables };
+}
+
+it("draws a plan's tables in one body, one shadow, one rim and one top per table colour, however many tables it has", () => {
+  const backend = edgeBackend();
+  backend.setPlanOverlays([{ ...room(0), floors: [], tables: [] }]);
+  const without = planMeshes(backend).length;
+  const counts = [
+    rowOfTables(1, 1),
+    rowOfTables(40, 1),
+    rowOfTables(40, 2),
+    rowOfTables(17, 3),
+  ].map((overlay) => {
+    backend.setPlanOverlays([overlay]);
+    return planMeshes(backend).length - without;
+  });
+  expect(counts).toEqual([4, 4, 5, 6]);
+});
+
+it("shades the stage only beside a plan table, never under the table or a table next to it", () => {
+  const backend = edgeBackend();
+  const overlay = rowOfTables(9, 2);
+  backend.setPlanOverlays([overlay]);
+  const shadow = planMeshes(backend).find((mesh) => {
+    const material = mesh.material;
+    return !Array.isArray(material) && material.transparent;
+  });
+  const shadowMaterial = shadow && !Array.isArray(shadow.material) ? shadow.material : null;
+  const position = shadow?.geometry.getAttribute("position");
+  const inside: string[] = [];
+  const index = shadow?.geometry.getIndex();
+  const corners = index ? index.count : (position?.count ?? 0);
+  if (position && shadow) {
+    for (let c = 0; c < corners; c += 3) {
+      const at = (k: number) => (index ? index.getX(c + k) : c + k);
+      const xs = [0, 1, 2].map((k) => position.getX(at(k)) + overlay.room.minX);
+      const zs = [0, 1, 2].map((k) => position.getZ(at(k)) + overlay.room.minZ);
+      const mx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const mz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      for (const table of overlay.tables)
+        if (mx > table.minX && mx < table.maxX && mz > table.minZ && mz < table.maxZ)
+          inside.push(`${mx},${mz}`);
+    }
+  }
+  expect({
+    shaded: corners > 0,
+    depthTest: shadowMaterial?.depthTest ?? null,
+    depthWrite: shadowMaterial?.depthWrite ?? null,
+    inside,
+  }).toEqual({ shaded: true, depthTest: true, depthWrite: false, inside: [] });
+});
+
 const FAR_MODEL: FarModelPlacement = {
   modelIndex: 0,
   originX: 0,

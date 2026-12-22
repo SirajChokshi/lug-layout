@@ -117,6 +117,7 @@
   --cue-fits: var(--status-ok);
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
+  --plan-table-rim: #f3e6cc;
 
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
