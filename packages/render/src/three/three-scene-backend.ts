@@ -161,7 +161,7 @@ import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.t
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
 import { HATCHED, SOLID } from "./hatch.ts";
-import { PlanSelection } from "./plan-selection.ts";
+import { PLAN_BLOCKER_STYLE, PLAN_SELECTION_STYLE, PlanSelection } from "./plan-selection.ts";
 import {
   CUE_FITS_SRGB,
   CUE_REFUSED_SRGB,
@@ -359,6 +359,7 @@ const SELECTION_STROKE: StrokeStyle = {
   haloPx: 5,
   corePx: 2.5,
 };
+const BLOCKER_STROKE: StrokeStyle = { ...SELECTION_STROKE, coreSrgb: CUE_REFUSED_SRGB };
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -375,7 +376,6 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
-const BLOCKER_COLOR = 0xe0202a;
 const NO_BLOCKER_BOXES: ReadonlyArray<WorldBox> = [];
 
 function sameWorldBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
@@ -1453,7 +1453,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     depthTest: false,
   });
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
-  private readonly planSelection = new PlanSelection();
+  private readonly planSelection = new PlanSelection(PLAN_SELECTION_STYLE);
   private readonly ghostHit = new Mesh(
     new BoxGeometry(1, 1, 1),
     new MeshBasicNodeMaterial({
@@ -1483,11 +1483,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private issueObjects: Anchored[] = [];
   private blockerObjects: Anchored[] = [];
   private shownBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
-  private readonly blockerEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly blockerMaterial = new LineBasicNodeMaterial({
-    color: BLOCKER_COLOR,
-    depthTest: false,
-  });
+  private readonly blockerStrokes = new BoxStrokes(BLOCKER_STROKE, ISSUE_RENDER_ORDER);
+  private readonly planBlockers = new PlanSelection(PLAN_BLOCKER_STYLE);
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
@@ -1578,6 +1575,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
     this.selectionStrokes.setPixelRatio(config.pixelRatio);
+    this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
@@ -2843,14 +2841,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
     if (sameWorldBoxes(blockers, this.shownBlockers)) return;
     this.shownBlockers = blockers;
-    this.blockerObjects = this.outlineBoxes(
-      this.blockerGroup,
-      this.blockerObjects,
-      blockers,
-      this.blockerEdges,
-      this.blockerMaterial,
-      ISSUE_RENDER_ORDER,
+    this.blockerObjects = this.fitBoxes(this.blockerGroup, this.blockerObjects, blockers, () =>
+      this.blockerStrokes.box(),
     );
+    this.planBlockers.set(blockers);
   }
 
   private outlineGhost(ghost: Group, page: InstancePage): void {
@@ -3692,6 +3686,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.selectionObjects) this.positionAnchored(anchored);
     for (const anchored of this.hoverObjects) this.positionAnchored(anchored);
     this.planSelection.rebase(this.renderOriginX, this.renderOriginZ);
+    this.planBlockers.rebase(this.renderOriginX, this.renderOriginZ);
     this.positionAnchored(this.ghostHitAnchor);
     for (const record of this.vehicles.values()) this.placeVehicle(record);
     this.edgeMarkers.place(this.renderOriginX, this.renderOriginZ);
@@ -3970,6 +3965,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostHit,
       this.edgeMarkers.group,
       this.planSelection.group,
+      this.planBlockers.group,
       this.trackEndArrows.group,
       this.guides.lines,
       this.noteShapes.fills,
@@ -3985,13 +3981,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.edgeMarkers.group.visible = !flat;
     this.envelope.show(flat);
     this.selectionGroup.visible = !flat;
+    this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);
+    this.planBlockers.show(flat);
     this.plan.root.visible = flat;
     for (const band of this.reachBands) band.visible = flat;
     if (flat) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);
       this.planSelection.setScale(this.planScale);
+      this.planBlockers.setScale(this.planScale);
     }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     this.showVehiclesFor(flat);
