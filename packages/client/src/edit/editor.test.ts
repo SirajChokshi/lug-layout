@@ -11194,11 +11194,12 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
 it("keeps Measure and the ruler tool open in a read-only tab when the tab holding the world saves it", async () => {
   const locks = new HeldElsewhereLocks();
   const saves = new SavedElsewhere();
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
     bound.rebind(WORLD_LOCKS).toConstantValue(locks);
     bound.rebind(WORLD_SAVES).toConstantValue(saves);
   });
+  const drag = container.get(PALETTE_DRAG);
   await vi.waitFor(() =>
     expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
   );
@@ -11225,10 +11226,16 @@ it("keeps Measure and the ruler tool open in a read-only tab when the tab holdin
   expect({
     measure: await reloadedWith(() => editor.setMeasuring(true)),
     ruler: await reloadedWith(() => editor.setNoteTool("ruler")),
+    rulerDuringDrag: await reloadedWith(() => {
+      editor.setNoteTool("ruler");
+      drag.start(BASEPLATE);
+    }),
   }).toEqual({
     measure: { mode: "measure", readOnly: true, fileError: null },
     ruler: { mode: "ruler", readOnly: true, fileError: null },
+    rulerDuringDrag: { mode: "ruler", readOnly: true, fileError: null },
   });
+  drag.end();
 }, 240_000);
 
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
@@ -27414,6 +27421,40 @@ it("opens another world with nothing held when a library drag that began in the 
     pendingItem: null,
     placed: [],
   });
+}, 120_000);
+
+it("keeps the Draw track tool and puts down a held track piece when another world opens", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:53401`);
+  const heldBefore = editor.snapshot().track?.held?.item ?? null;
+  expect(await editor.newWorld("Other")).toBe(true);
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({
+    heldBefore,
+    mode,
+    activeItem,
+    held: editor.snapshot().track?.held?.item ?? null,
+  }).toEqual({ heldBefore: "ldraw:53401", mode: "track", activeItem: tool, held: null });
+}, 120_000);
+
+it("keeps the Draw track tool when a library drag that began from it is cut short by another world opening", async () => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  drag.start(BASEPLATE);
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.end();
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({ mode, activeItem }).toEqual({ mode: "track", activeItem: tool });
 }, 120_000);
 
 it("lists the held item's parts that have no connector record, and why, and still places it", async () => {

@@ -16008,9 +16008,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.tracks.setPiering(false);
     this.cancelGesture();
     for (const listener of this.worldClosedListeners) listener();
-    const keepsTool =
-      this.state.mode === "track" || (opening === "reloaded" && this.keepsToolOnReload());
-    if (!keepsTool) this.chooseItem(null);
+    if (this.state.mode === "track") {
+      if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());
+    } else if (opening !== "reloaded" || !this.keepsToolOnReload()) {
+      this.chooseItem(null);
+    }
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();

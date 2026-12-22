@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorMode, IEditor } from "../edit/editor.ts";
+import { noteToolOf } from "../notes/note-tool.ts";
 import { EDITOR } from "../tokens.ts";
 
 export interface IPaletteDrag {
@@ -11,6 +12,9 @@ export interface IPaletteDrag {
 interface DragSession {
   readonly item: string;
   readonly activeBefore: string | null;
+  readonly modeBefore: EditorMode;
+  readonly activeDuring: string | null;
+  readonly modeDuring: EditorMode;
 }
 
 interface Drop {
@@ -35,15 +39,31 @@ export class PaletteDrag implements IPaletteDrag {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "snapshot" | "subscribe" | "onWorldClosed" | "chooseItem" | "pointerMove" | "click"
+      | "snapshot"
+      | "subscribe"
+      | "onWorldClosed"
+      | "chooseItem"
+      | "setMeasuring"
+      | "setTableTool"
+      | "setNoteTool"
+      | "pointerMove"
+      | "click"
     >,
   ) {
     editor.onWorldClosed(() => this.abandon());
   }
 
   start(item: string): void {
-    this.session = { item, activeBefore: this.editor.snapshot().activeItem };
+    const { activeItem, mode } = this.editor.snapshot();
     this.editor.chooseItem(item);
+    const during = this.editor.snapshot();
+    this.session = {
+      item,
+      activeBefore: activeItem,
+      modeBefore: mode,
+      activeDuring: during.activeItem,
+      modeDuring: during.mode,
+    };
   }
 
   drop(ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -90,9 +110,18 @@ export class PaletteDrag implements IPaletteDrag {
   }
 
   private abandon(): void {
+    const dragged = this.session ?? this.held?.session ?? null;
     this.session = null;
     this.held?.stop();
     this.held = null;
+    if (dragged === null) return;
+    const { activeItem, mode } = this.editor.snapshot();
+    if (activeItem !== dragged.activeDuring || mode !== dragged.modeDuring) return;
+    const note = noteToolOf(dragged.modeBefore);
+    if (note !== null) this.editor.setNoteTool(note);
+    else if (dragged.modeBefore === "measure") this.editor.setMeasuring(true);
+    else if (dragged.modeBefore === "table") this.editor.setTableTool(true);
+    else this.restore(dragged);
   }
 
   private restore(finished: DragSession): void {
