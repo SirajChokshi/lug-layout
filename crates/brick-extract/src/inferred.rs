@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use brick_geom::circle::{
     covers_circle as covers_exactly, half_turned, ArcSpan, Bearing, Direction,
 };
-use brick_ldraw::flatten::Flattener;
+use brick_ldraw::flatten::{Flattened, Flattener};
 use brick_ldraw::ldraw::{self, ExactNumbers, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
@@ -19,8 +19,9 @@ use brick_math::exact::{Decimal, Exact, ExactAffine};
 use brick_math::trig::{cos, sin};
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
+use super::bore::{measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd};
 use super::meta::{parse_metas, Meta};
-use super::primitive::{InnerEnd, SplitHole};
+use super::primitive::{HolePair, InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::{finished, Issue};
@@ -317,6 +318,7 @@ struct Placed {
 
 struct Prepared {
     solid: Option<Solid>,
+    mesh: Option<Flattened>,
     runs: Vec<Run>,
     inward_walls: Vec<InwardWall>,
     issues: Vec<Issue>,
@@ -474,6 +476,63 @@ fn inner_end(solid: &Solid, hole: &SplitHole) -> Option<InnerEnd> {
     (faces_back && beyond < across_the_gap.1).then_some(InnerEnd::Closed { beyond })
 }
 
+fn mouth_of(hole: &SplitHole) -> HoleMouth {
+    HoleMouth {
+        point: hole.mouth,
+        inward: hole.into_gap,
+        counterbore_radius: hole.counterbore.radius,
+        counterbore_length: hole.counterbore.length,
+        bore_radius: hole.bore_radius,
+        far: hole.far,
+    }
+}
+
+fn bore_section(section: BoreSection) -> Section {
+    match section.shape {
+        BoreShape::Round { radius } => Section {
+            shape: SectionShape::Round,
+            radius,
+            length: section.length,
+        },
+        BoreShape::Axle { tip } => Section {
+            shape: SectionShape::Axle,
+            radius: tip,
+            length: section.length,
+        },
+    }
+}
+
+fn interior_of(mesh: &Flattened, hole: &SplitHole) -> Option<Interior> {
+    aligned_axis(hole.into_gap)?;
+    measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole))
+}
+
+fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Option<Connector> {
+    let interior = interior_of(mesh, hole)?;
+    let caps = match interior.end {
+        InteriorEnd::Blind => Caps::One,
+        InteriorEnd::Open | InteriorEnd::Through => Caps::None,
+    };
+    Some(hole.measured(
+        interior.sections.into_iter().map(bore_section).collect(),
+        caps,
+    ))
+}
+
+fn measured_through(mesh: &Flattened, ends: &[SplitHole; 2]) -> Option<Connector> {
+    let [a, b] = ends;
+    let front = interior_of(mesh, a).filter(|i| i.end == InteriorEnd::Through)?;
+    interior_of(mesh, b).filter(|i| i.end == InteriorEnd::Through)?;
+    let between = front
+        .sections
+        .iter()
+        .skip(1)
+        .copied()
+        .map(bore_section)
+        .collect();
+    Some(a.measured_through(b, between))
+}
+
 pub struct InferredFeatures<'a, L: Library + ?Sized> {
     library: &'a L,
     vocabulary: SectionVocabulary,
@@ -561,9 +620,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let borrowed = Borrowed(self.library);
         let pieces = self.numbering.map(path);
+        let circular = crate::technic::is_circular_primitive;
         let mut flattener = Flattener::new(&borrowed, Lod::Standard, &[])
             .numbering_pieces(&pieces)
-            .exact_geometry();
+            .exact_geometry()
+            .recording_spans(&circular);
         let flattened = flattener.flatten(path);
         let mut issues: Vec<Issue> = flattener
             .malformed()
@@ -580,6 +641,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 });
                 Prepared {
                     solid: None,
+                    mesh: None,
                     runs: Vec::new(),
                     inward_walls: Vec::new(),
                     issues,
@@ -587,6 +649,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             }
             Ok(_) if malformed => Prepared {
                 solid: None,
+                mesh: None,
                 runs: Vec::new(),
                 inward_walls: Vec::new(),
                 issues,
@@ -607,6 +670,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 }));
                 Prepared {
                     solid: (!solid.is_empty()).then_some(solid),
+                    mesh: Some(flattened),
                     runs: placed.runs,
                     inward_walls: placed.inward_walls,
                     issues,
@@ -704,20 +768,42 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         inference
     }
 
-    pub fn hole_inner_ends(&mut self, path: &str, holes: Vec<SplitHole>) -> Inference {
+    pub fn hole_inner_ends(&mut self, path: &str, pairs: Vec<HolePair>) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference::default();
-        for hole in holes {
-            match prepared
-                .solid
-                .as_ref()
-                .and_then(|solid| inner_end(solid, &hole))
-            {
-                Some(end) => self.identified(hole.with_inner_end(end), &mut inference),
-                None => inference.issues.push(Issue::UndrawnHoleInterior {
-                    primitive: hole.primitive,
-                    origin: hole.mouth,
-                }),
+        for pair in pairs {
+            let read: [Option<InnerEnd>; 2] = [0, 1].map(|k| {
+                pair.split
+                    .then(|| {
+                        prepared
+                            .solid
+                            .as_ref()
+                            .and_then(|solid| inner_end(solid, &pair.ends[k]))
+                    })
+                    .flatten()
+            });
+            let mesh = prepared.mesh.as_ref();
+            if let (Some(mesh), [None, None]) = (mesh, read) {
+                if let Some(through) = measured_through(mesh, &pair.ends) {
+                    self.identified(through, &mut inference);
+                    continue;
+                }
+            }
+            for (k, hole) in pair.ends.into_iter().enumerate() {
+                let connector = match read[k] {
+                    Some(end) => Some(hole.clone().with_inner_end(end)),
+                    None => mesh.and_then(|mesh| measured_end(mesh, &hole)),
+                };
+                match connector {
+                    Some(connector) => self.identified(connector, &mut inference),
+                    None if pair.split || k == 0 => {
+                        inference.issues.push(Issue::UndrawnHoleInterior {
+                            primitive: hole.primitive,
+                            origin: hole.mouth,
+                        })
+                    }
+                    None => {}
+                }
             }
         }
         let kept = std::mem::take(&mut inference.connectors);

@@ -446,7 +446,7 @@ enum Pairing {
         a_stop: Stop,
         b_stop: Stop,
     },
-    Undrawn(usize),
+    Undrawn(usize, usize),
     Unpaired(usize),
 }
 
@@ -494,7 +494,7 @@ fn pairings(ends: &[PlacedEnd], walls: Walls) -> Vec<Pairing> {
                 a_stop,
                 b_stop,
             },
-            Bore::Undrawn => Pairing::Undrawn(i),
+            Bore::Undrawn => Pairing::Undrawn(i, j),
         });
     }
     out
@@ -511,7 +511,7 @@ fn paired(
         match pairing {
             Pairing::Through(a, b, bore) => out.push(through(&ends[a], &ends[b], bore, pieces)),
             Pairing::Split { .. } => {}
-            Pairing::Undrawn(a) => issues.push(Issue::UndrawnHoleInterior {
+            Pairing::Undrawn(a, _) => issues.push(Issue::UndrawnHoleInterior {
                 primitive: ends[a].primitive.clone(),
                 origin: translation(&ends[a].placement),
             }),
@@ -531,6 +531,12 @@ pub enum InnerEnd {
 }
 
 #[derive(Clone, Debug)]
+pub struct HolePair {
+    pub ends: [SplitHole; 2],
+    pub split: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct SplitHole {
     pub primitive: String,
     pub mouth: Vec3,
@@ -538,6 +544,8 @@ pub struct SplitHole {
     pub into_gap: Vec3,
     pub gap: f64,
     pub bore_radius: f64,
+    pub counterbore: Section,
+    pub far: f64,
     bore: Section,
     sections: Vec<Section>,
     placement: Affine,
@@ -565,6 +573,12 @@ impl SplitHole {
             into_gap: along,
             gap,
             bore_radius: end.end.bore_radius * length(column(&end.placement, 0)),
+            counterbore: Section {
+                shape: SectionShape::Round,
+                radius: end.end.counterbore_radius * length(column(&end.placement, 0)),
+                length: counterbore_depth(end),
+            },
+            far: stop.depth + gap,
             bore: Section {
                 shape: SectionShape::Round,
                 radius: end.end.bore_radius,
@@ -578,6 +592,63 @@ impl SplitHole {
                 ],
             ),
             piece: pieces.piece(&end.trail),
+        }
+    }
+
+    pub fn measured(&self, sections: Vec<Section>, caps: Caps) -> Connector {
+        Connector {
+            source: Source::Inferred,
+            status: Status::Unverified,
+            id: None,
+            group: None,
+            shape: Shape::Cylinder {
+                gender: Gender::Female,
+                sections: merged(sections),
+                caps,
+                center: false,
+                slide: true,
+                scaling: Scaling::Fixed,
+            },
+            placement: self.placement,
+            grid: None,
+            pieces: vec![self.piece],
+        }
+    }
+
+    pub fn measured_through(&self, other: &SplitHole, between: Vec<Section>) -> Connector {
+        let along = self.into_gap;
+        let total: f64 = between.iter().map(|s| s.length).sum();
+        let span = self.counterbore.length + total + other.counterbore.length;
+        let middle = [0, 1, 2].map(|k| self.mouth[k] + along[k] * span / 2.0);
+        let mut placement = self.placement;
+        placement.m[3] = middle[0];
+        placement.m[7] = middle[1];
+        placement.m[11] = middle[2];
+        let back = Section {
+            shape: SectionShape::Round,
+            radius: other.counterbore.radius,
+            length: other.counterbore.length,
+        };
+        Connector {
+            source: Source::Inferred,
+            status: Status::Unverified,
+            id: None,
+            group: None,
+            shape: Shape::Cylinder {
+                gender: Gender::Female,
+                sections: merged(
+                    std::iter::once(self.counterbore)
+                        .chain(between)
+                        .chain(std::iter::once(back)),
+                ),
+                caps: Caps::None,
+                center: true,
+                slide: true,
+                scaling: Scaling::Fixed,
+            },
+            placement,
+            grid: None,
+            pieces: joined_pieces(&[self.piece], &[other.piece]),
         }
     }
 
@@ -679,7 +750,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         (connectors, issues)
     }
 
-    pub fn split_holes(&mut self, path: &str) -> Vec<SplitHole> {
+    pub fn unresolved_pairs(&mut self, path: &str) -> Vec<HolePair> {
         let found = self.find(path, 0);
         let pieces = self.numbering.map(path);
         let ends: Vec<PlacedEnd> = found
@@ -694,9 +765,13 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             cylinders: &cylinders,
             full: &full,
         };
+        let mouth_only = |end: &PlacedEnd| Stop {
+            sections: Vec::new(),
+            depth: counterbore_depth(end),
+        };
         pairings(&ends, walls)
             .into_iter()
-            .flat_map(|pairing| match pairing {
+            .filter_map(|pairing| match pairing {
                 Pairing::Split {
                     a,
                     b,
@@ -704,12 +779,26 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     b_stop,
                 } => {
                     let gap = span(&ends[a], &ends[b]) - a_stop.depth - b_stop.depth;
-                    vec![
-                        SplitHole::of(&ends[a], a_stop, gap, &pieces),
-                        SplitHole::of(&ends[b], b_stop, gap, &pieces),
-                    ]
+                    Some(HolePair {
+                        ends: [
+                            SplitHole::of(&ends[a], a_stop, gap, &pieces),
+                            SplitHole::of(&ends[b], b_stop, gap, &pieces),
+                        ],
+                        split: true,
+                    })
                 }
-                _ => Vec::new(),
+                Pairing::Undrawn(a, b) => {
+                    let (a, b) = (&ends[a], &ends[b]);
+                    let gap = span(a, b) - counterbore_depth(a) - counterbore_depth(b);
+                    Some(HolePair {
+                        ends: [
+                            SplitHole::of(a, mouth_only(a), gap, &pieces),
+                            SplitHole::of(b, mouth_only(b), gap, &pieces),
+                        ],
+                        split: false,
+                    })
+                }
+                _ => None,
             })
             .collect()
     }

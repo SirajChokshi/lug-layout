@@ -242,10 +242,10 @@ fn paired_hole_ends_read_their_bores_from_the_cylinders_drawn_and_the_geometry_p
             vec![[0.0, 0.0, -18.0]],
         ),
         (
-            "closed off the 1/16-LDU grid",
+            "open into the gap before a wall off the 1/16-LDU grid",
             drawn.clone() + wall_off_the_grid,
+            split(Caps::None, vec![round(8.0, 2.0), round(6.0, 6.0)]),
             Vec::new(),
-            vec![[0.0, 0.0, -18.0], [0.0, 0.0, 18.0]],
         ),
     ];
     for (name, part, holes, refused) in cases {
@@ -319,7 +319,16 @@ fn a_counterbore_cylinder_clipped_to_a_sliver_still_returns_promptly() {
             refused_mouths(&extraction.issues),
         )
     });
-    assert!(holes.is_empty());
+    assert_eq!(
+        holes,
+        vec![(
+            [0.0, 0.0, -18.0],
+            Source::Inferred,
+            Status::Unverified,
+            Caps::None,
+            vec![round(8.0, 2.0), round(6.0, 6.0)],
+        )]
+    );
     assert_eq!(refused, [[0.0, 0.0, -18.0]]);
 }
 
@@ -351,7 +360,7 @@ fn face_keys(connectors: &[Connector]) -> Vec<FaceKey> {
 fn the_steering_arms_fork_holes_read_from_its_geometry_as_ldcad_curates_them() {
     let library = fixture_library();
     let shadow = restored_library("ldcad-shadow-bundle");
-    let holes = primitives(&library).split_holes(STEERING_ARM);
+    let holes = primitives(&library).unresolved_pairs(STEERING_ARM);
     let measured = inferred(&library).hole_inner_ends(STEERING_ARM, holes);
     assert!(refused_mouths(&measured.issues).is_empty());
     let curated = ShadowSnaps::new(&library, &shadow).snaps(STEERING_ARM);
@@ -369,7 +378,10 @@ fn world(matrix: &Affine, face: &MatingFace) -> ([Option<i64>; 3], [f64; 3]) {
 }
 
 fn seated_pairs(source: &str) -> BTreeSet<(usize, usize)> {
-    let library = fixture_library();
+    seated_pairs_with(fixture_library(), source)
+}
+
+fn seated_pairs_with(library: MemoryLibrary, source: &str) -> BTreeSet<(usize, usize)> {
     let shadow = restored_library("ldcad-shadow-bundle");
     let mut extractor = extractor(&library, &shadow);
     let model = bake_model(source).expect("the user's model bakes");
@@ -434,5 +446,33 @@ fn a_users_bricks_pinned_to_a_steering_arm_and_a_steering_bearing_seat_each_pin_
             (bearing_pin, bearing_brick),
         ]
         .into()
+    );
+}
+
+#[test]
+fn a_users_own_housing_seats_a_pin_in_each_side_hole_past_whose_bore_a_relief_opens() {
+    let source = fs::read_to_string(repo("packages/test-fixtures/user-files/my-pin-housing.mpd"))
+        .expect("the user's file is readable");
+    let housing = source
+        .split("0 FILE my-pin-housing.dat\n")
+        .nth(1)
+        .and_then(|rest| rest.split("0 NOFILE").next())
+        .expect("the user's file embeds its housing");
+    let mut files = fixture_library().0;
+    files.insert("parts/my-pin-housing.dat".to_string(), housing.to_string());
+    let library = MemoryLibrary(files);
+    let shadow = restored_library("ldcad-shadow-bundle");
+    let extraction = extractor(&library, &shadow).extract("parts/my-pin-housing.dat");
+    assert!(refused_mouths(&extraction.issues).is_empty());
+    let holes = pin_holes(&extraction.connectors);
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    let model = source
+        .split("0 NOFILE")
+        .next()
+        .expect("the user's file has its model");
+    let (shell, near_pin, far_pin) = (0, 2, 3);
+    assert_eq!(
+        seated_pairs_with(library, model),
+        [(near_pin, shell), (far_pin, shell)].into()
     );
 }
