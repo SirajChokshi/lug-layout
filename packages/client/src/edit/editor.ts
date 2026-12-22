@@ -623,7 +623,7 @@ import {
   type IOutcomes,
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
@@ -10460,7 +10460,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (layer === null) return null;
     const record = this.layers.table().layer(layer);
     return record?.locked
-      ? `Layer "${record.name}" is locked: untick Locked for it in Layers to unlock it`
+      ? reasonText({
+          code: REASON.layerLocked,
+          subjects: [],
+          detail: `Layer "${record.name}" is locked`,
+          remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+        })
       : null;
   }
 

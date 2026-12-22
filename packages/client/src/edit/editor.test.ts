@@ -180,7 +180,7 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TRACK_REASON } from "./track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
@@ -380,7 +380,7 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PinChoice } from "./hole-pins.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
-import type { PlaySnapshot } from "../play/train-play.ts";
+import type { PlaySnapshot, SwitchLock } from "../play/train-play.ts";
 import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
@@ -2651,6 +2651,13 @@ it("names the train that holds another at a switch: the held train's readout and
   play.drive(0);
   play.chooseDriven(onTheSwitch);
   play.drive(LEAVING_DIRECTION * TRAIN_SPEED_LDU_PER_S);
+  let justLeft: SwitchLock | null = null;
+  for (let tick = 0; tick < HOLD_TICKS && justLeft === null; tick++) {
+    sim.advance(1);
+    play.chooseDriven(onTheSwitch);
+    const lock = play.snapshot().switches[0]?.lock ?? null;
+    if (lock?.hold === sim.frameLayout().switchHoldBehind) justLeft = lock;
+  }
   sim.advance(HOLD_TICKS);
   play.chooseDriven(onTheSwitch);
   const left = play.snapshot().switches[0];
@@ -2660,6 +2667,9 @@ it("names the train that holds another at a switch: the held train's readout and
   expect([switches[0], left].map((view) => [view?.lock, view?.refused])).toEqual([
     [
       {
+        holder: onTheSwitch + 1,
+        hold: sim.frameLayout().switchHoldOn,
+        reversed: false,
         why: "Locked: my-container-and-tank-wagons.ldr is on it",
         unlock: "Drive my-container-and-tank-wagons.ldr off this switch to unlock it",
         notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr is on it. Drive my-container-and-tank-wagons.ldr off this switch to unlock it.`,
@@ -2668,6 +2678,14 @@ it("names the train that holds another at a switch: the held train's readout and
     ],
     [null, false],
   ]);
+  expect(justLeft).toEqual({
+    holder: onTheSwitch + 1,
+    hold: sim.frameLayout().switchHoldBehind,
+    reversed: false,
+    why: "Locked: my-container-and-tank-wagons.ldr has only just left it",
+    unlock: "Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it",
+    notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr has only just left it. Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it.`,
+  });
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
     trains: held.trains.map((train) => [train.label, train.speedLduPerS, train.heldBy]),
@@ -3928,10 +3946,10 @@ describe("layers", () => {
       hidden: { picked: BASEPLATE, boxed: [BASEPLATE] },
       lockedClick: {
         picked: null,
-        refusal: 'Layer "Cottages" is locked: untick Locked for it in Layers to unlock it',
+        refusal: 'Layer "Cottages" is locked · untick Locked for it in Layers to unlock it',
         hint: {
           tone: "warn",
-          detail: 'Layer "Cottages" is locked: untick Locked for it in Layers to unlock it',
+          detail: 'Layer "Cottages" is locked · untick Locked for it in Layers to unlock it',
         },
       },
       lockedBox: { boxed: [BASEPLATE], refusal: "2 parts on locked layers left out." },
@@ -4012,12 +4030,12 @@ describe("layers", () => {
       hidden: { picked: null, refusal: null },
       locked: {
         picked: null,
-        refusal: 'Layer "Main line" is locked: untick Locked for it in Layers to unlock it',
+        refusal: 'Layer "Main line" is locked · untick Locked for it in Layers to unlock it',
       },
       lockedThrow: {
         lever: before,
         reason:
-          'The track there is on locked layer "Main line": untick Locked for it in Layers to unlock it',
+          'The track there is on locked layer "Main line" · untick Locked for it in Layers to unlock it',
       },
       laidLayers: new Set([line]),
     });
@@ -4053,7 +4071,7 @@ describe("layers", () => {
       },
       runRefusal: `${onSpur} ${onSpur === 1 ? "part" : "parts"} on locked layers left out.`,
       lockedPiece: { took: true, tally: null, items: [], primary: undefined },
-      lockedRefusal: 'Layer "Spur" is locked: untick Locked for it in Layers to unlock it',
+      lockedRefusal: 'Layer "Spur" is locked · untick Locked for it in Layers to unlock it',
     });
   }, 240_000);
 
@@ -4079,7 +4097,7 @@ describe("layers", () => {
       locked: {
         refusedClicks: expect.any(Number),
         reason:
-          'Train Track 9V Switch Right Straight: the track there is on locked layer "Parts": untick Locked for it in Layers to unlock it',
+          'Train Track 9V Switch Right Straight: the track there is on locked layer "Parts" · untick Locked for it in Layers to unlock it',
         pieces: laid.length,
       },
       dropped: expect.objectContaining({ pieces: laid.length - 1 }),
@@ -13750,7 +13768,7 @@ it("names my own wagons standing on the piece a Smart stroke would replace, stop
   expect({ held, block: editor.snapshot().track?.lastBlock }).toEqual({
     held: {
       detail:
-        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace: move it off first",
+        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace · move it off to unlock this track",
       outlined: 2,
     },
     block: {
@@ -13759,6 +13777,7 @@ it("names my own wagons standing on the piece a Smart stroke would replace, stop
         expect.objectContaining({ kind: SUBJECT.train, name: "my-container-and-tank-wagons.ldr" }),
         expect.objectContaining({ kind: SUBJECT.trackPiece, name: "Train Track 9V Curved" }),
       ],
+      remedies: [{ code: TRACK_REMEDY.moveTrainOff, subjects: [] }],
     },
   });
 }, 240_000);
@@ -14649,7 +14668,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   editor.redo(0);
   const redoRefused = outcome();
 
-  const refusal = `${LOCOMOTIVE_LABEL} stands on this track: move it off to unlock this track`;
+  const refusal = `${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`;
   expect({ thrown, clicked, trainLifted, undoRefused, undone, redoRefused }).toEqual({
     thrown: { lever: "branching", undoDepth: 4, redoDepth: 0, refusal: null, refusals: 0 },
     clicked: { lever: "branching", undoDepth: 5, redoDepth: 0, refusal, refusals: 1 },
@@ -30076,7 +30095,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   expect(onModel).toMatchObject({ refusedClicks: refusedBefore + 1, pieces: laid.length });
   expect(underTrain).toEqual({
     refusedClicks: refusedBefore + 2,
-    reason: `Train Track 9V Switch Right Straight: ${LOCOMOTIVE_LABEL} stands on this track: move it off to unlock this track`,
+    reason: `Train Track 9V Switch Right Straight: ${LOCOMOTIVE_LABEL} stands on this track · move it off to unlock this track`,
     pieces: laid.length,
   });
 }, 120_000);

@@ -59,7 +59,7 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await throwInBuild();
   await editor.escape();
   await expect(outcome).toHaveText(
-    "my-container-and-tank-wagons stands on this track: move it off to unlock this track",
+    "my-container-and-tank-wagons stands on this track · move it off to unlock this track",
   );
   expect(await switchRef()).toBe(before);
 
@@ -69,7 +69,7 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await lock.check();
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await editor.clickAt(middle);
-  await expect.poll(() => editor.toolHint()).toContain(`Layer "Parts" is locked: ${UNLOCK_LAYER}`);
+  await expect.poll(() => editor.toolHint()).toContain(`Layer "Parts" is locked · ${UNLOCK_LAYER}`);
   expect(await switchRef()).toBe(before);
   await lock.uncheck();
 

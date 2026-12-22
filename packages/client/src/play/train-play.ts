@@ -41,13 +41,21 @@ export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | 
 export type PlayMissing = "track" | "train";
 
 export interface SwitchLock {
+  readonly holder: number;
+  readonly hold: number;
+  readonly reversed: boolean;
   readonly why: string;
   readonly unlock: string;
   readonly notice: string;
 }
 
+function holderReversed(data: Float64Array, layout: SimFrameLayout, held: number): boolean {
+  return held !== NOT_HELD && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+}
+
 function switchLock(
   label: string,
+  train: number,
   holder: string | null,
   hold: number,
   reversed: boolean,
@@ -66,6 +74,9 @@ function switchLock(
     unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
   }
   return {
+    holder: train,
+    hold,
+    reversed,
     why: `Locked: ${where}`,
     unlock,
     notice: `${label} is locked: ${where}. ${unlock}.`,
@@ -570,14 +581,26 @@ export class TrainPlay implements ITrainPlay {
     index: number,
     label: string,
   ): SwitchLock | null {
-    const held = data[layout.switchHeldStart + index];
-    const reversed = held !== undefined && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+    const held = data[layout.switchHeldStart + index] ?? NOT_HELD;
     return switchLock(
       label,
+      held,
       this.heldByLabel(held),
       data[layout.switchHoldStart + index] ?? 0,
-      reversed,
+      holderReversed(data, layout, held),
       layout,
+    );
+  }
+
+  private lockChanged(view: PlaySwitchView, data: Float64Array, layout: SimFrameLayout): boolean {
+    const held = data[layout.switchHeldStart + view.index] ?? NOT_HELD;
+    const lock = view.lock;
+    if (this.heldByLabel(held) === null) return lock !== null;
+    return (
+      lock === null ||
+      lock.holder !== held ||
+      lock.hold !== (data[layout.switchHoldStart + view.index] ?? 0) ||
+      lock.reversed !== holderReversed(data, layout, held)
     );
   }
 
@@ -900,7 +923,7 @@ export class TrainPlay implements ITrainPlay {
         changed = true;
       }
       if (
-        view.lock?.notice !== this.lockOf(data, layout, s, view.label)?.notice ||
+        this.lockChanged(view, data, layout) ||
         view.refused !== (s === this.refusedSwitch) ||
         view.setByTrain !== (this.setByTrain[s] === 1)
       ) {

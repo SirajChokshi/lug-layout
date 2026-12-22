@@ -1,4 +1,10 @@
-import { NO_TRAIN, SWITCH_AHEAD, SWITCH_BEHIND, SWITCH_FREE } from "./blocks/block-keeper.ts";
+import {
+  NO_TRAIN,
+  SWITCH_AHEAD,
+  SWITCH_BEHIND,
+  SWITCH_FREE,
+  SWITCH_ON,
+} from "./blocks/block-keeper.ts";
 import type { BlockTopology } from "./blocks/block-map.ts";
 import { VEHICLE_POSE_FLOATS, type SimTrack } from "@brr/domain";
 import {
@@ -70,6 +76,7 @@ export interface SimFrameLayout {
   readonly switchHeldStart: number;
   readonly trainEndAheadStart: number;
   readonly switchHoldStart: number;
+  readonly switchHoldOn: number;
   readonly switchHoldAhead: number;
   readonly switchHoldBehind: number;
   readonly floats: number;
@@ -122,6 +129,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     switchHeldStart,
     trainEndAheadStart,
     switchHoldStart,
+    switchHoldOn: SWITCH_ON,
     switchHoldAhead: SWITCH_AHEAD,
     switchHoldBehind: SWITCH_BEHIND,
     floats: switchHoldStart + switches,
