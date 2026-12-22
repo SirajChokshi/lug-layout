@@ -3,15 +3,16 @@
 0 Name: my-9v-motor-car.ldr
 0 Author: lug-layout (generated proof fixture)
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
-1 0 0 0 0 1 0 0 0 1 0 0 0 1 2894c01.dat
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 my-2894c01.dat
 1 4 -10 -8 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 4 10 -8 0 1 0 0 0 1 0 0 0 1 3001.dat
-0 FILE 2894c01.dat
+0 FILE my-2894c01.dat
 0 Electric Train Motor  9V (Complete)
-0 Name: 2894c01.dat
+0 Name: my-2894c01.dat
 0 Author: Thomas Burger [grapeape]
 0 !LDRAW_ORG Shortcut UPDATE 2011-01
 0 !LICENSE Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw parts/2894c01.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CW
 
@@ -32,19 +33,19 @@
 0 !HISTORY 2011-07-25 [PTadmin] Official Update 2011-01
 
 
-1 16 0 0 0 1 0 0 0 1 0 0 0 1 2894.dat
-1 16 0 54 0 1 0 0 0 1 0 0 0 1 2893.dat
-1 16 40 42 -60 0 0 -1 1 0 0 0 -1 0 2895.dat
-1 16 40 42 60 0 0 -1 1 0 0 0 -1 0 2895.dat
-1 16 -40 42 60 0 0 1 1 0 0 0 1 0 2895.dat
-1 16 -40 42 -60 0 0 1 1 0 0 0 1 0 2895.dat
-
-0 FILE 2895.dat
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-2894.dat
+1 16 0 54 0 1 0 0 0 1 0 0 0 1 my-2893.dat
+1 16 40 42 -60 0 0 -1 1 0 0 0 -1 0 my-2895.dat
+1 16 40 42 60 0 0 -1 1 0 0 0 -1 0 my-2895.dat
+1 16 -40 42 60 0 0 1 1 0 0 0 1 0 my-2895.dat
+1 16 -40 42 -60 0 0 1 1 0 0 0 1 0 my-2895.dat
+0 FILE my-2895.dat
 0 ~Train Wheel  9V with Electrical Contact
-0 Name: 2895.dat
+0 Name: my-2895.dat
 0 Author: Thomas Burger [grapeape]
 0 !LDRAW_ORG Part UPDATE 2025-09
 0 !LICENSE Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw parts/2895.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CCW
 
@@ -144,14 +145,14 @@
 1 256 0 0 -9.75 -17.95 0 0 0 0 -17.95 0 17.95 0 t04o1250.dat
 1 256 0 0 -9.75 0 0 -17.95 17.95 0 0 0 -17.95 0 t04o1250.dat
 1 256 0 0 -9.75 0 0 -17.95 17.95 0 0 0 17.95 0 t04o1250.dat
-1 494 0 0 0 1 0 0 0 1 0 0 0 1 s\2895s01.dat
-
-0 FILE s\2895s01.dat
+1 494 0 0 0 1 0 0 0 1 0 0 0 1 my-s-2895s01.dat
+0 FILE my-s-2895s01.dat
 0 ~Train Wheel  9V Electrical Contact Metal
-0 Name: s\2895s01.dat
+0 Name: my-s-2895s01.dat
 0 Author: Donald Sutter [technog]
 0 !LDRAW_ORG Subpart UPDATE 2025-09
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw parts/s/2895s01.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CCW
 
@@ -192,16 +193,16 @@
 1 16 0 0 -7.5 1 0 0 0 0 1 0 1 0 4-4ring19.dat
 1 16 0 0 -6.166 4 0 0 0 0 4 0 -1.33333 0 1-4con5.dat
 1 16 0 0 -4.833 4 0 0 0 0 4 0 -1.33333 0 1-4con6.dat
-1 16 0 0 -4.5 1 0 0 0 0 1 0 -0.333333 0 1-4con28.dat
+1 16 0 0 -4.5 1 0 0 0 0 1 0 -0.333333 0 my-1-4con28.dat
 1 16 0 0 -6.166 0 0 4 -4 0 0 0 -1.33333 0 1-4con5.dat
 1 16 0 0 -4.833 0 0 4 -4 0 0 0 -1.33333 0 1-4con6.dat
-1 16 0 0 -4.5 0 0 1 -1 0 0 0 -0.333333 0 1-4con28.dat
+1 16 0 0 -4.5 0 0 1 -1 0 0 0 -0.333333 0 my-1-4con28.dat
 1 16 0 0 -6.166 -4 0 0 0 0 -4 0 -1.33333 0 1-4con5.dat
 1 16 0 0 -4.833 -4 0 0 0 0 -4 0 -1.33333 0 1-4con6.dat
-1 16 0 0 -4.5 -1 0 0 0 0 -1 0 -0.333333 0 1-4con28.dat
+1 16 0 0 -4.5 -1 0 0 0 0 -1 0 -0.333333 0 my-1-4con28.dat
 1 16 0 0 -6.166 0 0 -4 4 0 0 0 -1.33333 0 1-4con5.dat
 1 16 0 0 -4.833 0 0 -4 4 0 0 0 -1.33333 0 1-4con6.dat
-1 16 0 0 -4.5 0 0 -1 1 0 0 0 -0.333333 0 1-4con28.dat
+1 16 0 0 -4.5 0 0 -1 1 0 0 0 -0.333333 0 my-1-4con28.dat
 5 24 20 0 -7.5 29 0 -4.5 26.792 -11.098 -4.5 26.792 11.098 -4.5
 5 24 18.477 7.654 -7.5 26.792 11.098 -4.5 29 0 -4.5 20.506 20.506 -4.5
 5 24 14.142 14.142 -7.5 20.506 20.506 -4.5 26.792 11.098 -4.5 11.098 26.792 -4.5
@@ -383,10 +384,10 @@
 4 16 -26.793 -11.098 -2 -20.506 -20.506 -2 -18.9 -12.066 -2 -19.9 -10.334 -2
 4 16 -29 0 -2 -26.793 -11.098 -2 -19.9 -10.334 -2 -22.06 -3.89 -2
 3 16 -22.06 3.89 -2 -29 0 -2 -22.06 -3.89 -2
-1 16 0 0 -2 1 0 0 0 0 1 0 -1 0 1-4ring28.dat
-1 16 0 0 -2 0 0 1 -1 0 0 0 -1 0 1-4ring28.dat
-1 16 0 0 -2 -1 0 0 0 0 -1 0 -1 0 1-4ring28.dat
-1 16 0 0 -2 0 0 -1 1 0 0 0 -1 0 1-4ring28.dat
+1 16 0 0 -2 1 0 0 0 0 1 0 -1 0 my-1-4ring28.dat
+1 16 0 0 -2 0 0 1 -1 0 0 0 -1 0 my-1-4ring28.dat
+1 16 0 0 -2 -1 0 0 0 0 -1 0 -1 0 my-1-4ring28.dat
+1 16 0 0 -2 0 0 -1 1 0 0 0 -1 0 my-1-4ring28.dat
 4 16 -22.06 3.89 -2 -19.9 10.334 -2 -26.793 11.098 -2 -29 0 -2
 4 16 -19.9 10.334 -2 -18.9 12.066 -2 -20.506 20.506 -2 -26.793 11.098 -2
 3 16 -20.506 20.506 -2 -18.9 12.066 -2 -14.4 17.16 -2
@@ -462,13 +463,13 @@
 3 16 9.5 -16.454 -6.5 4.104 -19.108 -6.5 14.496 -13.108 -6.5
 4 16 16.099 -6 -6.5 18.6 -6 -6.5 14.495 -13.108 -6.5 13.245 -10.943 -6.5
 4 16 9.66 -3.268 -4 16.099 -6 -6.5 13.245 -10.943 -6.5 7.66 -6.732 -4
-
-0 FILE 1-4ring28.dat
+0 FILE my-1-4ring28.dat
 0 Ring 28 x 0.25
-0 Name: 1-4ring28.dat
+0 Name: my-1-4ring28.dat
 0 Author: Willy Tschager [Holly-Wood]
 0 !LDRAW_ORG Primitive UPDATE 2024-02
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw p/1-4ring28.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CCW
 
@@ -485,13 +486,13 @@
 4 16 20.5059 0 20.5059 11.0983 0 26.7931 10.7156 0 25.8692 19.7988 0 19.7988
 4 16 11.0983 0 26.7931 0 0 29 0 0 28 10.7156 0 25.8692
 0 // Build by LDPartEditor (PrimGen 2.X)
-
-0 FILE 1-4con28.dat
+0 FILE my-1-4con28.dat
 0 Cone 28 x 0.25
-0 Name: 1-4con28.dat
+0 Name: my-1-4con28.dat
 0 Author: Willy Tschager [Holly-Wood]
 0 !LDRAW_ORG Primitive UPDATE 2024-02
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw p/1-4con28.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CCW
 
@@ -512,13 +513,13 @@
 5 24 10.7156 1 25.8692 11.0983 0 26.7931 19.7988 1 19.7988 0 1 28
 5 24 0 1 28 0 0 29 10.7156 1 25.8692 -11.5976 1 28
 0 // Build by LDPartEditor (PrimGen 2.X)
-
-0 FILE 2893.dat
+0 FILE my-2893.dat
 0 ~Electric Train Motor  9V Bottom Cover
-0 Name: 2893.dat
+0 Name: my-2893.dat
 0 Author: Donald Sutter [technog]
 0 !LDRAW_ORG Part UPDATE 2025-09
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw parts/2893.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CCW
 
@@ -589,13 +590,13 @@
 2 24 -36 0 12 -36 0 -12
 2 24 36 0 12 36 0 -12
 0
-
-0 FILE 2894.dat
+0 FILE my-2894.dat
 0 ~Electric Train Motor  9V Top Cover
-0 Name: 2894.dat
+0 Name: my-2894.dat
 0 Author: Donald Sutter [technog]
 0 !LDRAW_ORG Part UPDATE 2010-03
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw parts/2894.dat: renamed as the builder's own copy
 
 0 BFC CERTIFY CW
 
@@ -617,10 +618,10 @@
 2 24 -30 0 50 -40 1 60
 2 24 -30 0 -50 -40 1 -60
 1 16 0 0 0 0 0 30 0 1 0 -50 0 0 rect.dat
-1 16 -10 16 -70 0 0 1 0 1 0 -1 0 0 studel.dat
-1 16 -10 16 -90 0 0 1 0 1 0 -1 0 0 studel.dat
-1 16 10 16 -90 0 0 -1 0 1 0 1 0 0 studel.dat
-1 16 10 16 -70 0 0 -1 0 1 0 1 0 0 studel.dat
+1 16 -10 16 -70 0 0 1 0 1 0 -1 0 0 my-studel.dat
+1 16 -10 16 -90 0 0 1 0 1 0 -1 0 0 my-studel.dat
+1 16 10 16 -90 0 0 -1 0 1 0 1 0 0 my-studel.dat
+1 16 10 16 -70 0 0 -1 0 1 0 1 0 0 my-studel.dat
 1 16 30 16 -70 0 0 1 0 1 0 -1 0 0 stud.dat
 1 16 -30 16 -70 0 0 1 0 1 0 -1 0 0 stud.dat
 1 16 -30 16 -90 0 0 1 0 1 0 -1 0 0 stud.dat
@@ -825,13 +826,13 @@
 4 16 -26 54 -104.5 -34 54 -104.5 -36 54 -107.5 -24 54 -107.5
 4 16 -36 54 -100 -36 54 -107.5 -34 54 -104.5 -34 54 -100
 0
-
-0 FILE studel.dat
+0 FILE my-studel.dat
 0 Stud with Electric Contact
-0 Name: studel.dat
+0 Name: my-studel.dat
 0 Author: Willy Tschager [Holly-Wood]
 0 !LDRAW_ORG Primitive UPDATE 2024-01
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-22 [lug-layout] Modified from LDraw p/studel.dat: renamed as the builder's own copy
 
 0 !HELP The logo is always oriented towards the contact face. Two different sizes.
 0 !HELP 1 16 0 -4 0 0 0 -.6 0 1 0 .6 0 0 logo.dat
