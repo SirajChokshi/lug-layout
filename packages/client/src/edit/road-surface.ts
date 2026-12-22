@@ -67,10 +67,8 @@ function edgeSixteenths(ldu: number, outward: number): number {
   return outward < 0 ? Math.floor(sixteenths) : Math.ceil(sixteenths);
 }
 
-function transformOf(instances: PartInstances, instance: number): Float64Array {
-  const at = instance * TRANSFORM_FLOATS;
-  return instances.matrices.subarray(at, at + TRANSFORM_FLOATS);
-}
+const transformOf = (i: PartInstances, k: number) =>
+  i.matrices.subarray(k * TRANSFORM_FLOATS, (k + 1) * TRANSFORM_FLOATS);
 
 function columnDirection(transform: Float64Array, matrix: ArrayLike<number>, column: number) {
   const x = matrix[column] ?? 0;
@@ -181,17 +179,8 @@ class SurfaceBuilder {
     return row * this.columns + column;
   }
 
-  skippedRoadParts = 0;
-
   readTopSurface(instance: number, transform: Float64Array, surface: PartTopSurface): void {
-    if (!uprightQuarterTurn(transform)) {
-      const roadRows = surface.cells.filter(
-        (r) => r.includes(FLAT_CELL) || r.includes(POCKET_CELL),
-      );
-      if (roadRows.length > 0 && identifyDirection(transform, 0, 1, 0) === AXIS_POS_Y)
-        this.skippedRoadParts++;
-      return;
-    }
+    if (!uprightQuarterTurn(transform)) return;
     const instanceTop = this.instanceTop[instance] ?? NO_TOP;
     if (instanceTop === NO_TOP) return;
     const [columns, rows] = surface.size;
@@ -219,9 +208,7 @@ class SurfaceBuilder {
   }
 
   closeTops(): void {
-    for (let cell = 0; cell < this.kind.length; cell++) {
-      this.flat[cell] = this.kind[cell] === FLAT_TOP ? 1 : 0;
-    }
+    this.flat.set(this.kind.map((kind) => (kind === FLAT_TOP ? 1 : 0)));
   }
 
   readStuds(instance: number, transform: Float64Array, part: PartShapeAsset): void {
@@ -345,6 +332,19 @@ class SurfaceBuilder {
   }
 }
 
+const ALONE_MATRIX = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
+function roadAlone(part: PartShapeAsset): number {
+  const [x, z] = part.topSurface?.origin ?? [0, 0];
+  const [width, depth] = part.topSurface?.size ?? [0, 0];
+  const g = { cellX0: x / CELL_SIXTEENTHS, cellZ0: z / CELL_SIXTEENTHS, width, depth };
+  const read = roadCells(
+    { count: 1, partIndex: [0], matrices: ALONE_MATRIX },
+    Float32Array.of(...part.boundsMin, ...part.boundsMax),
+    g,
+    [part],
+  );
+  return read.road === null ? 0 : 1;
+}
 export function roadCells(
   instances: PartInstances,
   partBoxes: Float32Array,
@@ -353,18 +353,17 @@ export function roadCells(
 ): RoadCells {
   const builder = new SurfaceBuilder(grid, instances.count);
   builder.claimByBoxes(instances.count, partBoxes);
-  for (let i = 0; i < instances.count; i++) {
-    const surface = parts[instances.partIndex[i] ?? 0]?.topSurface;
-    if (surface) builder.readTopSurface(i, transformOf(instances, i), surface);
+  const alone: number[] = [];
+  let skippedRoadParts = 0;
+  for (let i = 0; i < 2 * instances.count; i++) {
+    const [at, k] = [i % instances.count, instances.partIndex[i % instances.count] ?? 0];
+    const [part, t] = [parts[k], transformOf(instances, at)];
+    if (i === instances.count) builder.closeTops();
+    if (!part) continue;
+    if (i >= instances.count) builder.readStuds(at, t, part);
+    else if (part.topSurface) builder.readTopSurface(at, t, part.topSurface);
+    if (i < instances.count && part.topSurface && !uprightQuarterTurn(t))
+      skippedRoadParts += alone[k] ?? (alone[k] = roadAlone(part));
   }
-  builder.closeTops();
-  for (let i = 0; i < instances.count; i++) {
-    const part = parts[instances.partIndex[i] ?? 0];
-    if (part) builder.readStuds(i, transformOf(instances, i), part);
-  }
-  return {
-    road: builder.surface(),
-    flatTopSixteenths: builder.flatTop(),
-    skippedRoadParts: builder.skippedRoadParts,
-  };
+  return { road: builder.surface(), flatTopSixteenths: builder.flatTop(), skippedRoadParts };
 }

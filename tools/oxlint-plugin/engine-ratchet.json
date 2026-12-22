@@ -40,7 +40,7 @@
     "packages/client/src/edit/pier-kit.ts": 219,
     "packages/client/src/edit/pier-sites.ts": 383,
     "packages/client/src/edit/placeable.ts": 883,
-    "packages/client/src/edit/road-surface.ts": 370,
+    "packages/client/src/edit/road-surface.ts": 369,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 421,
     "packages/client/src/edit/track-piers.ts": 397,

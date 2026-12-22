@@ -13568,6 +13568,23 @@ const MIRRORED_USERS_STREET = [
   ...USERS_STREET.slice(1),
 ];
 
+async function skippedModelsIn(name: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  await placer(editor, backend)(ROAD_STRAIGHT, 320, 320);
+  await placer(editor, backend)(
+    await importUserFile(editor, name, userRoadFile(name, parts)),
+    320,
+    960,
+  );
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  return {
+    skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
+    notMade: planCoverage(plans, planId).notMade.length,
+  };
+}
+
 async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -13613,6 +13630,25 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     verdict: expect.stringContaining("2 checks not made yet"),
   });
 
+  const H = Math.SQRT1_2;
+  const TILTED = `${H} 0 ${H} 0 1 0 ${-H} 0 ${H}`;
+  expect({
+    tiltedTile: await skippedModelsIn("my-tilted-tile.ldr", [`1 15 0 0 0 ${TILTED} 87079.dat`]),
+    tiltedStuddedPlate: await skippedModelsIn("my-tilted-studded-plate.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      `1 16 0 -8 0 ${TILTED} 3022.dat`,
+    ]),
+    sidewaysStuddedPlates: await skippedModelsIn("my-sideways-plates.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "1 16 -50 -24 0 0 -1 0 1 0 0 0 0 1 3022.dat",
+      "1 4 50 -24 0 0 1 0 -1 0 0 0 0 1 3022.dat",
+    ]),
+  }).toEqual({
+    tiltedTile: { skippedModels: 1, notMade: 3 },
+    tiltedStuddedPlate: { skippedModels: 0, notMade: 2 },
+    sidewaysStuddedPlates: { skippedModels: 0, notMade: 2 },
+  });
+
   const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
   expect({
     ...mirrored,
@@ -13627,7 +13663,7 @@ it("checks the road joins of a user's own street with a car on it: a matching pa
     roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
     verdict: true,
   });
-}, 180_000);
+}, 300_000);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",

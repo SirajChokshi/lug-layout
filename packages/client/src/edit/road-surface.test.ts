@@ -465,3 +465,32 @@ describe("roadCells beside studs", () => {
     expect(at(TILE - PLATE).road).toBeNull();
   });
 });
+
+describe("roadCells skipping parts set off the studs' angles", () => {
+  const eighth = Math.SQRT1_2;
+  const TILTED = [eighth, 0, eighth, 0, 0, 1, 0, 0, -eighth, 0, eighth, 0];
+  const SIDEWAYS = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
+  const GRID = { cellX0: -4, cellZ0: -4, width: 8, depth: 8 };
+  const tile = part("tile 2 x 2", { min: [-20, 0, -20], max: [20, TILE, 20], cells: ["ff", "ff"] });
+  const studded = part("plate 2 x 2", {
+    min: [-20, 0, -20],
+    max: [20, PLATE, 20],
+    cells: ["ff", "ff"],
+    studs: [
+      [-10, PLATE, -10],
+      [10, PLATE, -10],
+      [-10, PLATE, 10],
+      [10, PLATE, 10],
+    ],
+  });
+  const skipped = (shape: PartShapeAsset, transform: ReadonlyArray<number>) =>
+    read([shape], [{ part: 0, transform }], GRID).skippedRoadParts;
+
+  it("counts a skipped part only when that part read upright on its own gives road cells", () => {
+    expect({
+      tiltedTile: skipped(tile, TILTED),
+      tiltedStuddedPlate: skipped(studded, TILTED),
+      sidewaysStuddedPlate: skipped(studded, SIDEWAYS),
+    }).toEqual({ tiltedTile: 1, tiltedStuddedPlate: 0, sidewaysStuddedPlate: 0 });
+  });
+});
