@@ -57,6 +57,7 @@ import {
   type PlacementListener,
 } from "./model-import.ts";
 import { PlanGlyphCache } from "./plan-glyph-cache.ts";
+import { importStudioFile } from "./studio-import.ts";
 import { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
@@ -254,6 +255,8 @@ interface ImportOptions {
   readonly track?: boolean;
   readonly piece?: ModelPiece;
   readonly connectors?: PartConnectorSource;
+  readonly studioArchive?: Uint8Array;
+  readonly omrErrata?: PinnedOmrErrataFile;
 }
 
 async function importWith(
@@ -273,12 +276,15 @@ async function importWith(
     track = false,
     piece,
     connectors,
+    studioArchive,
+    omrErrata: givenErrata,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const errataRef = decodedOrThrow(decode(BundleIndex, manifest), "manifest.json").omrErrata;
   const omrErrata =
-    errataRef === undefined
+    givenErrata ??
+    (errataRef === undefined
       ? null
       : decodedOrThrow(
           decode(
@@ -286,7 +292,7 @@ async function importWith(
             JSON.parse(await readFile(new URL(errataRef.file, bundleRoot), "utf8")),
           ),
           errataRef.file,
-        );
+        ));
   const partTable = JSON.parse(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
@@ -323,6 +329,14 @@ async function importWith(
     omrErrata,
     ...(piece === undefined ? {} : { piece }),
   };
+  if (studioArchive !== undefined) {
+    return importStudioFile(
+      engine,
+      compiler ?? (await bundleCompiler()),
+      new LdrawMirror(manifest.source, fetchUrl),
+      { kind: "studio", job, bytes: studioArchive, bricklinkParts: {} },
+    );
+  }
   return engine.importText(job, undefined, customFiles);
 }
 
@@ -1492,6 +1506,88 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(one?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).toMatch(customIdPattern("shadowing.dat"));
   expect(other?.partId).not.toBe(one?.partId);
+});
+
+const ZIP_CRC32_POLYNOMIAL = 0xedb88320;
+const ZIP_VERSION = 20;
+
+function zipCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = crc & 1 ? ZIP_CRC32_POLYNOMIAL ^ (crc >>> 1) : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function studioArchiveOf(model: Uint8Array): Uint8Array {
+  const name = new TextEncoder().encode("modelv2.ldr");
+  const crc = zipCrc32(model);
+  const local = new DataView(new ArrayBuffer(30));
+  local.setUint32(0, 0x04034b50, true);
+  local.setUint16(4, ZIP_VERSION, true);
+  local.setUint32(14, crc, true);
+  local.setUint32(18, model.length, true);
+  local.setUint32(22, model.length, true);
+  local.setUint16(26, name.length, true);
+  const central = new DataView(new ArrayBuffer(46));
+  central.setUint32(0, 0x02014b50, true);
+  central.setUint16(4, ZIP_VERSION, true);
+  central.setUint16(6, ZIP_VERSION, true);
+  central.setUint32(16, crc, true);
+  central.setUint32(20, model.length, true);
+  central.setUint32(24, model.length, true);
+  central.setUint16(28, name.length, true);
+  const localLength = 30 + name.length + model.length;
+  const centralLength = 46 + name.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, 1, true);
+  end.setUint16(10, 1, true);
+  end.setUint32(12, centralLength, true);
+  end.setUint32(16, localLength, true);
+  const parts = [
+    new Uint8Array(local.buffer),
+    name,
+    model,
+    new Uint8Array(central.buffer),
+    name,
+    new Uint8Array(end.buffer),
+  ];
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+it("leaves a Studio archive unpatched even when the model read from it matches a pinned OMR file", async () => {
+  const model = new Uint8Array(await readFile(new URL("10016-1.mpd", omrRoot)));
+  const archive = studioArchiveOf(model);
+  const extracted = new TextDecoder().decode(model).replaceAll("\r\n", "\n");
+  const sha256 = createHash("sha256").update(extracted).digest("hex");
+  const errata: ModelErratum = {
+    line: 122,
+    from: "1 0 140 0 0.31 1 0 0 0 1 0 0 0 1 10016 - train car - wheels.ldr",
+    to: "1 0 139 0 0.05 1 0 0 0 1 0 0 0 1 10016 - train car - wheels.ldr",
+    summary: "Seat the bogie on its base.",
+  };
+  const omrErrata = { files: { [sha256]: [errata] }, models: { [sha256]: "10016-1" } };
+
+  const asText = await importWith(pinnedMirror, "10016-1.mpd", extracted, { omrErrata });
+  expect(asText.report.omrErrata).toEqual([errata]);
+
+  const studio = await importWith(pinnedMirror, "my-10016-1.io", "", {
+    studioArchive: archive,
+    omrErrata,
+  });
+  expect(studio.studio?.convertedLines).toBe(0);
+  expect(studio.report.omrErrata).toBeUndefined();
+  expect(Array.from(studio.partTransforms)).not.toEqual(Array.from(asText.partTransforms));
 });
 
 function studioPart(
