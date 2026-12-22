@@ -144,7 +144,6 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
   const snapshot = usePlaySnapshot(play);
   if (snapshot.status !== "running") return null;
   const derailed = snapshot.derailSpeedLduPerS > 0;
-  const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
   const max = snapshot.maxSpeedLduPerS;
   const target = snapshot.targetLduPerS;
   const driven = snapshot.trains[snapshot.driven];
@@ -172,7 +171,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           <button
             type="button"
             className="play-stop"
-            disabled={derailed || !moving}
+            disabled={derailed || target === 0}
             onClick={() => play.drive(0)}
           >
             Stop ({shortcutText("stop-train")})

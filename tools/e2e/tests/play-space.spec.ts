@@ -102,6 +102,7 @@ test("in Play, Space starts a user's own train from rest, stops it after Forward
   const throttle = page.locator(".play-throttle input");
   const forward = page.locator('[data-action="drive-forward"]');
   const back = page.locator('[data-action="drive-back"]');
+  const stop = page.locator(".play-console .play-stop");
   const target = async () => Number(await throttle.inputValue());
   await expect(panel).toHaveAttribute("data-speed", "0.0");
 
@@ -111,8 +112,15 @@ test("in Play, Space starts a user's own train from rest, stops it after Forward
 
   await forward.click();
   await expect.poll(target).toBe(started);
+  await expect(stop).toBeEnabled();
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
   await page.keyboard.press(" ");
-  await expect.poll(target).toBe(0);
+  const whileBraking = await stop.evaluate((button: HTMLButtonElement) => ({
+    disabled: button.disabled,
+    speed: Number(document.querySelector("section.play-panel")?.getAttribute("data-speed")),
+  }));
+  expect(whileBraking).toEqual({ disabled: true, speed: expect.any(Number) });
+  expect(whileBraking.speed).toBeGreaterThan(0);
   await expect(panel).toHaveAttribute("data-speed", "0.0");
 
   await back.click();
