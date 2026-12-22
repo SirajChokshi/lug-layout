@@ -492,7 +492,7 @@ fn placed(exact: Field) -> Placed {
     let e3 = c[1] + c[7];
     Placed {
         x: c[0] + d1 * w.cos_eighth + d2 * w.half_root_two + d3 * w.cos_three_eighths,
-        z: c[4] + e1 * w.cos_three_eighths + e2 * w.half_root_two + e3 * w.cos_eighth,
+        z: c[4] + e1 * w.cos_eighth + e2 * w.half_root_two + e3 * w.cos_three_eighths,
         x_error: ROUNDING * (c[0].abs() + d1.abs() + d2.abs() + d3.abs()) + slack_sum,
         z_error: ROUNDING * (c[4].abs() + e1.abs() + e2.abs() + e3.abs()) + slack_sum,
         exact,
@@ -1322,5 +1322,95 @@ mod tests {
             },
         );
         assert_eq!(turned, OVERHANGS_TABLES);
+    }
+
+    #[test]
+    fn pieces_on_every_heading_and_off_the_lattice_are_placed_where_their_outline_lies() {
+        let outline = straight(320, 60, 0);
+        let region = two_tables(0.0);
+        for heading in 0..16 {
+            for origin in [
+                [70, 0, 0, 0, 100, 0, 0, 0],
+                [70, 2, 0, 3, 100, -1, 1, 2],
+                [70, 0, -3, 1, 100, 2, 0, -1],
+            ] {
+                let piece = LaidPiece {
+                    outline: 0,
+                    pose: Pose16::new(origin, heading),
+                    bounds: rect(1000.0, 1300.0, 2000.0, 2300.0),
+                };
+                let lattice = Lattice::of(region_values(&region, &piece));
+                let posed = Posed::new(&outline, &piece.pose, &lattice);
+                for vertex in &posed.vertices {
+                    let exact = &vertex.exact;
+                    let value = |k: usize| approximate(&exact[k]);
+                    let (mut x, mut z) = (0.0, 0.0);
+                    for k in 0..8 {
+                        let angle = k as f64 * std::f64::consts::FRAC_PI_8;
+                        x += value(k) * libm::cos(angle);
+                        z += value(k) * libm::sin(angle);
+                    }
+                    assert!((vertex.x - x).abs() <= vertex.x_error, "heading {heading}");
+                    assert!((vertex.z - z).abs() <= vertex.z_error, "heading {heading}");
+                }
+                assert_eq!(
+                    laid_piece_findings(&region, &outline, &piece),
+                    0,
+                    "heading {heading} at {origin:?}"
+                );
+                let low = LaidPiece {
+                    pose: Pose16::new(
+                        [
+                            origin[0], origin[1], origin[2], origin[3], 44, origin[5], origin[6],
+                            origin[7],
+                        ],
+                        heading,
+                    ),
+                    ..piece
+                };
+                let low_findings = laid_piece_findings(&region, &outline, &low);
+                assert_ne!(
+                    low_findings & (OVERHANGS_TABLES | OFF_TABLES),
+                    0,
+                    "heading {heading} at {origin:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_piece_over_an_obstacle_or_beyond_reach_reads_so() {
+        let outline = straight(320, 60, 0);
+        let mut region = two_tables(0.0);
+        region.reach = Some(Reach {
+            limit_ldu: 300.0,
+            free: vec![Edge {
+                along: Axis::X,
+                line: 1000.0,
+                from: 1000.0,
+                to: 3000.0,
+            }],
+        });
+        let beside_obstacle = LaidPiece {
+            bounds: rect(1200.0, 1800.0, 1520.0, 1920.0),
+            ..at(60, 93, 0)
+        };
+        assert_eq!(
+            laid_piece_findings(&region, &outline, &beside_obstacle),
+            OUT_OF_REACH
+        );
+        let on_obstacle = LaidPiece {
+            bounds: rect(1100.0, 2440.0, 1420.0, 2560.0),
+            ..at(55, 125, 0)
+        };
+        assert_eq!(
+            laid_piece_findings(&region, &outline, &on_obstacle),
+            OVER_OBSTACLE | OUT_OF_REACH
+        );
+        let in_reach = LaidPiece {
+            bounds: rect(1200.0, 1040.0, 1520.0, 1160.0),
+            ..at(60, 55, 0)
+        };
+        assert_eq!(laid_piece_findings(&region, &outline, &in_reach), 0);
     }
 }
