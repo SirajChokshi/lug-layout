@@ -470,6 +470,15 @@ const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const PIECE_BOX_FLOATS = 6;
 const MAX_Y_IN_BOX = 4;
 const PLAN_POINT_FLOATS = 2;
+const PLAN_BOX_X_ALONG = 0;
+const PLAN_BOX_X_ACROSS = 1;
+const PLAN_BOX_Z_ALONG = 2;
+const PLAN_BOX_Z_ACROSS = 3;
+const PLAN_BOX_MIN_X = 4;
+const PLAN_BOX_MIN_Z = 5;
+const PLAN_BOX_MAX_X = 6;
+const PLAN_BOX_MAX_Z = 7;
+const PLAN_BOX_FLOATS = 8;
 
 interface SkippedIds {
   readonly moving: ReadonlySet<number>;
@@ -7276,14 +7285,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         studs[0] = exact.x;
         studs[1] = exact.z;
       }
-      const x = (studs[0] ?? 0) * STUD_LDU;
-      const z = (studs[1] ?? 0) * STUD_LDU;
       const box = this.planBoxOffsets(catalogIndex);
-      const o = normalizeHeading16(pose.heading) * PLAN_PIECE_FLOATS;
-      floats[floatAt] = x + (box[o] ?? 0);
-      floats[floatAt + 1] = z + (box[o + 1] ?? 0);
-      floats[floatAt + 2] = x + (box[o + 2] ?? 0);
-      floats[floatAt + 3] = z + (box[o + 3] ?? 0);
+      const o = normalizeHeading16(pose.heading) * PLAN_BOX_FLOATS;
+      const x =
+        (studs[0] ?? 0) * STUD_LDU +
+        (box[o + PLAN_BOX_X_ALONG] ?? 0) -
+        (box[o + PLAN_BOX_X_ACROSS] ?? 0);
+      const z =
+        (studs[1] ?? 0) * STUD_LDU +
+        (box[o + PLAN_BOX_Z_ALONG] ?? 0) +
+        (box[o + PLAN_BOX_Z_ACROSS] ?? 0);
+      floats[floatAt] = x + (box[o + PLAN_BOX_MIN_X] ?? 0);
+      floats[floatAt + 1] = z + (box[o + PLAN_BOX_MIN_Z] ?? 0);
+      floats[floatAt + 2] = x + (box[o + PLAN_BOX_MAX_X] ?? 0);
+      floats[floatAt + 3] = z + (box[o + PLAN_BOX_MAX_Z] ?? 0);
       floatAt += PLAN_PIECE_FLOATS;
     }
     const found = kernel.trackPlanRun();
@@ -7297,17 +7312,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (known !== undefined) return known;
     const part = this.pieceByIndex(catalogIndex);
     const frame = part.piece.partFrame;
-    const offsets = new Float64Array(16 * PLAN_PIECE_FLOATS);
+    const offsets = new Float64Array(16 * PLAN_BOX_FLOATS);
     for (let heading = 0; heading < 16; heading++) {
       const { x: cosTheta, z: sinTheta } = zeta16Direction(heading);
-      const shiftX = cosTheta * frame.xLdu - sinTheta * frame.zLdu;
-      const shiftZ = sinTheta * frame.xLdu + cosTheta * frame.zLdu;
       const f = heading * FOOTPRINT_FLOATS;
-      const o = heading * PLAN_PIECE_FLOATS;
-      offsets[o] = shiftX + (part.footprints[f] ?? 0);
-      offsets[o + 1] = shiftZ + (part.footprints[f + 1] ?? 0);
-      offsets[o + 2] = shiftX + (part.footprints[f + 2] ?? 0);
-      offsets[o + 3] = shiftZ + (part.footprints[f + 3] ?? 0);
+      const o = heading * PLAN_BOX_FLOATS;
+      offsets[o + PLAN_BOX_X_ALONG] = cosTheta * frame.xLdu;
+      offsets[o + PLAN_BOX_X_ACROSS] = sinTheta * frame.zLdu;
+      offsets[o + PLAN_BOX_Z_ALONG] = sinTheta * frame.xLdu;
+      offsets[o + PLAN_BOX_Z_ACROSS] = cosTheta * frame.zLdu;
+      offsets[o + PLAN_BOX_MIN_X] = part.footprints[f] ?? 0;
+      offsets[o + PLAN_BOX_MIN_Z] = part.footprints[f + 1] ?? 0;
+      offsets[o + PLAN_BOX_MAX_X] = part.footprints[f + 2] ?? 0;
+      offsets[o + PLAN_BOX_MAX_Z] = part.footprints[f + 3] ?? 0;
     }
     this.planBoxes.set(catalogIndex, offsets);
     return offsets;

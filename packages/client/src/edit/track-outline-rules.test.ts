@@ -9,6 +9,7 @@ import {
   outlinePlanFindings,
   PlanDelta,
   PLAN_MEETS_TABLE,
+  PLAN_PIECE_FLOATS,
   emptyFacts,
   type PlanIssue,
   type TrackOutline,
@@ -498,6 +499,49 @@ function userRunFrom(x: bigint): ReadonlyArray<string> {
   );
 }
 
+describe("the moved laid track's footprint", () => {
+  it("is staged for the plan check exactly as the plan rows measure each piece, on every heading", () => {
+    const catalog = bundle.trackCatalog.pieces.map((piece) => piece.part);
+    const laid: Array<readonly [string, Pose16]> = [];
+    for (const id of catalog) {
+      for (let heading = 0; heading < 16; heading++) {
+        laid.push([id, studPose(BigInt(20 + laid.length * 3), BigInt(30 + heading), heading)]);
+      }
+    }
+    const plan = piecesLaidIn(ABUTTING, laid);
+    const poses = laid.map(([, pose]) => pose);
+    const catalogs = laid.map(([id]) =>
+      bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
+    );
+    const run = kernel.trackPlanRun.bind(kernel);
+    const staged: number[][] = [];
+    kernel.trackPlanRun = () => {
+      for (let index = 0; index < laid.length; index++) {
+        const at = kernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+        staged.push(Array.from(kernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+      }
+      return run();
+    };
+    try {
+      plan.drawing.movedPlanFindings(
+        laid.length,
+        {
+          catalogIndex: (index) => catalogs[index] ?? 0,
+          pose: (index) => poses[index] ?? studPose(0n, 0n, EAST),
+        },
+        plan.plans.tableRegions(),
+      );
+    } finally {
+      kernel.trackPlanRun = run;
+    }
+    const rows = laid.map((_, index) => {
+      const { box } = plan.drawing.footprintAt(index);
+      return [box.minX, box.minZ, box.maxX, box.maxZ];
+    });
+    expect(staged).toEqual(rows);
+  });
+});
+
 describe("a model's own track, judged by its exact outlines like laid track", () => {
   it.each([
     ["two 9V straights", [STRAIGHT, STRAIGHT]],
@@ -591,6 +635,27 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       [
         "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
       ],
+    ]);
+  });
+
+  it("a user's run lying wholly past the table's edge, one straight inside the allowed overhang and one beyond it, is entirely off the tables", () => {
+    const plan = carriedIn(
+      [EDGE_TABLE],
+      {
+        label: "my-9v-run.ldr",
+        start: studPose(EDGE_STUDS + 30n, 50n, EAST),
+        track: [STRAIGHT, STRAIGHT],
+      },
+      400,
+    );
+    const [inBand, beyond] = plan.outlines;
+    expect([
+      (inBand?.minX ?? 0) > EDGE_TABLE.maxX,
+      (inBand?.maxX ?? 0) < EDGE_TABLE.maxX + 1000,
+      (beyond?.maxX ?? 0) > EDGE_TABLE.maxX + 1000,
+    ]).toEqual([true, true, true]);
+    expect(outlineRows(plan)).toEqual([
+      "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 400 mm past the edge of every table. It is entirely off the tables.",
     ]);
   });
 

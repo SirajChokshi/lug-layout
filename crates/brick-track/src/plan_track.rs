@@ -46,6 +46,10 @@ impl Rect {
         self.values().iter().all(|value| value.is_finite())
     }
 
+    fn spans_area(&self) -> bool {
+        self.min_x < self.max_x && self.min_z < self.max_z
+    }
+
     fn overlaps(&self, other: &Rect) -> bool {
         self.min_x < other.max_x
             && other.min_x < self.max_x
@@ -1144,6 +1148,56 @@ impl<'a> Prepared<'a> {
         })
     }
 
+    fn fast_meets_table(&self, outline: &Outline, piece: &LaidPiece, hull: &Hull) -> Option<bool> {
+        let tables = &self.region.tables;
+        let apart = tables.iter().all(|table| {
+            !table.spans_area()
+                || hull.x.hi() < table.min_x
+                || table.max_x < hull.x.lo()
+                || hull.z.hi() < table.min_z
+                || table.max_z < hull.z.lo()
+        });
+        if apart {
+            return Some(false);
+        }
+        if outline.edges.is_empty() {
+            return None;
+        }
+        let inside = tables.iter().any(|table| {
+            table.spans_area()
+                && table.min_x <= hull.x.lo()
+                && hull.x.hi() <= table.max_x
+                && table.min_z <= hull.z.lo()
+                && hull.z.hi() <= table.max_z
+        });
+        if inside {
+            return Some(true);
+        }
+        let (ox, oz, size) = studs_float(&piece.pose.position);
+        let turn = float_turn(piece.pose.heading);
+        let unit = outline.units_per_ldu as f64;
+        let on_table = |index: usize| {
+            let [px, pz] = outline.points[index];
+            let lx = px as f64 / unit;
+            let lz = pz as f64 / unit;
+            let x = ox + lx * turn.c - lz * turn.s;
+            let z = oz + lx * turn.s + lz * turn.c;
+            let slack = HULL_SLACK * (1.0 + size + lx.abs() + lz.abs());
+            tables.iter().any(|table| {
+                table.spans_area()
+                    && table.min_x + slack <= x
+                    && x <= table.max_x - slack
+                    && table.min_z + slack <= z
+                    && z <= table.max_z - slack
+            })
+        };
+        outline
+            .edges
+            .iter()
+            .any(|edge| on_table(edge.from) || on_table(edge.to))
+            .then_some(true)
+    }
+
     fn in_reach(&self, bounds: &Rect) -> bool {
         self.reach.as_ref().is_none_or(|reach| {
             reach.float_strips.as_ref().is_some_and(|strips| {
@@ -1507,14 +1561,22 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
     let on_tables =
         surveyed.x.is_bounded() && surveyed.z.is_bounded() && prepared.clear_on_tables(&surveyed);
     let seam_free = seam_fast.is_some();
-    if on_tables {
+    let meets_fast = if on_tables {
+        prepared.fast_meets_table(outline, piece, &surveyed)
+    } else {
+        None
+    };
+    if meets_fast == Some(true) {
         found |= MEETS_TABLE;
     }
     if seam_fast == Some(true) {
         found |= CROSSES_SEAM;
     }
-    if !(on_tables && seam_free) {
+    if !(on_tables && seam_free && meets_fast.is_some()) {
         let posed = Posed::new(outline, &piece.pose, &prepared.exact().lattice);
+        if on_tables && meets_fast.is_none() && !posed.entirely_off(prepared) {
+            found |= MEETS_TABLE;
+        }
         if !on_tables && posed.off_tables(prepared) {
             found |= if posed.entirely_off(prepared) {
                 OFF_TABLES
@@ -1706,6 +1768,30 @@ mod tests {
         assert_eq!(findings(at(60, 20, 0)), OFF_TABLES);
         assert_eq!(findings(at(60, 125, 0)), OVER_OBSTACLE | MEETS_TABLE);
         assert_eq!(findings(at(60, 0, 0)), OFF_TABLES | CROSSES_PLAN_EDGE);
+    }
+
+    #[test]
+    fn a_piece_wholly_in_the_allowed_overhang_band_meets_no_table() {
+        let outline = straight(320, 60, 0);
+        let region = two_tables(400.0);
+        let in_band = at(60, 40, 0);
+        let prepared = Prepared::new(&region, std::slice::from_ref(&in_band));
+        let posed = Posed::new(&outline, &in_band.pose, &prepared.exact().lattice);
+        assert!(!posed.off_tables(&prepared));
+        assert!(posed.entirely_off(&prepared));
+        assert_eq!(laid_piece_findings(&region, &outline, &in_band), 0);
+        for heading in 0..16 {
+            for studs_z in [30, 40, 45, 50, 60] {
+                let piece = at(92, studs_z, heading);
+                let prepared = Prepared::new(&region, std::slice::from_ref(&piece));
+                let posed = Posed::new(&outline, &piece.pose, &prepared.exact().lattice);
+                assert_eq!(
+                    laid_piece_findings(&region, &outline, &piece) & MEETS_TABLE != 0,
+                    !posed.entirely_off(&prepared),
+                    "heading {heading} at stud {studs_z}"
+                );
+            }
+        }
     }
 
     #[test]
