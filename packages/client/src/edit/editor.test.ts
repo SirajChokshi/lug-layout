@@ -312,6 +312,7 @@ import {
 } from "@brr/domain";
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import { memberSheetsHtml } from "../bom/member-sheet.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -42453,6 +42454,76 @@ async function placedCottages() {
 }
 
 describe("names and owners", () => {
+  it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const boms = container.get(BOM_SERVICE);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    for (const [x, z] of [
+      [0, 0],
+      [200, 0],
+      [400, 0],
+      [0, 200],
+    ] as const)
+      await place(cottage, x, z);
+    const maria = roster.add("Maria");
+    const tomas = roster.add("Tomas");
+    if (!maria.ok || !tomas.ok) throw new Error("the builders weren't added");
+    const label = (x: number, z: number, patch: Parameters<typeof editor.labelSelection>[0]) => {
+      selectAt(editor, backend, x, z);
+      editor.labelSelection(patch, 0);
+    };
+    label(0, 0, { name: "Maria's <cottage>", owner: maria.value });
+    label(400, 0, { owner: maria.value });
+    boxSelect(editor, backend, [100, -80], [600, 100]);
+    editor.groupSelection(0);
+    editor.labelSelection({ owner: tomas.value }, 0);
+
+    const sheet = async (builder: number | null) => {
+      const bom = await boms.billOfMaterials(editor, { kind: "builder", builder });
+      return {
+        name: bom.name,
+        placements: bom.placements,
+        parts: bom.parts,
+        brought: bom.brought,
+        wanted: [...bom.files.brickLinkXml.matchAll(/<MINQTY>(\d+)<\/MINQTY>/gu)].map(
+          ([, quantity]) => Number(quantity),
+        ),
+        html: memberSheetsHtml(
+          [{ member: roster.contributor(builder ?? -1)?.name ?? "No owner", color: null, bom }],
+          bom.layout,
+        ),
+      };
+    };
+    const marias = await sheet(maria.value);
+    const tomases = await sheet(tomas.value);
+    const unowned = await sheet(null);
+    const world = await boms.billOfMaterials(editor, { kind: "world" });
+    const revisionBefore = editor.bomRevision();
+    editor.undo(0);
+    const regrouped = await sheet(null);
+
+    expect([marias.placements, tomases.placements, unowned.placements]).toEqual([2, 1, 1]);
+    expect(marias.parts + tomases.parts + unowned.parts).toBe(world.parts);
+    expect({
+      maria: [marias.name.split(".").at(-1), marias.wanted],
+      tomas: [tomases.name.split(".").at(-1), tomases.wanted],
+    }).toEqual({ maria: ["maria", [2]], tomas: ["tomas", [1]] });
+    expect(marias.brought.map(({ name, quantity }) => [name, quantity])).toEqual([
+      ["Maria's <cottage>", 1],
+    ]);
+    expect(marias.brought[0]?.model).toContain("my-cottage.mpd");
+    expect(marias.html).toContain("Maria's &lt;cottage&gt;");
+    expect(marias.html).toContain(world.disclaimer);
+    expect(editor.bomRevision()).toBeGreaterThan(revisionBefore);
+    expect(regrouped.placements).toBe(2);
+  });
+
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);
