@@ -2533,12 +2533,12 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Road parity answers
 
-`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road and lift parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 15 seeded runs, 510 steps in all: in each step the editor holds a palette road plate, a user's road file, a user's bricks or a user's module, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). The record is gzipped JSON, `{ road: [{ seed, span, answers }], lift: [{ seed, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
+`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 9 seeded runs, 330 steps in all: in each step the editor holds a palette road plate, a user's road file or a user's bricks, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). Its six lift runs were dropped when a lifting click began laying plates around the model, which the TypeScript lift cover never did. The record is gzipped JSON, `{ road: [{ seed, span, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
 | The LDraw files listed above | each file's author | each file's `!LICENSE` line |
-| The users' road files, bricks and module the runs import, written inline in `packages/client/src/edit/editor.test.ts` | lug-layout tests | (no !LICENSE line) |
+| The users' road files and bricks the runs import, written inline in `packages/client/src/edit/editor.test.ts` | lug-layout tests | (no !LICENSE line) |
 
 | File |
 |---|
