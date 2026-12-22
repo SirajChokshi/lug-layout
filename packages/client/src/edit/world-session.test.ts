@@ -2279,6 +2279,7 @@ describe("a world the user deleted", () => {
     const follower = await sessionOnIndexedDb({ origin });
     const readOnlyBefore = follower.session.view().readOnly;
     vi.spyOn(follower.repository, "read").mockRejectedValue(new Error("the disk failed"));
+    vi.spyOn(follower.repository, "create").mockRejectedValue(new Error("the disk failed"));
 
     await holder.session.deleteWorld(id);
     await vi.waitFor(() => expect(follower.session.view().fileError).not.toBeNull());
@@ -2495,9 +2496,12 @@ describe("a world the user deleted", () => {
     holding.session.placementsEdited(holding.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
     await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const fresh = await sessionOnIndexedDb({ origin });
 
     expect({
       deleted,
+      freshTabOpens: fresh.session.view().world?.id !== id,
+      freshTabLists: fresh.session.view().worlds.some((world) => world.id === id),
       deletingTabAtDelete: {
         told: deletingTabAtDelete.fileError,
         listed: deletingTabAtDelete.worlds.some((world) => world.id === id),
@@ -2507,6 +2511,8 @@ describe("a world the user deleted", () => {
       holdingTabLists: holding.session.view().worlds.some((world) => world.id === id),
     }).toEqual({
       deleted: false,
+      freshTabOpens: true,
+      freshTabLists: false,
       deletingTabAtDelete: {
         told: "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
         listed: false,
@@ -2515,6 +2521,36 @@ describe("a world the user deleted", () => {
         "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
       holdingTabTold: DELETED_WORLD_TOLD,
       holdingTabLists: false,
+    });
+  });
+
+  it("drops a world that isn't open from the list and says it was deleted when its delete removed the world's database but not its list entry", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    const open = tab.session.view().world?.id ?? "";
+    await tab.session.newWorld(SHOW.name);
+    const other = { id: tab.session.view().world?.id ?? "" };
+    await tab.session.openWorld(open);
+
+    const deleted = await tab.session.deleteWorld(other.id);
+    const view = tab.session.view();
+    const opened = await tab.session.openWorld(other.id);
+
+    expect({
+      deleted,
+      told: view.fileError,
+      listed: view.worlds.map((world) => world.id),
+      opened,
+      toldOnOpen: tab.session.view().fileError,
+      open: tab.session.view().world?.id,
+    }).toEqual({
+      deleted: false,
+      told: "Show was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      listed: [open],
+      opened: false,
+      toldOnOpen:
+        "That world is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).",
+      open,
     });
   });
 
