@@ -30372,6 +30372,67 @@ it("carries a train standing on a user's own track file through a held move that
   expect(dropped.vehicles).toEqual(stood);
 }, 120_000);
 
+it("pastes a user's own track file and the train on it onto a raised module, checking the train at the module's height rather than the table's", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [PLAIN_MODULE_MODEL, CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  await loadCatalogItem(catalog, CABOOSE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(PLAIN_MODULE, 0, 0);
+  await place(file, 0, 0);
+  const onModule = editor.dump().placements;
+  const raised = Math.max(...onModule.yPlates);
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  editor.deleteSelection(0);
+  await place(file, 0, TABLE_AWAY_Z);
+  await place(CABOOSE, 0, TABLE_AWAY_Z);
+  editor.chooseItem(null);
+  editor.setPlacementMode("precise");
+  expect(selectAt(editor, backend, 0, TABLE_AWAY_Z - 6 * STUD)?.item).toBe(file);
+  editor.copySelection();
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.pasteClipboard();
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "paste" ? gesture : null;
+  editor.click(0, 0, 0);
+  const dropped = groupOutcome(editor);
+
+  expect(raised).toBeGreaterThan(0);
+  expect(held).toMatchObject({ kind: "paste", models: 1, trains: 1, refusal: null });
+  expect(dropped).toMatchObject({ refusal: null, undo: "place" });
+  expect(trainsOf(editor)).toEqual([
+    [CABOOSE, true],
+    [CABOOSE, true],
+  ]);
+  const after = editor.dump().placements;
+  const haltHeights = after.refId.flatMap((ref, i) =>
+    editor.dump().refs[ref] === file ? [after.yPlates[i]] : [],
+  );
+  expect(haltHeights.toSorted()).toEqual([0, raised]);
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
