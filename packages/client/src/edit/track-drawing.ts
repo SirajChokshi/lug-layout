@@ -2176,7 +2176,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private clearingChanged(): void {
+    this.bandsChanges++;
     this.bands.clear();
+    this.skipped.clear();
     this.reseatDrag(this.dragPlates);
     this.drag?.reroute();
     this.endsChanged();
