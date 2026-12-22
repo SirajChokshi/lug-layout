@@ -2214,15 +2214,17 @@ describe("a world the user deleted", () => {
       .mockRejectedValue(new Error("the disk is full"));
     deleting.session.placementsEdited(deleting.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    vi.spyOn(deleting.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+    const show = await deleting.repository.create(SHOW, [], []);
+    const read = vi
+      .spyOn(deleting.repository, "read")
+      .mockRejectedValue(new Error("the disk failed"));
 
     await deleting.session.deleteWorld(id);
+    read.mockRestore();
     const stillOnTheDeletedWorld = deleting.session.view().world?.id === id;
     const unsavedAfterDelete = deleting.session.view().unsavedEdits;
     const told = deleting.session.view().fileError;
     const listedInTab = deleting.session.view().worlds.map((world) => world.id);
-    const reopenedDeleted = await deleting.session.openWorld(id);
-    const toldOnReopening = deleting.session.view().fileError;
     await deleting.session.deleteWorld(id);
     const leftAfterDeletingAgain = deleting.session.view().world?.id !== id;
     const toldOnDeletingAgain = deleting.session.view().fileError;
@@ -2247,8 +2249,6 @@ describe("a world the user deleted", () => {
       unsavedAfterDelete,
       told,
       listedInTab,
-      reopenedDeleted,
-      toldOnReopening,
       leftAfterDeletingAgain,
       toldOnDeletingAgain,
       left,
@@ -2259,16 +2259,65 @@ describe("a world the user deleted", () => {
       stillOnTheDeletedWorld: true,
       unsavedAfterDelete: false,
       told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
-      listedInTab: [],
-      reopenedDeleted: false,
-      toldOnReopening:
-        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      listedInTab: [show.id],
       leftAfterDeletingAgain: true,
       toldOnDeletingAgain: null,
       left: true,
       on: "Elsewhere",
       afterTheDeletingTabsReload: false,
       afterTheHoldingTabsReload: false,
+    });
+  });
+
+  it("tells a tab that was following a world another tab deleted that it was deleted but the next world couldn't open, and drops it from that tab's list", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = follower.session.view().readOnly;
+    vi.spyOn(follower.repository, "read").mockRejectedValue(new Error("the disk failed"));
+
+    await holder.session.deleteWorld(id);
+    await vi.waitFor(() => expect(follower.session.view().fileError).not.toBeNull());
+    const view = follower.session.view();
+
+    expect({
+      readOnlyBefore,
+      told: view.fileError,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      readOnlyBefore: true,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listed: false,
+    });
+  });
+
+  it("says a world that's still stored is open in another tab when a following tab tries to delete it, even if a leftover tombstone names it", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    await holder.repository.tombstone(id);
+
+    const deleted = await follower.session.deleteWorld(id);
+    const view = follower.session.view();
+
+    expect({
+      deleted,
+      told: view.fileError,
+      readOnly: view.readOnly,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: this world is open in another tab",
+      listed: true,
+      readOnly: true,
     });
   });
 
@@ -2441,6 +2490,7 @@ describe("a world the user deleted", () => {
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
 
     const deleted = await deleting.session.deleteWorld(id);
+    const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
@@ -2448,13 +2498,23 @@ describe("a world the user deleted", () => {
 
     expect({
       deleted,
+      deletingTabAtDelete: {
+        told: deletingTabAtDelete.fileError,
+        listed: deletingTabAtDelete.worlds.some((world) => world.id === id),
+      },
       deletingTabTold: deleting.session.view().fileError,
       holdingTabTold: holding.session.view().fileError,
+      holdingTabLists: holding.session.view().worlds.some((world) => world.id === id),
     }).toEqual({
       deleted: false,
+      deletingTabAtDelete: {
+        told: "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+        listed: false,
+      },
       deletingTabTold:
         "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
       holdingTabTold: DELETED_WORLD_TOLD,
+      holdingTabLists: false,
     });
   });
 

@@ -15605,6 +15605,12 @@ export class Editor implements IEditor, IEditedWorld {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
+    const noteIssues = this.annotations.load({
+      notes: stored.notes,
+      document: stored.document,
+      world: restored.value.world,
+    });
+    if (noteIssues.length > 0) return noteIssues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value);
@@ -15614,12 +15620,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.setUnloaded(this.unloadedPoints());
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.groupTable = stored.groups;
-    const noteIssues = this.annotations.load({
-      notes: stored.notes,
-      document: stored.document,
-      world: this.world,
-    });
-    if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
     if (opening === "reloaded") this.plans.reload(stored.plans);
     else this.plans.open(stored.plans);

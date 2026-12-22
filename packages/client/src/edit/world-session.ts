@@ -1898,7 +1898,7 @@ export class WorldSession implements IWorldSession {
 
   private async refreshWorlds(): Promise<void> {
     if (this.state.storageError !== null) return;
-    this.update({ worlds: await this.repository.list(), kits: await this.repository.kits() });
+    this.update({ worlds: await this.storedWorlds(), kits: await this.repository.kits() });
   }
 
   private async openFirstWorld(): Promise<void> {
@@ -1997,6 +1997,14 @@ export class WorldSession implements IWorldSession {
           const name = this.current?.name ?? "";
           this.releaseLease();
           this.update({ readOnly: false });
+          if ((await this.deletedWorld(id)) && (await this.deletedForGood(id))) {
+            this.stopWatchingStoredCopy();
+            await this.leaveDeleted(id, name).then(
+              () => this.refreshWorlds(),
+              (failure: unknown) => this.failed("reopen", toldAsIs(failure, errorText(failure))),
+            );
+            return;
+          }
           await this.openLatestOrNew();
           this.failed(
             "reopen",
@@ -2037,14 +2045,41 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async openLatestOrNew(left?: string): Promise<void> {
-    const next = (await this.repository.list()).find((world) => world.id !== left);
+  private async openLatestOrNew(): Promise<void> {
+    const [next] = await this.storedWorlds();
     if (next) await this.openStored(next.id);
     else await this.createWorld(FIRST_WORLD_NAME);
   }
 
+  private async storedWorlds(): Promise<ReadonlyArray<WorldIndexEntry>> {
+    const listed = await this.repository.list();
+    const deleted = await Promise.all(listed.map((world) => this.deletedForGood(world.id)));
+    return listed.filter((_, index) => !deleted[index]);
+  }
+
+  private async deletedForGood(id: string): Promise<boolean> {
+    return (
+      this.deletedWorlds.has(id) &&
+      !(await this.ownCopyStored(id).catch(() => true)) &&
+      (await this.repository.tombstoned(id).catch(() => true))
+    );
+  }
+
   private unlistWorld(id: string): void {
     this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
+  }
+
+  private async leaveDeleted(id: string, name: string): Promise<void> {
+    this.unlistWorld(id);
+    this.copyLost = false;
+    this.releaseLease();
+    this.syncUnsaved();
+    try {
+      await this.openLatestOrNew();
+    } catch (error) {
+      await this.refreshWorlds().catch(() => undefined);
+      throw new NextWorldUnopened(name, error);
+    }
   }
 
   private openStored(id: string): Promise<void> {
@@ -2477,7 +2512,10 @@ export class WorldSession implements IWorldSession {
   }
 
   private async restoreClearedWorld(current: OpenWorld, id: string) {
-    if (await this.deletedWorld(id)) throw this.deletedWorldError(id, current.name);
+    if (await this.deletedWorld(id)) {
+      this.unlistWorld(id);
+      throw this.deletedWorldError(id, current.name);
+    }
     const whole = this.wholeWorld();
     await this.repository.putImportedFiles(this.loadedImports(whole.shards, whole.consists));
     const summary = await this.repository.restore(
@@ -2578,9 +2616,12 @@ export class WorldSession implements IWorldSession {
     savesFirst = true,
     failureText: (error: unknown) => string = (error) => {
       const reason = reasonOfError(error);
-      return reason === null
-        ? `${action} failed: ${errorText(error)}`
-        : `${FILE_ACTIONS[action].name}: ${reasonText(reason)}`;
+      return toldAsIs(
+        error,
+        reason === null
+          ? `${action} failed: ${errorText(error)}`
+          : `${FILE_ACTIONS[action].name}: ${reasonText(reason)}`,
+      );
     },
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
@@ -2671,11 +2712,7 @@ export class WorldSession implements IWorldSession {
     const opened = await this.fileAction(
       "open",
       async () => {
-        if (this.state.storageError !== null) return;
-        if (this.current?.id === id) {
-          if (this.openWorldDeleted()) throw this.deletedWorldError(id, this.current.name);
-          return;
-        }
+        if (this.state.storageError !== null || this.current?.id === id) return;
         const name = this.state.worlds.find((world) => world.id === id)?.name;
         const kept = await this.keepOpenWorld();
         if (!(await this.stillStored(id))) {
@@ -2692,7 +2729,6 @@ export class WorldSession implements IWorldSession {
       },
       false,
       true,
-      (error) => toldAsIs(error, `open failed: ${errorText(error)}`),
     );
     await this.modelsIn;
     return opened;
@@ -2712,23 +2748,23 @@ export class WorldSession implements IWorldSession {
         if (current) {
           const lease = this.lease;
           const unheld = this.state.readOnly || !lease?.exclusive;
-          if (unheld && !(await this.deletedWorld(id))) throw new Error(OPEN_IN_ANOTHER_TAB);
+          if (unheld && !((await this.deletedWorld(id)) && (await this.deletedForGood(id)))) {
+            throw new Error(OPEN_IN_ANOTHER_TAB);
+          }
           this.stopWatchingStoredCopy();
           try {
             if (!unheld) await this.forgetWorld(id);
             else if (!(await this.removeUnopened(id))) throw this.deletedWorldError(id, name);
           } catch (error) {
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
+            if (await this.deletedForGood(id)) {
+              this.unlistWorld(id);
+              this.syncUnsaved();
+              throw this.deletedWorldError(id, name);
+            }
             throw error;
           }
-          this.copyLost = false;
-          this.releaseLease();
-          this.syncUnsaved();
-          try {
-            await this.openLatestOrNew(id);
-          } catch (error) {
-            throw new NextWorldUnopened(name, error);
-          }
+          await this.leaveDeleted(id, name);
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
@@ -2745,8 +2781,6 @@ export class WorldSession implements IWorldSession {
         });
       },
       true,
-      true,
-      (error) => toldAsIs(error, `delete failed: ${errorText(error)}`),
     );
   }
 
