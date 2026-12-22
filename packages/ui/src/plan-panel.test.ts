@@ -8,14 +8,17 @@ import {
   PLAN_SHEET_SERVICE,
   roomOriginCentredOn,
   SHEET_SETS,
+  UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
+  type IPlanService,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PlanPanel } from "./plan-panel.tsx";
+import { PrintRequestContext } from "./print-request.ts";
 
 afterEach(cleanup);
 
@@ -72,6 +75,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       camera: container.get(EDITOR_CAMERA),
       editor: container.get(EDITOR),
       drawing: false,
+      drawingAisles: false,
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
@@ -205,6 +209,69 @@ it("New plan here puts the middle of the view at the middle of its room, to the 
   ]);
 });
 
+it("reads a plan with only a table as nothing to fix but waiting on each check not made yet, and says its rules have nothing to check rather than ok", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+
+  const rules = Array.from(document.querySelectorAll(".plan-checks > li[data-check]"));
+  const ruleKinds = (kind: string) =>
+    rules
+      .filter((row) => row.getAttribute("data-coverage") === kind)
+      .map((row) => row.getAttribute("data-check"));
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  const notMadeRows = Array.from(notMade.querySelectorAll("li[data-not-made-check]"));
+  expect({
+    verdict: document.querySelector("[data-plan-verdict]")?.textContent,
+    ok: ruleKinds("ok"),
+    nothingToCheck: ruleKinds("nothingToCheck").length,
+    listed: { open: notMade.open, rows: notMadeRows.length },
+    applying: notMadeRows
+      .filter((row) => row.getAttribute("data-applies") === "true")
+      .map((row) => row.textContent),
+  }).toEqual({
+    verdict: `Nothing to fix · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    ok: ["footprint"],
+    nothingToCheck: rules.length - 1,
+    listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    applying: [
+      "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
+    ],
+  });
+});
+
+function withPlacementsLeftToMeasure(plans: IPlanService, unmeasured: number): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) =>
+      key === "unmeasuredCount" ? () => unmeasured : Reflect.get(target, key, target),
+  });
+}
+
+function rulesNotRunYet(plans: IPlanService): IPlanService {
+  return new Proxy(plans, {
+    get: (target, key) => (key === "contents" ? () => null : Reflect.get(target, key, target)),
+  });
+}
+
+it("counts no check not made yet as applying while the plan's rules haven't run, so an empty plan just opened lists them without saying any apply", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(rulesNotRunYet(plans));
+  renderPanel(container);
+
+  const notMade = document.querySelector("details.plan-not-made");
+  if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
+  expect({
+    summary: notMade.querySelector(":scope > summary")?.textContent,
+    applying: notMade.querySelectorAll('li[data-applies="true"]').length,
+  }).toEqual({
+    summary: `${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    applying: 0,
+  });
+});
+
 it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -253,6 +320,43 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
     { plan: "Winter show", field: "Winter show", glance: "Winter show" },
     { plan: "Winter show hall", field: "Winter show hall", glance: "Winter show hall" },
   ]);
+});
+
+function addTableHint(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.textContent;
+}
+
+it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+  });
+  renderPanel(container);
+  const tables = () => plans.plans()[0]?.footprint.tables.length;
+  const before = { hint: addTableHint(), tables: tables() };
+  fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+  const pressed = { hint: addTableHint(), tables: tables() };
+  act(() => {
+    plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 640 });
+  });
+
+  expect({ before, pressed, drawn: { hint: addTableHint(), tables: tables() } }).toEqual({
+    before: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 1,
+    },
+    pressed: {
+      hint: "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).",
+      tables: 1,
+    },
+    drawn: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 2,
+    },
+  });
 });
 
 it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
@@ -334,6 +438,50 @@ it("names the plan picker that appears once there are two plans", () => {
   ).toEqual(plans.plans().map((plan) => plan.name));
 });
 
+it("turns an issue about a table, room, obstacle or aisle into a button that focuses that item's group, and leaves an issue about the plan's own fields as text", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    side: "crew",
+  });
+  const flat = { x: 0, z: 0, width: 0, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: flat,
+    kind: UNSTATED_OBSTACLE_KIND,
+  });
+  plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
+  plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const focusedBy = (message: string) => {
+    fireEvent.click(within(checks).getByRole("button", { name: message }));
+    return document.activeElement?.getAttribute("aria-labelledby")
+      ? document.getElementById(document.activeElement.getAttribute("aria-labelledby") ?? "")
+          ?.textContent
+      : null;
+  };
+
+  expect({
+    table: focusedBy('Error Table "Table 1" is not inside the room.'),
+    aisle: focusedBy('Error Aisle "Crew" is not inside the room.'),
+    obstacle: focusedBy('Error Obstacle "Pillar" has no area.'),
+    room: focusedBy('Error Room "Annex" has no area.'),
+    reachLimit: within(checks).queryByRole("button", {
+      name: "Error The reach limit must be zero or more whole mm.",
+    }),
+  }).toEqual({
+    table: "1 · Table 1",
+    aisle: "Crew",
+    obstacle: "Pillar",
+    room: "Annex",
+    reachLimit: null,
+  });
+});
+
 it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 open, and opens a folded one on demand", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -361,6 +509,35 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
   });
 });
 
+it("opens a folded list of tables to focus the one an issue names", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, {
+      name: `Table ${i + 2}`,
+      rect: { x: 0, z: 0, width: 400, depth: 400 },
+      heightMm: 750,
+    });
+  }
+  plans.updatePlan(planId, { roomWidthMm: 100 });
+  renderPanel(container);
+  const folded = shownFields("spinbutton", "Width in studs");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+      name: 'Error Table "Table 9" is not inside the room.',
+    }),
+  );
+
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-table")).not.toBeNull());
+  expect({
+    folded,
+    focused: document.getElementById(document.activeElement?.getAttribute("aria-labelledby") ?? "")
+      ?.textContent,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({ folded: 0, focused: "9 · Table 9", opened: 9 });
+});
+
 it("repeats a changed verdict line as polite status once it has held for a second, and not before", () => {
   vi.useFakeTimers();
   const container = clientContainer();
@@ -379,12 +556,13 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const held = heard();
   vi.useRealTimers();
 
+  const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: "Plan rules: No errors yet",
-    shown: "Plan rules: 1 error",
-    atOnce: "Plan rules: No errors yet",
-    justBefore: "Plan rules: No errors yet",
-    held: "Plan rules: 1 error",
+    opened: `Plan rules: Nothing to fix · ${notMade}`,
+    shown: `Plan rules: 1 error · ${notMade}`,
+    atOnce: `Plan rules: Nothing to fix · ${notMade}`,
+    justBefore: `Plan rules: Nothing to fix · ${notMade}`,
+    held: `Plan rules: 1 error · ${notMade}`,
   });
 });
 
@@ -400,6 +578,7 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     ),
   ).toEqual([
     "View from above",
+    "Print sheets",
     "Delete plan",
     "Plan rules",
     "Table library",
@@ -411,6 +590,199 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Save plan file",
     "Open plan file",
   ]);
+});
+
+it("keeps a plan's verdict amber while placements are still to be measured, so waiting on a measurement never reads as a pass", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  container.rebind(PLAN_SERVICE).toConstantValue(withPlacementsLeftToMeasure(plans, 2));
+  renderPanel(container);
+
+  const verdict = document.querySelector("[data-plan-verdict]");
+  expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
+    text: `2 placements not measured yet \u00b7 ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    tone: "plan-warnings",
+  });
+});
+
+function PrintRequests({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request: () => setCount((n) => n + 1) } },
+    children,
+  );
+}
+
+it.each([
+  { state: "with its sheet picker focused", loading: false, focused: "sheet-set" },
+  { state: "while the world's stored sheets are still loading", loading: true, focused: null },
+])(
+  "takes the plan heading's Print sheets button to the Print sheets section, scrolled into view $state",
+  ({ loading, focused }) => {
+    const container = clientContainer();
+    container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    if (loading) {
+      container.get(SHEET_SETS).showWorld({
+        load: () => new Promise<unknown>(() => undefined),
+        save: () => undefined,
+        refused: () => undefined,
+      });
+    }
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        scrolled.push(this);
+      });
+    render(
+      createElement(
+        PrintRequests,
+        null,
+        createElement(PlanPanel, {
+          camera: container.get(EDITOR_CAMERA),
+          editor: container.get(EDITOR),
+          drawing: false,
+          drawingAisles: false,
+          held: null,
+          fillGridStuds: 8,
+          plans: container.get(PLAN_SERVICE),
+          sheets: container.get(PLAN_SHEET_SERVICE),
+          sheetSets: container.get(SHEET_SETS),
+          ready: true,
+          readOnly: false,
+          armedType: null,
+        }),
+      ),
+    );
+    const before = scrolled.length;
+    fireEvent.click(screen.getByRole("button", { name: "Print sheets" }));
+    scrollIntoView.mockRestore();
+
+    expect({
+      before,
+      scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+      focused: document.activeElement?.getAttribute("name"),
+    }).toEqual({ before: 0, scrolled: ["Print sheets"], focused });
+  },
+);
+
+it("counts a table type the club owns too few of among the plan's warnings in the panel's glance and its Plan rules, as the plan's sheet counts it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "My club's trestle",
+    widthMm: 1830,
+    depthMm: 610,
+    heightMm: 720,
+    color: "#8b5a2b",
+    owned: 1,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 4575, maxZ: 1525 }, added.value);
+  plans.drawTable({ minX: 4800, minZ: 0, maxX: 9375, maxZ: 1525 }, added.value);
+  renderPanel(container);
+
+  expect({
+    glance: document.querySelector(".plan-glance")?.textContent?.split(" · ")[1],
+    planRules: document.querySelector("[data-plan-warnings]")?.getAttribute("data-plan-warnings"),
+  }).toEqual({ glance: "1 warning", planRules: "1" });
+});
+
+function FindsPrintSheets({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(0);
+  const request = () => setCount((n) => n + 1);
+  return createElement(
+    PrintRequestContext.Provider,
+    { value: { count, request } },
+    createElement("button", { type: "button", onClick: request }, "Find: Print sheets"),
+    children,
+  );
+}
+
+it("opens the folded Plan section when Print sheets is chosen in Find, scrolled to Print sheets with its sheet picker focused", () => {
+  const container = clientContainer();
+  container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this);
+  });
+  render(
+    createElement(
+      FindsPrintSheets,
+      null,
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held: null,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        ready: true,
+        readOnly: false,
+        armedType: null,
+      }),
+    ),
+  );
+  const plan = document.querySelector("details.plan-panel");
+  if (!(plan instanceof HTMLDetailsElement)) throw new Error("no Plan section");
+  act(() => {
+    plan.open = false;
+    plan.dispatchEvent(new Event("toggle"));
+  });
+  const folded = plan.open;
+  fireEvent.click(screen.getByRole("button", { name: "Find: Print sheets" }));
+  scrollIntoView.mockRestore();
+
+  expect({
+    folded,
+    open: plan.open,
+    scrolled: scrolled.map((element) => element.getAttribute("aria-label")),
+    focused: document.activeElement?.getAttribute("name"),
+  }).toEqual({ folded: false, open: true, scrolled: ["Print sheets"], focused: "sheet-set" });
+});
+
+function tablesOwnedRow(): Element | null {
+  return document.querySelector('[data-check="tablesOwned"]');
+}
+
+it("warns under Tables to get for a library table placed more often than the club owns it, and reads ok under Tables owned once it owns enough", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Show table",
+    widthMm: 1800,
+    depthMm: 760,
+    heightMm: 750,
+    color: "#a0522d",
+    owned: 2,
+  });
+  if (!added.ok) throw new Error("the table type was refused");
+  for (const x of [0, 4800, 9600]) {
+    plans.drawTable({ minX: x, minZ: 0, maxX: x + 4500, maxZ: 1900 }, added.value);
+  }
+  renderPanel(container);
+  const over = {
+    warnings: tablesOwnedRow()?.getAttribute("data-check-warnings"),
+    text: tablesOwnedRow()?.textContent,
+  };
+  act(() => {
+    plans.updateTableType(added.value, { owned: 3 });
+  });
+
+  expect({ over, enough: tablesOwnedRow()?.textContent }).toEqual({
+    over: {
+      warnings: "1",
+      text: "1 warning Tables to getWarning Show table: 3 placed, 2 owned, 1 to get",
+    },
+    enough: "ok Tables owned",
+  });
 });
 
 it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
@@ -435,7 +807,10 @@ it("announces the active plan's verdict as soon as the plan changes, without the
 
   expect({ onAnnex, switched }).toEqual({
     onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
-    switched: { shown: "Plan rules: 1 error", heard: "Plan rules: 1 error" },
+    switched: {
+      shown: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+      heard: `Plan rules: 1 error · ${UNCHECKED_PLAN_RULES.length} checks not made yet`,
+    },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
 });

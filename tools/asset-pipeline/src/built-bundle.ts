@@ -1,18 +1,14 @@
 import { BundleLod } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { bundleInputKey, untrackedBundleInputs } from "./bundle-key.ts";
+import { bundleInputKey, remoteManifestFile, untrackedBundleInputs } from "./bundle-key.ts";
 import { MANIFEST_FILE } from "./publish.ts";
+import { writeFileAtomically } from "./write-file-atomically.ts";
 
 const BUILD_KEY_FILE = "build-key.json";
 const LOCKFILE = "pnpm-lock.yaml";
 const FIXTURE_LOD: BundleLod = "standard";
-
-export interface BundleBuildKey {
-  readonly inputKey: string;
-  readonly lockfileSha256: string;
-}
 
 export interface BundleOutput {
   readonly lod: BundleLod;
@@ -20,21 +16,20 @@ export interface BundleOutput {
   readonly fixture: boolean;
 }
 
-export type BundleBuildState =
-  | { readonly kind: "built" }
-  | { readonly kind: "unbuilt" }
-  | { readonly kind: "untracked"; readonly inputs: ReadonlyArray<string> }
-  | { readonly kind: "stale"; readonly recorded: BundleBuildKey | null }
-  | { readonly kind: "incomplete"; readonly outputs: ReadonlyArray<string> };
-
-export function bundleOutputs(
-  bundleRoot: string,
-  fixtureBundleRoot: string,
-): ReadonlyArray<BundleOutput> {
+export function bundleOutputs(toolRoot: string): ReadonlyArray<BundleOutput> {
   return [
-    ...BundleLod.options.map((lod) => ({ lod, out: join(bundleRoot, lod), fixture: false })),
-    { lod: FIXTURE_LOD, out: join(fixtureBundleRoot, FIXTURE_LOD), fixture: true },
+    ...BundleLod.options.map((lod) => ({
+      lod,
+      out: join(toolRoot, "dist", "bundle", lod),
+      fixture: false,
+    })),
+    { lod: FIXTURE_LOD, out: join(toolRoot, "fixture-bundle", FIXTURE_LOD), fixture: true },
   ];
+}
+
+export interface BundleBuildKey {
+  readonly inputKey: string;
+  readonly lockfileSha256: string;
 }
 
 export async function bundleBuildKey(repoRoot: string): Promise<BundleBuildKey> {
@@ -49,17 +44,8 @@ function buildKeyText(key: BundleBuildKey): string {
   return `${JSON.stringify({ inputKey: key.inputKey, lockfileSha256: key.lockfileSha256 })}\n`;
 }
 
-function recordedBuildKey(text: string): BundleBuildKey | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const { inputKey, lockfileSha256 } = parsed as Record<string, unknown>;
-    return typeof inputKey === "string" && typeof lockfileSha256 === "string"
-      ? { inputKey, lockfileSha256 }
-      : null;
-  } catch {
-    return null;
-  }
+function keyedManifest(bundleRoot: string, lod: string, key: BundleBuildKey): string {
+  return join(bundleRoot, lod, remoteManifestFile(key.inputKey));
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -69,36 +55,36 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
-export async function bundleBuildState(
-  repoRoot: string,
-  bundleRoot: string,
-  outputs: ReadonlyArray<string>,
-  key: BundleBuildKey,
-): Promise<BundleBuildState> {
-  const recorded = await readFile(join(bundleRoot, BUILD_KEY_FILE), "utf8").catch(() => null);
-  if (recorded === null) return { kind: "unbuilt" };
-  const untracked = untrackedBundleInputs(repoRoot);
-  if (untracked.length > 0) return { kind: "untracked", inputs: untracked };
-  if (recorded !== buildKeyText(key))
-    return { kind: "stale", recorded: recordedBuildKey(recorded) };
-  const manifests = await Promise.all(outputs.map((output) => exists(join(output, MANIFEST_FILE))));
-  const incomplete = outputs.filter((_, index) => !manifests[index]);
-  return incomplete.length > 0 ? { kind: "incomplete", outputs: incomplete } : { kind: "built" };
-}
-
 export async function isBundleBuiltFrom(
   repoRoot: string,
   bundleRoot: string,
+  lods: ReadonlyArray<string>,
   outputs: ReadonlyArray<string>,
   key: BundleBuildKey,
 ): Promise<boolean> {
-  return (await bundleBuildState(repoRoot, bundleRoot, outputs, key)).kind === "built";
+  if (untrackedBundleInputs(repoRoot).length > 0) return false;
+  const recorded = await readFile(join(bundleRoot, BUILD_KEY_FILE), "utf8").catch(() => null);
+  if (recorded !== buildKeyText(key)) return false;
+  const manifests = [
+    ...outputs.map((output) => join(output, MANIFEST_FILE)),
+    ...lods.map((lod) => keyedManifest(bundleRoot, lod, key)),
+  ];
+  return (await Promise.all(manifests.map(exists))).every(Boolean);
 }
 
 export async function forgetBundleBuild(bundleRoot: string): Promise<void> {
   await rm(join(bundleRoot, BUILD_KEY_FILE), { force: true });
 }
 
-export async function recordBundleBuild(bundleRoot: string, key: BundleBuildKey): Promise<void> {
-  await writeFile(join(bundleRoot, BUILD_KEY_FILE), buildKeyText(key));
+export async function recordBundleBuild(
+  bundleRoot: string,
+  lods: ReadonlyArray<string>,
+  key: BundleBuildKey,
+): Promise<void> {
+  await Promise.all(
+    lods.map((lod) =>
+      copyFile(join(bundleRoot, lod, MANIFEST_FILE), keyedManifest(bundleRoot, lod, key)),
+    ),
+  );
+  await writeFileAtomically(join(bundleRoot, BUILD_KEY_FILE), buildKeyText(key));
 }

@@ -1,43 +1,33 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::connect::{FaceSection, Gender, SnapShape};
-use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
+use brick_solid::lattice::{AxisPose, LatticeReceptor};
 
 use crate::frame::Request;
+use crate::wire;
+use brick_connect::{constants, FaceSection, Gender, SnapShape};
 
-const INSTANCE_PARTS: &str = "faceParts";
-const PART_STARTS: &str = "faceStarts";
-const SIXTEENTHS: &str = "faceSixteenths";
-const DIRECTIONS: &str = "faceDirections";
-const GENDERS: &str = "faceGenders";
-const CAPS: &str = "faceCaps";
-const SLIDES: &str = "faceSlides";
-const GROUPS: &str = "faceGroups";
-const SECTION_STARTS: &str = "faceSectionStarts";
-const SECTION_CODES: &str = "faceSectionCodes";
-const SECTION_SIZES: &str = "faceSectionSizes";
-const SECTION_LENGTHS: &str = "faceSectionLengths";
-const SEGMENTS: [&str; 12] = [
-    INSTANCE_PARTS,
-    PART_STARTS,
-    SIXTEENTHS,
-    DIRECTIONS,
-    GENDERS,
-    CAPS,
-    SLIDES,
-    GROUPS,
-    SECTION_STARTS,
-    SECTION_CODES,
-    SECTION_SIZES,
-    SECTION_LENGTHS,
-];
+const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;
+const PART_STARTS: &str = wire::face_segment::PART_STARTS;
+const SIXTEENTHS: &str = wire::face_segment::SIXTEENTHS;
+const DIRECTIONS: &str = wire::face_segment::DIRECTIONS;
+const GENDERS: &str = wire::face_segment::GENDERS;
+const CAPS: &str = wire::face_segment::CAPS;
+const SLIDES: &str = wire::face_segment::SLIDES;
+const GROUPS: &str = wire::face_segment::GROUPS;
+const SECTION_STARTS: &str = wire::face_segment::SECTION_STARTS;
+const SECTION_CODES: &str = wire::face_segment::SECTION_CODES;
+const SECTION_SIZES: &str = wire::face_segment::SECTION_SIZES;
+const SECTION_LENGTHS: &str = wire::face_segment::SECTION_LENGTHS;
+const PIECES: &str = wire::face_segment::PIECES;
+const SEGMENTS: [&str; 13] = wire::face_segment::ALL;
+const HALF_WORD_BYTES: usize = 2;
 const WORD_BYTES: usize = 4;
 const DOUBLE_BYTES: usize = 8;
 const COORDINATES: usize = 3;
-const DIRECTION_CODES: u8 = 6;
-const MALE: u8 = 0;
-const FEMALE: u8 = 1;
+const DIRECTION_CODES: u8 = constants::axis::ALL.len() as u8;
+const MALE: u8 = constants::gender::MALE;
+const FEMALE: u8 = constants::gender::FEMALE;
 
 pub struct DrawnFaces {
     instance_parts: Vec<usize>,
@@ -102,6 +92,7 @@ struct Columns<'a> {
     codes: &'a [u8],
     sizes: Vec<f64>,
     lengths: Vec<f64>,
+    pieces: Vec<u16>,
 }
 
 impl<'a> Columns<'a> {
@@ -121,6 +112,10 @@ impl<'a> Columns<'a> {
             codes: request.segment(SECTION_CODES)?,
             sizes: doubles(SECTION_SIZES, request.segment(SECTION_SIZES)?)?,
             lengths: doubles(SECTION_LENGTHS, request.segment(SECTION_LENGTHS)?)?,
+            pieces: chunks::<HALF_WORD_BYTES>(PIECES, request.segment(PIECES)?)?
+                .into_iter()
+                .map(u16::from_le_bytes)
+                .collect(),
         };
         let faces = columns.directions.len();
         let sections = columns.codes.len();
@@ -133,6 +128,7 @@ impl<'a> Columns<'a> {
         one_each(GENDERS, columns.genders.len(), faces, "faces")?;
         one_each(CAPS, columns.caps.len(), faces, "faces")?;
         one_each(SLIDES, columns.slides.len(), faces, "faces")?;
+        one_each(PIECES, columns.pieces.len(), faces, "faces")?;
         one_each(GROUPS, columns.groups.len(), faces, "faces")?;
         one_each(
             SECTION_SIZES,
@@ -165,11 +161,18 @@ impl<'a> Columns<'a> {
         let gender = match self.genders[at] {
             MALE => Gender::Male,
             FEMALE => Gender::Female,
-            other => return Err(format!("face {at} has gender {other}, not 0 or 1")),
+            other => {
+                return Err(format!(
+                    "face {at} has gender {other}, not {MALE} or {FEMALE}"
+                ))
+            }
         };
         let direction = self.directions[at];
         if direction >= DIRECTION_CODES {
-            return Err(format!("face {at} has direction {direction}, not 0 to 5"));
+            return Err(format!(
+                "face {at} has direction {direction}, not 0 to {}",
+                DIRECTION_CODES - 1
+            ));
         }
         let slide = match self.slides[at] {
             0 => false,
@@ -201,6 +204,7 @@ impl<'a> Columns<'a> {
             slide,
             group,
             sections,
+            piece: self.pieces[at],
         })
     }
 }

@@ -1,3 +1,3 @@
-import { generatedInputsPreset } from "@brr/config/vitest-preset";
+import { nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
 
-export default generatedInputsPreset(["bundle"]);
+export default nodeProjectsWithAllocation("domain");

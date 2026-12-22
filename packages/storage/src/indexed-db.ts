@@ -35,6 +35,34 @@ function upgradedStore(request: IDBOpenDBRequest, store: StoreSpec): IDBObjectSt
     : db.createObjectStore(store.name, { keyPath: store.keyPath });
 }
 
+function upgradeBlockedText(name: string): string {
+  return `another tab of the editor still has ${name} open from an older version, so this one can't update it. Close the editor's other tabs and reload`;
+}
+
+function upgradeStores(request: IDBOpenDBRequest, stores: ReadonlyArray<StoreSpec>): void {
+  for (const store of stores) {
+    const upgraded = upgradedStore(request, store);
+    for (const keyPath of store.indexes ?? []) {
+      if (!upgraded.indexNames.contains(keyPath)) upgraded.createIndex(keyPath, keyPath);
+    }
+  }
+}
+
+function settledOpen(request: IDBOpenDBRequest, name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    let refused = false;
+    request.addEventListener("blocked", () => {
+      refused = true;
+      reject(new Error(upgradeBlockedText(name)));
+    });
+    request.addEventListener("success", () => {
+      if (refused) request.result.close();
+      else resolve(request.result);
+    });
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
 export function openDatabase(
   factory: IDBFactory,
   name: string,
@@ -42,20 +70,35 @@ export function openDatabase(
   version = 1,
 ): Promise<IDBDatabase> {
   const request = factory.open(name, version);
-  request.addEventListener("upgradeneeded", () => {
-    for (const store of stores) {
-      const upgraded = upgradedStore(request, store);
-      for (const keyPath of store.indexes ?? []) {
-        if (!upgraded.indexNames.contains(keyPath)) upgraded.createIndex(keyPath, keyPath);
-      }
-    }
+  request.addEventListener("upgradeneeded", () => upgradeStores(request, stores));
+  return settledOpen(request, name);
+}
+
+export async function openExistingDatabase(
+  factory: IDBFactory,
+  name: string,
+  stores: ReadonlyArray<StoreSpec>,
+  version: number,
+): Promise<IDBDatabase | null> {
+  const request = factory.open(name, version);
+  let missing = false;
+  request.addEventListener("upgradeneeded", (event) => {
+    missing = event.oldVersion === 0;
+    if (missing) request.transaction?.abort();
+    else upgradeStores(request, stores);
   });
-  return requestResult(request);
+  try {
+    return await settledOpen(request, name);
+  } catch (error) {
+    if (missing) return null;
+    throw error;
+  }
 }
 
 export function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
+    request.addEventListener("blocked", () => resolve());
     request.addEventListener("success", () => resolve());
     request.addEventListener("error", () => reject(request.error));
   });

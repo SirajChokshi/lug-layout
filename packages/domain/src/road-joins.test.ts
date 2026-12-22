@@ -7,7 +7,6 @@ import {
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
-  RoadNetwork,
   placedCells,
   roadwayCells,
   type RoadEdgeSegment,
@@ -17,7 +16,13 @@ import {
   type RoadSurface,
 } from "./road-joins.ts";
 import { RoadFit } from "./road-fit.ts";
-import { NOTHING_BESIDE, RoadMeeting, type RoadSurroundings } from "./road-meeting.ts";
+import { RoadMeeting } from "./road-meeting.ts";
+import {
+  BlockBeside,
+  RoadNetwork,
+  SwitchedBlock,
+  type BlockSurroundings,
+} from "./kernel-roads.test-support.ts";
 
 interface MeasuredGeometry {
   readonly roadStudZones: ReadonlyArray<{
@@ -1228,34 +1233,12 @@ function partnersOf(meeting: RoadMeeting): ReadonlyArray<PartnerFacts> {
 function meetingOf(
   placed: ReadonlyArray<RoadPlacement>,
   candidate: RoadPlacement,
-  surroundings: RoadSurroundings | null = null,
+  surroundings: BlockSurroundings | null = null,
 ): ReadonlyArray<PartnerFacts> {
   return partnersOf(new RoadNetwork(placed).describe(candidate, surroundings, new RoadMeeting()));
 }
 
 const NOTHING_MET = { continues: 0, level: 0, mismatched: 0, ends: 0, stepped: 0, stepLdu: null };
-
-class BlockBeside implements RoadSurroundings {
-  constructor(
-    private readonly id: number,
-    private readonly cells: { minX: number; minZ: number; maxX: number; maxZ: number },
-    private readonly topLdu: number,
-  ) {}
-
-  besideAt(
-    cellX: number,
-    cellZ: number,
-    fromX: number,
-    fromZ: number,
-    topSixteenths: Float64Array,
-  ): number {
-    const { minX, minZ, maxX, maxZ } = this.cells;
-    const holds = (x: number, z: number) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
-    if (!holds(cellX, cellZ) || holds(fromX, fromZ)) return NOTHING_BESIDE;
-    topSixteenths[0] = this.topLdu * SIXTEENTHS;
-    return this.id;
-  }
-}
 
 describe("what a held road piece meets", () => {
   const sixStud = roadBaseplate("44336");
@@ -1370,24 +1353,6 @@ function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlace
 
 function total(partners: ReadonlyArray<PartnerFacts>, key: keyof Omit<PartnerFacts, "stepLdu">) {
   return partners.reduce((sum, partner) => sum + partner[key], 0);
-}
-
-class SwitchedBlock implements RoadSurroundings {
-  placed = false;
-
-  constructor(private readonly block: BlockBeside) {}
-
-  besideAt(
-    cellX: number,
-    cellZ: number,
-    fromX: number,
-    fromZ: number,
-    topSixteenths: Float64Array,
-  ): number {
-    return this.placed
-      ? this.block.besideAt(cellX, cellZ, fromX, fromZ, topSixteenths)
-      : NOTHING_BESIDE;
-  }
 }
 
 describe("road edges beside placements outside the road network", () => {

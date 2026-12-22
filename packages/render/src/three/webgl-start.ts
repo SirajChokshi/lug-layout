@@ -1,5 +1,5 @@
 export const WEBGL_START_ATTEMPTS = 5;
-export const WEBGL_START_RETRY_MS = 250;
+const WEBGL_START_RETRY_MS = 250;
 
 interface Startable {
   init(): Promise<unknown>;

@@ -4,19 +4,36 @@ export {
   CHUNK_STUDS,
   MM_PER_STUD,
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  STUD_SIXTEENTHS,
   lduFromMm,
   mmFromLdu,
 } from "./units.ts";
 export { isRot90, rot90Cos, rot90Sin, type Rot90 } from "./rot90.ts";
-export { LATTICE_LIMITS, isLatticePose } from "./lattice.ts";
-export { zeta16FloorStuds, type FloorStuds } from "./zeta16-floor.ts";
+export {
+  LATTICE_LIMITS,
+  isLatticePose,
+  isPlacementLdu,
+  isPlacementPose,
+  isStudLatticeLdu,
+  offStudLatticeLdu,
+} from "./lattice.ts";
+export { zeta16FloorStuds } from "./zeta16-floor.ts";
 export { zeta16ImaginarySign, zeta16RealSign, type Sign } from "./zeta16-sign.ts";
-export { assertChunkInRange, chunkKey, chunkOf } from "./chunk-key.ts";
+export {
+  assertChunkInRange,
+  chunkKey,
+  chunkOf,
+  chunkOfAt,
+  chunkXOfKey,
+  chunkZOfKey,
+} from "./chunk-key.ts";
 export { planeHypot, planeHypotInto } from "./plane-hypot.ts";
 export {
   addZeta16,
+  coefficientStudsInto,
   conjugateZeta16,
   multiplyZeta16,
   normalizeHeading16,
@@ -24,10 +41,14 @@ export {
   subtractZeta16,
   zeta16,
   ZETA16_COEFFICIENT_COUNT,
+  ZETA16_EXACT_NUMBER_BOUND,
   ZETA16_ORDER,
   ZETA16_ZERO,
+  writeZeta16NumberStuds,
+  writeZeta16Numbers,
   zeta16Equals,
   zeta16Direction,
+  zeta16StudsInto,
   zeta16ToStuds,
   type PlaneStuds,
   type Zeta16,
@@ -46,33 +67,33 @@ export {
   type Pose16,
 } from "./pose16.ts";
 export {
+  admitsPlacementPose,
+  exactPose,
+  exactPoseLaid,
+  exactPoseLattice,
+  laidExactPose,
+  latticeExactPose,
+  type ExactPose,
+  type LatticePlacementPose,
+} from "./exact-pose.ts";
+export {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
-  COEFFICIENT_BOUND,
   certifiedZeta16,
-  findZeta16Representation,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   UNROUNDED_TOLERANCE_LDU,
   ZETA16_STEP_RADIANS,
-  type FieldRepresentation,
 } from "./cyclotomic.ts";
 export {
-  addExactDecimal,
   compareExactDecimal,
   EXACT_DECIMAL_ZERO,
-  exactDecimalEquals,
-  exactDecimal,
   formatExactDecimal,
   isCanonicalExactDecimalText,
-  multiplyExactDecimal,
   parseExactDecimal,
   subtractExactDecimal,
-  type ExactDecimal,
-  type ExactDecimalText,
 } from "./exact-decimal.ts";
 export {
   addExactRational,
-  ceilExactRational,
   compareExactRational,
   divideExactRational,
   exactRational,

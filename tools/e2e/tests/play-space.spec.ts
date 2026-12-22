@@ -9,7 +9,7 @@ const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
 
-test("in Play, Space stops a user's own train after a mouse click on Follow, still toggles a Follow reached by Tab, and on the Throttle still stops the train", async ({
+test("in Play, Space stops a user's own train without pressing the camera button a mouse click focused, still presses a camera button reached by Tab, and on the Throttle still stops the train", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -30,33 +30,50 @@ test("in Play, Space stops a user's own train after a mouse click on Follow, sti
   await editor.startPlay();
   const panel = page.locator("section.play-panel");
   const speed = async () => Number(await panel.getAttribute("data-speed"));
-  const follow = page.locator(".play-follow input");
+  const camera = (mode: string) => page.locator(`.play-camera [data-camera="${mode}"]`);
+  const chosenCamera = () =>
+    page.locator('.play-camera [aria-pressed="true"]').getAttribute("data-camera");
   const throttle = page.locator(".play-throttle input");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await page.keyboard.press("]");
   await expect.poll(speed).toBeGreaterThan(0);
 
-  await follow.click();
-  const clicked = await follow.isChecked();
+  await camera("free").click();
+  const clicked = await chosenCamera();
+  await camera("chase").dispatchEvent("click");
+  const switched = await chosenCamera();
+  const focusStayedOnClicked = await camera("free").evaluate(
+    (button) => button === document.activeElement,
+  );
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
-  const afterMouseSpace = await follow.isChecked();
+  const afterMouseSpace = await chosenCamera();
 
   await page.keyboard.press("]");
   await expect.poll(speed).toBeGreaterThan(0);
-  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
-  await expect(follow).toBeFocused();
-  const beforeTabSpace = await follow.isChecked();
+  await expect(camera("follow")).toBeFocused();
   await page.keyboard.press(" ");
-  const afterTabSpace = await follow.isChecked();
+  const afterTabSpace = await chosenCamera();
   const stillMoving = await speed();
 
   await throttle.focus();
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
 
-  expect({ afterMouseSpace, afterTabSpace, moving: stillMoving > 0 }).toEqual({
-    afterMouseSpace: clicked,
-    afterTabSpace: !beforeTabSpace,
+  expect({
+    clicked,
+    switched,
+    focusStayedOnClicked,
+    afterMouseSpace,
+    afterTabSpace,
+    moving: stillMoving > 0,
+  }).toEqual({
+    clicked: "free",
+    switched: "chase",
+    focusStayedOnClicked: true,
+    afterMouseSpace: "chase",
+    afterTabSpace: "follow",
     moving: true,
   });
   await expect(throttle).toHaveValue("0");

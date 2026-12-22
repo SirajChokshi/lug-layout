@@ -3,10 +3,11 @@ import {
   CUE_JOINED_SRGB,
   CUE_MISMATCH_SRGB,
   CUE_OPEN_SRGB,
+  CUE_RAMP_SRGB,
 } from "../design-tokens.ts";
 import type { MarkerKind } from "../scene-backend.ts";
 
-export type EdgeStroke = "solid" | "dashed" | "dotted" | "dash-dot";
+export type EdgeStroke = "solid" | "dashed" | "dotted" | "dash-dot" | "paired";
 
 export interface StrokeRhythm {
   readonly periodLdu: number;
@@ -22,6 +23,7 @@ export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
   open: CUE_OPEN_SRGB,
   flush: CUE_FLUSH_SRGB,
   mismatch: CUE_MISMATCH_SRGB,
+  ramp: CUE_RAMP_SRGB,
 };
 
 export const EDGE_STROKES: Readonly<Record<MarkerKind, EdgeStroke>> = {
@@ -29,6 +31,7 @@ export const EDGE_STROKES: Readonly<Record<MarkerKind, EdgeStroke>> = {
   open: "dashed",
   flush: "dash-dot",
   mismatch: "dotted",
+  ramp: "paired",
 };
 
 const SOLID_PERIOD_LDU = 1;
@@ -40,6 +43,10 @@ const DASH_DOT_PERIOD_LDU = 48;
 const DASH_DOT_DASH_LDU = 24;
 const DASH_DOT_DOT_FROM_LDU = 32;
 const DASH_DOT_DOT_TO_LDU = 36;
+const PAIRED_PERIOD_LDU = 40;
+const PAIRED_DASH_LDU = 10;
+const PAIRED_SECOND_FROM_LDU = 16;
+const PAIRED_SECOND_TO_LDU = 26;
 
 function oneSegment(periodLdu: number, onLdu: number): StrokeRhythm {
   return { periodLdu, onLdu, secondFromLdu: periodLdu, secondToLdu: periodLdu };
@@ -54,6 +61,12 @@ export const STROKE_RHYTHMS: Readonly<Record<EdgeStroke, StrokeRhythm>> = {
     onLdu: DASH_DOT_DASH_LDU,
     secondFromLdu: DASH_DOT_DOT_FROM_LDU,
     secondToLdu: DASH_DOT_DOT_TO_LDU,
+  },
+  paired: {
+    periodLdu: PAIRED_PERIOD_LDU,
+    onLdu: PAIRED_DASH_LDU,
+    secondFromLdu: PAIRED_SECOND_FROM_LDU,
+    secondToLdu: PAIRED_SECOND_TO_LDU,
   },
 };
 

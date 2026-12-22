@@ -18,10 +18,15 @@ import { TRACK_END_HEAD_SHAPES, TrackEndArrows, type TrackEndScale } from "./tra
 
 const POST = TRACK_END_HEAD_SHAPES.length;
 const KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
-const ownSize: TrackEndScale = () => 1;
+const ownSize: TrackEndScale = (_marker, out) => {
+  out[0] = 1;
+};
 const SCALE_STEP = 0.37;
 const SCALE_STEPS = 7;
-const scaledByX: TrackEndScale = ({ xLdu }) => 1 + (Math.abs(xLdu) % SCALE_STEPS) * SCALE_STEP;
+const scaleByX = (xLdu: number): number => 1 + (Math.abs(xLdu) % SCALE_STEPS) * SCALE_STEP;
+const scaledByX: TrackEndScale = ({ xLdu }, out) => {
+  out[0] = scaleByX(xLdu);
+};
 const ARROW_COLORS_SRGB: Readonly<Record<TrackEndKind, number>> = {
   open: 0xffb000,
   gap: 0xe0202a,
@@ -36,7 +41,7 @@ function marker(
   kind: TrackEndKind = "open",
   yLdu = 16,
 ): TrackEndMarker {
-  return { xLdu, yLdu, zLdu, headingRadians, kind };
+  return { xLdu, yLdu, zLdu, headingRadians, kind, widthLdu: null };
 }
 
 function withMarkers(
@@ -151,7 +156,7 @@ function posedLikeMeshesInGroups(arrow: TrackEndMarker, originX: number, originZ
   group.matrixAutoUpdate = false;
   group.position.set(arrow.xLdu - originX, arrow.yLdu, arrow.zLdu - originZ);
   group.rotation.set(0, -arrow.headingRadians, 0);
-  group.scale.setScalar(scaledByX(arrow));
+  group.scale.setScalar(scaleByX(arrow.xLdu));
   group.updateMatrix();
   const head = new Mesh();
   group.add(head);

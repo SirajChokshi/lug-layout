@@ -1,5 +1,10 @@
 import type { IPartBundleLoader } from "@brr/catalog";
-import { realElementsOf, type Crosswalk, type RealElements } from "@brr/domain";
+import {
+  RealElementStandIns,
+  realElementsOf,
+  type Crosswalk,
+  type RealElements,
+} from "@brr/domain";
 import { ElementExistence, type BundleLod } from "@brr/schema/bundle";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { errorText } from "./error-text.ts";
@@ -17,19 +22,26 @@ export type RealElementsView =
 interface CheckTables {
   readonly crosswalk: Crosswalk;
   readonly existence: ElementExistence;
+  readonly standIns: RealElementStandIns;
 }
 
-export const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
+const NO_STAND_INS = new RealElementStandIns([]);
+
+const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
 
 export class RealElementsCheck {
-  private readonly loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">;
+  private readonly loader: Pick<
+    IPartBundleLoader,
+    "loadCrosswalk" | "loadElementExistence" | "loadIndex"
+  >;
   private readonly catalog: Pick<IPlaceableCatalog, "parts" | "colors">;
   private readonly lod: BundleLod;
   private tables: Promise<CheckTables | null> | null = null;
+  private loaded: CheckTables | null = null;
   private readonly results = new WeakMap<Placeable, RealElements>();
 
   constructor(
-    loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">,
+    loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence" | "loadIndex">,
     catalog: Pick<IPlaceableCatalog, "parts" | "colors">,
     lod: BundleLod,
   ) {
@@ -48,6 +60,22 @@ export class RealElementsCheck {
     if (tables === null) return { kind: "unchecked", reason: NO_EXISTENCE_TABLE };
     const result = this.resultOf(placeable, tables);
     return { kind: "checked", result, colorNames: this.colorNamesOf(result) };
+  }
+
+  async load(): Promise<boolean> {
+    return (await this.loadTables()) !== null;
+  }
+
+  checked(placeable: Placeable): RealElements | null {
+    return this.loaded === null ? null : this.resultOf(placeable, this.loaded);
+  }
+
+  standIns(): RealElementStandIns {
+    return this.loaded?.standIns ?? NO_STAND_INS;
+  }
+
+  colorName(code: number): string | null {
+    return this.catalog.colors().nameOfCode(code);
   }
 
   private resultOf(placeable: Placeable, tables: CheckTables): RealElements {
@@ -78,9 +106,18 @@ export class RealElementsCheck {
     const loading = Promise.all([
       this.loader.loadCrosswalk(this.lod),
       this.loader.loadElementExistence(this.lod),
-    ]).then(([crosswalk, file]) =>
-      file === null ? null : { crosswalk, existence: new ElementExistence(file) },
-    );
+      this.loader.loadIndex(this.lod),
+    ]).then(([crosswalk, file, index]) => {
+      this.loaded =
+        file === null
+          ? null
+          : {
+              crosswalk,
+              existence: new ElementExistence(file),
+              standIns: new RealElementStandIns(index.realElementStandIns ?? []),
+            };
+      return this.loaded;
+    });
     this.tables = loading;
     loading.catch(() => {
       if (this.tables === loading) this.tables = null;

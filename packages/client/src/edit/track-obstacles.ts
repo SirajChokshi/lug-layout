@@ -1,19 +1,29 @@
 import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
+import type { Subject } from "@brr/schema/outcome";
+import { modelSubject, sameSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import { BOX_FLOATS } from "./local-box.ts";
-import { posedBox, posedPartBoxes, posedSeatsStudAt, type PlacedModel } from "./placed-chunks.ts";
+import {
+  posedBox,
+  posedPartBoxes,
+  posedStudAt,
+  writeFlatTopsAt,
+  type PlacedModel,
+  type StudSet,
+} from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
 
 const CELL_KEY_STRIDE = 2 ** 26;
 const CELL_KEY_OFFSET = 2 ** 25;
 const HALF_STUD_LDU = STUD_LDU / 2;
 const SEATED_TOP = 1;
-const NO_MODELS: ReadonlyArray<SupportModel> = [];
+export const NO_SEAT_OWNER = -1;
 export const OBSTACLE_RECT_FLOATS = 4;
 
 export type SupportModel = Pick<
   PlacedModel,
-  "placeable" | "box" | "seatsStudAt" | "worldPartBoxes"
->;
+  "placeable" | "box" | "studAt" | "flatTopsAt" | "worldPartBoxes"
+> &
+  Partial<Pick<PlacedModel, "handle">>;
 
 export function supportModelAt(
   placeable: Placeable,
@@ -25,17 +35,19 @@ export function supportModelAt(
   return {
     placeable,
     box: posedBox(placeable.box, x, z, yLdu, rot),
-    seatsStudAt: (cellX, cellZ, baseLdu) =>
-      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
+    studAt: (cellX, cellZ, baseLdu, studs) =>
+      posedStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, studs),
+    flatTopsAt: (baseLdu, out) => writeFlatTopsAt(placeable, x, z, rot, yLdu, baseLdu, out),
     worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
   };
 }
 
 export interface StudSeats {
   has(cellKey: number): boolean;
+  hasTop?(cellKey: number): boolean;
 }
 
-export type ObstacleKind = "solid" | "unseated";
+type ObstacleKind = "solid" | "unseated";
 
 export interface TrackObstacles {
   readonly rects: Float64Array;
@@ -43,8 +55,10 @@ export interface TrackObstacles {
   readonly unseated: Uint8Array;
   readonly outlines: ReadonlyArray<Float64Array>;
   readonly outlineOwners: Int32Array;
-  readonly labels: ReadonlyArray<string>;
+  readonly blockers: ReadonlyArray<Subject>;
   readonly seats: StudSeats;
+  readonly flatTops: Float64Array;
+  readonly flatTopOwners: Int32Array;
 }
 
 export const NO_TRACK_OBSTACLES: TrackObstacles = {
@@ -53,11 +67,13 @@ export const NO_TRACK_OBSTACLES: TrackObstacles = {
   unseated: new Uint8Array(0),
   outlines: [],
   outlineOwners: new Int32Array(0),
-  labels: [],
+  blockers: [],
   seats: new Set(),
+  flatTops: new Float64Array(0),
+  flatTopOwners: new Int32Array(0),
 };
 
-export interface SolidOutline {
+interface SolidOutline {
   readonly outline: Float64Array;
   readonly label: string;
 }
@@ -76,22 +92,8 @@ export function sameNumbers(a: ArrayLike<number>, b: ArrayLike<number>): boolean
   return true;
 }
 
-function sameOutlineList(a: ReadonlyArray<Float64Array>, b: ReadonlyArray<Float64Array>): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const outline = a[i];
-    const other = b[i];
-    if (!outline || !other || !sameNumbers(outline, other)) return false;
-  }
-  return true;
-}
-
-function sameLabels(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
+function sameList<T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>, same: (x: T, y: T) => boolean) {
+  return a.length === b.length && a.every((x, i) => i in b && same(x, b[i] as T));
 }
 
 export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
@@ -100,23 +102,25 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
     sameNumbers(a.owners, b.owners) &&
     sameNumbers(a.unseated, b.unseated) &&
     sameNumbers(a.outlineOwners, b.outlineOwners) &&
-    sameOutlineList(a.outlines, b.outlines) &&
-    sameLabels(a.labels, b.labels) &&
-    sameSeats(a.seats, b.seats)
+    sameList(a.outlines, b.outlines, sameNumbers) &&
+    sameList(a.blockers, b.blockers, sameSubject) &&
+    sameSeats(a.seats, b.seats) &&
+    sameNumbers(a.flatTops, b.flatTops) &&
+    sameNumbers(a.flatTopOwners, b.flatTopOwners)
   );
 }
 
-export function withOutlines(
+function withOutlines(
   obstacles: TrackObstacles,
   solids: ReadonlyArray<SolidOutline>,
 ): TrackObstacles {
   if (solids.length === 0) return obstacles;
-  const base = obstacles.labels.length;
+  const base = obstacles.blockers.length;
   return {
     ...obstacles,
     outlines: [...obstacles.outlines, ...solids.map((solid) => solid.outline)],
     outlineOwners: Int32Array.from([...obstacles.outlineOwners, ...solids.map((_, k) => base + k)]),
-    labels: [...obstacles.labels, ...solids.map((solid) => solid.label)],
+    blockers: [...obstacles.blockers, ...solids.map((solid) => trainSubject(solid.label))],
   };
 }
 
@@ -124,40 +128,57 @@ export function cellKey(cellX: number, cellZ: number): number {
   return (cellX + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_OFFSET);
 }
 
+interface SeatingModel {
+  readonly model: SupportModel;
+  readonly owner: number;
+}
+
+const NO_SEATING: ReadonlyArray<SeatingModel> = [];
+
 class LayoutSeats implements StudSeats {
-  private readonly byChunk = new Map<number, SupportModel[]>();
+  private readonly byChunk = new Map<number, SeatingModel[]>();
   private readonly models: SupportModel[] = [];
 
   constructor(
     models: ReadonlyArray<SupportModel>,
     private readonly baseLdu: number,
+    owners: ReadonlyArray<number> | null,
   ) {
-    for (const model of models) {
+    models.forEach((model, index) => {
       const { box } = model;
-      if (box.minY > baseLdu || box.maxY < baseLdu) continue;
+      if (box.minY > baseLdu || box.maxY < baseLdu) return;
       this.models.push(model);
+      const seating = { model, owner: owners?.[index] ?? index };
       for (let cz = chunkOf(box.minZ); cz <= chunkOf(box.maxZ); cz++) {
         for (let cx = chunkOf(box.minX); cx <= chunkOf(box.maxX); cx++) {
           const key = chunkKey(cx, cz);
           const inChunk = this.byChunk.get(key);
-          if (inChunk) inChunk.push(model);
-          else this.byChunk.set(key, [model]);
+          if (inChunk) inChunk.push(seating);
+          else this.byChunk.set(key, [seating]);
         }
       }
-    }
+    });
   }
 
   has(key: number): boolean {
+    return this.ownerAt(key) !== NO_SEAT_OWNER;
+  }
+
+  hasTop(key: number): boolean {
+    return this.ownerAt(key, "tops") !== NO_SEAT_OWNER;
+  }
+
+  ownerAt(key: number, studs: StudSet = "seats"): number {
     const cellX = Math.floor(key / CELL_KEY_STRIDE) - CELL_KEY_OFFSET;
     const cellZ = key - (cellX + CELL_KEY_OFFSET) * CELL_KEY_STRIDE - CELL_KEY_OFFSET;
     const chunk = chunkKey(
       chunkOf(cellX * STUD_LDU + HALF_STUD_LDU),
       chunkOf(cellZ * STUD_LDU + HALF_STUD_LDU),
     );
-    for (const model of this.byChunk.get(chunk) ?? NO_MODELS) {
-      if (model.seatsStudAt(cellX, cellZ, this.baseLdu)) return true;
+    for (const { model, owner } of this.byChunk.get(chunk) ?? NO_SEATING) {
+      if (model.studAt(cellX, cellZ, this.baseLdu, studs)) return owner;
     }
-    return false;
+    return NO_SEAT_OWNER;
   }
 
   sameAs(other: LayoutSeats): boolean {
@@ -169,8 +190,16 @@ class LayoutSeats implements StudSeats {
   }
 }
 
-export function studSeats(models: ReadonlyArray<SupportModel>, baseLdu: number): StudSeats {
-  return new LayoutSeats(models, baseLdu);
+export function studSeats(
+  models: ReadonlyArray<SupportModel>,
+  baseLdu: number,
+  owners: ReadonlyArray<number> | null = null,
+): StudSeats {
+  return new LayoutSeats(models, baseLdu, owners);
+}
+
+export function seatOwner(seats: StudSeats, key: number): number {
+  return seats instanceof LayoutSeats ? seats.ownerAt(key) : NO_SEAT_OWNER;
 }
 
 export function sameSeats(a: StudSeats, b: StudSeats): boolean {
@@ -193,7 +222,12 @@ class ObstacleList {
     this.owners[kind].push(owner);
   }
 
-  obstacles(labels: ReadonlyArray<string>, seats: StudSeats): TrackObstacles {
+  obstacles(
+    blockers: ReadonlyArray<Subject>,
+    seats: StudSeats,
+    flatTops: ReadonlyArray<number> = [],
+    flatTopOwners: ReadonlyArray<number> = [],
+  ): TrackObstacles {
     const { solid, unseated } = this.owners;
     return {
       rects: Float64Array.from([...this.rects.solid, ...this.rects.unseated]),
@@ -201,8 +235,10 @@ class ObstacleList {
       unseated: Uint8Array.from([...solid.map(() => 0), ...unseated.map(() => 1)]),
       outlines: [],
       outlineOwners: new Int32Array(0),
-      labels,
+      blockers,
       seats,
+      flatTops: Float64Array.from(flatTops),
+      flatTopOwners: Int32Array.from(flatTopOwners),
     };
   }
 
@@ -221,7 +257,8 @@ class ObstacleList {
     for (let cellZ = cellZ0; cellZ < cellZ1; cellZ++) {
       let runStart: number | null = null;
       for (let cellX = cellX0; cellX <= cellX1; cellX++) {
-        const unseated = cellX < cellX1 && !seats.has(cellKey(cellX, cellZ));
+        const key = cellKey(cellX, cellZ);
+        const unseated = cellX < cellX1 && !(seats.hasTop?.(key) ?? seats.has(key));
         if (unseated && runStart === null) runStart = cellX;
         if (!unseated && runStart !== null) {
           this.push(
@@ -283,13 +320,25 @@ export function obstaclesOver<M extends SupportModel>(
   reaching: Uint8Array,
 ): TrackObstacles {
   const [bottom, top] = trackRange;
-  const seats = studSeats(
-    models.filter((_, owner) => reaching[owner] === REACHES),
-    bottom,
-  );
-  const list = new ObstacleList();
+  const owners: number[] = [];
+  const reached: M[] = [];
   models.forEach((model, owner) => {
     if (reaching[owner] !== REACHES) return;
+    owners.push(owner);
+    reached.push(model);
+  });
+  const seats = studSeats(reached, bottom, owners);
+  const list = new ObstacleList();
+  const flatTops: number[] = [];
+  const flatTopOwners: number[] = [];
+  models.forEach((model, owner) => {
+    if (reaching[owner] !== REACHES) return;
+    if (model.box.maxY >= bottom && model.box.minY <= bottom) {
+      const before = flatTops.length;
+      model.flatTopsAt(bottom, flatTops);
+      for (let at = before; at < flatTops.length; at += OBSTACLE_RECT_FLOATS)
+        flatTopOwners.push(owner);
+    }
     const boxes = model.worldPartBoxes();
     const track = trackParts(model);
     const { seatedTops } = model.placeable;
@@ -308,10 +357,7 @@ export function obstaclesOver<M extends SupportModel>(
       }
     }
   });
-  return list.obstacles(
-    models.map((model) => model.placeable.label),
-    seats,
-  );
+  return list.obstacles(models.map(modelSubject), seats, flatTops, flatTopOwners);
 }
 
 export function withVacated(
@@ -320,7 +366,7 @@ export function withVacated(
   [bottom]: readonly [number, number],
 ): TrackObstacles {
   const list = new ObstacleList();
-  const base = obstacles.labels.length;
+  const base = obstacles.blockers.length;
   vacated.forEach((model, k) => {
     const boxes = model.worldPartBoxes();
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
@@ -342,7 +388,7 @@ export function withVacated(
     rects: Float64Array.from([...obstacles.rects, ...added.rects]),
     owners: Int32Array.from([...obstacles.owners, ...added.owners]),
     unseated: Uint8Array.from([...obstacles.unseated, ...added.unseated]),
-    labels: [...obstacles.labels, ...vacated.map((model) => model.placeable.label)],
+    blockers: [...obstacles.blockers, ...vacated.map(modelSubject)],
   };
 }
 

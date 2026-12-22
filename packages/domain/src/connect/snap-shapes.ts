@@ -1,13 +1,15 @@
-export const SECTION_ROUND = 0;
-export const SECTION_AXLE = 1;
-export const SECTION_SQUARE = 2;
-export const SECTION_FLARE_JOINS_PREVIOUS = 3;
-export const SECTION_FLARE_JOINS_NEXT = 4;
-export const SECTION_MALE_FINGER = 5;
-export const SECTION_FEMALE_FINGER = 6;
-export const FINGER_RADIUS_UNSTATED = 0;
-export const CAP_ROOT = 1;
-export const CAP_FAR = 2;
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+
+export const SECTION_ROUND = COMPILER_WIRE.section.round;
+export const SECTION_AXLE = COMPILER_WIRE.section.axle;
+export const SECTION_SQUARE = COMPILER_WIRE.section.square;
+export const SECTION_FLARE_JOINS_PREVIOUS = COMPILER_WIRE.section.flareJoinsPrevious;
+export const SECTION_FLARE_JOINS_NEXT = COMPILER_WIRE.section.flareJoinsNext;
+export const SECTION_MALE_FINGER = COMPILER_WIRE.section.maleFinger;
+export const SECTION_FEMALE_FINGER = COMPILER_WIRE.section.femaleFinger;
+export const FINGER_RADIUS_UNSTATED = COMPILER_WIRE.sectionSize.fingerRadiusUnstated;
+export const CAP_ROOT = COMPILER_WIRE.cap.root;
+export const CAP_FAR = COMPILER_WIRE.cap.far;
 export const NO_GROUP = "";
 const NO_GROUP_TOKEN = 0;
 const INITIAL_SHAPES = 16;

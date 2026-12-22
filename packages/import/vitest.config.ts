@@ -1,3 +1,3 @@
-import { generatedInputsPreset } from "@brr/config/vitest-preset";
+import { checkedNodePreset } from "@brr/config/vitest-preset";
 
-export default generatedInputsPreset(["bundle", "ldraw", "shadow-library"]);
+export default checkedNodePreset;

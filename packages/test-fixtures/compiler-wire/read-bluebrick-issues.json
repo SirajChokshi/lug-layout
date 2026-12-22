@@ -1,0 +1,142 @@
+{
+  "reply": {
+    "map": {
+      "issues": [
+        {"kind":"skippedLayer","layerType":"flex","position":0},
+        {"id":"52","kind":"duplicateGroup","layer":0},
+        {"group":1,"kind":"groupCycle","layer":0},
+        {"holder":"connection","id":"105","kind":"duplicateId"},
+        {"from":{"brick":0,"connection":1,"layer":0},"kind":"danglingLink","target":"999"},
+        {
+          "from": {"brick":1,"connection":1,"layer":0},
+          "kind": "unreciprocatedLink",
+          "to": {"brick":0,"connection":0,"layer":0}
+        },
+        {
+          "from": {"brick":3,"connection":1,"layer":0},
+          "kind": "unreciprocatedLink",
+          "to": {"brick":3,"connection":1,"layer":0}
+        },
+        {"end":"center","kind":"danglingAttachment","layer":1,"ruler":0,"target":"77"}
+      ],
+      "layers": [
+        {
+          "bricks": [
+            {
+              "activeConnection": 0,
+              "altitude": "0",
+              "area": {"height":"1","width":"1","x":"0","y":"0"},
+              "connections": [
+                {"id":"100","link":{"brick":1,"connection":0,"layer":0}},
+                {"id":"102","link":null}
+              ],
+              "group": 0,
+              "id": "10",
+              "orientation": "0",
+              "part": "3001.4"
+            },
+            {
+              "activeConnection": 0,
+              "altitude": "0",
+              "area": {"height":"1","width":"1","x":"0","y":"0"},
+              "connections": [
+                {"id":"101","link":{"brick":0,"connection":0,"layer":0}},
+                {"id":"103","link":null}
+              ],
+              "group": 1,
+              "id": "11",
+              "orientation": "0",
+              "part": "3001.4"
+            },
+            {
+              "activeConnection": 0,
+              "altitude": "0",
+              "area": {"height":"1","width":"1","x":"0","y":"0"},
+              "connections": [{"id":"104","link":null},{"id":"105","link":null}],
+              "group": 2,
+              "id": "12",
+              "orientation": "0",
+              "part": "3001.4"
+            },
+            {
+              "activeConnection": 0,
+              "altitude": "0",
+              "area": {"height":"1","width":"1","x":"0","y":"0"},
+              "connections": [{"id":"105","link":null},{"id":"106","link":null}],
+              "group": 3,
+              "id": "13",
+              "orientation": "0",
+              "part": "3001.4"
+            }
+          ],
+          "groups": [
+            {"id":"50","parent":1,"part":null},
+            {"id":"51","parent":null,"part":null},
+            {"id":"52","parent":null,"part":null},
+            {"id":"53","parent":null,"part":null}
+          ],
+          "hull": {"color":{"kind":"named","name":"Black"},"thickness":1,"visible":false},
+          "id": "1",
+          "kind": "brick",
+          "name": "b",
+          "opacity": 100,
+          "showElevation": false,
+          "visible": true
+        },
+        {
+          "groups": [],
+          "hull": {"color":{"kind":"named","name":"Black"},"thickness":1,"visible":false},
+          "id": "2",
+          "kind": "ruler",
+          "name": "r",
+          "opacity": 100,
+          "rulers": [
+            {
+              "area": {"height":"2","width":"2","x":"0","y":"0"},
+              "attachment": null,
+              "center": {"x":"1","y":"1"},
+              "color": {"kind":"named","name":"Black"},
+              "group": null,
+              "guideline": {
+                "color": {"kind":"named","name":"Black"},
+                "dashPattern": [],
+                "thickness": 1.0
+              },
+              "lineThickness": 1.0,
+              "measureColor": {"kind":"named","name":"Black"},
+              "measureFont": {
+                "bold": false,
+                "family": "Arial",
+                "italic": false,
+                "size": 8.0,
+                "strikeout": false,
+                "underline": false
+              },
+              "radius": "1",
+              "shape": "circular",
+              "showDistance": true,
+              "showUnit": true,
+              "unit": "ldu"
+            }
+          ],
+          "visible": true
+        }
+      ],
+      "properties": {
+        "author": "a",
+        "background": null,
+        "comment": "c",
+        "date": {"day":1,"month":2,"year":2003},
+        "event": "e",
+        "lug": "l"
+      },
+      "version": 9
+    },
+    "status": "read"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readBlueBrick"},
+    "segments": {"bbm":[0,3435]}
+  }
+}

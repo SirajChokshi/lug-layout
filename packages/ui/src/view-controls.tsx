@@ -1,22 +1,117 @@
-import type { CameraSnapshot, EditorSnapshot, IEditorCamera } from "@brr/client";
-import { useSyncExternalStore } from "react";
+import {
+  commandSpec,
+  type CameraSnapshot,
+  type IEditor,
+  type IEditorCamera,
+  type ScrollChoice,
+  type ShowcaseCommandId,
+} from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
+import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
+import { Menu, type MenuItem } from "./menu.tsx";
 
-export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
+function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
     (listener) => camera.subscribe(listener),
     () => camera.snapshot(),
   );
 }
 
-interface ViewControlsProps {
+const SCROLL_CHOICES: ReadonlyArray<{ readonly choice: ScrollChoice; readonly label: string }> = [
+  { choice: "auto", label: "Scroll: Auto" },
+  { choice: "zoom", label: "Scroll: Zoom" },
+  { choice: "pan", label: "Scroll: Pan" },
+];
+
+const ORBIT_KEY_PX = 52;
+
+const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-ORBIT_KEY_PX, 0],
+  ArrowRight: [ORBIT_KEY_PX, 0],
+  ArrowUp: [0, ORBIT_KEY_PX],
+  ArrowDown: [0, -ORBIT_KEY_PX],
+};
+
+function OrbitHandle({
+  camera,
+  disabled,
+  compact,
+}: {
   readonly camera: IEditorCamera;
-  readonly snapshot: EditorSnapshot;
+  readonly disabled: boolean;
   readonly compact: boolean;
+}) {
+  const last = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const onPointerDown = (event: PointerEvent<HTMLButtonElement>): void => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    last.current = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerMove = (event: PointerEvent<HTMLButtonElement>): void => {
+    const from = last.current;
+    if (!from || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    camera.orbit(event.clientX - from.x, event.clientY - from.y);
+    last.current = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerUp = (event: PointerEvent<HTMLButtonElement>): void => {
+    last.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    const step = ORBIT_KEYS[event.key];
+    if (!step) return;
+    event.preventDefault();
+    camera.orbit(step[0], step[1]);
+  };
+  return (
+    <button
+      type="button"
+      className="orbit-handle"
+      data-action="orbit"
+      disabled={disabled}
+      aria-label="Orbit the view: drag this, or use the arrow keys"
+      title="Drag to orbit. On the table: right-drag, or Alt and scroll."
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onKeyDown={onKeyDown}
+    >
+      <Icon name="rotate" />
+      {compact ? null : "Orbit"}
+    </button>
+  );
 }
 
-export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
+function zoomItem(
+  action: "zoom-in" | "zoom-out" | "fit-all" | "focus",
+  onSelect: () => void,
+  options: Pick<MenuItem, "separatorBefore" | "disabled"> = {},
+): MenuItem {
+  const { title } = commandSpec(action);
+  return { action, label: title, shortcut: shortcutText(action), onSelect, ...options };
+}
+
+interface ViewControlsProps {
+  readonly editor: IEditor;
+  readonly camera: IEditorCamera;
+  readonly snapshot: ShellSnapshot;
+  readonly compact: boolean;
+  readonly showcaseOn: boolean;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
+}
+
+export function ViewControls({
+  editor,
+  camera,
+  snapshot,
+  compact,
+  showcaseOn,
+  onShowcaseCommand,
+}: ViewControlsProps) {
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
@@ -44,6 +139,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           {compact ? "2D" : "2D plan"}
         </button>
       </div>
+      <OrbitHandle camera={camera} disabled={plan} compact={compact} />
       <button
         type="button"
         data-action="fit-all"
@@ -55,44 +151,58 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
       </button>
       <button
         type="button"
-        data-action="focus-selection"
-        disabled={selection === null}
-        title={`Frame the selection (${shortcutText("focus")})`}
-        onClick={() => {
-          if (selection) camera.focus(selection.box);
-        }}
+        data-action="toggle-shadows"
+        aria-pressed={snapshot.shadows}
+        disabled={plan}
+        title={snapshot.shadows ? "Hide shadows" : "Show shadows"}
+        onClick={() => editor.setShadows(!snapshot.shadows)}
       >
-        <Icon name="focus" />
-        Frame
+        <Icon name="shadows" />
+        <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
-      <div className="view-segment" role="group" aria-label="Zoom">
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title={`Zoom out (${shortcutText("zoom-out")})`}
-          onClick={() => camera.zoomStep(-1)}
-        >
-          <Icon name="zoom-out" />
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title={`Zoom in (${shortcutText("zoom-in")})`}
-          onClick={() => camera.zoomStep(1)}
-        >
-          <Icon name="zoom-in" />
-        </button>
-      </div>
-      <label className="view-scroll" title="Wheel and two-finger scroll">
-        <span className={compact ? "visually-hidden" : undefined}>Scroll</span>
-        <select
-          value={view.scroll}
-          onChange={(event) => camera.setScroll(event.target.value === "pan" ? "pan" : "zoom")}
-        >
-          <option value="zoom">Zoom</option>
-          <option value="pan">Pan</option>
-        </select>
-      </label>
+      <button
+        type="button"
+        data-action="toggle-showcase"
+        aria-pressed={showcaseOn}
+        disabled={snapshot.status !== "ready"}
+        title={`Showcase view: hide the editor and its overlays (${shortcutText("toggle-showcase")})`}
+        onClick={() => onShowcaseCommand("toggle-showcase")}
+      >
+        <Icon name="showcase" />
+        <span className={compact ? "visually-hidden" : undefined}>Showcase</span>
+      </button>
+      <Menu
+        label="Zoom"
+        trigger={{
+          title: "Zoom, fit and frame, and what scrolling does",
+          content: (
+            <>
+              <Icon name="zoom-in" />
+              <span className={compact ? "visually-hidden" : undefined}>Zoom</span>
+              <Icon name="chevron" />
+            </>
+          ),
+        }}
+        items={() => [
+          zoomItem("zoom-in", () => camera.zoomStep(1)),
+          zoomItem("zoom-out", () => camera.zoomStep(-1)),
+          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true }),
+          zoomItem(
+            "focus",
+            () => {
+              if (selection) camera.focus(selection.box);
+            },
+            { disabled: selection === null },
+          ),
+          ...SCROLL_CHOICES.map(({ choice, label }, index) => ({
+            action: `scroll-${choice}`,
+            label,
+            checked: view.scroll === choice,
+            separatorBefore: index === 0,
+            onSelect: () => camera.setScroll(choice),
+          })),
+        ]}
+      />
     </div>
   );
 }

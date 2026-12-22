@@ -1,158 +1,138 @@
-import { ShadowLibraryPin } from "@brr/schema/bundle";
-import { spawnSync } from "node:child_process";
-import { access, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { BundleLod, LibraryConnectorsPin, ShadowLibraryPin } from "@brr/schema/bundle";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { bundleBuildKey, bundleOutputs, isBundleBuiltFrom } from "./built-bundle.ts";
+import { BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
+import { untrackedBundleInputs } from "./bundle-key.ts";
 import {
-  bundleBuildKey,
-  bundleBuildState,
-  bundleOutputs,
-  type BundleBuildKey,
-  type BundleBuildState,
-} from "./built-bundle.ts";
+  catalogSourceDirectory,
+  hashProblems,
+  verifyModels,
+  type InputLock,
+} from "./fetch-ldraw.ts";
+import { LIBRARY_CONNECTORS_OUT, LIBRARY_CONNECTORS_PIN } from "./library-connectors/assemble.ts";
+import { libraryConnectorsPublication } from "./library-connectors/publish.ts";
+import { readFixtureModels, readPalette } from "./palette.ts";
 import {
   checkPinnedIndex,
   decodeJsonFile,
-  type PinnedIndexCheck,
   type Publication,
 } from "./publication/pinned-publication.ts";
-import { SHADOW_LIBRARY_PIN } from "./shadow-library/assemble.ts";
+import { SHADOW_LIBRARY_OUT, SHADOW_LIBRARY_PIN } from "./shadow-library/assemble.ts";
 import { shadowLibraryPublication } from "./shadow-library/publish.ts";
+import { STARTER_INPUTS_PIN, StarterInputsPin } from "./starter-inputs/starter-inputs.ts";
+import {
+  readThirdPartyTrack,
+  THIRD_PARTY_CACHE_DIRECTORY,
+  verifyAllThirdParty,
+} from "./third-party/third-party-sources.ts";
 
-export const GENERATED_INPUTS = [
-  "bundle",
-  "ldraw",
-  "ldraw-audit",
-  "shadow-library",
-  "shadow-source",
-  "library-connectors-extractor",
-] as const;
+type GeneratedInput =
+  | "bundle"
+  | "ldraw"
+  | "library-connectors"
+  | "shadow-library"
+  | "library-connectors-extractor";
 
-export type GeneratedInput = (typeof GENERATED_INPUTS)[number];
-
+const TOOL_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = join(TOOL_ROOT, "..", "..");
+const CACHE = join(REPO_ROOT, ".cache");
 const PIPELINE = "pnpm --filter @brr/asset-pipeline";
-const BUNDLE_COMMAND = `${PIPELINE} build`;
-const RESTORE_COMMAND = `${PIPELINE} restore-ldraw`;
-const SHADOW_LIBRARY_COMMAND = `${PIPELINE} shadow-library`;
-const EXTRACTOR_COMMAND = "cargo build --release -p brick-compile-cli --bin library-connectors";
-const LOCKFILE_DIGITS = 12;
 
-interface Roots {
-  readonly repo: string;
-  readonly tool: string;
-}
+const READS: Readonly<Record<string, ReadonlyArray<GeneratedInput>>> = {
+  "packages/domain": ["bundle"],
+  "packages/client": ["bundle", "ldraw", "library-connectors"],
+  "packages/import": ["bundle", "ldraw", "shadow-library"],
+  "packages/workers/import-worker": [
+    "bundle",
+    "ldraw",
+    "shadow-library",
+    "library-connectors-extractor",
+  ],
+};
 
-function isGeneratedInput(name: string): name is GeneratedInput {
-  return (GENERATED_INPUTS as ReadonlyArray<string>).includes(name);
-}
-
-export function generatedInputs(names: ReadonlyArray<string>): ReadonlyArray<GeneratedInput> {
-  const unknown = names.filter((name) => !isGeneratedInput(name));
-  if (unknown.length > 0) {
-    throw new Error(
-      `unknown generated inputs ${unknown.join(", ")}; known: ${GENERATED_INPUTS.join(", ")}`,
-    );
+async function bundleProblem(): Promise<string | null> {
+  const bundleRoot = join(TOOL_ROOT, "dist", "bundle");
+  const outputs = bundleOutputs(TOOL_ROOT).map(({ out }) => out);
+  const rebuild = `Run: ${PIPELINE} build`;
+  const untracked = untrackedBundleInputs(REPO_ROOT);
+  if (untracked.length > 0) {
+    return `The part bundle can't be matched to its inputs while ${untracked.join(", ")} is untracked. Add or remove it. ${rebuild}`;
   }
-  return names.filter(isGeneratedInput);
+  if (
+    !(await isBundleBuiltFrom(
+      REPO_ROOT,
+      bundleRoot,
+      BundleLod.options,
+      outputs,
+      await bundleBuildKey(REPO_ROOT),
+    ))
+  ) {
+    return existsSync(join(bundleRoot, "build-key.json"))
+      ? `tools/asset-pipeline/dist/bundle is stale or incomplete. ${rebuild}`
+      : `tools/asset-pipeline/dist/bundle hasn't been built. ${rebuild}`;
+  }
+  return null;
 }
 
-async function exists(path: string): Promise<boolean> {
-  return access(path).then(
-    () => true,
-    () => false,
+async function readJson<T>(path: string): Promise<T> {
+  return JSON.parse(await readFile(join(REPO_ROOT, path), "utf8")) as T;
+}
+
+async function ldrawProblem(): Promise<string | null> {
+  const lock = await readJson<InputLock>(BUNDLE_DATA_FILES.lock);
+  const starters = decodeJsonFile(
+    StarterInputsPin,
+    await readFile(join(REPO_ROOT, STARTER_INPUTS_PIN)),
+    STARTER_INPUTS_PIN,
   );
+  const palette = await readPalette(join(REPO_ROOT, BUNDLE_DATA_FILES.palette));
+  const fixtures = await readFixtureModels(join(REPO_ROOT, BUNDLE_DATA_FILES.fixtureModels));
+  const thirdParty = await readThirdPartyTrack(join(REPO_ROOT, BUNDLE_DATA_FILES.thirdPartyTrack));
+  const problems = (
+    await Promise.all([
+      hashProblems(lock.files, join(CACHE, "ldraw")),
+      hashProblems(lock.connectivity?.files ?? {}, join(CACHE, "ldcad-shadow-bundle")),
+      hashProblems(lock.audit?.files ?? {}, join(CACHE, "ldraw-audit")),
+      hashProblems(lock.audit?.connectivity.files ?? {}, join(CACHE, "ldcad-shadow")),
+      hashProblems(starters.files, join(CACHE, "ldraw-starters")),
+      ...Object.entries(lock.catalog ?? {}).map(([name, entry]) =>
+        hashProblems(entry.files, catalogSourceDirectory(join(CACHE, "catalog"), name)),
+      ),
+      verifyModels([...palette.models, ...fixtures.models], {
+        omr: join(CACHE, "omr"),
+        generated: join(REPO_ROOT, FIXTURES_DIRECTORY),
+      }),
+      verifyAllThirdParty(thirdParty, join(REPO_ROOT, THIRD_PARTY_CACHE_DIRECTORY)),
+    ])
+  ).flat();
+  const [first] = problems;
+  if (first === undefined) return null;
+  const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : "";
+  return `The pinned LDraw inputs in .cache don't match their pins: ${first.replace(`${REPO_ROOT}/`, "")}${more}. Restore them with: ${PIPELINE} restore-ldraw`;
 }
 
-function keyText(key: BundleBuildKey | null): string {
-  return key === null
-    ? "an unreadable build key"
-    : `input key ${key.inputKey} (lockfile ${key.lockfileSha256.slice(0, LOCKFILE_DIGITS)})`;
-}
-
-function bundleProblem(
-  state: BundleBuildState,
-  current: BundleBuildKey,
-  bundle: string,
-): string | null {
-  switch (state.kind) {
-    case "built":
-      return null;
-    case "unbuilt":
-      return `${bundle} hasn't been built. Build it with: ${BUNDLE_COMMAND}`;
-    case "untracked":
-      return `${bundle} can't be matched to its inputs while these are untracked: ${state.inputs.join(", ")}. Add or remove them, then run: ${BUNDLE_COMMAND}`;
-    case "stale":
-      return `${bundle} was built from other inputs: it records ${keyText(state.recorded)}, and the inputs are now ${keyText(current)}. Rebuild it with: ${BUNDLE_COMMAND}`;
-    case "incomplete":
-      return `${bundle} has no manifest in ${state.outputs.join(", ")}. Rebuild it with: ${BUNDLE_COMMAND}`;
-    default: {
-      const unhandled: never = state;
-      return unhandled;
-    }
-  }
-}
-
-async function checkBundle({ repo, tool }: Roots): Promise<string | null> {
-  const bundleRoot = join(tool, "dist", "bundle");
-  const outputs = bundleOutputs(bundleRoot, join(tool, "fixture-bundle")).map(({ out }) => out);
-  const current = await bundleBuildKey(repo);
-  const state = await bundleBuildState(repo, bundleRoot, outputs, current);
-  const shown: BundleBuildState =
-    state.kind === "incomplete"
-      ? { kind: "incomplete", outputs: state.outputs.map((output) => relative(repo, output)) }
-      : state;
-  return bundleProblem(shown, current, relative(repo, bundleRoot));
-}
-
-async function checkPresent(
-  path: string,
-  repo: string,
-  command: string,
-  verb = "Build",
-): Promise<string | null> {
-  return (await exists(path))
-    ? null
-    : `${relative(repo, path)} is missing. ${verb} it with: ${command}`;
-}
-
-async function checkLdraw({ repo, tool }: Roots): Promise<string | null> {
-  const ldrawRoot = join(repo, ".cache", "ldraw");
-  const missing = await checkPresent(ldrawRoot, repo, RESTORE_COMMAND, "Restore");
-  if (missing !== null) return missing;
-  const verify = spawnSync(process.execPath, [join(tool, "src", "cli.ts"), "verify"], {
-    encoding: "utf8",
-  });
-  if (verify.status === 0) return null;
-  const lines = verify.stderr
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  const thrown = lines.find((line) => line.startsWith("Error:"));
-  const reason =
-    thrown ??
-    `${lines[0] ?? `verify exited with ${verify.status}`}${lines.length > 1 ? ` (and ${lines.length - 1} more)` : ""}`;
-  return `${relative(repo, ldrawRoot)} and the other inputs restore-ldraw writes don't match ldraw.lock.json: ${reason}. Restore them with: ${RESTORE_COMMAND}`;
-}
-
-async function checkPinned<TPin>(
+async function pinnedProblem<TPin>(
   publication: Publication<TPin>,
-  root: string,
+  out: string,
   pinPath: string,
   pin: (bytes: Uint8Array) => TPin,
-  repo: string,
-  command: string,
+  rebuild: string,
 ): Promise<string | null> {
-  const checked: PinnedIndexCheck = await checkPinnedIndex(
+  const checked = await checkPinnedIndex(
     publication,
-    root,
-    pin(await readFile(join(repo, pinPath))),
+    join(REPO_ROOT, out),
+    pin(await readFile(join(REPO_ROOT, pinPath))),
   );
   switch (checked.kind) {
     case "matches":
       return null;
     case "missing":
-      return `${relative(repo, root)} is missing. Build it with: ${command}`;
+      return `${out} hasn't been built. Run: ${rebuild}`;
     case "differs":
-      return `${relative(repo, root)} doesn't match ${pinPath}: its index has SHA-256 ${checked.sha256}, and the pin names ${checked.pinned}. Rebuild it with: ${command}`;
+      return `${out} doesn't match ${pinPath}. Rebuild it with: ${rebuild}`;
     default: {
       const unhandled: never = checked;
       return unhandled;
@@ -160,41 +140,39 @@ async function checkPinned<TPin>(
   }
 }
 
-function inputProblem(input: GeneratedInput, roots: Roots): Promise<string | null> | string | null {
-  const { repo, tool } = roots;
+async function shadowLibraryProblem(): Promise<string | null> {
+  const rebuild = `${PIPELINE} shadow-library --check`;
+  const pinned = await pinnedProblem(
+    shadowLibraryPublication,
+    SHADOW_LIBRARY_OUT,
+    SHADOW_LIBRARY_PIN,
+    (bytes) => decodeJsonFile(ShadowLibraryPin, bytes, SHADOW_LIBRARY_PIN),
+    rebuild,
+  );
+  if (pinned !== null || existsSync(join(CACHE, "ldcad-shadow-library"))) return pinned;
+  return `.cache/ldcad-shadow-library is missing. Run: ${rebuild}`;
+}
+
+function inputProblem(input: GeneratedInput): Promise<string | null> | string | null {
   switch (input) {
     case "bundle":
-      return checkBundle(roots);
+      return bundleProblem();
     case "ldraw":
-      return checkLdraw(roots);
-    case "ldraw-audit":
-      return checkPresent(
-        join(repo, ".cache", "ldraw-audit", "parts"),
-        repo,
-        RESTORE_COMMAND,
-        "Restore",
+      return ldrawProblem();
+    case "library-connectors":
+      return pinnedProblem(
+        libraryConnectorsPublication,
+        LIBRARY_CONNECTORS_OUT,
+        LIBRARY_CONNECTORS_PIN,
+        (bytes) => decodeJsonFile(LibraryConnectorsPin, bytes, LIBRARY_CONNECTORS_PIN),
+        `${PIPELINE} library-connectors:records`,
       );
     case "shadow-library":
-      return checkPinned(
-        shadowLibraryPublication,
-        join(tool, "dist", "shadow-library"),
-        SHADOW_LIBRARY_PIN,
-        (bytes) => decodeJsonFile(ShadowLibraryPin, bytes, SHADOW_LIBRARY_PIN),
-        repo,
-        SHADOW_LIBRARY_COMMAND,
-      );
-    case "shadow-source":
-      return checkPresent(
-        join(repo, ".cache", "ldcad-shadow-library"),
-        repo,
-        SHADOW_LIBRARY_COMMAND,
-      );
+      return shadowLibraryProblem();
     case "library-connectors-extractor":
-      return checkPresent(
-        join(repo, "target", "release", "library-connectors"),
-        repo,
-        EXTRACTOR_COMMAND,
-      );
+      return existsSync(join(REPO_ROOT, "target", "release", "library-connectors"))
+        ? null
+        : "target/release/library-connectors is missing. Build it with: cargo build --release -p brick-compile-cli --bin library-connectors";
     default: {
       const unhandled: never = input;
       return unhandled;
@@ -204,9 +182,28 @@ function inputProblem(input: GeneratedInput, roots: Roots): Promise<string | nul
 
 export async function generatedInputProblems(
   inputs: ReadonlyArray<GeneratedInput>,
-  repoRoot: string,
 ): Promise<ReadonlyArray<string>> {
-  const roots = { repo: repoRoot, tool: join(repoRoot, "tools", "asset-pipeline") };
-  const problems = await Promise.all(inputs.map((input) => inputProblem(input, roots)));
+  const problems = await Promise.all(inputs.map(inputProblem));
   return problems.filter((problem) => problem !== null);
+}
+
+export async function setup(project: {
+  readonly globalConfig: { readonly root: string };
+}): Promise<void> {
+  const packageDirectory = relative(REPO_ROOT, project.globalConfig.root).replaceAll("\\", "/");
+  const inputs = READS[packageDirectory];
+  if (inputs === undefined) {
+    throw new Error(`${packageDirectory} names no generated inputs in ${import.meta.filename}`);
+  }
+  const problems = await generatedInputProblems(inputs);
+  if (problems.length === 0) return;
+  const heading =
+    problems.length === 1
+      ? "A generated input these tests read isn't ready:"
+      : `${problems.length} generated inputs these tests read aren't ready:`;
+  const message = `${heading}\n${problems.map((problem) => `- ${problem}`).join("\n")}`;
+  const refusal = new Error(message);
+  refusal.stack = message;
+  process.exitCode = 1;
+  throw refusal;
 }

@@ -1,5 +1,5 @@
 import { OUTLINE_BOX_FLOATS } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, assertChunkInRange, chunkOf, chunkOfAt } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 
 const NO_BOXES: ReadonlyArray<number> = [];
@@ -18,16 +18,16 @@ function cellEnd(ldu: number): number {
 
 export function writeChunkSquares(planBoxes: Float64Array, squares: Float64Array): Float64Array {
   for (let at = 0; at < planBoxes.length; at += OUTLINE_BOX_FLOATS) {
-    squares[at] = chunkOf(planBoxes[at] ?? 0) * CHUNK_LDU;
-    squares[at + 1] = chunkOf(planBoxes[at + 1] ?? 0) * CHUNK_LDU;
-    squares[at + 2] = (chunkOf(planBoxes[at + 2] ?? 0) + 1) * CHUNK_LDU;
-    squares[at + 3] = (chunkOf(planBoxes[at + 3] ?? 0) + 1) * CHUNK_LDU;
+    squares[at] = chunkOfAt(planBoxes, at) * CHUNK_LDU;
+    squares[at + 1] = chunkOfAt(planBoxes, at + 1) * CHUNK_LDU;
+    squares[at + 2] = (chunkOfAt(planBoxes, at + 2) + 1) * CHUNK_LDU;
+    squares[at + 3] = (chunkOfAt(planBoxes, at + 3) + 1) * CHUNK_LDU;
   }
   return squares;
 }
 
 export class PlanReach {
-  private readonly byChunk = new Map<number, number[]>();
+  private readonly byChunk = new Map<number, Map<number, number[]>>();
   private readonly seenIn: Int32Array;
   private epoch = 0;
 
@@ -38,10 +38,15 @@ export class PlanReach {
       const at = index * OUTLINE_BOX_FLOATS;
       for (let cz = chunkOf(cells[at + 1] ?? 0); cz <= chunkOf(cells[at + 3] ?? 0); cz++) {
         for (let cx = chunkOf(cells[at] ?? 0); cx <= chunkOf(cells[at + 2] ?? 0); cx++) {
-          const key = chunkKey(cx, cz);
-          const inChunk = this.byChunk.get(key);
+          assertChunkInRange(cx, cz);
+          let column = this.byChunk.get(cx);
+          if (!column) {
+            column = new Map();
+            this.byChunk.set(cx, column);
+          }
+          const inChunk = column.get(cz);
           if (inChunk) inChunk.push(index);
-          else this.byChunk.set(key, [index]);
+          else column.set(cz, [index]);
         }
       }
     }
@@ -92,7 +97,10 @@ export class PlanReach {
     const cells = this.cells;
     for (let cz = chunkOf(minZ); cz <= chunkOf(maxZ); cz++) {
       for (let cx = chunkOf(minX); cx <= chunkOf(maxX); cx++) {
-        for (const index of this.byChunk.get(chunkKey(cx, cz)) ?? NO_BOXES) {
+        assertChunkInRange(cx, cz);
+        const inChunk = this.byChunk.get(cx)?.get(cz) ?? NO_BOXES;
+        for (let k = 0; k < inChunk.length; k++) {
+          const index = inChunk[k] ?? 0;
           if (this.seenIn[index] === epoch) continue;
           this.seenIn[index] = epoch;
           const at = index * OUTLINE_BOX_FLOATS;

@@ -28,6 +28,7 @@ const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
   open: 0xffb000,
   flush: 0x2f7fe0,
   mismatch: 0xe0202a,
+  ramp: 0x6e4bc2,
 };
 
 const EDGE_SLOT_FLOATS = 32;
@@ -208,6 +209,11 @@ function drawOrder(scene: Scene, camera: Camera): string[] {
   );
 }
 
+function arrowWidthLdu(arrows: TrackEndArrows): number {
+  const world = arrows["worlds"];
+  return Math.hypot(world[0] ?? 0, world[1] ?? 0, world[2] ?? 0);
+}
+
 function named<T extends Object3D>(object: T, name: string, renderOrder?: number): T {
   object.name = name;
   if (renderOrder !== undefined) object.renderOrder = renderOrder;
@@ -242,8 +248,14 @@ it("draws every marker in one item after every part, nearer or farther, before t
     marker("open", box(8000, 8000, 8160, 8006)),
   ]);
   markerMesh(edgeMarkers).name = "edge markers";
-  const arrows = new TrackEndArrows(() => 1);
-  arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
+  const arrows = new TrackEndArrows((_marker, out) => {
+    out[0] = 1;
+  });
+  arrows.set(
+    [{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: null }],
+    0,
+    0,
+  );
   arrows.group.children.forEach(
     (child, index) => (child.name = index === 0 ? "arrows" : "arrow rims"),
   );
@@ -268,6 +280,7 @@ it("draws every marker in one item after every part, nearer or farther, before t
     "arrows",
   ]);
   expect(drawOrder(scene, awayFromOrigin)).toContain("edge markers");
+  expect(arrowWidthLdu(arrows)).toBeGreaterThan(0);
   expect(drawnBoxes(edgeMarkers)).toEqual([
     "40 wide at x 0",
     "40 wide at x 0",
@@ -370,6 +383,7 @@ const EVERY_KIND: Readonly<Record<MarkerKind, true>> = {
   open: true,
   flush: true,
   mismatch: true,
+  ramp: true,
 };
 
 it("draws joined edges solid, open edges dashed, flush edges dash-dot and mismatched edges dotted, so the four read apart without colour", () => {

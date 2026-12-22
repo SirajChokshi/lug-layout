@@ -1,7 +1,7 @@
 import type { PartShapeAsset } from "@brr/catalog";
 import { NO_STUD, NO_TOP, type RoadSurface } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
-import type { PartTopSurface, Vec3 } from "@brr/schema/bundle";
+import { TOP_SURFACE_STEPS_PER_LDU, type PartTopSurface, type Vec3 } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { roadCells, type SurfaceGrid } from "./road-surface.ts";
 
@@ -17,7 +17,7 @@ interface PartSpec {
 
 function topSurface(min: Vec3, max: Vec3, cells: ReadonlyArray<string>): PartTopSurface {
   return {
-    stepsPerLdu: SIXTEENTHS_PER_LDU,
+    stepsPerLdu: TOP_SURFACE_STEPS_PER_LDU,
     top: max[1] * SIXTEENTHS_PER_LDU,
     origin: [min[0] * SIXTEENTHS_PER_LDU, min[2] * SIXTEENTHS_PER_LDU],
     size: [cells[0]?.length ?? 0, cells.length],

@@ -1,12 +1,11 @@
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { LatticePose } from "./candidate-poses.ts";
-import { AXIS_NEG_Y, AXIS_POS_Y, axisDimension, axisSign } from "./connector-table.ts";
+import { AXIS_CODES, AXIS_NEG_Y, AXIS_POS_Y, axisDimension, axisSign } from "./connector-table.ts";
 
 export const QUARTER_TURNS = 4;
 export const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 export const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
-const AXIS_CODES = 6;
 const X = 0;
 const Z = 2;
 
@@ -38,15 +37,11 @@ export function verticalSign(axis: number): number {
   return axis === AXIS_NEG_Y ? -1 : 0;
 }
 
-export function isStudCentre(x16: number, z16: number): boolean {
+function isStudCentre(x16: number, z16: number): boolean {
   return (
     (x16 - STUD_CENTRE_SIXTEENTHS) % STUD_SIXTEENTHS === 0 &&
     (z16 - STUD_CENTRE_SIXTEENTHS) % STUD_SIXTEENTHS === 0
   );
-}
-
-export function studCell(centre16: number): number {
-  return (centre16 - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
 }
 
 export function isLatticeStud(axis: number, x16: number, z16: number): boolean {
