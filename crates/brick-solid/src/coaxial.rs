@@ -408,6 +408,7 @@ pub fn assembled_pieces<E>(
         }
     }
     Ok(pieces)
+}
 
 struct PrintedVertex {
     float: Vec3,
@@ -517,11 +518,14 @@ impl PrintedVertices {
                 square = Some(squared);
             }
         }
-        let radius = BandStep::root(square?).identified();
-        Some([
-            BandStep::exact(ExactRational::from_exact(end).mul(&steps)).identified(),
-            radius,
-        ])
+        let exact_radius = BandStep::root(square?).identified();
+        let exact_end = BandStep::exact(ExactRational::from_exact(end).mul(&steps)).identified();
+        let keep = |read: f64, exact: BandStep| {
+            sixteenths(read)
+                .and_then(|steps| i32::try_from(steps).ok())
+                .map_or(exact, BandStep::from)
+        };
+        Some([keep(along, exact_end), keep(radius, exact_radius)])
     }
 }
 

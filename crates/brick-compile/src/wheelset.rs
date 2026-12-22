@@ -191,14 +191,22 @@ fn tread_of(
     }
     let width = |chain: &SideBand| chain.outer.sub(&chain.inner);
     let widest = chains.iter().map(width).max()?;
-    match chains
+    let tied: Vec<usize> = chains
         .iter()
-        .filter(|chain| width(chain) == widest)
-        .collect::<Vec<_>>()[..]
-    {
-        [tread] => Some(tread.clone()),
-        _ => None,
-    }
+        .enumerate()
+        .filter(|(_, chain)| width(chain) == widest)
+        .map(|(index, _)| index)
+        .collect();
+    let (&first, &last) = (tied.first()?, tied.last()?);
+    let contiguous = tied
+        .windows(2)
+        .all(|pair| pair[1] == pair[0] + 1 && chains[pair[1]].inner.meets(&chains[pair[0]].outer));
+    contiguous.then(|| SideBand {
+        inner: chains[first].inner.clone(),
+        outer: chains[last].outer.clone(),
+        inner_radius: chains[first].inner_radius.clone(),
+        outer_radius: chains[last].outer_radius.clone(),
+    })
 }
 
 fn wheel_on_run(

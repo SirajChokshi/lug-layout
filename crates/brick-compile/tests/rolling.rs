@@ -423,14 +423,14 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
                 at: [-2240, -960],
                 from: printed(3996, 25),
                 to: printed(20006, 125),
-                radii: [192.into(), printed_root(6_250_000_332_578, 244_140_625)],
+                radii: [192.into(), 160.into()],
             },
             RollingSurface {
                 axis: 1,
                 at: [-1600, -960],
                 from: 0.into(),
                 to: printed(20006, 125),
-                radii: [192.into(), printed_root(6_250_000_332_578, 244_140_625)],
+                radii: [192.into(), 160.into()],
             },
             RollingSurface {
                 axis: 1,

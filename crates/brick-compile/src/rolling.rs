@@ -8,9 +8,7 @@ use brick_math::affine::Vec3;
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{
-    axis_unit as axis_direction, centroid, cross, dot, norm as length, planar_distance, sub, unit,
-};
+use brick_math::vec3::{axis_unit, centroid, cross, dot, norm, planar_distance, sub, unit};
 
 const AXES: [usize; 3] = [0, 1, 2];
 
@@ -21,12 +19,8 @@ pub struct Roundness {
     pub coarse_turn_cosine: f64,
 }
 
-<<<<<<< HEAD
-use brick_solid::coaxial::{across, RollingSurface};
-=======
+use brick_solid::coaxial::{across, PrintedVertices};
 pub use brick_solid::coaxial::{step_json, RollingSurface};
-use brick_solid::coaxial::{BandStep, PrintedVertices};
->>>>>>> 0960ac536 (Carry exact band values in the coaxial rolling surface)
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UnreadEnds {
@@ -461,135 +455,6 @@ fn key(p: Vec3) -> Key {
     p.map(|v| (v + 0.0).to_bits())
 }
 
-<<<<<<< HEAD
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn length(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
-fn unit(v: Vec3) -> Option<Vec3> {
-    let l = length(v);
-    (l > 0.0).then(|| v.map(|c| c / l))
-}
-
-fn axis_direction(axis: usize) -> Vec3 {
-    let mut direction = [0.0; 3];
-    direction[axis] = 1.0;
-    direction
-}
-
-fn centroid(points: &[Vec3; 3]) -> Vec3 {
-    [0, 1, 2].map(|k| (points[0][k] + points[1][k] + points[2][k]) / 3.0)
-}
-
-fn planar_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
-    let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
-    (dx * dx + dy * dy).sqrt()
-}
-
-fn offset(p: [f64; 2], centre: [f64; 2]) -> [f64; 2] {
-    [p[0] - centre[0], p[1] - centre[1]]
-}
-
-const ON_THE_CENTRE: f64 = -1.0;
-const QUARTER_TURN: f64 = 1.0;
-
-fn quarter_turns_from_x(v: [f64; 2]) -> f64 {
-    let spread = v[0].abs() + v[1].abs();
-    if spread == 0.0 {
-        return ON_THE_CENTRE;
-    }
-    let toward_x = v[0] / spread;
-    if v[1] >= 0.0 {
-        QUARTER_TURN - toward_x
-    } else {
-        3.0 * QUARTER_TURN + toward_x
-    }
-}
-
-fn by_angle(a: [f64; 2], b: [f64; 2]) -> Ordering {
-    quarter_turns_from_x(a)
-        .total_cmp(&quarter_turns_from_x(b))
-        .then((a[0] * a[0] + a[1] * a[1]).total_cmp(&(b[0] * b[0] + b[1] * b[1])))
-}
-
-fn turn_cosine(a: [f64; 2], b: [f64; 2]) -> f64 {
-    let lengths = (a[0] * a[0] + a[1] * a[1]).sqrt() * (b[0] * b[0] + b[1] * b[1]).sqrt();
-    (a[0] * b[0] + a[1] * b[1]) / lengths
-}
-
-fn fitted_centre(points: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let n = points.len() as f64;
-    let mean = points
-        .iter()
-        .fold([0.0; 2], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
-    let (mut suu, mut suv, mut svv, mut su, mut sv) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for p in points {
-        let (u, v) = (p[0] - mean[0], p[1] - mean[1]);
-        suu += u * u;
-        suv += u * v;
-        svv += v * v;
-        su += u * u * u + u * v * v;
-        sv += v * v * v + v * u * u;
-    }
-    let det = suu * svv - suv * suv;
-    (det != 0.0).then(|| {
-        [
-            mean[0] + (su * svv - sv * suv) / (2.0 * det),
-            mean[1] + (sv * suu - su * suv) / (2.0 * det),
-        ]
-    })
-}
-
-struct UnionFind {
-    parent: Vec<usize>,
-}
-
-impl UnionFind {
-    fn new(size: usize) -> Self {
-        UnionFind {
-            parent: (0..size).collect(),
-        }
-    }
-
-    fn root(&mut self, mut i: usize) -> usize {
-        while self.parent[i] != i {
-            self.parent[i] = self.parent[self.parent[i]];
-            i = self.parent[i];
-        }
-        i
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.root(a), self.root(b));
-        if ra != rb {
-            self.parent[ra.max(rb)] = ra.min(rb);
-        }
-    }
-}
-
-fn edge_key(a: u32, b: u32) -> u64 {
-    (u64::from(a.min(b)) << 32) | u64::from(a.max(b))
-}
-=======
-pub use brick_solid::coaxial::across;
->>>>>>> 0960ac536 (Carry exact band values in the coaxial rolling surface)
-
 fn two_ring_span(triangle: &Triangle, axis: usize) -> Option<(u64, u64)> {
     let along = triangle.points.map(|p| p[axis]);
     let lo = along.iter().copied().fold(f64::INFINITY, f64::min);
@@ -952,7 +817,7 @@ impl<'a> Mesh<'a> {
         });
         let size = corners
             .iter()
-            .map(|p| length(sub(*p, middle)))
+            .map(|p| norm(sub(*p, middle)))
             .fold(0.0, f64::max);
         let mut points: Vec<(f64, [f64; 2])> = corners
             .iter()
@@ -1098,7 +963,7 @@ fn revolution_axis(normals: &[Vec3], turn_cosine: f64) -> Option<(Vec3, f64)> {
         .min_by(|a, b| dot(*a, first).total_cmp(&dot(*b, first)))?;
     let spread = sub(far, first);
     let third = normals.iter().copied().max_by(|a, b| {
-        length(cross(spread, sub(*a, first))).total_cmp(&length(cross(spread, sub(*b, first))))
+        norm(cross(spread, sub(*a, first))).total_cmp(&norm(cross(spread, sub(*b, first))))
     })?;
     let turned_apart = |a: Vec3, b: Vec3| dot(a, b) <= turn_cosine;
     if !(turned_apart(first, far) && turned_apart(first, third) && turned_apart(far, third)) {
@@ -1128,7 +993,7 @@ fn plane_basis(direction: Vec3) -> [Vec3; 2] {
         .iter()
         .copied()
         .min_by(|&a, &b| direction[a].abs().total_cmp(&direction[b].abs()))
-        .map(axis_direction)
+        .map(axis_unit)
         .unwrap_or([1.0, 0.0, 0.0]);
     let u = unit(cross(direction, seed)).unwrap_or([1.0, 0.0, 0.0]);
     [u, cross(direction, u)]
@@ -1734,19 +1599,14 @@ struct ReadBand {
 }
 
 impl ReadBand {
-    fn identified(&self) -> bool {
-        self.raw_radii
-            .iter()
-            .all(|&radius| sixteenths_of(radius).is_some())
-    }
-
     fn continues_into(&self, next: &ReadBand) -> bool {
         if self.axis != next.axis
             || self.at != next.at
             || self.hi.to_bits() != next.lo.to_bits()
             || self.radii[1] != next.radii[0]
-            || !self.identified()
-            || !next.identified()
+            || [self, next]
+                .iter()
+                .any(|band| band.raw_radii.iter().any(|&r| sixteenths_of(r).is_none()))
         {
             return false;
         }
@@ -1765,7 +1625,7 @@ impl ReadBand {
     }
 
     fn surface(&self, printed: &PrintedVertices) -> Option<RollingSurface> {
-        let identified = self.identified();
+        let identified = self.raw_radii.iter().all(|&r| sixteenths_of(r).is_some());
         let cylinder = self.radii[0] == self.radii[1] && identified;
         let exact_ends = sixteenths_of(self.lo).is_some() && sixteenths_of(self.hi).is_some();
         if identified && (cylinder || exact_ends) {
@@ -1776,11 +1636,6 @@ impl ReadBand {
         }
         let [from, r0] = printed.ring(self.axis, self.at, self.lo, self.raw_radii[0])?;
         let [to, r1] = printed.ring(self.axis, self.at, self.hi, self.raw_radii[1])?;
-        let keep = |read: Option<i32>, exact: BandStep| read.map_or(exact, BandStep::from);
-        let from = keep(sixteenths_of(self.lo), from);
-        let to = keep(sixteenths_of(self.hi), to);
-        let r0 = keep(sixteenths_of(self.raw_radii[0]), r0);
-        let r1 = keep(sixteenths_of(self.raw_radii[1]), r1);
         (from < to).then_some(RollingSurface {
             axis: self.axis,
             at: self.at,
