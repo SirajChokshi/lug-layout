@@ -2295,6 +2295,7 @@ interface LiftedClick {
 }
 
 const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
+const REFILL_HEIGHT_KEYS = 4096;
 
 function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
   if (a.size !== b.size) return false;
@@ -3711,9 +3712,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftRefill = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly refillTiles = new RefillTiles();
-  private readonly refillPlateCache = new Map<string, RefillPlates>();
-  private readonly refillLoads = new Map<string, "loading" | "settled">();
+  private readonly refillPlateCache = new Map<number, RefillPlates>();
+  private readonly refillLoads = new Map<number, "loading" | "settled">();
   private refillPending = false;
+  private lastRefillPlates: (RefillPlates & { readonly source: Placeable }) | null = null;
   private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
   private liftNearbyCount = 0;
@@ -7582,8 +7584,7 @@ export class Editor implements IEditor, IEditedWorld {
     window: PlacementWindow,
     steps: number,
   ): LiftOffer {
-    const offer = this.offerOf(pose, lift);
-    if (lift.kind !== "lifts") return offer;
+    if (lift.kind !== "lifts") return this.offerOf(pose, lift);
     const refill = this.liftRefill;
     refill.begin();
     refill.step(0, 0);
@@ -7593,20 +7594,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.refillPending = false;
     const found = this.refillUnder(connected, pose, lift.lifted);
-    if (found === NO_REFILL) {
-      offer.waits = this.refillPending;
-      return offer;
+    if (found > 0) {
+      const at = this.liftStepAt(pose, found - 1, window);
+      const moved = this.liftUnder(placeable, connected, at, this.stepLift);
+      if (moved.kind === "lifts" && sameLifted(moved.lifted, lift.lifted)) {
+        const shifted = this.offerOf(at, moved);
+        shifted.refills = this.refillTiles.count;
+        return shifted;
+      }
     }
-    if (found === 0) {
-      offer.refills = this.refillTiles.count;
-      return offer;
-    }
-    const at = this.liftStepAt(pose, found - 1, window);
-    const moved = this.liftUnder(placeable, connected, at, this.stepLift);
-    if (moved.kind !== "lifts" || !sameLifted(moved.lifted, lift.lifted)) return offer;
-    const shifted = this.offerOf(at, moved);
-    shifted.refills = this.refillTiles.count;
-    return shifted;
+    const offer = this.offerOf(pose, lift);
+    offer.waits = found === NO_REFILL && this.refillPending;
+    if (found === 0) offer.refills = this.refillTiles.count;
+    return offer;
   }
 
   private liftStepAt(pose: LatticePose, s: number, window: PlacementWindow): LatticePose {
@@ -7657,8 +7657,24 @@ export class Editor implements IEditor, IEditedWorld {
         return null;
       }
     }
+    const last = this.lastRefillPlates;
+    if (last?.source === first.placeable && last.catalogSize === this.catalog.placeables().length) {
+      return last;
+    }
+    const plates = this.refillPlatesOf(colorId, heightPlates);
+    if (plates !== null) this.lastRefillPlates = { ...plates, source: first.placeable };
+    return plates;
+  }
+
+  private prepareRefill(placeable: Placeable): void {
+    if (placeable.parts.count === 1) {
+      this.refillPlatesOf(placeable.worldColor, placeable.cells.heightPlates);
+    }
+  }
+
+  private refillPlatesOf(colorId: number, heightPlates: number): RefillPlates | null {
     const catalog = this.catalog.placeables();
-    const key = `${colorId} ${heightPlates}`;
+    const key = colorId * REFILL_HEIGHT_KEYS + heightPlates;
     const known = this.refillPlateCache.get(key);
     if (known?.catalogSize === catalog.length) return known;
     const placeables: Placeable[] = [];
@@ -10668,6 +10684,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!placeable || this.seenEarlier(added, i, placeable)) continue;
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
       if (this.studsLanding.has(placeable.id) && !this.studChecks.has(placeable)) {
         this.studChecks.add(placeable);
         studCheckAdded = true;
@@ -15924,6 +15941,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const placeable of new Set(added.map((model) => model.placeable))) {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
+      this.prepareRefill(placeable);
     }
     const placed = new Set(placements);
     const trainsIn = new Set(consists);

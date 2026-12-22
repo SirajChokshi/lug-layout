@@ -162,6 +162,7 @@ export class KernelRoadWorld {
   private readonly roads: KernelRoads;
   private readonly cellKeys = new WeakMap<RoadCellVolumes, number>();
   private nextKey = FIRST_KEY;
+  private readonly refillKeys: number[] = [];
   private readonly dropCells: FinalizationRegistry<number>;
 
   constructor(private readonly kernel: LayoutKernel) {
@@ -450,7 +451,9 @@ export class KernelRoadWorld {
     stepCount: number,
     into: RefillTiles,
   ): number {
-    const keys = plates.map((plate) => this.cellsKey(plate));
+    const keys = this.refillKeys;
+    keys.length = plates.length;
+    for (let p = 0; p < plates.length; p++) keys[p] = this.cellsKey(plates[p] ?? held);
     const count = this.kernel.roadsRefill(
       this.handle,
       this.cellsKey(held),
