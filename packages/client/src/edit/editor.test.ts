@@ -45256,14 +45256,17 @@ it("grades a moved module's seam against its real neighbour only, never its own 
 
   expect({
     oldSpot,
-    studOffPartners: studOff.seam.map((row) => row.partner),
+    studOff,
     besideItsOldSpot,
   }).toEqual({
     oldSpot: {
       pose: [TWELVE_STUDS_LDU, MODULE_WIDTH_LDU],
       seam: [{ partner: [0, 0], pinsMet: 1, pinPlaces: 2 }],
     },
-    studOffPartners: studOff.seam.map(() => [0, 0]),
+    studOff: {
+      pose: [TWELVE_STUDS_LDU + STUD, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 0, pinPlaces: 2 }],
+    },
     besideItsOldSpot: { pose: [2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU], seam: [] },
   });
 }, 240_000);
