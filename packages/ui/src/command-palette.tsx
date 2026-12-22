@@ -58,6 +58,7 @@ const KIND_ICONS: Readonly<Record<CatalogKind, IconName>> = {
 };
 
 const GROUP_ICONS: Readonly<Record<CommandGroup, IconName>> = {
+  File: "world",
   Tools: "select",
   Edit: "rotate",
   View: "view-3d",

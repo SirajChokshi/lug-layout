@@ -3,7 +3,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseShellMode, editStateText } from "./editor-page.ts";
+import { chooseFromFileMenu, chooseShellMode, editStateText } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -55,9 +55,7 @@ async function shippedStarters(): Promise<ReadonlyArray<ShippedStarter>> {
 }
 
 export async function showStarters(page: Page): Promise<void> {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  await page.locator('[data-action="show-starters"]').click();
+  await chooseFromFileMenu(page, "show-starters");
 }
 
 async function openedWorld(page: Page): Promise<StarterContents> {
@@ -66,7 +64,7 @@ async function openedWorld(page: Page): Promise<StarterContents> {
   );
   const trackPanel = page.locator("section.track-panel");
   return {
-    name: (await page.locator(".world-glance strong").textContent()) ?? "",
+    name: (await page.locator(".world-title-name").textContent()) ?? "",
     placements: state.world.placements.refId.length,
     track:
       (await trackPanel.count()) === 0
@@ -137,7 +135,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   for (const starter of shipped) {
     if ((await welcome.count()) === 0) await showStarters(page);
     await welcome.locator(`[data-starter="${starter.id}"]`).click();
-    const worldName = page.locator(".world-glance strong");
+    const worldName = page.locator(".world-title-name");
     const refusal = welcome.locator(".error");
     await expect(worldName.filter({ hasText: starter.name }).or(refusal).first()).toBeVisible({
       timeout: OPEN_TIMEOUT_MS,

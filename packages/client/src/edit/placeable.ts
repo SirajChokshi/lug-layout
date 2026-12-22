@@ -59,6 +59,7 @@ interface StudLattice {
   readonly cellZ: Int32Array;
   readonly baseLdu: Int32Array;
   readonly seats: LatticeSeats;
+  readonly tops: LatticeSeats;
 }
 
 export interface Placeable {
@@ -216,13 +217,9 @@ function studLattice(
       `the part transforms give ${visible} visible studs but the render has ${count}`,
     );
   }
-  return {
-    onLattice,
-    cellX,
-    cellZ,
-    baseLdu,
-    seats: new LatticeSeats(onLattice, cellX, cellZ, baseLdu),
-  };
+  const seats = new LatticeSeats(onLattice, cellX, cellZ, baseLdu);
+  const tops = cover ? studLattice(transforms, parts, undefined, cover.studs).seats : seats;
+  return { onLattice, cellX, cellZ, baseLdu, seats, tops };
 }
 
 function noStudsOffered(count: number): StudLattice {
@@ -230,13 +227,8 @@ function noStudsOffered(count: number): StudLattice {
   const cellX = new Int32Array(count);
   const cellZ = new Int32Array(count);
   const baseLdu = new Int32Array(count);
-  return {
-    onLattice,
-    cellX,
-    cellZ,
-    baseLdu,
-    seats: new LatticeSeats(onLattice, cellX, cellZ, baseLdu),
-  };
+  const seats = new LatticeSeats(onLattice, cellX, cellZ, baseLdu);
+  return { onLattice, cellX, cellZ, baseLdu, seats, tops: seats };
 }
 
 function wholeCells(ldu: number, what: string): number {

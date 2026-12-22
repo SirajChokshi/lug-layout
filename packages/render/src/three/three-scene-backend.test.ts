@@ -24,6 +24,7 @@ import {
   OrthographicCamera,
   PerspectiveCamera,
   SRGBColorSpace,
+  StandardDrawingPipeline,
   UniformNode,
   Vector3,
   WebGLCoordinateSystem,
@@ -31,6 +32,7 @@ import {
   BufferGeometry,
   type Camera,
   type Object3D,
+  type Scene,
   type DirectionalLight,
   type LineSegments,
   type Node,
@@ -85,6 +87,7 @@ import {
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
+import { ChunkCullingPipeline } from "./chunk-culling.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -849,6 +852,69 @@ it.each<ViewKind>(["3D view", "2D plan"])(
       drawsMore: true,
       hidden: plain,
     });
+  },
+);
+
+interface DrawnOrder {
+  readonly pass: number;
+  readonly order: number;
+}
+
+function drawnOrders(backend: ThreeSceneBackend): DrawnOrder[] {
+  let drawnFrom: Object3D | undefined;
+  backend["renderer"] = {
+    shadowMap: { enabled: false },
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: (scene: Object3D) => {
+      drawnFrom = scene;
+    },
+  } as unknown as WebGPURenderer;
+  backend.renderFrame(frameStats());
+  const drawn: DrawnOrder[] = [];
+  drawnFrom?.traverseVisible((object) => {
+    if (!("material" in object)) return;
+    const { material } = object as Object3D & { material: { transparent: boolean } };
+    drawn.push({ pass: material.transparent ? 1 : 0, order: object.renderOrder });
+  });
+  return drawn;
+}
+
+function addedOrders(before: DrawnOrder[], after: DrawnOrder[]): DrawnOrder[] {
+  const left = [...before];
+  return after.filter((drawn) => {
+    const at = left.findIndex((was) => was.pass === drawn.pass && was.order === drawn.order);
+    if (at < 0) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+
+function drawnLater(a: DrawnOrder, b: DrawnOrder): boolean {
+  return a.pass !== b.pass ? a.pass > b.pass : a.order > b.order;
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws what blocks a refused ghost over the parts, the plan's drawings and the held ghost in the %s, and clears it when nothing blocks",
+  (view) => {
+    const backend = laidOut(view);
+    backend["stageOverlays"]();
+    backend.setGhost(chunkOf(1));
+    backend.placeGhost(40, 0, 0, 0);
+    const refused = { tone: "refused", hit: null, precise: false } as const;
+    backend.setGhostVerdict({ ...refused, blockers: [] });
+    const under = drawnOrders(backend);
+    backend.setGhostVerdict({ ...refused, blockers: [worldBox(0, 0, 40)] });
+    const blocked = drawnOrders(backend);
+    const blockers = addedOrders(under, blocked);
+    backend.setGhostVerdict({ ...refused, blockers: [] });
+
+    expect({
+      drawn: blockers.length > 0,
+      overEverything: blockers.every((blocker) =>
+        under.every((below) => drawnLater(blocker, below)),
+      ),
+      cleared: drawnOrders(backend).length,
+    }).toEqual({ drawn: true, overEverything: true, cleared: under.length });
   },
 );
 
@@ -3447,4 +3513,157 @@ it("draws a ghost rebuilt between two sets of marks exactly as a fresh ghost wit
   });
 
   expect(rebuilt).toEqual(fresh);
+});
+
+const CULLING_GRID = 4;
+const NO_CLIPPING = null as unknown as Parameters<StandardDrawingPipeline["project"]>[4];
+
+function chunkGrid(backend: ThreeSceneBackend): void {
+  for (let x = 0; x < CULLING_GRID; x++) {
+    for (let z = 0; z < CULLING_GRID; z++) {
+      const instances = (x + z) % 2 === 1 ? chunkOf(0) : studsAndPartsAt(AS_PLACED);
+      backend.setChunk(1 + x * CULLING_GRID + z, {
+        ...instances,
+        originX: x * CHUNK_LDU,
+        originZ: z * CHUNK_LDU,
+      });
+    }
+  }
+}
+
+function projected(
+  pipeline: StandardDrawingPipeline,
+  backend: ThreeSceneBackend,
+  camera: Camera,
+): number[] {
+  const scene: Scene = backend["scene"];
+  const drawn: number[] = [];
+  pipeline.renderer = { sortObjects: false } as unknown as WebGPURenderer;
+  scene.updateMatrixWorld();
+  camera.updateMatrixWorld();
+  pipeline.begin(camera, { frustumArray: null });
+  const list = { push: (object: Object3D) => drawn.push(object.id), pushLight: () => undefined };
+  pipeline.project(scene, camera, 0, list, NO_CLIPPING);
+  return drawn;
+}
+
+function lowView(): Camera {
+  const camera = new PerspectiveCamera(30, VIEW_WIDTH_PX / VIEW_HEIGHT_PX, 10, 100_000);
+  camera.position.set(CHUNK_LDU / 2, 400, -300);
+  camera.lookAt(CHUNK_LDU / 2, 0, 2 * CHUNK_LDU);
+  return camera;
+}
+
+const EDGE_SWEEP_LDU = 4;
+const EDGE_SWEEP_STEPS = 30;
+const NARROW_HALF_WIDTH_LDU = 200;
+
+function edgeSweep(): Camera[] {
+  return Array.from({ length: EDGE_SWEEP_STEPS }, (_, step) => {
+    const edgeX = CHUNK_LDU - 20 + step * EDGE_SWEEP_LDU;
+    const camera = new OrthographicCamera(
+      -NARROW_HALF_WIDTH_LDU,
+      NARROW_HALF_WIDTH_LDU,
+      CHUNK_LDU,
+      -CHUNK_LDU,
+      1,
+      20_000,
+    );
+    camera.up.set(0, 0, -1);
+    camera.position.set(edgeX + NARROW_HALF_WIDTH_LDU, 5_000, CHUNK_LDU);
+    camera.lookAt(edgeX + NARROW_HALF_WIDTH_LDU, 0, CHUNK_LDU);
+    return camera;
+  });
+}
+
+function sunOver(): Camera {
+  const camera = new OrthographicCamera(-CHUNK_LDU, CHUNK_LDU, CHUNK_LDU, -CHUNK_LDU, 1, 20_000);
+  camera.position.set(CHUNK_LDU, 5_000, CHUNK_LDU);
+  camera.lookAt(1.2 * CHUNK_LDU, 0, 0.8 * CHUNK_LDU);
+  return camera;
+}
+
+it.each([
+  { tiering: "untiered", tier: null },
+  { tiering: "at the near tier", tier: "near" },
+  { tiering: "at the mid tier", tier: "mid" },
+  { tiering: "at the far tier", tier: "far" },
+] as const)(
+  "draws, for a low view camera, an overhead camera like the sun's and overhead cameras whose edge sweeps across a chunk's rows, exactly the rows three.js's own culling draws when it tests each row alone, with some chunks wholly out of view, $tiering",
+  ({ tier }) => {
+    const backend = tier === null ? untieredBackend() : edgeBackend();
+    if (tier !== null) {
+      backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 8) }]);
+      backend.forceTier(tier);
+    }
+    chunkGrid(backend);
+    const chunks: Map<number, { group: Object3D }> = backend["chunks"];
+    const groupsDrawing = (drawn: ReadonlyArray<number>): number =>
+      [...chunks.values()].filter(({ group }) =>
+        group.children.some((row) => drawn.includes(row.id)),
+      ).length;
+
+    const cameras = [lowView(), sunOver(), ...edgeSweep()];
+    const standard = cameras.map((camera) =>
+      projected(new StandardDrawingPipeline(), backend, camera),
+    );
+    const lowViewChunks = groupsDrawing(standard[0] ?? []);
+    const sweptRowCounts = new Set(standard.slice(2).map((drawn) => drawn.length));
+
+    expect({
+      culled: cameras.map((camera) => projected(new ChunkCullingPipeline(), backend, camera)),
+      lowViewLeavesChunksOut: lowViewChunks > 0 && lowViewChunks < CULLING_GRID * CULLING_GRID,
+      sweepCrossesRows: sweptRowCounts.size > 1,
+    }).toEqual({ culled: standard, lowViewLeavesChunksOut: true, sweepCrossesRows: true });
+  },
+);
+
+function overheadAt(x: number, z: number): Camera {
+  const camera = new OrthographicCamera(-200, 200, 200, -200, 1, 20_000);
+  camera.up.set(0, 0, -1);
+  camera.position.set(x, 5_000, z);
+  camera.lookAt(x, 0, z);
+  return camera;
+}
+
+const OFFSET_BODY_LDU = 600;
+
+it("draws a vehicle's rows where its pose moves and turns them, not where its model was built, and a quarter-turned body far from the vehicle's origin exactly where three.js's own culling draws it", () => {
+  const backend = untieredBackend();
+  backend.setVehicle(1, studsAndPartsAt(AS_PLACED));
+  backend.setVehiclePose(1, 2 * CHUNK_LDU, 8, CHUNK_LDU, 0.7);
+  backend.setVehicle(2, {
+    ...chunkOf(0),
+    matrices: Float32Array.from(translatedX(IDENTITY, OFFSET_BODY_LDU)),
+  });
+  backend.setVehiclePose(2, 4 * CHUNK_LDU, 8, CHUNK_LDU, Math.PI / 2);
+  const vehicles: Map<number, { body: { group: Object3D } }> = backend["vehicles"];
+  const rowsOf = (vehicle: number): Set<number> =>
+    new Set(vehicles.get(vehicle)?.body.group.children.map((row) => row.id));
+  const rowsDrawn = (
+    pipeline: StandardDrawingPipeline,
+    vehicle: number,
+    x: number,
+    z: number,
+  ): number => {
+    const rows = rowsOf(vehicle);
+    return projected(pipeline, backend, overheadAt(x, z)).filter((id) => rows.has(id)).length;
+  };
+  const bothCullings = (x: number, z: number) => ({
+    chunkCulling: rowsDrawn(new ChunkCullingPipeline(), 2, x, z),
+    threeJs: rowsDrawn(new StandardDrawingPipeline(), 2, x, z),
+  });
+  const turnedBodyRows = rowsOf(2).size;
+
+  expect({
+    atPose: rowsDrawn(new ChunkCullingPipeline(), 1, 2 * CHUNK_LDU, CHUNK_LDU),
+    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(), 1, 0, 0),
+    overTurnedBody: bothCullings(4 * CHUNK_LDU, CHUNK_LDU + OFFSET_BODY_LDU),
+    overEmptyGround: bothCullings(4 * CHUNK_LDU + OFFSET_BODY_LDU, CHUNK_LDU),
+  }).toEqual({
+    atPose: rowsOf(1).size,
+    atModelOrigin: 0,
+    overTurnedBody: { chunkCulling: turnedBodyRows, threeJs: turnedBodyRows },
+    overEmptyGround: { chunkCulling: 0, threeJs: 0 },
+  });
 });

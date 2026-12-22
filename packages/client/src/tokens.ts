@@ -3,11 +3,13 @@ import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
+import type { IPlanTrackHeights } from "./edit/plan-track-heights.ts";
 import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import type { ILibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
+import type { IAssemblyPlacer } from "./catalog/assembly-placer.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
 import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -98,6 +100,9 @@ export const TRACK_PATH_SELECTION: ServiceIdentifier<ITrackPathSelection> = Symb
 export const EDITOR_CAMERA: ServiceIdentifier<IEditorCamera> =
   Symbol.for("brr.client.EditorCamera");
 export const SCALE_BAR: ServiceIdentifier<IScaleBar> = Symbol.for("brr.client.ScaleBar");
+export const PLAN_TRACK_HEIGHTS: ServiceIdentifier<IPlanTrackHeights> = Symbol.for(
+  "brr.client.PlanTrackHeights",
+);
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
 export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
@@ -131,6 +136,9 @@ export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
   Symbol.for("brr.client.OmrSetSearch");
 export const OMR_SET_PLACER: ServiceIdentifier<IOmrSetPlacer> =
   Symbol.for("brr.client.OmrSetPlacer");
+export const ASSEMBLY_PLACER: ServiceIdentifier<IAssemblyPlacer> = Symbol.for(
+  "brr.client.AssemblyPlacer",
+);
 export const PALETTE_DRAG: ServiceIdentifier<IPaletteDrag> = Symbol.for("brr.client.PaletteDrag");
 export const PALETTE_PREFETCH: ServiceIdentifier<IPalettePrefetch> = Symbol.for(
   "brr.client.PalettePrefetch",

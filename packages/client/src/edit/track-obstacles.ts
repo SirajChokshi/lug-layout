@@ -5,9 +5,10 @@ import { BOX_FLOATS } from "./local-box.ts";
 import {
   posedBox,
   posedPartBoxes,
-  posedSeatsStudAt,
+  posedStudAt,
   writeFlatTopsAt,
   type PlacedModel,
+  type StudSet,
 } from "./placed-chunks.ts";
 import type { Placeable } from "./placeable.ts";
 
@@ -20,7 +21,7 @@ export const OBSTACLE_RECT_FLOATS = 4;
 
 export type SupportModel = Pick<
   PlacedModel,
-  "placeable" | "box" | "seatsStudAt" | "flatTopsAt" | "worldPartBoxes"
+  "placeable" | "box" | "studAt" | "flatTopsAt" | "worldPartBoxes"
 > &
   Partial<Pick<PlacedModel, "handle">>;
 
@@ -34,8 +35,8 @@ export function supportModelAt(
   return {
     placeable,
     box: posedBox(placeable.box, x, z, yLdu, rot),
-    seatsStudAt: (cellX, cellZ, baseLdu) =>
-      posedSeatsStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu),
+    studAt: (cellX, cellZ, baseLdu, studs) =>
+      posedStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, studs),
     flatTopsAt: (baseLdu, out) => writeFlatTopsAt(placeable, x, z, rot, yLdu, baseLdu, out),
     worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
   };
@@ -43,6 +44,7 @@ export function supportModelAt(
 
 export interface StudSeats {
   has(cellKey: number): boolean;
+  hasTop?(cellKey: number): boolean;
 }
 
 type ObstacleKind = "solid" | "unseated";
@@ -90,22 +92,8 @@ export function sameNumbers(a: ArrayLike<number>, b: ArrayLike<number>): boolean
   return true;
 }
 
-function sameOutlineList(a: ReadonlyArray<Float64Array>, b: ReadonlyArray<Float64Array>): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const outline = a[i];
-    const other = b[i];
-    if (!outline || !other || !sameNumbers(outline, other)) return false;
-  }
-  return true;
-}
-
-function sameBlockers(a: ReadonlyArray<Subject>, b: ReadonlyArray<Subject>): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!sameSubject(a[i], b[i])) return false;
-  }
-  return true;
+function sameList<T>(a: ReadonlyArray<T>, b: ReadonlyArray<T>, same: (x: T, y: T) => boolean) {
+  return a.length === b.length && a.every((x, i) => i in b && same(x, b[i] as T));
 }
 
 export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
@@ -114,8 +102,8 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
     sameNumbers(a.owners, b.owners) &&
     sameNumbers(a.unseated, b.unseated) &&
     sameNumbers(a.outlineOwners, b.outlineOwners) &&
-    sameOutlineList(a.outlines, b.outlines) &&
-    sameBlockers(a.blockers, b.blockers) &&
+    sameList(a.outlines, b.outlines, sameNumbers) &&
+    sameList(a.blockers, b.blockers, sameSubject) &&
     sameSeats(a.seats, b.seats) &&
     sameNumbers(a.flatTops, b.flatTops) &&
     sameNumbers(a.flatTopOwners, b.flatTopOwners)
@@ -176,7 +164,11 @@ class LayoutSeats implements StudSeats {
     return this.ownerAt(key) !== NO_SEAT_OWNER;
   }
 
-  ownerAt(key: number): number {
+  hasTop(key: number): boolean {
+    return this.ownerAt(key, "tops") !== NO_SEAT_OWNER;
+  }
+
+  ownerAt(key: number, studs: StudSet = "seats"): number {
     const cellX = Math.floor(key / CELL_KEY_STRIDE) - CELL_KEY_OFFSET;
     const cellZ = key - (cellX + CELL_KEY_OFFSET) * CELL_KEY_STRIDE - CELL_KEY_OFFSET;
     const chunk = chunkKey(
@@ -184,7 +176,7 @@ class LayoutSeats implements StudSeats {
       chunkOf(cellZ * STUD_LDU + HALF_STUD_LDU),
     );
     for (const { model, owner } of this.byChunk.get(chunk) ?? NO_SEATING) {
-      if (model.seatsStudAt(cellX, cellZ, this.baseLdu)) return owner;
+      if (model.studAt(cellX, cellZ, this.baseLdu, studs)) return owner;
     }
     return NO_SEAT_OWNER;
   }
@@ -265,7 +257,8 @@ class ObstacleList {
     for (let cellZ = cellZ0; cellZ < cellZ1; cellZ++) {
       let runStart: number | null = null;
       for (let cellX = cellX0; cellX <= cellX1; cellX++) {
-        const unseated = cellX < cellX1 && !seats.has(cellKey(cellX, cellZ));
+        const key = cellKey(cellX, cellZ);
+        const unseated = cellX < cellX1 && !(seats.hasTop?.(key) ?? seats.has(key));
         if (unseated && runStart === null) runStart = cellX;
         if (!unseated && runStart !== null) {
           this.push(
