@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 23;
+export const LAYOUT_PROTOCOL = 24;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -378,6 +378,7 @@ export interface LayoutExports {
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
+  readonly brr_layout_tip_held: Call;
   readonly brr_layout_clearance_new: Call;
   readonly brr_layout_clearance_drop: Call;
   readonly brr_layout_clearance_count: Call;
@@ -521,6 +522,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose",
   "brr_layout_propose_held",
   "brr_layout_count_held",
+  "brr_layout_tip_held",
   "brr_layout_clearance_new",
   "brr_layout_clearance_drop",
   "brr_layout_clearance_count",
@@ -688,6 +690,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_tip_held: take("brr_layout_tip_held"),
     brr_layout_clearance_new: take("brr_layout_clearance_new"),
     brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
     brr_layout_clearance_count: take("brr_layout_clearance_count"),
@@ -989,6 +992,12 @@ export interface KernelPose {
 export interface KernelHeldPart {
   readonly placement: number;
   readonly part: number;
+}
+
+export interface KernelTip {
+  readonly orientation: number;
+  readonly joins: number;
+  readonly origin: readonly [number, number, number];
 }
 
 export interface KernelHeld extends KernelHeldPart {
@@ -1397,6 +1406,25 @@ export class LayoutKernel {
     if (completions === UNKNOWN_PART) return "unknown-part";
     if (completions < 0) throw this.failure(completions);
     return this.proposals(completions);
+  }
+
+  tipHeld(part: number, onto: number, near: KernelRegion): KernelTip | null | "unknown-part" {
+    const found = this.exports.brr_layout_tip_held(
+      ...partHalves(part),
+      onto,
+      ...near.min,
+      ...near.max,
+    );
+    if (found === UNKNOWN_PART) return "unknown-part";
+    if (found < 0) throw this.failure(found);
+    if (found === 0) return null;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    return {
+      orientation: words[at] ?? 0,
+      joins: words[at + 1] ?? 0,
+      origin: [words[at + 2] ?? 0, words[at + 3] ?? 0, words[at + 4] ?? 0],
+    };
   }
 
   countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {

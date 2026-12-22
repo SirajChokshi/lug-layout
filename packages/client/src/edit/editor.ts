@@ -140,6 +140,7 @@ import {
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
 } from "@brr/domain";
+import { orientationOfIndex } from "./part-frame-reference.ts";
 import {
   BRICK_LDU,
   CHUNK_LDU,
@@ -1567,6 +1568,19 @@ function issuesOf<T>(decoded: Decoded<T>): ReadonlyArray<Issue> {
 
 function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
   return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
+}
+
+const UPRIGHT = -1;
+const POS_Y = 2;
+
+interface TippedFrom {
+  readonly source: string;
+  readonly model: ModelConnectors;
+  readonly orientation: number;
+}
+
+function keepsUpright(orientation: number): boolean {
+  return orientationOfIndex(orientation).yImage === POS_Y;
 }
 
 function keepNearerAim(hit: Float64Array, best: Float64Array): void {
@@ -4068,6 +4082,11 @@ export class Editor implements IEditor, IEditedWorld {
       else this.rehover();
     },
   });
+  private readonly tippedFrom = new Map<string, TippedFrom>();
+  private readonly tipItems = new Map<string, string | null>();
+  private tipAimSource = "";
+  private tipAimOnto = -1;
+  private tipAimWanted = UPRIGHT;
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
@@ -7163,6 +7182,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
+    if (this.followTip(placeable, connected.model, mode)) return;
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
@@ -7191,6 +7211,62 @@ export class Editor implements IEditor, IEditedWorld {
       this.restOffsetOf = placeable;
     }
     return this.restOffset;
+  }
+
+  private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {
+    if (mode !== "assist" || placeable.parts.count !== 1) return false;
+    const held = this.frameVariants.sourceOf(placeable.id);
+    const family = this.tippedFrom.get(held);
+    const source = family?.source ?? held;
+    const wanted = this.wantedTip(source, family?.model ?? model);
+    if (wanted === (family?.orientation ?? UPRIGHT)) return false;
+    const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
+    if (item === null) return false;
+    this.holdItem(item);
+    return true;
+  }
+
+  private wantedTip(source: string, model: ModelConnectors): number {
+    const onto = this.aimedSearchId();
+    if (source === this.tipAimSource && onto === this.tipAimOnto) return this.tipAimWanted;
+    const tip = onto === -1 ? null : this.holePins.tip(model, onto);
+    this.tipAimSource = source;
+    this.tipAimOnto = onto;
+    this.tipAimWanted = tip === null || keepsUpright(tip.orientation) ? UPRIGHT : tip.orientation;
+    return this.tipAimWanted;
+  }
+
+  private aimedSearchId(): number {
+    const ground = this.aimedGround();
+    let nearest = Number.POSITIVE_INFINITY;
+    let aimed = -1;
+    for (const model of this.placed.models()) {
+      if (!model.aimedTop(this.ray, ground, this.surface)) continue;
+      const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
+      if (t >= nearest) continue;
+      nearest = t;
+      aimed = this.searchIds.get(model.id) ?? -1;
+    }
+    return aimed;
+  }
+
+  private tipItem(source: string, model: ModelConnectors, orientation: number): string | null {
+    const key = `${source} ${orientation}`;
+    const known = this.tipItems.get(key);
+    if (known !== undefined) return known;
+    this.tipItems.set(key, null);
+    this.session.addTippedVariant(source, orientation).then(
+      (outcome) => {
+        if (outcome.kind !== "added") return;
+        this.tipItems.set(key, outcome.item);
+        this.tippedFrom.set(outcome.item, { source, model, orientation });
+        if (this.hovering && this.frameVariants.sourceOf(this.active?.id ?? "") === source) {
+          this.rehover();
+        }
+      },
+      () => undefined,
+    );
+    return null;
   }
 
   private showFrameRefusal(refusal: FrameRefusal | null): void {

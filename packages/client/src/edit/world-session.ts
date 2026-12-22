@@ -151,6 +151,7 @@ import type {
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
+import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
@@ -481,6 +482,7 @@ export interface IWorldSession extends IWorldFiles {
     offsetSixteenths: ArrayLike<number>,
     copyOf: string | null,
   ): Promise<ModelFileOutcome>;
+  addTippedVariant(item: string, orientation: number): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
 
@@ -3632,6 +3634,20 @@ export class WorldSession implements IWorldSession {
       return { kind: "refused", reason: errorText(error) };
     }
     return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
+  }
+
+  async addTippedVariant(item: string, orientation: number): Promise<ModelFileOutcome> {
+    const source = item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+    if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
+    let frame: FrameSource;
+    try {
+      frame = await this.editedWorld().frameSource(source, null);
+    } catch (error) {
+      return { kind: "refused", reason: errorText(error) };
+    }
+    return this.addModelFile(tippedVariantFile(source, frame, orientation), "quiet");
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {
