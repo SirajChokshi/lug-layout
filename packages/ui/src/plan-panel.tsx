@@ -2026,6 +2026,7 @@ export function PlanPanel({
     if (printRequests === revealedPrint.current) return;
     if (activeId === null) {
       if (canPlan) editor.checkLayout();
+      else revealedPrint.current = printRequests;
       return;
     }
     const printing = heading.current?.closest(".plan-panel")?.querySelector(".print-sheets");
