@@ -1514,12 +1514,17 @@ interface PlacementCheck {
 
 const SEAT_BY_CLICK: Reason = reasonFor(RAIL_REASON.seatByClick);
 
+const OFF_RAILS: Reason = {
+  code: RAIL_REASON.offRails,
+  subjects: [],
+  remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
+};
+
 function offRails(block: TrackBlock): Reason {
   return {
-    code: RAIL_REASON.offRails,
+    ...OFF_RAILS,
     subjects: block.subjects,
     ...(block.at ? { at: block.at } : {}),
-    remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
   };
 }
 
@@ -7185,8 +7190,8 @@ export class Editor implements IEditor, IEditedWorld {
       check.refusal = unjudged;
       return check;
     }
-    if (train && check.trackBlock) {
-      check.refusal = offRails(check.trackBlock);
+    if (train) {
+      check.refusal = check.trackBlock ? offRails(check.trackBlock) : OFF_RAILS;
       return check;
     }
     check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
@@ -7545,9 +7550,11 @@ export class Editor implements IEditor, IEditedWorld {
     lifted: ReadonlySet<PlacedModel> = NO_MODELS,
   ): Reason | null {
     this.heldShapesWait = false;
+    const trainOffRails = this.activeTrain !== null && this.active === placeable;
     return (
       this.layers.activeLayerReason() ??
       this.heldTrackReason(placeable, pose, lifted) ??
+      (trainOffRails ? OFF_RAILS : null) ??
       this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
       this.standingTrainCut(placeable, pose)
     );
@@ -8317,7 +8324,9 @@ export class Editor implements IEditor, IEditedWorld {
     const cause =
       onRails || this.active === null
         ? null
-        : (this.layers.activeLayerReason() ?? (grouped ? null : this.query.reason));
+        : (this.layers.activeLayerReason() ??
+          (grouped ? null : this.query.reason) ??
+          (this.activeTrain !== null ? OFF_RAILS : null));
     const shown = this.state.hover;
     const refusal = onRails ? this.railRefusal : this.causeText(cause, shown);
     const waiting = onRails ? this.railWaiting : null;
@@ -9038,6 +9047,11 @@ export class Editor implements IEditor, IEditedWorld {
         }),
         eventTimeMs,
       );
+      return;
+    }
+    if (this.activeTrain !== null) {
+      this.refuse(this.refusedFor(active.id, at, OFF_RAILS), null, placeAction(active));
+      this.update({ hover: this.hoverView() });
       return;
     }
     const placement = this.query.placement;
