@@ -365,7 +365,26 @@ it("holds a corner drag's edge that would push deeper into a table it already ov
   });
 });
 
-it("moves the seams of a block of tables together from any corner they share, along the whole row or column that seam runs, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
+function layoutOf(rects: ReadonlyArray<LduRect>) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  for (const rect of rects) plans.drawTable(rect);
+  const tool = new TableTool(plans, 0);
+  return (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    const tables = plans
+      .regionView(plans.activePlanId() ?? "")
+      .tables.map(({ surface }) => surface);
+    return { stoppedAt, tables };
+  };
+}
+
+it("moves the seams of a block of tables together from any corner they share, also where a corner ends on a long table's edge, along the whole row or column that seam runs, stops a seam one guide step short of a table's far edge, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const plans = container.get(PLAN_SERVICE);
@@ -414,11 +433,23 @@ it("moves the seams of a block of tables together from any corner they share, al
   const withLibrary = surfaces();
   const atLibrary = drag([1, 2 * DEEP - 1], [1, 2 * DEEP + STEP - 1]);
 
+  const pastFarEdge = layoutOf([table(0, 0), table(WIDE, 0), table(0, DEEP), table(WIDE, DEEP)])(
+    [WIDE - 1, DEEP - 1],
+    [3 * WIDE - 1, DEEP - 1],
+  );
+  const junction = layoutOf([
+    { minX: 0, minZ: 0, maxX: WIDE, maxZ: 2 * DEEP },
+    table(WIDE, 0),
+    table(WIDE, DEEP),
+  ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1 + STEP]);
+
   expect({
     inside,
     editsAfterInside,
     outerCorner,
     atLibrary,
+    pastFarEdge,
+    junction,
   }).toEqual({
     inside: { stoppedAt: null, tables: block },
     editsAfterInside: 1,
@@ -430,6 +461,23 @@ it("moves the seams of a block of tables together from any corner they share, al
       ],
     },
     atLibrary: { stoppedAt: 8, tables: withLibrary },
+    pastFarEdge: {
+      stoppedAt: 2,
+      tables: [
+        { minX: 0, minZ: 0, maxX: 2 * WIDE - STEP, maxZ: DEEP },
+        { minX: 2 * WIDE - STEP, minZ: 0, maxX: 2 * WIDE, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: 2 * WIDE - STEP, maxZ: 2 * DEEP },
+        { minX: 2 * WIDE - STEP, minZ: DEEP, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+      ],
+    },
+    junction: {
+      stoppedAt: null,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + STEP, maxZ: 2 * DEEP },
+        { minX: WIDE + STEP, minZ: 0, maxX: 2 * WIDE, maxZ: DEEP + STEP },
+        { minX: WIDE + STEP, minZ: DEEP + STEP, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+      ],
+    },
   });
 });
 

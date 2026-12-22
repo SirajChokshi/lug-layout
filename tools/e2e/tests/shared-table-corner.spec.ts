@@ -48,7 +48,11 @@ function block(origin: PlanRect, seamX: number, seamZ: number): PlanRect[] {
   );
 }
 
-test("dragging the corner four tables share moves every table edge through it together, keeps a user's own model on its table, and one undo puts all four tables back", async ({
+async function rowsOf(editor: EditorPage) {
+  return (await editor.planRows()).map(({ rule, message }) => ({ rule, message }));
+}
+
+test("dragging the corner four tables share moves every table edge through it together, and a seam moved under a user's own model is reported, then one undo and one redo take both back and bring both back", async ({
   page,
 }) => {
   const crateFile = test.info().outputPath(CRATE_FILE);
@@ -72,8 +76,10 @@ test("dragging the corner four tables share moves every table edge through it to
   const drawn = await tablesOf(editor);
   expect(drawn).toEqual(block(first, WIDE * MM_PER_LDU, DEEP * MM_PER_LDU));
 
-  await editor.placeAt(crate.item, { x: LEFT + WIDE / 2, z: BACK + DEEP / 2 });
+  await editor.placeAt(crate.item, { x: CENTRE.x + STEP, z: BACK + DEEP / 2 });
   await editor.escape();
+  await editor.saved();
+  expect(await rowsOf(editor)).toEqual([]);
   await editor.press("b");
   await editor.dragFrom(
     { x: CENTRE.x + 20, z: CENTRE.z + 20 },
@@ -82,8 +88,19 @@ test("dragging the corner four tables share moves every table edge through it to
   const resized = await tablesOf(editor);
   await page.screenshot({ path: test.info().outputPath("shared-corner-resized.png") });
   expect(resized).toEqual(block(first, (WIDE + STEP) * MM_PER_LDU, (DEEP - STEP) * MM_PER_LDU));
-  expect((await editor.planRows()).map((row) => row.rule)).toEqual([]);
+  const seamRow = {
+    rule: "seam",
+    message: expect.stringContaining(
+      'my-supply-crate.ldr at stud 320, 192 stands across the seam between tables "Table 1" and "Table 2"',
+    ),
+  };
+  await expect.poll(() => rowsOf(editor)).toEqual([seamRow]);
 
   await editor.undo();
   await expect.poll(() => tablesOf(editor)).toEqual(drawn);
+  await expect.poll(() => rowsOf(editor)).toEqual([]);
+
+  await editor.redo();
+  await expect.poll(() => tablesOf(editor)).toEqual(resized);
+  await expect.poll(() => rowsOf(editor)).toEqual([seamRow]);
 });
