@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use crate::fit::RoadFit;
 use crate::placed::{
     cell_extent, cell_extent_of, CellExtent, FitSource, PlacedRoads, RoadPlacement,
 };
@@ -37,6 +38,103 @@ struct Candidate {
     order: u32,
 }
 
+const FIRST_TRIED_SLOTS: usize = 1 << 10;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    Unjudged,
+    Missed,
+    Met(RoadFit),
+}
+
+#[derive(Clone, Copy)]
+struct Tried {
+    generation: u32,
+    x: i32,
+    z: i32,
+    rot: u8,
+    y_ldu: i32,
+    fit: Option<RoadFit>,
+    contact: Contact,
+}
+
+struct TriedMemo {
+    generation: u32,
+    slots: Vec<Tried>,
+    used: usize,
+}
+
+impl Default for TriedMemo {
+    fn default() -> TriedMemo {
+        TriedMemo {
+            generation: 1,
+            slots: vec![TRIED_EMPTY; FIRST_TRIED_SLOTS],
+            used: 0,
+        }
+    }
+}
+
+const TRIED_EMPTY: Tried = Tried {
+    generation: 0,
+    x: 0,
+    z: 0,
+    rot: 0,
+    y_ldu: 0,
+    fit: None,
+    contact: Contact::Unjudged,
+};
+
+fn tried_slot(x: i32, z: i32, rot: u8, slots: usize) -> usize {
+    let mut hash = (x as u32).wrapping_mul(0x9e37_79b1);
+    hash ^= (z as u32).wrapping_mul(0x85eb_ca77);
+    hash ^= u32::from(rot).wrapping_mul(0xc2b2_ae3d);
+    hash ^= hash >> 16;
+    hash as usize & (slots - 1)
+}
+
+impl TriedMemo {
+    fn next_query(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill(TRIED_EMPTY);
+            self.generation = 1;
+        }
+        self.used = 0;
+    }
+
+    fn find(&self, x: i32, z: i32, rot: u8) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut at = tried_slot(x, z, rot, self.slots.len());
+        loop {
+            let tried = &self.slots[at];
+            if tried.generation != self.generation
+                || (tried.x == x && tried.z == z && tried.rot == rot)
+            {
+                return at;
+            }
+            at = (at + 1) & mask;
+        }
+    }
+
+    fn holds(&self, at: usize) -> bool {
+        self.slots[at].generation == self.generation
+    }
+
+    fn insert(&mut self, at: usize, tried: Tried) {
+        self.slots[at] = tried;
+        self.used += 1;
+        if self.used * 2 > self.slots.len() {
+            let grown = vec![TRIED_EMPTY; self.slots.len() * 2];
+            let old = std::mem::replace(&mut self.slots, grown);
+            let generation = self.generation;
+            for kept in old.into_iter().filter(|t| t.generation == generation) {
+                let to = self.find(kept.x, kept.z, kept.rot);
+                self.slots[to] = kept;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SnapScratch {
     near: Vec<u32>,
@@ -45,6 +143,7 @@ pub(crate) struct SnapScratch {
     seen: Vec<u32>,
     stamp: u32,
     candidates: Vec<Candidate>,
+    tried: TriedMemo,
     pub snaps: Vec<RoadSnap>,
 }
 
@@ -176,6 +275,7 @@ pub(crate) fn road_snaps_near(
 ) -> Result<(), PoseError> {
     scratch.candidates.clear();
     scratch.snaps.clear();
+    scratch.tried.next_query();
     for turn in 0..query.turns {
         let rot = quarter_turned(query.preferred_rot, query.direction * i64::from(turn));
         let ghost = cell_extent_of(query.surface, 0.0, 0.0, rot);
@@ -273,23 +373,54 @@ fn consider(
     let (Some(at_x), Some(at_z)) = (whole(x), whole(z)) else {
         return Err(PoseError::Lattice);
     };
-    let y_ldu = heights.resting_y_ldu(at_x, at_z);
-    let probe = RoadPlacement {
-        id: -1,
-        x: at_x,
-        z: at_z,
-        y_ldu,
-        rot: *rot,
-        surface: Rc::clone(query.surface),
-    };
-    let fit = match network.clean_fit(&probe)? {
+    let contact = contact_with
+        .is_some_and(|placed| keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z));
+    let mut at = scratch.tried.find(at_x, at_z, *rot);
+    if !scratch.tried.holds(at) {
+        let y_ldu = heights.resting_y_ldu(at_x, at_z);
+        let probe = RoadPlacement {
+            id: -1,
+            x: at_x,
+            z: at_z,
+            y_ldu,
+            rot: *rot,
+            surface: Rc::clone(query.surface),
+        };
+        let fit = network.clean_fit(&probe)?;
+        let judged = Tried {
+            generation: scratch.tried.generation,
+            x: at_x,
+            z: at_z,
+            rot: *rot,
+            y_ldu,
+            fit,
+            contact: Contact::Unjudged,
+        };
+        scratch.tried.insert(at, judged);
+        at = scratch.tried.find(at_x, at_z, *rot);
+    }
+    let tried = scratch.tried.slots[at];
+    let y_ldu = tried.y_ldu;
+    let fit = match tried.fit {
         Some(fit) => Some(fit),
-        None => match contact_with {
-            Some(placed) if keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z) => {
-                network.clean_contact(&probe)?
+        None if contact => match tried.contact {
+            Contact::Met(fit) => Some(fit),
+            Contact::Missed => None,
+            Contact::Unjudged => {
+                let probe = RoadPlacement {
+                    id: -1,
+                    x: at_x,
+                    z: at_z,
+                    y_ldu,
+                    rot: *rot,
+                    surface: Rc::clone(query.surface),
+                };
+                let met = network.clean_contact(&probe)?;
+                scratch.tried.slots[at].contact = met.map_or(Contact::Missed, Contact::Met);
+                met
             }
-            _ => None,
         },
+        None => None,
     };
     let Some(fit) = fit else {
         return Ok(());
