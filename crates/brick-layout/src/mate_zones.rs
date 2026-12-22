@@ -90,13 +90,7 @@ fn widen(into: &mut [f64; BOX_INTS], from: &[f64; BOX_INTS]) {
 
 fn holds_the_line(partner: &[f64; BOX_INTS], engaged: &Engagement) -> bool {
     let along = engaged.along;
-    let (u, v) = if along == X {
-        (Y, Z)
-    } else if along == Y {
-        (X, Z)
-    } else {
-        (X, Y)
-    };
+    let (u, v) = (first_other_axis(along), second_other_axis(along));
     let inside = |axis: usize, at: f64| partner[axis] <= at && at <= partner[AXES + axis];
     inside(u, engaged.u)
         && inside(v, engaged.v)
