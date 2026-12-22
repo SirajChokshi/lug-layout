@@ -1170,6 +1170,7 @@ export interface PreviewGhost {
   readonly z: number;
   readonly overhangs: number;
   readonly seams: number;
+  readonly fitCopy: boolean;
 }
 
 interface GhostSlots {
@@ -5156,6 +5157,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       z: originZ,
       overhangs,
       seams,
+      fitCopy: fitGhost !== null,
     };
   }
 
@@ -6312,6 +6314,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       z: originZ,
       overhangs,
       seams,
+      fitCopy: false,
     };
     this.lastPieceGhost = ghost;
     this.pieceGhostArrangement = arrangement;
