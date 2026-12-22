@@ -194,18 +194,20 @@ footer {
   left: anchor(left);
   max-height: calc(100dvh - var(--chrome-top) - 4 * var(--space-2));
   translate: 0 var(--space-2);
-  position-try-fallbacks: flip-inline;
+  position-try-fallbacks: flip-inline, --tool-menu-inside;
+}
+
+@position-try --tool-menu-inside {
+  left: auto;
+  right: var(--space-2);
 }
 
 @supports not (anchor-name: --tool-menu) {
   .toolstrip .menu-list {
     top: var(--chrome-top);
     left: auto;
+    right: var(--space-2);
     translate: none;
-  }
-
-  .toolstrip .view-controls .menu-list {
-    right: var(--space-4);
   }
 }
 

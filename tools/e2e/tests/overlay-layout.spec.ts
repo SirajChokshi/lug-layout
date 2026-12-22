@@ -450,6 +450,53 @@ interface ChipPlacement {
   readonly pointerEvents: string;
 }
 
+interface MenuPlacement {
+  readonly listOnScreen: boolean;
+  readonly noSidewaysScroll: boolean;
+  readonly lastInList: boolean;
+  readonly spilling: ReadonlyArray<string | null>;
+}
+
+const MENU_IN_VIEW: MenuPlacement = {
+  listOnScreen: true,
+  noSidewaysScroll: true,
+  lastInList: true,
+  spilling: [],
+};
+
+function menuPlacement(list: Element): MenuPlacement {
+  const items = [...list.querySelectorAll('[role^="menuitem"]')];
+  const last = items.at(-1);
+  last?.scrollIntoView({ block: "nearest" });
+  const box = list.getBoundingClientRect();
+  const end = last?.getBoundingClientRect();
+  const spilling = items.flatMap((item) => {
+    const row = item.getBoundingClientRect();
+    const label = item.querySelector(".menu-item-label");
+    const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
+      part === null ? [] : [part.getBoundingClientRect()],
+    );
+    const fits = parts.every(
+      (part) =>
+        part.left >= row.left &&
+        part.right <= row.right &&
+        part.top >= row.top &&
+        part.bottom <= row.bottom,
+    );
+    return label !== null && fits ? [] : [item.getAttribute("data-action")];
+  });
+  return {
+    listOnScreen:
+      box.left >= 0 &&
+      box.right <= window.innerWidth &&
+      box.top >= 0 &&
+      box.bottom <= window.innerHeight,
+    noSidewaysScroll: list.scrollWidth <= list.clientWidth,
+    lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+    spilling,
+  };
+}
+
 async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void> {
   const chip = page.locator(".placement-chip");
   await expect(chip).toBeVisible();
@@ -646,47 +693,24 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("the open File menu stays on screen without scrolling sideways, each label and key hint stays inside its row, and its last item scrolls into view inside the list", async ({
+      test("the open File, Annotate and Zoom menus each stay on screen without scrolling sideways, each label and key hint stays inside its row, and each last item scrolls into view inside its list", async ({
         page,
       }) => {
         await openEditor(page);
-        await page.locator(".menubar .menu-button", { hasText: "File" }).click();
-        const placement = await page.locator(".menu-list").evaluate((list) => {
-          const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
-          last?.scrollIntoView({ block: "nearest" });
-          const box = list.getBoundingClientRect();
-          const end = last?.getBoundingClientRect();
-          const spilling = [...list.querySelectorAll('[role="menuitem"]')].flatMap((item) => {
-            const row = item.getBoundingClientRect();
-            const label = item.querySelector(".menu-item-label");
-            const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
-              part === null ? [] : [part.getBoundingClientRect()],
-            );
-            const fits = parts.every(
-              (part) =>
-                part.left >= row.left &&
-                part.right <= row.right &&
-                part.top >= row.top &&
-                part.bottom <= row.bottom,
-            );
-            return label !== null && fits ? [] : [item.getAttribute("data-action")];
-          });
-          return {
-            listOnScreen:
-              box.left >= 0 &&
-              box.right <= window.innerWidth &&
-              box.top >= 0 &&
-              box.bottom <= window.innerHeight,
-            noSidewaysScroll: list.scrollWidth <= list.clientWidth,
-            lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
-            spilling,
-          };
-        });
-        expect(placement).toEqual({
-          listOnScreen: true,
-          noSidewaysScroll: true,
-          lastInList: true,
-          spilling: [],
+        const placements: Record<string, MenuPlacement> = {};
+        for (const [name, trigger] of [
+          ["File", page.locator(".menubar .menu-button", { hasText: "File" })],
+          ["Annotate", page.getByRole("button", { name: "Annotate", exact: true })],
+          ["Zoom", page.getByRole("button", { name: "Zoom", exact: true })],
+        ] as const) {
+          await trigger.click();
+          placements[name] = await page.locator(".menu-list").evaluate(menuPlacement);
+          await page.keyboard.press("Escape");
+        }
+        expect(placements).toEqual({
+          File: MENU_IN_VIEW,
+          Annotate: MENU_IN_VIEW,
+          Zoom: MENU_IN_VIEW,
         });
       });
 
