@@ -172,6 +172,8 @@ export const ROAD_TOP_BOX_FLOATS = 5;
 export const ROAD_CELL_VOLUME_WORDS = 4;
 export const ROAD_FOOTPRINT_WORDS = 5;
 export const ROAD_STEP_WORDS = 2;
+export const ROAD_PLATE_WORDS = 2;
+export const ROAD_REFILL_TILE_WORDS = 4;
 export const ROAD_REPORT_HEADER_WORDS = 7;
 export const ROAD_SEGMENT_WORDS = 8;
 export const ROAD_FIT_WORDS = 6;
@@ -534,6 +536,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_snaps: Call;
   readonly brr_layout_roads_resting: Call;
   readonly brr_layout_roads_lift: Call;
+  readonly brr_layout_roads_refill: Call;
   readonly brr_layout_check: Call;
   readonly brr_layout_search_new: Call;
   readonly brr_layout_search_drop: Call;
@@ -684,6 +687,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_snaps",
   "brr_layout_roads_resting",
   "brr_layout_roads_lift",
+  "brr_layout_roads_refill",
   "brr_layout_check",
   "brr_layout_search_new",
   "brr_layout_search_drop",
@@ -858,6 +862,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_snaps: take("brr_layout_roads_snaps"),
     brr_layout_roads_resting: take("brr_layout_roads_resting"),
     brr_layout_roads_lift: take("brr_layout_roads_lift"),
+    brr_layout_roads_refill: take("brr_layout_roads_refill"),
     brr_layout_check: take("brr_layout_check"),
     brr_layout_search_new: take("brr_layout_search_new"),
     brr_layout_search_drop: take("brr_layout_search_drop"),
@@ -3625,6 +3630,44 @@ export class LayoutKernel {
         pose.z,
         pose.rot,
         footprintCount,
+        stepCount,
+      ),
+    );
+  }
+
+  roadsRefill(
+    world: number,
+    held: number,
+    pose: KernelPose,
+    lifted: ArrayLike<number>,
+    liftedCount: number,
+    plates: ReadonlyArray<number>,
+    steps: ArrayLike<number>,
+    stepCount: number,
+  ): number {
+    const liftedWords = liftedCount * ROAD_FOOTPRINT_WORDS;
+    const plateWords = plates.length * ROAD_PLATE_WORDS;
+    const stepWords = stepCount * ROAD_STEP_WORDS;
+    const at = this.reserveWords(liftedWords + plateWords + stepWords);
+    const words = this.wordView;
+    for (let w = 0; w < liftedWords; w++) words[at + w] = lifted[w] ?? 0;
+    for (let p = 0; p < plates.length; p++) {
+      const key = plates[p] ?? 0;
+      words[at + liftedWords + p * ROAD_PLATE_WORDS] = lowHalf(key);
+      words[at + liftedWords + p * ROAD_PLATE_WORDS + 1] = highHalf(key);
+    }
+    const stepsAt = at + liftedWords + plateWords;
+    for (let w = 0; w < stepWords; w++) words[stepsAt + w] = steps[w] ?? 0;
+    return this.roads(
+      this.exports.brr_layout_roads_refill(
+        world,
+        lowHalf(held),
+        highHalf(held),
+        pose.x,
+        pose.z,
+        pose.rot,
+        liftedCount,
+        plates.length,
         stepCount,
       ),
     );
