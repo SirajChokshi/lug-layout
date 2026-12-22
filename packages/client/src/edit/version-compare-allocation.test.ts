@@ -1,10 +1,9 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { measureSteady } from "@brr/config/allocation";
 import { SCENE_BACKEND } from "@brr/render";
 import { GroupTable } from "@brr/domain";
 import { DEFAULT_WORLD_DOCUMENT } from "@brr/schema/world";
 import { Container } from "inversify";
-import { Session } from "node:inspector/promises";
-import * as v8 from "node:v8";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -22,8 +21,6 @@ import {
 import { trackToolId } from "./track-edit-session.ts";
 import type { StoredContents } from "./world-session.ts";
 
-v8.setFlagsFromString("--no-turbo-inlining");
-
 const CANVAS = { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement;
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 const LOCOMOTIVE = "omr:10133-1";
@@ -33,10 +30,12 @@ const ROWS = 6;
 const DRAG_STEPS = 16;
 const TRAIN_XS = [-1_000, 0, 1_000];
 const TRAIN_ROWS = 2;
-const WARM_EDITS = 300;
-const MEASURED_EDITS = 100;
-const ALLOCATION_SAMPLING_BYTES = 256;
-const BYTES_PER_EDIT = 4_000;
+const WINDOW_COMPARISONS = 1_000;
+const WARM_WINDOWS = 4;
+const MAX_WINDOWS = 400;
+const CASE_BUDGET_MS = 60_000;
+const CONFIRM_COMPARISONS = 8_000;
+const NOTHING_PER_COMPARISON = { young: 0, old: 0 };
 const TIMEOUT_MS = 300_000;
 
 const EMPTY_VERSION: StoredContents = {
@@ -50,19 +49,9 @@ const EMPTY_VERSION: StoredContents = {
   groups: GroupTable.empty,
 };
 
-interface AllocationNode {
-  readonly selfSize: number;
-  readonly callFrame: { readonly functionName: string };
-  readonly children: ReadonlyArray<AllocationNode>;
-}
-
-function bytesIn(node: AllocationNode): number {
-  return node.children.reduce((sum, child) => sum + bytesIn(child), node.selfSize);
-}
-
-function bytesUnder(node: AllocationNode, functionName: string): number {
-  if (node.callFrame.functionName === functionName) return bytesIn(node);
-  return node.children.reduce((sum, child) => sum + bytesUnder(child, functionName), 0);
+interface VersionComparing {
+  showGuides(): void;
+  refreshVersionMarks(): void;
 }
 
 function strokeRow(editor: Editor, backend: HeadlessBackend, z: number): void {
@@ -78,7 +67,7 @@ function strokeRow(editor: Editor, backend: HeadlessBackend, z: number): void {
 }
 
 it(
-  "an edit made while comparing a layout of laid track and trains refreshes the comparison without allocating per track piece, per train or per change",
+  "comparing a layout of laid track and trains after an edit allocates nothing once warm: the world's footprints, the trains' and the module's comparison",
   async () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     const backend = new HeadlessBackend();
@@ -113,8 +102,9 @@ it(
     expect(editor.snapshot().trains.length).toBeGreaterThanOrEqual(TRAIN_ROWS * TRAIN_XS.length);
 
     await editor.compareWith({ version: 1, name: "Empty", stored: EMPTY_VERSION });
+    const comparing = editor as unknown as VersionComparing;
     const refresh = (): void => {
-      (editor as unknown as { showGuides(): void }).showGuides();
+      comparing.showGuides();
     };
     refresh();
     const compared = editor.snapshot().comparison;
@@ -127,24 +117,20 @@ it(
       undone = !undone;
       refresh();
     };
-    for (let k = 0; k < WARM_EDITS; k++) edit();
-
-    const session = new Session();
-    session.connect();
-    await session.post("HeapProfiler.enable");
-    await session.post("HeapProfiler.startSampling", {
-      samplingInterval: ALLOCATION_SAMPLING_BYTES,
-      includeObjectsCollectedByMajorGC: true,
-      includeObjectsCollectedByMinorGC: true,
+    edit();
+    edit();
+    expect(editor.snapshot().comparison).toEqual(compared);
+    const compare = (): void => {
+      comparing.refreshVersionMarks();
+    };
+    const steady = measureSteady(compare, {
+      windowCalls: WINDOW_COMPARISONS,
+      warmWindows: WARM_WINDOWS,
+      maxWindows: MAX_WINDOWS,
+      budgetMs: CASE_BUDGET_MS,
+      confirmCalls: CONFIRM_COMPARISONS,
     });
-    for (let k = 0; k < MEASURED_EDITS; k++) edit();
-    const { profile } = await session.post("HeapProfiler.stopSampling");
-    session.disconnect();
-
-    expect(bytesIn(profile.head)).toBeGreaterThan(0);
-    expect(bytesUnder(profile.head, "refreshVersionMarks") / MEASURED_EDITS).toBeLessThan(
-      BYTES_PER_EDIT,
-    );
+    expect(steady).toEqual(NOTHING_PER_COMPARISON);
   },
   TIMEOUT_MS,
 );

@@ -287,9 +287,9 @@ export function writeWorldFootprints(
   world: World,
   refs: ReadonlyArray<string>,
 ): void {
-  const chunks = world.chunks();
-  for (let c = 0; c < chunks.length; c++) {
-    const chunk = chunks[c];
+  const chunks = world.chunkCount();
+  for (let c = 0; c < chunks; c++) {
+    const chunk = world.liveChunk(c);
     if (!chunk || chunk.liveCount === 0) continue;
     for (let slot = 0; slot < chunk.count; slot++) {
       if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
