@@ -215,7 +215,7 @@ export class KernelRoads implements TopsListener {
   }
 
   streetSides(road: RoadSurface | null): ReadonlyArray<StreetSide> {
-    return road === null || this.world === null ? NO_STREET_SIDES : this.world.streetSides(road);
+    return road === null ? NO_STREET_SIDES : this.worldOf().streetSides(road);
   }
 
   modelOf(id: number): PlacedModel | undefined {
