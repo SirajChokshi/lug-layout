@@ -316,13 +316,14 @@ it("offers the selection panel's position, rotation and grouping only when the a
 });
 
 function renderKitForm() {
-  const { editor, play, roster } = services();
+  const { editor, play, roster, layers } = services();
   render(
     createElement(SelectionPanel, {
       editor,
       snapshot: { ...editableSnapshot(editor), mode: "select" },
       play,
       roster,
+      layers,
       onEditorAction: () => {},
     }),
   );

@@ -187,14 +187,13 @@ function RemoveLayer({ editor, rows, readOnly, report }: RemoveLayerProps) {
   const chosen =
     choices.find((row) => row.id === picked) ?? choices.find((row) => row.active) ?? choices[0];
   if (!chosen) return null;
-  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
+  const remove = (): void => {
     const issues = editor.removeLayer(chosen.id);
     report(issues);
     if (issues.length === 0) setPicked(null);
   };
   return (
-    <form className="layer-remove" aria-label="Remove a layer" onSubmit={onSubmit}>
+    <div className="layer-remove" role="group" aria-label="Remove a layer">
       <select
         aria-label="Layer to remove"
         className="layer-remove-choice"
@@ -208,10 +207,10 @@ function RemoveLayer({ editor, rows, readOnly, report }: RemoveLayerProps) {
           </option>
         ))}
       </select>
-      <button type="submit" data-action="remove-layer" disabled={readOnly}>
+      <button type="button" data-action="remove-layer" disabled={readOnly} onClick={remove}>
         Remove layer
       </button>
-    </form>
+    </div>
   );
 }
 

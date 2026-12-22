@@ -248,6 +248,9 @@ it("ends a rename in progress, keeping the name, when the world turns read-only,
     readOnly: { field: false, rows: ["Parts (Parts) shown open adds"] },
     editable: false,
     steps: 0,
+  });
+});
+
 it("offers no layer to remove until one can go, keeps the base layer and the last notes layer, refuses a locked layer with its reason, and removes an empty one in one undo step", () => {
   const { editor, layers } = services();
   const { container: root } = render(
