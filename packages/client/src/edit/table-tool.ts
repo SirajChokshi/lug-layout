@@ -610,6 +610,15 @@ function seamBlock(
     if (side === null) continue;
     const growing = side === "maxX" || side === "maxZ" ? moved > from : moved < from;
     if (!growing) continue;
+    const overlapped = tables.find(
+      (other) =>
+        other.id !== table.id && seamOf(other, axis) !== null && overlaps(table.rect, other.rect),
+    );
+    if (overlapped) {
+      moved = from;
+      at = overlapped.number;
+      continue;
+    }
     for (const outsider of blockers) {
       if (overlapOn(table.rect, outsider.rect, across) <= 0) continue;
       const [oFrom, oTo] = spanOn(outsider.rect, axis);
