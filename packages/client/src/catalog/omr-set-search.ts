@@ -38,7 +38,7 @@ export interface IOmrSetSearch {
 const OMR_SET_RESULT_LIMIT = 500;
 const NO_THEMES: ReadonlyArray<OmrThemeChoice> = [];
 const MIN_QUERY_LENGTH = 2;
-const SEARCH_INDEX_SLICE = 128;
+const SEARCH_INDEX_SLICE = 64;
 const SEARCH_INDEX_BUDGET_MS = 8;
 const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
 
