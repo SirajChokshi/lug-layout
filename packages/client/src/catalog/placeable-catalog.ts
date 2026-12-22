@@ -35,6 +35,7 @@ import type {
   LayoutPart,
   LsynthElementLine,
   ModelBake,
+  PartResolution,
   PlacedImport,
   PlacementBake,
   PlacementListener,
@@ -314,6 +315,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
+  unresolved(placeable: Placeable): number;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(placeable: Placeable): Pick<PartModel, "lattice" | "cells" | "glyph"> | null;
@@ -696,6 +698,35 @@ function trackPieceParts({
   );
 }
 
+function resolvedPart(part: PartResolution): boolean {
+  switch (part.kind) {
+    case "bundle":
+    case "compiled":
+    case "custom":
+      return true;
+    case "customRefused":
+    case "notInLibrary":
+    case "missingSubfile":
+    case "rejected":
+    case "inlineDiffers":
+    case "malformed":
+    case "tooLarge":
+    case "failed":
+      return false;
+    default: {
+      const unhandled: never = part;
+      throw new Error(`unhandled part resolution ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+function unresolvedInstances(report: ImportReport): number {
+  let count = 0;
+  for (const part of report.parts) if (!resolvedPart(part)) count += part.instances;
+  for (const color of report.unknownColors) count += color.instances;
+  return count;
+}
+
 @injectable()
 export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly listeners = new Set<() => void>();
@@ -725,6 +756,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
+  private readonly unresolvedById = new Map<string, number>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
@@ -1333,6 +1365,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       adoption,
     );
     this.lsynthById.set(added.placeable.id, first.lsynth);
+    this.unresolvedById.set(
+      added.placeable.id,
+      Math.max(0, first.fileInstanceCount - first.instanceCount),
+    );
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
@@ -1403,6 +1439,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
+    this.unresolvedById.set(added.placeable.id, unresolvedInstances(result.report));
     return {
       ...reports,
       kind: "placeable",
@@ -1643,6 +1680,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     this.importPartsById.set(pending.id, importPartCredits(result.report));
     this.lsynthById.set(pending.id, result.lsynth);
+    this.unresolvedById.set(pending.id, unresolvedInstances(result.report));
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? OFF_GRID };
@@ -1745,6 +1783,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
     return this.lsynthById.get(placeable.id) ?? [];
+  }
+
+  unresolved(placeable: Placeable): number {
+    return this.unresolvedById.get(placeable.id) ?? 0;
   }
 
   shortName(placeable: Placeable): string {

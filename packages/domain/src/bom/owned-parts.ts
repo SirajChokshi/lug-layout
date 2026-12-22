@@ -232,50 +232,88 @@ function take(stock: Stock, budget: BudgetKey, wanted: number): number {
 export interface BudgetCost {
   readonly parts: number;
   readonly toBuy: number;
-  readonly left: number;
+  readonly unbuyable: number;
+  readonly left: number | null;
 }
 
 export interface PartsBudget {
-  costOf(candidate: ReadonlyArray<ResolvedLine>): BudgetCost | null;
+  costOf(
+    candidate: ReadonlyArray<ResolvedLine>,
+    unresolved: number,
+    singlePart: boolean,
+  ): BudgetCost | null;
 }
 
-export function partsBudgetAfter(
-  used: ReadonlyArray<ResolvedLine>,
-  crosswalk: Crosswalk,
-  owned: OwnedParts,
-): PartsBudget {
-  const left = ownedStock(owned);
-  for (const line of used) {
-    if (isCustomPartId(line.part)) continue;
-    const budget = budgetKeyOf(line, crosswalk);
-    if (budget) take(left, budget, line.quantity);
-  }
+export interface PartsLedger {
+  use(lines: ReadonlyArray<ResolvedLine>, times: number): void;
+  budget(): PartsBudget;
+}
+
+interface Usage {
+  readonly budget: BudgetKey;
+  quantity: number;
+}
+
+export function partsLedger(crosswalk: Crosswalk, owned: OwnedParts): PartsLedger {
+  const owning = ownedStock(owned).available;
+  const usage = new Map<string, Usage>();
+  const remaining = (): Stock => {
+    const stock: Stock = { available: new Map(owning), sheets: new Map() };
+    for (const { budget, quantity } of usage.values()) take(stock, budget, quantity);
+    return stock;
+  };
   return {
-    costOf(candidate) {
-      const stock: Stock = { available: new Map(left.available), sheets: new Map(left.sheets) };
-      let parts = 0;
-      let toBuy = 0;
-      let available = 0;
-      const sheetsToBuy = new Set<string>();
-      for (const line of candidate) {
+    use(lines, times) {
+      for (const line of lines) {
         if (isCustomPartId(line.part)) continue;
-        parts += line.quantity;
         const budget = budgetKeyOf(line, crosswalk);
-        if (!budget) {
-          toBuy += line.quantity;
-          continue;
-        }
-        if (parts === line.quantity && left.sheets.get(budget.key) !== true) {
-          available = left.available.get(budget.key) ?? 0;
-        }
-        const missing = line.quantity - take(stock, budget, line.quantity);
-        if (!budget.stickerSheet) toBuy += missing;
-        else if (missing > 0 && !left.sheets.has(budget.key) && !sheetsToBuy.has(budget.key)) {
-          sheetsToBuy.add(budget.key);
-          toBuy += ONE_SHEET;
-        }
+        if (!budget) continue;
+        const known = usage.get(budget.key);
+        const quantity = Math.max(0, (known?.quantity ?? 0) + line.quantity * times);
+        if (quantity === 0) usage.delete(budget.key);
+        else usage.set(budget.key, { budget, quantity });
       }
-      return parts === 0 ? null : { parts, toBuy, left: available };
+    },
+    budget() {
+      const left = remaining();
+      return {
+        costOf(candidate, unresolved, singlePart) {
+          const stock: Stock = { available: new Map(left.available), sheets: new Map(left.sheets) };
+          let parts = 0;
+          let toBuy = 0;
+          let unbuyable = unresolved;
+          const sheetsToBuy = new Set<string>();
+          for (const line of candidate) {
+            if (isCustomPartId(line.part)) {
+              unbuyable += line.quantity;
+              continue;
+            }
+            parts += line.quantity;
+            const budget = budgetKeyOf(line, crosswalk);
+            if (!budget) {
+              toBuy += line.quantity;
+              continue;
+            }
+            const missing = line.quantity - take(stock, budget, line.quantity);
+            if (!budget.stickerSheet) toBuy += missing;
+            else if (missing > 0 && !left.sheets.has(budget.key) && !sheetsToBuy.has(budget.key)) {
+              sheetsToBuy.add(budget.key);
+              toBuy += ONE_SHEET;
+            }
+          }
+          if (parts === 0 && unbuyable === 0) return null;
+          const [single] = candidate;
+          const singleKey =
+            singlePart && unbuyable === 0 && single !== undefined
+              ? budgetKeyOf(single, crosswalk)
+              : null;
+          const available =
+            singleKey === null || left.sheets.get(singleKey.key) === true
+              ? null
+              : (left.available.get(singleKey.key) ?? 0);
+          return { parts, toBuy, unbuyable, left: available };
+        },
+      };
     },
   };
 }

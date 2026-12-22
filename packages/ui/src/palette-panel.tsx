@@ -45,7 +45,13 @@ import {
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
-import { BudgetBadge, costLabel, useBudgetCost, useBudgetShown } from "./library-budget.tsx";
+import {
+  BudgetBadge,
+  RowBudgetBadge,
+  costLabel,
+  useBudgetCost,
+  useBudgetShown,
+} from "./library-budget.tsx";
 import {
   LibraryPartRow,
   PartShelves,
@@ -251,7 +257,7 @@ function PaintedRow({
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
-          <BudgetBadge itemId={chosen?.id} />
+          <RowBudgetBadge itemId={chosen?.id} cost={cost} />
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>

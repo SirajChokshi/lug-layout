@@ -1563,6 +1563,12 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
+export interface LaidPartCount {
+  readonly partIndex: number;
+  readonly ldrawColor: number;
+  readonly count: number;
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -2383,6 +2389,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       pieces.push(p);
     }
     return pieces;
+  }
+
+  laidPartCounts(): ReadonlyMap<string, LaidPartCount> {
+    const counts = new Map<string, { partIndex: number; ldrawColor: number; count: number }>();
+    for (let p = 0; p < this.layout.count; p++) {
+      const { part } = this.placedAt(p);
+      const ldrawColor = this.layout.color(p) ?? this.colors.codeAt(part.color);
+      const key = `${part.partIndex}:${ldrawColor}`;
+      const known = counts.get(key);
+      if (known) known.count++;
+      else counts.set(key, { partIndex: part.partIndex, ldrawColor, count: 1 });
+    }
+    return counts;
   }
 
   countPiece(counter: PartSink, placement: number): void {

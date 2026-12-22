@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, NINE_VOLT_TRACK } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -111,4 +111,58 @@ test("once a parts budget is loaded, library parts, track and an imported custom
 
   await page.locator(".own-vs-buy").getByRole("button", { name: "Forget" }).click();
   await expect(palette.locator("[data-library-budget]")).toHaveCount(0);
+});
+
+const PINNED_LIBRARY = new URL("../../../.cache/ldraw/", import.meta.url);
+const GEOMETRY_LINE = /^(?:[1-5] |0 BFC (?!CERTIFY))/u;
+
+async function ownBrickWall(): Promise<string> {
+  const brick = (await readFile(new URL("parts/3001.dat", PINNED_LIBRARY), "utf8"))
+    .split(/\r?\n/u)
+    .filter((line) => GEOMETRY_LINE.test(line));
+  return [
+    "0 FILE own-brick-wall.ldr",
+    "0 Wall of an own brick, a red 2 x 4 and a part nobody has",
+    "0 Name: own-brick-wall.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LDRAW_ORG Model",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 my-brick.dat",
+    "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 99999zz.dat",
+    "0 NOFILE",
+    "0 FILE my-brick.dat",
+    "0 Custom part my-brick.dat",
+    "0 Name: my-brick.dat",
+    "0 Author: lug-layout e2e (generated at test time) [James Jessiman]",
+    "0 !LDRAW_ORG Unofficial_Part",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "0 !HISTORY 2026-11-20 [lug-layout] Modified from LDraw parts/3001.dat: renamed",
+    "0 BFC CERTIFY CCW",
+    ...brick,
+    "0 NOFILE",
+    "",
+  ].join("\n");
+}
+
+test("a builder's model that holds an own custom part and a part nobody makes says those can't be bought instead of reading as owned", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const model = test.info().outputPath("own-brick-wall.mpd");
+  await writeFile(model, await ownBrickWall());
+  const budget = test.info().outputPath("budget.csv");
+  await writeFile(budget, BUDGET_CSV);
+  const imported = await editor.importModel(model);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.escape();
+  await loadBudget(page, budget);
+  const palette = page.locator(".palette");
+  await palette
+    .locator(`.palette-item-row [data-item="${imported.item}"]`)
+    .scrollIntoViewIfNeeded();
+  await expect(palette.locator(`[data-library-budget="${imported.item}"]`)).toHaveText(
+    "2 can't be bought",
+  );
 });

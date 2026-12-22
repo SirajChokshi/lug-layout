@@ -9597,6 +9597,9 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
     }),
     bomRevision: () => 0,
     placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("this test counts no placed parts");
+    },
     itemParts: async () => null,
   };
 

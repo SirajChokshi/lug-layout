@@ -659,7 +659,8 @@
   white-space: nowrap;
 }
 
-.library-budget:not([data-to-buy="0"]) {
+.library-budget:not([data-to-buy="0"]),
+.library-budget:not([data-unbuyable="0"]) {
   background: var(--status-warn-soft);
   color: var(--status-warn);
 }

@@ -1,44 +1,57 @@
 import type {
-  BomLine,
   BudgetCost,
+  BudgetedItem,
   IBomService,
   IEditor,
   IOwnedParts,
   LibraryBudget,
+  OwnedParts,
 } from "@brr/client";
 import {
   createContext,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { LIBRARY_ID } from "./skip-links.tsx";
 import { useOwnedParts } from "./use-owned-parts.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-type ItemCache = Map<string, Promise<ReadonlyArray<BomLine> | null>>;
+type ItemCache = Map<string, Promise<BudgetedItem | null>>;
 
 const LibraryBudgetContext = createContext<LibraryBudget | null>(null);
+
+const AFTER_THE_WORLD = "after everything placed in this world";
+const REBRICKABLE_PARTS = "counted as Rebrickable parts, with assemblies split into theirs";
 
 function partsText(count: number): string {
   return `${integer.format(count)} ${count === 1 ? "part" : "parts"}`;
 }
 
-export function costLabel({ parts, toBuy, left }: BudgetCost): string {
-  if (toBuy > 0) return `${integer.format(toBuy)} to buy`;
-  if (parts === 1 && left > 0) return `${integer.format(left)} left`;
+export function costLabel({ toBuy, unbuyable, left }: BudgetCost): string {
+  const buying = toBuy > 0 ? `${integer.format(toBuy)} to buy` : null;
+  const missing = unbuyable > 0 ? `${integer.format(unbuyable)} can't be bought` : null;
+  if (buying !== null && missing !== null) return `${buying} · ${missing}`;
+  if (buying !== null) return buying;
+  if (missing !== null) return missing;
+  if (left !== null && left > 0) return `${integer.format(left)} left`;
   return "All owned";
 }
 
-function costTitle({ parts, toBuy, left }: BudgetCost): string {
-  if (toBuy === 0 && parts === 1 && left > 0) {
-    return `Your parts budget has ${partsText(left)} of this left after what is placed`;
-  }
-  if (toBuy === 0) return `Your parts budget still covers all ${partsText(parts)} of this`;
-  return `Placing this costs ${partsText(toBuy)} of its ${integer.format(parts)} that your parts budget no longer has`;
+function costTitle({ parts, toBuy, unbuyable, left }: BudgetCost): string {
+  const buying =
+    toBuy > 0
+      ? `Placing this costs ${partsText(toBuy)} your parts budget no longer has ${AFTER_THE_WORLD}, ${REBRICKABLE_PARTS}`
+      : left !== null && left > 0
+        ? `Your parts budget has ${partsText(left)} of this left ${AFTER_THE_WORLD}`
+        : `Your parts budget still covers all ${partsText(parts)} of this ${AFTER_THE_WORLD}`;
+  if (unbuyable === 0) return buying;
+  return `${buying}. ${partsText(unbuyable)} of it can't be bought: custom parts or parts the file couldn't resolve`;
 }
 
 interface ItemPartsCache {
@@ -48,21 +61,63 @@ interface ItemPartsCache {
   readonly known: ItemCache;
 }
 
+const ITEM_RETRIES = 3;
+const ITEM_RETRY_MS = 1000;
+
+function itemPartsWithRetry(
+  budget: LibraryBudget,
+  itemId: string,
+  retries: number,
+): Promise<BudgetedItem | null> {
+  return budget
+    .itemParts(itemId)
+    .catch(() =>
+      retries === 0
+        ? Promise.reject(new Error(`library item ${itemId} could not be read`))
+        : new Promise((resolve) =>
+            setTimeout(
+              () => resolve(itemPartsWithRetry(budget, itemId, retries - 1)),
+              ITEM_RETRY_MS,
+            ),
+          ),
+    );
+}
+
+interface LoadedBudget {
+  readonly owned: OwnedParts;
+  readonly budget: LibraryBudget;
+}
+
 function cachedBudget(budget: LibraryBudget, cache: ItemPartsCache): LibraryBudget {
   const { known } = cache;
   return {
-    costOf: (lines) => budget.costOf(lines),
+    costOf: (item) => budget.costOf(item),
     itemParts: (itemId) => {
       const cached = known.get(itemId);
       if (cached) return cached;
-      const loading = budget.itemParts(itemId).catch(() => null);
-      known.set(itemId, loading);
-      void loading.then((lines) => {
-        if (lines === null) known.delete(itemId);
+      const loading = itemPartsWithRetry(budget, itemId, ITEM_RETRIES).catch(() => {
+        known.delete(itemId);
+        return null;
       });
+      known.set(itemId, loading);
       return loading;
     },
   };
+}
+
+function useLibraryShown(): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const library = document.getElementById(LIBRARY_ID)?.querySelector(".library-body") ?? null;
+    if (!library) return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) setShown(entry.isIntersecting);
+    });
+    observer.observe(library);
+    return () => observer.disconnect();
+  }, []);
+  return shown;
 }
 
 export function LibraryBudgetProvider({
@@ -83,34 +138,35 @@ export function LibraryBudgetProvider({
   readonly children: ReactNode;
 }) {
   const { owned } = useOwnedParts(ownedParts);
+  const libraryShown = useLibraryShown();
   const revision = useSyncExternalStore(
     (listener) => editor.subscribe(listener),
-    () => editor.placedPartsRevision(),
+    () => (libraryShown ? editor.placedPartsRevision() : -1),
   );
   const cache = useMemo<ItemPartsCache>(
     () => ({ editor, catalog, trackTools, known: new Map() }),
     [editor, catalog, trackTools],
   );
-  const [loaded, setLoaded] = useState<LibraryBudget | null>(null);
-  useEffect(() => {
-    if (!ready || owned === null) return;
-    let current = true;
-    service.libraryBudget(cache.editor, owned).then(
-      (budget) =>
-        current &&
-        revision === cache.editor.placedPartsRevision() &&
-        setLoaded(cachedBudget(budget, cache)),
-      () => undefined,
-    );
-    return () => {
-      current = false;
-    };
-  }, [service, owned, ready, cache, revision]);
-  return (
-    <LibraryBudgetContext value={ready && owned !== null ? loaded : null}>
-      {children}
-    </LibraryBudgetContext>
+  const ledger = useMemo(
+    () => (owned === null ? null : service.libraryBudget(editor, owned)),
+    [editor, service, owned],
   );
+  const [loaded, setLoaded] = useState<LoadedBudget | null>(null);
+  const latest = useRef(0);
+  useEffect(() => {
+    if (!ready || owned === null || ledger === null || revision < 0) return;
+    const asked = ++latest.current;
+    const frame = requestAnimationFrame(() => {
+      ledger.current().then(
+        (budget) =>
+          latest.current === asked && setLoaded({ owned, budget: cachedBudget(budget, cache) }),
+        () => undefined,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [owned, ready, cache, ledger, revision]);
+  const shown = ready && loaded !== null && loaded.owned === owned ? loaded.budget : null;
+  return <LibraryBudgetContext value={shown}>{children}</LibraryBudgetContext>;
 }
 
 const BUDGET_LOOKAHEAD = "200px";
@@ -141,20 +197,35 @@ export function useBudgetCost(itemId: string | undefined, shown: boolean): Budge
   const budget = useContext(LibraryBudgetContext);
   const [found, setFound] = useState<{
     readonly itemId: string;
-    readonly lines: ReadonlyArray<BomLine> | null;
+    readonly item: BudgetedItem | null;
   } | null>(null);
   useEffect(() => {
     if (budget === null || itemId === undefined || !shown) return;
     let current = true;
-    void budget.itemParts(itemId).then((lines) => {
-      if (current) setFound({ itemId, lines });
+    void budget.itemParts(itemId).then((item) => {
+      if (current) setFound({ itemId, item });
     });
     return () => {
       current = false;
     };
   }, [budget, itemId, shown]);
-  if (budget === null || found === null || found.itemId !== itemId || !found.lines) return null;
-  return budget.costOf(found.lines);
+  if (budget === null || found === null || found.itemId !== itemId || !found.item) return null;
+  return budget.costOf(found.item);
+}
+
+function BudgetMark({ itemId, cost }: { readonly itemId: string; readonly cost: BudgetCost }) {
+  return (
+    <span
+      className="library-budget"
+      data-library-budget={itemId}
+      data-to-buy={cost.toBuy}
+      data-unbuyable={cost.unbuyable}
+      data-parts={cost.parts}
+      title={costTitle(cost)}
+    >
+      {costLabel(cost)}
+    </span>
+  );
 }
 
 export function BudgetBadge({ itemId }: { readonly itemId: string | undefined }) {
@@ -163,15 +234,16 @@ export function BudgetBadge({ itemId }: { readonly itemId: string | undefined })
   const cost = useBudgetCost(itemId, useBudgetShown(node));
   if (budget === null || itemId === undefined) return null;
   if (cost === null) return <span ref={setNode} className={BUDGET_ANCHOR} hidden />;
-  return (
-    <span
-      className="library-budget"
-      data-library-budget={itemId}
-      data-to-buy={cost.toBuy}
-      data-parts={cost.parts}
-      title={costTitle(cost)}
-    >
-      {costLabel(cost)}
-    </span>
-  );
+  return <BudgetMark itemId={itemId} cost={cost} />;
+}
+
+export function RowBudgetBadge({
+  itemId,
+  cost,
+}: {
+  readonly itemId: string | undefined;
+  readonly cost: BudgetCost | null;
+}) {
+  if (itemId === undefined || cost === null) return null;
+  return <BudgetMark itemId={itemId} cost={cost} />;
 }

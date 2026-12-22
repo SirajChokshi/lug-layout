@@ -4,12 +4,13 @@ import {
   brickLinkWantedListXml,
   catalogOf,
   ownVsBuy,
-  partsBudgetAfter,
+  partsLedger,
   plainBomCsv,
   rebrickableCsv,
   resolveLines,
   type BomCounter,
   type BudgetCost,
+  type PartsLedger,
   type BomLine,
   type CatalogBom,
   type Crosswalk,
@@ -194,18 +195,37 @@ export function notDrawnItems(
 export interface ItemParts {
   readonly lines: ReadonlyArray<BomLine>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
+  readonly unresolved: number;
+  readonly singlePart: boolean;
+}
+
+export interface PlacedParts {
+  readonly lod: BundleLod;
+  readonly counts: ReadonlyMap<string, number>;
+  partsOf(holder: string): ItemParts;
 }
 
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(): number;
   placedPartsRevision(): number;
+  placedParts(): PlacedParts;
   itemParts(itemId: string): Promise<ItemParts | null>;
 }
 
+export interface BudgetedItem {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly unresolved: number;
+  readonly singlePart: boolean;
+}
+
 export interface LibraryBudget {
-  itemParts(itemId: string): Promise<ReadonlyArray<BomLine> | null>;
-  costOf(lines: ReadonlyArray<BomLine>): BudgetCost | null;
+  itemParts(itemId: string): Promise<BudgetedItem | null>;
+  costOf(item: BudgetedItem): BudgetCost | null;
+}
+
+export interface LibraryBudgetLedger {
+  current(): Promise<LibraryBudget>;
 }
 
 export interface BomFiles {
@@ -280,7 +300,7 @@ export interface OwnVsBuyReport {
 export interface IBomService {
   billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials>;
   ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport>;
-  libraryBudget(source: IBomSource, owned: OwnedParts): Promise<LibraryBudget>;
+  libraryBudget(source: IBomSource, owned: OwnedParts): LibraryBudgetLedger;
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
@@ -497,17 +517,73 @@ export class BomService implements IBomService {
     };
   }
 
-  async libraryBudget(source: IBomSource, owned: OwnedParts): Promise<LibraryBudget> {
-    const input = source.bomInput({ kind: "world" });
-    const { crosswalk } = await this.crosswalkOf(input.lod);
-    const { lines } = withoutLsynthSegments(input.counter.lines(), input.lsynth, crosswalk);
-    const budget = partsBudgetAfter(resolveLines(lines, crosswalk), crosswalk, owned);
+  libraryBudget(source: IBomSource, owned: OwnedParts): LibraryBudgetLedger {
+    const counted = new Map<
+      string,
+      { readonly count: number; readonly lines: ReadonlyArray<ResolvedLine> }
+    >();
+    const holderLines = new WeakMap<ItemParts, ReadonlyArray<ResolvedLine>>();
+    let loaded: Promise<{
+      readonly crosswalk: Crosswalk;
+      readonly ledger: PartsLedger;
+    }> | null = null;
+    const start = (lod: BundleLod) =>
+      (loaded ??= this.crosswalkOf(lod).then(({ crosswalk }) => ({
+        crosswalk,
+        ledger: partsLedger(crosswalk, owned),
+      })));
+    const itemParts = async (itemId: string): Promise<BudgetedItem | null> => {
+      const item = await source.itemParts(itemId);
+      if (!item || !loaded) return null;
+      const { crosswalk } = await loaded;
+      return {
+        lines: withoutLsynthSegments(item.lines, item.lsynth, crosswalk).lines,
+        unresolved: item.unresolved,
+        singlePart: item.singlePart,
+      };
+    };
     return {
-      itemParts: async (itemId) => {
-        const item = await source.itemParts(itemId);
-        return item && withoutLsynthSegments(item.lines, item.lsynth, crosswalk).lines;
+      current: async () => {
+        const placed = source.placedParts();
+        const { crosswalk, ledger } = await start(placed.lod);
+        const holdersOf = (holder: string): ReadonlyArray<ResolvedLine> => {
+          const parts = placed.partsOf(holder);
+          const known = holderLines.get(parts);
+          if (known) return known;
+          const { lines, lsynth } = parts;
+          const resolved = resolveLines(
+            withoutLsynthSegments(lines, lsynth, crosswalk).lines,
+            crosswalk,
+          );
+          holderLines.set(parts, resolved);
+          return resolved;
+        };
+        for (const [holder, count] of placed.counts) {
+          const before = counted.get(holder);
+          const lines = holdersOf(holder);
+          if (before?.lines === lines) {
+            if (before.count !== count) {
+              ledger.use(lines, count - before.count);
+              counted.set(holder, { count, lines });
+            }
+            continue;
+          }
+          if (before) ledger.use(before.lines, -before.count);
+          ledger.use(lines, count);
+          counted.set(holder, { count, lines });
+        }
+        for (const [holder, before] of counted) {
+          if (placed.counts.has(holder)) continue;
+          ledger.use(before.lines, -before.count);
+          counted.delete(holder);
+        }
+        const budget = ledger.budget();
+        return {
+          itemParts,
+          costOf: (item) =>
+            budget.costOf(resolveLines(item.lines, crosswalk), item.unresolved, item.singlePart),
+        };
       },
-      costOf: (candidate) => budget.costOf(resolveLines(candidate, crosswalk)),
     };
   }
 

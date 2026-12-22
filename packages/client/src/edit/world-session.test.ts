@@ -82,7 +82,7 @@ import {
 } from "../tokens.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
-import type { BomInput } from "../bom/bom-service.ts";
+import type { BomInput, PlacedParts } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
@@ -315,6 +315,10 @@ class BaseplateWorld implements IEditedWorld {
 
   placedPartsRevision(): number {
     return this.bomRevision();
+  }
+
+  placedParts(): PlacedParts {
+    throw new Error("this test counts no parts");
   }
 
   bomRevision(): number {
