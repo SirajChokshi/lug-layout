@@ -673,6 +673,7 @@ export {
   type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
+  SCREEN_REACH,
   type KernelCompletion,
   type KernelJoin,
   type KernelProposals,

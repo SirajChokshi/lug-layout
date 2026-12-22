@@ -37,6 +37,7 @@ import {
   NO_ANCHOR,
   NO_ROW,
   NO_TARGET,
+  SCREEN_REACH,
   PlanDelta,
   placementKeyText,
   RoadFit,
@@ -3652,6 +3653,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly reachSpan = new Float64Array(2);
   private readonly heldAimShift = new Float64Array(HELD_AIM_FLOATS);
   private readonly cellNdc = new Float64Array(2);
+  private readonly screenNdc = new Float64Array(6);
   private readonly probeRay = new Float64Array(RAY_FLOATS);
   private hoveredMember: SelectionMember | null = null;
   private readonly hoverHit = new MemberHit();
@@ -7143,7 +7145,32 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverX = nearestStudAt(this.groundScratch, 0);
     this.hoverZ = nearestStudAt(this.groundScratch, 1);
     drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    this.writeSnapScreen(this.hitX, planeY, this.hitZ);
     return true;
+  }
+
+  private writeSnapScreen(x: number, planeY: number, z: number): void {
+    const screen = this.layoutKernel.kernel?.snapScreen;
+    if (!screen) return;
+    const widthPx = this.canvas?.clientWidth ?? 0;
+    const heightPx = this.canvas?.clientHeight ?? 0;
+    if (widthPx <= 0 || heightPx <= 0) {
+      screen[SCREEN_REACH.px] = 0;
+      return;
+    }
+    const ndc = this.screenNdc;
+    this.backend.projectToNdc(x, planeY, z, ndc, 0);
+    this.backend.projectToNdc(x + STUD_LDU, planeY, z, ndc, 2);
+    this.backend.projectToNdc(x, planeY, z + STUD_LDU, ndc, 4);
+    const xPx = widthPx / (NDC_SPAN * STUD_LDU);
+    const yPx = heightPx / (NDC_SPAN * STUD_LDU);
+    const ox = ndc[0] ?? 0;
+    const oy = ndc[1] ?? 0;
+    screen[SCREEN_REACH.xToX] = ((ndc[2] ?? 0) - ox) * xPx;
+    screen[SCREEN_REACH.xToY] = ((ndc[3] ?? 0) - oy) * yPx;
+    screen[SCREEN_REACH.zToX] = ((ndc[4] ?? 0) - ox) * xPx;
+    screen[SCREEN_REACH.zToY] = ((ndc[5] ?? 0) - oy) * yPx;
+    screen[SCREEN_REACH.px] = TRACK_END_PICK_PX;
   }
 
   private checkPlacement(
@@ -8817,6 +8844,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverX = nearestStud(x);
     this.hoverZ = nearestStud(z);
     drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
+    this.writeSnapScreen(x, planeY, z);
     return true;
   }
 

@@ -50,7 +50,7 @@ pub use pose::LatticePose;
 pub use probes::Probes;
 pub use rest::{Block, FlatTop, Rest, RestError, RestFaces};
 pub use shapes::{ShapeId, ShapeSet};
-pub use snap::{Candidate, PlaceError, SnapQuery, CANDIDATES};
+pub use snap::{Candidate, PlaceError, ScreenReach, SnapQuery, CANDIDATES};
 pub use solid_contact::{PartSolid, SolidTable, StudSolid};
 pub use turn::QuarterTurn;
 pub use world::{Held, HeldPart, World, WorldError};

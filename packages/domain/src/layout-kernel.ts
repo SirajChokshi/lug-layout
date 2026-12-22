@@ -1,4 +1,4 @@
-import { isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, isRot90, type Pose16 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -1307,6 +1307,10 @@ export interface SnapAim {
   target: number;
 }
 
+export const SCREEN_REACH = { xToX: 0, zToX: 1, xToY: 2, zToY: 3, px: 4 } as const;
+const SCREEN_FLOATS = 5;
+const UNLIMITED_SNAP_SIXTEENTHS = 2 ** 30 - 1;
+
 function checkWindow(window: KernelSnapWindow): void {
   const whole =
     Number.isInteger(window.x) &&
@@ -1517,14 +1521,26 @@ export class LayoutKernel {
     if (status !== LOADED) throw this.failure(status);
   }
 
+  readonly snapScreen = new Float64Array(SCREEN_FLOATS);
+
   snap(aim: SnapAim): number {
+    const screen = this.snapScreen;
+    const onScreen =
+      (screen[SCREEN_REACH.px] ?? 0) > 0 && aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
+    if (onScreen) {
+      const at = this.stageFloats(SCREEN_FLOATS);
+      for (let i = 0; i < SCREEN_REACH.px; i++) {
+        this.floatView[at + i] = (screen[i] ?? 0) / SIXTEENTHS_PER_LDU;
+      }
+      this.floatView[at + SCREEN_REACH.px] = screen[SCREEN_REACH.px] ?? 0;
+    }
     const count = this.exports.brr_layout_snap(
       aim.xSixteenths,
       aim.zSixteenths,
       aim.heightSixteenths,
       aim.heading,
       aim.anchor,
-      aim.reachSixteenths,
+      onScreen ? -Math.max(1, aim.behindSixteenths) : aim.reachSixteenths,
       aim.behindSixteenths,
       aim.riseSixteenths,
       aim.targetPlacement,

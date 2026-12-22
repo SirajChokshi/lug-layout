@@ -12,8 +12,8 @@ use brick_layout::solid_contact::{
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
-    Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
-    WorldError, CANDIDATES,
+    Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable, StudSolid,
+    World, WorldError, CANDIDATES,
 };
 
 pub const PROTOCOL: u32 = 26;
@@ -661,7 +661,29 @@ impl State {
         LOADED
     }
 
+    fn staged_screen(&self) -> Option<ScreenReach> {
+        const SCREEN_FLOATS: usize = 5;
+        let &[x_to_x, z_to_x, x_to_y, z_to_y, px] = self.floats.get(..SCREEN_FLOATS)? else {
+            return None;
+        };
+        let finite = [x_to_x, z_to_x, x_to_y, z_to_y, px]
+            .iter()
+            .all(|v| v.is_finite());
+        (finite && px > 0.0).then_some(ScreenReach {
+            x_to_x,
+            z_to_x,
+            x_to_y,
+            z_to_y,
+            px,
+        })
+    }
+
     pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let screen = if aim.reach < 0.0 {
+            self.staged_screen()
+        } else {
+            None
+        };
         let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
@@ -671,13 +693,14 @@ impl State {
         let query = SnapQuery {
             cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
             anchor: usize::try_from(aim.anchor).ok(),
-            reach: aim.reach,
+            reach: aim.reach.abs(),
             reach_behind: aim.reach_behind,
             rise: i64::from(aim.rise),
             target: u32::try_from(aim.target_placement)
                 .ok()
                 .zip(u32::try_from(aim.target).ok())
                 .map(|(placement, target)| (PlacementId(placement), target)),
+            screen,
         };
         let mut written = 0;
         for candidate in layout.snap(&query) {
