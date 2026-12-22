@@ -330,6 +330,24 @@ export async function startEmpty(page: Page): Promise<void> {
   await expect(welcome).toHaveCount(0);
 }
 
+export async function chooseFromFileMenu(page: Page, action: string): Promise<void> {
+  await page.locator(".menubar .menu-button", { hasText: "File" }).click();
+  await page.locator(`.menu-list [data-action="${action}"]`).click();
+}
+
+export async function newWorldFromFileMenu(page: Page, name: string): Promise<void> {
+  await chooseFromFileMenu(page, "new-world");
+  await page.locator(".worlds-dialog").getByLabel("New world").fill(name);
+  await page.locator(".worlds-dialog .world-new button[type=submit]").click();
+  await expect(page.locator(".world-title-name")).toHaveText(name);
+}
+
+export async function openWorldSection(page: Page): Promise<Locator> {
+  const section = page.locator(".world-menu");
+  if ((await section.getAttribute("open")) === null) await section.locator("> summary").click();
+  return section;
+}
+
 export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void> {
   await page.locator(`.mode-switch [data-action="${mode}-mode"]`).click();
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);

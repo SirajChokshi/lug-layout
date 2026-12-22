@@ -5899,7 +5899,7 @@ type ClubWorld = Awaited<ReturnType<typeof clubWorldWithItsModel>>;
 
 describe("a world whose stored copy the browser clears", () => {
   const restored = `This browser cleared the saved copy of Club layout. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
-  const gone = `"World 1" is no longer in this browser. If you exported it, bring it back with Import .brr.zip.`;
+  const gone = `"World 1" is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).`;
   const exitPaths = [
     {
       exit: "New world",
@@ -5923,7 +5923,7 @@ describe("a world whose stored copy the browser clears", () => {
       worlds: ["Club layout", "Club layout (2)"],
     },
     {
-      exit: "Import .brr.zip",
+      exit: "File > Import a world (.brr.zip)",
       leave: (club: ClubWorld) => club.editor.importWorld(club.exported),
       left: true,
       shown: restored,
@@ -15536,7 +15536,7 @@ it("says what each world action did, saving, exporting once the file is handed o
       status: "applied",
       headline: `Saved "${first.name}" in this browser`,
       detail:
-        "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
+        "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
     },
     exported: {
       status: "applied",

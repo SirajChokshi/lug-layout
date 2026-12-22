@@ -645,6 +645,50 @@ for (const pointer of POINTERS) {
         });
       }
 
+      test("the open File menu stays on screen without scrolling sideways, each label and key hint stays inside its row, and its last item scrolls into view inside the list", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        await page.locator(".menubar .menu-button", { hasText: "File" }).click();
+        const placement = await page.locator(".menu-list").evaluate((list) => {
+          const last = [...list.querySelectorAll('[role="menuitem"]')].at(-1);
+          last?.scrollIntoView({ block: "nearest" });
+          const box = list.getBoundingClientRect();
+          const end = last?.getBoundingClientRect();
+          const spilling = [...list.querySelectorAll('[role="menuitem"]')].flatMap((item) => {
+            const row = item.getBoundingClientRect();
+            const label = item.querySelector(".menu-item-label");
+            const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
+              part === null ? [] : [part.getBoundingClientRect()],
+            );
+            const fits = parts.every(
+              (part) =>
+                part.left >= row.left &&
+                part.right <= row.right &&
+                part.top >= row.top &&
+                part.bottom <= row.bottom,
+            );
+            return label !== null && fits ? [] : [item.getAttribute("data-action")];
+          });
+          return {
+            listOnScreen:
+              box.left >= 0 &&
+              box.right <= window.innerWidth &&
+              box.top >= 0 &&
+              box.bottom <= window.innerHeight,
+            noSidewaysScroll: list.scrollWidth <= list.clientWidth,
+            lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+            spilling,
+          };
+        });
+        expect(placement).toEqual({
+          listOnScreen: true,
+          noSidewaysScroll: true,
+          lastInList: true,
+          spilling: [],
+        });
+      });
+
       test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {
