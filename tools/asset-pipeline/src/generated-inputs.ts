@@ -151,7 +151,7 @@ async function pinnedProblem<TPin>(
       );
       if (missing === undefined) return null;
       const others = more.length > 0 ? ` and ${more.length} more` : "";
-      return `${out} is missing ${missing}${others} that its index lists. Rebuild it with: ${rebuild}`;
+      return `${out} is missing ${missing}${others}. Rebuild it with: ${rebuild}`;
     }
     case "missing":
       return `${out} hasn't been built. Run: ${rebuild}`;

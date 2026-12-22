@@ -144,6 +144,9 @@ export async function missingPublicationFiles<TPin>(
       () => true,
       () => false,
     );
+  const addressed = contentAddressedName(publication.indexFile, sha256Hex(index));
+  const copy = await readFile(join(root, addressed)).catch(() => null);
+  if (copy === null || sha256Hex(copy) !== sha256Hex(index)) missing.push(addressed);
   const descend = async (listing: IndexListing): Promise<void> => {
     const present = await Promise.all(listing.leaves.map(isPresent));
     missing.push(...listing.leaves.filter((_, at) => !present[at]));
