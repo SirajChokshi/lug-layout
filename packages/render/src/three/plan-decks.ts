@@ -94,7 +94,7 @@ export function linearColor(srgb: number): Node<"vec3"> {
 }
 
 export function deckFillMaterial(): MeshBasicNodeMaterial {
-  return new MeshBasicNodeMaterial({ vertexColors: true, side: DoubleSide });
+  return new MeshBasicNodeMaterial({ vertexColors: true, side: DoubleSide, transparent: true });
 }
 
 export function deckStrokeMaterial(

@@ -223,6 +223,12 @@ interface PlanMap {
   readonly routes: ReadonlyArray<TrackRouteView>;
 }
 
+interface MapContent {
+  readonly overview: OverviewView;
+  readonly routes: ReadonlyArray<TrackRouteView>;
+  readonly catalog: ReadonlyMap<string, CatalogItemView>;
+}
+
 function usePlanMap(editor: IEditor, plans: IPlanService): PlanMap {
   const cached = useRef<PlanMap | null>(null);
   return useSyncExternalStore(
@@ -253,11 +259,16 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
   const { overview, placed, routes } = usePlanMap(editor, plans);
+  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
 
   const catalog = useMemo(
     () => new Map(snapshot.catalog.map((item) => [item.id, item])),
     [snapshot.catalog],
   );
+  const content = useRef<MapContent>({ overview, routes, catalog });
+  useEffect(() => {
+    content.current = { overview, routes, catalog };
+  }, [overview, routes, catalog]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -275,10 +286,11 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       originZ: Number.NaN,
     };
     let layerStale = true;
+    let drawn: MapContent | null = null;
     const layOut = (): boolean =>
       fitTransform(
         map,
-        overview.bounds,
+        content.current.overview.bounds,
         footprint[FOOTPRINT_FLOATS - 2] ?? 0,
         footprint[FOOTPRINT_FLOATS - 1] ?? 0,
       );
@@ -303,10 +315,19 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       frame = requestAnimationFrame(draw);
       if (!hasArea(map)) return;
       const moved = camera.viewFootprint(footprint);
-      const relayout = layOut() || layerStale;
+      const shown = content.current;
+      const relayout = layOut() || layerStale || shown !== drawn;
       if (!relayout && !moved) return;
       if (relayout) {
-        drawContent(layerContext, map, overview, plans.placements(), routes, catalog);
+        drawContent(
+          layerContext,
+          map,
+          shown.overview,
+          plans.placements(),
+          shown.routes,
+          shown.catalog,
+        );
+        drawn = shown;
         layerStale = false;
       }
       context.clearRect(0, 0, map.widthPx, map.heightPx);
@@ -380,7 +401,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       canvas.removeEventListener("gesturestart", onGestureStart);
       canvas.removeEventListener("gesturechange", onGestureChange);
     };
-  }, [camera, plans, overview, routes, catalog]);
+  }, [camera, plans]);
 
   return (
     <details
@@ -391,7 +412,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     >
       <summary>
         <h2>Minimap</h2>
-        <span className="minimap-legend">{placed} placed</span>
+        <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
       <canvas ref={canvasRef} title="Click or drag to move the view" />
     </details>

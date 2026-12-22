@@ -1,5 +1,10 @@
 import { INHERIT_COLOR, type ModelStudCover, type PartShapeAsset } from "@brr/catalog";
-import { INSTANCE_MATRIX_FLOATS, type ChunkInstances, type StudInstances } from "@brr/render";
+import {
+  GHOST_PART_PLAIN,
+  INSTANCE_MATRIX_FLOATS,
+  type ChunkInstances,
+  type StudInstances,
+} from "@brr/render";
 import type { ChunkPartInstances } from "./placements.ts";
 import type { ColorTable } from "./viewer-scene.ts";
 
@@ -40,6 +45,27 @@ export function withStuds(
   bakedCover?: ModelStudCover,
 ): ChunkInstances {
   return { ...base, studs: studStream(parts, colors, base, bakedCover) };
+}
+
+export function studMarks(
+  instances: ChunkInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  partMarks: Uint8Array,
+  reused: Uint8Array,
+): Uint8Array {
+  const needed = instances.studs.count;
+  const marks =
+    reused.length >= needed ? reused : new Uint8Array(Math.max(needed, reused.length * 2));
+  let stud = 0;
+  for (let i = 0; i < instances.count; i++) {
+    const studs = parts[instances.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
+    marks.fill(partMarks[i] ?? GHOST_PART_PLAIN, stud, stud + studs);
+    stud += studs;
+  }
+  if (stud !== needed) {
+    throw new Error(`the parts place ${stud} studs but the instances hold ${needed}`);
+  }
+  return marks;
 }
 
 const BITS_PER_WORD = 32;

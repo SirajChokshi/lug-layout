@@ -1,0 +1,26 @@
+0 FILE my-luggage-yard.mpd
+0 My luggage yard: a platform, and a suitcase set on it by eye, three LDU clear of its top
+0 Name: my-luggage-yard.mpd
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 platform.ldr
+1 16 40 0 0 1 0 0 0 1 0 0 0 1 luggage.ldr
+0
+
+0 FILE platform.ldr
+0 Platform
+0 Name: platform.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+0
+
+0 FILE luggage.ldr
+0 Luggage
+0 Name: luggage.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat
+0

@@ -50,6 +50,8 @@ export interface IEditorFrameLoop {
   subscribe(listener: () => void): () => void;
   stats(): EditorStats | null;
   subscribeStats(listener: () => void): () => void;
+  renderedFrames(): number;
+  frameOwed(): boolean;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -65,6 +67,10 @@ const MEASURE_WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
 const UNSET_CSS_PX = -1;
+
+function callListener(listener: () => void): void {
+  listener();
+}
 
 function quantileOfSorted(sorted: Float64Array, fraction: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)] ?? Number.NaN;
@@ -104,7 +110,9 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly measuredFrameMs = new Float64Array(MEASURED_FRAMES);
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
   private framesSinceStats = 0;
-  private statsSince = 0;
+  private statsSinceMs = 0;
+  private rendered = 0;
+  private awaitingGpu = false;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -136,6 +144,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     return () => this.statsListeners.delete(listener);
   }
 
+  renderedFrames(): number {
+    return this.rendered;
+  }
+
+  frameOwed(): boolean {
+    return this.awaitingGpu || this.awaitsGpu() || this.backend.needsFrame();
+  }
+
+  private awaitsGpu(): boolean {
+    return this.onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
+  }
+
   private update(patch: Partial<FrameLoopView>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
@@ -155,7 +175,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.canvas = canvas;
     this.reportFailure = reportFailure;
     this.firstFrame = true;
-    this.statsSince = performance.now();
+    this.statsSinceMs = Math.trunc(performance.now());
     this.resizeToCanvas();
     this.camera.frame(performance.now());
     requestAnimationFrame(this.step);
@@ -184,14 +204,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.trackHeights.refresh();
       this.session.pollCamera();
       const onPresented = this.onPresented;
-      const awaitsGpu = onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
-      if (awaitsGpu || this.backend.needsFrame()) this.backend.renderFrame(this.frameStats);
+      const awaitsGpu = this.awaitsGpu();
+      if (awaitsGpu || this.backend.needsFrame()) {
+        this.backend.renderFrame(this.frameStats);
+        this.rendered++;
+      }
       this.frameWork?.(startMs);
       if (awaitsGpu) {
+        this.awaitingGpu = true;
         void this.finishAwaitedFrame(startMs, onPresented);
         return;
       }
-      this.tallyStats();
+      this.tallyStats(startMs);
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);
@@ -218,7 +242,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
         await this.backend.waitForGpu();
         this.update({ coldStartMs: performance.now() });
       }
-      this.tallyStats();
+      this.tallyStats(startMs);
+      this.awaitingGpu = false;
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);
@@ -242,14 +267,14 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.camera.resize(width, height);
   }
 
-  private tallyStats(): void {
+  private tallyStats(startMs: number): void {
     this.framesSinceStats++;
-    const now = performance.now();
-    const elapsed = now - this.statsSince;
-    if (elapsed < STATS_INTERVAL_MS) return;
+    const nowMs = Math.trunc(startMs);
+    const elapsedMs = nowMs - this.statsSinceMs;
+    if (elapsedMs < STATS_INTERVAL_MS) return;
     const stats = this.frameStats;
     this.latestStats = {
-      fps: (this.framesSinceStats * 1000) / elapsed,
+      fps: (this.framesSinceStats * 1000) / elapsedMs,
       drawCalls: stats.drawCalls,
       triangles: stats.triangles,
       renderOriginChunkX: stats.renderOriginChunkX,
@@ -260,9 +285,9 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       farChunks: stats.farChunks,
       nearestStudPitchPx: stats.nearestStudPitchPx,
     };
-    for (const listener of this.statsListeners) listener();
+    this.statsListeners.forEach(callListener);
     this.framesSinceStats = 0;
-    this.statsSince = now;
+    this.statsSinceMs = nowMs;
   }
 
   private recordMeasuredFrame(startMs: number, submittedMs: number, presentedMs: number): void {

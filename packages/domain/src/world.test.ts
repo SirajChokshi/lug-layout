@@ -1,4 +1,5 @@
-import { GROUP_ID_MAX } from "@brr/schema/world";
+import { decode } from "@brr/schema/decode";
+import { GROUP_ID_MAX, PlacementRecordV2 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import { SLOT_GROUPED, SLOT_LIVE, World, groupAt } from "./world.ts";
 
@@ -103,6 +104,49 @@ describe("World.add", () => {
       expect(() => world.add(1, 0, 20, 20, 0, 0, 0, group)).toThrow(/not a group id/u);
     }
     expect(world.size).toBe(0);
+  });
+
+  it("holds exactly the poses a saved world's placement record accepts", () => {
+    const poses = [
+      { x: 0, z: 0, yPlates: 0, rot: 0 },
+      { x: -2_560, z: 40, yPlates: -3, rot: 3 },
+      { x: 2 ** 31 - 8, z: 0, yPlates: 0, rot: 0 },
+      { x: 2 ** 31 + 12, z: 0, yPlates: 0, rot: 0 },
+      { x: 10, z: 0, yPlates: 0, rot: 0 },
+      { x: 0, z: -5, yPlates: 0, rot: 0 },
+      { x: 249, z: 41, yPlates: 7, rot: 0 },
+      { x: 20.5, z: 0, yPlates: 0, rot: 0 },
+      { x: 0, z: 0, yPlates: 2 ** 15, rot: 0 },
+      { x: 0, z: 0, yPlates: 0.5, rot: 0 },
+      { x: 0, z: 0, yPlates: 0, rot: 4 },
+    ];
+
+    const verdicts = poses.map((pose) => {
+      const world = new World();
+      let held = true;
+      try {
+        world.add(1, 0, pose.x, pose.z, pose.yPlates, pose.rot, 0, null);
+      } catch {
+        held = false;
+      }
+      const record = { ref: "ldraw:3811", color: 2, ...pose };
+      return { pose, held, saved: decode(PlacementRecordV2, record, "placement").ok };
+    });
+
+    expect(verdicts.filter(({ held, saved }) => held !== saved)).toEqual([]);
+    expect(verdicts.map(({ held }) => held)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

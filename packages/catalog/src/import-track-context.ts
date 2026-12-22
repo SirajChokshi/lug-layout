@@ -41,6 +41,7 @@ export function importTrackContext(
     catalogParts: [...new Set(trackCatalog.pieces.map((piece) => piece.part))].flatMap(
       (part) => libraryReference(part) ?? [],
     ),
+    contactColors: trackCatalog.contactColors ?? [],
     rails: railsOf(vehicles),
     railwayWheelsets: trackGate.railwayWheelsets.flatMap(({ part, wheelset }) => {
       const reference = libraryReference(part);

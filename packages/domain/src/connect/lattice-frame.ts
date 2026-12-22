@@ -37,15 +37,11 @@ export function verticalSign(axis: number): number {
   return axis === AXIS_NEG_Y ? -1 : 0;
 }
 
-export function isStudCentre(x16: number, z16: number): boolean {
+function isStudCentre(x16: number, z16: number): boolean {
   return (
     (x16 - STUD_CENTRE_SIXTEENTHS) % STUD_SIXTEENTHS === 0 &&
     (z16 - STUD_CENTRE_SIXTEENTHS) % STUD_SIXTEENTHS === 0
   );
-}
-
-export function studCell(centre16: number): number {
-  return (centre16 - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
 }
 
 export function isLatticeStud(axis: number, x16: number, z16: number): boolean {

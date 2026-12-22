@@ -247,6 +247,63 @@ function offJointOf(
   return null;
 }
 
+export type StraightThrough =
+  | { readonly kind: "level"; readonly studs: number }
+  | { readonly kind: "ramp" };
+
+const RAMP_STRAIGHT: StraightThrough = { kind: "ramp" };
+
+export function straightThrough(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  through: number,
+): StraightThrough | null {
+  const links = runThrough(graph, layout, liftable, through);
+  const at = links.findIndex((link) => link.placement === through);
+  const { poses } = exactIndex(graph, layout);
+  if (at < 0) {
+    return climbingStraight(graph, layout, liftable, poses, through) ? RAMP_STRAIGHT : null;
+  }
+  const line = straightLineOf(poses, links[at]);
+  if (line === null) return null;
+  let first = at;
+  while (first > 0 && straightLineOf(poses, links[first - 1]) === line) first--;
+  let last = at;
+  while (last + 1 < links.length && straightLineOf(poses, links[last + 1]) === line) last++;
+  const from = poses[links[first]?.entry ?? NO_END];
+  const to = poses[links[last]?.exit ?? NO_END];
+  if (!from || !to) return null;
+  const span = rotateZeta16(subtractZeta16(to.position, from.position), -to.heading);
+  return { kind: "level", studs: zeta16ToStuds(span).x };
+}
+
+function climbingStraight(
+  graph: TrackGraph,
+  layout: TrackLayout,
+  liftable: number,
+  poses: ReadonlyArray<Pose16>,
+  placement: number,
+): boolean {
+  const start = graph.endStart[placement] ?? 0;
+  return (
+    placement < liftable &&
+    (graph.endStart[placement + 1] ?? 0) - start === RUN_PIECE_ENDS &&
+    layout.rise(placement) !== 0 &&
+    straightLineOf(poses, { placement, entry: start, exit: start + 1 }) !== null
+  );
+}
+
+function straightLineOf(poses: ReadonlyArray<Pose16>, link: RunLink | undefined): string | null {
+  const entry = link ? poses[link.entry] : undefined;
+  const exit = link ? poses[link.exit] : undefined;
+  if (!entry || !exit) return null;
+  if (normalizeHeading16(exit.heading - entry.heading) !== HALF_TURN_16) return null;
+  const span = rotateZeta16(subtractZeta16(exit.position, entry.position), -exit.heading);
+  if (zeta16ImaginarySign(span) !== 0 || zeta16RealSign(span) <= 0) return null;
+  return lineKey(exit.heading, entry.position);
+}
+
 function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | null {
   if (normalizeHeading16(far.heading - near.heading) !== HALF_TURN_16) return null;
   if (normalizeHeading16(pose.heading - far.heading) % HALF_TURN_16 !== 0) return null;

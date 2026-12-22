@@ -1,6 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
+  AlwaysDepth,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -46,10 +47,7 @@ import {
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
-import {
-  GROUND_CENTRELINE_SRGB,
-  RAISED_TRACK_MIN_LDU,
-} from "../plan-track-levels.ts";
+import { GROUND_CENTRELINE_SRGB, RAISED_TRACK_MIN_LDU } from "../plan-track-levels.ts";
 import {
   COLOR_CHANNELS,
   GHOST_PART_HIDDEN,
@@ -85,6 +83,13 @@ import {
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
 import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import {
+  PLAN_DECK_FILL_RENDER_ORDER,
+  PLAN_DECK_HALO_RENDER_ORDER,
+  PLAN_DECK_INK_RENDER_ORDER,
+  PLAN_MARKER_RENDER_ORDER,
+  PLAN_TRACK_LINE_RENDER_ORDER,
+} from "./render-orders.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -112,10 +117,6 @@ const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
-const LINE_RENDER_ORDER = 2;
-const DECK_FILL_RENDER_ORDER = 0;
-const DECK_HALO_RENDER_ORDER = 0.25;
-const DECK_INK_RENDER_ORDER = 0.5;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
 const DECK_HALO_EXTRA_PX = 2;
@@ -124,7 +125,7 @@ const RGB = 3;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+const NO_GHOST_SPRITES: NonNullable<GhostGlyphs["sprites"]> = [];
 const MATRIX_XX = 0;
 const MATRIX_XZ = 2;
 const MATRIX_TX = 3;
@@ -263,6 +264,7 @@ function dotMaterial(): MeshBasicNodeMaterial {
 function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
+    transparent: true,
     alphaTest: STROKE_SHOWN_THRESHOLD,
   });
   const corner = positionGeometry.xz;
@@ -338,6 +340,15 @@ function placedFloats(segments: Float32Array): number {
   return (segments.length / 2) * LINE_VERTEX_FLOATS;
 }
 
+function holdsOrigin(batch: PlanBatch, originX: number, originZ: number): boolean {
+  return (
+    originX >= batch.originX &&
+    originX < batch.originX + BATCH_LDU &&
+    originZ >= batch.originZ &&
+    originZ < batch.originZ + BATCH_LDU
+  );
+}
+
 function bottomAt(page: InstancePage, part: number, bottomY: number, x: number, z: number): number {
   const m = part * MATRIX4_FLOATS;
   const e = page.matrices;
@@ -410,8 +421,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
-  private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: GROUND_CENTRELINE_SRGB });
+  private readonly outlines = new LineBasicNodeMaterial({
+    color: OUTLINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
+  private readonly centrelines = new LineBasicNodeMaterial({
+    color: GROUND_CENTRELINE_SRGB,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
   private readonly raisedCentrelines = new LineBasicNodeMaterial({
     vertexColors: true,
     transparent: true,
@@ -547,7 +566,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     bounds.sphereOf(geometry);
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = LINE_RENDER_ORDER;
+    mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
     this.markerGroup.add(mesh);
     this.markerAnchorX = anchorX;
     this.markerAnchorZ = anchorZ;
@@ -599,6 +618,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartPage(key: number, page: InstancePage | null): void {
     const previous = this.partBatch.get(key);
+    if (previous && page && holdsOrigin(previous, page.originX, page.originZ)) {
+      previous.parts.set(key, page);
+      this.markDirty(previous);
+      return;
+    }
     if (previous) {
       previous.parts.delete(key);
       this.partBatch.delete(key);
@@ -909,34 +933,33 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
           const top = this.partLines[part]?.topY ?? 0;
+          const xx = e[m] ?? 0;
+          const xz = e[m + 2] ?? 0;
+          const zx = e[m + 8] ?? 0;
+          const zz = e[m + 10] ?? 0;
+          const x = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
+          const y = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
+          const z = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
           const o = k * VEC4;
           box[o] = slot.minX;
           box[o + 1] = slot.minZ;
           box[o + 2] = slot.maxX;
           box[o + 3] = slot.maxZ;
-          axes[o] = e[m] ?? 0;
-          axes[o + 1] = e[m + 8] ?? 0;
-          axes[o + 2] = e[m + 2] ?? 0;
-          axes[o + 3] = e[m + 10] ?? 0;
-          at[o] = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
-          at[o + 1] = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
-          at[o + 2] = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
+          axes[o] = xx;
+          axes[o + 1] = zx;
+          axes[o + 2] = xz;
+          axes[o + 3] = zz;
+          at[o] = x;
+          at[o + 1] = y;
+          at[o + 2] = z;
           rect[o] = slot.texelX;
           rect[o + 1] = slot.texelY;
           rect[o + 2] = slot.width;
           rect[o + 3] = slot.depth;
-          for (const [x, z] of [
-            [slot.minX, slot.minZ],
-            [slot.maxX, slot.maxZ],
-            [slot.minX, slot.maxZ],
-            [slot.maxX, slot.minZ],
-          ] as const) {
-            bounds.add(
-              (axes[o] ?? 0) * x + (axes[o + 1] ?? 0) * z + (at[o] ?? 0),
-              at[o + 1] ?? 0,
-              (axes[o + 2] ?? 0) * x + (axes[o + 3] ?? 0) * z + (at[o + 2] ?? 0),
-            );
-          }
+          bounds.add(x + xx * slot.minX + zx * slot.minZ, y, z + xz * slot.minX + zz * slot.minZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.minZ, y, z + xz * slot.maxX + zz * slot.minZ);
+          bounds.add(x + xx * slot.minX + zx * slot.maxZ, y, z + xz * slot.minX + zz * slot.maxZ);
+          bounds.add(x + xx * slot.maxX + zx * slot.maxZ, y, z + xz * slot.maxX + zz * slot.maxZ);
           k++;
         }
       }
@@ -1090,8 +1113,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         deckInk: edgeInk,
       });
       batch.group.add(
-        strokeMesh(geometry, this.deckHalo, DECK_HALO_RENDER_ORDER),
-        strokeMesh(geometry, this.deckInk, DECK_INK_RENDER_ORDER),
+        strokeMesh(geometry, this.deckHalo, PLAN_DECK_HALO_RENDER_ORDER),
+        strokeMesh(geometry, this.deckInk, PLAN_DECK_INK_RENDER_ORDER),
       );
     }
     this.addLineSegments(batch, outline, this.outlines, null);
@@ -1172,7 +1195,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
     geometry.setAttribute("color", new BufferAttribute(colors, RGB));
-    this.addMesh(batch, geometry, this.deckFill, DECK_FILL_RENDER_ORDER);
+    this.addMesh(batch, geometry, this.deckFill, PLAN_DECK_FILL_RENDER_ORDER);
   }
 
   private addLineSegments(
@@ -1187,7 +1210,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     if (colors) geometry.setAttribute("color", new BufferAttribute(colors, RGB));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
-    lines.renderOrder = LINE_RENDER_ORDER;
+    lines.renderOrder = PLAN_TRACK_LINE_RENDER_ORDER;
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }

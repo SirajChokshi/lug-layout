@@ -1,4 +1,11 @@
-import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type CDPSession,
+  type Download,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
 
@@ -10,7 +17,14 @@ const BASEPLATE = "ldraw:3811@2";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
 const BASEPLATE_CLEAR_OF_RUN = { x: 160, z: 160 } as const;
-const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
+const PANELS = [
+  ".chrome",
+  ".library",
+  ".side-panel",
+  ".tool-hud",
+  ".hotbar-dock",
+  ".canvas-key",
+] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
 const THROTTLE_PRESSES = 3;
@@ -130,12 +144,33 @@ function lookAt(page: Page, png: Buffer): Promise<PictureLook> {
   );
 }
 
+async function pictureFile(download: Download): Promise<PictureFile> {
+  return { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+}
+
 async function savedPicture(page: Page, button: string): Promise<PictureFile> {
   const download = page.waitForEvent("download");
   await page.locator(button).click();
-  const file = await download;
-  const path = await file.path();
-  return { name: file.suggestedFilename(), bytes: await readFile(path) };
+  return pictureFile(await download);
+}
+
+async function savedRightAfterSelectingAll(page: Page, button: string): Promise<PictureFile> {
+  const download = page.waitForEvent("download");
+  await page.evaluate((selector) => {
+    const save = document.querySelector<HTMLElement>(selector);
+    if (!save) throw new Error(`no ${selector} to click`);
+    const selectAll = new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true });
+    return new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        (document.activeElement ?? document.body).dispatchEvent(selectAll);
+        requestAnimationFrame(() => {
+          save.click();
+          resolve();
+        });
+      });
+    });
+  }, button);
+  return pictureFile(await download);
 }
 
 async function tableRects(built: EditorPage) {
@@ -150,7 +185,7 @@ async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: numb
   }));
 }
 
-test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back", async ({
+test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back without the refusals made in the showcase", async ({
   page,
 }) => {
   const built = await EditorPage.open(page);
@@ -159,7 +194,7 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await built.dragTrack(RUN_FROM, RUN_TO);
   await built.escape();
   expect(await built.select(BASEPLATE_CLEAR_OF_RUN)).toBe(BASEPLATE);
-  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeVisible();
+  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeAttached();
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
   const selected = await editor.getAttribute("data-selection-count");
@@ -187,13 +222,15 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await expect(editor).toHaveAttribute("data-showcase", "off");
   for (const panel of PANELS) await expect(page.locator(panel)).toBeVisible();
   await expect(page.locator(".showcase-bar")).toBeHidden();
+  const lineAfterLeaving = await page.locator(".tool-outcome").textContent();
 
   expect(editingLook.selectionPixels).toBeGreaterThan(0);
-  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels }).toEqual({
+  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels, lineAfterLeaving }).toEqual({
     camera: view,
     placements,
     mode: "select",
     selectionPixels: 0,
+    lineAfterLeaving: "",
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
 
@@ -244,6 +281,38 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test("Save picture leaves out of the 3D view a selection the editor drew in the same animation frame as the click, at either size", async ({
+  page,
+}) => {
+  await EditorPage.openStarter(page, "train-loop");
+  await page.locator(".world-menu > summary").click();
+  const canvas = await canvasSize(page);
+  const picture = await savedRightAfterSelectingAll(
+    page,
+    '.world-menu [data-action="save-picture"]',
+  );
+  const doubled = await savedRightAfterSelectingAll(
+    page,
+    '.world-menu [data-action="save-picture-2x"]',
+  );
+  await settled(page);
+  const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
+
+  expect(onScreen.selectionPixels).toBeGreaterThan(0);
+  expect([
+    { name: picture.name, ...(await lookAt(page, picture.bytes)) },
+    { name: doubled.name, ...(await lookAt(page, doubled.bytes)) },
+  ]).toEqual([
+    { name: "Train-loop.3d.png", ...canvas, selectionPixels: 0 },
+    {
+      name: "Train-loop.3d.2x.png",
+      widthPx: canvas.widthPx * 2,
+      heightPx: canvas.heightPx * 2,
+      selectionPixels: 0,
+    },
+  ]);
 });
 
 test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({

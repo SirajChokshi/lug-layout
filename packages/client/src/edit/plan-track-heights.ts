@@ -41,7 +41,7 @@ export interface IPlanTrackHeights {
   refresh(): void;
 }
 
-type PieceHeights = TrackDrawing["pieceHeights"];
+type PieceHeights = TrackDrawing["layoutHeights"];
 
 export function trackLevelPlates(pieces: PieceHeights): ReadonlyArray<number> {
   const decks = new Set<number>();
@@ -110,7 +110,7 @@ export class PlanTrackHeights implements IPlanTrackHeights {
     const graph = drawing?.trackGraph ?? null;
     if (graph !== this.graph) {
       this.graph = graph;
-      const pieces = drawing?.pieceHeights;
+      const pieces = drawing?.layoutHeights;
       const plates = pieces ? trackLevelPlates(pieces) : [];
       this.plan.setTrackLevels(Float64Array.from(plates, (level) => level * PLATE_LDU));
       this.measuredKey = pieces ? keyOf(pieces, plates) : null;

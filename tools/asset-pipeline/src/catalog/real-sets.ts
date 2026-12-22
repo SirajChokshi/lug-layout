@@ -2,16 +2,23 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crosswalkMaps } from "@brr/catalog/crosswalk";
 import type { Crosswalk } from "@brr/domain/catalog-ids";
-import type { CrosswalkFile } from "@brr/schema/bundle";
+import { standInsOf } from "@brr/domain/real-element-stand-ins";
+import { realElementsOf } from "@brr/domain/real-elements";
+import { setMatch, type ModelLine } from "@brr/domain/set-match";
+import type { CrosswalkFile, ElementExistence, RealElementStandIn } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
 import { MANIFEST_FILE } from "../publish.ts";
+import {
+  compositionLookup,
+  type AssemblyComponent,
+  type AssemblyCompositionsFile,
+} from "./assembly-compositions.ts";
 import type { CsvRecord } from "./csv.ts";
 import type { LdrawPartFacts } from "./crosswalk.ts";
 import { RelaxedFamilies } from "./element-existence.ts";
 import { ldrawPartOf } from "./inventory-errata.ts";
 import { SetInventories, type InventoryTables } from "./set-inventory.ts";
-import { setMatch, type ModelLine } from "./set-match.ts";
 
 const ModelEntries = v.object({
   models: v.array(v.looseObject({ name: v.string(), file: v.string() })),
@@ -28,9 +35,11 @@ const ModelInstances = v.object({
 export interface RealSetInputs {
   readonly crosswalk: CrosswalkFile;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly partCategories: ReadonlyMap<string, string>;
   readonly relationships: ReadonlyArray<CsvRecord>;
   readonly tables: InventoryTables;
   readonly setOf: ReadonlyMap<string, string>;
+  readonly compositions: AssemblyCompositionsFile;
 }
 
 export interface RealSets {
@@ -39,6 +48,8 @@ export interface RealSets {
   readonly crosswalk: Crosswalk;
   readonly familyOf: (part: string) => string;
   readonly ldrawOf: (part: string) => string | null;
+  readonly categoryOf: (part: string) => number | null;
+  readonly compositionOf: (part: string) => ReadonlyArray<AssemblyComponent> | undefined;
 }
 
 export function realSets(inputs: RealSetInputs): RealSets {
@@ -55,6 +66,11 @@ export function realSets(inputs: RealSetInputs): RealSets {
       }
       return ldrawOf.get(part) ?? null;
     },
+    categoryOf: (part) => {
+      const category = inputs.partCategories.get(part);
+      return category === undefined || category === "" ? null : Number(category);
+    },
+    compositionOf: compositionLookup(inputs.compositions),
   };
 }
 
@@ -74,10 +90,26 @@ function modelLines(model: v.InferOutput<typeof ModelInstances>): ReadonlyArray<
   return [...counts.values()];
 }
 
-export async function attachRealSets(directory: string, sets: RealSets): Promise<void> {
+function standInKey({ part, color, set, line }: RealElementStandIn): string {
+  return [part, color, set, line.part, line.color, line.quantity, line.category].join("\u0000");
+}
+
+function byPartColorAndSet(a: RealElementStandIn, b: RealElementStandIn): number {
+  if (a.part !== b.part) return a.part < b.part ? -1 : 1;
+  if (a.color !== b.color) return a.color - b.color;
+  if (a.set !== b.set) return a.set < b.set ? -1 : 1;
+  return a.line.part < b.line.part ? -1 : a.line.part > b.line.part ? 1 : 0;
+}
+
+export async function attachRealSets(
+  directory: string,
+  sets: RealSets,
+  existence: ElementExistence,
+): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const manifest: Record<string, unknown> = JSON.parse(await readFile(manifestPath, "utf8"));
   const { models } = decodedOrThrow(decode(ModelEntries, manifest), manifestPath);
+  const standIns = new Map<string, RealElementStandIn>();
   const matched = await Promise.all(
     models.map(async (model) => {
       const set = sets.setOf.get(model.name);
@@ -87,16 +119,26 @@ export async function attachRealSets(directory: string, sets: RealSets): Promise
         decode(ModelInstances, JSON.parse(await readFile(path, "utf8"))),
         path,
       );
+      const lines = modelLines(compiled);
       const realSet = setMatch({
         set,
         inventory: sets.inventories.setInventory(set),
-        lines: modelLines(compiled),
+        lines,
         crosswalk: sets.crosswalk,
         familyOf: sets.familyOf,
         ldrawOf: sets.ldrawOf,
+        categoryOf: sets.categoryOf,
+        compositionOf: sets.compositionOf,
       });
+      for (const standIn of standInsOf(realElementsOf(lines, sets.crosswalk, existence), realSet)) {
+        standIns.set(standInKey(standIn), standIn);
+      }
       return { ...model, realSet };
     }),
   );
-  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, models: matched }, null, 2)}\n`);
+  const realElementStandIns = [...standIns.values()].toSorted(byPartColorAndSet);
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...manifest, models: matched, realElementStandIns }, null, 2)}\n`,
+  );
 }

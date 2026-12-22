@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import type { ConnectionSolver } from "@brr/domain";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -11,11 +12,12 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -49,6 +51,7 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 export class AimedBackend implements ISceneBackend {
   private aimX = 0;
   private aimZ = 0;
+  private readonly ndc = new Float64Array(2);
   async init(): Promise<BackendInfo> {
     return {
       requestedApi: "webgl2",
@@ -56,6 +59,7 @@ export class AimedBackend implements ISceneBackend {
       adapter: "none",
       backgroundSrgb: 0,
       look: NO_LOOK,
+      shadows: false,
     };
   }
   setPalette(): void {}
@@ -71,28 +75,33 @@ export class AimedBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
     this.aimZ = z;
   }
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * VIEW_HALF_WIDTH_LDU;
+    this.ndc[NDC_X] = ndcX;
+    this.ndc[NDC_Y] = ndcY;
+    this.rayThroughNdc(this.ndc, out);
+  }
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    out[0] = this.aimX + (ndc[NDC_X] ?? 0) * VIEW_HALF_WIDTH_LDU;
     out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * VIEW_HALF_HEIGHT_LDU;
+    out[2] = this.aimZ - (ndc[NDC_Y] ?? 0) * VIEW_HALF_HEIGHT_LDU;
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[NDC_X] ?? 0, ndc[NDC_Y] ?? 0, out);
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -114,11 +123,21 @@ export class AimedBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-export async function startAimedEditor(): Promise<{ editor: IEditor; backend: AimedBackend }> {
+export async function startAimedEditor(): Promise<{
+  editor: IEditor;
+  backend: AimedBackend;
+  solver: ConnectionSolver;
+}> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -132,7 +151,11 @@ export async function startAimedEditor(): Promise<{ editor: IEditor; backend: Ai
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
+  return {
+    editor,
+    backend,
+    solver: container.get(CONNECTION_SOLVER),
+  };
 }
 
 export async function importUsersBricks(
