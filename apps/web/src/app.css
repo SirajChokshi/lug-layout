@@ -156,6 +156,7 @@ footer {
   padding: 0 var(--space-4);
   border: 0;
   text-align: left;
+  white-space: nowrap;
 }
 
 .menu-item:not(:disabled):hover,
