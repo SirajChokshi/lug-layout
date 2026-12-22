@@ -43,6 +43,8 @@ const CLEAN_REPO: Record<string, string> = {
     },
   }),
   "tools/build/run.sh": "node ../../src/worker.ts\n",
+  "README.md": "Run `node src/documented.ts --app <dist>` from the root.\n",
+  ".oxlintrc.json": JSON.stringify({ jsPlugins: ["./src/plugin.ts"] }),
   ".github/actions/scope/action.yml":
     'runs:\n  steps:\n    - run: node src/scope.ts "${listed[@]}"\n',
   "src/main.ts": [
@@ -62,15 +64,29 @@ const CLEAN_REPO: Record<string, string> = {
   "src/worker.ts": "process.exit(3);\n",
   "src/scope.ts": "process.exit(4);\n",
   "src/parity.ts": PARAMETER_PROPERTY,
+  "src/documented.ts": "process.exit(5);\n",
+  "src/plugin.ts": "export const plugin = {};\n",
 };
 
 describe("pnpm check:strip-only", () => {
-  it("passes modules plain node can load, from package scripts, shell scripts and CI actions, without running them", () => {
+  it("passes modules plain node can load, from package scripts, shell scripts, CI actions, docs and lint plugins, without running them", () => {
     expect(checked(CLEAN_REPO)).toEqual({ status: 0, issues: [] });
   });
 
   it.each([
     ["a parameter property", "src/held.ts", PARAMETER_PROPERTY, "src/held.ts"],
+    [
+      "a parameter property in a documented command",
+      "src/documented.ts",
+      PARAMETER_PROPERTY,
+      "src/documented.ts",
+    ],
+    [
+      "a parameter property in an oxlint plugin",
+      "src/plugin.ts",
+      PARAMETER_PROPERTY,
+      "src/plugin.ts",
+    ],
     ["an enum", "src/lazy.ts", "export enum Kind {\n  A,\n}\nexport const n = 1;\n", "src/lazy.ts"],
     [
       "a namespace",

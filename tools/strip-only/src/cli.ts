@@ -5,12 +5,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const SKIPPED_DIRS = new Set(["node_modules", ".git", "target", "dist", ".cache"]);
-const NODE_COMMAND = /\bnode((?:\s+-{1,2}[\w-]+(?:=\S+)?)*)\s+([\w./-]+\.m?ts)\b/gu;
+const NODE_COMMAND = /\bnode((?:[ \t]+[^\s;&|()]+)+)/gu;
+const SCRIPT_PATH = /^[\w./-]+\.[mc]?tsx?$/u;
+const SEPARATE_VALUE_FLAG =
+  /^(?:--import|--require|-r|--loader|--experimental-loader|--env-file|--conditions|-C|--watch-path)$/u;
 const TRANSFORMS_TYPES = "--experimental-transform-types";
-const TYPESCRIPT_FILE = /\.m?ts$/u;
-const MODULE_FILE = /\.m?[jt]s$/u;
+const TYPESCRIPT_FILE = /\.[mc]?tsx?$/u;
+const MODULE_FILE = /\.[mc]?[jt]sx?$/u;
 const LAZY_LOAD =
-  /\b(?:import\(\s*["'`]([^"'`$]+\.m?ts)["'`]\s*\)|new URL\(\s*["'`]([^"'`$]+\.m?ts)["'`]\s*,\s*import\.meta\.url\s*\))/gu;
+  /\b(?:(?:import|require)\(\s*["'`]([^"'`$]+\.[mc]?tsx?)["'`]\s*,?\s*\)|new URL\(\s*["'`]([^"'`$]+\.[mc]?tsx?)["'`]\s*,\s*import\.meta\.url\s*,?\s*\))/gu;
 const MISSING_EXPORT = /The requested module '(.*)' does not provide an export named '(.*)'/u;
 
 interface Issue {
@@ -42,27 +45,59 @@ function repoFiles(dir: string): string[] {
   });
 }
 
-function commandText(file: string): string | null {
+function readJson(file: string): unknown {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function commandText(file: string): string {
   if (file.endsWith("/package.json")) {
-    const { scripts } = JSON.parse(readFileSync(file, "utf8")) as {
-      scripts?: Record<string, string>;
-    };
+    const { scripts } = readJson(file) as { scripts?: Record<string, string> };
     return Object.values(scripts ?? {}).join("\n");
   }
-  const workflow = file.includes("/.github/") && file.endsWith(".yml");
-  return workflow || file.endsWith(".sh") ? readFileSync(file, "utf8") : null;
+  const workflow = file.includes("/.github/") && /\.ya?ml$/u.test(file);
+  if (!workflow && !file.endsWith(".sh") && !file.endsWith(".md")) return "";
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+}
+
+function nodeScripts(text: string): string[] {
+  const scripts: string[] = [];
+  for (const [, rest = ""] of text.matchAll(NODE_COMMAND)) {
+    const flags: string[] = [];
+    const words = rest.trim().split(/[ \t]+/u);
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index] ?? "";
+      if (word.startsWith("-")) {
+        flags.push(word);
+        if (SEPARATE_VALUE_FLAG.test(word)) index++;
+        continue;
+      }
+      const script = word.replace(/^["']|["'`.,:]*$/gu, "");
+      if (SCRIPT_PATH.test(script) && !flags.includes(TRANSFORMS_TYPES)) scripts.push(script);
+      break;
+    }
+  }
+  return scripts;
 }
 
 function stripOnlyEntries(root: string): string[] {
   const entries = new Set<string>();
   for (const file of repoFiles(root)) {
-    for (const [, flags = "", script = ""] of (commandText(file) ?? "").matchAll(NODE_COMMAND)) {
-      if (flags.includes(TRANSFORMS_TYPES)) continue;
+    const fromRoot = file.includes("/.github/") || file.endsWith(".md");
+    for (const script of nodeScripts(commandText(file))) {
       const beside = resolve(dirname(file), script);
-      const fromRoot = resolve(root, script);
-      const preferred = file.includes("/.github/") ? fromRoot : beside;
-      const fallback = preferred === beside ? fromRoot : beside;
+      const atRoot = resolve(root, script);
+      const preferred = fromRoot ? atRoot : beside;
+      const fallback = fromRoot ? beside : atRoot;
       entries.add(!existsSync(preferred) && existsSync(fallback) ? fallback : preferred);
+    }
+    if (file.endsWith("/.oxlintrc.json")) {
+      const { jsPlugins } = readJson(file) as { jsPlugins?: ReadonlyArray<string> };
+      for (const plugin of jsPlugins ?? []) {
+        if (SCRIPT_PATH.test(plugin)) entries.add(resolve(dirname(file), plugin));
+      }
     }
   }
   return [...entries].toSorted();
@@ -98,14 +133,18 @@ function nodeResolver(): (specifier: string, parent: string) => string {
   };
 }
 
+function pathname(url: string): string {
+  return new URL(url).pathname;
+}
+
 function isRepoModule(root: string, url: string): boolean {
-  if (!url.startsWith("file:") || !MODULE_FILE.test(url)) return false;
+  if (!url.startsWith("file:") || !MODULE_FILE.test(pathname(url))) return false;
   const file = fileURLToPath(url);
   return file.startsWith(root + "/") && !file.includes("/node_modules/");
 }
 
 async function foreignExports(url: string): Promise<ReadonlyArray<string>> {
-  if (url.startsWith("file:") && url.endsWith(".json")) {
+  if (url.startsWith("file:") && pathname(url).endsWith(".json")) {
     JSON.parse(readFileSync(fileURLToPath(url), "utf8"));
     return ["default"];
   }
@@ -135,7 +174,8 @@ async function stripOnly(root: string) {
     const file = fileURLToPath(url);
     const source = readFileSync(file, "utf8");
     let javascript = source;
-    if (TYPESCRIPT_FILE.test(file)) {
+    if (file.endsWith(".tsx")) report(file, "Node can't load .tsx files");
+    else if (TYPESCRIPT_FILE.test(file)) {
       try {
         javascript = stripTypeScriptTypes(source, { mode: "strip" });
       } catch (error) {
@@ -154,7 +194,12 @@ async function stripOnly(root: string) {
       compiled = compile(javascript, url);
     } catch (error) {
       const decorator = /^\s*@[A-Za-z_$]/mu.test(javascript);
-      report(file, decorator ? "TypeScript decorator is not supported in strip-only mode" : error);
+      if (!file.endsWith(".tsx")) {
+        report(
+          file,
+          decorator ? "TypeScript decorator is not supported in strip-only mode" : error,
+        );
+      }
       if (!decorator) return;
       javascript = javascript.replace(/^\s*@[A-Za-z_$][^\n]*$/gmu, "");
       try {
@@ -172,7 +217,15 @@ async function stripOnly(root: string) {
         continue;
       }
       const json = attributes["type"] === "json";
-      if (target.endsWith(".json") !== json) {
+      const unsupported = Object.entries(attributes).find(
+        ([key, value]) => key !== "type" || value !== "json",
+      );
+      if (unsupported !== undefined) {
+        report(
+          file,
+          `Import attribute "${unsupported[0]}" with value "${unsupported[1]}" is not supported`,
+        );
+      } else if (pathname(target).endsWith(".json") !== json) {
         report(
           file,
           json
