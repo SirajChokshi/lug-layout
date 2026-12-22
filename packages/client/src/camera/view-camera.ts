@@ -128,6 +128,8 @@ export class ViewCamera {
   private reachLayout: Float64Array | null = null;
   private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
+  private swapOnly = false;
+  private navs = 0;
   private orthographic = false;
   private tweening = false;
   private framing: Float64Array | null = null;
@@ -158,6 +160,16 @@ export class ViewCamera {
 
   constructor(fovYDegrees: number) {
     this.tanHalfFov = Math.tan((fovYDegrees * Math.PI) / 360);
+  }
+
+  navigations(): number {
+    return this.navs;
+  }
+
+  private navigated(): void {
+    if (!this.swapOnly) return;
+    this.swapOnly = false;
+    this.navs++;
   }
 
   targetX(): number {
@@ -521,6 +533,7 @@ export class ViewCamera {
   }
 
   restore(view: SavedViewV1 | null): void {
+    this.navigated();
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
     this.glideLog = 0;
@@ -536,6 +549,7 @@ export class ViewCamera {
   }
 
   place(view: SavedViewV1): void {
+    this.navigated();
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
     this.framing = null;
@@ -598,6 +612,7 @@ export class ViewCamera {
   }
 
   follow(x: number, z: number): void {
+    this.navigated();
     const pose = this.tweening ? this.to : this.pose;
     pose.targetX = x;
     pose.targetY = GROUND_Y_LDU;
@@ -646,6 +661,7 @@ export class ViewCamera {
     if (boxes) this.aimAt(boxes, this.to);
     this.startTween();
     this.framing = boxes;
+    this.swapOnly = true;
   }
 
   private aimAt(boxes: Float64Array, out: Pose): void {
@@ -698,6 +714,7 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.navigated();
     this.landingYaw = Number.NaN;
     this.framing = null;
     this.glideLog = 0;
@@ -709,6 +726,7 @@ export class ViewCamera {
   }
 
   private settle(): void {
+    this.navigated();
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;

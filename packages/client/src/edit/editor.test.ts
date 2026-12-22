@@ -45645,6 +45645,25 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   const moved = editor.snapshot().hover;
   const under = groundUnder(view, spot[0] + 0.2, spot[1]);
 
+  const zoomedSpot = [spot[0] + 0.2, spot[1]] as const;
+  pressKey(input, "p");
+  await settle("orbit", 50_000);
+  const keptAfterZoomSwap = editor.snapshot().hover;
+  camera.zoomStep(-1);
+  view.zoomAtSafeCentre(-0.5);
+  await frame();
+  input.hover(zoomedSpot[0], zoomedSpot[1]);
+  await framesToSettle(editor, frame);
+  const afterZoom = editor.snapshot().hover;
+  const underZoom = groundUnder(view, zoomedSpot[0], zoomedSpot[1]);
+
+  pressKey(input, "p");
+  await settle("plan", 60_000);
+  editor.chooseItem(null);
+  input.hover(zoomedSpot[0], zoomedSpot[1]);
+  const released = editor.snapshot().hover;
+  const underRelease = groundUnder(view, zoomedSpot[0], zoomedSpot[1]);
+
   expect(camera.snapshot().mode).toBe("plan");
   expect(held.pose).not.toBeNull();
   expect(inPlan).toEqual(held);
@@ -45653,6 +45672,15 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   expect(clickedAt).toEqual([held.pose?.x, held.pose?.z]);
   expect(moved?.x).toBe(Math.round(under[0] / STUD) * STUD);
   expect(moved?.z).toBe(Math.round(under[1] / STUD) * STUD);
+  expect([keptAfterZoomSwap?.x, keptAfterZoomSwap?.z]).toEqual([moved?.x, moved?.z]);
+  expect([afterZoom?.x, afterZoom?.z]).toEqual([
+    Math.round(underZoom[0] / STUD) * STUD,
+    Math.round(underZoom[1] / STUD) * STUD,
+  ]);
+  expect([released?.x, released?.z]).toEqual([
+    Math.round(underRelease[0] / STUD) * STUD,
+    Math.round(underRelease[1] / STUD) * STUD,
+  ]);
 }, 240_000);
 
 function groundUnder(view: ViewCamera, ndcX: number, ndcY: number): readonly [number, number] {

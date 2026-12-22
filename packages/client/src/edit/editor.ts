@@ -3785,6 +3785,11 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly keptAimSideRays = new Float64Array(12);
   private keptAimSideAssist = false;
   private keptAimSideTrack = false;
+  private keptAimNavigations = 0;
+  private keptAimPlaneY = 0;
+  private keptAimHolding = false;
+  private keptAimMode: EditorMode = "select";
+  private keptAimGesture: NonNullable<Editor["gesture"]>["kind"] | null = null;
   private assistLdu = 0;
   private readonly query: PlacementQuery<GroupPlacement>;
   private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
@@ -7173,7 +7178,39 @@ export class Editor implements IEditor, IEditedWorld {
     this.keptAimSideRays.set(this.sideRay, 0);
     this.keptAimSideTrack = this.castSideRay(TRACK_END_PICK_PX);
     this.keptAimSideRays.set(this.sideRay, 6);
+    this.keptAimNavigations = this.camera.navigations();
+    const drawing = this.drawingTrack();
+    this.keptAimPlaneY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
+    this.keptAimHolding = this.active !== null || this.state.pendingItem !== null;
+    this.keptAimMode = this.state.mode;
+    this.keptAimGesture = this.gesture?.kind ?? null;
     this.keptAim = true;
+  }
+
+  private aimStillKept(): boolean {
+    if (!this.keptAim) return false;
+    if (
+      this.camera.navigations() !== this.keptAimNavigations ||
+      this.state.mode !== this.keptAimMode ||
+      (this.active !== null || this.state.pendingItem !== null) !== this.keptAimHolding ||
+      !this.gestureKeepsAim()
+    ) {
+      this.keptAim = false;
+    }
+    return this.keptAim;
+  }
+
+  private gestureKeepsAim(): boolean {
+    const gesture = this.gesture?.kind ?? null;
+    if (gesture === this.keptAimGesture) return true;
+    if (this.keptAimGesture !== null || gesture === "box") return false;
+    this.keptAimGesture = gesture;
+    return true;
+  }
+
+  private keptAimFrame(): void {
+    if (!this.keptAim || this.aimStillKept()) return;
+    if (this.hovering) this.pointerMove(this.keptAimNdcX, this.keptAimNdcY);
   }
 
   private holdsAim(): boolean {
@@ -7186,13 +7223,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private followPointer(ndcX: number, ndcY: number): void {
-    if (this.keptAim && (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)) {
+    if (this.aimStillKept() && (ndcX !== this.keptAimNdcX || ndcY !== this.keptAimNdcY)) {
       this.keptAim = false;
     }
   }
 
   private aimKept(ndcX: number, ndcY: number): boolean {
-    return this.keptAim && ndcX === this.keptAimNdcX && ndcY === this.keptAimNdcY;
+    return this.aimStillKept() && ndcX === this.keptAimNdcX && ndcY === this.keptAimNdcY;
   }
 
   private rayAt(ndcX: number, ndcY: number, out: Float64Array): void {
@@ -7205,14 +7242,22 @@ export class Editor implements IEditor, IEditedWorld {
     this.pointerNdcY = ndcY;
     const drawing = this.drawingTrack();
     if (this.aimKept(ndcX, ndcY)) {
-      this.ray.set(this.keptAimRay);
-      this.hitX = this.keptAimHitX;
-      this.hitZ = this.keptAimHitZ;
-      this.hoverX = this.keptAimHoverX;
-      this.hoverZ = this.keptAimHoverZ;
-      drawing?.setEndReach(
-        this.screenReachLdu(TRACK_END_PICK_PX, drawing.bandBottomLdu(drawing.drawingPlates)),
-      );
+      const ray = this.keptAimRay;
+      const planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
+      this.ray.set(ray);
+      if (planeY === this.keptAimPlaneY) {
+        this.hitX = this.keptAimHitX;
+        this.hitZ = this.keptAimHitZ;
+        this.hoverX = this.keptAimHoverX;
+        this.hoverZ = this.keptAimHoverZ;
+      } else {
+        const t = (planeY - (ray[1] ?? 0)) / (ray[4] ?? -1);
+        this.hitX = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+        this.hitZ = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+        this.hoverX = nearestStud(this.hitX);
+        this.hoverZ = nearestStud(this.hitZ);
+      }
+      drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
       return true;
     }
     const planeY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
@@ -7473,6 +7518,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly frameWork = (startMs: number): void => {
+    this.keptAimFrame();
     this.betweenFrames.frame(startMs);
     this.clearanceFrame(startMs);
     this.envelopeFrame(startMs);
@@ -12800,7 +12846,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdTrain(train: ConsistHandle, ndcX: number, ndcY: number): void {
-    this.backend.rayThrough(ndcX, ndcY, this.ray);
+    this.rayAt(ndcX, ndcY, this.ray);
     const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false));
     const standing = this.railYard.seatOf(train);
     const turned =
