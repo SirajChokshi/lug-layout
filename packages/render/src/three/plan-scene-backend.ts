@@ -58,6 +58,7 @@ import {
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostTone,
+  type LdrawColor,
 } from "../scene-backend.ts";
 import {
   EDGE_STROKES,
@@ -94,6 +95,7 @@ import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
   readonly ldrawColor: LdrawColorOf;
+  paletteColor(index: number): LdrawColor;
   linearColors(): Float32Array;
   studBases(): StudBasisTable;
   changed(): void;
@@ -183,7 +185,7 @@ function instancedQuad(
   return geometry;
 }
 
-function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     premultipliedAlpha: true,
@@ -191,11 +193,18 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     side: DoubleSide,
     alphaTest: ALPHA_FLOOR / 2,
   });
-  const corner = positionGeometry.xz;
+  const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
+  const sampled = texture(page.texture, texel);
+  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.opacityNode = sampled.a;
+  return material;
+}
+
+function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+  const material = atlasGlyphMaterial(page, attribute("spriteRect", "vec4"));
   const box = attribute("spriteBox", "vec4");
   const pose = attribute("spritePose", "vec4");
-  const rect = attribute("spriteRect", "vec4");
-  const local = mix(box.xy, box.zw, corner);
+  const local = mix(box.xy, box.zw, positionGeometry.xz);
   const turn = pose.w.mul(QUARTER_TURN);
   const c = round(cos(turn));
   const s = round(sin(turn));
@@ -204,36 +213,20 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     pose.z,
     pose.y.sub(s.mul(local.x)).add(c.mul(local.y)),
   );
-  const texel = varying(rect.xy.add(corner.mul(rect.zw)).div(page.size));
-  const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
-  material.opacityNode = sampled.a;
   return material;
 }
 
 function partGlyphMaterial(page: AtlasPage): MeshBasicNodeMaterial {
-  const material = new MeshBasicNodeMaterial({
-    transparent: true,
-    premultipliedAlpha: true,
-    depthWrite: true,
-    side: DoubleSide,
-    alphaTest: ALPHA_FLOOR / 2,
-  });
-  const corner = positionGeometry.xz;
+  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"));
   const box = attribute("partBox", "vec4");
   const axes = attribute("partAxes", "vec4");
   const at = attribute("partAt", "vec4");
-  const rect = attribute("partRect", "vec4");
-  const local = mix(box.xy, box.zw, corner);
+  const local = mix(box.xy, box.zw, positionGeometry.xz);
   material.positionNode = vec3(
     axes.x.mul(local.x).add(axes.y.mul(local.y)).add(at.x),
     at.y,
     axes.z.mul(local.x).add(axes.w.mul(local.y)).add(at.z),
   );
-  const texel = varying(rect.xy.add(corner.mul(rect.zw)).div(page.size));
-  const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
-  material.opacityNode = sampled.a;
   return material;
 }
 
@@ -464,6 +457,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly dotColor = new Color();
   private readonly heldOutlines: Array<Float32Array | undefined> = [];
   private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
+  private readonly partSprites: Array<PlanSprite | undefined> = [];
+  private readonly laidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
@@ -607,6 +602,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void {
     this.unpackedParts.push([partIndex, sprite, outline]);
+    this.partSprites[partIndex] = sprite;
+    this.laidSlots[partIndex] = undefined;
     if (this.partLines[partIndex]) for (const batch of this.batches.values()) this.markDirty(batch);
     if (this.heldGlyphs?.parts) this.heldStale = true;
     this.source.changed();
@@ -778,6 +775,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.partOutlines[part] = outline.length > 0 ? outline : heldOutline(sprite);
     }
     this.unpackedParts.length = 0;
+    this.addPageMaterials();
+  }
+
+  private addPageMaterials(): void {
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) this.spriteMaterials.push(spriteMaterial(atlasPage));
@@ -907,13 +908,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   private addPartGlyphs(batch: PlanBatch): void {
-    const perPage = new Uint32Array(this.partGlyphMaterials.length);
+    const perPage: number[] = [];
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
-        const slot = this.laidGlyphSlot(page.shape[n] ?? 0);
+        const slot = this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
         if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
       }
     }
+    this.addPageMaterials();
     for (let atlasPage = 0; atlasPage < perPage.length; atlasPage++) {
       const count = perPage[atlasPage] ?? 0;
       const material = this.partGlyphMaterials[atlasPage];
@@ -930,7 +932,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const e = page.matrices;
         for (let n = 0; n < page.partCount; n++) {
           const part = page.shape[n] ?? 0;
-          const slot = this.laidGlyphSlot(part);
+          const slot = this.laidGlyphSlot(part, page.colorIndex[n] ?? 0);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
           const top = this.partLines[part]?.topY ?? 0;
@@ -975,9 +977,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
   }
 
-  private laidGlyphSlot(part: number): AtlasSlot | null {
-    if (!this.partLines[part]) return null;
-    return this.partSlots[part] ?? null;
+  private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
+    const sprite = this.partSprites[part];
+    if (!sprite || !this.partLines[part]) return null;
+    const slots = (this.laidSlots[part] ??= new Map());
+    let slot = slots.get(color);
+    if (slot === undefined) {
+      slot = this.atlas.add(sprite, this.source.ldrawColor, this.source.paletteColor(color));
+      slots.set(color, slot);
+    }
+    return slot;
   }
 
   private addDots(batch: PlanBatch): void {

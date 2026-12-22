@@ -13,11 +13,21 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { PLAN_POSE_FLOATS, type PlanInstances, type PlanPartLines } from "../plan-scene.ts";
+import {
+  PLAN_POSE_FLOATS,
+  type PlanInstances,
+  type PlanPartLines,
+  type PlanSprite,
+} from "../plan-scene.ts";
 import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import { VIEW_FLOATS, VIEW_PLAN_HALF_HEIGHT, writePerspectiveView } from "../scene-backend.ts";
-import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
+import {
+  DisposeWatch,
+  drawState,
+  renderablesUnder,
+  type Renderable,
+} from "./dispose-watch.test-support.ts";
 import { drawOrder } from "./draw-order.test-support.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
@@ -37,6 +47,10 @@ const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
 const REBUILDS = 5;
+const RED_PALETTE_INDEX = 0;
+const BLUE_PALETTE_INDEX = 1;
+const TURN_22_5_DEGREES = Math.PI / 8;
+const TRACK_TOP_LDU = 8;
 const LOW_DECK_LDU = 16;
 const HIGH_DECK_LDU = 64;
 const DECK_MID_LDU = 4;
@@ -151,7 +165,10 @@ function trackPart(): PartAsset {
 function palette(): PartPalette {
   return {
     detailed: { parts: [trackPart(), carriagePart()], studPrimitives: [studPrimitive()] },
-    colors: plasticColors(Uint8Array.of(0xc9, 0x1a, 0x09), Uint8Array.of(255)),
+    colors: plasticColors(
+      Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf),
+      Uint8Array.of(255, 255),
+    ),
     ldrawColors: new Map([
       [RED, { srgb: RED_SRGB, alpha: 255 }],
       [BLUE, { srgb: BLUE_SRGB, alpha: 255 }],
@@ -290,13 +307,49 @@ function shadedTrack(backend: ThreeSceneBackend) {
   };
 }
 
+function laidGlyphSprite(): PlanSprite {
+  return {
+    glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]),
+    inheritedColor: RED,
+    shiftX: 0,
+    shiftZ: 0,
+  };
+}
+
+function laidTrackLines(): PlanPartLines {
+  return {
+    topY: TRACK_TOP_LDU,
+    bottomY: 0,
+    outline: Float32Array.of(0, 0, 20, 0),
+    centre: new Float32Array(0),
+    deck: new Float32Array(0),
+    deckEdges: new Float32Array(0),
+  };
+}
+
+function closeToAll(values: ReadonlyArray<number>): ReadonlyArray<unknown> {
+  return values.map((value) => expect.closeTo(value, 4));
+}
+
+function isGlyphDraw(draw: Renderable): draw is Mesh {
+  return draw instanceof Mesh && draw.geometry.getAttribute("partRect") !== undefined;
+}
+
+function glyphDrawsOf(backend: ThreeSceneBackend): ReadonlyArray<Mesh> {
+  return renderablesUnder(backend.plan.root).filter(isGlyphDraw);
+}
+
+function instanceVec4(draw: Mesh, name: string, instance: number): ReadonlyArray<number> {
+  return Array.from(draw.geometry.getAttribute(name).array.slice(instance * 4, instance * 4 + 4));
+}
+
 function premultiplied(srgb: number, alpha: number): ReadonlyArray<number> {
   const color = new Color().setHex(srgb, SRGBColorSpace);
   return [color.r, color.g, color.b, 1].map((channel) => Math.round(channel * alpha * 255));
 }
 
 describe("the plan scene", () => {
-  it("writes a glyph's pixels into the atlas with colour 16 in the placement's colour and coverage as premultiplied alpha, whenever the palette arrives", () => {
+  it("writes a glyph's pixels into the atlas with colour 16 in the placement's colour, and a laid part's in each piece's own colour, and coverage as premultiplied alpha, whenever the palette arrives", () => {
     const backend = new ThreeSceneBackend();
     backend.plan.setSprite(0, {
       glyph: glyph(
@@ -313,16 +366,37 @@ describe("the plan scene", () => {
       shiftZ: 0,
     });
     backend.setPalette(palette());
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    const shifted = [...UPRIGHT];
+    shifted[3] = 40;
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, []),
+      count: 2,
+      partIndex: Uint16Array.of(0, 0),
+      colorIndex: Uint16Array.of(RED_PALETTE_INDEX, BLUE_PALETTE_INDEX),
+      matrices: Float32Array.from([...UPRIGHT, ...shifted]),
+    });
     backend.plan.prepare(planScale(1, 1));
     const page = backend.plan["atlas"].pages[0];
     const slot = backend.plan["slots"][0];
     if (!page || !slot) throw new Error("the glyph has no atlas slot");
-    const texels = Array.from({ length: 4 }, (_, column) => {
-      const at = (slot.texelY * 4096 + slot.texelX + column) * 4;
-      return Array.from(page.data.subarray(at, at + 4));
-    });
+    const texelAt = (x: number, y: number) =>
+      Array.from(page.data.subarray((y * 4096 + x) * 4, (y * 4096 + x) * 4 + 4));
+    const texels = Array.from({ length: 4 }, (_, column) =>
+      texelAt(slot.texelX + column, slot.texelY),
+    );
+    const [laid] = glyphDrawsOf(backend);
+    const laidFills = Array.from(
+      { length: laid?.geometry.getAttribute("partAt").count ?? 0 },
+      (_, instance) => {
+        const [x = 0] = laid ? instanceVec4(laid, "partAt", instance) : [];
+        const [texelX = 0, texelY = 0] = laid ? instanceVec4(laid, "partRect", instance) : [];
+        return { x, fill: texelAt(texelX, texelY) };
+      },
+    ).toSorted((a, b) => a.x - b.x);
 
-    expect({ texels, box: [slot.minX, slot.minZ, slot.maxX, slot.maxZ] }).toEqual({
+    expect({ texels, box: [slot.minX, slot.minZ, slot.maxX, slot.maxZ], laidFills }).toEqual({
       texels: [
         premultiplied(RED_SRGB, 1),
         premultiplied(BLUE_SRGB, 0.5),
@@ -330,6 +404,10 @@ describe("the plan scene", () => {
         premultiplied(CLEAR_BLUE_SRGB, CLEAR_ALPHA / 255),
       ],
       box: [-2.5, 0, 7.5, 2.5],
+      laidFills: [
+        { x: 0, fill: premultiplied(RED_SRGB, 1) },
+        { x: 40, fill: premultiplied(BLUE_SRGB, 1) },
+      ],
     });
   });
 
@@ -593,7 +671,7 @@ describe("the plan scene", () => {
     });
   });
 
-  it("lets the renderer release every sprite, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
+  it("lets the renderer release every sprite, laid glyph, dot and line draw an area's rebuilds drop, and leaves another area, and the materials both draw with, drawing", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, {
       glyph: glyph([BLUE], [[SAMPLES, 0]]),
@@ -601,14 +679,8 @@ describe("the plan scene", () => {
       shiftX: 0,
       shiftZ: 0,
     });
-    backend.plan.setPartLines(0, {
-      topY: 8,
-      bottomY: 0,
-      outline: Float32Array.of(0, 0, 20, 0),
-      centre: new Float32Array(0),
-      deck: new Float32Array(0),
-      deckEdges: new Float32Array(0),
-    });
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
     const upright = [...UPRIGHT];
     upright[7] = 8;
     backend.plan.setPlacements(100, placements(BATCH_LDU, 0, 0));
@@ -618,45 +690,78 @@ describe("the plan scene", () => {
     const otherDrawn = drawState(otherArea);
     const watch = new DisposeWatch();
     watch.watch(otherArea);
+    const glyphDraws = new Set<Mesh>();
 
     for (let rebuild = 0; rebuild < REBUILDS; rebuild++) {
       backend.plan.setPlacements(1, placements(rebuild * STUD_RADIUS_LDU, 0, 0));
       backend.setChunk(2, chunkWithStuds(0, upright));
       backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
       watch.watch(renderablesUnder(backend.plan.root));
+      for (const draw of glyphDrawsOf(backend)) glyphDraws.add(draw);
     }
     backend.plan.deletePlacements(1);
     backend.deleteChunk(2);
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const live = renderablesUnder(backend.plan.root);
     const dropped = watch.dropped(live);
+    const droppedGlyphDraws = [...glyphDraws].filter((draw) => !live.includes(draw));
 
     expect({
       droppedUndisposed: dropped.kept,
       otherArea: drawState(otherArea),
       otherAreaDisposed: watch.disposedAmong(otherArea),
-    }).toEqual({ droppedUndisposed: 0, otherArea: otherDrawn, otherAreaDisposed: [] });
+      droppedGlyphDraws: droppedGlyphDraws.length,
+      droppedGlyphDrawsReleased: watch.disposedAmong(droppedGlyphDraws),
+    }).toEqual({
+      droppedUndisposed: 0,
+      otherArea: otherDrawn,
+      otherAreaDisposed: [],
+      droppedGlyphDraws: REBUILDS,
+      droppedGlyphDrawsReleased: Array.from({ length: REBUILDS }, () => [
+        "Mesh object",
+        "Mesh geometry",
+      ]).flat(),
+    });
     expect(dropped.disposed).toBeGreaterThan(0);
   });
 
-  it("outlines a part with plan lines wherever a chunk places it, in the part's own pose", () => {
+  it("outlines and fills a part with plan lines wherever a chunk places it, in the part's own pose", () => {
     const backend = backendWithPalette();
-    backend.plan.setPartLines(0, {
-      topY: 8,
-      bottomY: 0,
-      outline: Float32Array.of(0, 0, 20, 0),
-      centre: new Float32Array(0),
-      deck: new Float32Array(0),
-      deckEdges: new Float32Array(0),
-    });
-    const quarterTurn = [0, 0, 1, 100, 0, 1, 0, 0, -1, 0, 0, 200];
-    backend.setChunk(5, { ...chunkWithStuds(0, []), matrices: Float32Array.from(quarterTurn) });
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    const c = Math.cos(TURN_22_5_DEGREES);
+    const s = Math.sin(TURN_22_5_DEGREES);
+    const turned = [c, 0, s, 100, 0, 1, 0, 0, -s, 0, c, 200];
+    const placed = (x: number, z: number): ReadonlyArray<number> => [
+      c * x + s * z + 100,
+      TRACK_TOP_LDU,
+      -s * x + c * z + 200,
+    ];
+    backend.setChunk(5, { ...chunkWithStuds(0, []), matrices: Float32Array.from(turned) });
     backend.plan.prepare(planScale(1, 1));
-    const [outline] = meshesOf(backend);
+    const outline = meshesOf(backend).find((draw) => draw instanceof LineSegments);
+    const [fill] = glyphDrawsOf(backend);
+    const [minX = 0, minZ = 0, maxX = 0, maxZ = 0] = fill ? instanceVec4(fill, "partBox", 0) : [];
+    const [xx = 0, zx = 0, xz = 0, zz = 0] = fill ? instanceVec4(fill, "partAxes", 0) : [];
+    const [atX = 0, atY = 0, atZ = 0] = fill ? instanceVec4(fill, "partAt", 0) : [];
+    const boxCorners = [
+      [minX, minZ],
+      [maxX, minZ],
+      [maxX, maxZ],
+      [minX, maxZ],
+    ] as const;
 
-    expect(Array.from(outline?.geometry.getAttribute("position").array ?? [])).toEqual([
-      100, 8, 200, 100, 8, 180,
-    ]);
+    expect({
+      outline: Array.from(outline?.geometry.getAttribute("position").array ?? []),
+      fillCorners: boxCorners.flatMap(([x, z]) => [
+        xx * x + zx * z + atX,
+        atY,
+        xz * x + zz * z + atZ,
+      ]),
+    }).toEqual({
+      outline: closeToAll([...placed(0, 0), ...placed(20, 0)]),
+      fillCorners: closeToAll(boxCorners.flatMap(([x, z]) => placed(x, z))),
+    });
   });
 
   it("draws a raised part over a deck tinted for its own height level, or mixed between the two nearest levels, under casing strokes outside its edges, colours its centreline by height, and leaves a part on the table as before", () => {

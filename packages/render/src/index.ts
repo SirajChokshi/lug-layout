@@ -80,7 +80,6 @@ export {
 export type { TrackLevelTone } from "./plan-track-levels.ts";
 export {
   GROUND_CENTRELINE_SRGB,
-  RAISED_TRACK_MIN_LDU,
   srgbHex,
   trackLevelTone,
   trackRampFootTone,
