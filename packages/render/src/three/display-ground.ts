@@ -205,11 +205,11 @@ function sampled<T extends Texture>(map: T): T {
   return map;
 }
 
-async function decodedUnderlay(image: Blob): Promise<UnderlayPicture> {
+async function decodedUnderlay(image: Blob, maxTexels: number): Promise<UnderlayPicture> {
   const full = await createImageBitmap(image);
   const widthPx = full.width;
   const heightPx = full.height;
-  const shrink = Math.min(1, UNDERLAY_MAX_TEXELS / Math.max(widthPx, heightPx));
+  const shrink = Math.min(1, maxTexels / Math.max(widthPx, heightPx));
   let bitmap = full;
   if (shrink < 1) {
     try {
@@ -242,8 +242,33 @@ class UnderlayPaint {
   private failed: Blob | null = null;
   private originX = 0;
   private originZ = 0;
+  private maxTexels = UNDERLAY_MAX_TEXELS;
+  private released = false;
 
   constructor(private readonly redraw: () => void) {}
+
+  limit(gpuMaxTexels: number): void {
+    const maxTexels = Math.min(UNDERLAY_MAX_TEXELS, gpuMaxTexels);
+    if (!(maxTexels > 0) || maxTexels >= this.maxTexels) return;
+    this.maxTexels = maxTexels;
+    const image = this.underlay?.image ?? null;
+    const picture = this.picture;
+    const oversized =
+      this.decoding !== null ||
+      (picture !== null && Math.max(picture.bitmap.width, picture.bitmap.height) > maxTexels);
+    if (image !== null && oversized && !this.released) this.decode(image);
+  }
+
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.decoding = null;
+    this.map.value = this.blank;
+    releasePicture(this.picture);
+    this.picture = null;
+    this.blank.dispose();
+    this.opacity.value = 0;
+  }
 
   over(base: Node<"vec3">): Node<"vec3"> {
     const at = positionWorld.xz.sub(this.corner).div(this.size);
@@ -253,6 +278,7 @@ class UnderlayPaint {
   }
 
   show(underlay: GroundUnderlay | null, originX: number, originZ: number): void {
+    if (this.released) return;
     this.underlay = underlay;
     this.originX = originX;
     this.originZ = originZ;
@@ -275,10 +301,15 @@ class UnderlayPaint {
   private decode(image: Blob): void {
     this.decoding = image;
     this.failed = null;
-    decodedUnderlay(image).then(
+    decodedUnderlay(image, this.maxTexels).then(
       (picture) => {
         if (this.decoding !== image) {
           releasePicture(picture);
+          return;
+        }
+        if (Math.max(picture.bitmap.width, picture.bitmap.height) > this.maxTexels) {
+          releasePicture(picture);
+          this.decode(image);
           return;
         }
         this.decoding = null;
@@ -445,6 +476,14 @@ export class DisplayGround {
   showExtent(holding: boolean): void {
     this.holding = holding;
     this.extent.visible = this.table.visible && holding;
+  }
+
+  limitUnderlay(gpuMaxTexels: number): void {
+    this.underlay.limit(gpuMaxTexels);
+  }
+
+  releaseUnderlay(): void {
+    this.underlay.release();
   }
 
   anchor(originX: number, originZ: number): void {

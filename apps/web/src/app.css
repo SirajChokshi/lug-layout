@@ -2819,7 +2819,7 @@ footer a {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  width: min(1100px, calc(100vw - 2 * var(--space-8)));
+  width: min(var(--dialog-wide-max-width), calc(100vw - 2 * var(--space-8)));
   max-height: calc(100vh - 2 * var(--space-8));
   overflow: auto;
   padding: var(--space-6);
@@ -2857,7 +2857,7 @@ footer a {
 .underlay-picture img {
   display: block;
   max-width: 100%;
-  max-height: calc(100vh - 260px);
+  max-height: calc(100vh - var(--dialog-chrome-height));
   cursor: crosshair;
   user-select: none;
 }
