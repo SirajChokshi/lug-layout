@@ -244,6 +244,7 @@ export class TrainPlay implements ITrainPlay {
   private session = 0;
   private thrownTo: Int8Array = new Int8Array(0);
   private throwsInFlight: Uint8Array = new Uint8Array(0);
+  private throwSettledAt: Float64Array = new Float64Array(0);
   private setByTrain: Uint8Array = new Uint8Array(0);
   private refusedSwitch = NO_SWITCH;
   private lockNotice: string | null = null;
@@ -438,6 +439,7 @@ export class TrainPlay implements ITrainPlay {
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
     this.throwsInFlight = new Uint8Array(rails.switchStates.length);
+    this.throwSettledAt = new Float64Array(rails.switchStates.length);
     this.setByTrain = new Uint8Array(rails.switchStates.length);
     this.refusedSwitch = NO_SWITCH;
     this.update({
@@ -517,6 +519,7 @@ export class TrainPlay implements ITrainPlay {
     this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 0) + 1;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
       this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 1) - 1;
+      this.throwSettledAt[index] = this.sim.latestFrame()?.tick ?? -1;
       if (accepted) {
         this.refusedSwitch = NO_SWITCH;
         this.update({ notice: null });
@@ -840,16 +843,23 @@ export class TrainPlay implements ITrainPlay {
 
   private switchesChanged(states: ArrayLike<number>, held: ArrayLike<number>): boolean {
     let changed = false;
+    const tick = this.sim.latestFrame()?.tick ?? -1;
     for (let s = 0; s < this.state.switches.length; s++) {
       const view = this.state.switches[s];
       if (!view) continue;
       const state = states[s] ?? STRAIGHT;
       const pending = this.thrownTo[s] ?? NOT_THROWN;
+      const settled = this.throwsInFlight[s] === 0;
+      const overridden =
+        pending !== NOT_THROWN &&
+        settled &&
+        pending !== state &&
+        tick > (this.throwSettledAt[s] ?? -1);
       if (view.diverging !== (state === DIVERGING)) {
-        this.setByTrain[s] = pending === NOT_THROWN ? 1 : 0;
+        this.setByTrain[s] = pending === NOT_THROWN || overridden ? 1 : 0;
         changed = true;
       }
-      if (pending === state && this.throwsInFlight[s] === 0) {
+      if (pending !== NOT_THROWN && settled && (pending === state || overridden)) {
         this.thrownTo[s] = NOT_THROWN;
       }
       if (
