@@ -23,6 +23,19 @@ function myCar(): string {
   ].join("\n");
 }
 
+function myShed(): string {
+  return [
+    "0 A user's own shed: two white bricks under a white plate",
+    "0 Name: my-shed.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    "",
+  ].join("\n");
+}
+
 function myStreet(): string {
   return [
     "0 A user's own street: a road plate with a car parked on its roadway and a lamp post",
@@ -183,6 +196,9 @@ test("open road edges are drawn while Show road joins is on in Build, around Mar
 const PATCH_REACH_PX = 3;
 const STAGE_BORDER_STUDS = 8;
 const CONTRAST_LEAST = 3;
+const RIM_CONTRAST_LEAST = 2;
+const SHED_ZOOM_STEPS = 6;
+const ZOOM_STEP = 100;
 const FLOOR_FLAT_JUMP = 3;
 
 interface Patch {
@@ -190,6 +206,7 @@ interface Patch {
   readonly g: number;
   readonly b: number;
   readonly jump: number;
+  readonly darkest: number;
 }
 
 async function patchAt(page: Page, centre: ScreenPoint, reachPx = PATCH_REACH_PX): Promise<Patch> {
@@ -213,12 +230,14 @@ async function patchAt(page: Page, centre: ScreenPoint, reachPx = PATCH_REACH_PX
       const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
       const sum = [0, 0, 0];
       let jump = 0;
+      let darkest = 255;
       const count = data.length / 4;
       for (let y = 0; y < bitmap.height; y++) {
         for (let x = 0; x < bitmap.width; x++) {
           const i = (y * bitmap.width + x) * 4;
           for (let c = 0; c < 3; c++) sum[c] = (sum[c] ?? 0) + (data[i + c] ?? 0);
           const green = data[i + 1] ?? 0;
+          darkest = Math.min(darkest, green);
           if (x > 0) jump = Math.max(jump, Math.abs(green - (data[i - 3] ?? 0)));
           if (y > 0) jump = Math.max(jump, Math.abs(green - (data[i - bitmap.width * 4 + 1] ?? 0)));
         }
@@ -228,6 +247,7 @@ async function patchAt(page: Page, centre: ScreenPoint, reachPx = PATCH_REACH_PX
         g: (sum[1] ?? 0) / count,
         b: (sum[2] ?? 0) / count,
         jump,
+        darkest,
       };
     },
     [...png],
@@ -249,7 +269,7 @@ function contrast(one: Patch, other: Patch): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-test("in the 2D plan the table is the only grid, and a user's own road stands out from the ground it lies on", async ({
+test("in the 2D plan the table is the only grid, and a user's own road and white shed stand out from the ground they lie on", async ({
   page,
 }) => {
   const file = test.info().outputPath("my-street.ldr");
@@ -258,11 +278,18 @@ test("in the 2D plan the table is the only grid, and a user's own road stands ou
   await editor.serveLdrawLibrary();
   const street = await editor.importModel(file);
   expect(street.status, street.text).toBe("placeable");
+  const shedFile = test.info().outputPath("my-shed.ldr");
+  await writeFile(shedFile, myShed());
+  const shed = await editor.importModel(shedFile);
+  expect(shed.status, shed.text).toBe("placeable");
   await editor.zoom(200);
   await editor.placeAt(street.item, { x: 0, z: 0 });
+  await editor.placeAt(shed.item, { x: 0, z: 640 });
   await editor.escape();
-  const box = (await editor.footprints()).find((entry) => entry.ref === street.item)?.box;
-  if (!box) throw new Error("the street has no footprint");
+  const footprints = await editor.footprints();
+  const box = footprints.find((entry) => entry.ref === street.item)?.box;
+  const shedBox = footprints.find((entry) => entry.ref === shed.item)?.box;
+  if (!box || !shedBox) throw new Error("the street or the shed has no footprint");
   await page.locator('.view-controls [data-action="view-plan"]').click();
   await editor.waitForFarTierAndMeshesSettled();
   await page.mouse.move(0, 0);
@@ -276,7 +303,21 @@ test("in the 2D plan the table is the only grid, and a user's own road stands ou
   const floorStart = box.maxX + (STAGE_BORDER_STUDS + 6) * STUD;
   const floor = await patchAt(page, await at(floorStart), 24);
 
+  const shedCentre = { x: (shedBox.minX + shedBox.maxX) / 2, z: (shedBox.minZ + shedBox.maxZ) / 2 };
+  for (let i = 0; i < SHED_ZOOM_STEPS; i++) await editor.zoomAt(shedCentre, -ZOOM_STEP);
+  await editor.waitForFarTierAndMeshesSettled();
+  await page.locator("canvas.scene").focus();
+  await editor.press("#");
+  await page.mouse.move(0, 0);
+  const shedEdge = await patchAt(
+    page,
+    await editor.screenOfPoint(shedCentre.x, top, shedCentre.z),
+    120,
+  );
+  const rim = { ...ground, g: shedEdge.darkest, r: shedEdge.darkest, b: shedEdge.darkest };
+
   expect(contrast(road, ground)).toBeGreaterThan(CONTRAST_LEAST);
+  expect(contrast(rim, ground)).toBeGreaterThan(RIM_CONTRAST_LEAST);
   expect(tableGrid.jump).toBeGreaterThan(FLOOR_FLAT_JUMP);
   expect(floor.jump).toBeLessThanOrEqual(FLOOR_FLAT_JUMP);
   await page.screenshot({ path: test.info().outputPath("plan-one-grid-road-on-ground.png") });

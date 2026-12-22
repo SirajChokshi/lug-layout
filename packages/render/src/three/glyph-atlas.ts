@@ -11,13 +11,27 @@ import {
   UnsignedByteType,
   Vector2,
 } from "three/webgpu";
-import { uniform } from "three/tsl";
+import {
+  dot,
+  float,
+  fwidth,
+  max,
+  min,
+  mix,
+  saturate,
+  smoothstep,
+  texture,
+  uniform,
+  vec2,
+  vec3,
+} from "three/tsl";
+import type { Node } from "three/webgpu";
 import type { PlanSprite } from "../plan-scene.ts";
 import type { LdrawColor } from "../scene-backend.ts";
 
 const PAGE_TEXELS = 4096;
 const FIRST_PAGE_ROWS = 256;
-const GUTTER_TEXELS = 4;
+export const GUTTER_TEXELS = 4;
 const CHANNELS = 4;
 const BYTE_MAX = 255;
 const OPAQUE_ALPHA = 255;
@@ -36,6 +50,32 @@ export interface AtlasSlot {
 }
 
 export type LdrawColorOf = (code: number) => LdrawColor;
+
+const GLYPH_EDGE_PX = 1.5;
+const GLYPH_EDGE_MOST_TEXELS = GUTTER_TEXELS / 2;
+const LEAST_TEXELS_PER_PX = 1e-3;
+const LIGHT_FILL_FROM = 0.25;
+const LIGHT_FILL_FULL = 0.45;
+
+export function rimmedGlyphColor(
+  page: AtlasPage,
+  texel: Node<"vec2">,
+  fill: Node<"vec3">,
+  rimSrgb: number,
+): Node<"vec3"> {
+  const texelsPerPx = max(fwidth(texel.mul(page.size)), vec2(LEAST_TEXELS_PER_PX));
+  const reach = min(texelsPerPx.mul(GLYPH_EDGE_PX), vec2(GLYPH_EDGE_MOST_TEXELS)).div(page.size);
+  const across = vec2(reach.x, 0);
+  const along = vec2(0, reach.y);
+  const neighbours = min(
+    min(texture(page.texture, texel.add(across)).a, texture(page.texture, texel.sub(across)).a),
+    min(texture(page.texture, texel.add(along)).a, texture(page.texture, texel.sub(along)).a),
+  );
+  const rim = new Color(rimSrgb);
+  const lightness = dot(fill, vec3(0.2126, 0.7152, 0.0722));
+  const rimmed = smoothstep(LIGHT_FILL_FROM, LIGHT_FILL_FULL, lightness);
+  return mix(fill, vec3(rim.r, rim.g, rim.b), saturate(float(1).sub(neighbours)).mul(rimmed));
+}
 
 function pageTexture(rows: number): DataTexture {
   const result = new DataTexture(

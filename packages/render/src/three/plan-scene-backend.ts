@@ -47,6 +47,7 @@ import {
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
+import { CUE_INK_SRGB } from "../design-tokens.ts";
 import { GROUND_CENTRELINE_SRGB, RAISED_TRACK_MIN_LDU } from "../plan-track-levels.ts";
 import {
   COLOR_CHANNELS,
@@ -67,7 +68,13 @@ import {
   STROKE_SHOWN_THRESHOLD,
   writeStrokeRhythm,
 } from "./cue-styles.ts";
-import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
+import {
+  type AtlasPage,
+  type AtlasSlot,
+  GlyphAtlas,
+  rimmedGlyphColor,
+  type LdrawColorOf,
+} from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
   TrackLevelScale,
@@ -195,7 +202,12 @@ function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeM
   });
   const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
   const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.colorNode = rimmedGlyphColor(
+    page,
+    texel,
+    sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))),
+    CUE_INK_SRGB,
+  );
   material.opacityNode = sampled.a;
   return material;
 }
