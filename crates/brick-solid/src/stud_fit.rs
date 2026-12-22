@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::lattice::{downward, AxisPose, LatticeInstance, LatticeReceptor};
 use brick_connect::{FaceSection, Mate, ShapeError, SnapShape, CAP_ROOT, ROUND};
@@ -58,45 +58,31 @@ impl StudFit {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReceptorSeats {
-    seats: HashSet<(usize, [i64; 3])>,
     holders: HashMap<[i64; 3], Vec<usize>>,
-    roots: HashSet<[i64; 3]>,
     takes_studs: bool,
 }
 
 impl ReceptorSeats {
     pub fn of(instances: &[LatticeInstance]) -> ReceptorSeats {
-        let taken: Vec<(usize, Vec3)> = instances
-            .iter()
-            .enumerate()
-            .flat_map(|(index, instance)| {
-                instance
-                    .receptors
-                    .iter()
-                    .filter(|receptor| downward(instance.matrix.rotate(receptor.axis)))
-                    .map(move |receptor| (index, instance.matrix.apply(receptor.origin)))
-            })
-            .collect();
-        let seats = taken
-            .iter()
-            .filter_map(|&(index, at)| {
-                let [x, y, z] = at.map(sixteenths);
-                Some((index, [x?, y?, z?]))
-            })
-            .collect::<HashSet<_>>();
-        let roots = seats.iter().map(|&(_, root)| root).collect();
         let mut holders: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
-        for &(index, root) in &seats {
-            holders.entry(root).or_default().push(index);
-        }
-        for held in holders.values_mut() {
-            held.sort_unstable();
+        let mut takes_studs = false;
+        for (index, instance) in instances.iter().enumerate() {
+            for receptor in instance.receptors {
+                if !downward(instance.matrix.rotate(receptor.axis)) {
+                    continue;
+                }
+                takes_studs = true;
+                if let Some(root) = root_of(instance.matrix.apply(receptor.origin)) {
+                    let held = holders.entry(root).or_default();
+                    if held.last() != Some(&index) {
+                        held.push(index);
+                    }
+                }
+            }
         }
         ReceptorSeats {
-            seats,
             holders,
-            roots,
-            takes_studs: !taken.is_empty(),
+            takes_studs,
         }
     }
 
@@ -121,17 +107,11 @@ impl ReceptorSeats {
     }
 
     pub fn taken(&self, stud_root: Vec3) -> bool {
-        match stud_root.map(sixteenths) {
-            [Some(x), Some(y), Some(z)] => self.roots.contains(&[x, y, z]),
-            _ => false,
-        }
+        root_of(stud_root).is_some_and(|root| self.holders.contains_key(&root))
     }
 
     pub fn seats(&self, instance: usize, stud_root: Vec3) -> bool {
-        match stud_root.map(sixteenths) {
-            [Some(x), Some(y), Some(z)] => self.seats.contains(&(instance, [x, y, z])),
-            _ => false,
-        }
+        self.holding(stud_root).any(|held| held == instance)
     }
 }
 

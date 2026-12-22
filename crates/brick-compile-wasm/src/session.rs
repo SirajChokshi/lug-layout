@@ -1090,20 +1090,14 @@ fn bake_drawn(
         }
         None => (lattice, None),
     };
-    let kept_shapes: Vec<&LatticeShape> = match &inputs.piece {
-        Some(mask) => drawn_shapes
-            .iter()
-            .zip(mask)
-            .filter(|(_, &kept)| kept)
-            .map(|(&shape, _)| shape)
-            .collect(),
-        None => drawn_shapes.clone(),
-    };
     let covering = Stopwatch::start();
     let cover = baker
         .cover_resting_on(
             geometry,
-            &kept_shapes,
+            &geometry
+                .iter()
+                .map(|instance| &shapes[instance.part.as_str()].1)
+                .collect::<Vec<&LatticeShape>>(),
             lattice.as_ref(),
             underside,
             inputs.shard,
