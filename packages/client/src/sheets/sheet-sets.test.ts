@@ -556,6 +556,17 @@ it("a table's sheet set stays on that table when removing or adding another tabl
   if (added) plans.restore(added.after);
   const afterRedo = named(yardPlan, yardSet);
 
+  const stack = plans.createPlan({ name: "Stack", ...NEW_PLAN });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 320 });
+  const stacked = tables(stack);
+  plans.updateTable(stack, stacked[1]?.id ?? "", { name: "Table 1" });
+  const [lower, upper] = tables(stack);
+  if (!lower || !upper) throw new Error("two stacked tables were drawn");
+  const upperSet = onTable(stack, upper.id);
+  plans.removeTable(stack, lower.id);
+  const afterStackedRemoval = named(stack, upperSet);
+
   plans.removePlan(hall);
   const removedHall = changes.at(-1);
   if (removedHall) plans.restore(removedHall.before);
@@ -568,8 +579,10 @@ it("a table's sheet set stays on that table when removing or adding another tabl
     afterAddition,
     additionAction,
     afterRedo,
+    afterStackedRemoval,
     afterPlanUndo,
   }).toEqual({
+    afterStackedRemoval: "Table 1@0",
     afterRemoval: "Table 1@512",
     removalAction: "Remove",
     additionAction: "Add",

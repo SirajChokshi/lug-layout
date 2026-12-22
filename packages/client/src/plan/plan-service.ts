@@ -15,6 +15,7 @@ import {
   isMarker,
   lowestFreeTableNumber,
   numberedByName,
+  rememberTableEdit,
   tableName,
   isolatedLoops,
   markedEnds,
@@ -383,17 +384,22 @@ function onlyName(patch: object): boolean {
   return true;
 }
 
+function addedTableId(planId: string, tables: ReadonlyArray<PlanTable>): string {
+  let at = tables.length + 1;
+  while (tables.some((table) => table.id === `${planId}-added-${at}`)) at++;
+  return `${planId}-added-${at}`;
+}
+
 function withDrawnTable(
   plan: PlanRegion,
   rect: LduRect,
   type: TableType | undefined,
-): { readonly region: PlanRegion; readonly tableId: string } {
+): { readonly region: PlanRegion } {
   const grown = regionAround(plan, rect);
   const { tables } = grown.footprint;
   const number = lowestFreeTableNumber(tables);
-  const tableId = tableIdOf(plan.id, number);
   const table: PlanTable = {
-    id: tableId,
+    id: addedTableId(plan.id, tables),
     number,
     name: tableName(number),
     rect: mmRectFromWorld(grown, rect),
@@ -403,7 +409,6 @@ function withDrawnTable(
   const drawn = withTypeKept(table, type ? [type] : []);
   return {
     region: { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } },
-    tableId,
   };
 }
 
@@ -923,7 +928,12 @@ export class PlanService implements IPlanService {
       const plan = this.regions[index];
       const edited = plan && next(plan);
       const replaced = edited && numberedByName(edited);
-      if (plan && replaced && replaced !== plan) {
+      if (plan && edited && replaced && replaced !== plan) {
+        rememberTableEdit(
+          plan.footprint.tables,
+          edited.footprint.tables,
+          replaced.footprint.tables,
+        );
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry || replaced !== edited) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
@@ -1136,8 +1146,24 @@ export class PlanService implements IPlanService {
       const plans = this.regions
         .filter((p) => p.id !== planId)
         .map((region, i) => {
-          if (i < index) return numberedByName(region);
+          if (i < index) {
+            const kept = numberedByName(region);
+            rememberTableEdit(
+              region.footprint.tables,
+              region.footprint.tables,
+              kept.footprint.tables,
+            );
+            return kept;
+          }
           const shifted = withPlanIds(region, i);
+          rememberTableEdit(
+            region.footprint.tables,
+            shifted.footprint.tables.map((table, at) => ({
+              ...table,
+              id: region.footprint.tables[at]?.id ?? table.id,
+            })),
+            shifted.footprint.tables,
+          );
           this.shiftedFrom.set(shifted, region);
           renamed.set(region.id, shifted.id);
           this.evaluation.renameRegion(i, shifted);
@@ -1204,42 +1230,32 @@ export class PlanService implements IPlanService {
 
   addTable(planId: string, table: TableInput): string {
     const number = lowestFreeTableNumber(this.regionOf(planId)?.footprint.tables ?? []);
-    let id = tableIdOf(planId, number);
     this.editRegion(
       planId,
       (plan) => {
         const { tables } = plan.footprint;
-        const added = { ...table, id, number };
-        const numbered = numberedByName({
-          ...plan,
-          footprint: { ...plan.footprint, tables: [...tables, added] },
-        });
-        id = numbered.footprint.tables.at(-1)?.id ?? id;
-        return numbered;
+        const added = { ...table, id: addedTableId(planId, tables), number };
+        return { ...plan, footprint: { ...plan.footprint, tables: [...tables, added] } };
       },
-
       true,
     );
-    return id;
+    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? tableIdOf(planId, number);
   }
 
   addNextTable(planId: string): string | null {
     const plan = this.regionOf(planId);
     const rect = plan && nextTableRect(plan);
     if (!rect) return null;
-    let tableId = "";
     this.editRegion(
       planId,
       (region) => {
         const typeId = region.footprint.tables.at(-1)?.typeId;
         const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        const drawn = withDrawnTable(region, rect, type);
-        tableId = drawn.tableId;
-        return drawn.region;
+        return withDrawnTable(region, rect, type).region;
       },
       true,
     );
-    return tableId;
+    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null;
   }
 
   private regionOf(planId: string): PlanRegion | undefined {
@@ -1338,21 +1354,15 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const drawn = withDrawnTable(region, rect, type);
-      this.insertRegion(drawn.region);
-      return { planId: region.id, tableId: drawn.tableId };
+      const drawn = numberedByName(withDrawnTable(region, rect, type).region);
+      this.insertRegion(drawn);
+      return { planId: drawn.id, tableId: drawn.footprint.tables.at(-1)?.id ?? "" };
     }
-    let tableId = "";
-    this.editRegion(
-      active,
-      (plan) => {
-        const drawn = withDrawnTable(plan, rect, type);
-        tableId = drawn.tableId;
-        return drawn.region;
-      },
-      true,
-    );
-    return { planId: active, tableId };
+    this.editRegion(active, (plan) => withDrawnTable(plan, rect, type).region, true);
+    return {
+      planId: active,
+      tableId: this.regionOf(active)?.footprint.tables.at(-1)?.id ?? "",
+    };
   }
 
   placeTable(planId: string, tableId: string, rect: LduRect): void {
