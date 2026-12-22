@@ -2359,9 +2359,20 @@ export class WorldSession implements IWorldSession {
     }
     const storedNumbers = await this.storedNumbers([...found, ...unplaced]);
     const numbered: LibraryImport[] = [];
-    for (const each of found) {
+    const inOrder = [...found, ...unplaced];
+    const restore = (
+      file: LibraryImport,
+      index: number,
+      forPlacement: boolean,
+    ): Promise<ModelFileOutcome> => {
+      const adding = this.addWorldModel(file, forPlacement);
+      const next = inOrder[index + 1];
+      if (next !== undefined) this.editedWorld().prepareImportedModel(next);
+      return adding;
+    };
+    for (const [index, each] of found.entries()) {
       const file = this.numberedImport(each, storedNumbers);
-      if ((await this.addWorldModel(file, true)).kind === "refused") {
+      if ((await restore(file, index, true)).kind === "refused") {
         const refusal = `the imported file ${file.name} can't be placed any more`;
         if (!settledEach) throw new Error(refusal);
         this.refusedFiles.set(file.sha256, file);
@@ -2373,9 +2384,9 @@ export class WorldSession implements IWorldSession {
       if (each.number === undefined) numbered.push(file);
       settledEach?.(file.sha256, null);
     }
-    for (const each of unplaced) {
+    for (const [index, each] of unplaced.entries()) {
       const file = this.numberedImport(each, storedNumbers);
-      if ((await this.addWorldModel(file, false)).kind === "refused") {
+      if ((await restore(file, found.length + index, false)).kind === "refused") {
         kept?.delete(file.sha256);
         settledEach?.(file.sha256, null);
         continue;

@@ -1728,6 +1728,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private lastSolveMs = 0;
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
+  private routeList: {
+    readonly changes: number;
+    readonly pieces: ReadonlyArray<TrackPiece>;
+    readonly routes: ReadonlyArray<TrackRouteView>;
+  } | null = null;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
@@ -2523,6 +2528,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   routes(): ReadonlyArray<TrackRouteView> {
+    const cached = this.routeList;
+    if (cached !== null && cached.changes === this.changes && cached.pieces === this.pieces) {
+      return cached.routes;
+    }
     const routes: TrackRouteView[] = [];
     const layout = this.combined;
     for (let p = 0; p < layout.count; p++) {
@@ -2541,6 +2550,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         });
       }
     }
+    this.routeList = { changes: this.changes, pieces: this.pieces, routes };
     return routes;
   }
 

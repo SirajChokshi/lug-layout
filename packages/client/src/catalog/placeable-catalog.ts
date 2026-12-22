@@ -1252,7 +1252,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+    const started: StartedImport = {
+      placement,
+      imported: this.importedResult(file, (placed) => announce?.(placed)),
+    };
+    started.imported.then(
+      () => this.finishedImports.add(started),
+      () => undefined,
+    );
+    return started;
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
@@ -1266,10 +1274,6 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const started = this.takePrepared(file);
-    started.imported.then(
-      () => this.finishedImports.add(started),
-      () => undefined,
-    );
     try {
       return await this.adoptImport(file, started);
     } catch (error) {
@@ -1315,9 +1319,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await adoption
-      .until(Promise.race([placement, imported.then(() => null)]))
-      .catch((error: unknown) => refusedFile(error));
+    const first = this.finishedImports.has(started)
+      ? null
+      : await adoption
+          .until(Promise.race([placement, imported.then(() => null)]))
+          .catch((error: unknown) => refusedFile(error));
     if (first !== null && isRefusedImport(first)) return first;
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));

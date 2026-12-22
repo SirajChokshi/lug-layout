@@ -1293,6 +1293,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
+const OPENING_VIEW_INTERVAL_MS = 250;
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -3445,6 +3446,7 @@ interface HeldTrackMiss {
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
   private boxedCause: Reason | null = null;
   private boxedPlaced = -1;
   private boxedTrack = -1;
@@ -4335,6 +4337,22 @@ export class Editor implements IEditor, IEditedWorld {
       this.state = { ...this.state, hoverPick: null };
     }
     this.showGhostVerdict();
+    if (this.state.opening === null) {
+      this.notifyListeners();
+      return;
+    }
+    if (this.notifyTimer !== null) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      this.notifyListeners();
+    }, OPENING_VIEW_INTERVAL_MS);
+  }
+
+  private notifyListeners(): void {
+    if (this.notifyTimer !== null) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -5227,6 +5245,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.facts.noteReplaced(view.removed, view.added);
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
+    if (view.added.length === 0 && !carriedTrackChanged && this.active !== pending) {
+      this.update({ studChecks: this.studChecks.size });
+      return;
+    }
     if (carriedTrackChanged) {
       this.facts.noteTrackChanged();
       this.queueFactFlush();

@@ -21,8 +21,15 @@ function narrowQuery(): MediaQueryList {
   return window.matchMedia(`(max-width: ${width}), (max-height: ${height})`);
 }
 
+let layoutQueries: readonly [MediaQueryList, MediaQueryList] | null = null;
+
+function queriesOfLayout(): readonly [MediaQueryList, MediaQueryList] {
+  layoutQueries ??= [compactQuery(), narrowQuery()];
+  return layoutQueries;
+}
+
 function subscribe(listener: () => void): () => void {
-  const queries = [compactQuery(), narrowQuery()];
+  const queries = queriesOfLayout();
   for (const query of queries) query.addEventListener("change", listener);
   return () => {
     for (const query of queries) query.removeEventListener("change", listener);
@@ -30,8 +37,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 function editorLayout(): EditorLayout {
-  if (narrowQuery().matches) return "narrow";
-  return compactQuery().matches ? "compact" : "wide";
+  const [compact, narrow] = queriesOfLayout();
+  if (narrow.matches) return "narrow";
+  return compact.matches ? "compact" : "wide";
 }
 
 export function isCompactLayout(): boolean {
