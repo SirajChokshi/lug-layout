@@ -164,3 +164,36 @@ test("a stroke through an imported custom cottage stops before its walls and say
   await editor.waitForFarTierAndMeshesSettled();
   await page.screenshot({ path: test.info().outputPath("stroke-stops-at-cottage.png") });
 });
+
+test("Esc during a track stroke clears the stroke and keeps the track tool, so the next stroke lays without picking the tool again", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.choose(TRACK_ITEM);
+  const from = await editor.screenOf({ x: -STRAIGHT_RUN_LDU / 2, z: 0 });
+  const to = await editor.screenOf({ x: STRAIGHT_RUN_LDU / 2, z: 0 });
+  await page.mouse.move(from.sx, from.sy);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(from.sx + ((to.sx - from.sx) * step) / 8, from.sy);
+  }
+  await expect.poll(() => editor.toolHint()).toContain("Laying");
+
+  await page.keyboard.press("Escape");
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await expect.poll(() => editor.toolHint()).not.toContain("Laying");
+  await page.mouse.move(to.sx, to.sy + 40);
+  await page.mouse.up();
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  expect((await editor.trackCounts()).pieces).toBe(0);
+
+  const next = await editor.dragTrack({ x: -STRAIGHT_RUN_LDU / 2, z: 320 }, { x: STRAIGHT_RUN_LDU / 2, z: 320 });
+  expect(next.pieces).toBeGreaterThan(0);
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+
+  await editor.escape();
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await editor.escape();
+  await expect(editor.root).toHaveAttribute("data-mode", "select");
+});

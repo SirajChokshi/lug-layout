@@ -1144,7 +1144,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         const lays = drag.closure === "exact" || drag.closure === null;
         return {
           ...(lays ? withPreview(dragged, track) : dragged),
-          hints: [key("select-tool", "stop drawing")],
+          hints: [key("cancel", "cancel stroke")],
         };
       }
       const holding = track ? heldPieceView(track) : null;
