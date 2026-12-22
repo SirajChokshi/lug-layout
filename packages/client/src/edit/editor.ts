@@ -1189,6 +1189,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
+  onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
@@ -3632,6 +3633,7 @@ export class Editor implements IEditor, IEditedWorld {
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
   private worldsLoaded = 0;
+  private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
@@ -15607,7 +15609,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
-    this.replaceWorld(restored.value);
+    this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
     this.unresolvedConsists = restored.value.unresolvedConsists;
@@ -15993,10 +15995,22 @@ export class Editor implements IEditor, IEditedWorld {
     return target;
   }
 
-  private replaceWorld({ world, handles }: RestoredWorld): void {
+  onWorldClosed(listener: () => void): void {
+    this.worldClosedListeners.push(listener);
+  }
+
+  private keepsToolOnReload(): boolean {
+    const { mode } = this.state;
+    return mode === "measure" || mode === "table" || noteToolOf(mode) !== null;
+  }
+
+  private replaceWorld({ world, handles }: RestoredWorld, opening: "opened" | "reloaded"): void {
     this.tracks.setPiering(false);
     this.cancelGesture();
-    if (this.state.mode !== "track") this.chooseItem(null);
+    for (const listener of this.worldClosedListeners) listener();
+    const keepsTool =
+      this.state.mode === "track" || (opening === "reloaded" && this.keepsToolOnReload());
+    if (!keepsTool) this.chooseItem(null);
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();

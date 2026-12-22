@@ -35,9 +35,11 @@ export class PaletteDrag implements IPaletteDrag {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "snapshot" | "subscribe" | "chooseItem" | "pointerMove" | "click"
+      "snapshot" | "subscribe" | "onWorldClosed" | "chooseItem" | "pointerMove" | "click"
     >,
-  ) {}
+  ) {
+    editor.onWorldClosed(() => this.abandon());
+  }
 
   start(item: string): void {
     this.session = { item, activeBefore: this.editor.snapshot().activeItem };
@@ -85,6 +87,12 @@ export class PaletteDrag implements IPaletteDrag {
   private place(drop: Drop): void {
     this.editor.pointerMove(drop.ndcX, drop.ndcY);
     this.editor.click(drop.ndcX, drop.ndcY, drop.eventTimeMs);
+  }
+
+  private abandon(): void {
+    this.session = null;
+    this.held?.stop();
+    this.held = null;
   }
 
   private restore(finished: DragSession): void {

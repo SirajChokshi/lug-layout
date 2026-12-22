@@ -267,6 +267,7 @@ import {
   SMART_TRACK_STORE,
   SNAP_MATING,
   SNAP_SHAPES,
+  PALETTE_DRAG,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -11188,6 +11189,46 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_LABEL });
   expect(after.selection?.primary).toEqual(picked);
   expect(trainLabels(editor)).toEqual(coupled);
+}, 240_000);
+
+it("keeps Measure and the ruler tool open in a read-only tab when the tab holding the world saves it", async () => {
+  const locks = new HeldElsewhereLocks();
+  const saves = new SavedElsewhere();
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+  });
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const reloadedWith = async (open: () => void) => {
+    open();
+    const opened = editor.snapshot().world?.openMs;
+    saves.save(world);
+    await vi.waitFor(
+      () => {
+        const { world: reopened, fileError } = editor.snapshot();
+        expect(reopened?.openMs !== opened || fileError !== null).toBe(true);
+      },
+      { timeout: 60_000 },
+    );
+    const { mode, readOnly, fileError } = editor.snapshot();
+    return { mode, readOnly, fileError };
+  };
+
+  expect({
+    measure: await reloadedWith(() => editor.setMeasuring(true)),
+    ruler: await reloadedWith(() => editor.setNoteTool("ruler")),
+  }).toEqual({
+    measure: { mode: "measure", readOnly: true, fileError: null },
+    ruler: { mode: "ruler", readOnly: true, fileError: null },
+  });
 }, 240_000);
 
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
@@ -27343,6 +27384,34 @@ it("opens another world with nothing held when a placement click waits with a fo
     },
     opened: { mode: "select", activeItem: null, pendingItem: null },
     settled: { mode: "select", activeItem: null, pendingItem: null, queuedPlacement: null },
+    placed: [],
+  });
+}, 120_000);
+
+it("opens another world with nothing held when a library drag that began in the closed world finishes", async () => {
+  const { editor, backend, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  await chosen(editor, `omr:${PLACEABLE_SET}`);
+  backend.aim(640, 640);
+  editor.pointerMove(0, 0);
+  drag.start(BASEPLATE);
+  const dragging = editor.snapshot().activeItem;
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.drop(0, 0, 0);
+  drag.end();
+  await settledChoice(editor);
+  const { mode, activeItem, pendingItem } = editor.snapshot();
+
+  expect({ dragging, mode, activeItem, pendingItem, placed: posesOf(editor) }).toEqual({
+    dragging: BASEPLATE,
+    mode: "select",
+    activeItem: null,
+    pendingItem: null,
     placed: [],
   });
 }, 120_000);
