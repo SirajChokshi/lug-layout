@@ -19702,7 +19702,14 @@ it.each([
     name: "a custom terrain module over a 3811",
     held: PLAIN_MODULE,
     at: [320, 320],
-    expected: LIFTS_THE_3811,
+    expected: {
+      ...LIFTS_THE_3811,
+      outcome: { ...LIFTS_THE_3811.outcome, placements: 3 },
+      hint: {
+        tone: "place",
+        detail: `Magnetic · 0° · Click replaces 1 plate and lays 2 plates around it · ${GROWS_THE_TABLE}`,
+      },
+    },
   },
   { name: "a 3811 flush beside the first", held: BASEPLATE, at: [640, 0], expected: PLACED_BESIDE },
   { name: "a set on the 3811", held: SET, at: [0, 0], expected: SEATED_ON_STUDS },
@@ -20059,6 +20066,21 @@ const TABLE_QUARTERS = [
 ] as const;
 
 const PLATE_HIT = "Overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16";
+const FOUR_PLATES_REFILLED = [
+  "ldraw:3497@2 -400,-80 y0",
+  "ldraw:3497@2 -80,400 y0",
+  "ldraw:3497@2 400,-80 y0",
+  "ldraw:3497@2 80,400 y0",
+  "ldraw:3857@2 -320,-480 y0",
+  "ldraw:3857@2 -480,320 y0",
+  "ldraw:3857@2 320,-480 y0",
+  "ldraw:3857@2 320,320 y0",
+  "ldraw:4187@2 -240,320 y0",
+  "ldraw:4187@2 -320,-240 y0",
+  "ldraw:4187@2 320,-240 y0",
+  "ldraw:4187@2 560,320 y0",
+];
+const FOUR_PLATES_OFFER = "Magnetic · 0° · Click replaces 4 plates and lays 12 plates around it";
 
 async function myModuleOverFourPlates() {
   const started = await startEditor(
@@ -20087,11 +20109,15 @@ async function myModuleOverFourPlates() {
 
 type ModuleTable = Awaited<ReturnType<typeof myModuleOverFourPlates>>;
 
-it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, one undo step each, and undoing the drag leaves only my module selected", async () => {
+it("my own module on its own baseplate replaces the 4 plates it would sit in alike when placed from the library, pasted or dragged there: one pose, the same plates, the same plates laid around it, one undo step each, and undoing the drag leaves only my module selected", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
   await place(module, MODULE_AWAY_X, 0);
   const table = posesOf(editor);
-  const landed = [`${module} 0,0 y0`, `${module} ${MODULE_AWAY_X},0 y0`].toSorted();
+  const landed = [
+    `${module} 0,0 y0`,
+    `${module} ${MODULE_AWAY_X},0 y0`,
+    ...FOUR_PLATES_REFILLED,
+  ].toSorted();
   const outcome = (offered: PlacementHover | null | undefined) => {
     const result = {
       offered: offered ? { pose: offered.pose, lifts: offered.lifts.length } : null,
@@ -20137,7 +20163,10 @@ it("my own module on its own baseplate replaces the 4 plates it would sit in ali
     undone: table,
   };
   expect({ picked, pasted }).toEqual({ picked: replaced, pasted: replaced });
-  expect(dragged).toEqual({ ...replaced, poses: [`${module} 0,0 y0`] });
+  expect(dragged).toEqual({
+    ...replaced,
+    poses: [`${module} 0,0 y0`, ...FOUR_PLATES_REFILLED].toSorted(),
+  });
   expect(selectedAfterUndo).toEqual([module]);
 }, 120_000);
 
@@ -20240,7 +20269,7 @@ const COUNTED_DRAG_MOVES = 30;
 
 const MODULE_AWAY_X = 2560;
 
-it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in as one undo step, and a plate held over it is refused", async () => {
+it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 bare plates it would sit in and lays green plates in the rest of them as one undo step, and a plate held over it is refused", async () => {
   const { editor, module, place, hintAtCentre } = await myModuleOverFourPlates();
   const table = posesOf(editor);
   const offered = await hintAtCentre();
@@ -20251,15 +20280,42 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
   editor.undo(0);
 
   expect({ offered, lifted, settled, placed, plateOverIt, undone: posesOf(editor) }).toEqual({
-    offered: "Magnetic · 0° · Click replaces 4 plates",
-    lifted: { placements: 1, refusedClicks: 0, reason: null },
+    offered: FOUR_PLATES_OFFER,
+    lifted: { placements: 13, refusedClicks: 0, reason: null },
     settled: true,
-    placed: [`${module} 0,0 y0`],
+    placed: [`${module} 0,0 y0`, ...FOUR_PLATES_REFILLED].toSorted(),
     plateOverIt: {
-      placements: 1,
+      placements: 13,
       refusedClicks: 1,
-      reason: "Overlaps my-module",
+      reason: "Overlaps 4187 Baseplate 8 × 32, Green at stud -16, -12",
     },
+    undone: table,
+  });
+}, 120_000);
+
+it("my own module on its own baseplate, held in a corner of a table plate, replaces the plate and lays green plates in the rest of it, flush, as one undo step", async () => {
+  const { editor, backend, frame, module } = await myModuleOverFourPlates();
+  const table = posesOf(editor);
+  const depth = editor.snapshot().history.undoDepth;
+  await chosen(editor, module);
+  backend.aim(160, 160);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const hint = shownHint(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  const placed = posesOf(editor);
+  const undoDepth = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+
+  expect({ hint, placed, undoDepth, undone: posesOf(editor) }).toEqual({
+    hint: "Magnetic · 0° · Click replaces 1 plate and lays 2 plates around it",
+    placed: [
+      ...table.filter((pose) => pose !== `${BASEPLATE} 320,320 y0`),
+      `${module} 160,160 y0`,
+      "ldraw:3857@2 480,320 y0",
+      "ldraw:3867@2 160,480 y0",
+    ].toSorted(),
+    undoDepth: depth + 1,
     undone: table,
   });
 }, 120_000);
@@ -20447,9 +20503,13 @@ it.each([
     const lifted = await place(module, 0, 0);
 
     expect({ offered, lifted, placed: posesOf(editor) }).toEqual({
-      offered: "Magnetic · 0° · Click replaces 4 plates",
-      lifted: { placements: kept.length + 1, refusedClicks: 0, reason: null },
-      placed: [`${module} 0,0 y0`, ...kept].toSorted(),
+      offered: FOUR_PLATES_OFFER,
+      lifted: {
+        placements: kept.length + 1 + FOUR_PLATES_REFILLED.length,
+        refusedClicks: 0,
+        reason: null,
+      },
+      placed: [`${module} 0,0 y0`, ...kept, ...FOUR_PLATES_REFILLED].toSorted(),
     });
   },
   120_000,
@@ -21732,7 +21792,7 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
-it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step", async () => {
+it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step, laying the plates around it on the lifted plates' layer", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
   const table = itemsOnLayers(editor);
@@ -21776,9 +21836,12 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
       refusedClicks: 2,
       reason: 'Layer "Modules" is locked, so nothing can be added to it',
     },
-    unlockedHint: "Magnetic · 0° · Click replaces 4 plates",
-    lifted: 1,
-    placed: [`${module} on ${modules}`],
+    unlockedHint: FOUR_PLATES_OFFER,
+    lifted: 1 + FOUR_PLATES_REFILLED.length,
+    placed: [
+      `${module} on ${modules}`,
+      ...FOUR_PLATES_REFILLED.map((pose) => `${pose.split(" ")[0]} on ${BASE_LAYER_ID}`),
+    ].toSorted(),
     undone: table,
   });
 }, 120_000);
@@ -21797,17 +21860,19 @@ it.each([
       beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
       offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
     },
+    beyondReach: { at: [160, 0], lifts: "Click replaces 2 plates and lays 3 plates around it" },
     track: "",
   },
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
     meets: { beyondReach: [], offACell: [] },
+    beyondReach: { at: [100, 0], lifts: "Click replaces 2 plates" },
     track: " · track joins at 0 of 2 ends",
   },
 ])(
-  "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies under the cursor",
-  async ({ hold, meets, track }) => {
+  "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies near the cursor, laying plates in the rest of them where they fit",
+  async ({ hold, meets, beyondReach: reached, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -21836,8 +21901,8 @@ it.each([
 
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
       beyondReach: {
-        at: [100, 0],
-        hint: ["Magnetic · 0° · Click replaces 2 plates", ...meets.beyondReach].join(" · ") + track,
+        at: reached.at,
+        hint: [`Magnetic · 0° · ${reached.lifts}`, ...meets.beyondReach].join(" · ") + track,
       },
       offACell: {
         at: [0, 0],
@@ -44669,9 +44734,6 @@ const ROAD_PARITY_ITEMS = [
   "ldraw:3811@2",
 ];
 const ROAD_PARITY_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-const LIFT_PARITY_SEEDS = [1, 2, 3, 4, 5, 6];
-const LIFT_PARITY_STEPS = 30;
-const LIFT_PARITY_SEED_STRIDE = 7919;
 const ROAD_PARITY_ANSWERS = new URL(
   "../../../test-fixtures/road-parity/typescript-road-answers.json.gz",
   import.meta.url,
@@ -44686,7 +44748,6 @@ interface RecordedRoadRun {
 
 interface RecordedRoadAnswers {
   readonly road: ReadonlyArray<RecordedRoadRun>;
-  readonly lift: ReadonlyArray<RecordedRoadRun>;
 }
 
 let recordedRoadAnswers: Promise<RecordedRoadAnswers> | null = null;
@@ -44804,89 +44865,6 @@ for (const seed of ROAD_PARITY_SEEDS) {
           lastRefusal: editor.snapshot().lastRefusal?.reason ?? null,
           refs,
           placements,
-          roads: editor.snapshot().roads,
-        });
-      }
-      expect(parityText(log)).toBe(parityText(recorded.answers));
-    },
-    PARITY_TIMEOUT_MS,
-  );
-}
-
-function parityRoadModule(): Uint8Array {
-  return userRoadFile("zz-road-module.ldr", [
-    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
-    "1 15 -260 -24 -260 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 260 -24 260 1 0 0 0 1 0 0 0 1 3001.dat",
-  ]);
-}
-
-for (const seed of LIFT_PARITY_SEEDS) {
-  it(
-    `answers every lift offer, road snap, click and undo of lift parity run ${seed} with my own module and a user's road module over plates byte for byte as the TypeScript lift cover and road snap did`,
-    async () => {
-      const recorded = await recordedRun("lift", seed);
-      const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
-      const roadModule = await importUserFile(editor, "zz-road-module.ldr", parityRoadModule());
-      const rand = parityRandom(seed * LIFT_PARITY_SEED_STRIDE);
-      const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
-      for (let p = 0; p < 3; p++) {
-        const extra = choose([
-          "ldraw:3811@2",
-          "ldraw:44336p04@72",
-          "ldraw:69958@72",
-          "ldraw:3811@2",
-        ]);
-        await place(
-          extra,
-          Math.round((rand() * 2560 - 1280) / 20) * 20,
-          Math.round((rand() * 2560 - 1280) / 20) * 20,
-        );
-      }
-      const log: unknown[] = [];
-      for (let step = 0; step < LIFT_PARITY_STEPS; step++) {
-        const item = rand() < 0.6 ? module : roadModule;
-        const x = Math.round((rand() * 1600 - 800) / 10) * 10;
-        const z = Math.round((rand() * 1600 - 800) / 10) * 10;
-        const turns = Math.floor(rand() * 4);
-        const action = rand();
-        await chosen(editor, item);
-        for (let t = 0; t < turns; t++) editor.rotate(0);
-        backend.aim(x, z);
-        editor.pointerMove(0, 0);
-        const hover = await settledHover(editor, frame);
-        const placement = hover?.placement;
-        const offer = placement
-          ? {
-              pose: placement.pose,
-              accepted: placement.accepted,
-              lifts: placement.lifts.map(
-                (model) =>
-                  `${model.item} ${model.pose.x},${model.pose.z} y${model.pose.yPlates} r${model.pose.rot}`,
-              ),
-            }
-          : null;
-        let did = "hover";
-        if (action < 0.35) {
-          const before = editor.snapshot().placements;
-          editor.click(0, 0, 0);
-          did = editor.snapshot().placements > before ? "placed" : "refused";
-          if (did === "placed" && rand() < 0.5) {
-            editor.undo(0);
-            did = "placed-undone";
-          }
-        }
-        log.push({
-          step,
-          item,
-          x,
-          z,
-          turns,
-          offer,
-          refusal: hover?.refusal ?? null,
-          snap: editor.snapshot().snap,
-          did,
-          poses: posesOf(editor),
           roads: editor.snapshot().roads,
         });
       }

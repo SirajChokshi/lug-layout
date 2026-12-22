@@ -59,12 +59,15 @@ export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly withheld: Reason | null;
+  readonly refills: number;
+  readonly waits: boolean;
 }
 
 export interface GroupVerdict<Group> {
   readonly pose: LatticePose;
   readonly refusal: string | null;
   readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly refills: number;
   readonly group: Group;
 }
 
@@ -572,7 +575,7 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
-    const shapesWait = joining === null && offeredWaits;
+    const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = null;
@@ -586,6 +589,7 @@ export class PlacementQuery<Group> {
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
+      ...(lifting && offer && offer.refills > 0 ? { refills: offer.refills } : null),
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -639,6 +643,7 @@ export class PlacementQuery<Group> {
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
       lifts: verdict.lifts,
+      ...(verdict.refills > 0 ? { refills: verdict.refills } : null),
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
