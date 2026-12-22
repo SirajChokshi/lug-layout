@@ -12,9 +12,10 @@ import {
   NO_ROW,
   PlanEvaluation,
   floorRects,
-  freeTableName,
   isMarker,
   lowestFreeTableNumber,
+  numberedByName,
+  tableName,
   isolatedLoops,
   markedEnds,
   reachBands,
@@ -392,7 +393,7 @@ function withDrawnTable(
   const table: PlanTable = {
     id: tableId,
     number,
-    name: freeTableName(tables),
+    name: tableName(number),
     rect: mmRectFromWorld(grown, rect),
     heightMm: type?.heightMm ?? tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
     ...(type ? { typeId: type.id } : {}),
@@ -1055,26 +1056,30 @@ export class PlanService implements IPlanService {
 
   addition(plan: PlanRecordV2): PlanChange {
     const { footprint } = plan;
-    const id = planIdAt(this.regions.length);
-    const region: PlanRegion = {
-      id,
-      name: plan.name,
-      originChunkX: plan.originChunkX,
-      originChunkZ: plan.originChunkZ,
-      footprint: {
-        roomWidthMm: footprint.roomWidthMm,
-        roomDepthMm: footprint.roomDepthMm,
-        tables: footprint.tables.map((table, i) => ({
-          id: tableIdOf(id, i + 1),
-          number: i + 1,
-          ...table,
-        })),
-        ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
-        ...marksOf(footprint),
+    const index = this.regions.length;
+    const id = planIdAt(index);
+    const region: PlanRegion = withPlanIds(
+      {
+        id,
+        name: plan.name,
+        originChunkX: plan.originChunkX,
+        originChunkZ: plan.originChunkZ,
+        footprint: {
+          roomWidthMm: footprint.roomWidthMm,
+          roomDepthMm: footprint.roomDepthMm,
+          tables: footprint.tables.map((table, i) => ({
+            id: tableIdOf(id, i + 1),
+            number: i + 1,
+            ...table,
+          })),
+          ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
+          ...marksOf(footprint),
+        },
+        maxOverhangMm: plan.maxOverhangMm,
+        maxReachMm: plan.maxReachMm,
       },
-      maxOverhangMm: plan.maxOverhangMm,
-      maxReachMm: plan.maxReachMm,
-    };
+      index,
+    );
     return {
       before: this.planState(),
       after: {
@@ -1195,7 +1200,10 @@ export class PlanService implements IPlanService {
       (plan) => {
         const { tables } = plan.footprint;
         const added = { ...table, id, number };
-        return { ...plan, footprint: { ...plan.footprint, tables: [...tables, added] } };
+        return numberedByName({
+          ...plan,
+          footprint: { ...plan.footprint, tables: [...tables, added] },
+        });
       },
       true,
     );
@@ -1228,15 +1236,16 @@ export class PlanService implements IPlanService {
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
     this.editRegion(
       planId,
-      (plan) => ({
-        ...plan,
-        footprint: {
-          ...plan.footprint,
-          tables: plan.footprint.tables.map((t) =>
-            t.id === tableId ? withTypeKept({ ...t, ...patch }, this.types) : t,
-          ),
-        },
-      }),
+      (plan) =>
+        numberedByName({
+          ...plan,
+          footprint: {
+            ...plan.footprint,
+            tables: plan.footprint.tables.map((t) =>
+              t.id === tableId ? withTypeKept({ ...t, ...patch }, this.types) : t,
+            ),
+          },
+        }),
       !onlyName(patch),
     );
   }

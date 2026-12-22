@@ -1,12 +1,13 @@
-import type {
-  IsolatedLoop,
-  MarkedEnd,
-  PlanFootprint,
-  PlanRegion,
-  PlanState,
-  PlanVenue,
-  TablePair,
-  VenueList,
+import {
+  numberedByName,
+  type IsolatedLoop,
+  type MarkedEnd,
+  type PlanFootprint,
+  type PlanRegion,
+  type PlanState,
+  type PlanVenue,
+  type TablePair,
+  type VenueList,
 } from "@brr/domain";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
@@ -89,9 +90,10 @@ export function venueItemIdOf(planId: string, list: VenueList, index: number): s
 
 export function withPlanIds(region: PlanRegion, index: number): PlanRegion {
   const id = planIdAt(index);
-  const { footprint } = region;
+  const numbered = numberedByName(region);
+  const { footprint } = numbered;
   return {
-    ...region,
+    ...numbered,
     id,
     footprint: {
       ...footprint,
@@ -179,7 +181,7 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
 function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
   const id = planIdAt(index);
   const { footprint } = record;
-  return {
+  return withPlanIds({
     id,
     name: record.name,
     originChunkX: record.originChunkX,
@@ -197,7 +199,7 @@ function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
     },
     maxOverhangMm: record.maxOverhangMm,
     maxReachMm: record.maxReachMm,
-  };
+  });
 }
 
 function planLayerIssues(plans: ReadonlyArray<PlanRegionRecordV2>): Issue[] {

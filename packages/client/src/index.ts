@@ -182,7 +182,6 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
-  freeTableName,
   loopKey,
   lowestFreePlanName,
   lowestFreeTableNumber,
