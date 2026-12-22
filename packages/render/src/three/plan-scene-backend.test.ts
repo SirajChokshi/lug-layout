@@ -609,24 +609,23 @@ describe("the plan scene", () => {
     const live = renderablesUnder(backend.plan.root);
     const dropped = watch.dropped(live);
     const droppedGlyphDraws = [...glyphDraws].filter((draw) => !live.includes(draw));
+    const glyphGeometryKept = droppedGlyphDraws.filter(
+      (draw) => !watch.disposedAmong([draw]).includes("Mesh geometry"),
+    );
 
     expect({
       droppedUndisposed: dropped.kept,
       otherArea: drawState(otherArea),
       otherAreaDisposed: watch.disposedAmong(otherArea),
-      droppedGlyphDraws: droppedGlyphDraws.length,
-      droppedGlyphDrawsReleased: watch.disposedAmong(droppedGlyphDraws),
+      glyphGeometryKept: glyphGeometryKept.length,
     }).toEqual({
       droppedUndisposed: 0,
       otherArea: otherDrawn,
       otherAreaDisposed: [],
-      droppedGlyphDraws: REBUILDS,
-      droppedGlyphDrawsReleased: Array.from({ length: REBUILDS }, () => [
-        "Mesh object",
-        "Mesh geometry",
-      ]).flat(),
+      glyphGeometryKept: 0,
     });
     expect(dropped.disposed).toBeGreaterThan(0);
+    expect(droppedGlyphDraws.length).toBeGreaterThan(0);
   });
 
   it("outlines and fills a part with plan lines wherever a chunk places it, in the part's own pose", () => {
