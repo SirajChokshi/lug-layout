@@ -207,6 +207,7 @@ import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns } from "./notices.ts";
+import { frameOffsetSixteenths } from "./module-update.ts";
 import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
@@ -7923,6 +7924,10 @@ function standingUpdate(editor: IEditor) {
     : { item: update.item, earlierName: update.earlierName, copies: update.copies };
 }
 
+const YARD_PARTS = [0, 1, 2, 3, 4, 5, 6, 7].map(
+  (k) => `1 2 ${600 + 80 * k} 0 600 1 0 0 0 1 0 0 0 1 3001.dat`,
+);
+
 const MODULE_FILE = "my-module.ldr";
 const SHED_FILE = "my-shed.ldr";
 const PIN_FILE = "my-pin.ldr";
@@ -8278,7 +8283,7 @@ describe("replacing a module after the first attempt", () => {
     });
   }, 240_000);
 
-  it("offers one standing update for a renamed file, another author's file of that name or a file built like the placed copies, keeps it through other imports and a refused attempt, drops it when dismissed or done, and counts which library entries the layout places", async () => {
+  it("offers one standing update for a renamed file, another author's file of that name or a file built like the placed copies, keeps it through other imports and a refused attempt, drops it when dismissed, done or another world opens, updates seated copies in their seat, ignores a small unrelated model.ldr, and counts which library entries the layout places", async () => {
     const { editor, backend, container } = await startModuleEditor();
     const notices = container.get(NOTICES);
     const old = await importUserFile(
@@ -8401,6 +8406,87 @@ describe("replacing a module after the first attempt", () => {
         match: "same-build",
       },
     );
+
+    const session = container.get(WORLD_SESSION);
+    const seated = await session.addFrameVariant(old, [8, 0, 0], null);
+    if (seated.kind !== "added") throw new Error("the seated copy of the module wasn't made");
+    await vi.waitFor(() =>
+      expect(editor.snapshot().catalog.some((c) => c.id === seated.item)).toBe(true),
+    );
+    editor.setPlacementMode("precise");
+    await place(seated.item, 1200, 0);
+    editor.setPlacementMode("assist");
+    editor.chooseItem(null);
+    const seatedBefore = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
+    const next = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [
+        BRICK_SOUTH,
+        BRICK_NORTH,
+        BRICK_ON_SOUTH,
+        "1 14 0 -48 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    const withSeated = editor.snapshot().moduleUpdate;
+    await vi.waitFor(() => {
+      editor.replacePlacedCopies(next, 0);
+      expect(editor.snapshot().placedModels.get(seated.item)).toBeUndefined();
+    });
+    const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const newVariants = catalog
+      .placeables()
+      .filter(
+        (placeable) =>
+          placeable !== null &&
+          placeable.id !== seated.item &&
+          frameOffsetSixteenths(placeable.credit) !== null &&
+          (editor.snapshot().placedModels.get(placeable.id) ?? 0) > 0,
+      );
+
+    const big = await importUserFile(
+      editor,
+      "big-yard.ldr",
+      membersModule("big-yard.ldr", "Alice Example", [...YARD_PARTS]),
+    );
+    await place(big, 2400, 0);
+    editor.chooseItem(null);
+    editor.dismissModuleUpdate();
+    await importUserFile(
+      editor,
+      "model.ldr",
+      new TextEncoder().encode(
+        [
+          "0 Untitled",
+          "0 Name: model.ldr",
+          "0 Author: Alice Example",
+          `0 !LICENSE ${CC_BY_4}`,
+          ...YARD_PARTS.slice(0, 3),
+          "",
+        ].join("\n"),
+      ),
+    );
+    const afterSmall = editor.snapshot().moduleUpdate;
+
+    await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const offeredAgain = editor.snapshot().moduleUpdate;
+    await editor.newWorld("Another world");
+    const afterNewWorld = editor.snapshot().moduleUpdate;
+
+    expect(withSeated?.earlier).toContain(seated.item);
+    expect(newVariants.length).toBe(1);
+    expect(frameOffsetSixteenths(newVariants[0]?.credit ?? null)).toEqual(
+      new Int32Array([8, 0, 0]),
+    );
+    expect(seatedBefore.filter((frame) => !seatedAfter.includes(frame))).toEqual([]);
+    expect(afterSmall).toEqual(expect.objectContaining({ dismissed: true }));
+    expect(offeredAgain?.dismissed).toBe(false);
+    expect(afterNewWorld).toBeNull();
   }, 240_000);
 });
 

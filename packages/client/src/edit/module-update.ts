@@ -1,3 +1,4 @@
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { Placeable } from "./placeable.ts";
@@ -38,19 +39,67 @@ const GENERIC_TITLES: ReadonlySet<string> = new Set([
   "exported from leocad",
   "exported from studio",
 ]);
+const GENERIC_NAMES: ReadonlySet<string> = new Set([
+  "untitled",
+  "unnamed",
+  "model",
+  "main",
+  "new",
+  "ldraw",
+  "export",
+  "exported",
+  "mainsave",
+]);
+const WRAPPER_SECTION = /^brr-frame-[0-9a-f]+-.+\.ldr$/u;
+const WRAPPER_TITLE = /^(?<source>.+), (?<x>\S+) (?<y>\S+) (?<z>\S+) LDU from its own origin$/u;
 const MIN_SHARED_PARTS = 3;
 const MATRIX_X = 3;
 const MATRIX_Y = 7;
 const MATRIX_Z = 11;
 
-export function mainAuthor(credit: ModelCredit): string {
-  const main = credit.sections.find((section) => section.name === credit.name);
-  return (main ?? credit.sections[0])?.author.trim() ?? "";
+interface ModuleIdentity {
+  readonly name: string;
+  readonly title: string;
+  readonly author: string;
+  readonly shift: readonly [number, number, number];
 }
 
-function mainTitle(credit: ModelCredit): string {
-  const main = credit.sections.find((section) => section.name === credit.name);
-  return (main ?? credit.sections[0])?.title.trim() ?? "";
+const NO_SHIFT: readonly [number, number, number] = [0, 0, 0];
+
+function moduleIdentity(credit: ModelCredit): ModuleIdentity {
+  const wrapper = credit.sections[0];
+  const wrapped =
+    wrapper !== undefined && WRAPPER_SECTION.test(wrapper.name)
+      ? WRAPPER_TITLE.exec(wrapper.title.trim())?.groups
+      : undefined;
+  if (wrapped !== undefined) {
+    const inner = credit.sections[1];
+    return {
+      name: wrapped["source"] ?? credit.name,
+      title: inner?.title.trim() ?? "",
+      author: inner?.author.trim() ?? "",
+      shift: [Number(wrapped["x"]), Number(wrapped["y"]), Number(wrapped["z"])],
+    };
+  }
+  const main = credit.sections.find((section) => section.name === credit.name) ?? wrapper;
+  return {
+    name: credit.name,
+    title: main?.title.trim() ?? "",
+    author: main?.author.trim() ?? "",
+    shift: NO_SHIFT,
+  };
+}
+
+export function frameOffsetSixteenths(credit: ModelCredit | null): Int32Array | null {
+  if (credit === null) return null;
+  const { shift } = moduleIdentity(credit);
+  if (shift === NO_SHIFT) return null;
+  const sixteenths = shift.map((axis) => axis * SIXTEENTHS_PER_LDU);
+  return sixteenths.every(Number.isInteger) ? Int32Array.from(sixteenths) : null;
+}
+
+function generic(name: string): boolean {
+  return GENERIC_NAMES.has(moduleName(name));
 }
 
 function words(text: string): string[] {
@@ -94,16 +143,21 @@ export function moduleName(name: string): string {
   return listed.length === 0 ? stem : withoutVersionMarks(listed);
 }
 
-function moduleTitle(credit: ModelCredit): string | null {
-  const listed = words(mainTitle(credit));
-  const title = withoutVersionMarks(listed);
-  if (GENERIC_TITLES.has(title) || listed.join(" ").length < 3) return null;
-  return title;
+function moduleTitle(title: string): string | null {
+  const listed = words(title);
+  const named = withoutVersionMarks(listed);
+  if (GENERIC_TITLES.has(named) || listed.join(" ").length < 3) return null;
+  return named;
 }
 
 function authoredParts(model: Placeable): Map<string, number> {
   const { count, partIndex, matrices } = model.partTransforms;
-  const [sx, sy, sz] = model.frameShift;
+  const [vx, vy, vz] = model.credit === null ? NO_SHIFT : moduleIdentity(model.credit).shift;
+  const [sx, sy, sz] = [
+    model.frameShift[0] + vx,
+    model.frameShift[1] + vy,
+    model.frameShift[2] + vz,
+  ];
   const parts = new Map<string, number>();
   for (let i = 0; i < count; i++) {
     const o = i * INSTANCE_MATRIX_FLOATS;
@@ -122,23 +176,25 @@ function sharedParts(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, numb
 }
 
 function sameBuild(shared: number, earlier: Placeable, fresh: Placeable): boolean {
-  const smaller = Math.min(earlier.partTransforms.count, fresh.partTransforms.count);
-  return shared >= MIN_SHARED_PARTS && shared * 2 >= smaller;
+  const larger = Math.max(earlier.partTransforms.count, fresh.partTransforms.count);
+  return shared >= MIN_SHARED_PARTS && shared * 2 >= larger;
 }
 
-export function nameMatch(earlier: ModelCredit, fresh: ModelCredit): ModuleMatch | null {
-  if (earlier.name.trim().toLowerCase() === fresh.name.trim().toLowerCase()) {
-    return mainAuthor(earlier) === mainAuthor(fresh) ? "same-file" : "same-name";
-  }
+function fileMatch(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch | null {
+  const sameFile = earlier.name.trim().toLowerCase() === fresh.name.trim().toLowerCase();
+  const sameAuthor = earlier.author === fresh.author;
+  if (sameFile && sameAuthor) return "same-file";
+  if (generic(fresh.name)) return null;
+  if (sameFile) return "same-name";
   if (moduleName(earlier.name) === moduleName(fresh.name)) {
-    return mainAuthor(earlier) === mainAuthor(fresh) ? "renamed" : "other-author";
+    return sameAuthor ? "renamed" : "other-author";
   }
-  const title = moduleTitle(fresh);
-  return title !== null && moduleTitle(earlier) === title ? "same-title" : null;
+  return null;
 }
 
-function sameModule(a: ModelCredit, b: ModelCredit): boolean {
-  return nameMatch(a, b) !== null;
+function titleMatch(earlier: ModuleIdentity, fresh: ModuleIdentity): ModuleMatch | null {
+  const title = moduleTitle(fresh.title);
+  return title !== null && moduleTitle(earlier.title) === title ? "same-title" : null;
 }
 
 export interface ModuleUpdate {
@@ -150,7 +206,7 @@ export interface ModuleUpdate {
 
 interface Candidate {
   readonly model: Placeable;
-  readonly credit: ModelCredit;
+  readonly identity: ModuleIdentity;
   readonly match: ModuleMatch;
   readonly shared: number;
   readonly order: number;
@@ -170,17 +226,23 @@ export function moduleUpdatedBy(
 ): ModuleUpdate | null {
   const credit = fresh.credit;
   if (credit === null) return null;
+  const freshIdentity = moduleIdentity(credit);
   const freshParts = authoredParts(fresh);
   const candidates: Candidate[] = [];
   const seen = new Set<string>();
   for (const model of placedEarlier) {
     if (model.id === fresh.id || model.credit === null || seen.has(model.id)) continue;
     seen.add(model.id);
+    const identity = moduleIdentity(model.credit);
     const shared = sharedParts(authoredParts(model), freshParts);
+    const byFile = fileMatch(identity, freshIdentity);
+    const named = byFile === "same-file" && generic(identity.name) && shared === 0 ? null : byFile;
     const match =
-      nameMatch(model.credit, credit) ?? (sameBuild(shared, model, fresh) ? "same-build" : null);
+      named ??
+      titleMatch(identity, freshIdentity) ??
+      (sameBuild(shared, model, fresh) ? "same-build" : null);
     if (match === null) continue;
-    candidates.push({ model, credit: model.credit, match, shared, order: catalogOrder(model.id) });
+    candidates.push({ model, identity, match, shared, order: catalogOrder(model.id) });
   }
   let best: Candidate | null = null;
   for (const candidate of candidates) {
@@ -192,15 +254,14 @@ export function moduleUpdatedBy(
     .filter(
       (candidate) =>
         candidate === chosen ||
-        (MATCH_RANK[candidate.match] >= MATCH_RANK["same-title"] &&
-          mainAuthor(candidate.credit) === mainAuthor(chosen.credit) &&
-          sameModule(candidate.credit, chosen.credit)),
+        (candidate.identity.author === chosen.identity.author &&
+          fileMatch(candidate.identity, chosen.identity) !== null),
     )
     .map((candidate) => candidate.model.id);
   return {
     earlier,
-    earlierName: chosen.credit.name,
+    earlierName: chosen.identity.name,
     match: chosen.match,
-    earlierAuthor: mainAuthor(chosen.credit),
+    earlierAuthor: chosen.identity.author,
   };
 }

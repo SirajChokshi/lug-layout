@@ -359,7 +359,7 @@ import {
   type LinedConnectors,
   type SeatSight,
 } from "../connect/frame-snap.ts";
-import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
+import { FrameVariants, type FrameRefusal, type FrameVariantLookup } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -670,7 +670,12 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
-import { moduleUpdatedBy, type ModuleMatch, type ModuleUpdate } from "./module-update.ts";
+import {
+  frameOffsetSixteenths,
+  moduleUpdatedBy,
+  type ModuleMatch,
+  type ModuleUpdate,
+} from "./module-update.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
@@ -1386,6 +1391,8 @@ function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): Ta
     yPlates: handle.yPlates + yPlates,
   };
 }
+
+const ZERO_FRAME_OFFSET = new Int32Array(FRAME_OFFSET_INTS);
 
 function frameRefusalText(label: string, offsetSixteenths: Int32Array, reason: string): string {
   const offset = Array.from(offsetSixteenths, (sixteenths) => sixteenths / SIXTEENTHS_PER_LDU);
@@ -4097,6 +4104,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameVariants = new FrameVariants({
     build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
+      this.resumeModuleUpdate();
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
@@ -4104,6 +4112,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
     },
     refused: (_refusal, held) => {
+      this.resumeModuleUpdate();
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued !== null) this.replayQueued(queued);
@@ -4934,6 +4943,16 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private readonly replacingWaits: Array<() => void> = [];
+
+  private resumeModuleUpdate(): void {
+    if (this.replacingWaits.length === 0) return;
+    const waits = this.replacingWaits.splice(0);
+    queueMicrotask(() => {
+      for (const wait of waits) wait();
+    });
+  }
+
   dismissModuleUpdate(): void {
     const standing = this.state.moduleUpdate;
     if (standing !== null && !standing.dismissed) {
@@ -4947,7 +4966,12 @@ export class Editor implements IEditor, IEditedWorld {
     const standing = this.state.moduleUpdate;
     const earlier =
       standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
-    const done = this.replaceCopies(this.olderCopies(earlier), fresh, eventTimeMs);
+    const copies = this.olderCopies(earlier);
+    if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
+      this.replacingWaits.push(() => this.replacePlacedCopies(item, eventTimeMs));
+      return;
+    }
+    const done = this.replaceCopies(copies, fresh, eventTimeMs);
     if (done === null) return;
     const name = standing?.item === item ? standing.earlierName : fresh.credit.name;
     const replaced = { name, ...done };
@@ -4965,6 +4989,10 @@ export class Editor implements IEditor, IEditedWorld {
       .models()
       .filter(({ placeable }) => placeable.id === from)
       .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
+    if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
+      this.replacingWaits.push(() => this.replaceCopiesWith(from, to, eventTimeMs));
+      return;
+    }
     this.replaceCopies(copies, fresh, eventTimeMs);
   }
 
@@ -4982,6 +5010,9 @@ export class Editor implements IEditor, IEditedWorld {
   ): Pick<ReplacedCopiesView, "replaced" | "kept"> | null {
     const refId = this.catalog.itemRefId(fresh.id);
     if (refId === null) return null;
+    if (copies.some((copy) => this.framedLike(copy.placeable, fresh).kind === "building")) {
+      return null;
+    }
     if (this.holdsVersionOf(fresh.id)) this.chooseItem(null);
     else this.cancelGesture();
     this.select([]);
@@ -4989,7 +5020,12 @@ export class Editor implements IEditor, IEditedWorld {
     const extra = keptSkips(kept);
     if (replaced.length > 0) {
       const requests = replaced.flatMap((copy) => {
-        const to = replacementPose(copy, fresh, refId);
+        const counterpart = this.framedLike(copy.placeable, fresh);
+        const found =
+          counterpart.kind === "variant"
+            ? (this.importedPlaceable(counterpart.item) ?? fresh)
+            : fresh;
+        const to = replacementPose(copy, found, this.catalog.itemRefId(found.id) ?? refId);
         return to === null ? [] : [{ placement: copy.placement, to }];
       });
       this.show(this.history.commit("replace", requests), eventTimeMs, undefined, undefined, extra);
@@ -5005,20 +5041,49 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private framedLike(copy: Placeable, fresh: Placeable): FrameVariantLookup {
+    const offset = frameOffsetSixteenths(copy.credit);
+    const target = fresh.id;
+    const own = frameOffsetSixteenths(fresh.credit);
+    if (offset === null) {
+      return own === null
+        ? { kind: "variant", item: target }
+        : this.frameVariants.variantFor(this.frameVariants.sourceOf(target), ZERO_FRAME_OFFSET);
+    }
+    return this.frameVariants.variantFor(this.frameVariants.sourceOf(target), offset);
+  }
+
   private replacements(
     copies: ReadonlyArray<PlacedModel>,
-    fresh: Placeable,
-    refId: number,
+    offered: Placeable,
+    offeredRef: number,
   ): { readonly replaced: ReadonlyArray<PlacedModel>; readonly kept: ReadonlyArray<KeptCopyView> } {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
     const trial: number[] = [];
-    const connected = this.connectedOf(fresh);
     try {
       for (const copy of copies) {
         const { x: atX, z: atZ } = copy.handle;
         const keep = (reason: string) =>
           kept.push({ label: copy.placeable.label, x: atX, z: atZ, reason });
+        const counterpart = this.framedLike(copy.placeable, offered);
+        if (counterpart.kind === "refused") {
+          keep(
+            `${offered.label} can't be seated the way this copy is: ${counterpart.refusal.reason}`,
+          );
+          continue;
+        }
+        const found =
+          counterpart.kind === "variant" && counterpart.item !== offered.id
+            ? this.importedPlaceable(counterpart.item)
+            : offered;
+        const foundRef = found === null ? null : this.catalog.itemRefId(found.id);
+        if (counterpart.kind === "building" || found === null || foundRef === null) {
+          keep(`${offered.label} is still being made to sit the way this copy is seated`);
+          continue;
+        }
+        const fresh = found;
+        const refId = found.id === offered.id ? offeredRef : foundRef;
         const pose = replacementPose(copy, fresh, refId);
         if (pose === null) {
           keep(
@@ -5034,7 +5099,7 @@ export class Editor implements IEditor, IEditedWorld {
         }
         const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
-        this.search.add(id, connected, { x, z, yPlates, rot }, fresh.id);
+        this.search.add(id, this.connectedOf(fresh), { x, z, yPlates, rot }, fresh.id);
         trial.push(id);
         const stranding = this.strandedBy(
           new Set([...around, copy]),
@@ -15857,7 +15922,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteIssues.length > 0) return noteIssues;
     this.update({
       placements: this.world.size,
-      moduleUpdate: null,
       studs: this.placed.studTotals(),
       ...this.unloadedState(),
       ...this.tracks.view(),
@@ -16090,6 +16154,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.forgetLayout();
     this.update({
       placements: world.size,
+      moduleUpdate: null,
       history: this.historyView(),
       ...this.tracks.view(),
       studs: this.placed.studTotals(),
