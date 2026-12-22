@@ -392,6 +392,7 @@ import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import {
   colourSubject,
+  layerSubject,
   layoutPieceSubject,
   ledBy,
   memberSubject,
@@ -404,6 +405,7 @@ import {
 } from "../outcomes/reason-subjects.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
 import { MemberRanking } from "./member-ranking.ts";
@@ -2270,6 +2272,10 @@ type LiftUnder =
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
+
+function withheldLift(reason: Reason): LiftUnder {
+  return { kind: "withheld", reason };
+}
 const NO_SEARCH_IDS: ReadonlySet<number> = new Set();
 
 class LiftUnderScratch {
@@ -7731,7 +7737,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
         if (this.liftAccepted) break;
         const blocker = this.searchModels.get(choice.overlap.owner);
-        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
+        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
+          return this.stoppedLift(placeable, pose, lifted, blocker);
+        }
         lifted.set(choice.overlap.owner, blocker);
       }
     } finally {
@@ -7741,20 +7749,21 @@ export class Editor implements IEditor, IEditedWorld {
     if (
       !this.liftAccepted ||
       lifted.size === 0 ||
-      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted)) ||
-      this.anyLiftLocked(lifted) ||
-      this.heldPoseRefusal(placeable, pose, lifted) !== null
+      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted))
     ) {
       return NO_LIFT;
     }
+    const blocked = this.lockedLift(lifted) ?? this.heldPoseRefusal(placeable, pose, lifted);
+    if (blocked !== null) return withheldLift(blocked);
     const support = (this.liftHeldSupport ??= new HeldSupport(placeable));
     const held = support.at(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
     const seats = this.seatsAfterLift(held, lifted);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return { kind: "withheld", reason: liftStrandsReason(modelSubject(seats.model)) };
+      return withheldLift(liftStrandsReason(modelSubject(seats.model)));
     }
-    if (this.liftBlocked(lifted)) return NO_LIFT;
+    const stranded = this.liftBlocked(lifted);
+    if (stranded !== null) return withheldLift(stranded);
     const track = this.trackAfterLift(held, lifted);
     switch (track.kind) {
       case "kept":
@@ -7762,10 +7771,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "pending":
         return NO_LIFT;
       case "lost":
-        return {
-          kind: "withheld",
-          reason: liftStrandsReason(this.pieceSubject(track.piece)),
-        };
+        return withheldLift(liftStrandsReason(this.pieceSubject(track.piece)));
       default: {
         const exhaustive: never = track;
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
@@ -7785,16 +7791,33 @@ export class Editor implements IEditor, IEditedWorld {
     return withdrawn;
   }
 
-  private anyLiftLocked(lifted: LiftedModels): boolean {
-    for (let i = 0; i < lifted.size; i++) {
-      const lift = lifted.modelAt(i);
-      if (lift && this.layers.isLocked(lift.handle.layer)) return true;
-    }
-    return false;
+  private stoppedLift(
+    placeable: Placeable,
+    pose: LatticePose,
+    lifted: LiftedModels,
+    blocker: PlacedModel | undefined,
+  ): LiftUnder {
+    if (lifted.size === 0) return NO_LIFT;
+    const reason = blocker
+      ? hitReason(this.refusalHit(this.liftChoice.overlap), pose.yPlates)
+      : this.heldPoseRefusal(placeable, pose, lifted);
+    return reason === null ? NO_LIFT : withheldLift(reason);
   }
 
-  private liftBlocked(lifted: LiftedModels): boolean {
-    if (lifted.size === 0) return false;
+  private lockedLift(lifted: LiftedModels): Reason | null {
+    for (let i = 0; i < lifted.size; i++) {
+      const lift = lifted.modelAt(i);
+      if (!lift || !this.layers.isLocked(lift.handle.layer)) continue;
+      const id = lift.handle.layer;
+      return reasonFor(REASON.layerLocked, [
+        layerSubject(id, this.layers.table().layer(id)?.name ?? ""),
+      ]);
+    }
+    return null;
+  }
+
+  private liftBlocked(lifted: LiftedModels): Reason | null {
+    if (lifted.size === 0) return null;
     const ids = this.liftStrandIds;
     ids.clear();
     for (let i = 0; i < lifted.size; i++) {
@@ -7802,27 +7825,29 @@ export class Editor implements IEditor, IEditedWorld {
       const id = model && this.searchIds.get(model.id);
       if (model && id !== undefined) ids.set(id, model);
     }
-    if (
-      ids.size > 0 &&
-      this.search.strandedByRemoval(ids.owners, this.restsOnTable).kind !== "none"
-    ) {
-      return true;
+    if (ids.size > 0) {
+      const stranding = this.search.strandedByRemoval(ids.owners, this.restsOnTable);
+      if (stranding.kind === "stranded") {
+        return liftStrandsReason(modelSubject(this.searchModel(stranding.placement)));
+      }
     }
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
-      if (model && this.trainStandsOnTrackOf(model)) return true;
+      const train = model ? this.trainOnTrackOf(model) : null;
+      if (train !== null) return reasonFor(TRACK_REASON.trainOnPiece, [trainSubject(train)]);
     }
-    return false;
+    return null;
   }
 
-  private trainStandsOnTrackOf(model: PlacedModel): boolean {
+  private trainOnTrackOf(model: PlacedModel): string | null {
     const range = this.trackWorld.carriedRange(model);
-    if (!range) return false;
+    if (!range) return null;
     const laid = this.trackWorld.pieceCount;
     for (let p = laid + range[0]; p < laid + range[1]; p++) {
-      if (this.railYard.standingOn(p)) return true;
+      const standing = this.railYard.standingOn(p);
+      if (standing) return this.catalog.placeables()[standing.pose.refId]?.label ?? "A train";
     }
-    return false;
+    return null;
   }
 
   private swapsForCoveredPlates(
