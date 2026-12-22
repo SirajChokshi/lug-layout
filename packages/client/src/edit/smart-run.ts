@@ -430,10 +430,10 @@ export class SmartRun {
       this.branching
     ) {
       this.fallback = true;
-      this.forgetFits();
+      this.crossedAt.clear();
       const sameSide = this.planned(start, stroke, field, followed, goal);
       this.fallback = false;
-      this.forgetFits();
+      this.crossedAt.clear();
       if (sameSide && sameSide.moves.length > 0) route = sameSide;
     }
     const last = this.lastRoute;
@@ -912,11 +912,6 @@ export class SmartRun {
       if (this.parts.pieceUnder(met, x, z) === null) return { x, z };
     }
     return null;
-  }
-
-  private forgetFits(): void {
-    this.crossedAt.clear();
-    this.fitsNear.clear();
   }
 
   private sameSideBranches(

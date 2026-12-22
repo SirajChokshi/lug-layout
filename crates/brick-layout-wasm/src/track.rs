@@ -1,5 +1,7 @@
 use brick_math::zeta16::Pose16;
-use lug_engine::track::branch_side::{same_side_branches, BranchChoice, Point, StrokeSide};
+use lug_engine::track::branch_side::{
+    same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
+};
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
     end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
@@ -258,7 +260,65 @@ fn branch_side_input(floats: &[f64]) -> Option<(StrokeSide, Vec<BranchChoice>)> 
     Some((stroke, choices))
 }
 
+const RUN_HEADER_WORDS: usize = 3;
+const RUN_PLACEMENT_WORDS: usize = 2 + POSE_WORDS;
+
+fn straight_run_of(words: &[u32]) -> Option<Vec<u32>> {
+    let &[start, placements, ends] = words.get(..RUN_HEADER_WORDS)? else {
+        return None;
+    };
+    let (placements, ends) = (placements as usize, ends as usize);
+    let placed_at = RUN_HEADER_WORDS;
+    let partner_at = placements
+        .checked_mul(RUN_PLACEMENT_WORDS)?
+        .checked_add(placed_at + 1)?;
+    let owner_at = partner_at.checked_add(ends)?;
+    if words.len() != owner_at.checked_add(ends)? || start as usize >= placements {
+        return None;
+    }
+    let mut end_start = Vec::with_capacity(placements + 1);
+    let mut straight = Vec::with_capacity(placements);
+    for placement in 0..placements {
+        let at = placed_at + placement * RUN_PLACEMENT_WORDS;
+        end_start.push(words[at]);
+        straight.push(if words[at + 1] == 0 {
+            None
+        } else {
+            Some(pose_of(&words[at + 2..at + RUN_PLACEMENT_WORDS])?)
+        });
+    }
+    end_start.push(words[partner_at - 1]);
+    let end_partner = &words[partner_at..owner_at];
+    let end_placement = &words[owner_at..];
+    let ordered = end_start.windows(2).all(|pair| pair[0] <= pair[1])
+        && end_start[placements] as usize == ends;
+    let joined = end_partner
+        .iter()
+        .all(|&partner| partner == NO_PARTNER || (partner as usize) < ends);
+    if !ordered || !joined {
+        return None;
+    }
+    Some(straight_run(
+        &LaidRuns {
+            end_start: &end_start,
+            end_partner,
+            end_placement,
+            straight: &straight,
+        },
+        start,
+    ))
+}
+
 impl State {
+    pub fn track_straight_run(&mut self, words: usize) -> i32 {
+        let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.extend(found);
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_branch_side(&mut self, floats: usize) -> i32 {
         let Some((stroke, choices)) = self.floats.get(..floats).and_then(branch_side_input) else {
             return BAD_TRACK_STAGING;
@@ -586,6 +646,12 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_straight_run(words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_straight_run(words))
 }
 
 #[allow(unsafe_code)]

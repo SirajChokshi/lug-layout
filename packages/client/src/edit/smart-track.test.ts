@@ -25,15 +25,18 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { INSTANCE_MATRIX_FLOATS, SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
-import { beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
-import { PLAN_SERVICE } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
+import { chosen } from "./editor-choice.test-support.ts";
+import { HeadlessBackend, NO_LOOK } from "./headless-editor.test-support.ts";
+import { trackToolId } from "./track-edit-session.ts";
 import {
   heldPieces,
   latticeFrame,
@@ -72,7 +75,7 @@ import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutEngine, layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -1165,21 +1168,70 @@ it(
 
 interface RecoveredBranch {
   readonly layout: string;
+  readonly open?: () => Promise<TrackDrawing>;
   readonly lay: (layout: TrackDrawing) => Promise<unknown>;
   readonly stroke: ReadonlyArray<StudPoint>;
   readonly side: 1 | -1;
   readonly turnout: string;
 }
 
-function shedBeside(fromStuds: number, toStuds: number): SupportBandAt {
-  const obstacles: TrackObstacles = {
-    ...NO_TRACK_OBSTACLES,
-    rects: Float64Array.from([fromStuds, 6, toStuds, 14], (studs) => studs * STUD_LDU),
-    owners: new Int32Array(1),
-    unseated: new Uint8Array(1),
-    blockers: [{ kind: SUBJECT.placement, id: "my-goods-shed", name: "my-goods-shed.ldr" }],
-  };
-  return () => ({ obstacles, pending: false });
+const USERS_SHED_FILE = "my-goods-shed.ldr";
+const USERS_SHED = new URL(`../../../import/test-data/${USERS_SHED_FILE}`, import.meta.url);
+const SHED_AIM: StudPoint = [72, 10];
+const HEADLESS_CANVAS = {
+  clientWidth: 640,
+  clientHeight: 480,
+  dataset: {},
+} as unknown as HTMLCanvasElement;
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+async function usersShedPlaced(): Promise<TrackDrawing> {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const backend = new HeadlessBackend();
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
+    }),
+  );
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const parts = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(parts, servedConnectors(parts)));
+  const editor = container.get(EDITOR);
+  await editor.start(HEADLESS_CANVAS, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  expect(
+    await editor.importModelFile({ name: USERS_SHED_FILE, bytes: await readFile(USERS_SHED) }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${USERS_SHED_FILE} didn't import`);
+  await chosen(editor, item);
+  backend.aim(SHED_AIM[0] * STUD_LDU, SHED_AIM[1] * STUD_LDU);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await chosen(editor, trackToolId(STRAIGHT));
+  await vi.waitFor(
+    () => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    },
+    { timeout: 60_000 },
+  );
+  const world = container.get(TRACK_WORLD);
+  world.ensureObstacles();
+  const layout = world.drawing();
+  if (!layout) throw new Error(`${USERS_SHED_FILE} left no track drawing`);
+  layout.setSmart(true);
+  return layout;
 }
 
 const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
@@ -1199,9 +1251,9 @@ const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
   },
   {
     layout: "a user's own long shed beside the line",
+    open: usersShedPlaced,
     lay: (layout) => {
       layLine(layout, [0, 0], 0, 12);
-      layout.setBands(shedBeside(16, 128));
       return Promise.resolve();
     },
     stroke: [
@@ -1230,8 +1282,8 @@ it(
   "lays an exact switch on the stroke's side when the switch nearest the press is blocked there or the branch can't finish on the line it ends on",
   async () => {
     const observed = [];
-    for (const { layout: name, lay, stroke: points, side } of RECOVERED_BRANCHES) {
-      const layout = drawing(true);
+    for (const { layout: name, open, lay, stroke: points, side } of RECOVERED_BRANCHES) {
+      const layout = open ? await open() : drawing(true);
       await lay(layout);
       const before = laidViews(layout);
       const drawn = stroke(layout, polyline(points));
@@ -2399,7 +2451,7 @@ function seededRandom(seed: number): () => number {
 }
 
 it(
-  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did",
+  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as the recorded closure answers did",
   async () => {
     const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
     const recordedAnswers = JSON.parse(recorded) as {

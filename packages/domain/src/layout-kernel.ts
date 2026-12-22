@@ -316,6 +316,9 @@ const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const STROKE_SIDE_FLOATS = 5;
 const BRANCH_CHOICE_FLOATS = 12;
+const RUN_HEADER_WORDS = 3;
+const RUN_PLACEMENT_WORDS = 2 + NETWORK_POSE_WORDS;
+const NO_PARTNER = 0xffffffff;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 export interface KernelZetaPose {
@@ -359,6 +362,13 @@ export interface KernelBranchChoice {
   readonly exit: KernelPoint;
   readonly cost: number;
   readonly clear: boolean;
+}
+
+export interface KernelLaidRuns {
+  readonly endStart: Int32Array;
+  readonly endPartner: Int32Array;
+  readonly endPlacement: Int32Array;
+  readonly straight: ReadonlyArray<Pose16 | null>;
 }
 
 export interface KernelBranchSide {
@@ -444,6 +454,7 @@ export interface LayoutExports {
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
   readonly brr_layout_track_branch_side: Call;
+  readonly brr_layout_track_straight_run: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -596,6 +607,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
   "brr_layout_track_branch_side",
+  "brr_layout_track_straight_run",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -772,6 +784,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
     brr_layout_track_branch_side: take("brr_layout_track_branch_side"),
+    brr_layout_track_straight_run: take("brr_layout_track_straight_run"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1759,6 +1772,37 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  trackStraightRun(runs: KernelLaidRuns, placement: number): ReadonlyArray<number> {
+    const placements = runs.straight.length;
+    const ends = runs.endPartner.length;
+    const words = new Uint32Array(
+      RUN_HEADER_WORDS + placements * RUN_PLACEMENT_WORDS + 1 + 2 * ends,
+    );
+    let at = 0;
+    words[at++] = placement;
+    words[at++] = placements;
+    words[at++] = ends;
+    for (let p = 0; p < placements; p++) {
+      const line = runs.straight[p] ?? null;
+      words[at] = runs.endStart[p] ?? 0;
+      words[at + 1] = line === null ? 0 : 1;
+      if (line !== null) writeNetworkPose(words, at + 2, line);
+      at += RUN_PLACEMENT_WORDS;
+    }
+    words[at++] = runs.endStart[placements] ?? ends;
+    for (let end = 0; end < ends; end++) {
+      const partner = runs.endPartner[end] ?? -1;
+      words[at++] = partner < 0 ? NO_PARTNER : partner;
+    }
+    for (let end = 0; end < ends; end++) words[at++] = runs.endPlacement[end] ?? 0;
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_straight_run(words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    return Array.from({ length: count }, (_, k) => ints[out + k] ?? 0);
   }
 
   trackBranchSide({ side, travel, merges, choices }: KernelBranchSide): ReadonlyArray<number> {

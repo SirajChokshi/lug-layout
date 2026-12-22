@@ -2978,9 +2978,23 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!line) return NO_SMART_FITS;
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
-    for (const through of wholeRun
-      ? this.runStraight(placement, line)
-      : this.runNeighbours(placement)) {
+    let run: ReadonlyArray<number>;
+    if (wholeRun) {
+      this.freshSmartFits();
+      const { graph } = this;
+      run = this.kernel().trackStraightRun(
+        {
+          endStart: graph.endStart,
+          endPartner: graph.endPartner,
+          endPlacement: graph.endPlacement,
+          straight: Array.from({ length: this.layout.count }, (_, at) => this.straightLineOf(at)),
+        },
+        placement,
+      );
+    } else {
+      run = this.runNeighbours(placement);
+    }
+    for (const through of run) {
       const along = this.straightLineOf(through);
       if (!along || !onLine(line, along)) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
@@ -2991,28 +3005,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     return fits;
-  }
-
-  private runStraight(placement: number, line: Pose16): ReadonlyArray<number> {
-    this.freshSmartFits();
-    const { graph } = this;
-    const found = [placement];
-    const seen = new Set(found);
-    for (let at = 0; at < found.length; at++) {
-      const piece = found[at] ?? placement;
-      const last = graph.endStart[piece + 1] ?? 0;
-      for (let end = graph.endStart[piece] ?? 0; end < last; end++) {
-        const partner = graph.endPartner[end] ?? NO_END;
-        if (partner === NO_END) continue;
-        const next = graph.endPlacement[partner] ?? placement;
-        if (next >= this.layout.count || seen.has(next)) continue;
-        const along = this.straightLineOf(next);
-        if (!along || !onLine(line, along)) continue;
-        seen.add(next);
-        found.push(next);
-      }
-    }
-    return found;
   }
 
   private straightLineOf(placement: number): Pose16 | null {
