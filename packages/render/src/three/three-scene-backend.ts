@@ -202,6 +202,7 @@ import {
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
+  showPieceStageAmber,
   type StudLookups,
 } from "./plastic-materials.ts";
 import {
@@ -1484,6 +1485,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private viewHeightPx = 1;
   private ghost: Group | undefined;
   private fitPose: FitGhostPose | null = null;
+  private readonly fitShown = new Map<GhostPartRow | GhostStudRow, number>();
+  private readonly fitSwaps = new Map<InstancedBufferAttribute, InstancedBufferAttribute>();
   private readonly fitMatrix = new Matrix4();
   private readonly fitInverse = new Matrix4();
   private readonly fitInstance = new Float64Array(MATRIX4_FLOATS);
@@ -2502,6 +2505,26 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.ghostMarks;
   }
 
+  private dropFitInstances(): void {
+    for (const row of this.ghostPartRows) {
+      const n = this.fitShown.get(row);
+      if (n === undefined) continue;
+      this.swapFitParts(row, false);
+      row.mesh.count = n;
+      fitInstancedSphere(row.mesh);
+    }
+    for (const row of this.ghostStudRows) {
+      const n = this.fitShown.get(row);
+      if (n === undefined) continue;
+      this.swapFitStuds(row, false);
+      row.mesh.setInstanceCount(n);
+      row.mesh.computeBoundingSphere();
+    }
+    for (const swapped of this.fitSwaps.values()) swapped.dispose();
+    this.fitSwaps.clear();
+    this.fitShown.clear();
+  }
+
   private showGhost(page: InstancePage | null): void {
     this.changed = true;
     const held = this.ghostNeeds;
@@ -2537,6 +2560,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private fillGhostRows(holder: Group, page: InstancePage): void {
+    this.dropFitInstances();
     const rows = this.ghostMeshRows;
     rows.fill(page, this.levelCounts().detailed, undefined, this.blendingLooks);
     this.retireGhostRows();
@@ -2624,7 +2648,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < pool.length; i++) {
       const candidate = pool[i];
       if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
-      if (candidate.capacity >= 2 * count) {
+      if (candidate.capacity >= count) {
         found = candidate;
         break;
       }
@@ -2698,7 +2722,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   ): GhostPartRow {
     const pool = this.ghostPartRows;
     const old = outgrown >= 0 ? pool[outgrown] : undefined;
-    const capacity = old ? grownCapacity(old.capacity, 2 * count) : 2 * count;
+    const capacity = old ? grownCapacity(old.capacity, count) : count;
     const kind = meshes.kind[row] ?? 0;
     const matrices = new InstancedBufferAttribute(
       new Float32Array(capacity * MATRIX4_FLOATS),
@@ -2758,7 +2782,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (let i = 0; i < pool.length; i++) {
       const candidate = pool[i];
       if (!candidate || candidate.active || !candidate.matches(meshes, row)) continue;
-      if (candidate.capacity >= 2 * count && candidate.source === source) {
+      if (candidate.capacity >= count && candidate.source === source) {
         found = candidate;
         break;
       }
@@ -2801,7 +2825,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   ): GhostStudRow {
     const pool = this.ghostStudRows;
     const old = outgrown >= 0 ? pool[outgrown] : undefined;
-    const capacity = old ? grownCapacity(old.capacity, 2 * count) : 2 * count;
+    const capacity = old ? grownCapacity(old.capacity, count) : count;
     const translations = new InstancedBufferAttribute(
       new Float32Array(capacity * TRANSLATION_FLOATS),
       TRANSLATION_FLOATS,
@@ -2892,11 +2916,43 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
   }
 
+  private fitInstancesOf(attribute: InstancedBufferAttribute, n: number): InstancedBufferAttribute {
+    const length = n * attribute.itemSize;
+    let swapped = this.fitSwaps.get(attribute);
+    if (!swapped) {
+      const Ctor = attribute.array.constructor as typeof Float32Array;
+      swapped = new InstancedBufferAttribute(new Ctor(2 * length), attribute.itemSize);
+      this.fitSwaps.set(attribute, swapped);
+    }
+    swapped.array.set(attribute.array.subarray(0, length) as Float32Array);
+    swapped.needsUpdate = true;
+    return swapped;
+  }
+
+  private swapFitParts(row: GhostPartRow, on: boolean): void {
+    const mesh = row.mesh;
+    const pick = (a: InstancedBufferAttribute) => (on ? (this.fitSwaps.get(a) ?? a) : a);
+    mesh.instanceMatrix = pick(row.matrices);
+    if (row.colors) mesh.instanceColor = pick(row.colors);
+    (mesh as ColorIndexedMesh).recolor(pick(row.colorIndices));
+    showPieceStageAmber(mesh, pick(row.amber));
+  }
+
+  private swapFitStuds(row: GhostStudRow, on: boolean): void {
+    const pick = (a: InstancedBufferAttribute) => (on ? (this.fitSwaps.get(a) ?? a) : a);
+    row.mesh.bind(pick(row.translations), pick(row.basisAndColorIndex));
+    showPieceStageAmber(row.mesh, pick(row.amber));
+  }
+
   private applyFitInstances(): void {
     const ghost = this.ghost;
     const fit = this.fitPose;
     const shown = ghost !== undefined && ghost.visible && this.ghostPosed && fit !== null;
-    if (shown && ghost && fit) {
+    if (!shown) {
+      this.dropFitInstances();
+      return;
+    }
+    if (ghost && fit) {
       const local = this.fitMatrix;
       local.makeRotationY(fit.rot * QUARTER_TURN_RADIANS);
       local.setPosition(fit.x - this.renderOriginX, fit.yLdu, fit.z - this.renderOriginZ);
@@ -2905,8 +2961,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const m = this.fitInstance;
       for (const row of this.ghostPartRows) {
         if (!row.active) continue;
-        const n = row.mesh.count > row.capacity / 2 ? row.mesh.count / 2 : row.mesh.count;
-        const matrices = row.matrices.array;
+        const n = this.fitShown.get(row) ?? row.mesh.count;
+        this.fitShown.set(row, n);
+        const matrices = this.fitInstancesOf(row.matrices, n).array;
         for (let i = 0; i < n; i++) {
           const o = i * MATRIX4_FLOATS;
           const t = (n + i) * MATRIX4_FLOATS;
@@ -2920,21 +2977,20 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           }
           for (let k = 0; k < MATRIX4_FLOATS; k++) matrices[t + k] = m[k] ?? 0;
         }
-        row.matrices.needsUpdate = true;
-        if (row.colors) duplicateInstances(row.colors, n);
-        duplicateInstances(row.colorIndices, n);
-        duplicateInstances(row.amber, n);
+        this.fitInstancesOf(row.matrices, n).needsUpdate = true;
+        if (row.colors) duplicateInstances(this.fitInstancesOf(row.colors, n), n);
+        duplicateInstances(this.fitInstancesOf(row.colorIndices, n), n);
+        duplicateInstances(this.fitInstancesOf(row.amber, n), n);
+        this.swapFitParts(row, true);
         row.mesh.count = 2 * n;
         fitInstancedSphere(row.mesh);
       }
       for (const row of this.ghostStudRows) {
         if (!row.active) continue;
         const mesh = row.mesh;
-        const n =
-          mesh.geometry.instanceCount > row.capacity / 2
-            ? mesh.geometry.instanceCount / 2
-            : mesh.geometry.instanceCount;
-        const t = row.translations.array;
+        const n = this.fitShown.get(row) ?? mesh.geometry.instanceCount;
+        this.fitShown.set(row, n);
+        const t = this.fitInstancesOf(row.translations, n).array;
         for (let i = 0; i < n; i++) {
           const o = i * TRANSLATION_FLOATS;
           const x = t[o] ?? 0;
@@ -2945,20 +3001,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           t[d + 1] = (e[1] ?? 0) * x + (e[5] ?? 0) * y + (e[9] ?? 0) * z + (e[13] ?? 0);
           t[d + 2] = (e[2] ?? 0) * x + (e[6] ?? 0) * y + (e[10] ?? 0) * z + (e[14] ?? 0);
         }
-        row.translations.needsUpdate = true;
-        duplicateInstances(row.basisAndColorIndex, n);
-        duplicateInstances(row.amber, n);
-        mesh.geometry.instanceCount = 2 * n;
+        this.fitInstancesOf(row.translations, n).needsUpdate = true;
+        duplicateInstances(this.fitInstancesOf(row.basisAndColorIndex, n), n);
+        duplicateInstances(this.fitInstancesOf(row.amber, n), n);
+        this.swapFitStuds(row, true);
+        mesh.setInstanceCount(2 * n);
         mesh.computeBoundingSphere();
       }
-      return;
-    }
-    for (const row of this.ghostPartRows) {
-      if (row.active && row.mesh.count > row.capacity / 2) row.mesh.count /= 2;
-    }
-    for (const row of this.ghostStudRows) {
-      if (row.active && row.mesh.geometry.instanceCount > row.capacity / 2)
-        row.mesh.geometry.instanceCount /= 2;
     }
   }
 
