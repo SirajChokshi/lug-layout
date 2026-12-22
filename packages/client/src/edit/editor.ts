@@ -360,7 +360,7 @@ import {
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
-import { HeldStreets } from "./held-streets.ts";
+import { withStreetMarks } from "./held-streets.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -3660,8 +3660,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
-  private snapTurnTaken: { readonly item: string; readonly x: number; readonly z: number } | null =
-    null;
+  private snapTurnTaken = false;
   private readonly heldFacing = new HeldStreetFacing();
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
@@ -4044,7 +4043,6 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
-  private readonly heldStreets = new HeldStreets();
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
   private readonly carriedAim: ConnectorAim = {
     xLdu: 0,
@@ -5340,6 +5338,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private layoutChanged(): void {
     this.partsRevision++;
+    this.snapTurnTaken = false;
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
@@ -6953,6 +6952,7 @@ export class Editor implements IEditor, IEditedWorld {
   private takeHeldTurn(item: string): void {
     this.ghostRot = this.heldTurns.get(this.frameVariants.sourceOf(item)) ?? 0;
     this.pendingTurns = HELD_TURN;
+    this.snapTurnTaken = false;
   }
 
   private setHeldTurn(rot: number): void {
@@ -8207,7 +8207,7 @@ export class Editor implements IEditor, IEditedWorld {
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
       null,
-      this.heldStreets.of(
+      withStreetMarks(
         placeable,
         this.connectorTables.loaded(placeable)
           ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
@@ -8358,18 +8358,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.heldFacing.of(streetSides(held.road), rot, this.camera);
   }
 
-  private snapTurnTakenHere(): boolean {
-    const taken = this.snapTurnTaken;
-    return (
-      taken !== null &&
-      taken.item === this.active?.id &&
-      taken.x === nearestStud(this.hitX) &&
-      taken.z === nearestStud(this.hitZ)
-    );
-  }
-
   private snapTurnOnR(): boolean {
-    return this.hovering && !this.snapTurnTakenHere() && this.query.snapTurn !== null;
+    return this.hovering && !this.snapTurnTaken && this.query.snapTurn !== null;
   }
 
   private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
@@ -8899,10 +8889,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forgetPendingTurnsAway(): void {
-    if (this.pendingTurns === HELD_TURN) return;
-    const atX = nearestStud(this.hitX);
-    const atZ = nearestStud(this.hitZ);
-    if (atX !== this.pendingTurnsAtX || atZ !== this.pendingTurnsAtZ) this.pendingTurns = HELD_TURN;
+    const turnedHere =
+      nearestStud(this.hitX) === this.pendingTurnsAtX &&
+      nearestStud(this.hitZ) === this.pendingTurnsAtZ;
+    if (turnedHere) return;
+    this.snapTurnTaken = false;
+    this.pendingTurns = HELD_TURN;
   }
 
   pointerLeave(): void {
@@ -12047,22 +12039,14 @@ export class Editor implements IEditor, IEditedWorld {
       const turnedFrom = drafting ? this.ghostRot : this.placeRot;
       const snapTurn =
         drafting || direction !== 1 || !this.snapTurnOnR() ? null : this.query.snapTurn;
-      if (snapTurn !== null) {
-        this.snapTurnTaken = {
-          item: this.active.id,
-          x: nearestStud(this.hitX),
-          z: nearestStud(this.hitZ),
-        };
-      } else if (!this.snapTurnTakenHere()) {
-        this.snapTurnTaken = null;
-      }
+      if (snapTurn !== null) this.snapTurnTaken = true;
       this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
       if (this.hovering) {
         this.hoverX = nearestStud(this.hitX);
         this.hoverZ = nearestStud(this.hitZ);
       }
       this.keptRoadSnap = null;
-      this.pendingTurns = this.snapTurnTakenHere() ? HELD_TURN : ANY_TURN;
+      this.pendingTurns = this.snapTurnTaken ? HELD_TURN : ANY_TURN;
       this.pendingTurnsAtX = nearestStud(this.hitX);
       this.pendingTurnsAtZ = nearestStud(this.hitZ);
       const snap = this.settleGhostHere();

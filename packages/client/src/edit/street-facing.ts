@@ -14,8 +14,6 @@ export type FacingCamera = Pick<IEditorCamera, "groundDirectionInto" | "snapshot
 const DOWN_AT = 0;
 const RIGHT_AT = 2;
 const GROUND_FLOATS = 4;
-const NO_STREETS: ReadonlyArray<StreetSide> = [];
-const NO_ROT = -1;
 
 function screenSideOf(
   outwardX: number,
@@ -36,10 +34,6 @@ function screenSideOf(
 
 export class HeldStreetFacing {
   private readonly ground = new Float64Array(GROUND_FLOATS);
-  private readonly shownGround = new Float64Array(GROUND_FLOATS);
-  private shownStreets: ReadonlyArray<StreetSide> = NO_STREETS;
-  private shownRot = NO_ROT;
-  private shownPlan = false;
   private shown: StreetFacing | null = null;
 
   of(streets: ReadonlyArray<StreetSide>, rot: number, camera: FacingCamera): StreetFacing | null {
@@ -47,28 +41,10 @@ export class HeldStreetFacing {
     camera.groundDirectionInto(0, 1, this.ground, DOWN_AT);
     camera.groundDirectionInto(1, 0, this.ground, RIGHT_AT);
     const plan = camera.snapshot().mode === "plan";
-    if (
-      streets === this.shownStreets &&
-      rot === this.shownRot &&
-      plan === this.shownPlan &&
-      this.groundShown()
-    ) {
-      return this.shown;
-    }
-    this.shownStreets = streets;
-    this.shownRot = rot;
-    this.shownPlan = plan;
-    this.shownGround.set(this.ground);
-    if (!this.showsSides(streets, rot, plan))
+    if (!this.showsSides(streets, rot, plan)) {
       this.shown = { sides: this.sides(streets, rot), plan };
-    return this.shown;
-  }
-
-  private groundShown(): boolean {
-    for (let k = 0; k < GROUND_FLOATS; k++) {
-      if (this.ground[k] !== this.shownGround[k]) return false;
     }
-    return true;
+    return this.shown;
   }
 
   private showsSides(streets: ReadonlyArray<StreetSide>, rot: number, plan: boolean): boolean {

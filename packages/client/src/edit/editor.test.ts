@@ -18526,37 +18526,19 @@ it("marks a held model's street side where its own ground-level walkway reaches 
   });
 }, 180_000);
 
-const HALF_TURN_ORBIT_PX = 628;
-
-it("says which way a held modular's street side faces, keeps it while the hover holds still, and turns it when the model or the view turns: a user's shop against its twin with a walkway on both sides, which has no street side", async () => {
-  const { editor, backend, frame, container } = await startConnectingEditor();
+it("marks no street side on a held modular whose walkway runs along both of its sides, so neither is its front: a user's walk-through shop, beside a user's shop whose walkway runs along one", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
   const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
   const twin = await importUserFile(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
-  const sides = () => editor.snapshot().hover?.streetFacing?.sides ?? null;
-  const facings = new Map<string, ReturnType<typeof sides>>();
-  for (const item of [twin, shop]) {
+  const sides = async (item: string) => {
     await chosen(editor, item);
     await settledAt(editor, backend, frame, 4000, 4000);
-    editor.pointerMove(0, 0);
-    facings.set(item, sides());
-  }
-  editor.rotate(0, 1);
-  await settledAt(editor, backend, frame, 4000, 4000);
-  const turned = sides();
-  container.get(EDITOR_CAMERA).orbit(HALF_TURN_ORBIT_PX, 0);
-  editor.pointerMove(0, 0);
-  const orbited = sides();
+    return editor.snapshot().hover?.streetFacing?.sides ?? null;
+  };
 
-  expect({
-    shop: facings.get(shop),
-    twin: facings.get(twin),
-    turned,
-    orbited,
-  }).toEqual({
-    shop: ["right"],
+  expect({ twin: await sides(twin), shop: await sides(shop) }).toEqual({
     twin: null,
-    turned: ["far"],
-    orbited: ["near"],
+    shop: ["right"],
   });
 }, 240_000);
 
@@ -18601,7 +18583,7 @@ it("speaks a held modular's refusal first and its street side after it: my own s
     throw new Error("the shop held over its copy isn't refused with a street side");
 
   expect(toolHints(editor.snapshot()).speech?.verdict).toBe(
-    `Precise, 0°. Refused: ${hover.refusal}. ${streetText(facing)}`,
+    `Precise, 0°. Refused: ${hover.refusal} · ${streetText(facing)}`,
   );
 }, 120_000);
 
@@ -21975,7 +21957,7 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
-    facing: "Street side faces right · ",
+    facing: " · Street side faces right",
     meets: {
       beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
       offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
@@ -22022,14 +22004,16 @@ it.each([
       beyondReach: {
         at: [100, 0],
         hint:
-          [`Magnetic · 0° · ${facing}Click replaces 2 plates`, ...meets.beyondReach].join(" · ") +
-          track,
+          [`Magnetic · 0° · Click replaces 2 plates`, ...meets.beyondReach].join(" · ") +
+          track +
+          facing,
       },
       offACell: {
         at: [0, 0],
         hint:
-          [`Magnetic · 0° · ${facing}Click replaces 1 plate`, ...meets.offACell].join(" · ") +
-          track,
+          [`Magnetic · 0° · Click replaces 1 plate`, ...meets.offACell].join(" · ") +
+          track +
+          facing,
       },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [

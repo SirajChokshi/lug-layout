@@ -462,7 +462,7 @@ const PLAN_WORDS: Readonly<Record<ScreenSide, string>> = {
 
 export function streetText({ sides, plan }: StreetFacing): string {
   const words = plan ? PLAN_WORDS : SCREEN_WORDS;
-  const named = [...new Set(sides)].map((side) => words[side]);
+  const named = sides.map((side) => words[side]);
   const listed =
     named.length < 2 ? (named[0] ?? "") : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`;
   return sides.length < 2 ? `Street side faces ${listed}` : `Street sides face ${listed}`;
@@ -755,12 +755,11 @@ function roadLines(view: PlacementView): PlacementLine[] {
 }
 
 function heldLines(hover: PlacementHoverInput, tone: PlacementTone): PlacementLine[] {
-  const facing = hover.streetFacing ? [line("street", streetText(hover.streetFacing))] : [];
   const { placement } = hover;
   if (hover.waiting) return [line("waiting", hover.waiting)];
-  if (tone === "pending") return [...facing, line("pending", FINDING_A_FIT)];
-  if (placement) return [...facing, ...placementLines(hover, placement)];
-  return hover.refusal === null ? facing : [...facing, line("refusal", hover.refusal)];
+  if (tone === "pending") return [line("pending", FINDING_A_FIT)];
+  if (placement) return placementLines(hover, placement);
+  return hover.refusal === null ? [] : [line("refusal", hover.refusal)];
 }
 
 function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFeedback {
@@ -785,6 +784,7 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
   const lines = heldLines(hover, tone);
   if (lands) lines.push(...roadLines(view));
+  if (hover.streetFacing) lines.push(line("street", streetText(hover.streetFacing)));
   const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
   if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
     lines.push(line("plan", heldPlanText(plan)));

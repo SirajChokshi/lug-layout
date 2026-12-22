@@ -24,17 +24,12 @@ function streetMark(street: StreetSide): GhostStreetSide {
   };
 }
 
-export class HeldStreets {
-  private readonly withConnectors = new WeakMap<GhostSideMarks, GhostSideMarks>();
-  private readonly alone = new WeakMap<Placeable, GhostSideMarks>();
-
-  of(placeable: Placeable, connectors: GhostSideMarks | null): GhostSideMarks {
-    const known = connectors ? this.withConnectors.get(connectors) : this.alone.get(placeable);
-    if (known) return known;
-    const streets = streetSides(placeable.road).map(streetMark);
-    const marks = { ...(connectors ?? NO_CONNECTOR_MARKS), streets };
-    if (connectors) this.withConnectors.set(connectors, marks);
-    else this.alone.set(placeable, marks);
-    return marks;
-  }
+export function withStreetMarks(
+  placeable: Placeable,
+  connectors: GhostSideMarks | null,
+): GhostSideMarks {
+  return {
+    ...(connectors ?? NO_CONNECTOR_MARKS),
+    streets: streetSides(placeable.road).map(streetMark),
+  };
 }

@@ -32,9 +32,6 @@ const TURN_SIN = Math.sin(TURN_RADIANS);
 const ORBIT_STEP_PX = 1;
 const FRAME_TICK_MS = 16;
 const HALF_TURN_ORBIT_PX = 628;
-const FACING_READ_WINDOWS = 5;
-const FACING_READ_WINDOW_CALLS = 1000;
-const FACING_READ_WARM_WINDOWS = 4;
 const NO_BYTES: HeapAllocation = { young: 0, old: 0, collections: 0 };
 
 function noBytesIn(windows: number): ReadonlyArray<HeapAllocation> {
@@ -230,31 +227,5 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
     twinFacing: null,
     before: ["right"],
     orbited: ["left"],
-  });
-}, 240_000);
-
-it("reads a held modular's street facing for no bytes in either generation while its sides, turn and view are unchanged, handing back the very facing the hover shows: a user's shop held, its facing read on its own through the shared probe", async () => {
-  const { editor, held } = await startEditor();
-  const shop = await imported(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
-  await held(shop);
-  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-  const shown = editor.snapshot().hover?.streetFacing ?? null;
-  const rot = editor.snapshot().hover?.placement?.pose.rot ?? 0;
-  const last: { facing: StreetFacing | null } = { facing: null };
-  const windows = allocationWindows(
-    () => {
-      last.facing = editor["heldStreetFacing"](rot);
-    },
-    {
-      windowCalls: FACING_READ_WINDOW_CALLS,
-      warmWindows: FACING_READ_WARM_WINDOWS,
-      windows: FACING_READ_WINDOWS,
-    },
-  );
-
-  expect({ sides: shown?.sides, sameFacing: last.facing === shown, windows }).toEqual({
-    sides: ["right"],
-    sameFacing: true,
-    windows: noBytesIn(FACING_READ_WINDOWS),
   });
 }, 240_000);

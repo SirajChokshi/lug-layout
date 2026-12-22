@@ -659,12 +659,12 @@ it.each([
   };
 
   expect(read(facing).lines).toEqual([
-    said,
     "2 pin holes line up flush with custom-modular-pinned, 2 pins go in",
+    said,
   ]);
 });
 
-it("says the street side's facing while the held model is refused too, before the refusal", () => {
+it("says the street side's facing while the held model is refused too, after the refusal", () => {
   const refused = hover({ accepted: false, hit: HIT });
   const facing = {
     ...refused,
@@ -674,5 +674,5 @@ it("says the street side's facing while the held model is refused too, before th
     },
   };
 
-  expect(read(facing).lines).toEqual(["Street side faces away from you", "Overlaps Market Street"]);
+  expect(read(facing).lines).toEqual(["Overlaps Market Street", "Street side faces away from you"]);
 });
