@@ -2,7 +2,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import type { BufferAttribute, Mesh } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { WorldBox } from "../scene-backend.ts";
-import { PlanSelection } from "./plan-selection.ts";
+import { PLAN_SELECTION_STYLE, PlanSelection } from "./plan-selection.ts";
 
 const DRAG_STEP_LDU = 20;
 const WINDOW_DRAG_STEPS = 5_000;
@@ -37,7 +37,7 @@ function bufferVersions(selection: PlanSelection): ReadonlyArray<number> {
 }
 
 it("moves a box-select or move drag's plan selection without allocating in either generation once warm even when V8 inlines nothing, and does no buffer work while the plan is hidden", () => {
-  const selection = new PlanSelection();
+  const selection = new PlanSelection(PLAN_SELECTION_STYLE);
   const here = selectionAt(0);
   const there = selectionAt(DRAG_STEP_LDU);
   const dragStep = (): void => {

@@ -634,7 +634,7 @@ function flippedFirstEntryByte(archive: Uint8Array): Uint8Array {
 }
 
 const SAVES_ITSELF =
-  "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share";
+  "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share";
 
 describe("a save the browser refuses because the site's storage is full", () => {
   it("frees the cached part files and model bakes, which download or bake again, and saves the world on a second try", async () => {

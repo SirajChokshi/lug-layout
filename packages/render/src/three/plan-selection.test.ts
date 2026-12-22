@@ -1,7 +1,7 @@
 import type { BufferGeometry, InstancedBufferGeometry, Mesh } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { WorldBox } from "../scene-backend.ts";
-import { PlanSelection } from "./plan-selection.ts";
+import { PLAN_SELECTION_STYLE, PlanSelection } from "./plan-selection.ts";
 
 const GROWN_SELECTION = 40;
 const BOX_LDU = 40;
@@ -17,7 +17,7 @@ function geometriesOf(selection: PlanSelection): ReadonlyArray<InstancedBufferGe
 }
 
 it("disposes the instanced buffers a growing selection outgrows, and draws every box from the new ones", () => {
-  const selection = new PlanSelection();
+  const selection = new PlanSelection(PLAN_SELECTION_STYLE);
   selection.show(true);
   const outgrown = new Set(geometriesOf(selection));
   const disposed = new Set<BufferGeometry>();

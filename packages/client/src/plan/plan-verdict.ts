@@ -43,13 +43,6 @@ function tableScope(contents: PlanContents): CoverageScope {
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {
-    id: "supportChains",
-    label: "Models held up only by their neighbours",
-    detail:
-      "A model off the table held only by side connections to other models counts as held up.",
-    scope: modelScope,
-  },
-  {
     id: "runFrameTrack",
     label: "Track inside a model, off the track grid",
     detail:

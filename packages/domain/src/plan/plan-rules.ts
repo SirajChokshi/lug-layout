@@ -121,6 +121,7 @@ export interface PlanPlacement extends PlacedRealElements {
   readonly box: LduRect;
   readonly unsupported?: boolean;
   readonly carriedTrackUnsupported?: boolean;
+  readonly heldByUnheld?: boolean;
   readonly lowClearance?: PlateClearance;
   readonly trainBlock?: TrainBlock | null;
   readonly shape?: PlanShape | null;
@@ -1935,6 +1936,15 @@ export function laidTrackSeamIssue(
   });
 }
 
+function unheldReason(placement: PlanPlacement): string | null {
+  const bare = "sits on a stud, and it doesn't stand on the bare table.";
+  if (placement.unsupported) return `isn't held: none of its anti-studs ${bare}`;
+  if (placement.heldByUnheld) return "isn't held: what holds it doesn't reach the table.";
+  if (placement.carriedTrackUnsupported)
+    return `carries track that isn't held: none of that track's anti-studs ${bare}`;
+  return null;
+}
+
 export function placementIssues(
   ctx: PlanRegionContext,
   placement: PlanPlacement,
@@ -1945,23 +1955,8 @@ export function placementIssues(
   const { key, label } = placement;
   const outline = placement.outline ?? null;
   const carried = placement.carried ?? null;
-  if (placement.unsupported) {
-    out.push(
-      issue(
-        "unsupported",
-        [key],
-        `${label} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`,
-      ),
-    );
-  } else if (placement.carriedTrackUnsupported) {
-    out.push(
-      issue(
-        "unsupported",
-        [key],
-        `${label} carries track that isn't held: none of that track's anti-studs sits on a stud, and it doesn't stand on the bare table.`,
-      ),
-    );
-  }
+  const unheld = unheldReason(placement);
+  if (unheld) out.push(issue("unsupported", [key], `${label} ${unheld}`));
   if (placement.lowClearance) {
     const { train, needPlates, hasPlates } = placement.lowClearance;
     out.push(

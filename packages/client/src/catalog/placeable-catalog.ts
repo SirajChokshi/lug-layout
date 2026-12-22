@@ -1,5 +1,6 @@
 import {
   BUNDLE_BASE_URL,
+  INHERIT_COLOR,
   PART_BUNDLE_LOADER,
   undrawnPart,
   type IPartBundleLoader,
@@ -16,6 +17,7 @@ import {
 import { BundlePartUnloaded } from "@brr/catalog/part-library-failures";
 import {
   ASSEMBLY_ROOT,
+  directAssemblies,
   ModelAssembly,
   NO_NODE,
   RealSetInputs,
@@ -116,6 +118,12 @@ import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import {
+  assemblyFromSetLabel,
+  assemblyItemId,
+  assemblyTitle,
+  type SetAssemblies,
+} from "./set-assemblies.ts";
 import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
 import {
@@ -170,6 +178,8 @@ export interface CatalogItemView {
   readonly trackBrushes?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
+  readonly assemblies?: SetAssemblies;
+  readonly fileSha256?: string;
   readonly planSketch?: string;
 }
 
@@ -236,6 +246,10 @@ export type PieceOutcome =
 
 const DOWNLOADABLE_PROTOCOLS = new Set(["https:", "http:"]);
 
+function drawnModel(...args: Parameters<typeof modelPlaceable>): Placeable & FileColored {
+  return { ...modelPlaceable(...args), inheritedColor: INHERIT_COLOR };
+}
+
 function pinnedSource(entry: BundleModelEntry): ModelSource | null {
   if (!URL.canParse(entry.source)) return null;
   const url = new URL(entry.source);
@@ -272,6 +286,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
   itemIds(): ReadonlyArray<string>;
+  itemView(id: string): CatalogItemView | undefined;
   refs(): ReadonlyArray<string>;
   resolveRef(ref: string, color: number): PlacementTarget | null;
   movedRef(ref: string): string | null;
@@ -348,6 +363,16 @@ type BakedStructure = Pick<
   PartModel,
   "lattice" | "cells" | "glyph" | "instanceCount" | "submodels" | "vehicles"
 >;
+
+function importedAssemblies(
+  sha256: string,
+  name: string,
+  model: Pick<PartModel, "instanceCount" | "submodels">,
+): SetAssemblies {
+  const { instanceCount, submodels } = model;
+  const assembly = ModelAssembly.of({ name, instanceCount, submodels, vehicles: [] });
+  return { sha256, listed: directAssemblies(assembly) };
+}
 
 interface FileOfWhole {
   readonly sha256: string;
@@ -644,6 +669,10 @@ function lazySlot(
       customParts: 0,
       shelf,
       ...(entry.set?.theme === undefined ? {} : { theme: entry.set.theme }),
+      fileSha256: entry.sha256,
+      ...(entry.assemblies === undefined
+        ? {}
+        : { assemblies: { sha256: entry.sha256, listed: entry.assemblies } }),
     },
     model: entry.name,
     credit: { name: entry.name, source: entry.source, sections: entry.sections },
@@ -887,6 +916,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.slots.map((slot) => slot.id);
   }
 
+  itemView(id: string): CatalogItemView | undefined {
+    return this.slots.find((slot) => slot.id === id)?.view;
+  }
+
   refs(): ReadonlyArray<string> {
     return this.slots.map((slot) => slot.group);
   }
@@ -936,7 +969,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const parts = record.parts.map(undrawnPart);
     const merged = palette.remap(model, parts);
     for (const part of record.parts) this.meshes?.register(palette.indexOf(part.id), part.meshFile);
-    const placeable = modelPlaceable(
+    const placeable = drawnModel(
       `${entry.origin}:${entry.name}`,
       entry.name,
       modelLabel(entry),
@@ -1476,6 +1509,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(numbered === null ? {} : { numbered }),
       ...(listing.officialSet ? { officialSet: true } : {}),
       ...(listing.theme === undefined ? {} : { theme: listing.theme }),
+      ...(listing.listing === undefined
+        ? { assemblies: importedAssemblies(file.sha256, listed, model) }
+        : {}),
     };
     const inputs = realSets.kind === "loaded" ? realSets.inputs : null;
     const realSet =
@@ -1498,6 +1534,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     set: PartBundle,
     naming: ImportNaming,
   ): ResolvedListing {
+    const original = this.slots.find((slot) => slot.view.fileSha256 === file.sha256)?.view;
+    if (original !== undefined) {
+      return {
+        label: original.label,
+        shortLabel: original.shortLabel ?? null,
+        color: null,
+        numbered: null,
+        officialSet: true,
+        listing: { kind: "copy", item: original.id },
+        ...(original.theme === undefined ? {} : { theme: original.theme }),
+      };
+    }
     const titles = new Map(set.parts.map((part) => [part.id, part.title]));
     const facts = importListing({
       text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
@@ -1569,7 +1617,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     credit: ModelCredit,
   ): Placeable {
     const palette = this.requirePalette();
-    const placeable = modelPlaceable(
+    const placeable = drawnModel(
       id,
       name,
       name,
@@ -1857,7 +1905,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     const placeable = withFileColorCodes(
-      modelPlaceable(
+      drawnModel(
         ref,
         label,
         label,
@@ -1885,17 +1933,47 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importPartsById.set(placeable.id, importPartCredits(result.report));
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
+    const pieceSlot = placeableSlot(
+      placeable,
+      this.placeableSize(placeable),
+      this.bundleColors,
+      new Map(),
+      undefined,
+    );
     this.slots.push({
-      ...placeableSlot(
-        placeable,
-        this.placeableSize(placeable),
-        this.bundleColors,
-        new Map(),
-        undefined,
+      ...pieceSlot,
+      view: this.listedPiece(
+        pieceSlot.view,
+        sha256,
+        spec,
+        kept === NO_NODE ? "" : assembly.nameOf(kept),
       ),
       worldColor: whole.worldColor,
     });
     return { kind: "piece", refId, placeable };
+  }
+
+  private listedPiece(
+    view: CatalogItemView,
+    sha256: string,
+    spec: PieceSpec,
+    name: string,
+  ): CatalogItemView {
+    if (spec.seat !== "own" || spec.without.length > 0) return view;
+    const set = this.slots.find(
+      ({ view: listed }) =>
+        listed.assemblies?.sha256 === sha256 &&
+        listed.assemblies.listed.some((assembly) => assembly.name === name),
+    )?.view;
+    if (set === undefined) return view;
+    const title = assemblyTitle(name);
+    return {
+      ...view,
+      label: assemblyFromSetLabel(title, set.label),
+      shortLabel: title,
+      shelf: null,
+      listing: { kind: "assembly", item: assemblyItemId(set.id, name) },
+    };
   }
 
   assembly(placeable: Placeable): ModelAssembly {

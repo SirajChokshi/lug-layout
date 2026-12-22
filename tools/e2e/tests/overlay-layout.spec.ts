@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   EditorPage,
+  STUD,
+  TRACK_ITEM,
   chooseShellMode,
   closeDrawers,
   showDrawer,
@@ -9,6 +11,9 @@ import {
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const FIVE_STUDS_OVER = { x: 100, z: 0 };
+const RAISED_RUN_PLATE_XS = [-320, 320];
+const RAISED_RUN_END_LDU = 16 * STUD;
+const RAISED_RUN_PLATES = 4;
 
 const VIEWPORTS = [
   { width: 1024, height: 768, layout: "compact" },
@@ -157,7 +162,8 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
       await expect(page.locator(".scale-bar")).toBeVisible();
       return;
     case "notes":
-      await page.locator('.toolbar [data-action="zone-tool"]').click();
+      await page.getByRole("button", { name: "Annotate", exact: true }).click();
+      await page.locator('.menu-list [data-action="zone-tool"]').click();
       await expect(page.locator(".note-panel")).toHaveAttribute("data-note-tool", "zone");
       return;
     default: {
@@ -444,6 +450,88 @@ interface ChipPlacement {
   readonly pointerEvents: string;
 }
 
+interface MenuPlacement {
+  readonly listOnScreen: boolean;
+  readonly noSidewaysScroll: boolean;
+  readonly lastInList: boolean;
+  readonly spilling: ReadonlyArray<string | null>;
+}
+
+const MENU_IN_VIEW: MenuPlacement = {
+  listOnScreen: true,
+  noSidewaysScroll: true,
+  lastInList: true,
+  spilling: [],
+};
+
+function menuPlacement(list: Element): MenuPlacement {
+  const items = [...list.querySelectorAll('[role^="menuitem"]')];
+  const last = items.at(-1);
+  last?.scrollIntoView({ block: "nearest" });
+  const box = list.getBoundingClientRect();
+  const end = last?.getBoundingClientRect();
+  const spilling = items.flatMap((item) => {
+    const row = item.getBoundingClientRect();
+    const label = item.querySelector(".menu-item-label");
+    const parts = [label, item.querySelector(".menu-item-keys")].flatMap((part) =>
+      part === null ? [] : [part.getBoundingClientRect()],
+    );
+    const fits = parts.every(
+      (part) =>
+        part.left >= row.left &&
+        part.right <= row.right &&
+        part.top >= row.top &&
+        part.bottom <= row.bottom,
+    );
+    return label !== null && fits ? [] : [item.getAttribute("data-action")];
+  });
+  return {
+    listOnScreen:
+      box.left >= 0 &&
+      box.right <= window.innerWidth &&
+      box.top >= 0 &&
+      box.bottom <= window.innerHeight,
+    noSidewaysScroll: list.scrollWidth <= list.clientWidth,
+    lastInList: end !== undefined && end.top >= box.top && end.bottom <= box.bottom,
+    spilling,
+  };
+}
+
+function withoutAnchorPositioning(): void {
+  const anchoredProperty =
+    /^(anchor-|position-anchor|position-try|position-area|position-visibility)/u;
+  const strip = (parent: CSSStyleSheet | CSSGroupingRule): void => {
+    for (let index = parent.cssRules.length - 1; index >= 0; index--) {
+      const rule = parent.cssRules[index];
+      if (rule instanceof CSSSupportsRule && rule.conditionText.startsWith("not (anchor-name")) {
+        const inner = [...rule.cssRules].map((child) => child.cssText);
+        parent.deleteRule(index);
+        inner.forEach((text, offset) => parent.insertRule(text, index + offset));
+        continue;
+      }
+      if (rule instanceof CSSStyleRule) {
+        for (let at = rule.style.length - 1; at >= 0; at--) {
+          const name = rule.style.item(at);
+          if (
+            anchoredProperty.test(name) ||
+            rule.style.getPropertyValue(name).includes("anchor(")
+          ) {
+            rule.style.removeProperty(name);
+          }
+        }
+      }
+      if (rule instanceof CSSGroupingRule) strip(rule);
+    }
+  };
+  for (const sheet of document.styleSheets) strip(sheet);
+}
+
+function overItsButton(list: Element): boolean {
+  const button = list.closest(".menu")?.querySelector(".menu-button")?.getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  return button !== undefined && box.left < button.right && box.right > button.left;
+}
+
 async function expectChipOnScreen(page: Page, viewport: Viewport): Promise<void> {
   const chip = page.locator(".placement-chip");
   await expect(chip).toBeVisible();
@@ -640,6 +728,46 @@ for (const pointer of POINTERS) {
         });
       }
 
+      test("the open File, Annotate and Zoom menus each stay on screen without scrolling sideways, each label and key hint stays inside its row, and each last item scrolls into view inside its list", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        const placements: Record<string, MenuPlacement> = {};
+        for (const [name, trigger] of [
+          ["File", page.locator(".menubar .menu-button", { hasText: "File" })],
+          ["Annotate", page.getByRole("button", { name: "Annotate", exact: true })],
+          ["Zoom", page.getByRole("button", { name: "Zoom", exact: true })],
+        ] as const) {
+          await trigger.click();
+          placements[name] = await page.locator(".menu-list").evaluate(menuPlacement);
+          await page.keyboard.press("Escape");
+        }
+        expect(placements).toEqual({
+          File: MENU_IN_VIEW,
+          Annotate: MENU_IN_VIEW,
+          Zoom: MENU_IN_VIEW,
+        });
+      });
+
+      test("without CSS anchor positioning, the open Annotate and Zoom menus each sit over their button's span and stay on screen, each label and key hint inside its row", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        await page.evaluate(withoutAnchorPositioning);
+        const placements: Record<string, MenuPlacement & { readonly overButton: boolean }> = {};
+        for (const name of ["Annotate", "Zoom"] as const) {
+          await page.getByRole("button", { name, exact: true }).click();
+          const list = page.locator(".toolstrip .menu-list");
+          placements[name] = {
+            ...(await list.evaluate(menuPlacement)),
+            overButton: await list.evaluate(overItsButton),
+          };
+          await page.keyboard.press("Escape");
+        }
+        const inView = { ...MENU_IN_VIEW, overButton: true };
+        expect(placements).toEqual({ Annotate: inView, Zoom: inView });
+      });
+
       test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {
@@ -685,6 +813,24 @@ for (const pointer of POINTERS) {
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(key).toBeVisible();
+        await expectOverlaysApart(page, viewport);
+      });
+
+      test("the track height key and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+        page,
+      }) => {
+        const editor = await EditorPage.open(page);
+        for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+        await page.keyboard.press("p");
+        await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+        await editor.choose(TRACK_ITEM);
+        for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
+        await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
+        await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+        await page.locator(".canvas-key summary").click();
+        await expect(page.locator(".scale-bar")).toBeVisible();
+        await expect(page.locator(".height-key")).toBeVisible();
+        await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
         await expectOverlaysApart(page, viewport);
       });
 

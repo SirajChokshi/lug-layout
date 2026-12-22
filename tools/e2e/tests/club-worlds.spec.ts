@@ -1,10 +1,4 @@
-import {
-  expect,
-  test,
-  type Browser,
-  type BrowserContextOptions,
-  type Page,
-} from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -15,6 +9,8 @@ import { blockPools, modulePair, type ModulePair } from "../src/held-out/generat
 import { poolCandidates } from "../src/held-out/pool-candidates.ts";
 import {
   EditorPage,
+  chooseFromFileMenu,
+  newWorldFromFileMenu,
   TRACK_ITEM,
   nearestLattice,
   pinnedLdrawFetch,
@@ -157,11 +153,6 @@ function contextOptions(
   };
 }
 
-async function openWorldMenu(page: Page): Promise<void> {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-}
-
 async function atHome(
   browser: Browser,
   options: BrowserContextOptions,
@@ -172,16 +163,12 @@ async function atHome(
   const page = await context.newPage();
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await openWorldMenu(page);
-  await page.getByLabel("New world name").fill(name);
-  await page.locator(".world-new button[type=submit]").click();
-  await expect(page.locator(".world-glance strong")).toHaveText(name);
+  await newWorldFromFileMenu(page, name);
   await startEmpty(page);
   await build(editor);
   await editor.saved();
-  await openWorldMenu(page);
   const download = page.waitForEvent("download", { timeout: DOWNLOAD_TIMEOUT_MS });
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  await chooseFromFileMenu(page, "export-world");
   const file = out(`members/${(await download).suggestedFilename()}`);
   await (await download).saveAs(file);
   await page.screenshot({ path: out(`members/${name}.png`) });
