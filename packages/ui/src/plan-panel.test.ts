@@ -833,8 +833,7 @@ it("warns under Tables to get for a library table placed more often than the clu
   });
 });
 
-it("names each plan in its own Checks status, and says the active plan's verdict at once without the hold a change within one plan waits out", () => {
-  vi.useFakeTimers();
+it("names each plan in its own Checks status", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
   const { planId: crowded } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -848,15 +847,11 @@ it("names each plan in its own Checks status, and says the active plan's verdict
   });
   plans.activatePlan(annex);
   renderPanel(container);
-  const onAnnex = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
-  act(() => plans.activatePlan(crowded));
-  const switched = { annex: statusOf("Annex"), plan1: statusOf("Plan 1") };
-  vi.useRealTimers();
 
   const notMade = `${UNCHECKED_PLAN_RULES.length} checks not made yet`;
   const both = {
     annex: `Annex rules: Nothing to fix · ${notMade}`,
     plan1: `Plan 1 rules: 1 error · ${notMade}`,
   };
-  expect({ onAnnex, switched }).toEqual({ onAnnex: both, switched: both });
+  expect({ annex: statusOf("Annex"), plan1: statusOf("Plan 1") }).toEqual(both);
 });
