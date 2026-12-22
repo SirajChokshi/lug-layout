@@ -2987,7 +2987,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           endStart: graph.endStart,
           endPartner: graph.endPartner,
           endPlacement: graph.endPlacement,
-          straight: Array.from({ length: this.layout.count }, (_, at) => this.straightLineOf(at)),
+          straight: Array.from({ length: graph.placementCount }, (_, at) =>
+            at < this.layout.count ? this.straightLineOf(at) : null,
+          ),
         },
         placement,
       );
