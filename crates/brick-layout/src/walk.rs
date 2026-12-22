@@ -8,6 +8,7 @@ use crate::check::{
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError};
+use crate::side_flush::SideFlush;
 use crate::solver::{Candidates, ProposalProgress, SnapWindow, SolverError, StudTops, Votes};
 use crate::sparse::WalkProgress;
 use crate::turn::QuarterTurn;
@@ -399,6 +400,7 @@ struct Flight {
     cover_attempt: u32,
     stage: Stage,
     covering: bool,
+    besides: bool,
     cover_revision: u32,
     cover_restarts: u32,
     phase: Phase,
@@ -655,6 +657,7 @@ pub struct Walker {
     level_poses: Vec<LatticePose>,
     bridged: Vec<u32>,
     lift: StudTopLift,
+    sides: SideFlush,
     flight: Option<Flight>,
 }
 
@@ -679,6 +682,7 @@ impl Default for Walker {
             level_poses: Vec::new(),
             bridged: Vec::new(),
             lift: StudTopLift::default(),
+            sides: SideFlush::default(),
             flight: None,
         }
     }
@@ -745,6 +749,11 @@ impl Walker {
             cover_attempt: 0,
             stage: Stage::Held,
             covering: false,
+            besides: window.radius > 0.0
+                && window.first_turn == 0
+                && window.pose.y_plates == aim.table_y_plates
+                && checked.accepted
+                && checked.footing == Footing::Table,
             cover_revision: 0,
             cover_restarts: 0,
             phase: Phase::Cover,
@@ -773,7 +782,7 @@ impl Walker {
                 chosen: None,
             });
         }
-        let chosen = self.finish_walk(worlds, &flight)?;
+        let chosen = self.finish_walk(worlds, checker, &flight)?;
         self.flight = None;
         Ok(Advanced {
             step: Step::Settled,
@@ -1099,6 +1108,50 @@ impl Walker {
         Ok(true)
     }
 
+    fn flush_beside(
+        &mut self,
+        worlds: &mut CheckWorlds<'_>,
+        checker: &mut Checker,
+        aim: &Aim,
+    ) -> Result<Option<Chosen>, WalkError> {
+        let window = aim.window;
+        let volumes = worlds.bodies.body_volumes(aim.body)?;
+        let (world, held, exemptions) = worlds
+            .bodies
+            .split_held(volumes, volume_pose(window.pose))?;
+        exemptions.moving = aim.moving;
+        self.sides.rank(
+            &world.index,
+            held,
+            exemptions,
+            window.cells,
+            window.radius * window.radius,
+        );
+        for k in 0..self.sides.ranked.len() {
+            let flush = self.sides.ranked[k];
+            let pose = LatticePose::new(
+                window.pose.x + flush.dx,
+                window.pose.z + flush.dz,
+                window.pose.y_plates,
+                window.pose.turn,
+            );
+            let checked = self.check_at(worlds, checker, aim, pose, CheckOp::Verdict)?;
+            if !checked.accepted || checked.footing != Footing::Table {
+                continue;
+            }
+            if flush.dx == 0 && flush.dz == 0 {
+                return Ok(None);
+            }
+            return Ok(Some(Chosen {
+                pose,
+                votes: 0,
+                footing: checked.footing,
+                footed_by: checked.footed_by,
+            }));
+        }
+        Ok(None)
+    }
+
     fn check_at(
         &self,
         worlds: &mut CheckWorlds<'_>,
@@ -1233,8 +1286,14 @@ impl Walker {
     fn finish_walk(
         &mut self,
         worlds: &mut CheckWorlds<'_>,
+        checker: &mut Checker,
         flight: &Flight,
     ) -> Result<Option<Chosen>, WalkError> {
+        if !flight.resting.found && flight.besides {
+            if let Some(flush) = self.flush_beside(worlds, checker, &flight.aim)? {
+                return Ok(Some(flush));
+            }
+        }
         let chosen = if flight.resting.found {
             flight.resting
         } else {

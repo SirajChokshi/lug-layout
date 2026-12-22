@@ -162,6 +162,30 @@ impl PosedCells {
         self.sixteenths_up = local.sixteenths_up + y_ldu * SIXTEENTHS_PER_LDU;
     }
 
+    pub fn cell_boxes(&self, cell: usize, mut visit: impl FnMut(CellBox)) {
+        let (x, z) = (
+            self.cell_x[cell] * CELL_SIXTEENTHS,
+            self.cell_z[cell] * CELL_SIXTEENTHS,
+        );
+        let parts = self.parts.range(self.parts_at[cell]);
+        if parts.is_empty() {
+            visit(CellBox {
+                plan: [x, z, x + CELL_SIXTEENTHS, z + CELL_SIXTEENTHS],
+                bottom: self.bottom_ldu[cell] * SIXTEENTHS_PER_LDU,
+                top: self.top_ldu[cell] * SIXTEENTHS_PER_LDU,
+            });
+            return;
+        }
+        for h in parts {
+            let b = turned_cell_box(self.parts.cell_box[h], self.turn);
+            visit(CellBox {
+                plan: [x + b[0], z + b[1], x + b[2], z + b[3]],
+                bottom: self.parts.height_box[h][0] + self.sixteenths_up,
+                top: self.parts.height_box[h][1] + self.sixteenths_up,
+            });
+        }
+    }
+
     pub fn slab_under(&mut self, cell_x: i32, cell_z: i32, bottom_ldu: i32) {
         self.cell_x = vec![cell_x];
         self.cell_z = vec![cell_z];
@@ -259,6 +283,13 @@ impl FootprintGrid {
             sixteenths_up: world.sixteenths_up - y_ldu * SIXTEENTHS_PER_LDU,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellBox {
+    pub plan: [i32; 4],
+    pub bottom: i32,
+    pub top: i32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -994,6 +1025,45 @@ impl VolumeIndex {
                 visit(PartVisit::Pair(pair.held_instance, pair.placed_instance));
                 false
             });
+        }
+    }
+
+    pub fn cell_boxes_at(&self, cell_x: i32, cell_z: i32, mut visit: impl FnMut(i32, CellBox)) {
+        let (x, z) = (cell_x * CELL_SIXTEENTHS, cell_z * CELL_SIXTEENTHS);
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k)) = self.cell_of(row, cell_x, cell_z) else {
+                continue;
+            };
+            let (grid_bottom, grid_top) = (grid.bottom_ldu[k], grid.top_ldu[k]);
+            if grid_top <= grid_bottom {
+                continue;
+            }
+            let owner = self.rows[row].owner;
+            let y = self.rows[row].y_ldu;
+            let placed_up = grid.sixteenths_up + y * SIXTEENTHS_PER_LDU;
+            let parts = grid.parts.range(grid.parts_at[k]);
+            if parts.is_empty() {
+                visit(
+                    owner,
+                    CellBox {
+                        plan: [x, z, x + CELL_SIXTEENTHS, z + CELL_SIXTEENTHS],
+                        bottom: (grid_bottom + y) * SIXTEENTHS_PER_LDU,
+                        top: (grid_top + y) * SIXTEENTHS_PER_LDU,
+                    },
+                );
+                continue;
+            }
+            for p in parts {
+                let b = turned_cell_box(grid.parts.cell_box[p], grid.turn);
+                visit(
+                    owner,
+                    CellBox {
+                        plan: [x + b[0], z + b[1], x + b[2], z + b[3]],
+                        bottom: grid.parts.height_box[p][0] + placed_up,
+                        top: grid.parts.height_box[p][1] + placed_up,
+                    },
+                );
+            }
         }
     }
 
