@@ -10,6 +10,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
   followSwitchHover,
   hoverLever,
+  pointerCovered,
   pointerSeen,
   pointerX,
   pointerY,
@@ -29,6 +30,8 @@ const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
 const PAIRED_RADIUS_PX = 17;
 const STEM_HIT_RADIUS_PX = 4;
+const CALLOUT_WIDTH_PX = 220;
+const CALLOUT_HALF_HEIGHT_PX = 10;
 
 interface LayerBox {
   left: number;
@@ -83,18 +86,54 @@ function placeLevers(
     const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
     const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
     lever.translate.setTranslate(x, y);
-    if (seen && onLever(hitX - x, hitY - y, box.hitRadius)) hovered = switches[i]?.index ?? i;
+    if (seen && !pointerCovered() && onLever(hitX - x, hitY - y, box.hitRadius, switches[i]))
+      hovered = switches[i]?.index ?? i;
   }
   hoverLever(hovered);
 }
 
-function onLever(dx: number, dy: number, hitRadius: number): boolean {
-  const radius = hitRadius * hitRadius;
+function nearSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  r: number,
+): boolean {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len = vx * vx + vy * vy;
+  const t = len === 0 ? 0 : Math.min(1, Math.max(0, ((px - ax) * vx + (py - ay) * vy) / len));
+  const ox = px - (ax + t * vx);
+  const oy = py - (ay + t * vy);
+  return ox * ox + oy * oy <= r * r;
+}
+
+function onLever(
+  dx: number,
+  dy: number,
+  hitRadius: number,
+  view: PlaySwitchView | undefined,
+): boolean {
   const head = dy + LEVER_RISE_PX;
-  if (dx * dx + head * head <= radius) return true;
-  const along = Math.min(0, Math.max(-LEVER_RISE_PX, dy));
-  const off = dy - along;
-  return dx * dx + off * off <= STEM_HIT_RADIUS_PX * STEM_HIT_RADIUS_PX;
+  const reach = view?.lockedBy != null ? Math.max(hitRadius, LEVER_LOCK_RADIUS_PX) : hitRadius;
+  if (dx * dx + head * head <= reach * reach) return true;
+  if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
+  const tilt = ((view?.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
+  const knobX = LEVER_ARM_PX * Math.sin(tilt);
+  const knobY = -LEVER_RISE_PX - LEVER_ARM_PX * Math.cos(tilt);
+  if (nearSegment(dx, dy, 0, -LEVER_RISE_PX, knobX, knobY, LEVER_KNOB_RADIUS_PX + 2)) return true;
+  if (view?.refused && view.lockedBy != null) {
+    const calloutY = Math.abs(head);
+    if (
+      dx >= CALLOUT_GAP_PX &&
+      dx <= CALLOUT_GAP_PX + CALLOUT_WIDTH_PX &&
+      calloutY <= CALLOUT_HALF_HEIGHT_PX
+    )
+      return true;
+  }
+  return false;
 }
 
 function setText(view: PlaySwitchView): string {

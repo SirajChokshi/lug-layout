@@ -40,12 +40,22 @@ export function forgetPointedSwitch(): void {
 let hovering = false;
 let hoverX = 0;
 let hoverY = 0;
+let covered = false;
+
+function coverFrom(target: EventTarget | null): void {
+  if (!(target instanceof Element)) {
+    covered = false;
+    return;
+  }
+  covered = target.closest(".switch-levers") === null && target.id !== "layout";
+}
 
 function trackPointer(event: MouseEvent): void {
   const moved = !hovering || event.clientX !== hoverX || event.clientY !== hoverY;
   hovering = !("pointerType" in event && event.pointerType === "touch");
   hoverX = event.clientX;
   hoverY = event.clientY;
+  coverFrom(event.target);
   const target = event.target instanceof Element ? event.target : null;
   const button = hovering ? target?.closest(".play-switch") : null;
   const index = Number(button?.getAttribute("data-switch"));
@@ -67,12 +77,18 @@ if (typeof document !== "undefined") {
 
 export function followSwitchHover(): () => void {
   if (hovering) {
-    const button = document.elementFromPoint(hoverX, hoverY)?.closest(".play-switch");
+    const under = document.elementFromPoint(hoverX, hoverY);
+    coverFrom(under);
+    const button = under?.closest(".play-switch");
     const index = Number(button?.getAttribute("data-switch"));
     consoleHover = button && Number.isInteger(index) ? index : null;
     settleHover(false);
   }
   return forgetPointedSwitch;
+}
+
+export function pointerCovered(): boolean {
+  return covered;
 }
 
 export function pointerSeen(): boolean {
