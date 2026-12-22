@@ -6022,8 +6022,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
-    const refId = this.catalog.itemIds().indexOf(set);
-    if (refId < 0) return { kind: "refused", reason: `${set} isn't in the catalog` };
+    const refId = this.catalog.itemRefId(set);
+    if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
     if (typeof file === "string") return { kind: "refused", reason: file };
     const assembly = this.catalog.assembly(file.whole);

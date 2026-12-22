@@ -47,7 +47,7 @@ export function AssemblyRow({
         disabled={readOnly || placement.pending !== null}
         aria-busy={pending}
         aria-pressed={held}
-        title={`Download ${assembly.setLabel} and place its ${assembly.title}`}
+        title={`Place ${assembly.title} from ${assembly.setLabel}`}
         onClick={() => void placer.place(assembly)}
       >
         <span className="palette-result-title">{assembly.title}</span>
