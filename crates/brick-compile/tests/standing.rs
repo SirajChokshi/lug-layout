@@ -1267,6 +1267,7 @@ fn tiles_legs_and_torsos_of_a_users_file_stand_on_every_anti_stud_at_their_under
         ("3817b.dat", 1),
         ("3815c01.dat", 2),
         ("973.dat", 2),
+        ("4070.dat", 1),
     ] {
         for colour in [7, FILE_CLEAR] {
             let text = format!(
