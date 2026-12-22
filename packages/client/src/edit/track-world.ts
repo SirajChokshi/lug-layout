@@ -75,6 +75,7 @@ import type {
   CarriedTrackParts,
   LayerVisibility,
   PlacedModels,
+  LevelHold,
   PlacedModel,
   PlanPose,
   RebuildReport,
@@ -229,6 +230,7 @@ export interface ITrackWorld extends PlanTrackSource {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds?: LevelHold | null,
   ): boolean;
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
@@ -378,8 +380,7 @@ export class TrackWorld implements ITrackWorld {
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
-      if (!lines) return;
-      this.plan.setPartLines(index, lines);
+      if (lines) this.plan.setPartLines(index, lines);
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
     });
@@ -724,6 +725,7 @@ export class TrackWorld implements ITrackWorld {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds: LevelHold | null = null,
   ): boolean {
     const drawing = this.track;
     const range = this.heldRanges.get(model);
@@ -731,6 +733,7 @@ export class TrackWorld implements ITrackWorld {
     const laid = drawing.pieceCount;
     let found = false;
     for (let k = range[0]; k < range[1]; k++) {
+      if (holds !== null && !holds(drawing.pieceBottom(laid + k))) continue;
       if (drawing.aimedSurfaceHit(laid + k, ray, groundX, groundZ, out, found)) found = true;
     }
     return found;

@@ -67,6 +67,8 @@ function identifiedEdge(ldu: number): number {
   return Math.abs(sixteenths - whole) <= IDENTIFIED_SIXTEENTHS ? whole / SIXTEENTHS_PER_LDU : ldu;
 }
 
+export type LevelHold = (bottomLdu: number) => boolean;
+
 export interface PlacedModel {
   readonly id: number;
   readonly order: number;
@@ -84,7 +86,8 @@ export interface PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
   meetings: Float64Array;
-  rayHit(ray: Float64Array): number;
+  rayHit(ray: Float64Array, holds?: LevelHold | null): number;
+  onLevel(holds: LevelHold): boolean;
   rayHitPart(ray: Float64Array): number;
   rayHitRange(ray: Float64Array, out: Float64Array): void;
   aimedTop(
@@ -92,6 +95,7 @@ export interface PlacedModel {
     ground: Float64Array,
     out: Float64Array,
     without?: ReadonlySet<number>,
+    holds?: LevelHold | null,
   ): boolean;
   worldPartBoxes(): Float64Array;
   meetsInPlan(box: WorldBox): boolean;
@@ -1100,9 +1104,18 @@ class PlacedEntry implements PlacedModel {
     };
   }
 
-  rayHit(ray: Float64Array): number {
-    this.rayHitRange(ray, firstBoxHit);
+  rayHit(ray: Float64Array, holds: LevelHold | null = null): number {
+    this.nearestPartOnRay(ray, firstBoxHit, holds);
     return firstBoxHit[0] ?? Number.POSITIVE_INFINITY;
+  }
+
+  onLevel(holds: LevelHold): boolean {
+    const boxes = this.placeable.partBoxes;
+    if (boxes.length === 0) return holds(this.yLdu);
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (holds(this.yLdu + (boxes[b + 1] ?? 0))) return true;
+    }
+    return false;
   }
 
   rayHitPart(ray: Float64Array): number {
@@ -1113,7 +1126,11 @@ class PlacedEntry implements PlacedModel {
     this.nearestPartOnRay(ray, out);
   }
 
-  private nearestPartOnRay(ray: Float64Array, out: Float64Array): number {
+  private nearestPartOnRay(
+    ray: Float64Array,
+    out: Float64Array,
+    holds: LevelHold | null = null,
+  ): number {
     out[0] = Number.POSITIVE_INFINITY;
     out[1] = Number.POSITIVE_INFINITY;
     const box = this.box;
@@ -1128,6 +1145,7 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;
@@ -1162,6 +1180,7 @@ class PlacedEntry implements PlacedModel {
     ground: Float64Array,
     out: Float64Array,
     without: ReadonlySet<number> = NO_INSTANCES,
+    holds: LevelHold | null = null,
   ): boolean {
     const box = this.box;
     const bounds = rayBounds;
@@ -1179,6 +1198,7 @@ class PlacedEntry implements PlacedModel {
     let found = false;
     for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
       if (without.has(instance)) continue;
+      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;

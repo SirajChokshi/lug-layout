@@ -466,6 +466,7 @@ import {
   type PlacedModel,
   type RebuildReport,
   type StudTotals,
+  type LevelHold,
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
@@ -596,6 +597,7 @@ import {
   NOTE_EDIT_SESSION,
   OUTCOMES,
   PLAN_SERVICE,
+  PLAN_TRACK_HEIGHTS,
   TABLE_GROUND,
   VIEW_PREFERENCES_STORE,
 } from "../tokens.ts";
@@ -628,6 +630,7 @@ import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import type { IPlanTrackHeights } from "./plan-track-heights.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
@@ -3291,6 +3294,7 @@ function worldBoxOf(posed: Float64Array): WorldBox {
   return { minX, minY, minZ, maxX, maxY, maxZ };
 }
 const NO_LABELS: ReadonlyArray<LabelView> = [];
+const HEIGHT_LABEL_PREFIX = "height:";
 
 interface ReachBox {
   minX: number;
@@ -4170,6 +4174,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(TRACK_PATH_SELECTION) private readonly trackPaths: ITrackPathSelection,
     @inject(EVENT_DETAILS) private readonly events: IEventDetails,
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
+    @inject(PLAN_TRACK_HEIGHTS) private readonly levels: IPlanTrackHeights,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(VIEW_PREFERENCES_STORE) private readonly viewPreferences: IViewPreferencesStore,
@@ -4190,6 +4195,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
+    this.levels.modelLevelsFrom(() => this.raisedModelLevels());
+    this.levels.onChosen(() => this.levelChosen());
     this.placed.listen(this.kernelRoads);
     this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
@@ -4390,17 +4397,63 @@ export class Editor implements IEditor, IEditedWorld {
     return this.surfaceAt(this.pointerNdcX, this.pointerNdcY, out);
   }
 
+  private readonly holdsLevel: LevelHold = (bottomLdu) => this.levels.holds(bottomLdu);
+  private levelVersion = -1;
+  private levelOrigins: ReadonlyArray<number> = [];
+
+  private labelsOnLevel(labels: ReadonlyArray<LabelView>): ReadonlyArray<LabelView> {
+    const holds = this.levelHold();
+    if (holds === null) return labels;
+    return labels.filter((label) => {
+      if (!label.id.startsWith(HEIGHT_LABEL_PREFIX)) return true;
+      const plates = Number(label.id.slice(HEIGHT_LABEL_PREFIX.length).split(":")[0]);
+      return holds(plates * PLATE_LDU);
+    });
+  }
+
+  private levelHold(): LevelHold | null {
+    return this.levels.levels()?.chosen == null ? null : this.holdsLevel;
+  }
+
+  private raisedModelLevels(): ReadonlyArray<number> {
+    const version = this.placed.version;
+    if (version === this.levelVersion) return this.levelOrigins;
+    this.levelVersion = version;
+    const origins = new Set<number>();
+    for (const model of this.placed.models()) {
+      if (model.handle.yPlates > 0) origins.add(model.handle.yPlates);
+    }
+    this.levelOrigins = [...origins].toSorted((a, b) => a - b);
+    return this.levelOrigins;
+  }
+
+  private levelChosen(): void {
+    this.hoverStale = true;
+    const kept = this.selection.members.filter((member) => this.selectable(member));
+    if (kept.length !== this.selection.members.length) this.select(kept);
+    else this.showHoverPick();
+    this.update({ labels: this.labelsOf(this.state) });
+  }
+
+  private trainOnLevel(handle: ConsistHandle): boolean {
+    const holds = this.levelHold();
+    if (holds === null) return true;
+    const box = this.railYard.box(handle);
+    return box === null || holds(box.minY);
+  }
+
   private nearestSurface(ray: Float64Array): number {
     const layers = this.layers.table();
     const models = this.placed.models();
+    const holds = this.levelHold();
     let nearest = Number.POSITIVE_INFINITY;
     for (let i = 0; i < models.length; i++) {
       const model = models[i];
       if (!model || layers.isHidden(model.handle.layer)) continue;
-      nearest = Math.min(nearest, model.rayHit(ray));
+      nearest = Math.min(nearest, model.rayHit(ray, holds));
     }
     if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
-    if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit)) {
+    if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit, holds)) {
       nearest = Math.min(nearest, this.pieceHit.distance);
     }
     return Math.min(nearest, this.ground.topHit(ray));
@@ -4415,7 +4468,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { selection } = state;
     const track = this.trackWorld.drawing();
     const drawn = state.mode === "track" ? track : null;
-    const heights = drawn ? drawn.heightLabels() : NO_LABELS;
+    const heights = drawn ? this.labelsOnLevel(drawn.heightLabels()) : NO_LABELS;
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     const { unloaded } = state;
@@ -8053,14 +8106,15 @@ export class Editor implements IEditor, IEditedWorld {
     best[0] = Number.POSITIVE_INFINITY;
     best[1] = Number.NaN;
     best[2] = Number.NaN;
+    const holds = this.levelHold();
     for (const model of this.placed.models()) {
       if (skip.has(model)) continue;
       const exact = this.trackWorld.exactLayerParts(model);
-      if (model.aimedTop(ray, ground, this.surface, exact)) {
+      if (model.aimedTop(ray, ground, this.surface, exact, holds)) {
         keepNearerAim(this.surface, best);
       }
       if (exact.size === 0) continue;
-      if (this.trackWorld.aimedLayerTop(model, ray, groundX, groundZ, this.surface)) {
+      if (this.trackWorld.aimedLayerTop(model, ray, groundX, groundZ, this.surface, holds)) {
         keepNearerAim(this.surface, best);
       }
     }
@@ -8069,8 +8123,10 @@ export class Editor implements IEditor, IEditedWorld {
     const onTopFace = best[2] === ON_TOP_FACE;
     this.topFaceShift[0] = onTopFace ? (ray[0] ?? 0) + (ray[3] ?? 0) * nearest - groundX : 0;
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
-    if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
+    const chosen = this.levels.levels()?.chosen ?? null;
+    const floor = chosen ?? RESTS_ON_TABLE_Y_PLATES;
+    if (!Number.isFinite(top)) return floor;
+    return Math.max(floor, Math.floor(top / PLATE_LDU));
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
@@ -9713,6 +9769,7 @@ export class Editor implements IEditor, IEditedWorld {
     const layers = this.layers.table();
     const filter = this.state.selectionFilter;
     const models = this.placed.models();
+    const holds = this.levelHold();
     let best: PlacedModel | null = null;
     let bestT = Number.POSITIVE_INFINITY;
     for (let i = 0; i < models.length; i++) {
@@ -9720,20 +9777,23 @@ export class Editor implements IEditor, IEditedWorld {
       if (!model) continue;
       const layer = model.handle.layer;
       if (layers.isHidden(layer) || !filterTakes(filter, "model", layer)) continue;
-      const t = model.rayHit(ray);
+      const t = model.rayHit(ray, holds);
       if (t < bestT) {
         bestT = t;
         best = model;
       }
     }
     const trainHit = this.trainHit;
-    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit);
+    const train =
+      filterTakes(filter, "train", null) &&
+      this.railYard.pick(ray, trainHit) &&
+      (trainHit.handle === null || this.trainOnLevel(trainHit.handle));
     const pieceHit = this.pieceHit;
     const drawing = this.trackWorld.drawing();
     const track =
       filter.kinds !== "models" &&
       drawing !== null &&
-      drawing.pieceOnRay(ray, layers, pieceHit) &&
+      drawing.pieceOnRay(ray, layers, pieceHit, holds) &&
       filterTakes(filter, "track", drawing.pieceLayer(pieceHit.placement));
     const trainT = train ? trainHit.t : Number.POSITIVE_INFINITY;
     const trackT = track ? pieceHit.distance : Number.POSITIVE_INFINITY;
@@ -10394,7 +10454,9 @@ export class Editor implements IEditor, IEditedWorld {
   private selectableModel(model: PlacedModel): boolean {
     const table = this.layers.table();
     const layer = model.handle.layer;
-    return !table.isHidden(layer) && !table.isLocked(layer);
+    if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    const holds = this.levelHold();
+    return holds === null || model.onLevel(holds);
   }
 
   private selectablePiece(placement: number): boolean {
@@ -10402,7 +10464,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (!track) return false;
     const table = this.layers.table();
     const layer = track.pieceLayer(placement);
-    return !table.isHidden(layer) && !table.isLocked(layer);
+    if (table.isHidden(layer) || table.isLocked(layer)) return false;
+    const holds = this.levelHold();
+    return holds === null || holds(track.pieceBottom(placement));
   }
 
   private selectable(member: SelectionMember): boolean {
@@ -10414,7 +10478,7 @@ export class Editor implements IEditor, IEditedWorld {
         return this.selectablePiece(member.placement);
       case "train":
       case "vehicle":
-        return true;
+        return this.trainOnLevel(member.train);
       default: {
         const unhandled: never = member;
         throw new Error(`unhandled selection member ${String(unhandled)}`);

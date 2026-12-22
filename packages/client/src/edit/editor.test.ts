@@ -38519,6 +38519,7 @@ it("draws drags in flight, a held piece and the height readout at a drawing heig
 const VIADUCT_PLATES = 8;
 const VIADUCT_RAMP_PLATES = 2;
 const MODULE_Z = 64 * STUD;
+const MODULE_DECK_PLATES = 12;
 
 async function viaductAndModule() {
   const plan = new RecordingPlanScene();
@@ -38558,6 +38559,54 @@ it("gives the 2D plan every level raised track stands at, laid ramps and decks a
     rows: [{ text: "4 plates (12.8 mm)" }, { text: "8 plates (25.6 mm)" }],
     rampFoot: expect.anything(),
   });
+}, 180_000);
+
+it("lets a level filter in the 2D plan pick the track under a user's own viaduct module, keeps other levels out of a selection, and puts every level back when all levels show", async () => {
+  const { editor, backend, container, frame } = await viaductAndModule();
+  editor.chooseItem(null);
+  const place = placer(editor, backend);
+  await place(await milsModule(editor, MY_VIADUCT_MODULE), 0, -MODULE_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(-VIADUCT_PLATES);
+  dragTrack(editor, backend, [0, -MODULE_Z - 24 * STUD], [0, -MODULE_Z + 24 * STUD]);
+  editor.chooseItem(null);
+  const heights = container.get(PLAN_TRACK_HEIGHTS);
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(heights.levels()).not.toBeNull();
+  });
+  const chosenAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    if (!primary) return null;
+    return { kind: primary.kind, bottom: Math.round(primary.box.minY / PLATE_LDU) };
+  };
+  const underModule = () => chosenAt(0, -MODULE_Z);
+  const selectedTops = () => {
+    editor.selectAll();
+    return (editor.snapshot().selection?.members ?? []).map((member) =>
+      Math.round(member.box.maxY / PLATE_LDU),
+    );
+  };
+  const offered = heights.levels()?.rows.map((row) => row.plates);
+  const unfiltered = underModule();
+  heights.choose(0);
+  const onTable = underModule();
+  heights.choose(MODULE_DECK_PLATES);
+  const onDeck = underModule();
+  const onDeckAll = selectedTops();
+  heights.choose(null);
+  const restored = underModule();
+
+  expect(offered).toEqual([0, 4, VIADUCT_PLATES, MODULE_DECK_PLATES]);
+  expect(unfiltered?.kind).toBe("model");
+  expect(onTable).toEqual({ kind: "track", bottom: 0 });
+  expect(onDeck).toEqual(unfiltered);
+  expect(onDeckAll.length).toBeGreaterThan(0);
+  expect(Math.min(...onDeckAll)).toBeGreaterThan(MODULE_DECK_PLATES);
+  expect(restored).toEqual(unfiltered);
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;

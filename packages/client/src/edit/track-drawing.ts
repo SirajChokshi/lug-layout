@@ -244,7 +244,7 @@ import {
   type TrackSupport,
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
-import { rayRingLayerHit } from "./placed-chunks.ts";
+import { rayRingLayerHit, type LevelHold } from "./placed-chunks.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
   BandTable,
@@ -2301,6 +2301,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   hasStudSurface(catalogIndex: number): boolean {
     return this.surfaces.has(catalogIndex);
+  }
+
+  pieceBottom(placement: number): number {
+    const y = this.combined.yPlates(placement);
+    const rest = Math.min(y, y + this.combined.rise(placement)) * PLATE_LDU;
+    return this.spanBottom[placement] ?? rest;
   }
 
   aimedSurfaceHit(
@@ -6548,7 +6554,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const { member, to } of retags) this.layout.regroup(member, to);
   }
 
-  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">, out: TrackPieceHit): boolean {
+  pieceOnRay(
+    ray: Float64Array,
+    layers: Pick<LayerTable, "isHidden">,
+    out: TrackPieceHit,
+    holds: LevelHold | null = null,
+  ): boolean {
     const dy = ray[RAY_DIRECTION_Y] ?? 0;
     if (dy === 0) return false;
     const boxes = this.pieceBoxes;
@@ -6557,6 +6568,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let p = 0; p < this.layout.count; p++) {
       if (layers.isHidden(this.layout.layer(p))) continue;
+      if (holds !== null && !holds(this.pieceBottom(p))) continue;
       const top = boxes[p * PIECE_BOX_FLOATS + MAX_Y_IN_BOX] ?? 0;
       const distance = (top - (ray[RAY_ORIGIN_Y] ?? 0)) / dy;
       if (distance < 0 || distance >= bestDistance) continue;

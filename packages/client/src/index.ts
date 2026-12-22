@@ -620,6 +620,8 @@ export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export type {
   IPlanTrackHeights,
+  PlanLevelRow,
+  PlanLevelView,
   TrackHeightKeyView,
   TrackHeightRow,
   TrackHeightSwatch,

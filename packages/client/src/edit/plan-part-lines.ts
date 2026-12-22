@@ -1,4 +1,4 @@
-import type { PartShapeAsset } from "@brr/catalog";
+import { INHERIT_COLOR, type PartShapeAsset } from "@brr/catalog";
 import { placeSegments, pointOnSegment } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, planeHypot, zeta16ToStuds } from "@brr/math";
 import type { PlanPartLines, PlanSprite } from "@brr/render";
@@ -257,14 +257,19 @@ export interface PlanPartGlyph {
 }
 
 export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {
-  if (!part.glyph || !part.outline || part.producedColor === undefined) return null;
+  if (!part.glyph) return null;
   const decoded = decodePlanGlyph(part.glyph);
   if (!decoded.ok) {
     const reasons = decoded.issues.map((issue) => issue.message).join("; ");
     throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
   }
   return {
-    sprite: { glyph: decoded.value, inheritedColor: part.producedColor, shiftX: 0, shiftZ: 0 },
-    outline: outlineSegments(outerRings(part.outline)),
+    sprite: {
+      glyph: decoded.value,
+      inheritedColor: part.producedColor ?? INHERIT_COLOR,
+      shiftX: 0,
+      shiftZ: 0,
+    },
+    outline: part.outline ? outlineSegments(outerRings(part.outline)) : EMPTY,
   };
 }

@@ -143,6 +143,7 @@ import {
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
+import type { PlanPartMesh } from "./plan-level-parts.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
@@ -627,6 +628,10 @@ interface LevelGeometries {
 
 function emptyLevel(): LevelGeometries {
   return { parts: [], studs: [], studMeshes: [] };
+}
+
+function hasTriangles(geometry: BufferGeometry): boolean {
+  return (geometry.index?.count ?? 0) > 0;
 }
 
 function disposePart(part: PartGeometries | undefined): void {
@@ -1587,10 +1592,42 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
+    partMesh: (part) => this.planPartMesh(part),
+    levelBandChanged: () => {
+      this.showTrackEnds();
+      for (const record of this.vehicles.values()) this.orderVehicle(record);
+    },
     changed: () => {
       this.changed = true;
     },
   });
+  private readonly planPartMeshes: Array<{
+    readonly of: PartGeometries;
+    readonly mesh: PlanPartMesh;
+  }> = [];
+
+  private planPartMesh(part: number): PlanPartMesh | null {
+    const geometries = this.detailedLevel.parts[part];
+    if (!geometries) return null;
+    const known = this.planPartMeshes[part];
+    if (known?.of === geometries) return known.mesh;
+    const source = geometries.source;
+    const body = geometries.hasBodyRow
+      ? (geometries.studdedBody() ?? geometries.body)
+      : geometries.body;
+    const mesh: PlanPartMesh = {
+      body: body && hasTriangles(body) ? body : null,
+      fixed: geometries.fixed.map((fixed) => fixed.geometry).filter(hasTriangles),
+      minX: source.boundsMin[0],
+      minY: source.boundsMin[1],
+      minZ: source.boundsMin[2],
+      maxX: source.boundsMax[0],
+      maxY: source.boundsMax[1],
+      maxZ: source.boundsMax[2],
+    };
+    this.planPartMeshes[part] = { of: geometries, mesh };
+    return mesh;
+  }
 
   async init(config: SceneBackendConfig): Promise<BackendInfo> {
     const webGpu = config.api === "webgpu" ? await startWebGpu() : null;
@@ -2144,6 +2181,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       }
     }
     if (changed.size === 0) return;
+    this.plan.meshesChanged();
     for (const [key, record] of Array.from(this.chunks)) {
       if (!usesAnyShape(record.page.partRuns, changed)) continue;
       if (
@@ -2364,6 +2402,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.pitch = pitch;
     record.roll = roll;
     this.placeVehicle(record);
+    this.orderVehicle(record);
   }
 
   private placeVehicle(record: VehicleRecord): void {
@@ -2989,7 +3028,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (markers === this.trackEnds) return;
     this.changed = true;
     this.trackEnds = markers;
-    this.trackEndArrows.set(markers, this.renderOriginX, this.renderOriginZ);
+    this.showTrackEnds();
+  }
+
+  private showTrackEnds(): void {
+    const band = this.plan.levelBand();
+    const shown = band.active
+      ? this.trackEnds.filter((marker) => band.holds(marker.yLdu))
+      : this.trackEnds;
+    this.trackEndArrows.set(shown, this.renderOriginX, this.renderOriginZ);
+    this.changed = true;
   }
 
   private positionTrackEnds(): void {
@@ -4063,6 +4111,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private orderVehicle(record: VehicleRecord): void {
     const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    const band = this.plan.levelBand();
+    record.body.group.visible = !this.vehiclesInPlan || band.holds(record.y);
     record.group.traverse((object) => {
       if (object instanceof Mesh) object.renderOrder = order;
     });
