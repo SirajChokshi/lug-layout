@@ -1,9 +1,13 @@
 import {
   LAYER_NAME_MAX_LENGTH,
   type BuilderHoldings,
+  inventoryViews,
+  type IBomService,
   type IContributorRoster,
   type IEditor,
+  type InventoryView,
 } from "@brr/client";
+import { downloadBlob } from "./download.ts";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { InspectorSection } from "./inspector-section.tsx";
@@ -138,18 +142,122 @@ export function OwnerField({
   );
 }
 
+function inventoryText(view: InventoryView): string {
+  const lots = view.owned.parts.length;
+  const parts = `${view.owned.total} ${view.owned.total === 1 ? "part" : "parts"}`;
+  return `Brings ${parts} in ${lots} ${lots === 1 ? "lot" : "lots"}`;
+}
+
+function exportName(builder: ContributorRecordV2): string {
+  const stem = builder.name.trim().replaceAll(/[^\p{L}\p{N}_-]+/gu, "-");
+  return `${stem || "builder"}.inventory.csv`;
+}
+
+interface BuilderInventoryProps {
+  readonly builder: ContributorRecordV2;
+  readonly roster: IContributorRoster;
+  readonly editor: IEditor;
+  readonly bom: IBomService;
+  readonly holds: boolean;
+  readonly disabled: boolean;
+}
+
+function BuilderInventory({
+  builder,
+  roster,
+  editor,
+  bom,
+  holds,
+  disabled,
+}: BuilderInventoryProps) {
+  const [issue, setIssue] = useState<string | null>(null);
+  const view = inventoryViews([builder]).get(builder.id);
+  const keep = (issues: ReadonlyArray<{ readonly message: string }>) =>
+    setIssue(issues.length === 0 ? null : issues.map((found) => found.message).join("; "));
+  const stored = builder.inventory;
+  return (
+    <div className="builder-inventory" role="group" aria-label={`${builder.name}'s inventory`}>
+      {view && <span className="builder-inventory-count">{inventoryText(view)}</span>}
+      <label className="builder-inventory-import">
+        {view ? "Replace inventory" : "Import inventory"}
+        <input
+          type="file"
+          accept=".csv,text/csv"
+          aria-label={`Import ${builder.name}'s inventory`}
+          disabled={disabled}
+          onChange={async (event) => {
+            const input = event.currentTarget;
+            const file = input.files?.[0];
+            if (!file) return;
+            const csv = await file.text();
+            input.value = "";
+            keep(roster.setInventory(builder.id, { name: file.name, csv }));
+          }}
+        />
+      </label>
+      {holds && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={async () => {
+            const counted = await bom.billOfMaterials(editor, {
+              kind: "builder",
+              builder: builder.id,
+            });
+            keep(
+              roster.setInventory(builder.id, {
+                name: `${builder.name}'s parts`,
+                csv: counted.files.rebrickableCsv,
+              }),
+            );
+          }}
+        >
+          Count their parts
+        </button>
+      )}
+      {stored && (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              downloadBlob(exportName(builder), new Blob([stored.csv], { type: "text/csv" }))
+            }
+          >
+            Export inventory
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => keep(roster.setInventory(builder.id, null))}
+          >
+            Clear inventory
+          </button>
+        </>
+      )}
+      {view && view.owned.rejected.length > 0 && (
+        <p role="status">
+          {`${view.owned.rejected.length} ${view.owned.rejected.length === 1 ? "row" : "rows"} of ${view.name} couldn't be read.`}
+        </p>
+      )}
+      {issue !== null && <p role="alert">{issue}</p>}
+    </div>
+  );
+}
+
 interface BuilderRowProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
   readonly editor: IEditor;
   readonly holdings: BuilderHoldings;
+  readonly bom: IBomService;
   readonly disabled: boolean;
 }
 
 const NOTHING_HELD: BuilderHoldings = { models: 0, track: 0 };
 
-function BuilderRow({ builder, roster, editor, holdings, disabled }: BuilderRowProps) {
+function BuilderRow({ builder, roster, editor, holdings, bom, disabled }: BuilderRowProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [listing, setListing] = useState(false);
   const holds = holdings.models + holdings.track > 0;
   return (
     <li className="builder-row" data-builder={builder.id}>
@@ -204,6 +312,24 @@ function BuilderRow({ builder, roster, editor, holdings, disabled }: BuilderRowP
           </button>
         </div>
       )}
+      <button
+        type="button"
+        className="builder-inventory-toggle"
+        aria-expanded={listing}
+        onClick={() => setListing(!listing)}
+      >
+        {builder.inventory ? "Inventory" : "Add inventory"}
+      </button>
+      {listing && (
+        <BuilderInventory
+          builder={builder}
+          roster={roster}
+          editor={editor}
+          bom={bom}
+          holds={holds}
+          disabled={disabled}
+        />
+      )}
     </li>
   );
 }
@@ -211,10 +337,11 @@ function BuilderRow({ builder, roster, editor, holdings, disabled }: BuilderRowP
 interface BuildersPanelProps {
   readonly roster: IContributorRoster;
   readonly editor: IEditor;
+  readonly bom: IBomService;
   readonly readOnly: boolean;
 }
 
-export function BuildersPanel({ roster, editor, readOnly }: BuildersPanelProps) {
+export function BuildersPanel({ roster, editor, bom, readOnly }: BuildersPanelProps) {
   const builders = useRoster(roster);
   const snapshot = useShellSnapshot(editor);
   const holdings = editor.builderHoldings();
@@ -253,6 +380,7 @@ export function BuildersPanel({ roster, editor, readOnly }: BuildersPanelProps) 
               roster={roster}
               editor={editor}
               holdings={holdings.get(builder.id) ?? NOTHING_HELD}
+              bom={bom}
               disabled={readOnly}
             />
           ))}

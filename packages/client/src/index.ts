@@ -240,8 +240,13 @@ export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema
 export type { ILayerService } from "./layers/layer-service.ts";
 export {
   CONTRIBUTOR_COLORS,
+  EVENT_BUDGET,
+  eventBudget,
+  inventoryViews,
   type ContributorPatch,
   type IContributorRoster,
+  type InventoryFile,
+  type InventoryView,
 } from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,

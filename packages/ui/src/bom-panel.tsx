@@ -1,6 +1,7 @@
 import {
   MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
+  type IContributorRoster,
   colourLabel,
   partLabel,
   type BillOfMaterials,
@@ -42,6 +43,7 @@ const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
+  readonly roster: IContributorRoster;
   readonly source: IBomSource;
   readonly roster: IContributorRoster;
   readonly region?: PlacementRegion | null;
@@ -50,6 +52,8 @@ interface BomPanelProps {
   readonly thumbnails: IPaletteThumbnails | null;
   readonly defaultOpen?: boolean;
 }
+
+type PanelScopeKind = Exclude<BomScope["kind"], "builder">;
 
 const REGION_FIELDS = ["minX", "minZ", "maxX", "maxZ"] as const;
 type RegionField = (typeof REGION_FIELDS)[number];
@@ -381,6 +385,7 @@ function glanceText(bom: BillOfMaterials | null, error: string | null, updating:
 export function BomPanel({
   service,
   ownedParts,
+  roster,
   source,
   roster,
   region,
@@ -708,7 +713,13 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            roster={roster}
+            bom={bom}
+            stem={bom?.name ?? ""}
+          />
         )}
       </details>
     </section>

@@ -189,8 +189,24 @@ export const GroupTableV2 = v.pipe(
   v.check((groups) => noGroupInsideItself(groups), "must not nest a group inside itself"),
 );
 
+export const INVENTORY_CSV_MAX_LENGTH = 1_000_000;
+
+export const ContributorInventoryV2 = v.strictObject(
+  {
+    name: nonBlankText(LABEL_MAX_LENGTH),
+    csv: v.pipe(v.string(), v.maxLength(INVENTORY_CSV_MAX_LENGTH, "holds too many rows")),
+  },
+  strictMessage,
+);
+export type ContributorInventoryV2 = v.InferOutput<typeof ContributorInventoryV2>;
+
 export const ContributorRecordV2 = v.strictObject(
-  { id: ContributorId, name: Label, color: Rgb },
+  {
+    id: ContributorId,
+    name: Label,
+    color: Rgb,
+    inventory: v.exactOptional(ContributorInventoryV2),
+  },
   strictMessage,
 );
 export type ContributorRecordV2 = v.InferOutput<typeof ContributorRecordV2>;
