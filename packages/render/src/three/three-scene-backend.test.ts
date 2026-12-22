@@ -871,7 +871,7 @@ function hoverStrokes(backend: ThreeSceneBackend): Object3D[] {
 }
 
 it.each<ViewKind>(["3D view", "2D plan"])(
-  "outlines the hovered box in the %s with one hover-token stroke narrower than the selection's core, drawn over the plan's drawings and under the selection",
+  "outlines the hovered box in the %s with one hover-token stroke narrower than the selection's core, drawn over the layout and under the selection",
   (view) => {
     const backend = laidOut(view);
     const hovered = worldBox(0, 0, 40);
@@ -898,28 +898,37 @@ it.each<ViewKind>(["3D view", "2D plan"])(
     plan.root.traverse((object) => {
       if ("geometry" in object && "material" in object) planDrawings.push(object);
     });
+    const planSelection: PlanSelection = backend["planSelection"];
+    const selected: Object3D[] = [];
+    (view === "3D view" ? selection : planSelection.group).traverse((object) => {
+      if ("geometry" in object) selected.push(object);
+    });
+    const extent: Object3D = backend["ground"]["extent"];
     const hover = strokes.map(orderOf);
 
     expect({
       strokes: strokes.length,
       srgb: material.color.getHex(),
       narrowerThanSelection: material.linewidth < selectionCore.material.linewidth,
-      overPlan:
-        view === "3D view" ||
-        (planDrawings.length > 0 &&
-          hover.every((stroke) =>
-            planDrawings.every((drawing) => drawnLater(stroke, orderOf(drawing))),
-          )),
+      overLayout:
+        view === "3D view"
+          ? hover.every((stroke) => drawnLater(stroke, orderOf(extent)))
+          : planDrawings.length > 0 &&
+            hover.every((stroke) =>
+              planDrawings
+                .filter((drawing) =>
+                  selected.every((s) => drawnLater(orderOf(s), orderOf(drawing))),
+                )
+                .every((drawing) => drawnLater(stroke, orderOf(drawing))),
+            ),
       underSelection:
-        view === "2D plan" ||
-        hover.every((stroke) =>
-          selectionStrokes.every((selected) => drawnLater(orderOf(selected), stroke)),
-        ),
+        selected.length > 0 &&
+        hover.every((stroke) => selected.every((s) => drawnLater(orderOf(s), stroke))),
     }).toEqual({
       strokes: 1,
       srgb: CUE_HOVER_SRGB,
       narrowerThanSelection: true,
-      overPlan: true,
+      overLayout: true,
       underSelection: true,
     });
   },
