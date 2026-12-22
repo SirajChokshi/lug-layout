@@ -80,7 +80,13 @@ export function Menu({
         setOpen(false);
         return;
       default:
-        if (event.key.length === 1 && /\S/u.test(event.key)) {
+        if (
+          event.key.length === 1 &&
+          /\S/u.test(event.key) &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
           typeAhead(list.current, event.key.toLowerCase());
           break;
         }

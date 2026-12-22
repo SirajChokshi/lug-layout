@@ -476,7 +476,6 @@ export {
   commandEnabled,
   commandForKey,
   commandSpec,
-  fileCommandEnabled,
   isFileCommand,
   isHotbarCommand,
   isPlayCommand,

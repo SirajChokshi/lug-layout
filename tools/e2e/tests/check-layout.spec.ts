@@ -80,12 +80,6 @@ async function planOf(editor: EditorPage) {
   };
 }
 
-async function worldMenu(page: Page) {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  return menu;
-}
-
 test("Check this layout plans what's laid, a user's own model over a baseplate edge and a straight beside it, on one table round it all on the 8-stud grid, the run's open ends move from warnings outside any plan into the plan's verdict, and the plan stays with its world", async ({
   page,
 }) => {

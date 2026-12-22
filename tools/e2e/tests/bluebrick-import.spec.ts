@@ -31,7 +31,7 @@ test("a BlueBrick map picked from the world menu opens as a new world named afte
   await editor.serveLdrawLibrary();
 
   const opened = await editor.importBlueBrickMap(CLUB_SQUARE);
-  await expect(page.locator(".menubar-title")).toHaveText("club-square");
+  await expect(page.locator(".world-title-name")).toHaveText("club-square");
   await shot(page, "bluebrick-opened-3d");
   await page.getByRole("button", { name: "2D plan" }).click();
   await shot(page, "bluebrick-opened-plan");
@@ -60,7 +60,7 @@ test("a custom 9V yard map dropped on the canvas opens as a new world with its t
   await editor.serveLdrawLibrary();
 
   const opened = await editor.dropFile(CLUB_9V_YARD);
-  await expect(page.locator(".menubar-title")).toHaveText("club-9v-yard");
+  await expect(page.locator(".world-title-name")).toHaveText("club-9v-yard");
   await page.getByRole("button", { name: "2D plan" }).click();
   await shot(page, "bluebrick-dropped-yard-plan");
 

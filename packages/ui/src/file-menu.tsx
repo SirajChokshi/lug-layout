@@ -22,9 +22,11 @@ import {
   type ReactNode,
 } from "react";
 import { downloadBlob } from "./download.ts";
-import { keepTabInside } from "./keep-tab-inside.ts";
+import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
-import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import type { ModelFilePicker } from "./model-file-picker.tsx";
+import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -41,6 +43,21 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+export function exportWorldFile(editor: IEditor): void {
+  void editor.exportWorld().then((exported) => {
+    try {
+      downloadBlob(
+        exported.fileName,
+        new Blob([exported.bytes.slice()], { type: "application/zip" }),
+      );
+    } catch (error) {
+      exported.undelivered(error);
+      return;
+    }
+    exported.delivered();
+  });
+}
+
 function useUnloadGuard(unsavedEdits: boolean): void {
   useEffect(() => {
     if (!unsavedEdits) return;
@@ -52,30 +69,31 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function exportWorldFile(editor: IEditor): void {
-  void editor
-    .exportWorld()
-    .then(({ fileName, bytes }) =>
-      downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
-    );
-}
-
-function clearAfter(input: HTMLInputElement, work: Promise<unknown>): void {
-  void work.finally(() => {
-    input.value = "";
-  });
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
 }
 
 export function useFileCommands(
   editor: IEditor,
   snapshot: EditorSnapshot,
   starters: IStarterWorlds,
+  picker: ModelFilePicker,
 ): FileCommands {
-  const modelInput = useRef<HTMLInputElement>(null);
-  const layoutInput = useRef<HTMLInputElement>(null);
   const worldInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
   const closeDialog = useCallback(() => setWorlds(null), []);
 
   const run = useCallback(
@@ -85,16 +103,23 @@ export function useFileCommands(
           setWorlds("new");
           return;
         case "open-world":
+          void editor.keepStoredWorld();
           setWorlds("open");
           return;
         case "show-starters":
           starters.show();
           return;
         case "import-model":
-          modelInput.current?.click();
+          picker.pickModels();
           return;
         case "import-layout":
-          layoutInput.current?.click();
+          picker.pickLayout();
+          return;
+        case "import-bluebrick":
+          picker.pickBlueBrick();
+          return;
+        case "add-to-world":
+          addInput.current?.click();
           return;
         case "import-world":
           worldInput.current?.click();
@@ -108,73 +133,68 @@ export function useFileCommands(
         }
       }
     },
-    [editor, starters],
+    [editor, starters, picker],
   );
 
-  const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    clearAfter(input, importModelFiles(editor, input.files ?? []));
-  };
-
-  const onImportLayout = (event: ChangeEvent<HTMLInputElement>): void => {
+  const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    clearAfter(
-      input,
-      file
-        .arrayBuffer()
-        .then((buffer) =>
-          editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }),
-        ),
-    );
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
   };
 
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
+    const map = blueBrickFile([file]);
+    if (map) {
+      void openBlueBrickFile(editor, map).finally(() => {
+        input.value = "";
+      });
+      return;
+    }
     const { storageError, placements, world } = editor.snapshot();
-    const replacesUnsaved = storageError !== null && placements > 0;
-    if (replacesUnsaved && !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)) {
+    if (
+      storageError !== null &&
+      placements > 0 &&
+      !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
+    ) {
       input.value = "";
       return;
     }
-    clearAfter(
-      input,
-      file.arrayBuffer().then((buffer) => editor.importWorld(new Uint8Array(buffer))),
-    );
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
+      .finally(() => {
+        input.value = "";
+      });
   };
 
   const elements = (
     <>
       <input
-        ref={modelInput}
-        className="file-input model-file-import"
-        type="file"
-        accept={MODEL_FILE_ACCEPT}
-        multiple
-        hidden
-        aria-label="Import a model file (.io, .ldr, .mpd)"
-        onChange={onImportModel}
-      />
-      <input
-        ref={layoutInput}
-        className="file-input layout-file-import"
-        type="file"
-        accept={LAYOUT_FILE_ACCEPT}
-        hidden
-        aria-label="Import an LDraw file's submodels as a layout (.ldr, .mpd)"
-        onChange={onImportLayout}
-      />
-      <input
         ref={worldInput}
-        className="file-input world-file-import"
+        className="world-import"
         type="file"
-        accept=".zip,application/zip"
+        accept={`.zip,application/zip,${BLUEBRICK_FILE_ACCEPT}`}
         hidden
         aria-label="Import a .brr.zip world"
         onChange={onImportWorld}
+      />
+      <input
+        ref={addInput}
+        className="world-import"
+        type="file"
+        accept=".zip,application/zip"
+        hidden
+        aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
+        onChange={onAdd}
       />
       {worlds !== null && (
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
@@ -203,6 +223,7 @@ export function FileMenu({
   ): MenuItem => ({
     action: id,
     label: commandSpec(id).title,
+    ...(shortcutText(id) === "" ? {} : { shortcut: shortcutText(id) }),
     separatorBefore,
     disabled: !commandEnabled(id, snapshot, play),
     onSelect: run,
@@ -219,6 +240,8 @@ export function FileMenu({
         file("show-starters"),
         file("import-model", true),
         file("import-layout"),
+        file("import-bluebrick"),
+        file("add-to-world"),
         file("import-world"),
         file("export-world", true),
         picture("save-picture"),
@@ -287,18 +310,10 @@ function WorldsDialog({
   const dialog = useRef<HTMLElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
+  useDialogFocus(dialog, focus === "new" ? nameField : null);
   const { world, worlds } = snapshot;
-  const ready = snapshot.status === "ready" && world !== null;
-  const stored = ready && snapshot.storageError === null;
+  const stored = snapshot.status === "ready" && world !== null && snapshot.storageError === null;
   const issue = editor.worldNameIssue(name);
-  useEffect(() => {
-    const opener = document.activeElement;
-    if (focus === "new") nameField.current?.focus();
-    else dialog.current?.focus();
-    return () => {
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-  }, [focus]);
   const onCreate = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     if (issue !== null) return;
@@ -307,7 +322,6 @@ function WorldsDialog({
     });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    keepTabInside(event);
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();

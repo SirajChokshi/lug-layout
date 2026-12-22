@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { readZip } from "@brr/storage/zip";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 const CUSTOM_PILE = fileURLToPath(
@@ -14,15 +14,22 @@ const HAND_OFF_FAILED = "the download of World-1.brr.zip failed: Array buffer al
 const IMPORTS = "imports/";
 
 async function pressNew(page: Page): Promise<void> {
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  await menu.getByLabel("New world name").fill("Fresh");
-  await menu.getByRole("button", { name: "New", exact: true }).click();
+  await chooseFromFileMenu(page, "new-world");
+  const dialog = page.locator(".worlds-dialog");
+  await dialog.getByLabel("New world").fill("Fresh");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+}
+
+async function closeWorlds(page: Page): Promise<void> {
+  await page
+    .locator(".worlds-dialog")
+    .getByRole("button", { name: /^Close/u })
+    .click();
 }
 
 async function exportedModels(page: Page): Promise<ReadonlyArray<string>> {
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export .brr.zip" }).dispatchEvent("click");
+  await chooseFromFileMenu(page, "export-world");
   const saved = test.info().outputPath("exported.brr.zip");
   await (await download).saveAs(saved);
   const zip = await readZip(new Uint8Array(await readFile(saved)));
@@ -67,18 +74,20 @@ test("keeps refusing to leave a world whose model file the browser can't store w
   await editor.escape();
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "saved");
   const said = page.locator(".world-menu .world-outcome");
-  const shown = page.locator(".world-glance strong");
+  const shown = page.locator(".world-title-name");
 
   await pressNew(page);
   await expect(said.locator("span")).toHaveText(REFUSED);
+  await closeWorlds(page);
   await page.evaluate(() => {
     document.documentElement.dataset["handOff"] = "fails";
   });
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
+  await chooseFromFileMenu(page, "export-world");
   await expect(page.locator("html")).toHaveAttribute("data-hand-offs", "1");
   await expect(said.locator("span")).toHaveText(HAND_OFF_FAILED);
   await pressNew(page);
   await expect(said.locator("span")).toHaveText(REFUSED);
+  await closeWorlds(page);
   await page.evaluate(() => {
     delete document.documentElement.dataset["handOff"];
   });

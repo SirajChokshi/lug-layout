@@ -148,9 +148,9 @@ async function pictureFile(download: Download): Promise<PictureFile> {
   return { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
 }
 
-async function savedPicture(page: Page, button: string): Promise<PictureFile> {
+async function savedPicture(page: Page, action: string): Promise<PictureFile> {
   const download = page.waitForEvent("download");
-  await page.locator(button).click();
+  await chooseFromFileMenu(page, action);
   return pictureFile(await download);
 }
 
@@ -285,15 +285,17 @@ test("Save picture leaves out of the 3D view a selection the editor drew in the 
   page,
 }) => {
   await EditorPage.openStarter(page, "train-loop");
-  await page.locator(".world-menu > summary").click();
+  const fileMenu = page.locator(".menubar .menu-button", { hasText: "File" });
   const canvas = await canvasSize(page);
+  await fileMenu.click();
   const picture = await savedRightAfterSelectingAll(
     page,
-    '.world-menu [data-action="save-picture"]',
+    '.menu-list [data-action="save-picture"]',
   );
+  await fileMenu.click();
   const doubled = await savedRightAfterSelectingAll(
     page,
-    '.world-menu [data-action="save-picture-2x"]',
+    '.menu-list [data-action="save-picture-2x"]',
   );
   await settled(page);
   const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));

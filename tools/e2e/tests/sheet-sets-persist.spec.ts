@@ -322,7 +322,7 @@ test("a sheet set added and named while the browser's storage is full says it wa
   await retry.click();
   await editor.saved();
   await expect(world.locator(".world-outcome strong")).toHaveText(
-    `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
+    `Saved "${await page.locator(".world-title-name").textContent()}" in this browser`,
   );
   await editor.reload();
 
@@ -350,7 +350,7 @@ test("a sheet set renamed while the browser's storage is full keeps its newest n
   await retry.click();
   await editor.saved();
   await expect(world.locator(".world-outcome strong")).toHaveText(
-    `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
+    `Saved "${await page.locator(".world-title-name").textContent()}" in this browser`,
   );
   await editor.reload();
 

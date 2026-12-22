@@ -1,7 +1,13 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, byPosition, openWorldSection, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  byPosition,
+  chooseFromFileMenu,
+  openWorldSection,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -166,7 +172,7 @@ test("a custom model file imported through the UI says so in a toast that goes b
   const imported = await editor.importModel(file);
   expect(imported.status, imported.text).toBe("placeable");
   await expect(page.locator(".toast")).toHaveText(/^custom-module\.ldr added/u);
-  expect(await page.locator(".world-section").getAttribute("open")).toBeNull();
+  expect(await page.locator(".world-menu").getAttribute("open")).toBeNull();
   await editor.zoom(400);
   await editor.placeAt(imported.item, { x: 0, z: 0 });
   const placed = await editor.poses();
@@ -313,9 +319,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   page,
 }) => {
   const editor = await EditorPage.open(page);
-  const menu = page.locator(".world-menu");
-  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
-  await menu.locator('[data-action="show-starters"]').click();
+  await chooseFromFileMenu(page, "show-starters");
   const welcome = page.locator(".welcome");
   await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
 

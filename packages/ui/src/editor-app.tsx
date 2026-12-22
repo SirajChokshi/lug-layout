@@ -2,7 +2,7 @@ import {
   SHELL_MODES,
   commandBlocker,
   enterShellMode,
-  isImportCommand,
+  isFileCommand,
   reportBlockedCommand,
   heldItem,
   leavePlayForTool,
@@ -102,7 +102,7 @@ import { useWelcome } from "./use-welcome.ts";
 import { ViewControls } from "./view-controls.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 import { FileMenu, useFileCommands } from "./file-menu.tsx";
-import { WorldSection } from "./world-section.tsx";
+import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
@@ -369,8 +369,9 @@ function EditorShell({
     return () => window.removeEventListener("online", retry);
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
-  const files = useFileCommands(editor, snapshot, starters);
-  const { dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
+  const files = useFileCommands(editor, snapshot, starters, picker);
+  const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
     if (overlay !== null) setOverlay(null);
@@ -399,7 +400,6 @@ function EditorShell({
     },
     [plans, chooseMode],
   );
-  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
   const [deferred, retryDeferred] = useDeferredPanels();
@@ -410,12 +410,11 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
-      if (isImportCommand(id)) {
+      if (isFileCommand(id)) {
         setOverlay(null);
-        const block = commandBlocker(id, editor.snapshot());
+        const block = commandBlocker(id, editor.snapshot(), play.snapshot());
         if (block !== null) reportBlockedCommand(outcomes, id, block);
-        else if (id === "import-model") picker.pickModels();
-        else picker.pickLayout();
+        else runFileCommand(id);
         return;
       }
       if (id === "show-layers") {
@@ -437,13 +436,24 @@ function EditorShell({
       chooseMode(next);
       if (id === "print-sheets") requestPrint();
     },
-    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase, requestPrint],
+    [
+      chooseMode,
+      editor,
+      runFileCommand,
+      mode,
+      narrow,
+      outcomes,
+      panels,
+      play,
+      showcase,
+      requestPrint,
+    ],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open;
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -541,7 +551,7 @@ function EditorShell({
           <FileMenu
             snapshot={snapshot}
             play={playSnapshot}
-            onFileCommand={files.run}
+            onFileCommand={runShellCommand}
             onShowcaseCommand={runShowcase}
           />
           <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
@@ -584,15 +594,7 @@ function EditorShell({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldSection editor={editor} snapshot={snapshot} />
-          <WorldMenu
-            editor={editor}
-            snapshot={snapshot}
-            starters={starters}
-            outcomes={outcomes}
-            picker={picker}
-            showcase={showcase}
-          />
+          <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}

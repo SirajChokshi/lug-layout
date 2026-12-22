@@ -98,25 +98,31 @@ export function WorldTitle({
 }) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
-  const { world, storageError, readOnly } = snapshot;
+  const { world, storageError, readOnly, opening } = snapshot;
   if (world === null) return null;
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
-      <span
-        className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
-        data-save={world.save}
-        title={contentsText(world)}
-      >
-        {saveGlance(world.save)}
-      </span>
+      {opening === null ? (
+        <span
+          className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
+          data-save={world.save}
+          title={contentsText(world)}
+        >
+          {saveGlance(world.save)}
+        </span>
+      ) : (
+        <span className="world-save" data-opening="1">
+          {`Opening, ${opening.imported} of ${opening.models} models`}
+        </span>
+      )}
       {world.save === "failed" && (
         <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
           Retry
         </button>
       )}
       {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
-      {readOnly && (
+      {readOnly && opening === null && (
         <span className="world-flag" data-read-only="1">
           Read-only: open in another tab
         </span>

@@ -197,15 +197,8 @@ describe("play commands", () => {
     expect(PLAY_COMMANDS.filter((id) => playCommandEnabled(id, snapshot))).toEqual(enabled);
   });
 
-  it("leaves only camera, play, showcase, shell and tool commands live while a train runs, so no world or file is opened under it", () => {
+  it("leaves only camera, play, showcase, shell and tool commands live while a train runs", () => {
     expect(COMMANDS.map((spec) => spec.id).filter((id) => !runsDuringPlay(id))).toEqual([
-      "new-world",
-      "open-world",
-      "show-starters",
-      "import-model",
-      "import-layout",
-      "import-world",
-      "export-world",
       "cancel",
       "pick-slot",
       "cycle-fill-grid",
@@ -264,6 +257,51 @@ function readyEditor(): EditorSnapshot {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   return { ...container.get(EDITOR).snapshot(), status: "ready" };
 }
+
+describe("file commands", () => {
+  const FILE_COMMANDS: ReadonlyArray<CommandId> = [
+    "new-world",
+    "open-world",
+    "show-starters",
+    "import-model",
+    "import-layout",
+    "import-bluebrick",
+    "add-to-world",
+    "import-world",
+    "export-world",
+  ];
+  const ready: EditorSnapshot = {
+    ...readyEditor(),
+    world: {
+      id: "w1",
+      name: "World 1",
+      placements: 0,
+      track: 0,
+      shards: 0,
+      save: "saved",
+      pinnedBundleVersion: "",
+      openMs: 0,
+    },
+  };
+  const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>
+    FILE_COMMANDS.filter((id) => commandEnabled(id, snapshot, running));
+
+  it("opens no other world under a running train, but still exports the one it runs in", () => {
+    expect([live(ready), live(ready, play({}))]).toEqual([
+      FILE_COMMANDS,
+      ["import-model", "import-layout", "export-world"],
+    ]);
+  });
+
+  it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
+    expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
+      FILE_COMMANDS.filter((id) => id !== "new-world" && id !== "open-world"),
+      FILE_COMMANDS.filter(
+        (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
+      ),
+    ]);
+  });
+});
 
 describe("showcase view keys", () => {
   const ready = readyEditor();

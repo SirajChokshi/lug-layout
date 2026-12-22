@@ -2655,30 +2655,10 @@ footer a {
   background: var(--status-warn);
 }
 
-.import-panel pre {
-  display: none;
-}
-
 .world-menu p {
   margin: 0 0 var(--space-3);
 }
 
-.world-glance {
-  display: flex;
-  flex: 1;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.world-glance strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.world-status,
 .world-name span,
 .world-note,
 .minimap-legend,

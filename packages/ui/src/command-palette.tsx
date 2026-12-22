@@ -6,7 +6,6 @@ import {
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
-  type FileCommandId,
   type ICommandPaletteSearch,
   type IEditor,
   type IInputController,
