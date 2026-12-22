@@ -27,6 +27,7 @@ import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
 import { EditorCamera } from "./camera/editor-camera.ts";
 import { ScaleBar } from "./camera/scale-bar.ts";
+import { PlanTrackHeights } from "./edit/plan-track-heights.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
 import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
@@ -132,6 +133,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
+  PLAN_TRACK_HEIGHTS,
   TABLE_GROUND,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
@@ -230,6 +232,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TRACK_PATH_SELECTION).to(TrackPathSelection).inSingletonScope();
   bind(EDITOR_CAMERA).to(EditorCamera).inSingletonScope();
   bind(SCALE_BAR).to(ScaleBar).inSingletonScope();
+  bind(PLAN_TRACK_HEIGHTS).to(PlanTrackHeights).inSingletonScope();
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();

@@ -2341,6 +2341,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.graph;
   }
 
+  get layoutHeights(): Pick<TrackLayout, "count" | "yPlates" | "rise"> {
+    return this.combined;
+  }
+
   pieceParts(): ReadonlyArray<KitPart> {
     return [...this.byCatalogIndex.values()];
   }

@@ -35,6 +35,7 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IPlanTrackHeights,
   type IShowcase,
   type IStarterWorlds,
   type ISwitchRoutes,
@@ -123,6 +124,7 @@ interface EditorAppProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
+  readonly trackHeights: IPlanTrackHeights;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -318,6 +320,7 @@ function EditorShell({
   editor,
   camera,
   scaleBar,
+  trackHeights,
   plans,
   annotations,
   notes,
@@ -524,7 +527,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
-      <CanvasKey snapshot={snapshot} shellMode={mode} />
+      <CanvasKey snapshot={snapshot} shellMode={mode} trackHeights={trackHeights} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
       <header className="chrome">

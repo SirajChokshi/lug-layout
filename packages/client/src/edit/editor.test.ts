@@ -47,6 +47,7 @@ import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
+  PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -255,6 +256,7 @@ import {
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
+  PLAN_TRACK_HEIGHTS,
   SHEET_SETS,
   RAIL_YARD,
   RUNNING_GEAR,
@@ -358,7 +360,7 @@ import {
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { onePixelGlyph } from "./plan-scene.test-support.ts";
+import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
@@ -38470,6 +38472,50 @@ it("draws drags in flight, a held piece and the height readout at a drawing heig
   );
   expect(early.laid.some(([yPlates = 0, rise = 0]) => yPlates > 0 && rise > 0)).toBe(true);
   expect(late).toEqual(early);
+}, 180_000);
+
+const VIADUCT_PLATES = 8;
+const VIADUCT_RAMP_PLATES = 2;
+const MODULE_Z = 64 * STUD;
+
+async function viaductAndModule() {
+  const plan = new RecordingPlanScene();
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+  });
+  const { editor, backend } = started;
+  const place = placer(editor, backend);
+  for (const x of [-64, -32, 0, 32, 64, 96]) await place(BASEPLATE, x * STUD, 0);
+  await place(await milsModule(editor, MY_MILS_STRAIGHT), 0, MODULE_Z);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(VIADUCT_RAMP_PLATES);
+  editor.raiseTrack(VIADUCT_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [96 * STUD, 0]);
+  return { ...started, plan };
+}
+
+it("gives the 2D plan every level raised track stands at, laid ramps and decks and a user's own module's track alike, and names them in the Key only while the plan shows", async () => {
+  const { container, frame, plan } = await viaductAndModule();
+  const heights = container.get(PLAN_TRACK_HEIGHTS);
+  await frame();
+  const keyOutsidePlan = heights.view();
+  container.get(EDITOR_CAMERA).setMode("plan");
+  await vi.waitFor(async () => {
+    await frame();
+    expect(heights.view()).not.toBeNull();
+  });
+
+  expect(keyOutsidePlan).toBeNull();
+  expect(Array.from(plan.trackLevels)).toEqual([4 * PLATE_LDU, VIADUCT_PLATES * PLATE_LDU]);
+  expect(heights.view()).toMatchObject({
+    rows: [{ text: "4 plates (12.8 mm)" }, { text: "8 plates (25.6 mm)" }],
+    rampFoot: expect.anything(),
+  });
 }, 180_000);
 
 const TUNNEL_WALL_SIDE_LDU = 140;

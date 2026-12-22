@@ -5,6 +5,7 @@ import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
   Color,
+  LineBasicNodeMaterial,
   LineSegments,
   Mesh,
   SRGBColorSpace,
@@ -18,6 +19,7 @@ import {
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
+import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import { VIEW_FLOATS, VIEW_PLAN_HALF_HEIGHT, writePerspectiveView } from "../scene-backend.ts";
 import {
@@ -49,6 +51,45 @@ const RED_PALETTE_INDEX = 0;
 const BLUE_PALETTE_INDEX = 1;
 const TURN_22_5_DEGREES = Math.PI / 8;
 const TRACK_TOP_LDU = 8;
+const LOW_DECK_LDU = 16;
+const HIGH_DECK_LDU = 64;
+const DECK_MID_LDU = 4;
+const DECK_TOP_LDU = 8;
+const DECK_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 5],
+  [0, -5],
+  [20, -5],
+  [0, 5],
+  [20, -5],
+  [20, 5],
+];
+
+function placedAt(yLdu: number, zLdu: number): ReadonlyArray<number> {
+  return [1, 0, 0, 0, 0, 1, 0, yLdu, 0, 0, 1, zLdu];
+}
+
+function raisedTestLines(): PlanPartLines {
+  return {
+    topY: DECK_TOP_LDU,
+    bottomY: 0,
+    outline: new Float32Array(0),
+    centre: Float32Array.of(0, 0, 20, 0),
+    deck: Float32Array.from(DECK_POINTS.flat()),
+    deckEdges: Float32Array.of(0, 5, 20, 5, 20, -5, 0, -5),
+  };
+}
+
+function float32(values: ReadonlyArray<number>): number[] {
+  return Array.from(Float32Array.from(values));
+}
+
+function toneColors(rank: number, count: number) {
+  const tone = trackLevelTone(rank, count);
+  return {
+    fill: float32(new Color(tone.fillSrgb).toArray()),
+    ink: float32(new Color(tone.inkSrgb).toArray()),
+  };
+}
 
 function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
   const scale = new Float64Array(PLAN_SCALE_FLOATS);
@@ -223,6 +264,49 @@ function transparent(mesh: Mesh | LineSegments): boolean {
   return !Array.isArray(mesh.material) && mesh.material.transparent;
 }
 
+function shadedTrack(backend: ThreeSceneBackend) {
+  const meshes = meshesOf(backend);
+  const deck = meshes.find(
+    (mesh) =>
+      mesh instanceof Mesh &&
+      !mesh.geometry.hasAttribute("deckFrom") &&
+      mesh.geometry.hasAttribute("color"),
+  );
+  const raisedCentre = meshes.find(
+    (mesh) => mesh instanceof LineSegments && mesh.geometry.hasAttribute("color"),
+  );
+  const groundCentre = meshes.find(
+    (mesh) =>
+      mesh instanceof LineSegments &&
+      !mesh.geometry.hasAttribute("color") &&
+      mesh.material instanceof LineBasicNodeMaterial &&
+      mesh.material.color.getHex() === GROUND_CENTRELINE_SRGB,
+  );
+  const edges = meshes.find((mesh) => mesh.geometry.hasAttribute("deckFrom"));
+  const from = Array.from(edges?.geometry.getAttribute("deckFrom").array ?? []);
+  const to = Array.from(edges?.geometry.getAttribute("deckTo").array ?? []);
+  const count = (edges?.geometry as InstancedBufferGeometry | undefined)?.instanceCount ?? 0;
+  return {
+    deckPositions: Array.from(deck?.geometry.getAttribute("position").array ?? []),
+    deckColors: Array.from(deck?.geometry.getAttribute("color").array ?? []),
+    groundCentre: {
+      positions: Array.from(groundCentre?.geometry.getAttribute("position").array ?? []),
+      color:
+        groundCentre?.material instanceof LineBasicNodeMaterial
+          ? float32(groundCentre.material.color.toArray())
+          : null,
+    },
+    raisedCentreColors: Array.from(raisedCentre?.geometry.getAttribute("color").array ?? []),
+    edges: Array.from({ length: count }, (_, s) => [
+      from[s * 4],
+      from[s * 4 + 1],
+      from[s * 4 + 2],
+      to[s * 4],
+      to[s * 4 + 2],
+    ]),
+  };
+}
+
 function laidGlyphSprite(): PlanSprite {
   return {
     glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]),
@@ -235,8 +319,11 @@ function laidGlyphSprite(): PlanSprite {
 function laidTrackLines(): PlanPartLines {
   return {
     topY: TRACK_TOP_LDU,
+    bottomY: 0,
     outline: Float32Array.of(0, 0, 20, 0),
     centre: new Float32Array(0),
+    deck: new Float32Array(0),
+    deckEdges: new Float32Array(0),
   };
 }
 
@@ -424,8 +511,11 @@ describe("the plan scene", () => {
     backend.plan.setPlacements(0, roofHigh);
     backend.plan.setPartLines(0, {
       topY: 8,
+      bottomY: 0,
       outline: Float32Array.of(0, 0, 20, 0),
       centre: Float32Array.of(0, 4, 20, 4),
+      deck: new Float32Array(0),
+      deckEdges: new Float32Array(0),
     });
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.plan.prepare(planScale(1, 1));
@@ -489,8 +579,11 @@ describe("the plan scene", () => {
     backend.plan.setPlacements(0, placements(0, 0, 0));
     backend.plan.setPartLines(0, {
       topY: 8,
+      bottomY: 0,
       outline: Float32Array.of(0, 0, 20, 0),
       centre: Float32Array.of(0, 4, 20, 4),
+      deck: new Float32Array(0),
+      deckEdges: new Float32Array(0),
     });
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.setSelectionBoxes([MODEL_ON_ITS_BASEPLATE]);
@@ -540,8 +633,11 @@ describe("the plan scene", () => {
     backend.plan.setPlacements(0, placements(0, 0, 0));
     backend.plan.setPartLines(0, {
       topY: 8,
+      bottomY: 0,
       outline: Float32Array.of(0, 0, 20, 0),
       centre: Float32Array.of(0, 4, 20, 4),
+      deck: new Float32Array(0),
+      deckEdges: new Float32Array(0),
     });
     backend.setChunk(5, chunkWithStuds(0, []));
     backend.setVehicle(TRAIN, trainModel());
@@ -666,6 +762,55 @@ describe("the plan scene", () => {
       fillCorners: closeToAll(boxCorners.flatMap(([x, z]) => placed(x, z))),
     });
   });
+
+  it("draws a raised part over a deck tinted for its own height level, or mixed between the two nearest levels, under casing strokes outside its edges, colours its centreline by height, and leaves a part on the table as before", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, raisedTestLines());
+    backend.plan.setTrackLevels(Float64Array.of(LOW_DECK_LDU, HIGH_DECK_LDU));
+    backend.setChunk(5, {
+      ...chunkWithStuds(0, []),
+      count: 3,
+      partIndex: Uint16Array.of(0, 0, 0),
+      colorIndex: Uint16Array.of(0, 0, 0),
+      matrices: Float32Array.from([
+        ...placedAt(0, 0),
+        ...placedAt(LOW_DECK_LDU, 100),
+        ...placedAt(HIGH_DECK_LDU, 200),
+      ]),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const drawn = shadedTrack(backend);
+    backend.plan.setTrackLevels(Float64Array.of(HIGH_DECK_LDU));
+    backend.plan.prepare(planScale(1, 1));
+    const oneLevel = shadedTrack(backend);
+    const low = toneColors(0, 2);
+    const high = toneColors(1, 2);
+    const ground = float32(new Color(GROUND_CENTRELINE_SRGB).toArray());
+    const deckAt = (yLdu: number, zLdu: number) =>
+      DECK_POINTS.flatMap(([x, z]) => [x, yLdu + DECK_MID_LDU, z + zLdu]);
+
+    expect(drawn).toEqual({
+      deckPositions: [...deckAt(LOW_DECK_LDU, 100), ...deckAt(HIGH_DECK_LDU, 200)],
+      deckColors: [...DECK_POINTS.flatMap(() => low.fill), ...DECK_POINTS.flatMap(() => high.fill)],
+      groundCentre: { positions: [0, DECK_TOP_LDU, 0, 20, DECK_TOP_LDU, 0], color: ground },
+      raisedCentreColors: [...low.ink, ...low.ink, ...high.ink, ...high.ink],
+      edges: [
+        [0, LOW_DECK_LDU + DECK_TOP_LDU, 105, 20, 105],
+        [20, LOW_DECK_LDU + DECK_TOP_LDU, 95, 0, 95],
+        [0, HIGH_DECK_LDU + DECK_TOP_LDU, 205, 20, 205],
+        [20, HIGH_DECK_LDU + DECK_TOP_LDU, 195, 0, 195],
+      ],
+    });
+    const foot = new Color(trackRampFootTone().fillSrgb);
+    const lowOnOneLevel = foot
+      .clone()
+      .lerp(new Color(trackLevelTone(0, 1).fillSrgb), LOW_DECK_LDU / HIGH_DECK_LDU);
+    expect(oneLevel.deckColors).toEqual([
+      ...DECK_POINTS.flatMap(() => float32(lowOnOneLevel.toArray())),
+      ...DECK_POINTS.flatMap(() => toneColors(0, 1).fill),
+    ]);
+  });
+
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, {
