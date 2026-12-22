@@ -1197,6 +1197,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameOwed(): boolean;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
+  putDownTrack(): void;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -6882,6 +6883,14 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.holdItem(id);
+  }
+
+  putDownTrack(): void {
+    if (this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.putDownTrack());
+      return;
+    }
+    if (this.state.mode === "track") this.holdItem(null);
   }
 
   private holdItem(id: string | null): void {
