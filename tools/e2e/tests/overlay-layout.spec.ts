@@ -704,6 +704,7 @@ for (const pointer of POINTERS) {
         for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
         await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
         await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+        await page.locator(".canvas-key summary").click();
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(page.locator(".height-key")).toBeVisible();
         await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
