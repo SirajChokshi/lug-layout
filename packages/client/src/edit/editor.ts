@@ -4244,6 +4244,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverStale = true;
     this.showLayers();
     this.dropGoneFilterLayer();
+    this.update({ labels: this.labelsOf(this.state) });
   }
 
   private showLayers(): void {

@@ -1579,11 +1579,16 @@ function slopeSide(layout: TrackLayout, graph: TrackGraph, end: number): number 
   return Math.sign(side);
 }
 
-function slopeTurningEnd(layout: TrackLayout, graph: TrackGraph, end: number): boolean {
+function slopeTurningEnd(
+  layout: TrackLayout,
+  graph: TrackGraph,
+  end: number,
+  hidden: Uint8Array,
+): boolean {
   const side = slopeSide(layout, graph, end);
   if (side === 0) return false;
   const partner = graph.endPartner[end] ?? NO_END;
-  if (partner === NO_END) return true;
+  if (partner === NO_END || hidden[graph.endPlacement[partner] ?? 0] === 1) return true;
   return partner > end && slopeSide(layout, graph, partner) === side;
 }
 
@@ -1601,13 +1606,15 @@ function raisedRunLabels(
   layout: TrackLayout,
   graph: TrackGraph,
   top: number,
+  hidden: Uint8Array,
 ): ReadonlyArray<LabelView> {
   const { placementCount, endStart, endPlacement, endPartner, endYPlates } = graph;
   const run = new Int32Array(placementCount);
   const level = new Int16Array(placementCount);
   for (let piece = 0; piece < placementCount; piece++) {
     const plates = levelEndPlates(layout, graph, piece);
-    run[piece] = plates === null || plates === GROUND_PLATES ? NO_RUN : piece;
+    run[piece] =
+      plates === null || plates === GROUND_PLATES || hidden[piece] === 1 ? NO_RUN : piece;
     level[piece] = plates ?? GROUND_PLATES;
   }
   for (let end = 0; end < graph.endCount; end++) {
@@ -1690,7 +1697,8 @@ function raisedRunLabels(
   }
   for (let end = 0; end < graph.endCount; end++) {
     const plates = endYPlates[end] ?? GROUND_PLATES;
-    if (plates === GROUND_PLATES || !slopeTurningEnd(layout, graph, end)) continue;
+    if (plates === GROUND_PLATES || hidden[endPlacement[end] ?? 0] === 1) continue;
+    if (!slopeTurningEnd(layout, graph, end, hidden)) continue;
     const at = endsAt(end);
     labels.push({
       id: `height-run:${plates}:${at.xLdu}:${at.zLdu}`,
@@ -1824,6 +1832,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private previewSupportView: TrackPreviewSupport | null = null;
   private labelCache: ReadonlyArray<LabelView> | null = null;
   private runLabelCache: ReadonlyArray<LabelView> | null = null;
+  private labelLayers: Pick<LayerTable, "isHidden"> | null = null;
+  private hiddenHeld: Uint8Array = new Uint8Array(0);
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
   private spanBottom = new Float64Array(0);
   private spanTop = new Float64Array(0);
@@ -7098,10 +7108,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.bands.bandBottomLdu(yPlates);
   }
 
+  showLabelLayers(layers: Pick<LayerTable, "isHidden">, hiddenHeld: Uint8Array): void {
+    const shown = this.labelLayers;
+    let changed = shown === null || hiddenHeld.length !== this.hiddenHeld.length;
+    for (let p = 0; !changed && p < this.layout.count; p++) {
+      const layer = this.layout.layer(p);
+      changed = layers.isHidden(layer) !== (shown?.isHidden(layer) ?? false);
+    }
+    for (let k = 0; !changed && k < hiddenHeld.length; k++) {
+      changed = hiddenHeld[k] !== this.hiddenHeld[k];
+    }
+    this.labelLayers = layers;
+    this.hiddenHeld = hiddenHeld;
+    if (changed) this.runLabelCache = null;
+  }
+
+  private hiddenPieces(): Uint8Array {
+    const laid = this.layout.count;
+    const hidden = new Uint8Array(this.combined.count);
+    const layers = this.labelLayers;
+    for (let p = 0; p < hidden.length; p++) {
+      hidden[p] =
+        p < laid
+          ? layers?.isHidden(this.layout.layer(p)) === true
+            ? 1
+            : 0
+          : (this.hiddenHeld[p - laid] ?? 0);
+    }
+    return hidden;
+  }
+
   raisedRunLabels(): ReadonlyArray<LabelView> {
     if (this.runLabelCache === null) {
       const [, top] = this.verticalRange();
-      this.runLabelCache = raisedRunLabels(this.combined, this.graph, top);
+      this.runLabelCache = raisedRunLabels(this.combined, this.graph, top, this.hiddenPieces());
     }
     return this.runLabelCache;
   }

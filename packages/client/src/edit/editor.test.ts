@@ -36702,7 +36702,12 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
       "1 72 160 -32 0 1 0 0 0 1 0 0 0 1 53401.dat",
     ]),
   );
+  const layers = started.container.get(LAYER_SERVICE);
+  const bridgeLayer = layers.create("Bridges", "parts");
+  if (!bridgeLayer.ok) throw new Error("the bridge layer wasn't made");
+  layers.setActiveLayer(bridgeLayer.value);
   await place(bridge, BRIDGE_AT.x, BRIDGE_AT.z);
+  layers.setActiveLayer(BASE_LAYER_ID);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const bridgeEnds = editor
     .dump()
@@ -36721,6 +36726,10 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
   editor.pointerMove(0, 0);
   const holding = heightLabels();
   editor.chooseItem(null);
+  layers.setVisible(bridgeLayer.value, false);
+  const hiddenBridge = heightLabels();
+  layers.setVisible(bridgeLayer.value, true);
+  const shownAgain = heightLabels();
   editor.undo(0);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const afterUndo = heightLabels();
@@ -36732,6 +36741,8 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
     [heightText(bridgePlates * PLATE_LDU), heightText(PIER_PLATES * PLATE_LDU)].toSorted(),
   );
   expect(holding).toEqual(selecting);
+  expect(hiddenBridge).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
+  expect(shownAgain).toEqual(selecting);
   expect(afterUndo).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
 }, 180_000);
 
