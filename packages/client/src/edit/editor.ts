@@ -11567,7 +11567,7 @@ export class Editor implements IEditor, IEditedWorld {
       coloursOf: (id) => {
         const { placeable, handle, box } = modelOf(id);
         return posedColourPatches(cellsOf(placeable), handle, box, (code) =>
-          ldrawColorOf(colours, code === INHERIT_COLOR ? placeable.worldColor : code),
+          ldrawColorOf(colours, code === INHERIT_COLOR ? placeable.inheritedColor : code),
         );
       },
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),

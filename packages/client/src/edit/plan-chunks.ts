@@ -122,7 +122,7 @@ export class PlanChunks {
     const ref = { id: this.sprites.size, topLdu: bodyTop(placeable) };
     this.plan.setSprite(ref.id, {
       glyph: recoloredGlyph(decoded.value, placeable.fileColorCodes),
-      inheritedColor: placeable.worldColor,
+      inheritedColor: placeable.inheritedColor,
       shiftX: placeable.frameShift[0],
       shiftZ: placeable.frameShift[2],
     });

@@ -4,6 +4,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
+  INHERIT_COLOR,
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
@@ -47,6 +48,7 @@ import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
+  PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
@@ -358,7 +360,7 @@ import {
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
-import { onePixelGlyph } from "./plan-scene.test-support.ts";
+import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
@@ -45178,3 +45180,85 @@ async function withFarTrack(
     })),
   );
 }
+
+const WHITE = 15;
+
+function buildersFile(lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode([...lines, ""].join("\n"));
+}
+
+async function planAndSceneColours(name: string, bytes: Uint8Array) {
+  const plan = new RecordingPlanScene();
+  const { editor, backend, frame, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+    },
+  );
+  const item = await importUserFile(editor, name, bytes);
+  await chosen(editor, item);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plan.placements.size).toBeGreaterThan(0), { timeout: 60_000 });
+  const colors = catalog.colors();
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  const scene = new Set<number>();
+  for (let i = 0; i < (placeable?.parts.count ?? 0); i++) {
+    scene.add(colors.codeAt(placeable?.parts.colorIndex[i] ?? 0));
+  }
+  const drawn = new Set<number>();
+  for (const sprite of plan.sprites.values()) {
+    for (const code of sprite.glyph.colors) {
+      drawn.add(code === INHERIT_COLOR ? sprite.inheritedColor : code);
+    }
+  }
+  return { plan: [...drawn].toSorted(), scene: [...scene].toSorted() };
+}
+
+it("my own plate file whose one baseplate inherits its colour (1 16 ... 3811.dat) is drawn in the 2D plan in LDraw's main colour, as the 3D view draws it, not in black", async () => {
+  const colours = await planAndSceneColours(
+    "my-main-colour-plate.ldr",
+    buildersFile([
+      "0 my-main-colour-plate.ldr",
+      "0 Name: my-main-colour-plate.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ]),
+  );
+
+  expect(colours).toEqual({ plan: [INHERIT_COLOR], scene: [INHERIT_COLOR] });
+}, 120_000);
+
+it("my own model using one subfile, a baseplate and a brick left at the inherited colour, once as a white instance and once left inheriting, is drawn white and in LDraw's main colour in the 2D plan, as the 3D view draws it", async () => {
+  const colours = await planAndSceneColours(
+    "my-white-cover.mpd",
+    buildersFile([
+      "0 FILE my-white-cover.ldr",
+      "0 my-white-cover.ldr",
+      "0 Name: my-white-cover.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 15 0 0 0 1 0 0 0 1 0 0 0 1 cover.ldr",
+      "1 16 640 0 0 1 0 0 0 1 0 0 0 1 cover.ldr",
+      "0 NOFILE",
+      "0 FILE cover.ldr",
+      "0 cover.ldr",
+      "0 Name: cover.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 NOFILE",
+    ]),
+  );
+
+  expect(colours).toEqual({ plan: [WHITE, INHERIT_COLOR], scene: [WHITE, INHERIT_COLOR] });
+}, 120_000);

@@ -107,7 +107,7 @@ it("draws a placed model's glyph at its handle's pose on its highest part once t
         sprite: [
           {
             glyph: decoded.value,
-            inheritedColor: checked.worldColor,
+            inheritedColor: checked.inheritedColor,
             shiftX: checked.frameShift[0],
             shiftZ: checked.frameShift[2],
           },
