@@ -685,7 +685,6 @@ import {
 import type {
   ExportedWorld,
   HeldMemberFile,
-  LdrawExportHeader,
   LdrawExportOutcome,
   UnloadedItems,
   IEditedWorld,
@@ -16086,10 +16085,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   exportWorld(): Promise<ReportedWorldExport> {
     return this.session.exportWorld();
-  }
-
-  ldrawExportHeader(): Promise<LdrawExportHeader> {
-    return this.session.ldrawExportHeader();
   }
 
   ldrawExported(outcome: LdrawExportOutcome): void {
