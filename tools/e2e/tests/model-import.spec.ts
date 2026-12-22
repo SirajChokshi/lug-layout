@@ -340,7 +340,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   expect(fromFind.isMultiple()).toBe(true);
 });
 
-test("a model import that fails names its file in the World menu and in its notice", async ({
+test("a model import that fails names its file in the World section and in its notice", async ({
   page,
 }) => {
   const failing = test.info().outputPath(SELF_PLACING);

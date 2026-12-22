@@ -24,7 +24,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
-test("a BlueBrick map picked from the world menu opens as a new world named after its file, with its parts, track and notes where the map draws them, the map's event as the world's event, and its report", async ({
+test("a BlueBrick map picked with File > Import a BlueBrick map… opens as a new world named after its file, with its parts, track and notes where the map draws them, the map's event as the world's event, and its report", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
