@@ -45632,6 +45632,10 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   pressKey(input, "p");
   await settle("orbit", 30_000);
   const backIn3D = await aim();
+  view.orbit(120, 40);
+  const underSkew = groundUnder(view, spot[0], spot[1]);
+  const keptThroughReturn = await aim();
+  view.orbit(-120, -40);
   pressKey(input, "p");
   await settle("plan", 40_000);
   const before = editor.snapshot().placements;
@@ -45664,10 +45668,84 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   const released = editor.snapshot().hover;
   const underRelease = groundUnder(view, zoomedSpot[0], zoomedSpot[1]);
 
+  const hoverAt = async (at: readonly [number, number]) => {
+    input.hover(at[0], at[1]);
+    await framesToSettle(editor, frame);
+    const hover = editor.snapshot().hover;
+    return [hover?.x ?? null, hover?.z ?? null];
+  };
+  const liveAt = (at: readonly [number, number]) => {
+    const [x, z] = groundUnder(view, at[0], at[1]);
+    return [Math.round(x / STUD) * STUD, Math.round(z / STUD) * STUD];
+  };
+
+  await chosen(editor, house);
+  camera.setMode("orbit");
+  await settle("orbit", 70_000);
+  const beforeRestore = await hoverAt(spot);
+  pressKey(input, "p");
+  await settle("plan", 80_000);
+  camera.restoreView(null);
+  view.restore(null);
+  view.orbit(120, 40);
+  await frame();
+  const afterRestore = await hoverAt(spot);
+  const liveAfterRestore = liveAt(spot);
+
+  const hall = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  await hoverAt(spot);
+  camera.viewPlan(hall);
+  await settle("plan", 90_000);
+  const afterViewPlan = await hoverAt(spot);
+  const liveAfterViewPlan = liveAt(spot);
+
+  editor.chooseItem(null);
+  pressKey(input, "p");
+  await settle("orbit", 100_000);
+  editor.setTableTool(true);
+  const tableEnd = [spot[0] + 0.3, spot[1] - 0.3] as const;
+  const tableSurface = () => {
+    const planId = container.get(PLAN_SERVICE).activePlanId();
+    const region = planId === null ? null : container.get(PLAN_SERVICE).regionView(planId);
+    return (region?.tables ?? []).map(({ surface }) => surface);
+  };
+  input.hover(spot[0], spot[1]);
+  const tableStarted = editor.dragStart(spot[0], spot[1]);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  editor.dragEnd(tableEnd[0], tableEnd[1], 0);
+  const tableDrawn = tableSurface();
+  editor.undo(0);
+  input.hover(spot[0], spot[1]);
+  editor.dragStart(spot[0], spot[1]);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  pressKey(input, "p");
+  await settle("plan", 110_000);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  editor.dragEnd(tableEnd[0], tableEnd[1], 0);
+  const tableSwapped = tableSurface();
+  editor.setTableTool(false);
+
+  expect(beforeRestore).not.toEqual(liveAfterRestore);
+  expect(afterRestore).toEqual(liveAfterRestore);
+  expect(afterViewPlan).toEqual(liveAfterViewPlan);
+  expect(tableStarted).toBe(true);
+  expect(tableDrawn).toHaveLength(1);
+  expect(tableSwapped).toEqual(tableDrawn);
   expect(camera.snapshot().mode).toBe("plan");
   expect(held.pose).not.toBeNull();
   expect(inPlan).toEqual(held);
   expect(backIn3D).toEqual(held);
+  expect([
+    Math.round(underSkew[0] / STUD) * STUD,
+    Math.round(underSkew[1] / STUD) * STUD,
+  ]).not.toEqual([held.x, held.z]);
+  expect(keptThroughReturn).toEqual(held);
   expect(placed).toBe(before + 1);
   expect(clickedAt).toEqual([held.pose?.x, held.pose?.z]);
   expect(moved?.x).toBe(Math.round(under[0] / STUD) * STUD);

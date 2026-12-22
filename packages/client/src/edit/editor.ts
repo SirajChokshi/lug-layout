@@ -3788,6 +3788,8 @@ export class Editor implements IEditor, IEditedWorld {
   private keptAimNavigations = 0;
   private keptAimPlaneY = 0;
   private keptAimHolding = false;
+  private keptAimAnnotationDrag = false;
+  private annotationDrag = false;
   private keptAimMode: EditorMode = "select";
   private keptAimGesture: NonNullable<Editor["gesture"]>["kind"] | null = null;
   private assistLdu = 0;
@@ -6505,6 +6507,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragStart(ndcX: number, ndcY: number): boolean {
+    this.annotationDrag = false;
+    const started = this.startDrag(ndcX, ndcY);
+    this.annotationDrag =
+      started &&
+      (noteToolOf(this.state.mode) !== null ||
+        this.state.mode === "measure" ||
+        this.state.mode === "table");
+    return started;
+  }
+
+  private startDrag(ndcX: number, ndcY: number): boolean {
     this.followPointer(ndcX, ndcY);
     this.cancelFill();
     this.fillTool?.end();
@@ -6570,6 +6583,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.endDrag(ndcX, ndcY, eventTimeMs);
+    this.annotationDrag = false;
+  }
+
+  private endDrag(ndcX: number, ndcY: number, eventTimeMs: number): void {
     this.followPointer(ndcX, ndcY);
     if (this.railDragging) {
       this.railDragging = false;
@@ -7165,7 +7183,8 @@ export class Editor implements IEditor, IEditedWorld {
     const mode = this.camera.snapshot().mode;
     if (mode === this.viewMode) return;
     this.viewMode = mode;
-    if (this.keptAim || !this.hovering || this.state.keyboardCursor !== null) return;
+    if (!this.camera.swapsOnly()) return;
+    if (this.aimStillKept() || !this.hovering || this.state.keyboardCursor !== null) return;
     if (!this.holdsAim()) return;
     this.keptAimNdcX = this.pointerNdcX;
     this.keptAimNdcY = this.pointerNdcY;
@@ -7182,6 +7201,7 @@ export class Editor implements IEditor, IEditedWorld {
     const drawing = this.drawingTrack();
     this.keptAimPlaneY = drawing ? drawing.bandBottomLdu(drawing.drawingPlates) : 0;
     this.keptAimHolding = this.active !== null || this.state.pendingItem !== null;
+    this.keptAimAnnotationDrag = this.annotationDrag;
     this.keptAimMode = this.state.mode;
     this.keptAimGesture = this.gesture?.kind ?? null;
     this.keptAim = true;
@@ -7193,6 +7213,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.camera.navigations() !== this.keptAimNavigations ||
       this.state.mode !== this.keptAimMode ||
       (this.active !== null || this.state.pendingItem !== null) !== this.keptAimHolding ||
+      this.annotationDrag !== this.keptAimAnnotationDrag ||
       !this.gestureKeepsAim()
     ) {
       this.keptAim = false;
@@ -7218,6 +7239,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.active !== null ||
       this.state.pendingItem !== null ||
       this.state.mode === "track" ||
+      this.annotationDrag ||
       (this.gesture !== null && this.gesture.kind !== "box")
     );
   }
@@ -11474,6 +11496,10 @@ export class Editor implements IEditor, IEditedWorld {
     const x = this.hitX;
     const z = this.hitZ;
     const widthPx = this.canvas?.clientWidth ?? 0;
+    if (widthPx > 0 && this.aimKept(ndcX, ndcY)) {
+      const reach = this.screenReachLdu(TRACK_END_PICK_PX, this.keptAimPlaneY);
+      return Math.max(STUD_LDU, (reach * HANDLE_TOLERANCE_PX) / TRACK_END_PICK_PX);
+    }
     const reached = widthPx > 0 && this.groundHit(ndcX + (2 * HANDLE_TOLERANCE_PX) / widthPx, ndcY);
     const tolerance = reached ? planeHypot(this.hitX - x, this.hitZ - z) : 0;
     this.groundHit(ndcX, ndcY);
@@ -12979,6 +13005,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   cancelGesture(): void {
     this.railDragging = false;
+    this.annotationDrag = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();

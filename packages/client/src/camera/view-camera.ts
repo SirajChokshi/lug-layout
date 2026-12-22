@@ -128,7 +128,7 @@ export class ViewCamera {
   private reachLayout: Float64Array | null = null;
   private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
-  private swapOnly = false;
+  private swapped = false;
   private navs = 0;
   private orthographic = false;
   private tweening = false;
@@ -166,9 +166,12 @@ export class ViewCamera {
     return this.navs;
   }
 
+  swapsOnly(): boolean {
+    return this.swapped;
+  }
+
   private navigated(): void {
-    if (!this.swapOnly) return;
-    this.swapOnly = false;
+    this.swapped = false;
     this.navs++;
   }
 
@@ -659,9 +662,13 @@ export class ViewCamera {
     this.mode = mode;
     const boxes = box ? boxFloats(box) : null;
     if (boxes) this.aimAt(boxes, this.to);
-    this.startTween();
-    this.framing = boxes;
-    this.swapOnly = true;
+    if (boxes) {
+      this.startTween();
+      this.framing = boxes;
+      return;
+    }
+    this.beginTween();
+    this.swapped = true;
   }
 
   private aimAt(boxes: Float64Array, out: Pose): void {
@@ -715,6 +722,10 @@ export class ViewCamera {
 
   private startTween(): void {
     this.navigated();
+    this.beginTween();
+  }
+
+  private beginTween(): void {
     this.landingYaw = Number.NaN;
     this.framing = null;
     this.glideLog = 0;

@@ -51,6 +51,7 @@ export interface IEditorCamera {
   frame(nowMs: number): void;
   glideSettled(): boolean;
   navigations(): number;
+  swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
@@ -251,6 +252,10 @@ export class EditorCamera implements IEditorCamera {
 
   navigations(): number {
     return this.view.navigations();
+  }
+
+  swapsOnly(): boolean {
+    return this.view.swapsOnly();
   }
 
   onGlideStart(listener: (() => void) | null): void {
