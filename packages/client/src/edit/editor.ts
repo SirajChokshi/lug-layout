@@ -6077,7 +6077,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private pickSerial = 0;
   private beginPick(name: string): number {
-    if (!this.state.readOnly) this.chooseItem(null);
+    if (!this.state.readOnly && !this.clickQueued()) this.chooseItem(null);
     const serial = ++this.pickSerial;
     if (!this.state.readOnly) this.update({ pickCue: { name, failed: false } });
     return serial;
