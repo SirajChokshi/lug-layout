@@ -8434,6 +8434,56 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   ]);
 }, 240_000);
 
+const MY_STACKED_BASEPLATES = [
+  "0 FILE my-stacked-baseplates.mpd",
+  "0 My layout of baseplates lying on the stud tops of the baseplates under them",
+  "0 Name: my-stacked-baseplates.mpd",
+  "0 Author: lug-layout test",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Lower.ldr",
+  "1 16 -640 -8 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+  "1 16 0 -8 0 0 0 1 0 1 0 -1 0 0 Turned.ldr",
+  "1 16 640 -16 0 1 0 0 0 1 0 0 0 1 Floating.ldr",
+  "1 16 1290 -8 10 1 0 0 0 1 0 0 0 1 Offset.ldr",
+  "0 FILE Lower.ldr",
+  "1 2 -640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 1280 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Upper.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE Turned.ldr",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Offset.ldr",
+  "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "0 FILE Floating.ldr",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "",
+].join("\n");
+
+it("holds a user's layout pieces whose flat undersides lie on the stud tops of the piece under them, turned or not, and leaves one floating above those stud tops unheld", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -2560, minZ: -1280, maxX: 2560, maxZ: 1280 });
+  const held = await editor.importLayoutFile({
+    name: "my-stacked-baseplates.mpd",
+    bytes: new TextEncoder().encode(MY_STACKED_BASEPLATES),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    held,
+    heights: [...editor.dump().placements.yPlates].toSorted(),
+    unsupported: planVerdict(plans, planId).unsupported.map((message) => message.split(" ")[0]),
+  }).toEqual({ held: true, heights: [0, 1, 1, 1, 2], unsupported: ["Floating.ldr"] });
+}, 240_000);
+
 const MY_SIGNAL_YARD = new URL("../../../import/test-data/my-signal-yard.mpd", import.meta.url);
 const SIGNAL_YARD_AS_AUTHORED = [
   "1 0 0 0 1 0 0 0 1 at 0 0 0",

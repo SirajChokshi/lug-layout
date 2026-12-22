@@ -1,4 +1,4 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
+import { EMPTY_COLUMN, PART_CELL_HEIGHT_INTS } from "@brr/catalog";
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
@@ -7,6 +7,9 @@ import {
   BOX_STRIDE,
   FACT_STRIDE,
   NO_MEETINGS,
+  REST_BLOCK_WORDS,
+  REST_TOP_WORDS,
+  type LayoutKernel,
   LayerTable,
   NO_STUD,
   cellChunkKey,
@@ -44,6 +47,7 @@ import {
   type StudInstances,
   type WorldBox,
 } from "@brr/render";
+import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { CellWindowIndex } from "./cell-window-index.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
@@ -1996,4 +2000,251 @@ export class PlacedChunks {
     this.backend.setChunk(key, chunk);
     return chunk;
   }
+}
+
+const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+const NO_BOTTOM = 0x7fff_ffff;
+const UNDERSIDE_DEPTH = 1;
+const NO_INDEX = -1;
+
+interface MutablePose {
+  x: number;
+  z: number;
+  yPlates: number;
+  rot: number;
+}
+
+interface StudTopModels {
+  idOf(model: PlacedModel): number | undefined;
+}
+
+export class StudTopHolds {
+  private kernel: LayoutKernel | null = null;
+  private index = NO_INDEX;
+  private nextPart = 1;
+  private studHeight = 0;
+  private parts = new WeakMap<Placeable, number>();
+  private syncedVersion = NO_INDEX;
+  private generation = 0;
+  private seen = new Uint32Array(16);
+  private owner: Array<Placeable | null> = [];
+  private atX = new Int32Array(16);
+  private atZ = new Int32Array(16);
+  private atY = new Int32Array(16);
+  private atRot = new Int32Array(16);
+  private placedCount = 0;
+  private readonly pose: MutablePose = {
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+  };
+  private words = new Int32Array(64);
+  private bases: number[] = [];
+
+  constructor(
+    private readonly placed: PlacedChunks,
+    private readonly searched: StudTopModels,
+    private readonly catalog: IPlaceableCatalog,
+  ) {}
+
+  forget(): void {
+    if (this.kernel !== null && this.index !== NO_INDEX) this.kernel.restClear(this.index);
+    this.owner.fill(null);
+    this.placedCount = 0;
+    this.syncedVersion = NO_INDEX;
+  }
+
+  sync(kernel: LayoutKernel): void {
+    if (kernel !== this.kernel) {
+      this.kernel = kernel;
+      this.index = kernel.restNew();
+      this.nextPart = 1;
+      this.parts = new WeakMap();
+      this.owner.fill(null);
+      this.placedCount = 0;
+      this.syncedVersion = NO_INDEX;
+    }
+    if (this.placed.version === this.syncedVersion) return;
+    this.syncedVersion = this.placed.version;
+    this.generation++;
+    const models = this.placed.models();
+    for (let m = 0; m < models.length; m++) {
+      const model = models[m];
+      if (!model) continue;
+      const id = this.searched.idOf(model);
+      if (id === undefined) {
+        this.syncedVersion = NO_INDEX;
+        continue;
+      }
+      this.grow(id);
+      this.seen[id] = this.generation;
+      const { x, z, yPlates, rot } = model.handle;
+      const before = this.owner[id] ?? null;
+      if (
+        before === model.placeable &&
+        this.atX[id] === x &&
+        this.atZ[id] === z &&
+        this.atY[id] === yPlates &&
+        this.atRot[id] === rot
+      ) {
+        continue;
+      }
+      if (before !== null) kernel.restRemove(this.index, id);
+      else this.placedCount++;
+      this.pose.x = x;
+      this.pose.z = z;
+      this.pose.yPlates = yPlates;
+      this.pose.rot = rot;
+      kernel.restInsert(this.index, id, this.partOf(kernel, model.placeable), this.pose);
+      this.owner[id] = model.placeable;
+      this.atX[id] = x;
+      this.atZ[id] = z;
+      this.atY[id] = yPlates;
+      this.atRot[id] = rot;
+    }
+    for (let id = 0; id < this.owner.length; id++) {
+      if ((this.owner[id] ?? null) === null || this.seen[id] === this.generation) continue;
+      kernel.restRemove(this.index, id);
+      this.owner[id] = null;
+      this.placedCount--;
+    }
+  }
+
+  holdersInto(model: PlacedModel, id: number, holders: Set<number>): void {
+    const kernel = this.kernel;
+    if (kernel === null || this.placedCount < 2 || (this.owner[id] ?? null) === null) return;
+    const part = this.parts.get(model.placeable);
+    if (part === undefined) return;
+    this.pose.x = model.handle.x;
+    this.pose.z = model.handle.z;
+    this.pose.yPlates = model.handle.yPlates;
+    this.pose.rot = model.handle.rot;
+    const count = kernel.restQuery(this.index, part, this.pose, id);
+    const rows = kernel.rows(count + 1);
+    for (let k = 1; k <= count; k++) holders.add(rows[k] ?? id);
+  }
+
+  private grow(id: number): void {
+    if (id < this.seen.length) return;
+    const size = Math.max(id + 1, this.seen.length * 2);
+    const seen = new Uint32Array(size);
+    seen.set(this.seen);
+    this.seen = seen;
+    this.atX = grown(this.atX, size);
+    this.atZ = grown(this.atZ, size);
+    this.atY = grown(this.atY, size);
+    this.atRot = grown(this.atRot, size);
+  }
+
+  private partOf(kernel: LayoutKernel, placeable: Placeable): number {
+    const known = this.parts.get(placeable);
+    if (known !== undefined) return known;
+    const part = this.nextPart++;
+    const { cells } = placeable;
+    let at = 0;
+    let tops = 0;
+    this.collectBases(placeable);
+    const lattice = placeable.studLattice.tops;
+    const boxes = placeable.partBoxes;
+    const height = this.heightOf();
+    const measured = height > 0 ? boxes.length : 0;
+    for (let b = 0; b < measured; b += BOX_FLOATS) {
+      const x0 = Math.floor((boxes[b] ?? 0) / STUD_LDU);
+      const z0 = Math.floor((boxes[b + 2] ?? 0) / STUD_LDU);
+      const x1 = Math.ceil((boxes[b + PART_MAX_X] ?? 0) / STUD_LDU);
+      const z1 = Math.ceil((boxes[b + PART_MAX_Z] ?? 0) / STUD_LDU);
+      for (let cz = z0; cz < z1; cz++) {
+        for (let cx = x0; cx < x1; cx++) {
+          for (let k = 0; k < this.bases.length; k++) {
+            const base = this.bases[k] ?? 0;
+            if (!lattice.has(cx, cz, base)) continue;
+            at = this.room(at, REST_TOP_WORDS);
+            this.words[at++] = cx;
+            this.words[at++] = cz;
+            this.words[at++] = base * SIXTEENTHS_PER_LDU + height;
+            tops++;
+          }
+        }
+      }
+    }
+    let blocks = 0;
+    const { parts } = cells;
+    for (let j = 0; j < cells.depth; j++) {
+      for (let i = 0; i < cells.width; i++) {
+        const c = j * cells.width + i;
+        if (cells.footprint[c] !== FOOTPRINT_FLAT) continue;
+        let bottom = NO_BOTTOM;
+        for (let p = parts.start[c] ?? 0; p < (parts.start[c + 1] ?? 0); p++) {
+          bottom = Math.min(bottom, parts.heightBox[p * PART_CELL_HEIGHT_INTS] ?? NO_BOTTOM);
+        }
+        if (bottom === NO_BOTTOM) continue;
+        at = this.room(at, REST_BLOCK_WORDS);
+        this.words[at++] = cells.cellX0 + i;
+        this.words[at++] = cells.cellZ0 + j;
+        this.words[at++] = 0;
+        this.words[at++] = 0;
+        this.words[at++] = CELL_SIXTEENTHS;
+        this.words[at++] = CELL_SIXTEENTHS;
+        this.words[at++] = bottom;
+        this.words[at++] = bottom + UNDERSIDE_DEPTH;
+        blocks++;
+      }
+    }
+    const staged = new Uint32Array(this.words.buffer.slice(0, at * Int32Array.BYTES_PER_ELEMENT));
+    kernel.restLoad(this.index, part, staged, tops, blocks);
+    this.parts.set(placeable, part);
+    return part;
+  }
+
+  private collectBases(placeable: Placeable): void {
+    const bases = this.bases;
+    bases.length = 0;
+    const boxes = placeable.partBoxes;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      pushBase(bases, Math.round(boxes[b + PART_MAX_Y] ?? 0));
+    }
+    const columns = placeable.cells.columnTop;
+    for (let c = 0; c < columns.length; c++) {
+      const top = columns[c] ?? EMPTY_COLUMN;
+      if (top !== EMPTY_COLUMN) pushBase(bases, top * PLATE_LDU);
+    }
+  }
+
+  private heightOf(): number {
+    if (this.studHeight > 0) return this.studHeight;
+    const boxes = this.catalog.studPrimitiveBoxes();
+    let height = 0;
+    for (let b = 0; b < boxes.length; b++) {
+      const box = boxes[b];
+      if (!box) continue;
+      const low = box[1] ?? 0;
+      const high = box[PART_MAX_Y] ?? 0;
+      const rise = Math.round(Math.max(high, -low) * SIXTEENTHS_PER_LDU);
+      if (rise <= 0) continue;
+      if (height === 0) height = rise;
+      else if (rise !== height) return 0;
+    }
+    this.studHeight = height;
+    return height;
+  }
+
+  private room(at: number, more: number): number {
+    if (at + more <= this.words.length) return at;
+    const words = new Int32Array(Math.max(at + more, this.words.length * 2));
+    words.set(this.words.subarray(0, at));
+    this.words = words;
+    return at;
+  }
+}
+
+function pushBase(bases: number[], base: number): void {
+  for (let k = 0; k < bases.length; k++) if (bases[k] === base) return;
+  bases.push(base);
+}
+
+function grown(from: Int32Array, size: number): Int32Array<ArrayBuffer> {
+  const to = new Int32Array(size);
+  to.set(from);
+  return to;
 }

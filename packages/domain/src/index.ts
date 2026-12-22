@@ -691,6 +691,8 @@ export {
   SOLVER_FAMILIES,
   type SolverFamily,
   NOT_JOINED,
+  REST_TOP_WORDS,
+  REST_BLOCK_WORDS,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
 } from "./layout-kernel.ts";

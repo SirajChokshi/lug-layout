@@ -53,8 +53,9 @@ import type { IPlacementSearch, TableCellCovered } from "../connect/placement-se
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
-import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
+import { StudTopHolds, type PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
 import type { ElementCounts } from "../plan/real-elements-text.ts";
+
 import type { TrackBridges } from "./track-bridges.ts";
 
 const NOT_PLACED = -1;
@@ -186,6 +187,7 @@ export class PlanFacts {
   private readonly customParts = new WeakMap<Placeable, number>();
   private crosswalk: Crosswalk | null = null;
   private elements: ElementsCheck | null = null;
+  private readonly studTops: StudTopHolds;
 
   constructor(
     private readonly placed: PlacedChunks,
@@ -196,7 +198,9 @@ export class PlanFacts {
     private readonly track: PlanTrackFacts,
     private readonly trackBridges: TrackBridges,
     private readonly kernel: () => LayoutKernel | null,
-  ) {}
+  ) {
+    this.studTops = new StudTopHolds(placed, searched, catalog);
+  }
 
   get unsupported(): ReadonlySet<number> {
     return this.unsupportedIds;
@@ -248,6 +252,7 @@ export class PlanFacts {
     this.supportNodes.clear();
     this.reheld.clear();
     this.kernel()?.supportClear();
+    this.studTops.forget();
     this.matedPairs.clear();
     this.pairedIds.clear();
     for (const model of models) {
@@ -325,6 +330,8 @@ export class PlanFacts {
     out.length = 0;
     this.standing.clear();
     this.trackBridges.forget();
+    const kernel = this.kernel();
+    if (kernel !== null) this.studTops.sync(kernel);
     for (const model of this.dirty) {
       if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
     }
@@ -541,7 +548,10 @@ export class PlanFacts {
     const holders = this.holders;
     holders.clear();
     let anchored = this.stands(model, id);
-    if (!anchored) this.search.holdingMates(id, holders);
+    if (!anchored) {
+      this.search.holdingMates(id, holders);
+      this.studTops.holdersInto(model, id, holders);
+    }
     if (this.holderNodes.length < holders.size) this.holderNodes = new Uint32Array(holders.size);
     let count = 0;
     for (const holder of holders) {
