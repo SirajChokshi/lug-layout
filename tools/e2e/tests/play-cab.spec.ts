@@ -135,6 +135,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
     "data-lever",
     before === "true" ? "branching" : "straight",
   );
+  await page.getByRole("button", { name: "Free", exact: true }).click();
   await switchButton.hover();
   await expect(lever).toHaveAttribute("data-paired", "true");
   await expect(switchButton).toHaveAttribute("data-paired", "true");
@@ -179,6 +180,7 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   const levers = page.locator(".switch-lever");
   const buttons = page.locator(".play-console .play-switch");
   await expect(buttons).toHaveCount(2);
+  await page.getByRole("button", { name: "Free", exact: true }).click();
   await levers.nth(0).locator(".switch-lever-base").hover();
   await expect(levers.nth(0)).toHaveAttribute("data-paired", "true");
   await driving.locator('[data-action="throttle-up"]').focus();

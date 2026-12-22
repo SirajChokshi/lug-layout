@@ -46,7 +46,11 @@ function trackPointer(event: MouseEvent): void {
   hovering = !("pointerType" in event && event.pointerType === "touch");
   hoverX = event.clientX;
   hoverY = event.clientY;
-  if (moved || event.type === "pointerdown") settleHover(true);
+  const target = event.target instanceof Element ? event.target : null;
+  const button = hovering ? target?.closest(".play-switch") : null;
+  const index = Number(button?.getAttribute("data-switch"));
+  consoleHover = button && Number.isInteger(index) ? index : null;
+  settleHover(moved || event.type === "pointerdown");
 }
 
 function releasePointer(): void {
