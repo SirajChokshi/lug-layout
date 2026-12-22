@@ -1,4 +1,4 @@
-import type { StudPrimitiveAsset } from "@brr/catalog";
+import { INHERIT_COLOR, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
   AlwaysDepth,
@@ -214,6 +214,11 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     pose.y.sub(s.mul(local.x)).add(c.mul(local.y)),
   );
   return material;
+}
+
+function paintedSprite(sprite: PlanSprite): PlanSprite {
+  const colors = new Uint32Array(sprite.glyph.colors.length).fill(INHERIT_COLOR);
+  return { ...sprite, glyph: { ...sprite.glyph, colors } };
 }
 
 function partGlyphMaterial(page: AtlasPage): MeshBasicNodeMaterial {
@@ -459,6 +464,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
   private readonly partSprites: Array<PlanSprite | undefined> = [];
   private readonly laidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
+  private paintColors: ReadonlySet<number> = new Set();
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
@@ -977,13 +983,20 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
   }
 
+  setPaintColors(colorIndices: ReadonlyArray<number>): void {
+    this.paintColors = new Set(colorIndices);
+    this.laidSlots.length = 0;
+    for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
   private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
     const sprite = this.partSprites[part];
     if (!sprite || !this.partLines[part]) return null;
     const slots = (this.laidSlots[part] ??= new Map());
     let slot = slots.get(color);
     if (slot === undefined) {
-      slot = this.atlas.add(sprite, this.source.ldrawColor, this.source.paletteColor(color));
+      const painted = this.paintColors.has(color) ? paintedSprite(sprite) : sprite;
+      slot = this.atlas.add(painted, this.source.ldrawColor, this.source.paletteColor(color));
       slots.set(color, slot);
     }
     return slot;

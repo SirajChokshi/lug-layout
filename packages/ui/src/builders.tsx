@@ -1,6 +1,13 @@
-import { LAYER_NAME_MAX_LENGTH, type IContributorRoster } from "@brr/client";
+import {
+  LAYER_NAME_MAX_LENGTH,
+  type BuilderHoldings,
+  type IContributorRoster,
+  type IEditor,
+} from "@brr/client";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
+import { InspectorSection } from "./inspector-section.tsx";
+import { useEditorSnapshot } from "./use-editor.ts";
 
 const NO_OWNER = "";
 const NEW_BUILDER = "new";
@@ -13,9 +20,17 @@ export function useRoster(roster: IContributorRoster): ReadonlyArray<Contributor
   );
 }
 
-function rosterGlance(count: number): string {
-  if (count === 0) return "None yet";
+function rosterGlance(count: number): string | undefined {
+  if (count === 0) return undefined;
   return `${count} ${count === 1 ? "builder" : "builders"}`;
+}
+
+function holdingsText({ models, track }: BuilderHoldings): string {
+  const parts = [
+    models > 0 ? `${models} ${models === 1 ? "model" : "models"}` : null,
+    track > 0 ? `${track} track ${track === 1 ? "piece" : "pieces"}` : null,
+  ].filter((part) => part !== null);
+  return parts.join(", ");
 }
 
 interface OwnerFieldProps {
@@ -114,48 +129,74 @@ export function OwnerField({ roster, owner, mixed, disabled, onChange }: OwnerFi
 interface BuilderRowProps {
   readonly builder: ContributorRecordV2;
   readonly roster: IContributorRoster;
+  readonly editor: IEditor;
   readonly disabled: boolean;
 }
 
-function BuilderRow({ builder, roster, disabled }: BuilderRowProps) {
+function BuilderRow({ builder, roster, editor, disabled }: BuilderRowProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const holdings = editor.builderHoldings(builder.id);
+  const holds = holdings.models + holdings.track > 0;
   return (
     <li className="builder-row" data-builder={builder.id}>
-      <input
-        type="color"
-        aria-label={`Colour of ${builder.name}`}
-        value={builder.color}
-        disabled={disabled}
-        onChange={(event) => roster.update(builder.id, { color: event.currentTarget.value })}
-      />
-      <input
-        type="text"
-        aria-label={`Name of builder ${builder.name}`}
-        maxLength={LAYER_NAME_MAX_LENGTH}
-        value={draft ?? builder.name}
-        disabled={disabled}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={() => {
-          if (draft !== null && draft.trim() !== "") roster.update(builder.id, { name: draft });
-          setDraft(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setDraft(builder.name);
-          if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
-        }}
-      />
+      <div className="builder-names">
+        <input
+          type="color"
+          aria-label={`Colour of ${builder.name}`}
+          value={builder.color}
+          disabled={disabled}
+          onChange={(event) => roster.update(builder.id, { color: event.currentTarget.value })}
+        />
+        <input
+          type="text"
+          aria-label={`Name of builder ${builder.name}`}
+          maxLength={LAYER_NAME_MAX_LENGTH}
+          value={draft ?? builder.name}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => {
+            if (draft !== null && draft.trim() !== "") roster.update(builder.id, { name: draft });
+            setDraft(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setDraft(builder.name);
+            if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+          }}
+        />
+      </div>
+      {holds && (
+        <div className="builder-holdings">
+          <span className="builder-holdings-count">{holdingsText(holdings)}</span>
+          <button
+            type="button"
+            aria-label={`Select ${builder.name}'s parts`}
+            onClick={() => editor.selectBuilder(builder.id)}
+          >
+            Select
+          </button>
+          <button
+            type="button"
+            aria-label={`Move ${builder.name}'s parts to their own layer`}
+            disabled={disabled}
+            onClick={(event) => editor.moveBuilderToOwnLayer(builder.id, event.timeStamp)}
+          >
+            Own layer
+          </button>
+        </div>
+      )}
     </li>
   );
 }
 
 interface BuildersPanelProps {
   readonly roster: IContributorRoster;
+  readonly editor: IEditor;
   readonly readOnly: boolean;
 }
 
-export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
+export function BuildersPanel({ roster, editor, readOnly }: BuildersPanelProps) {
   const builders = useRoster(roster);
-  const [open, setOpen] = useState(false);
+  const snapshot = useEditorSnapshot(editor);
   const [name, setName] = useState("");
   const [issue, setIssue] = useState<string | null>(null);
   const onAdd = (event: FormEvent<HTMLFormElement>): void => {
@@ -164,45 +205,52 @@ export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
     setIssue(added.ok ? null : added.issues.map((found) => found.message).join("; "));
     if (added.ok) setName("");
   };
+  const glance = rosterGlance(builders.length);
   return (
-    <details
+    <InspectorSection
+      title="Builders"
       className="builders-panel"
-      aria-label="Builders"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      defaultOpen={false}
+      {...(glance === undefined ? {} : { glance })}
     >
-      <summary>
-        <h2>Builders</h2>
-        <span className="builders-glance">{rosterGlance(builders.length)}</span>
-      </summary>
-      {open && (
-        <>
-          <p className="builders-note">
-            The people who build this layout. Give a module, group or train an owner in the
-            Selection panel.
-          </p>
-          <ul className="builder-list">
-            {builders.map((builder) => (
-              <BuilderRow key={builder.id} builder={builder} roster={roster} disabled={readOnly} />
-            ))}
-          </ul>
-          <form className="builder-add" aria-label="Add a builder" onSubmit={onAdd}>
+      <>
+        {builders.length > 0 && (
+          <label className="builder-colour-mode">
             <input
-              type="text"
-              aria-label="New builder's name"
-              placeholder="Name"
-              maxLength={LAYER_NAME_MAX_LENGTH}
-              value={name}
-              disabled={readOnly}
-              onChange={(event) => setName(event.currentTarget.value)}
+              type="checkbox"
+              checked={snapshot.colourByBuilder}
+              onChange={(event) => editor.setColourByBuilder(event.currentTarget.checked)}
             />
-            <button type="submit" disabled={readOnly || name.trim() === ""}>
-              Add builder
-            </button>
-          </form>
-          {issue !== null && <p role="alert">{issue}</p>}
-        </>
-      )}
-    </details>
+            Colour by builder
+          </label>
+        )}
+        <ul className="builder-list">
+          {builders.map((builder) => (
+            <BuilderRow
+              key={builder.id}
+              builder={builder}
+              roster={roster}
+              editor={editor}
+              disabled={readOnly}
+            />
+          ))}
+        </ul>
+        <form className="builder-add" aria-label="Add a builder" onSubmit={onAdd}>
+          <input
+            type="text"
+            aria-label="New builder's name"
+            placeholder="Name"
+            maxLength={LAYER_NAME_MAX_LENGTH}
+            value={name}
+            disabled={readOnly}
+            onChange={(event) => setName(event.currentTarget.value)}
+          />
+          <button type="submit" disabled={readOnly || name.trim() === ""}>
+            Add builder
+          </button>
+        </form>
+        {issue !== null && <p role="alert">{issue}</p>}
+      </>
+    </InspectorSection>
   );
 }

@@ -664,7 +664,7 @@ function EditorShell({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
+          <BuildersPanel roster={roster} editor={editor} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (

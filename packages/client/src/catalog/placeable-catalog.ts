@@ -143,6 +143,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import type { BuilderSwatch } from "../contributors/builder-paint.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -277,11 +278,14 @@ export interface ICatalogAssets {
   claimFarModel(placeable: Placeable): Promise<number | null>;
 }
 
+const DIRECT_COLOR_BASE = 0x2000000;
+
 export interface IPlaceableCatalog extends ICatalogAssets {
   start(index: BundleIndex): Promise<StartedCatalog>;
   parts(): ReadonlyArray<PartAsset>;
   studPrimitiveBoxes(): ReadonlyArray<Float64Array>;
   colors(): ColorTable;
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch>;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
@@ -892,6 +896,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   colors(): ColorTable {
     if (!this.colorTable) throw new Error("the catalog has no colour table before it starts");
     return this.colorTable;
+  }
+
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch> {
+    const colors = this.colors();
+    const swatches = srgbs.map((srgb) => {
+      const code = DIRECT_COLOR_BASE + srgb;
+      return { index: colors.indexOfCode(code), code };
+    });
+    if (this.installedColors !== 0 && colors.size !== this.installedColors) {
+      this.installedColors = colors.size;
+      this.backend.setColors(colors.toPaletteColors(), colors.ldrawColors());
+    }
+    return swatches;
   }
 
   private requirePalette(): MergedParts {

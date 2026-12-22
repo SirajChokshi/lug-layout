@@ -48,6 +48,7 @@ import { CellWindowIndex } from "./cell-window-index.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
+import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
 import type { TopsListener } from "../layout/kernel-roads.ts";
@@ -1513,6 +1514,7 @@ export class PlacedChunks {
 
   private readonly planChunks: PlanChunks;
   private readonly scratch = new ChunkScratch();
+  private paint = new BuilderPaint();
   private readonly chunkEntries: Array<PlacedEntry | undefined> = [];
   private chunkEntryCount = 0;
   private readonly collectDrawn = (entry: PlacedEntry): void => {
@@ -1549,8 +1551,27 @@ export class PlacedChunks {
     return this.rebuild([...keys].toSorted((a, b) => a - b));
   }
 
+  private drawnFarModel(entry: PlacedEntry): number | null {
+    const { handle } = entry;
+    return this.paint.indexOf(handle.owner, handle.group) === UNPAINTED_INDEX
+      ? this.farModelOf(entry.placeable)
+      : null;
+  }
+
+  usePaint(paint: BuilderPaint): RebuildReport {
+    this.paint = paint;
+    this.planChunks.usePaint(paint);
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      if (!entry.drawn) continue;
+      this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.farModelOf(entry.placeable);
+    const farModel = this.drawnFarModel(entry);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
@@ -1952,11 +1973,12 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const painted = this.paint.indexOf(entry.handle.owner, entry.handle.group);
+      const voxel = this.drawnFarModel(entry) === null ? 0 : 1;
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
         partIndex[slot] = parts.partIndex[i] ?? 0;
-        colorIndex[slot] = parts.colorIndex[i] ?? 0;
+        colorIndex[slot] = painted === UNPAINTED_INDEX ? (parts.colorIndex[i] ?? 0) : painted;
         voxelized[slot] = voxel;
       }
       const firstStud = studSlot;
@@ -1973,7 +1995,8 @@ export class PlacedChunks {
       for (let slot = firstStud; slot < studSlot; slot++) {
         const i = selectedStuds[slot] ?? 0;
         studs.primitiveIndex[slot] = placedStuds.primitiveIndex[i] ?? 0;
-        studs.colorIndex[slot] = placedStuds.colorIndex[i] ?? 0;
+        studs.colorIndex[slot] =
+          painted === UNPAINTED_INDEX ? (placedStuds.colorIndex[i] ?? 0) : painted;
       }
     }
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;

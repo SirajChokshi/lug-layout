@@ -42,7 +42,6 @@ import {
   referencedImports,
   shardEntry,
   rollingStockCount,
-  shardName,
   worldDocument,
   worldHeader,
   worldManifest,
@@ -709,7 +708,6 @@ const NOTHING_STORED: StoredContents = {
   plans: NO_PLANS,
   groups: GroupTable.empty,
 };
-const UNKEPT_TAGS = "is laid track owned by a contributor, which this editor can't keep yet";
 const NO_STORED_NUMBERS: ReadonlyMap<string, ReadonlyArray<number>> = new Map();
 const MODELS_GRACE_MS = 2000;
 
@@ -848,24 +846,11 @@ function openable(
   return stored.value;
 }
 
-function owned(record: { readonly owner?: number }): boolean {
-  return record.owner !== undefined;
-}
-
 function openedLayers(document: WorldDocument): LayerTable {
   const table = LayerTable.of(document.layers, "layers");
   if (!table.ok)
     throw new Error(`a decoded world's layers are refused: ${issueText(table.issues)}`);
   return table.value.withDefaultLayers();
-}
-
-function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
-  return shards.flatMap((shard) => {
-    const path = `shard ${shardName(shard.superChunk)}`;
-    return shard.track.flatMap((piece, i) =>
-      owned(piece) ? [{ path: `${path}.track.${i}`, message: UNKEPT_TAGS }] : [],
-    );
-  });
 }
 
 interface CarriedPlan {
@@ -936,8 +921,6 @@ function leftBehindText(
 }
 
 function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
-  const unkept = unkeptTagIssues(shards);
-  if (unkept.length > 0) throw new Error(issueText(unkept));
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
   const placed = referencedImports(shards, []);
@@ -2186,8 +2169,6 @@ export class WorldSession implements IWorldSession {
     stored: StoredContents,
     opening: WorldOpening,
   ): Promise<void> {
-    const unkept = unkeptTagIssues(stored.shards);
-    if (unkept.length > 0) throw new Error(`world "${name}" can't be opened: ${issueText(unkept)}`);
     const edited = this.editedWorld();
     const issues = await (opening === "opened" ? edited.load(stored, name) : edited.reload(stored));
     if (issues.length > 0) {
@@ -3422,8 +3403,6 @@ export class WorldSession implements IWorldSession {
     const decoded = storedContents(manifest, shards, notes);
     if (!decoded.ok) throw issuesError(decoded.issues);
     const stored = decoded.value;
-    const unkept = unkeptTagIssues(shards);
-    if (unkept.length > 0) throw new Error(issueText(unkept));
     const carried = new Map(imports.map((file) => [file.sha256, file]));
     if (this.state.storageError !== null) this.keptModels = new Set();
     await this.ensureImports(

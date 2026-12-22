@@ -82,6 +82,16 @@ export class GroupSelection {
     return { groups, groupIds, loose };
   }
 
+  whollySelected(members: ReadonlyArray<SelectionMember>): ReadonlySet<number> {
+    const chosen = new Set(this.summary(members).groupIds);
+    for (const inside of this.membersOf(chosen)) {
+      if (members.some((picked) => sameMember(picked, inside))) continue;
+      const group = this.outermostOf(inside);
+      if (group !== null) chosen.delete(group);
+    }
+    return chosen;
+  }
+
   private outermost(group: number): number {
     const outermost = this.host.table().outermost(group);
     if (outermost === undefined) throw new Error(`group ${group} isn't in the group table`);

@@ -43293,6 +43293,137 @@ describe("names and owners", () => {
       },
     });
   }, 240_000);
+
+  it("gives a user's imported model and the laid track beside it to one builder in one step, draws both in the builder's colour, moves them onto the builder's own layer, undoes that, and keeps the track's owner when the world reopens", async () => {
+    const plan = new RecordingPlanScene();
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(PLAN_SCENE_BACKEND).toConstantValue(plan);
+      },
+    );
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+    editor.chooseItem(null);
+    const ada = roster.add("Ada");
+    if (!ada.ok) throw new Error("Ada wasn't added");
+    const builder = roster.contributor(ada.value);
+    if (!builder) throw new Error("Ada isn't on the roster");
+    const swatch = Number.parseInt(builder.color.slice(1), 16);
+    const owners = () => {
+      const { placements, laidTrack, refs } = editor.dump();
+      return {
+        models: placements.refId
+          .map((ref, i) => `${refs[ref] ?? ref} ${placements.owner[i] ?? "none"}`)
+          .toSorted(),
+        track: [...new Set(laidTrack.map((piece) => piece.owner ?? "none"))],
+      };
+    };
+    const drawnSwatches = () => {
+      const seen = new Set<boolean>();
+      for (const chunk of backend.chunks.values()) {
+        for (let i = 0; i < chunk.count; i++) {
+          seen.add(backend.drawnColor(chunk.colorIndex[i] ?? 0).srgb === swatch);
+        }
+      }
+      return seen;
+    };
+    const planSwatches = () =>
+      [...plan.placements.values()]
+        .flatMap((instances) =>
+          Array.from({ length: instances.count }, (_, i) => {
+            const sprite = plan.sprites.get(instances.sprite[i] ?? -1);
+            return (
+              sprite !== undefined &&
+              [...sprite.glyph.colors].every((c) => c === 0x2000000 + swatch)
+            );
+          }),
+        )
+        .toSorted();
+
+    boxSelect(editor, backend, [-60 * STUD, -20 * STUD], [60 * STUD, 60 * STUD]);
+    const mixed = editor.snapshot().selection?.labels;
+    selectAt(editor, backend, 0, 0);
+    editor.chooseItem(null);
+    boxSelect(editor, backend, [-30 * STUD, 30 * STUD], [30 * STUD, 50 * STUD]);
+    const trackOnly = editor.snapshot().selection?.labels;
+    editor.labelSelection({ owner: ada.value }, 0);
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner: ada.value }, 0);
+    const assigned = owners();
+    const holdings = editor.builderHoldings(ada.value);
+    editor.setColourByBuilder(true);
+    const coloured = {
+      allDrawn: [...drawnSwatches()],
+      plan: planSwatches(),
+      mode: editor.snapshot().colourByBuilder,
+    };
+    editor.setColourByBuilder(false);
+    const plain = [...drawnSwatches()];
+    editor.moveBuilderToOwnLayer(ada.value, 0);
+    const layerOfAda = container
+      .get(LAYER_SERVICE)
+      .table()
+      .layers.find((layer) => layer.name === "Ada");
+    const layered = {
+      models: [...new Set(editor.dump().placements.layer)].toSorted(),
+      track: [...new Set(editor.dump().laidTrack.map((piece) => piece.layer ?? 0))],
+      ada: layerOfAda?.id,
+    };
+    editor.undo(0);
+    const unlayered = {
+      layers: [...new Set(editor.dump().placements.layer)],
+      named: container
+        .get(LAYER_SERVICE)
+        .table()
+        .layers.some((layer) => layer.name === "Ada"),
+    };
+    await reopenedHere(editor);
+    const reopened = owners();
+
+    expect({
+      mixed: mixed?.target,
+      trackOnly: trackOnly?.target,
+      assigned,
+      holdings,
+      coloured,
+      plain,
+      layered,
+      unlayered,
+      reopened,
+    }).toEqual({
+      mixed: "models",
+      trackOnly: "models",
+      assigned: {
+        models: [`${BASEPLATE} none`, `${cottage} ${ada.value}`].toSorted(),
+        track: [ada.value],
+      },
+      holdings: { models: 1, track: editor.dump().laidTrack.length },
+      coloured: { allDrawn: [true, false], plan: [false, true], mode: true },
+      plain: [false],
+      layered: {
+        models: [0, layerOfAda?.id].toSorted(),
+        track: [layerOfAda?.id],
+        ada: expect.any(Number),
+      },
+      unlayered: { layers: [0], named: false },
+      reopened: assigned,
+    });
+  }, 240_000);
 });
 
 function importedSha256(item: string): string {
