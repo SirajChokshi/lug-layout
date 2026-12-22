@@ -1,6 +1,5 @@
 import {
   CLOSURE_BUDGET,
-  SYNCHRONOUS_CLEAR_CLOSURE,
   beginClosure,
   type ClosureJob,
   type ClosureResult,
@@ -11,7 +10,7 @@ import {
 import type { Pose16 } from "@brr/math";
 import type { DragField, WholeClosureOf } from "./track-drag.ts";
 
-export const MOVE_CLOSURE_WORK = 1024;
+const MOVE_CLOSURE_WORK = 1024;
 export const FRAME_CLOSURE_WORK = 256;
 const UNBOUNDED_CLOSURE_WORK = Number.MAX_SAFE_INTEGER;
 
@@ -33,7 +32,7 @@ export class FieldClosures {
   constructor(
     private readonly kit: DrawingKit,
     private readonly outlines: KitOutlines,
-    private readonly engine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
+    private readonly engine: () => ResumableClearClosure,
   ) {}
 
   readonly closeWhole: WholeClosureOf = (start, goal, field, startOwner, goalOwner) =>

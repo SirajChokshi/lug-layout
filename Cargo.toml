@@ -12,7 +12,10 @@ members = [
   "crates/brick-ldraw",
   "crates/brick-math",
   "crates/brick-outcome",
+  "crates/brick-pins",
   "crates/brick-plugin",
+  "crates/brick-roads",
+  "crates/brick-rolling",
   "crates/brick-solid",
   "crates/brick-studio",
   "crates/brick-tablegen",
@@ -33,18 +36,23 @@ brick-extract = { path = "crates/brick-extract" }
 brick-geom = { path = "crates/brick-geom" }
 brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
+brick-outcome = { path = "crates/brick-outcome" }
 brick-plugin = { path = "crates/brick-plugin" }
+brick-roads = { path = "crates/brick-roads" }
+brick-rolling = { path = "crates/brick-rolling" }
 brick-solid = { path = "crates/brick-solid" }
 brick-studio = { path = "crates/brick-studio" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
+brick-pins = { path = "crates/brick-pins" }
 brick-track = { path = "crates/brick-track", default-features = false }
-lug-engine = { path = "crates/lug-engine" }
+lug-engine = { path = "crates/lug-engine", default-features = false }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }
 rustc-hash = "2.1.3"
 quick-xml = "0.42.0"
+schemars = "1.2.3"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std"] }
 
 [profile.wasi-test]

@@ -7,17 +7,28 @@ import {
   MM_PER_STUD,
   OBSTACLE_KINDS,
   UNSTATED_OBSTACLE_KIND,
-  buildableAsPlanned,
+  REAL_SET_TITLE,
   cmText,
-  issueTally,
+  realSetsText,
   issueTallyText,
+  planTally,
   lduFromMm,
   loopKey,
+  lowestFreePlanName,
+  notMadeReach,
+  notMadeSummary,
   placedTableCounts,
   placementKeyText,
+  planCoverage,
   planPointText,
+  planVerdict,
+  planVerdictReason,
+  planVerdictText,
   roomOriginCentredOn,
   studsText,
+  shortTableTypes,
+  tableNeeds,
+  tableShortText,
   type HeldItemView,
   type IEditor,
   type IEditorCamera,
@@ -29,11 +40,15 @@ import {
   type IssueTally,
   type MarkedEndView,
   type MmRect,
+  type NotMadeReach,
+  type NotMadeRow,
   type PlanIssue,
   type PlanRegion,
-  type PlanRuleId,
   type PlacementKey,
+  type PlanRuleRow,
   type PlanTable,
+  type PlanVerdict,
+  type RuleCoverage,
   type SeamTally,
   type TableTop,
   type TableType,
@@ -54,8 +69,11 @@ import {
   type RefObject,
 } from "react";
 import { downloadBlob } from "./download.ts";
+import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
+import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
+import { usePrintRequest } from "./print-request.ts";
 import { useSettledText } from "./use-settled-text.ts";
 
 const DEFAULT_ROOM_MM = { width: 4000, depth: 3000 } as const;
@@ -384,14 +402,9 @@ function PlanItems({
   );
 }
 
-function tallyClass({ errors, warnings }: IssueTally): string {
-  if (errors > 0) return "plan-errors";
-  return warnings > 0 ? "plan-warnings" : "plan-ok";
-}
-
 function planGlance(active: PlanRegion | null, plans: IPlanService): string {
   if (!active) return "No plan yet";
-  return `${active.name} · ${verdictText(plans, active.id, issueTally(plans.issues(active.id)))}`;
+  return `${active.name} · ${planVerdictText(planVerdict(plans, active.id))}`;
 }
 
 function NewPlanForm({
@@ -415,7 +428,7 @@ function NewPlanForm({
         onClick={() => {
           const target = camera.target();
           const id = plans.createPlan({
-            name: `Plan ${plans.plans().length + 1}`,
+            name: lowestFreePlanName(plans.plans()),
             roomWidthMm: width,
             roomDepthMm: depth,
             ...roomOriginCentredOn(target.x, target.z, width, depth),
@@ -997,98 +1010,6 @@ function VenueEditors({
   );
 }
 
-type CheckedRule = Exclude<PlanRuleId, "unchecked">;
-
-interface CheckWords {
-  readonly passing: string;
-  readonly failing: string;
-}
-
-const PLAN_CHECKS = {
-  footprint: { passing: "Room and tables", failing: "Room and table problems" },
-  crossesRegion: { passing: "Inside the plan", failing: "Across the plan's edge" },
-  fit: { passing: "On the tables", failing: "Not on the tables" },
-  unsupported: { passing: "Supported", failing: "Unsupported" },
-  clearance: { passing: "Bridge clearance", failing: "Too little bridge clearance" },
-  seam: { passing: "Clear of seams", failing: "Across table seams" },
-  reach: { passing: "Within reach", failing: "Out of reach" },
-  overlap: { passing: "No overlaps", failing: "Overlaps" },
-  roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
-  bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
-  unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
-  trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
-  trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
-  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
-  trackUnidentified: {
-    passing: "Model track on exact poses",
-    failing: "Model track off exact poses",
-  },
-  trackReversing: { passing: "No reversing loops", failing: "Reversing loops" },
-  trackOffTable: { passing: "Track on the tables", failing: "Track off the tables" },
-  trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
-} satisfies Record<CheckedRule, CheckWords>;
-
-const FOLDED_INTO: Partial<Record<CheckedRule, CheckedRule>> = { trackSeam: "seam" };
-
-function isCheckedRule(rule: string): rule is CheckedRule {
-  return rule in PLAN_CHECKS;
-}
-
-const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS)
-  .filter(isCheckedRule)
-  .filter((rule) => FOLDED_INTO[rule] === undefined);
-
-function rulesOfCheck(check: CheckedRule): ReadonlyArray<CheckedRule> {
-  return [
-    check,
-    ...Object.keys(FOLDED_INTO)
-      .filter(isCheckedRule)
-      .filter((rule) => FOLDED_INTO[rule] === check),
-  ];
-}
-
-function checkIssues(byRule: IssuesByRule, check: CheckedRule): ReadonlyArray<PlanIssue> {
-  return rulesOfCheck(check).flatMap((rule) => byRule.get(rule) ?? NO_ISSUES);
-}
-
-const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
-
-type IssuesByRule = ReadonlyMap<PlanRuleId, ReadonlyArray<PlanIssue>>;
-
-interface CheckRow {
-  readonly rule: CheckedRule;
-  readonly issues: ReadonlyArray<PlanIssue>;
-  readonly tally: IssueTally;
-  readonly words: string;
-}
-
-function checkRow(rule: CheckedRule, issues: ReadonlyArray<PlanIssue>): CheckRow {
-  const { passing, failing } = PLAN_CHECKS[rule];
-  return {
-    rule,
-    issues,
-    tally: issueTally(issues),
-    words: issues.length === 0 ? passing : failing,
-  };
-}
-
-function failingRank({ tally }: CheckRow): number {
-  if (tally.errors > 0) return 0;
-  return tally.warnings > 0 ? 1 : 2;
-}
-
-function checkRows(byRule: IssuesByRule): ReadonlyArray<CheckRow> {
-  return CHECKED_RULES.map((rule) => checkRow(rule, checkIssues(byRule, rule))).toSorted(
-    (a, b) => failingRank(a) - failingRank(b),
-  );
-}
-
-function verdictText(plans: IPlanService, planId: string, tally: IssueTally): string {
-  if (buildableAsPlanned(plans, planId)) return "Buildable as planned";
-  if (tally.errors + tally.warnings === 0) return "No errors yet";
-  return issueTallyText(tally);
-}
-
 const END_MARK_ACTIONS: ReadonlyArray<readonly [EndMark, string]> = [
   ["continues", "Continues to the next module"],
   ["dead-end", "Dead end by design"],
@@ -1127,7 +1048,7 @@ function focusItem(from: HTMLElement, item: PlanItem): void {
   attempt();
 }
 
-type ShowPlacements = (placements: PlanIssue["placements"]) => void;
+export type ShowPlacements = (placements: PlanIssue["placements"]) => void;
 type IssueGroup = NonNullable<PlanIssue["group"]>;
 
 type IssueEntry =
@@ -1351,22 +1272,23 @@ function coversExactly(selected: ReadonlySet<string>, placements: ReadonlyArray<
   );
 }
 
-function IssueRows({
+export function IssueRows({
   issues,
-  selected,
+  selection,
   currentRow,
   onShow,
   onMarkEnd,
   onMarkLoop,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
-  readonly selected: ReadonlySet<string>;
+  readonly selection: ReadonlyArray<PlacementKey>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
   readonly onMarkEnd?: MarkEnd;
   readonly onMarkLoop?: MarkLoop;
 }) {
   if (issues.length === 0) return null;
+  const selected = new Set(selection.map(placementKeyText));
   return (
     <ul className="plan-issues">
       {issueEntries(issues).map((entry, i) =>
@@ -1392,6 +1314,34 @@ function IssueRows({
         ),
       )}
     </ul>
+  );
+}
+
+const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
+
+function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return null;
+  const types = plans.tableTypes();
+  if (tableNeeds(region, types).types.length === 0) return null;
+  const short = shortTableTypes(region, types);
+  const counts = { errors: 0, warnings: short.length };
+  return (
+    <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
+      <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
+      {checkWords(TABLES_OWNED, short.length)}
+      {short.length > 0 && (
+        <ul className="plan-issues">
+          {short.map((need) => (
+            <li key={need.typeId} data-rule="tablesOwned" data-severity="warning">
+              <span className="plan-issue">
+                <SeverityTag severity="warning" /> {tableShortText(need)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -1536,6 +1486,178 @@ function SeamsMet({ tally }: { readonly tally: SeamTally }) {
   );
 }
 
+const NO_TALLY: IssueTally = { errors: 0, warnings: 0 };
+
+function coverageTally(coverage: RuleCoverage): IssueTally {
+  return coverage.kind === "failing" ? coverage.tally : NO_TALLY;
+}
+
+function coverageStatus(coverage: RuleCoverage): string {
+  switch (coverage.kind) {
+    case "failing":
+      return issueTallyText(coverage.tally);
+    case "ok":
+      return "ok";
+    case "partly":
+      return "partly checked";
+    case "notChecked":
+      return "not checked";
+    case "nothingToCheck":
+      return "nothing to check";
+    default: {
+      const exhaustive: never = coverage;
+      throw new Error(`unhandled coverage ${String(exhaustive)}`);
+    }
+  }
+}
+
+function coverageClass(coverage: RuleCoverage): string {
+  switch (coverage.kind) {
+    case "failing":
+      return tallyClass(coverage.tally);
+    case "ok":
+      return "plan-ok";
+    case "partly":
+    case "notChecked":
+      return "plan-unchecked";
+    case "nothingToCheck":
+      return "plan-idle";
+    default: {
+      const exhaustive: never = coverage;
+      throw new Error(`unhandled coverage ${String(exhaustive)}`);
+    }
+  }
+}
+
+function coverageNote(coverage: RuleCoverage): string | null {
+  switch (coverage.kind) {
+    case "partly":
+      return `${coverage.notChecked.text} ${coverage.why}`;
+    case "notChecked":
+      return coverage.notChecked === null
+        ? coverage.why
+        : `${coverage.notChecked.text}: ${coverage.why}`;
+    case "failing":
+    case "ok":
+    case "nothingToCheck":
+      return null;
+    default: {
+      const exhaustive: never = coverage;
+      throw new Error(`unhandled coverage ${String(exhaustive)}`);
+    }
+  }
+}
+
+function RuleRow({
+  row,
+  seams,
+  plan,
+  plans,
+  selection,
+  currentRow,
+  onShow,
+  onMarkEnd,
+  onMarkLoop,
+}: {
+  readonly row: PlanRuleRow;
+  readonly seams: SeamTally;
+  readonly plan: PlanRegion;
+  readonly plans: IPlanService;
+  readonly selection: ReadonlyArray<PlacementKey>;
+  readonly currentRow: RefObject<HTMLButtonElement | null>;
+  readonly onShow: ShowPlacements;
+  readonly onMarkEnd: MarkEnd;
+  readonly onMarkLoop: MarkLoop;
+}) {
+  const { coverage } = row;
+  const counts = coverageTally(coverage);
+  const note = coverageNote(coverage);
+  return (
+    <li
+      data-check={row.rule}
+      data-coverage={coverage.kind}
+      data-check-errors={counts.errors}
+      data-check-warnings={counts.warnings}
+    >
+      <span className={coverageClass(coverage)}>{coverageStatus(coverage)}</span>{" "}
+      {row.issues.length === 0 ? row.label : row.failingLabel}
+      {note !== null && <p className="plan-note plan-coverage-note">{note}</p>}
+      {row.rule === "seam" && <SeamsMet tally={seams} />}
+      {row.rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
+      {row.rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
+      {row.rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
+      <IssueRows
+        issues={row.issues}
+        selection={selection}
+        currentRow={currentRow}
+        onShow={onShow}
+        {...(row.rule === "trackOpenEnd" ? { onMarkEnd } : {})}
+        {...(row.rule === "trackReversing" ? { onMarkLoop } : {})}
+      />
+    </li>
+  );
+}
+
+const NOT_MADE_STATUS: Record<NotMadeReach, { readonly className: string; readonly text: string }> =
+  {
+    applies: { className: "plan-unchecked", text: "not checked" },
+    nothingToCheck: { className: "plan-idle", text: "nothing to check" },
+    notKnownYet: { className: "plan-idle", text: "not checked" },
+  };
+
+function NotMadeChecks({
+  rows,
+  open,
+}: {
+  readonly rows: ReadonlyArray<NotMadeRow>;
+  readonly open: boolean;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <details className="plan-not-made" open={open} data-not-made={rows.length}>
+      <summary>{notMadeSummary(rows)}</summary>
+      <ul>
+        {rows.map((row) => {
+          const reach = notMadeReach(row);
+          const { className, text } = NOT_MADE_STATUS[reach];
+          return (
+            <li key={row.id} data-not-made-check={row.id} data-applies={reach === "applies"}>
+              <details className="plan-not-made-check">
+                <summary>
+                  <span className={className}>{text}</span> {row.label}
+                  {reach === "applies" && row.scope !== null && (
+                    <span className="plan-idle"> · {row.scope.text}</span>
+                  )}
+                </summary>
+                <p className="plan-note plan-coverage-note">{row.detail}</p>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
+
+function verdictClass(verdict: PlanVerdict): string {
+  switch (verdict.kind) {
+    case "buildable":
+      return "plan-ok";
+    case "waiting":
+      return verdict.tally.errors + verdict.tally.warnings === 0
+        ? "plan-unchecked"
+        : "plan-warnings";
+    case "toFix":
+      return verdict.tally.errors > 0 ? "plan-errors" : "plan-warnings";
+    case "unchecked":
+      return "plan-errors";
+    default: {
+      const unhandled: never = verdict;
+      throw new Error(`unhandled verdict ${String(unhandled)}`);
+    }
+  }
+}
+
 function PlanChecks({
   camera,
   editor,
@@ -1548,17 +1670,23 @@ function PlanChecks({
   readonly plan: PlanRegion;
 }) {
   const planId = plan.id;
-  const issues = plans.issues(planId);
-  const tally = issueTally(issues);
+  const coverage = planCoverage(plans, planId);
+  const { verdict } = coverage;
+  const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
   const customParts = plans.customParts(planId);
-  const byRule: IssuesByRule = Map.groupBy(issues, (issue) => issue.rule);
-  const selected = new Set(editor.selectedPlacements().map(placementKeyText));
+  const seams = plans.seamTally(planId);
+  const reason = planVerdictReason(verdict);
+  const announced = useSettledText(
+    `Plan rules: ${planVerdictText(verdict)}`,
+    VERDICT_HOLD_MS,
+    planId,
+  );
+  const realSets = realSetsText(plans.realSets(planId));
+  const selected = editor.selectedPlacements();
   const section = useRef<HTMLElement>(null);
   const currentRow = useRef<HTMLButtonElement>(null);
   const hold = useFocusKeptOnCurrentRow(section, currentRow);
-  const verdict = verdictText(plans, planId, tally);
-  const announced = useSettledText(`Plan rules: ${verdict}`, VERDICT_HOLD_MS, planId);
   const show: ShowPlacements = (placements) => {
     hold();
     editor.selectPlacements(placements);
@@ -1572,60 +1700,62 @@ function PlanChecks({
     if (issue.loop) plans.markLoopIsolated(planId, issue.loop.pieces, isolated);
   };
   return (
-    <section className="plan-section" aria-label="Plan issues" ref={section}>
+    <section className="plan-section" aria-label="Plan issues" id={PLAN_RULES_ID} ref={section}>
       <h3>
         Plan rules:{" "}
         <span
-          className={tallyClass(tally)}
+          className={verdictClass(verdict)}
+          data-plan-verdict={verdict.kind}
           data-plan-errors={tally.errors}
           data-plan-warnings={tally.warnings}
         >
-          {verdict}
+          {planVerdictText(verdict)}
         </span>
       </h3>
       <p className="visually-hidden" role="status" aria-atomic="true">
         {announced}
       </p>
+      {reason !== null && <p className="plan-note plan-verdict-reason">{reason}</p>}
+      {verdict.kind === "waiting" && <NotMadeChecks rows={coverage.notMade} open={true} />}
       <IssueRows
-        issues={byRule.get("unchecked") ?? NO_ISSUES}
-        selected={selected}
+        issues={coverage.unchecked}
+        selection={selected}
         currentRow={currentRow}
         onShow={show}
       />
       <ul className="plan-checks">
-        {checkRows(byRule).map(({ rule, issues: ruleIssues, tally: counts, words }) => (
-          <li
-            key={rule}
-            data-check={rule}
-            data-check-errors={counts.errors}
-            data-check-warnings={counts.warnings}
-          >
-            <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
-            {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
-            {rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
-            {rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
-            {rule === "trackReversing" && <StaleLoops plan={plan} plans={plans} />}
-            <IssueRows
-              issues={ruleIssues}
-              selected={selected}
-              currentRow={currentRow}
-              onShow={show}
-              {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
-              {...(rule === "trackReversing" ? { onMarkLoop: markLoop } : {})}
-            />
-          </li>
+        {coverage.rules.map((row) => (
+          <RuleRow
+            key={row.rule}
+            row={row}
+            seams={seams}
+            plan={plan}
+            plans={plans}
+            onMarkEnd={markEnd}
+            onMarkLoop={markLoop}
+            selection={selected}
+            currentRow={currentRow}
+            onShow={show}
+          />
         ))}
+        <TablesOwned plans={plans} planId={planId} />
         {customParts > 0 && (
           <li className="plan-note" data-custom-parts={customParts}>
             {customParts} custom {customParts === 1 ? "part" : "parts"}, not buyable
           </li>
         )}
+        {realSets !== null && (
+          <li className="plan-note" data-real-sets={plans.realSets(planId).length}>
+            {REAL_SET_TITLE}: {realSets}
+          </li>
+        )}
       </ul>
       {unmeasured > 0 && (
         <p className="plan-errors" data-unmeasured={unmeasured}>
-          {unmeasured} not checked yet
+          {counted(unmeasured, "placement", "placements")} not measured yet
         </p>
       )}
+      {verdict.kind !== "waiting" && <NotMadeChecks rows={coverage.notMade} open={false} />}
     </section>
   );
 }
@@ -1671,6 +1801,7 @@ function ActivePlan({
   readonly readOnly: boolean;
   readonly armedType: number | null;
 }) {
+  const printRequest = usePrintRequest();
   return (
     <>
       <PlanEdits readOnly={readOnly}>
@@ -1731,10 +1862,19 @@ function ActivePlan({
             · {plans.unloadedCount(plan.id)} not loaded
           </span>
         )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
+          </span>
+        )}
       </p>
       <div className="plan-actions">
         <button type="button" data-action="view-plan" onClick={() => camera.viewPlan(plan.id)}>
           View from above
+        </button>
+        <button type="button" data-action="print-sheets" onClick={printRequest.request}>
+          Print sheets
         </button>
         <button type="button" disabled={readOnly} onClick={() => plans.removePlan(plan.id)}>
           Delete plan
@@ -1821,7 +1961,8 @@ function PlanFiles({
       </div>
       <p className="plan-file-note">
         A plan file holds this plan's room, tables, parts and track, the event and its print sheets.
-        Trains, notes and table types stay in the world file (Export .brr.zip).
+        Trains, notes and table types stay in the world file, which File &gt; Export the world
+        (.brr.zip) saves.
       </p>
     </>
   );
@@ -1871,6 +2012,12 @@ export function PlanPanel({
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
     if (activeId !== null) setOpen(true);
+  }
+  const printRequests = usePrintRequest().count;
+  const [openedForPrint, setOpenedForPrint] = useState(printRequests);
+  if (printRequests !== openedForPrint) {
+    setOpenedForPrint(printRequests);
+    setOpen(true);
   }
   return (
     <details
@@ -1925,8 +2072,11 @@ export function PlanPanel({
               disabled={!ready || plans.placementCount() === 0}
               onClick={() => editor.checkLayout()}
             >
-              Table under layout
+              Check this layout
             </button>
+            <p className="plan-note">
+              Draws a table under everything you've laid and checks it against the plan rules.
+            </p>
             <DrawTablesButton editor={editor} drawing={drawing} label="Draw a table (B)" />
             <TableLibrary editor={editor} plans={plans} planId={null} armedType={armedType} />
           </PlanEdits>

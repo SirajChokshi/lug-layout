@@ -26,6 +26,7 @@ use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_ldraw::round::PlacedRound;
 use brick_math::affine::{Affine, Vec3};
@@ -53,6 +54,8 @@ const CANDIDATES_PER_DEAL: usize = 32;
 const CLIPPED_HEIGHT_ROUNDING_LDU: f64 = 1e-6;
 const ENCLOSURE_BLOCKERS_KEPT: usize = 32;
 const UP: Vec3 = [0.0, 1.0, 0.0];
+const ZENITH_SLOT: usize = 0;
+const AXIS_PROBE: usize = 0;
 const DOWN: Vec3 = [0.0, -1.0, 0.0];
 
 #[derive(Clone, Copy)]
@@ -84,7 +87,7 @@ impl Opacity {
     }
 
     fn opaque(&self, color: u32) -> bool {
-        !self.transparent.contains(&color)
+        !self.transparent.contains(&color) && !is_translucent_file_colour(color)
     }
 
     fn material(&self, code: u32) -> Material {
@@ -224,7 +227,7 @@ impl PartSolid {
             .collect()
     }
 
-    fn lowest_y(&self, matrix: &Affine) -> f64 {
+    pub fn lowest_y(&self, matrix: &Affine) -> f64 {
         self.triangles
             .iter()
             .flatten()
@@ -257,6 +260,25 @@ impl PartSolid {
 pub enum CoverKind {
     AntiStud,
     Flat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Enclosure {
+    kind: CoverKind,
+    closed_above: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Seat {
+    kind: CoverKind,
+    enclosed: bool,
+    instance: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AboveTheAxis {
+    Closed,
+    OpenNarrowerThanTheStud,
 }
 
 fn azimuth(k: usize) -> f64 {
@@ -385,16 +407,31 @@ pub struct ModelCells {
     pub bottom_y: f64,
     pub footprint: Vec<usize>,
     pub flat: Vec<usize>,
+    pub unenclosed: Vec<usize>,
     pub column_bottom: Vec<i32>,
     pub column_top: Vec<i32>,
     pub footing: InstanceFooting,
     pub part_cells: PartCells,
+    pub field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstanceFooting {
     pub instance: Vec<usize>,
     pub cell: Vec<usize>,
+}
+
+fn resting_studs(width: usize, resting: [&[usize]; 3]) -> Option<[u32; 2]> {
+    let width = width.max(1);
+    let cells = || resting.iter().flat_map(|cells| cells.iter().copied());
+    let span = |axis: fn(usize, usize) -> usize| -> Option<u32> {
+        let coordinates = || cells().map(|cell| axis(cell, width));
+        u32::try_from(coordinates().max()? - coordinates().min()? + 1).ok()
+    };
+    Some([
+        span(|cell, width| cell % width)?,
+        span(|cell, width| cell / width)?,
+    ])
 }
 
 impl ModelCells {
@@ -676,7 +713,7 @@ struct Coverers<'a, 'b> {
     model: &'b ModelSolids<'a>,
     stud: StudShape,
     directions: Vec<Vec3>,
-    enclosed: FxHashMap<ProbeKey, Option<CoverKind>>,
+    enclosed: FxHashMap<ProbeKey, Option<Enclosure>>,
     nearby: Vec<usize>,
     blockers: Vec<RememberedHit>,
     last_hit_along: Vec<Option<RememberedHit>>,
@@ -698,22 +735,24 @@ impl<'a, 'b> Coverers<'a, 'b> {
 }
 
 impl Coverers<'_, '_> {
-    fn enclosure(&mut self, placed: &Placed, probe: Vec3) -> Option<CoverKind> {
-        let enclosed = (0..self.directions.len()).all(|k| {
+    fn enclosure(&mut self, placed: &Placed, probe: Vec3) -> Option<Enclosure> {
+        let around = (ZENITH_SLOT + 1..self.directions.len()).all(|k| {
             let direction = self.directions[k];
             self.hits(placed, probe, direction, k)
         });
-        if !enclosed {
+        if !around {
             return None;
         }
-        if self.hits(placed, probe, DOWN, self.directions.len()) {
-            Some(CoverKind::Flat)
+        let closed_above = self.hits(placed, probe, UP, ZENITH_SLOT);
+        let kind = if self.hits(placed, probe, DOWN, self.directions.len()) {
+            CoverKind::Flat
         } else {
-            Some(CoverKind::AntiStud)
-        }
+            CoverKind::AntiStud
+        };
+        Some(Enclosure { kind, closed_above })
     }
 
-    fn probe(&mut self, placed: &Placed, local: Vec3) -> Option<CoverKind> {
+    fn probe(&mut self, placed: &Placed, local: Vec3) -> Option<Enclosure> {
         let key = (
             placed.part,
             placed.inherited_opaque,
@@ -764,7 +803,8 @@ impl Coverers<'_, '_> {
         instance: usize,
         stud: &StudFrame,
         probes: &[Vec3; 5],
-    ) -> Option<CoverKind> {
+        above: AboveTheAxis,
+    ) -> Option<Enclosure> {
         let model = self.model;
         let placed = model.placed[instance].as_ref()?;
         if dot(stud.up, placed.up) < UPRIGHT_COSINE {
@@ -778,7 +818,12 @@ impl Coverers<'_, '_> {
         let mut centre = None;
         for (k, probe) in probes.iter().enumerate() {
             let enclosure = self.probe(placed, placed.inverse.apply(*probe))?;
-            if k == 0 {
+            let on_the_axis = k == AXIS_PROBE;
+            let may_open = on_the_axis && above == AboveTheAxis::OpenNarrowerThanTheStud;
+            if !enclosure.closed_above && !may_open {
+                return None;
+            }
+            if on_the_axis {
                 centre = Some(enclosure);
             }
         }
@@ -789,22 +834,28 @@ impl Coverers<'_, '_> {
         let probes = stud.probes(self.stud);
         let mut nearby = std::mem::take(&mut self.nearby);
         self.model.index.containing(stud.base, &mut nearby);
-        let found = nearby
-            .iter()
-            .filter(|&&i| Some(i) != owner)
-            .find_map(|&i| self.cover_by(i, &stud, &probes).map(|kind| (kind, i)));
+        let found = nearby.iter().filter(|&&i| Some(i) != owner).find_map(|&i| {
+            self.cover_by(i, &stud, &probes, AboveTheAxis::Closed)
+                .map(|centre| (centre.kind, i))
+        });
         self.nearby = nearby;
         found
     }
 
-    fn seats(&mut self, stud: StudFrame, seated: &mut Vec<(CoverKind, usize)>) {
+    fn seats(&mut self, stud: StudFrame, seated: &mut Vec<Seat>) {
         seated.clear();
         let probes = stud.probes(self.stud);
         let mut nearby = std::mem::take(&mut self.nearby);
         self.model.index.containing(stud.base, &mut nearby);
         for &i in &nearby {
-            if let Some(kind) = self.cover_by(i, &stud, &probes) {
-                seated.push((kind, i));
+            if let Some(centre) =
+                self.cover_by(i, &stud, &probes, AboveTheAxis::OpenNarrowerThanTheStud)
+            {
+                seated.push(Seat {
+                    kind: centre.kind,
+                    enclosed: centre.closed_above,
+                    instance: i,
+                });
             }
         }
         self.nearby = nearby;
@@ -852,6 +903,8 @@ pub struct CellLattice {
     pub phase: [u32; 2],
     pub layer_y: f64,
     pub framed: bool,
+    pub base_studs: Option<[u32; 2]>,
+    pub seats_at_underside: bool,
 }
 
 impl CellLattice {
@@ -860,6 +913,8 @@ impl CellLattice {
             phase,
             layer_y,
             framed: false,
+            base_studs: None,
+            seats_at_underside: false,
         }
     }
 }
@@ -870,7 +925,7 @@ fn column_floor_y(underside_y: f64, lattice: CellLattice, table_depth: f64) -> f
         return (underside / PLATE_LDU).floor() * PLATE_LDU + 0.0;
     }
     let on_table = underside_y + table_depth;
-    if (lattice.layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
+    if !lattice.seats_at_underside && (lattice.layer_y - on_table).rem_euclid(PLATE_LDU) == 0.0 {
         on_table
     } else {
         underside_y
@@ -914,7 +969,7 @@ pub struct CoverModel<'a, 'b> {
 
 #[derive(Default)]
 pub struct ProbeCache {
-    enclosed: FxHashMap<ProbeKey, Option<CoverKind>>,
+    enclosed: FxHashMap<ProbeKey, Option<Enclosure>>,
 }
 
 pub fn model_cover(
@@ -941,6 +996,14 @@ pub fn model_cover(
     )
 }
 
+pub fn model_underside(model: &CoverModel) -> f64 {
+    model
+        .instances
+        .iter()
+        .map(|instance| model.solids[instance.part].lowest_y(instance.matrix))
+        .fold(f64::INFINITY, f64::min)
+}
+
 pub fn model_cover_with(
     model: &CoverModel,
     lattice: Option<CellLattice>,
@@ -948,6 +1011,18 @@ pub fn model_cover_with(
     table_depth: f64,
     probes: &mut ProbeCache,
 ) -> Result<ModelCover, ModelTooLarge> {
+    model_cover_resting_on(model, lattice, None, shard, table_depth, probes)
+}
+
+pub fn model_cover_resting_on(
+    model: &CoverModel,
+    lattice: Option<CellLattice>,
+    underside: Option<f64>,
+    shard: CoverShard,
+    table_depth: f64,
+    probes: &mut ProbeCache,
+) -> Result<ModelCover, ModelTooLarge> {
+    let underside_y = underside.unwrap_or_else(|| model_underside(model));
     let CoverModel {
         instances,
         solids,
@@ -987,14 +1062,9 @@ pub fn model_cover_with(
             open_below += 1;
         }
     }
-    let underside_y = instances
-        .iter()
-        .map(|instance| solids[instance.part].lowest_y(instance.matrix))
-        .fold(f64::INFINITY, f64::min);
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
-            let phase = lattice.phase;
             model_cells(
                 instances,
                 &boxes,
@@ -1002,7 +1072,7 @@ pub fn model_cover_with(
                 &mut coverers,
                 aabb,
                 [underside_y, floor_y],
-                phase,
+                lattice,
             )
         })
         .transpose();
@@ -1197,9 +1267,9 @@ fn model_cells(
     coverers: &mut Coverers,
     aabb: Bounds,
     [underside_y, bottom_y]: [f64; 2],
-    phase: [u32; 2],
+    lattice: CellLattice,
 ) -> Result<ModelCells, CellsTooLarge> {
-    let [phase_x, phase_z] = phase.map(f64::from);
+    let [phase_x, phase_z] = lattice.phase.map(f64::from);
     let (first_x, last_x) = cell_range(aabb.min[0], aabb.max[0], phase_x);
     let (first_z, last_z) = cell_range(aabb.min[2], aabb.max[2], phase_z);
     let CellColumns {
@@ -1221,20 +1291,27 @@ fn model_cells(
 
     let mut seated = Vec::new();
     let mut seats = Vec::new();
+    let mut unenclosed = Vec::new();
     for j in 0..depth {
         for i in 0..width {
             let cell = j * width + i;
             let base = [centre(0, i), underside_y, centre(1, j)];
             coverers.seats(StudFrame::upright_at(base), &mut seated);
-            match seated.first() {
-                None => {}
-                Some((CoverKind::AntiStud, _)) => footprint.push(cell),
-                Some((CoverKind::Flat, _)) => {
-                    footprint.push(cell);
+            if let Some(first) = seated.first() {
+                footprint.push(cell);
+                if first.kind == CoverKind::Flat {
                     flat.push(cell);
                 }
+                if seated.iter().all(|seat| !seat.enclosed) {
+                    unenclosed.try_reserve(1).map_err(|_| CellsTooLarge {
+                        width: width as i128,
+                        depth: depth as i128,
+                        cause: CellsCause::MemoryUnavailable,
+                    })?;
+                    unenclosed.push(cell);
+                }
             }
-            seats.extend(seated.iter().map(|&(_, instance)| (instance, cell)));
+            seats.extend(seated.iter().map(|seat| (seat.instance, cell)));
         }
     }
     seats.sort_unstable();
@@ -1280,6 +1357,8 @@ fn model_cells(
             bottom_y,
         },
     );
+    let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
+        .map(|resting| lattice.base_studs.unwrap_or(resting));
     Ok(ModelCells {
         origin,
         width,
@@ -1287,10 +1366,12 @@ fn model_cells(
         bottom_y,
         footprint,
         flat,
+        unenclosed,
         column_bottom: bottom,
         column_top: top,
         footing,
         part_cells,
+        field_studs,
     })
 }
 
@@ -1305,6 +1386,7 @@ mod tests {
     use super::*;
     use crate::mesh;
     use brick_geom::clip::{clip_to_box, polygon_area};
+    use brick_ldraw::colors::TRANSLUCENT_FILE_COLOURS;
     use brick_ldraw::flatten::Triangle;
 
     const STUD: StudShape = StudShape {
@@ -1687,7 +1769,16 @@ mod tests {
         let inside_wall = [20.0 - 4e-4, 2.0, 0.0];
         let outside_wall = [20.0 + 4e-4, 2.0, 0.0];
         let alone = [inside_wall, outside_wall].map(|probe| fresh().enclosure(placed, probe));
-        assert_eq!(alone, [Some(CoverKind::AntiStud), None]);
+        assert_eq!(
+            alone,
+            [
+                Some(Enclosure {
+                    kind: CoverKind::AntiStud,
+                    closed_above: true
+                }),
+                None
+            ]
+        );
         for order in [[0, 1], [1, 0]] {
             let mut coverers = fresh();
             for index in order {
@@ -2107,6 +2198,128 @@ mod tests {
             [true],
             "a translucent part covers nothing"
         );
+        let file_glass = [
+            (0, OPAQUE, identity),
+            (1, TRANSLUCENT_FILE_COLOURS.start, identity),
+        ];
+        assert_eq!(
+            cover_of(&solids, &file_glass, &studs[..1], None).visible,
+            [true],
+            "a part in a translucent colour its file defines covers nothing"
+        );
+    }
+
+    fn hollow_with_an_opening_above(half_opening: f64) -> PartSolid {
+        let (wall, bottom, ceiling, top) = (10.0, -24.0, -20.0, 20.0);
+        let h = half_opening;
+        let mut t = Vec::new();
+        for x in [-wall, wall] {
+            quad(
+                &mut t,
+                [
+                    [x, bottom, -wall],
+                    [x, top, -wall],
+                    [x, top, wall],
+                    [x, bottom, wall],
+                ],
+            );
+        }
+        for z in [-wall, wall] {
+            quad(
+                &mut t,
+                [
+                    [-wall, bottom, z],
+                    [wall, bottom, z],
+                    [wall, top, z],
+                    [-wall, top, z],
+                ],
+            );
+        }
+        for y in [ceiling, top] {
+            quad(
+                &mut t,
+                [
+                    [-wall, y, -wall],
+                    [wall, y, -wall],
+                    [wall, y, -h],
+                    [-wall, y, -h],
+                ],
+            );
+            quad(
+                &mut t,
+                [
+                    [-wall, y, h],
+                    [wall, y, h],
+                    [wall, y, wall],
+                    [-wall, y, wall],
+                ],
+            );
+            quad(
+                &mut t,
+                [[-wall, y, -h], [-h, y, -h], [-h, y, h], [-wall, y, h]],
+            );
+            quad(&mut t, [[h, y, -h], [wall, y, -h], [wall, y, h], [h, y, h]]);
+        }
+        for x in [-h, h] {
+            quad(
+                &mut t,
+                [[x, ceiling, -h], [x, top, -h], [x, top, h], [x, ceiling, h]],
+            );
+        }
+        for z in [-h, h] {
+            quad(
+                &mut t,
+                [[-h, ceiling, z], [h, ceiling, z], [h, top, z], [-h, top, z]],
+            );
+        }
+        PartSolid::from_mesh(&mesh::build(&t, &[]))
+    }
+
+    #[test]
+    fn a_hollow_underside_seats_a_stud_through_an_opening_narrower_than_the_stud_which_still_shows_it(
+    ) {
+        let identity = Affine::IDENTITY;
+        let alone = [(0, OPAQUE, identity)];
+        let seated = |half_opening: f64| {
+            let cells = cover_of(
+                &[hollow_with_an_opening_above(half_opening)],
+                &alone,
+                &[],
+                Some(CellLattice::phased([0, 0], 0.0)),
+            )
+            .cells
+            .expect("a phase gives cells");
+            (cells.footprint, cells.unenclosed)
+        };
+        assert_eq!(seated(0.0), (vec![0], vec![]), "closed above");
+        assert_eq!(
+            seated(4.0),
+            (vec![0], vec![0]),
+            "an opening narrower than the rim probes, like an open stud's hole, seats the stud but leaves the cell unenclosed"
+        );
+        assert_eq!(
+            seated(8.0),
+            (vec![], vec![]),
+            "an opening the rim probes see out of frees the stud"
+        );
+
+        let plate = || {
+            solid(
+                [-10.0, -32.0, -10.0],
+                [10.0, -24.0, 10.0],
+                true,
+                true,
+                -24.0,
+            )
+        };
+        let on_a_plate = [(0, OPAQUE, identity), (1, OPAQUE, identity)];
+        let stud = [at(0.0, -24.0, 0.0)];
+        let visible = |half_opening: f64| {
+            let solids = [plate(), hollow_with_an_opening_above(half_opening)];
+            cover_of(&solids, &on_a_plate, &stud, None).visible
+        };
+        assert_eq!(visible(0.0), [false], "hidden under a closed cavity");
+        assert_eq!(visible(4.0), [true], "shows through the open stud's hole");
     }
 
     #[test]
@@ -2161,6 +2374,18 @@ mod tests {
             floor_and_tops(2, 0.0),
             (-8.0, vec![4, 4, 1, 1, 4, 4, 1, 1], all_cells),
             "studs a whole plate above the underside: the underside stays on the plate lattice"
+        );
+        let parts = [(0, OPAQUE, identity), (1, OPAQUE, identity)];
+        let seated = CellLattice {
+            seats_at_underside: true,
+            ..CellLattice::phased(PHASE, 0.0)
+        };
+        let cells = cover_of(&solids, &parts, &[], Some(seated))
+            .cells
+            .expect("a phase gives cells");
+        assert_eq!(
+            cells.bottom_y, -4.0,
+            "a model that seats on studs by a receptor at its underside puts that underside on the plate lattice, wherever its own studs sit"
         );
     }
 

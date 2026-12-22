@@ -1,6 +1,13 @@
-import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type CDPSession,
+  type Download,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, chooseFromFileMenu, chooseShellMode } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
@@ -137,12 +144,33 @@ function lookAt(page: Page, png: Buffer): Promise<PictureLook> {
   );
 }
 
-async function savedPicture(page: Page, button: string): Promise<PictureFile> {
+async function pictureFile(download: Download): Promise<PictureFile> {
+  return { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+}
+
+async function savedPicture(page: Page, action: string): Promise<PictureFile> {
   const download = page.waitForEvent("download");
-  await page.locator(button).click();
-  const file = await download;
-  const path = await file.path();
-  return { name: file.suggestedFilename(), bytes: await readFile(path) };
+  await chooseFromFileMenu(page, action);
+  return pictureFile(await download);
+}
+
+async function savedRightAfterSelectingAll(page: Page, button: string): Promise<PictureFile> {
+  const download = page.waitForEvent("download");
+  await page.evaluate((selector) => {
+    const save = document.querySelector<HTMLElement>(selector);
+    if (!save) throw new Error(`no ${selector} to click`);
+    const selectAll = new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true });
+    return new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        (document.activeElement ?? document.body).dispatchEvent(selectAll);
+        requestAnimationFrame(() => {
+          save.click();
+          resolve();
+        });
+      });
+    });
+  }, button);
+  return pictureFile(await download);
 }
 
 async function tableRects(built: EditorPage) {
@@ -220,13 +248,11 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
 }) => {
   const built = await EditorPage.openStarter(page, "train-loop");
   expect(await built.select(LOOP_MIDDLE)).toBe(BASEPLATE);
-  const menu = page.locator(".world-menu");
-  await menu.locator("> summary").click();
   const canvas = await canvasSize(page);
   await settled(page);
   const orbitView = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
-  const orbit = await savedPicture(page, '.world-menu [data-action="save-picture"]');
-  await expect(menu.locator('[data-picture="saved"]')).toContainText(orbit.name);
+  const orbit = await savedPicture(page, "save-picture");
+  await expect(page.locator('.world-title [data-picture="saved"]')).toContainText(orbit.name);
   await page.keyboard.press("p");
   await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
   for (let step = 0; step < PLAN_ZOOM_STEPS; step++) await page.keyboard.press("=");
@@ -235,7 +261,7 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
   await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled");
   await settled(page);
   const planView = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
-  const plan = await savedPicture(page, '.world-menu [data-action="save-picture-2x"]');
+  const plan = await savedPicture(page, "save-picture-2x");
 
   expect([orbitView.selectionPixels, planView.selectionPixels].every((count) => count > 0)).toBe(
     true,
@@ -253,6 +279,40 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test("Save picture leaves out of the 3D view a selection the editor drew in the same animation frame as the click, at either size", async ({
+  page,
+}) => {
+  await EditorPage.openStarter(page, "train-loop");
+  const fileMenu = page.locator(".menubar .menu-button", { hasText: "File" });
+  const canvas = await canvasSize(page);
+  await fileMenu.click();
+  const picture = await savedRightAfterSelectingAll(
+    page,
+    '.menu-list [data-action="save-picture"]',
+  );
+  await fileMenu.click();
+  const doubled = await savedRightAfterSelectingAll(
+    page,
+    '.menu-list [data-action="save-picture-2x"]',
+  );
+  await settled(page);
+  const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
+
+  expect(onScreen.selectionPixels).toBeGreaterThan(0);
+  expect([
+    { name: picture.name, ...(await lookAt(page, picture.bytes)) },
+    { name: doubled.name, ...(await lookAt(page, doubled.bytes)) },
+  ]).toEqual([
+    { name: "Train-loop.3d.png", ...canvas, selectionPixels: 0 },
+    {
+      name: "Train-loop.3d.2x.png",
+      widthPx: canvas.widthPx * 2,
+      heightPx: canvas.heightPx * 2,
+      selectionPixels: 0,
+    },
+  ]);
 });
 
 test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({

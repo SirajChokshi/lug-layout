@@ -1,13 +1,19 @@
 import { inject, injectable } from "inversify";
 import type { ITrackEditSession } from "../edit/track-edit-session.ts";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER, TRACK_EDIT_SESSION } from "../tokens.ts";
 import type { IPlaceableCatalog } from "./placeable-catalog.ts";
 import type { ItemThumbnail } from "./thumbnail-scene.ts";
 import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 
+export interface PaletteThumbnailsView {
+  readonly urls: ReadonlyMap<string, string>;
+  readonly failed: ReadonlySet<string>;
+}
+
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
-  snapshot(): ReadonlyMap<string, string>;
+  snapshot(): PaletteThumbnailsView;
   request(itemId: string): void;
 }
 
@@ -54,8 +60,9 @@ class PointerQuiet {
 @injectable()
 export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly listeners = new Set<() => void>();
-  private urls: ReadonlyMap<string, string> = new Map();
+  private view: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
   private readonly asked = new Set<string>();
+  private readonly retried = new Set<string>();
   private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
   private draining = false;
   private readonly quiet = new PointerQuiet();
@@ -72,25 +79,36 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     return () => this.listeners.delete(listener);
   }
 
-  snapshot(): ReadonlyMap<string, string> {
-    return this.urls;
+  snapshot(): PaletteThumbnailsView {
+    return this.view;
   }
 
   request(itemId: string): void {
-    if (this.asked.has(itemId)) return;
+    const retry = this.asked.has(itemId);
+    if (retry) {
+      if (!this.view.failed.has(itemId) || this.retried.has(itemId)) return;
+      this.retried.add(itemId);
+    }
     this.asked.add(itemId);
-    void this.source(itemId).then((source) => {
+    void this.prepare(itemId, retry);
+  }
+
+  private async prepare(itemId: string, retry: boolean): Promise<void> {
+    try {
+      const source = await this.source(itemId, retry);
       if (!source) return;
       this.queue.push({ itemId, source });
       void this.drain();
-    });
+    } catch (error) {
+      this.notDrawn(itemId, error);
+    }
   }
 
-  private async source(itemId: string): Promise<ItemThumbnail | null> {
-    const found = await this.catalog.itemThumbnail(itemId);
+  private async source(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
+    const found = await this.catalog.itemThumbnail(itemId, retry);
     if (found) return found;
     const instances = this.track.itemInstances(itemId);
-    return instances ? this.catalog.instancesThumbnail(instances) : null;
+    return instances ? this.catalog.instancesThumbnail(instances, retry) : null;
   }
 
   private async drain(): Promise<void> {
@@ -99,13 +117,36 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     try {
       for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
         await this.quiet.settled();
-        const url = await this.renderer.renderThumbnail(next.source);
-        this.urls = new Map(this.urls).set(next.itemId, url);
-        for (const listener of this.listeners) listener();
+        const url = await this.drawn(next.itemId, next.source);
+        if (url === null) continue;
+        const failed = new Set(this.view.failed);
+        failed.delete(next.itemId);
+        this.changed({ urls: new Map(this.view.urls).set(next.itemId, url), failed });
         await nextFrame();
       }
     } finally {
       this.draining = false;
     }
+  }
+
+  private async drawn(itemId: string, source: ItemThumbnail): Promise<string | null> {
+    try {
+      return await this.renderer.renderThumbnail(source);
+    } catch (error) {
+      this.notDrawn(itemId, error);
+      return null;
+    }
+  }
+
+  private notDrawn(itemId: string, error: unknown): void {
+    if (error instanceof ImportCancelled) this.asked.delete(itemId);
+    else if (!this.view.failed.has(itemId)) {
+      this.changed({ ...this.view, failed: new Set(this.view.failed).add(itemId) });
+    }
+  }
+
+  private changed(view: PaletteThumbnailsView): void {
+    this.view = view;
+    for (const listener of this.listeners) listener();
   }
 }

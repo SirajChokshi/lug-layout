@@ -19,7 +19,9 @@ const SECTION_STARTS: &str = wire::face_segment::SECTION_STARTS;
 const SECTION_CODES: &str = wire::face_segment::SECTION_CODES;
 const SECTION_SIZES: &str = wire::face_segment::SECTION_SIZES;
 const SECTION_LENGTHS: &str = wire::face_segment::SECTION_LENGTHS;
-const SEGMENTS: [&str; 12] = wire::face_segment::ALL;
+const PIECES: &str = wire::face_segment::PIECES;
+const SEGMENTS: [&str; 13] = wire::face_segment::ALL;
+const HALF_WORD_BYTES: usize = 2;
 const WORD_BYTES: usize = 4;
 const DOUBLE_BYTES: usize = 8;
 const COORDINATES: usize = 3;
@@ -90,6 +92,7 @@ struct Columns<'a> {
     codes: &'a [u8],
     sizes: Vec<f64>,
     lengths: Vec<f64>,
+    pieces: Vec<u16>,
 }
 
 impl<'a> Columns<'a> {
@@ -109,6 +112,10 @@ impl<'a> Columns<'a> {
             codes: request.segment(SECTION_CODES)?,
             sizes: doubles(SECTION_SIZES, request.segment(SECTION_SIZES)?)?,
             lengths: doubles(SECTION_LENGTHS, request.segment(SECTION_LENGTHS)?)?,
+            pieces: chunks::<HALF_WORD_BYTES>(PIECES, request.segment(PIECES)?)?
+                .into_iter()
+                .map(u16::from_le_bytes)
+                .collect(),
         };
         let faces = columns.directions.len();
         let sections = columns.codes.len();
@@ -121,6 +128,7 @@ impl<'a> Columns<'a> {
         one_each(GENDERS, columns.genders.len(), faces, "faces")?;
         one_each(CAPS, columns.caps.len(), faces, "faces")?;
         one_each(SLIDES, columns.slides.len(), faces, "faces")?;
+        one_each(PIECES, columns.pieces.len(), faces, "faces")?;
         one_each(GROUPS, columns.groups.len(), faces, "faces")?;
         one_each(
             SECTION_SIZES,
@@ -196,6 +204,7 @@ impl<'a> Columns<'a> {
             slide,
             group,
             sections,
+            piece: self.pieces[at],
         })
     }
 }

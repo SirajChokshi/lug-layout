@@ -77,6 +77,7 @@ function compiledManifest() {
     trackShapes: [],
     tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },
+    pierCourses: { courses: [], stacks: [], caps: [], capStacks: [] },
     compiler: null as { unofficialAllowlist: string[]; cavityProbe: string } | null,
     crosswalk: { file: "crosswalk.json" },
     partTable: { file: "parts.json" },
@@ -216,7 +217,7 @@ function modelFile() {
     cover: { studs: 0, coveredStuds: 0, keptOpenBelow: 0, visibleBits: [], cells: null },
     instances: { part: [], color: [], matrix: [] },
     partTransforms: [],
-    submodels: { parent: [], matrices: [], ofPart: [] },
+    submodels: { parent: [], matrices: [], ofPart: [], names: [] },
   };
 }
 

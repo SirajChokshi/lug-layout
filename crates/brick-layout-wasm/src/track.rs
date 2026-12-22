@@ -1,9 +1,22 @@
-use brick_track::{
-    Algebraic, ClearClosure, Clearance, ClosureEnds, Frame, KitFrames, Outcome, Step, HEADINGS,
+use brick_math::zeta16::Pose16;
+use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
+use lug_engine::track::{
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
+    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
+    HEADINGS,
 };
 
+use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
 use crate::state::State;
+use crate::STATE;
 
+pub const END_MISS_NONE: i32 = 0;
+pub const END_MISS_HIGHER: i32 = 1;
+pub const END_MISS_LOWER: i32 = 2;
+pub const END_MISS_TURNED: i32 = 3;
+pub const END_MISS_SHORT: i32 = 4;
+pub const FIT_MISS_NONE: i32 = 0;
+pub const FIT_MISS_FOUND: i32 = 1;
 pub const CLOSURE_EXACT: i32 = 0;
 pub const CLOSURE_BLOCKED: i32 = 1;
 pub const CLOSURE_LIMIT: i32 = 2;
@@ -165,7 +178,130 @@ pub struct Begin {
     pub words: usize,
 }
 
+struct Staged<'a> {
+    words: &'a [u32],
+    at: usize,
+}
+
+impl Staged<'_> {
+    fn word(&mut self) -> Option<usize> {
+        let word = *self.words.get(self.at)?;
+        self.at += 1;
+        usize::try_from(word).ok()
+    }
+
+    fn pose(&mut self) -> Option<Pose16> {
+        let pose = pose_of(self.words.get(self.at..)?)?;
+        self.at += POSE_WORDS;
+        Some(pose)
+    }
+
+    fn piece_move(&mut self) -> Option<PieceMove> {
+        Some(PieceMove {
+            piece: self.word()?,
+            from: self.word()?,
+            to: self.word()?,
+        })
+    }
+}
+
+fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMove>)> {
+    let mut staged = Staged { words, at: 0 };
+    let pieces = (0..staged.word()?)
+        .map(|_| (0..staged.word()?).map(|_| staged.pose()).collect())
+        .collect::<Option<Vec<Vec<Pose16>>>>()?;
+    let turnout = Turnout {
+        piece: staged.word()?,
+        points: staged.word()?,
+        straight: staged.word()?,
+        branch: staged.word()?,
+    };
+    let moves = (0..staged.word()?)
+        .map(|_| staged.piece_move())
+        .collect::<Option<Vec<PieceMove>>>()?;
+    Some((pieces, turnout, moves))
+}
+
 impl State {
+    pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
+        let Some((pieces, turnout, moves)) = self.words.get(..words).and_then(ladder_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(&straight) = moves.first() else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(laid) = yard_ladder(&pieces, turnout, straight, &moves, sidings as usize) else {
+            return 0;
+        };
+        self.out.clear();
+        for piece in &laid {
+            self.out.push(piece.piece as u32);
+            for &coefficient in &piece.placement.position {
+                let Ok(coefficient) = i32::try_from(coefficient) else {
+                    return BAD_TRACK_STAGING;
+                };
+                self.out.push(coefficient.cast_unsigned());
+            }
+            self.out.push(piece.placement.heading as u32);
+        }
+        laid.len() as i32
+    }
+
+    pub fn track_end_miss(&mut self, held: [i32; 2], open: [i32; 2]) -> i32 {
+        let (Some(held_at), Some(open_at)) = (
+            self.words.get(..POSITION_WORDS).and_then(position_of),
+            self.words.get(POSITION_WORDS..).and_then(position_of),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let at = |position, [heading, plates]: [i32; 2]| EndAt {
+            position,
+            heading: i64::from(heading),
+            plates: i64::from(plates),
+        };
+        let (code, count) = match end_miss(&at(held_at, held), &at(open_at, open)) {
+            None => return END_MISS_NONE,
+            Some(EndMiss::Higher(plates)) => (END_MISS_HIGHER, plates),
+            Some(EndMiss::Lower(plates)) => (END_MISS_LOWER, plates),
+            Some(EndMiss::Turned(sixteenths)) => (END_MISS_TURNED, sixteenths),
+            Some(EndMiss::Short(studs)) => (END_MISS_SHORT, studs),
+        };
+        let Ok(count) = u32::try_from(count) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.push(count);
+        code
+    }
+
+    pub fn track_fit_miss(
+        &mut self,
+        anchor_heading: i32,
+        entry_heading: i32,
+        straight: i32,
+    ) -> i32 {
+        let (Some(anchor), Some(entry)) = (
+            self.words.get(..POSITION_WORDS).and_then(position_of),
+            self.words.get(POSITION_WORDS..).and_then(position_of),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(miss) = fit_miss(
+            (&anchor, i64::from(anchor_heading)),
+            (&entry, i64::from(entry_heading)),
+            i64::from(straight),
+        ) else {
+            return FIT_MISS_NONE;
+        };
+        let (Ok(aside), Ok(along)) = (i32::try_from(miss.aside), u32::try_from(miss.along)) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out
+            .extend([aside.cast_unsigned(), along, u32::from(miss.nearer)]);
+        FIT_MISS_FOUND
+    }
+
     pub fn clearance_new(&mut self) -> i32 {
         slot(&mut self.tracks.clearances, Clearance::default())
     }
@@ -222,6 +358,45 @@ impl State {
             }
         }
         clearance.count() as i32
+    }
+
+    pub fn track_studded_rest(&self, studless_tops: u32, floats: usize, studs: usize) -> i32 {
+        let (Some(outline), Some(cells)) = (
+            self.floats.get(..floats),
+            studs
+                .checked_mul(POINT_FLOATS)
+                .and_then(|words| self.words.get(..words)),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        if !floats.is_multiple_of(POINT_FLOATS) || floats < MIN_POLYGON_POINTS * POINT_FLOATS {
+            return ODD_OUTLINE;
+        }
+        let Some(tops) = get(&self.tracks.clearances, studless_tops) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let cells: Vec<[i32; 2]> = cells
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, z]| [x.cast_signed(), z.cast_signed()])
+            .collect();
+        let mut normals = Vec::new();
+        edge_normals(outline, &mut normals);
+        let bounds = outline_box(outline);
+        let piece = Placed {
+            outline: Polygon {
+                points: outline,
+                normals: &normals,
+            },
+            bounds: &bounds,
+            x: 0.0,
+            z: 0.0,
+        };
+        match rests_on_studded_top(piece, &cells, tops) {
+            Ok(rests) => i32::from(rests),
+            Err(_) => CELL_OUT_OF_RANGE,
+        }
     }
 
     pub fn track_kit_new(&mut self, frames: usize, floats: usize) -> i32 {
@@ -361,4 +536,131 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_ladder(sidings: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_ladder(sidings, words))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_new() -> i32 {
+    STATE.with_borrow_mut(State::clearance_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.clearance_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_count(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.clearance_count(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_truncate(handle: u32, count: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_truncate(handle, count))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_add(handle: u32, outlines: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_add(handle, outlines, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_studded_rest(
+    studless_tops: u32,
+    floats: usize,
+    studs: usize,
+) -> i32 {
+    STATE.with_borrow(|state| state.track_studded_rest(studless_tops, floats, studs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_kit_new(frames, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_end_miss(
+    held_heading: i32,
+    held_plates: i32,
+    open_heading: i32,
+    open_plates: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_end_miss([held_heading, held_plates], [open_heading, open_plates])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_fit_miss(
+    anchor_heading: i32,
+    entry_heading: i32,
+    straight_studs: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_fit_miss(anchor_heading, entry_heading, straight_studs)
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_begin(
+    kit: u32,
+    clearance: u32,
+    studless_tops: u32,
+    start_heading: u32,
+    final_heading: u32,
+    start_owner: i32,
+    goal_owner: i32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.closure_begin(Begin {
+            kit,
+            clearance,
+            studless_tops,
+            start_heading,
+            final_heading,
+            start_owner,
+            goal_owner,
+            words,
+        })
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_advance(handle, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.closure_drop(handle));
 }

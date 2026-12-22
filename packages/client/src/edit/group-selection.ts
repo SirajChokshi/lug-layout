@@ -16,9 +16,12 @@ export class GroupSelection {
     switch (member.kind) {
       case "model":
         return member.model.handle.group;
+      case "child":
+        return null;
       case "track":
         return this.host.track()?.pieceGroup(member.placement) ?? null;
       case "train":
+      case "vehicle":
         return null;
       default: {
         const unhandled: never = member;

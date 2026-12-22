@@ -7,6 +7,7 @@ import {
   type EditorSnapshot,
   type IContributorRoster,
   type IEditor,
+  type ItemSize,
   type PlaySnapshot,
   type ModelSelectionView,
 } from "@brr/client";
@@ -16,10 +17,16 @@ import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 
+const STUD_LDU = 20;
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
+
 afterEach(cleanup);
 
 const EDITING_BUTTONS = [/^Rotate/u, /^Delete/u, /^Undo/u, /^Redo/u];
-const PLAY_SAFE_BUTTONS = [/^Draw track/u, /^Select/u, /^Find/u, /^Shortcuts/u];
+const PLAY_SAFE_BUTTONS = [/^Draw track/u, /^Select/u, /^Find/u, /^Annotate/u];
 
 const SELECTED: ModelSelectionView = {
   kind: "model",
@@ -28,6 +35,7 @@ const SELECTED: ModelSelectionView = {
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+  assembly: null,
 };
 
 function services(): {
@@ -67,6 +75,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       movable: true,
       pivotStuds: { x: 0, z: 0 },
       labels: null,
+      size: studField(2, 4),
     },
     history: {
       undo: "place",
@@ -77,6 +86,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       redoTitle: null,
       undoDepth: 1,
       redoDepth: 1,
+      began: "new",
     },
     catalog: [
       {
@@ -90,6 +100,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
         parts: 1,
         studsWide: 0,
         studsDeep: 0,
+        size: studField(0, 0),
         thumbnail: null,
         aliases: [],
         elements: [],
@@ -189,6 +200,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,
@@ -216,6 +228,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
       movable: true,
       pivotStuds: { x: 0, z: 0 },
       labels: null,
+      size: studField(2, 4),
     },
   };
   rerender(panel(grouped, "idle"));
@@ -239,6 +252,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,

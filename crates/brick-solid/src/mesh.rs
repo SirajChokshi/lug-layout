@@ -11,6 +11,7 @@ pub struct Mesh {
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub groups: Vec<ColorGroup>,
+    pub file_order: Vec<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +27,19 @@ impl Mesh {
 
     pub fn triangle_count(&self) -> usize {
         self.groups.iter().map(|g| g.indices.len() / 3).sum()
+    }
+
+    pub fn faces_in_file_order(&self) -> Vec<(u32, [u32; 3], u32)> {
+        let corners = self.groups.iter().flat_map(|group| {
+            let triangles = group.indices.as_chunks::<3>().0;
+            triangles.iter().map(|&corners| (group.color, corners))
+        });
+        let mut faces: Vec<(u32, [u32; 3], u32)> = corners
+            .zip(&self.file_order)
+            .map(|((color, corners), &order)| (color, corners, order))
+            .collect();
+        faces.sort_by_key(|&(_, _, order)| order);
+        faces
     }
 
     pub fn bounds(&self) -> Option<[[f32; 3]; 2]> {
@@ -110,6 +124,7 @@ impl DisjointSet {
 struct Welded {
     positions: Vec<Vec3>,
     triangles: Vec<([u32; 3], u32)>,
+    sources: Vec<u32>,
     face_normals: Vec<Vec3>,
 }
 
@@ -117,6 +132,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
     let mut lookup: HashMap<WeldKey, u32> = HashMap::new();
     let mut positions: Vec<Vec3> = Vec::new();
     let mut welded = Vec::new();
+    let mut sources = Vec::new();
     let mut face_normals = Vec::new();
     let mut index_of = |p: Vec3, positions: &mut Vec<Vec3>| -> u32 {
         *lookup.entry(weld_key(p)).or_insert_with(|| {
@@ -124,7 +140,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
             (positions.len() - 1) as u32
         })
     };
-    for triangle in triangles {
+    for (source, triangle) in (0u32..).zip(triangles) {
         let windings: &[[usize; 3]] = if triangle.double_sided {
             &[[0, 1, 2], [0, 2, 1]]
         } else {
@@ -141,6 +157,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
                 continue;
             }
             welded.push((corners, triangle.color));
+            sources.push(source);
             face_normals.push(normal);
         }
     }
@@ -148,6 +165,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
         Welded {
             positions,
             triangles: welded,
+            sources,
             face_normals,
         },
         lookup,
@@ -221,9 +239,10 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
 
     let mut mesh = Mesh::default();
     let mut vertex_of: HashMap<(u32, usize), u32> = HashMap::new();
-    let mut groups: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut groups: BTreeMap<u32, (Vec<u32>, Vec<u32>)> = BTreeMap::new();
     for (face, (corners, color)) in welded.triangles.iter().enumerate() {
-        let group = groups.entry(*color).or_default();
+        let (group, order) = groups.entry(*color).or_default();
+        order.push(welded.sources[face]);
         for (corner, &position_index) in corners.iter().enumerate() {
             let root = sets.find(face * 3 + corner);
             let index = *vertex_of.entry((position_index, root)).or_insert_with(|| {
@@ -239,9 +258,9 @@ pub fn build(triangles: &[Triangle], hard_edges: &[[Vec3; 2]]) -> Mesh {
             group.push(index);
         }
     }
-    mesh.groups = groups
-        .into_iter()
-        .map(|(color, indices)| ColorGroup { color, indices })
-        .collect();
+    for (color, (indices, order)) in groups {
+        mesh.groups.push(ColorGroup { color, indices });
+        mesh.file_order.extend(order);
+    }
     mesh
 }

@@ -11,8 +11,6 @@ const NO_TILE: u32 = u32::MAX;
 const NO_OWNER: i32 = -1;
 const STACKED: i32 = -2;
 
-pub const MOST_STACKED_OWNERS: usize = MAX_STACKED as usize;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellOwner {
     Nobody,

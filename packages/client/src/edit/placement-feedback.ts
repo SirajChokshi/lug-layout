@@ -1,6 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -9,8 +10,10 @@ import {
 } from "./placement-mode.ts";
 import {
   distinctJoints,
+  fittedBridges,
   type ConnectorKindView,
   type ConnectorSectionView,
+  type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
   type LeftJoinView,
@@ -31,7 +34,7 @@ export interface BadgeCount {
   readonly connectors: number;
 }
 
-export type PlacementLineKind =
+type PlacementLineKind =
   | "pending"
   | "waiting"
   | "loading"
@@ -40,9 +43,12 @@ export type PlacementLineKind =
   | "joints"
   | "snap"
   | "mates"
+  | "pins"
   | "lift"
+  | "loose"
   | "lifts"
   | "track"
+  | "track-miss"
   | "turn"
   | "rails"
   | "plan"
@@ -63,7 +69,7 @@ export interface PlacementFeedback {
   readonly lines: ReadonlyArray<PlacementLine>;
 }
 
-export interface PlacementHoverInput {
+interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
@@ -71,7 +77,7 @@ export interface PlacementHoverInput {
   readonly pastStage?: boolean;
 }
 
-export type PlacementGestureView =
+type PlacementGestureView =
   | { readonly kind: "box" }
   | {
       readonly kind: "move" | "paste";
@@ -98,7 +104,7 @@ export interface LabelledItem {
   readonly shortLabel?: string;
 }
 
-export interface RoadPartnerInput {
+interface RoadPartnerInput {
   readonly item: string | null;
   readonly continues: number;
   readonly level: number;
@@ -108,7 +114,7 @@ export interface RoadPartnerInput {
   readonly stepPlates: number | null;
 }
 
-export interface RoadMeetingInput {
+interface RoadMeetingInput {
   readonly partners: ReadonlyArray<RoadPartnerInput>;
 }
 
@@ -209,7 +215,7 @@ export function leftJoins(leaves: ReadonlyArray<LeftJoinView>): LeftJoins | null
   return { names, joints };
 }
 
-export function jointCount(joints: number): string {
+function jointCount(joints: number): string {
   return `${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
 
@@ -401,6 +407,12 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
+function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
+  if (trackEnds === 0) return [];
+  const joins = line("track", trackJoinsText(trackJoins, trackEnds));
+  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+}
+
 function jointsText(joints: number): string {
   return `Mates at ${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
@@ -415,6 +427,14 @@ function snapText(move: MagnetMove, mates: ReadonlyArray<HoverMateCount>): strin
   }
   const snapped = `Snapped ${steps.join(" and ")}`;
   return met ? `${snapped} to meet the ${met.many}` : `${snapped} to mate`;
+}
+
+function looseText(placement: PlacementHover): string | null {
+  const on = modelNames(placement.restsOn);
+  if (placement.pose.yPlates > 0) {
+    return `Stands loose ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}, not clipped`;
+  }
+  return on ? `Stands loose on ${on}, not clipped` : null;
 }
 
 function turnText(turnMates: ReadonlyArray<HoverMateCount>): string {
@@ -487,6 +507,20 @@ function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
   });
 }
 
+function bridgeText({ pin, holes, waiting }: HoverBridgeCount, models: string): string {
+  if (waiting) return `Finding pins to join ${models}`;
+  return pin === null
+    ? `Pin holes line up with ${models}, but no pin fits`
+    : `Adds ${holes} × ${pin} to join ${models}`;
+}
+
+function bridgeLines(bridges: ReadonlyArray<HoverBridgeCount>): PlacementLine[] {
+  return bridges.flatMap((bridge) => {
+    const models = modelNames(bridge.partners);
+    return models === null ? [] : [line("pins", bridgeText(bridge, models))];
+  });
+}
+
 function line(kind: PlacementLineKind, text: string): PlacementLine {
   return { kind, text, badges: NO_BADGES };
 }
@@ -501,7 +535,9 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 ? "mates" : "fits";
+  return joined(placement.mates).length > 0 || fittedBridges(placement.bridges) > 0
+    ? "mates"
+    : "fits";
 }
 
 function turnToSnap(placement: PlacementHover): boolean {
@@ -512,20 +548,26 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
   const lines: PlacementLine[] = [];
   if (!placement.accepted) {
     lines.push(line("refusal", hover.refusal ?? UNPLACEABLE));
+    lines.push(...trackLines(placement));
   } else {
     if (placement.lifts.length > 0) {
       lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}`));
     }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
-    if (kindLines.length > 1) lines.push(line("joints", jointsText(placement.joints)));
-    const move = magnetMove(placement);
-    if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
-    lines.push(...kindLines);
-    if (placement.trackEnds > 0) {
-      lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
+    const pinLines = bridgeLines(placement.bridges);
+    const pinned = fittedBridges(placement.bridges);
+    if (kindLines.length + pinLines.length > 1) {
+      lines.push(line("joints", jointsText(placement.joints + pinned)));
     }
-    if (placement.lifted && placement.pose.yPlates > 0) {
+    const move = magnetMove(placement);
+    if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
+    lines.push(...kindLines, ...pinLines);
+    lines.push(...trackLines(placement));
+    if (mates.length + pinned === 0 && placement.lifts.length === 0) {
+      const loose = looseText(placement);
+      if (loose !== null) lines.push(line("loose", loose));
+    } else if (placement.lifted && placement.pose.yPlates > 0) {
       const on = modelNames(placement.restsOn);
       lines.push(
         line("lift", `Lands ${plates(placement.pose.yPlates)} up${on ? ` on ${on}` : ""}`),
@@ -757,19 +799,33 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
   };
 }
 
-export function ghostVerdict(view: PlacementView): GhostVerdict | null {
+const NO_BLOCKERS: ReadonlyArray<WorldBox> = [];
+
+export function ghostVerdict(
+  view: PlacementView,
+  blockers: ReadonlyArray<WorldBox> = NO_BLOCKERS,
+): GhostVerdict | null {
   const group = heldGroup(view);
   if (group) {
     const placement = groupPlacement(group);
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
+    const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
     if (placement) {
       const placed = placementTone({ refusal: group.refusal, placement });
-      if (placed === "pending" || placed === "waiting") return { tone: null, hit: null, precise };
-      return { tone: warnedTone(placed, groupPlan(group).length > 0), hit: null, precise };
+      if (placed === "pending" || placed === "waiting") {
+        return { tone: null, hit: null, blockers: shownBlockers, precise };
+      }
+      return {
+        tone: warnedTone(placed, groupPlan(group).length > 0),
+        hit: null,
+        blockers: shownBlockers,
+        precise,
+      };
     }
     return {
       tone: warnedTone(group.refusal === null ? "fits" : "refused", groupPlan(group).length > 0),
       hit: null,
+      blockers: shownBlockers,
       precise,
     };
   }
@@ -778,10 +834,15 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
   const precise = shownMode(view) === "precise";
   const tone = heldTone(view, hover);
   if (view.ghostSettled || tone === "pending" || tone === "waiting") {
-    return { tone: null, hit: null, precise };
+    return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone, hit: hit ? hitBox(hit) : null, precise };
+  return {
+    tone,
+    hit: hit ? hitBox(hit) : null,
+    blockers: tone === "refused" ? blockers : NO_BLOCKERS,
+    precise,
+  };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
@@ -796,7 +857,20 @@ function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
   );
 }
 
+function sameBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!sameBox(a[i] ?? null, b[i] ?? null)) return false;
+  }
+  return true;
+}
+
 export function sameVerdict(a: GhostVerdict | null, b: GhostVerdict | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.tone === b.tone && a.precise === b.precise && sameBox(a.hit, b.hit);
+  return (
+    a.tone === b.tone &&
+    a.precise === b.precise &&
+    sameBox(a.hit, b.hit) &&
+    sameBoxes(a.blockers, b.blockers)
+  );
 }

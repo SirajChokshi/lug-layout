@@ -185,14 +185,6 @@ impl Outcome {
         }
     }
 
-    pub fn unchanged(reason: Reason) -> Outcome {
-        Outcome {
-            status: Status::NoChange,
-            changes: Vec::new(),
-            reasons: vec![reason],
-        }
-    }
-
     pub fn status(&self) -> Status {
         self.status
     }
@@ -203,10 +195,6 @@ impl Outcome {
 
     pub fn reasons(&self) -> &[Reason] {
         &self.reasons
-    }
-
-    pub fn into_parts(self) -> (Status, Vec<Change>, Vec<Reason>) {
-        (self.status, self.changes, self.reasons)
     }
 }
 

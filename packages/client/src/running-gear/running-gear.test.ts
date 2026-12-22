@@ -146,7 +146,7 @@ async function turnedFrame(source: GearModelSource) {
     turned: effective.yaw !== vehicle.yaw,
     ends: effective.ends,
     trueEnds: [trueFront, trueRear],
-    lengthGain: trueFront - trueRear - ((vehicle.ends?.[0] ?? 0) - (vehicle.ends?.[1] ?? 0)),
+    lengthGain: trueFront - trueRear - (vehicle.ends[0] - vehicle.ends[1]),
     plainNosedLength: vehicleSpec(spaced, false).lengthLdu,
     trueLength: trueFront - (spaced.rearCoupler?.face[0] ?? Number.NaN),
   };
@@ -162,8 +162,8 @@ describe("Running gear overrides that turn a vehicle's frame", () => {
       const measured = await turnedFrame(await load());
 
       expect(measured.turned).toBe(true);
-      expect(measured.ends?.[0]).toBeCloseTo(measured.trueEnds[0] ?? Number.NaN, 9);
-      expect(measured.ends?.[1]).toBeCloseTo(measured.trueEnds[1] ?? Number.NaN, 9);
+      expect(measured.ends[0]).toBeCloseTo(measured.trueEnds[0] ?? Number.NaN, 9);
+      expect(measured.ends[1]).toBeCloseTo(measured.trueEnds[1] ?? Number.NaN, 9);
       expect(measured.lengthGain).toBeGreaterThan(0);
       expect(measured.plainNosedLength).toBeCloseTo(measured.trueLength, 9);
     },

@@ -11,6 +11,7 @@ const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
 const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
 const CARGO_BUILD_COMMAND = "cargo build ";
+const CARGO_PROGRAM = "cargo";
 const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
@@ -184,9 +185,9 @@ function trackedFilesUnder(path: string): ReadonlyArray<string> {
 
 function gatedJobSteps(): ReadonlyArray<string> {
   const jobs = readRepoFile(".github/workflows/ci.yml").split(/\n(?= {2}[a-z0-9-]+:\n)/u);
-  const gated = jobs.find((job) => job.includes(`if: ${PARITY_GATE}`));
-  if (gated === undefined) throw new Error("no ci.yml job holds the parity gate");
-  const steps = gated.split(/\n(?= {6}- )/u).slice(1);
+  const gated = jobs.filter((job) => job.includes(`if: ${PARITY_GATE}`));
+  if (gated.length === 0) throw new Error("no ci.yml job holds the parity gate");
+  const steps = gated.flatMap((job) => job.split(/\n(?= {6}- )/u).slice(1));
   const actionSteps = steps.flatMap((step) => {
     const action = /^ +(?:- )?uses: \.\/(?<path>\.github\/actions\/[^\s@]+)$/mu.exec(step)
       ?.groups?.["path"];
@@ -273,17 +274,23 @@ const ENGINE_PACKAGE = "packages/engine-wasm";
 function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
   if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
   const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
-  const crates = String(manifest.scripts.build)
+  const builds = String(manifest.scripts.build)
     .split("&&")
     .map((command) => command.trim())
-    .filter((command) => command.startsWith(CARGO_BUILD_COMMAND))
-    .flatMap((command) =>
-      [...command.matchAll(/ -p (?<crate>\S+)/gu)].map(
-        (match) => match.groups?.["crate"] ?? command,
-      ),
-    );
+    .flatMap((command) => {
+      const program = /^(?<program>\S+) build /u.exec(command)?.groups?.["program"];
+      return program === undefined ? [] : [{ program, command }];
+    });
+  const crates = builds.flatMap(({ command }) =>
+    [...command.matchAll(/ -p (?<crate>\S+)/gu)].map((match) => match.groups?.["crate"] ?? command),
+  );
+  if (crates.length === 0) throw new Error(`${ENGINE_PACKAGE}'s build script runs no cargo build`);
+  const wrappers = builds
+    .filter(({ program }) => program !== CARGO_PROGRAM)
+    .map(({ program }) => repoPath(resolve(repoRoot, ENGINE_PACKAGE, program)));
   return [
     ENGINE_PACKAGE,
+    ...wrappers,
     ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
   ];
 }
@@ -488,7 +495,7 @@ describe("the WASM parity key", () => {
     LOADING_TIMEOUT_MS,
   );
 
-  it("hashes every file the gated cargo builds depend on and every file the gated job's .cache restores are keyed on", () => {
+  it("hashes every file the gated cargo builds depend on and every file each gated job's .cache restores are keyed on", () => {
     const cargo = [...cargoBuildInputs(gatedCommands()), ...engineBuildInputs(gatedCommands())];
     const caches = cacheKeyInputs(gatedJobSteps());
     expect(cargo.length, "ci.yml gates cargo builds on the key").toBeGreaterThan(0);

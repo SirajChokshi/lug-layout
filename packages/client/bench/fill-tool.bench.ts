@@ -16,6 +16,7 @@ import { getHeapSpaceStatistics } from "node:v8";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
 import type { IEditor } from "../src/edit/editor.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
@@ -88,6 +89,7 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -159,7 +161,13 @@ async function startEditor(): Promise<{ editor: IEditor; backend: HeadlessBacken
   const backend = new HeadlessBackend();
   Object.assign(globalThis, { requestAnimationFrame: () => 0 });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);

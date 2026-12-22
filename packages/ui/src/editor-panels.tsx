@@ -5,8 +5,10 @@ import {
   effectivePlacementMode,
   commandActive,
   commandEnabled,
+  sizeText,
   commandSpec,
   placementModeSwitchEnabled,
+  replaceChoices,
   tallyText,
   type CommandId,
   type EditorActionId,
@@ -21,12 +23,15 @@ import {
   type SelectionView,
   type ShellCommandId,
   type TrainSelectionView,
+  type AssemblyView,
+  type VehicleSelectionView,
 } from "@brr/client";
 import type { KitLibrary } from "@brr/schema/world";
 import { downloadBlob } from "./download.ts";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
+import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
@@ -90,19 +95,51 @@ function ToolButton({
   );
 }
 
-function clearRulersText(rulers: number): string {
-  return `Clear ${rulers} ${rulers === 1 ? "ruler" : "rulers"}`;
-}
-
-const NOTE_TOOL_BUTTONS: ReadonlyArray<{
-  readonly id: EditorActionId;
-  readonly label: string;
-  readonly icon: IconName;
-}> = [
-  { id: "zone-tool", label: "Zone", icon: "plan" },
-  { id: "label-tool", label: "Label", icon: "text" },
-  { id: "ruler-tool", label: "Ruler", icon: "ruler" },
+const ANNOTATE_TOOLS: ReadonlyArray<{ readonly id: EditorActionId; readonly icon: IconName }> = [
+  { id: "zone-tool", icon: "plan" },
+  { id: "label-tool", icon: "text" },
+  { id: "ruler-tool", icon: "ruler" },
 ];
+
+function AnnotateMenu({
+  snapshot,
+  play,
+  onEditorAction,
+}: {
+  readonly snapshot: EditorSnapshot;
+  readonly play: PlaySnapshot;
+  readonly onEditorAction: (id: EditorActionId, eventTimeMs: number) => void;
+}) {
+  const active = ANNOTATE_TOOLS.find(({ id }) => commandActive(id, snapshot));
+  return (
+    <Menu
+      label="Annotate"
+      trigger={{
+        title: "Annotate: zones, labels and rulers",
+        active: active !== undefined,
+        content: (
+          <>
+            <Icon name={active?.icon ?? "text"} />
+            <span className="tool-label">Annotate</span>
+            <Icon name="chevron" />
+          </>
+        ),
+      }}
+      items={() =>
+        ANNOTATE_TOOLS.map(({ id }) => ({
+          action: id,
+          label: commandSpec(id).title,
+          shortcut: shortcutText(id),
+          checked: active?.id === id,
+          disabled: !commandEnabled(id, snapshot, play),
+          onSelect: () => {
+            if (active?.id !== id) onEditorAction(id, performance.now());
+          },
+        }))
+      }
+    />
+  );
+}
 
 export function PlacementToolbar({
   editor,
@@ -150,30 +187,7 @@ export function PlacementToolbar({
             disabled={!commandEnabled("measure", snapshot, play)}
             onClick={(event) => onEditorAction("measure", event.timeStamp)}
           />
-          {NOTE_TOOL_BUTTONS.map(({ id, label, icon }) => (
-            <ToolButton
-              key={id}
-              icon={icon}
-              label={label}
-              command={id}
-              data-action={id}
-              aria-pressed={commandActive(id, snapshot)}
-              disabled={!commandEnabled(id, snapshot, play)}
-              onClick={(event) => onEditorAction(id, event.timeStamp)}
-            />
-          ))}
-          {snapshot.rulers > 0 && (
-            <button
-              type="button"
-              className="tool-button"
-              data-action="clear-rulers"
-              aria-label={clearRulersText(snapshot.rulers)}
-              onClick={() => editor.clearRulers()}
-            >
-              <Icon name="ruler" />
-              <span className="tool-label">{clearRulersText(snapshot.rulers)}</span>
-            </button>
-          )}
+          <AnnotateMenu snapshot={snapshot} play={play} onEditorAction={onEditorAction} />
           <span className="toolbar-divider" />
           <ToolButton
             icon="rotate"
@@ -222,20 +236,8 @@ export function PlacementToolbar({
         data-action="open-palette"
         onClick={() => onShellCommand("open-palette")}
       />
-      <ToolButton
-        icon="keyboard"
-        label="Shortcuts"
-        command="show-shortcuts"
-        data-action="show-shortcuts"
-        onClick={() => onShellCommand("show-shortcuts")}
-      />
     </div>
   );
-}
-
-function switchState(precise: boolean, held: boolean, alt: string): string {
-  const state = precise ? "On" : "Off";
-  return held ? `${state} (${alt})` : state;
 }
 
 function PlacementModeSwitch({
@@ -271,10 +273,6 @@ function PlacementModeSwitch({
       onClick={(event) => onEditorAction("toggle-placement-mode", event.timeStamp)}
     >
       <Icon name="precise" />
-      <span className="tool-label">Precise</span>
-      <span className="placement-mode-state" aria-hidden="true">
-        {switchState(effective === "precise", held, alt)}
-      </span>
       {held && (
         <span id={heldId} hidden>
           {effective === "precise" ? "Temporarily on" : "Temporarily off, magnetic"} while {alt} is
@@ -343,10 +341,6 @@ export function StudField({
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
 const LISTED_ITEMS = 3;
 
-function studs(ldu: number): string {
-  return integer.format(ldu / STUD_LDU);
-}
-
 function itemsText(labels: ReadonlyArray<string>): string {
   const counts = new Map<string, number>();
   for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -357,9 +351,112 @@ function itemsText(labels: ReadonlyArray<string>): string {
   return [...listed.slice(0, LISTED_ITEMS), ...(more > 0 ? [`${more} more`] : [])].join(", ");
 }
 
+function partsText(parts: number): string {
+  return `${integer.format(parts)} part${parts === 1 ? "" : "s"}`;
+}
+
+function AssemblyPath({
+  editor,
+  assembly,
+}: {
+  readonly editor: IEditor;
+  readonly assembly: AssemblyView;
+}) {
+  if (assembly.path.length < 2) return null;
+  const last = assembly.path.length - 1;
+  return (
+    <nav className="assembly-path" aria-label="Where this piece sits">
+      <ol>
+        {assembly.path.map((step, at) => (
+          <li key={step.node}>
+            {at === last ? (
+              <span aria-current="true">{step.label}</span>
+            ) : (
+              <button
+                type="button"
+                data-assembly-node={step.node}
+                onClick={() => editor.selectInAssembly(step.node)}
+              >
+                {step.label}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+function AssemblyChildren({
+  editor,
+  assembly,
+}: {
+  readonly editor: IEditor;
+  readonly assembly: AssemblyView;
+}) {
+  if (assembly.children.length === 0) return null;
+  const of = assembly.path.at(-1)?.label ?? "";
+  return (
+    <section className="assembly-children" aria-label={`Pieces of ${of}`}>
+      <h3>Pieces ({assembly.children.length})</h3>
+      <ul>
+        {assembly.children.map((child) => (
+          <li key={child.node}>
+            <button
+              type="button"
+              data-assembly-node={child.node}
+              onClick={() => editor.selectInAssembly(child.node)}
+            >
+              <span className="assembly-child-name">{child.label}</span>
+              <span className="assembly-child-meta">
+                {child.kind === "vehicle" ? "vehicle · " : ""}
+                {partsText(child.parts)}
+                {child.pieces > 0 ? ` · ${child.pieces} pieces` : ""}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function lowestPlates(members: ReadonlyArray<SelectionItemView>): number {
   return Math.min(
-    ...members.flatMap((member) => (member.kind === "train" ? [] : [member.yPlates])),
+    ...members.flatMap((member) =>
+      member.kind === "train" || member.kind === "vehicle" ? [] : [member.yPlates],
+    ),
+  );
+}
+
+function couplersText({ front, rear }: VehicleSelectionView["couplers"]): string {
+  if (front && rear) return "front and rear";
+  if (front) return "front only";
+  return rear ? "rear only" : "none";
+}
+
+function VehicleFacts({ vehicle }: { readonly vehicle: VehicleSelectionView }) {
+  return (
+    <dl>
+      <div>
+        <dt>Vehicle</dt>
+        <dd>{vehicle.label}</dd>
+      </div>
+      <div>
+        <dt>In train</dt>
+        <dd>
+          {vehicle.position} of {vehicle.count}, {vehicle.train}
+        </dd>
+      </div>
+      <div>
+        <dt>Faces</dt>
+        <dd>{vehicle.reversed ? "backward" : "forward"}</dd>
+      </div>
+      <div>
+        <dt>Couplers</dt>
+        <dd>{couplersText(vehicle.couplers)}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -447,6 +544,53 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   );
 }
 
+function ReplaceWith({
+  editor,
+  snapshot,
+  item,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+  readonly item: string;
+}) {
+  const [to, setTo] = useState("");
+  const choices = replaceChoices(snapshot.catalog, item);
+  if (choices.length === 0) return null;
+  const chosen = choices.some((choice) => choice.id === to) ? to : "";
+  const onReplace = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (chosen !== "") editor.replaceCopiesWith(item, chosen, event.timeStamp);
+  };
+  return (
+    <form
+      className="selection-actions selection-replace"
+      aria-label="Replace with another model"
+      onSubmit={onReplace}
+    >
+      <select
+        aria-label="Replace every placed copy with"
+        value={chosen}
+        disabled={snapshot.readOnly}
+        onChange={(event) => setTo(event.currentTarget.value)}
+      >
+        <option value="">Replace with…</option>
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="submit"
+        data-action="replace-with"
+        disabled={snapshot.readOnly || chosen === ""}
+      >
+        Replace every copy
+      </button>
+    </form>
+  );
+}
+
 function SelectedModelReport({ view }: { readonly view: ModelImportView | undefined }) {
   if (!view?.report) return null;
   return (
@@ -529,7 +673,7 @@ export function SelectionPanel({
 }) {
   const { selection } = snapshot;
   if (!selection) return null;
-  const { primary, members, box, tally, movable, pivotStuds } = selection;
+  const { primary, members, tally, movable, pivotStuds } = selection;
   const single = members.length === 1;
   const poseEditable = commandEnabled("nudge-right", snapshot, play);
   const height = lowestPlates(members);
@@ -537,7 +681,7 @@ export function SelectionPanel({
     disabled: !enabled,
     onClick: (event: { readonly timeStamp: number }) => onEditorAction(id, event.timeStamp),
   });
-  const size = `${studs(box.maxX - box.minX)} × ${studs(box.maxZ - box.minZ)} studs`;
+  const size = sizeText(selection.size);
   const items = itemsText(members.map((member) => member.label));
   const owner = pivotStuds
     ? `${primary.item} ${members.length} ${pivotStuds.x} ${pivotStuds.z}`
@@ -549,11 +693,25 @@ export function SelectionPanel({
   return (
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
-      {primary.kind === "train" ? (
+      {primary.kind === "train" && single ? (
         <TrainFacts train={primary} />
+      ) : primary.kind === "vehicle" ? (
+        <VehicleFacts vehicle={primary} />
       ) : (
         <>
+          {primary.kind === "child" && <AssemblyPath editor={editor} assembly={primary.assembly} />}
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
+          {primary.kind === "child" && (
+            <p className="selection-group">
+              Part of {primary.of}. Click it again to select all of {primary.of}, or take it out to
+              place it on its own.
+            </p>
+          )}
+          {snapshot.takingOut !== null && (
+            <p className="selection-group" role="status">
+              {snapshot.takingOut}
+            </p>
+          )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
           {levers.length > 0 && (
@@ -575,7 +733,7 @@ export function SelectionPanel({
           disabled={snapshot.readOnly || snapshot.status !== "ready" || snapshot.gesture !== null}
         />
       )}
-      {movable && pivotStuds && (
+      {movable && pivotStuds && primary.kind !== "child" && (
         <>
           <div className="selection-fields">
             <StudField
@@ -628,8 +786,55 @@ export function SelectionPanel({
           </div>
         </>
       )}
+      {single && (primary.kind === "train" || primary.kind === "vehicle") && (
+        <div className="selection-actions" role="group" aria-label="Train">
+          <button type="button" data-action="turn-round" {...action("rotate")}>
+            Turn round <kbd>{shortcutText("rotate")}</kbd>
+          </button>
+          {primary.kind === "vehicle" && (
+            <>
+              <button
+                type="button"
+                data-action="vehicle-toward-front"
+                disabled={snapshot.readOnly || primary.position === 1}
+                onClick={(event) => editor.moveSelectedVehicle("front", event.timeStamp)}
+              >
+                Toward front
+              </button>
+              <button
+                type="button"
+                data-action="vehicle-toward-rear"
+                disabled={snapshot.readOnly || primary.position === primary.count}
+                onClick={(event) => editor.moveSelectedVehicle("rear", event.timeStamp)}
+              >
+                Toward rear
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {single && primary.kind === "vehicle" && primary.count > 1 && (
+        <div className="selection-actions" role="group" aria-label="Uncouple">
+          <button
+            type="button"
+            data-action="uncouple-ahead"
+            disabled={snapshot.readOnly || primary.position === 1}
+            onClick={(event) => editor.uncoupleSelectedVehicle("front", event.timeStamp)}
+          >
+            Uncouple ahead
+          </button>
+          <button
+            type="button"
+            data-action="uncouple-behind"
+            disabled={snapshot.readOnly || primary.position === primary.count}
+            onClick={(event) => editor.uncoupleSelectedVehicle("rear", event.timeStamp)}
+          >
+            Uncouple behind
+          </button>
+        </div>
+      )}
       <div className="selection-actions">
-        {movable && (
+        {movable && primary.kind !== "child" && (
           <button type="button" {...action("copy")}>
             Copy <kbd>{shortcutText("copy")}</kbd>
           </button>
@@ -642,11 +847,26 @@ export function SelectionPanel({
             {throwText(levers)}
           </button>
         )}
-        <button type="button" className="selection-delete" {...action("delete")}>
-          Delete
+        {primary.kind === "child" && (
+          <button
+            type="button"
+            data-action="take-out"
+            disabled={snapshot.readOnly || snapshot.takingOut !== null}
+            onClick={(event) => void editor.takeOutSelected(event.timeStamp)}
+          >
+            Take out
+          </button>
+        )}
+        <button
+          type="button"
+          className="selection-delete"
+          data-action="delete"
+          {...action("delete")}
+        >
+          {primary.kind === "vehicle" ? "Take out" : "Delete"}
         </button>
       </div>
-      {movable && (
+      {movable && primary.kind !== "child" && (
         <div className="selection-actions" role="group" aria-label="Grouping">
           <button type="button" data-action="group" {...action("group")}>
             Group <kbd>{shortcutText("group")}</kbd>
@@ -656,11 +876,17 @@ export function SelectionPanel({
           </button>
         </div>
       )}
-      {movable && (
+      {single && primary.kind === "model" && (
+        <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
+      )}
+      {movable && primary.kind !== "child" && (
         <KitSaver
           editor={editor}
           disabled={snapshot.status !== "ready" || snapshot.storageError !== null}
         />
+      )}
+      {single && (primary.kind === "model" || primary.kind === "child") && primary.assembly && (
+        <AssemblyChildren editor={editor} assembly={primary.assembly} />
       )}
     </section>
   );

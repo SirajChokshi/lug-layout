@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import type { ConnectionSolver } from "@brr/domain";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -11,11 +12,12 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -82,6 +84,7 @@ export class AimedBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -120,11 +123,21 @@ export class AimedBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-export async function startAimedEditor(): Promise<{ editor: IEditor; backend: AimedBackend }> {
+export async function startAimedEditor(): Promise<{
+  editor: IEditor;
+  backend: AimedBackend;
+  solver: ConnectionSolver;
+}> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -138,7 +151,11 @@ export async function startAimedEditor(): Promise<{ editor: IEditor; backend: Ai
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
+  return {
+    editor,
+    backend,
+    solver: container.get(CONNECTION_SOLVER),
+  };
 }
 
 export async function importUsersBricks(

@@ -11,7 +11,7 @@ const BUNDLE_PART_PREFIX = "ldraw:";
 
 type CatalogPiece = Pick<TrackPiece, "part" | "kind" | "system" | "status">;
 
-export interface SystemWithoutCrossing {
+interface SystemWithoutCrossing {
   readonly system: string;
   readonly straight: string;
   readonly railTopAboveUndersideLdu: string;

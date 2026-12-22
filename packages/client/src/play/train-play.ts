@@ -110,7 +110,7 @@ export interface ITrainPlay {
   projectTrains(out: Float64Array): void;
 }
 
-export function playMissing(yard: Pick<IRailYard, "rails" | "trains">): PlayMissing | null {
+function playMissing(yard: Pick<IRailYard, "rails" | "trains">): PlayMissing | null {
   if (!yard.rails()) return "track";
   return yard.trains().length === 0 ? "train" : null;
 }

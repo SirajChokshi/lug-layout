@@ -12,7 +12,6 @@ use crate::track_ends::{
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
-use brick_math::exact::ExactRational;
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
     conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
@@ -81,6 +80,8 @@ pub struct Connector {
     pub certified: bool,
     pub residual_ldu: f64,
     pub rail_part: Option<String>,
+    pub rail_color: Option<u32>,
+    pub unmeasured_rail_color: Option<Vec<Option<u32>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -463,6 +464,7 @@ pub fn build_track_piece(
     face_ends: &[FaceEnd],
     flat: &[FlatPolygon],
     rails: &[MeasuredRail],
+    contacts: &[u32],
 ) -> Result<BuiltPiece, String> {
     let ends: Vec<EndPose> = face_ends.iter().map(EndPose::from).collect();
     let relative = relative_to_entry(&ends);
@@ -492,7 +494,7 @@ pub fn build_track_piece(
         .iter()
         .map(|&index| {
             let found = &face_ends[index];
-            identify_end_rail(flat, &found.line(), rails)
+            identify_end_rail(flat, &found.line(), rails, contacts)
         })
         .collect();
     let heads: RailHeads = rail_heads_at_end(flat, &scans[0])
@@ -539,6 +541,8 @@ pub fn build_track_piece(
             certified: if index == 0 { certified } else { end.certified },
             residual_ldu: end.residual_ldu,
             rail_part: rail.rail_part.clone(),
+            rail_color: rail.color,
+            unmeasured_rail_color: rail.unmeasured_color.clone(),
         })
         .collect();
     let checks = order
@@ -563,11 +567,4 @@ pub fn build_track_piece(
         rail_top_y: heads.top_y.canonical(),
         checks,
     })
-}
-
-pub fn exact_rational_text(value: &ExactRational) -> (String, String) {
-    (
-        value.numerator().to_string(),
-        value.denominator().to_string(),
-    )
 }

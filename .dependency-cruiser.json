@@ -345,6 +345,17 @@
       }
     },
     {
+      "name": "oxlint-plugin-uses-only-node-and-oxlint",
+      "severity": "error",
+      "from": {
+        "path": "^tools/oxlint-plugin/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": ["^tools/oxlint-plugin/", "(^|/)node_modules/(@oxlint/plugins|oxlint|vitest)/"]
+      }
+    },
+    {
       "name": "catalog-api-imports-only-schema",
       "severity": "error",
       "from": {
@@ -390,10 +401,10 @@
       "name": "deferred-panels-load-on-demand",
       "severity": "error",
       "from": {
-        "pathNot": "^packages/ui/src/deferred-panels\\.ts$"
+        "pathNot": "^packages/ui/src/(deferred-panels\\.ts|layout-checks\\.tsx)$"
       },
       "to": {
-        "path": "^packages/ui/src/(deferred-panels\\.ts|plan-panel\\.tsx|event-panel\\.tsx|play-panel\\.tsx|editor-hud\\.tsx)$",
+        "path": "^packages/ui/src/(deferred-panels\\.ts|layout-checks\\.tsx|plan-panel\\.tsx|event-panel\\.tsx|play-panel\\.tsx|editor-hud\\.tsx)$",
         "dynamic": false,
         "dependencyTypesNot": ["type-only"]
       }

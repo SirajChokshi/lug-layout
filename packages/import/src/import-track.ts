@@ -10,7 +10,7 @@ export interface PoolWheelset {
   readonly wheelset: number;
 }
 
-export type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
+type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
 
 export interface PlacedTrackPart {
   readonly partId: string;
@@ -86,6 +86,7 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
           : { ...connector, endFace: { ...endFace, provenance: measuredAtImport(row.partId) } },
       ),
       routes: wire.routes,
+      size: wire.size,
       partFrame: wire.partFrame,
     }),
     `${row.partId} derived at import`,

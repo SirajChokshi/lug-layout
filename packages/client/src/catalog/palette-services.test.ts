@@ -1,14 +1,14 @@
 import {
   ASSET_FETCHER,
+  BUNDLE_MANIFEST_FILE,
   CATALOG_API_BASE_URL,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { importRef } from "@brr/schema/world";
+import { importRef, pieceOfRef, PIECE_REF_PREFIX } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
@@ -37,6 +37,9 @@ import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
 import type { CatalogRow } from "./catalog-results.ts";
+import { catalogItemOf } from "./catalog-listing.ts";
+import { YOUR_MODELS } from "./library-shelves.ts";
+import type { SetAssemblyView } from "./set-assemblies.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -50,6 +53,7 @@ import {
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
+  ASSEMBLY_PLACER,
   PALETTE_DRAG,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
@@ -70,12 +74,24 @@ import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
+  ImportResult,
+  LayoutPart,
+  ModelPiece,
+  RollingDiagnosticsRows,
+  StudioSource,
+} from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
+  declarePinnedSetParts,
   InThreadModelImporter,
+  pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -95,7 +111,8 @@ const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
-const UNPLACEABLE_SET = "omr:10016-1";
+const UNSEATED_SET_NAME = "10016-1";
+const UNPLACEABLE_SET = `omr:${UNSEATED_SET_NAME}`;
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -151,10 +168,47 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
   }
 }
 
+class RefusingFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly refused: (path: string) => boolean) {
+    super();
+  }
+
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    if (this.refused(path)) throw new TypeError(`Failed to fetch ${path}`);
+    return super.bytes(path);
+  }
+
+  override async text(path: string): Promise<string> {
+    if (this.refused(path)) throw new TypeError(`Failed to fetch ${path}`);
+    return super.text(path);
+  }
+}
+
+function isPartMesh(part: string): (path: string) => boolean {
+  return (path) => path.startsWith(`standard/${part}.`) && path.endsWith(".glb");
+}
+
+const isSetPartMesh = isPartMesh("53401");
+
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
+  }
+}
+
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
-    if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
-    return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
+    return super.text(path.replace(PUBLISHED_MANIFEST, DEFAULT_BUNDLE_MANIFEST_FILE));
   }
 }
 
@@ -204,6 +258,7 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;
@@ -309,7 +364,13 @@ async function startEditor(configure: (container: Container) => void = () => {})
   const backend = new HeadlessBackend();
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   configure(container);
@@ -358,6 +419,7 @@ function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
     case "set":
       return row.set.theme;
     case "part":
+    case "assembly":
       return undefined;
     default: {
       const unhandled: never = row;
@@ -392,6 +454,8 @@ function titleOf(row: CatalogRow | undefined): string {
       return row.row.entry.title;
     case "set":
       return row.set.name;
+    case "assembly":
+      return row.assembly.title;
     default:
       return "";
   }
@@ -402,6 +466,8 @@ function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
 }
 
 class UnreachableWorkerImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
@@ -416,6 +482,11 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async importPiece(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async studioSource(): Promise<StudioSource> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -427,9 +498,19 @@ class UnreachableWorkerImporter implements IModelImporter {
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
   }
+
+  async blueBrickLayout(): Promise<BlueBrickLayout> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  async blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
 }
 
 class CountingImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
@@ -445,6 +526,11 @@ class CountingImporter implements IModelImporter {
     return this.importer.importStudio(name, bytes);
   }
 
+  importPiece(name: string, bytes: Uint8Array, piece: ModelPiece): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
+    return this.importer.importPiece(name, bytes, piece);
+  }
+
   studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
     return this.importer.studioSource(name, bytes);
   }
@@ -455,6 +541,17 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.importer.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.importer.blueBrickParts(bytes, targets);
   }
 }
 
@@ -502,6 +599,7 @@ function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
 
 function withCatalogWorker(loading: Container): void {
   loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
+  loading.rebind(BUNDLE_MANIFEST_FILE).toConstantValue(PUBLISHED_MANIFEST);
   loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
 }
 
@@ -738,29 +836,20 @@ describe("palette search over the editor's catalog", () => {
     ]);
   }, 120_000);
 
-  it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
+  it("keeps one search and colour as the tab changes, and brings the tab, search and colour back after a restart", async () => {
     const store = new InMemoryFilterStore();
     const withStore = (loading: Container): void => {
       loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store);
     };
     const { container } = await startEditor(withStore);
     const search = container.get(PALETTE_SEARCH);
-    const unfiltered = search.snapshot().counts;
 
-    search.setScope("per-tab");
-    search.setTab("baseplates");
+    search.setTab("track");
     search.setQuery(BASEPLATE_32);
     search.chooseColor(WHITE);
-    search.setTab("track");
-    search.setQuery(STRAIGHT_9V);
-    const track = search.snapshot();
     search.setTab("baseplates");
     const baseplates = search.snapshot();
 
-    expect(track.query).toBe(STRAIGHT_9V);
-    expect(hitKeys(track)).toContain(TRACK_ITEM_ID);
-    expect(track.hits.every((hit) => hit.entry.category === "track")).toBe(true);
-    expect([...track.filteredTabs].toSorted()).toEqual(["baseplates", "track"]);
     expect({ query: baseplates.query, color: baseplates.color }).toEqual({
       query: BASEPLATE_32,
       color: WHITE,
@@ -768,24 +857,14 @@ describe("palette search over the editor's catalog", () => {
     expect(baseplates.hits.map((hit) => [hit.entry.key, hit.chosen?.id])).toEqual([
       ["ldraw:3811", "ldraw:3811@15"],
     ]);
-    expect([...baseplates.counts]).toEqual([
-      ["all", unfiltered.get("all")],
-      ["favorites", 0],
-      ["track", track.counts.get("track")],
-      ["baseplates", 1],
-      ["road", unfiltered.get("road")],
-      ["sets", unfiltered.get("sets")],
-    ]);
 
     const restarted = (await startEditor(withStore)).container.get(PALETTE_SEARCH).snapshot();
     expect({
-      scope: restarted.scope,
       tab: restarted.tab,
       query: restarted.query,
       color: restarted.color,
       hits: hitKeys(restarted),
     }).toEqual({
-      scope: "per-tab",
       tab: "baseplates",
       query: BASEPLATE_32,
       color: WHITE,
@@ -818,7 +897,9 @@ describe("palette search over the editor's catalog", () => {
   }, 120_000);
 
   it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
-    const { container } = await startEditor();
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new UnseatedSetFetcher(UNSEATED_SET_NAME));
+    });
     const search = container.get(PALETTE_SEARCH);
     const unplaceable = (): ReadonlyArray<string> =>
       search.snapshot().unplaceable.map(({ item }) => item.id);
@@ -890,9 +971,9 @@ describe("palette search over the editor's catalog", () => {
           "omr:10022-1_Dining-Car",
           "omr:10025-1_Baggage-Car",
           "omr:10205-1",
+          "omr:10013-1",
+          "omr:10016-1",
           "omr:10017-1",
-          "omr:10013-1 (not placeable)",
-          "omr:10016-1 (not placeable)",
         ],
       ],
     ]);
@@ -1137,13 +1218,92 @@ async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer>
   container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
   const thumbnails = container.get(PALETTE_THUMBNAILS);
   thumbnails.request(item);
-  await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.get(item)).toBe("thumbnail-1"), {
     timeout: 60_000,
   });
   return renderer;
 }
 
+async function thumbnailNotDrawn(item: string, refused: (path: string) => boolean) {
+  const unhandled: string[] = [];
+  const noteUnhandled = (reason: unknown): void => {
+    unhandled.push(String(reason));
+  };
+  process.on("unhandledRejection", noteUnhandled);
+  try {
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(new RefusingFetcher(refused));
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    thumbnails.request(item);
+    await vi.waitFor(() => expect(thumbnails.snapshot().failed.has(item)).toBe(true), {
+      timeout: 30_000,
+    });
+    await new Promise((settle) => setTimeout(settle, 0));
+    return {
+      drawings: renderer.drawn.length,
+      failed: [...thumbnails.snapshot().failed],
+      unhandled,
+    };
+  } finally {
+    process.off("unhandledRejection", noteUnhandled);
+  }
+}
+
 describe("palette thumbnails", () => {
+  it("draws the thumbnail of a user's own model in the colours its file defines and in a direct colour, a translucent one included", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const bytes = new TextEncoder().encode(
+      [
+        "0 My coloured wall",
+        "0 Name: my-coloured-wall.ldr",
+        "0 !COLOUR My_Pale_Green CODE 21 VALUE #C8E6A0 EDGE #333333",
+        "0 !COLOUR My_Tint CODE 501 VALUE #22AA22 EDGE #000000 ALPHA 128",
+        "1 21 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 0x2FF8000 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 501 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+      ].join("\n"),
+    );
+    expect(await editor.importModelFile({ name: "my-coloured-wall.ldr", bytes })).toBe(true);
+    const item = importRef(createHash("sha256").update(bytes).digest("hex"));
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    thumbnails.request(item);
+    await vi.waitFor(
+      () => {
+        const { urls, failed } = thumbnails.snapshot();
+        expect(urls.has(item) || failed.has(item)).toBe(true);
+      },
+      { timeout: 60_000 },
+    );
+    const drawn = renderer.drawn.at(-1)?.thumbnail;
+    const colorOf = (code: number) => drawn?.colors.find((color) => color.code === code);
+    const pixels = drawn ? renderThumbnail(drawn.scene, drawn.colors) : null;
+
+    expect({
+      failed: [...thumbnails.snapshot().failed],
+      colors: new Set(
+        Array.from(drawn?.scene.color ?? [], (code) => {
+          const color = colorOf(code);
+          return color === undefined ? `unknown ${code}` : `${color.rgb} ${color.alpha}`;
+        }),
+      ),
+      painted: pixels?.some((value, k) => k % RGBA === RGBA - 1 && value > 0) ?? false,
+    }).toEqual({
+      failed: [],
+      colors: new Set(["#c8e6a0 255", "#ff8000 255", "#22aa22 128"]),
+      painted: true,
+    });
+  }, 120_000);
+
   it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
     const renderer = await drawnThumbnail(SET);
     const manifest = decodedOrThrow(
@@ -1162,6 +1322,110 @@ describe("palette thumbnails", () => {
       meshesIn: meshesIn(drawn?.detailedMeshes),
       differingPixels: pixels ? differingPixels(pixels, bundled) : null,
     }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
+
+  it("marks a set as not drawn when its model record can't be fetched, instead of leaving its swatch blank for the session", async () => {
+    const drawn = await thumbnailNotDrawn(SET, (path) => path.startsWith("standard/model-7936-1."));
+    expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
+  }, 120_000);
+
+  it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
+    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
+    expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
+  }, 120_000);
+
+  it("fetches a part mesh that couldn't be fetched again on the set's one retry, draws the set once it's served, and no longer lists the set or the part as not drawn, leaving another item's failed mesh unfetched and listed until that item's own retry", async () => {
+    let refusing = true;
+    const fetches = { set: 0, baseplate: 0 };
+    const isBaseplateMesh = isPartMesh(BASEPLATE_32);
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (isSetPartMesh(path)) fetches.set++;
+          else if (isBaseplateMesh(path)) fetches.baseplate++;
+          else return false;
+          return refusing;
+        }),
+      );
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    const previews = () => {
+      const { urls, failed } = thumbnails.snapshot();
+      const { undrawnParts, detailedPartMeshes } = editor.snapshot().meshes;
+      return {
+        fetches: { ...fetches },
+        drawn: Object.fromEntries(urls),
+        failed: [...failed].toSorted(),
+        undrawnParts: undrawnParts.map(({ part, reason }) => `${part} ${reason}`).toSorted(),
+        failedMeshes: detailedPartMeshes.failed,
+      };
+    };
+    thumbnails.request(SET);
+    thumbnails.request(GREEN_BASEPLATE);
+    await vi.waitFor(() => expect(thumbnails.snapshot().failed.size).toBe(2), {
+      timeout: 30_000,
+    });
+    expect(previews()).toEqual({
+      fetches: { set: 1, baseplate: 1 },
+      drawn: {},
+      failed: [GREEN_BASEPLATE, SET].toSorted(),
+      undrawnParts: [`ldraw:${BASEPLATE_32} failed`, "ldraw:53401 failed"],
+      failedMeshes: 2,
+    });
+    refusing = false;
+    thumbnails.request(SET);
+    await vi.waitFor(
+      () =>
+        expect(previews()).toEqual({
+          fetches: { set: 2, baseplate: 1 },
+          drawn: { [SET]: "thumbnail-1" },
+          failed: [GREEN_BASEPLATE],
+          undrawnParts: [`ldraw:${BASEPLATE_32} failed`],
+          failedMeshes: 1,
+        }),
+      { timeout: 30_000 },
+    );
+  }, 120_000);
+
+  it("marks a track tool's preview not drawn when a part mesh of one of its pieces can't be fetched, and fetches that mesh again on its one retry, drawing it once it's served", async () => {
+    let refusing = true;
+    let fetches = 0;
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!isSetPartMesh(path)) return false;
+          fetches++;
+          return refusing;
+        }),
+      );
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    const tool = trackToolId("ldraw:53401");
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    const preview = () => {
+      const { urls, failed } = thumbnails.snapshot();
+      return { fetches, drawn: urls.has(tool), failed: failed.has(tool) };
+    };
+    const settled = () => {
+      const { drawn, failed } = preview();
+      return drawn || failed;
+    };
+    thumbnails.request(tool);
+    await vi.waitFor(() => expect(settled()).toBe(true), { timeout: 30_000 });
+    const whileRefused = preview();
+    refusing = false;
+    thumbnails.request(tool);
+    await vi.waitFor(() => expect(preview().drawn).toBe(true), { timeout: 30_000 });
+    expect({ whileRefused, onceServed: preview() }).toEqual({
+      whileRefused: { fetches: 1, drawn: false, failed: true },
+      onceServed: { fetches: 2, drawn: true, failed: false },
+    });
   }, 120_000);
 
   it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
@@ -1188,12 +1452,12 @@ describe("palette thumbnails", () => {
       .map((item) => item.id);
     const thumbnails = container.get(PALETTE_THUMBNAILS);
     for (const piece of pieces) thumbnails.request(piece);
-    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+    await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(pieces.length), {
       timeout: 60_000,
     });
     const parts = container.get(PLACEABLE_CATALOG).parts();
     const drawn = pieces.map((piece) => {
-      const url = thumbnails.snapshot().get(piece) ?? "";
+      const url = thumbnails.snapshot().urls.get(piece) ?? "";
       const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
         ?.thumbnail ?? { scene: null, colors: [] };
       const meshAt = scene?.mesh[0];
@@ -1271,12 +1535,12 @@ describe("palette thumbnails", () => {
       .map((item) => item.id);
     const thumbnails = container.get(PALETTE_THUMBNAILS);
     for (const item of items) thumbnails.request(item);
-    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(items.length), {
+    await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(items.length), {
       timeout: 60_000,
     });
     const parts = container.get(PLACEABLE_CATALOG).parts();
     const drawn = items.map((item) => {
-      const url = thumbnails.snapshot().get(item) ?? "";
+      const url = thumbnails.snapshot().urls.get(item) ?? "";
       const thumbnail = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]?.thumbnail;
       const instances = Array.from({ length: thumbnail?.scene.count ?? 0 }, (_, i) => ({
         part: parts.find(
@@ -1458,7 +1722,8 @@ describe("parts library", () => {
 
     search.setQuery("brick 2 x 4");
     expect(search.snapshot().library?.status).toBe("loading");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [first] = search.snapshot().library?.hits ?? [];
     expect(first?.part).toMatchObject({ id: BRICK_2_X_4, title: "Brick 2 x 4", category: "Brick" });
     expect(first?.colors.map((color) => color.code)).toContain(RED);
@@ -1476,10 +1741,14 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const searched = async (query: string) => {
       search.setQuery(query);
-      await vi.waitFor(() => {
-        expect(search.snapshot().library?.status).toBe("ready");
-        expect(search.snapshot().omrSets?.status).toBe("ready");
-      });
+      await untilNotified(
+        search,
+        () =>
+          search.snapshot().library?.status !== "loading" &&
+          search.snapshot().omrSets?.status !== "loading",
+      );
+      expect(search.snapshot().library?.status).toBe("ready");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
       return {
         first: ranked[0],
@@ -1487,7 +1756,11 @@ describe("parts library", () => {
         lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
-          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+          hits.length +
+            unplaceable.length +
+            (library?.total ?? 0) +
+            (omrSets?.total ?? 0) +
+            ranked.filter((row) => row.kind === "assembly").length,
       };
     };
     const results = [];
@@ -1495,7 +1768,8 @@ describe("parts library", () => {
       const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
       results.push({
         query,
-        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        placeableFirst:
+          first?.kind === "part" || first?.kind === "item" || first?.kind === "assembly",
         namesIt: titleOf(first)
           .toLowerCase()
           .split(/[^a-z0-9]+/u)
@@ -1522,7 +1796,8 @@ describe("parts library", () => {
     const nineVolt = ["Train", "9V"];
     const listed = async (modelledOnly: boolean) => {
       search.setSetFilter({ modelledOnly, theme: nineVolt });
-      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, browsingSets, omrSets } = search.snapshot();
       return {
         browsingSets,
@@ -1540,7 +1815,8 @@ describe("parts library", () => {
     const modelledOnly = await listed(true);
     search.setTab("all");
     search.setQuery("train");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     const otherThemesOnAll = search
       .snapshot()
       .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
@@ -1569,9 +1845,21 @@ describe("parts library", () => {
 
   it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
     const sets = await searchRestoredOn("sets");
-    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    await untilNotified(sets, () => {
+      const view = sets.snapshot().omrSets;
+      return (
+        (view?.themes.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0);
     const parts = await searchRestoredOn("parts");
-    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    await untilNotified(parts, () => {
+      const view = parts.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0);
   }, 120_000);
 
   it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
@@ -1579,13 +1867,20 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
 
     search.setTab("parts");
-    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    await untilNotified(search, () => {
+      const view = search.snapshot().library;
+      return (
+        (view?.shelves.length ?? 0) > 0 || view?.status === "unavailable" || view?.status === "off"
+      );
+    });
+    expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0);
     const browsed = search.snapshot();
     const shelves = browsed.library?.shelves ?? [];
     const names = shelves.map((shelf) => shelf.group ?? "");
     const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const searched = search.snapshot();
 
     expect({
@@ -1656,7 +1951,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1686,7 +1982,8 @@ describe("parts library", () => {
     const placer = container.get(LIBRARY_PART_PLACER);
     const hotbar = container.get(HOTBAR);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1724,7 +2021,8 @@ describe("parts library", () => {
     const search = container.get(PALETTE_SEARCH);
     const placer = container.get(LIBRARY_PART_PLACER);
     search.setQuery("brick 2 x 4");
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
     const [hit] = search.snapshot().library?.hits ?? [];
     const red = hit?.colors.find((color) => color.code === RED);
     if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
@@ -1740,7 +2038,219 @@ describe("parts library", () => {
         part: BRICK_2_X_4,
         color: RED,
         reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
+        transient: false,
       },
+    });
+  }, 120_000);
+
+  it("says a picked part couldn't load, as a failure that passes, when the part library doesn't answer for it", async () => {
+    const { container } = await startEditor((loading) =>
+      loading.rebind(MODEL_IMPORTER).toConstantValue(
+        new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER), undefined, async (url) => {
+          if (url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+          return pinnedMirror(url);
+        }),
+      ),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    search.setQuery("brick 2 x 4");
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    expect(search.snapshot().library?.status).toBe("ready");
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(false);
+    expect(placer.view().refused).toEqual({
+      part: BRICK_2_X_4,
+      color: RED,
+      reason: "the part library didn't answer for 3001.dat. Try again",
+      transient: true,
+    });
+  }, 120_000);
+});
+
+async function pinnedSetFile(
+  set: string,
+): Promise<{ readonly source: string; readonly bytes: Buffer<ArrayBuffer> }> {
+  const palette = decodedOrThrow(
+    decode(Palette, JSON.parse(await readFile(PALETTE_FILE, "utf8"))),
+    "palette",
+  );
+  const model = palette.models.find((entry) => `omr:${entry.name}` === set);
+  if (!model) throw new Error(`the palette pins no ${set}`);
+  declarePinnedSetParts(model.name);
+  return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
+}
+
+describe("assemblies from a set", () => {
+  it("finds a set's minifigs by the titles its own file gives them, holds one as a piece of the set's pinned file listed as that assembly, with the set's file listed as the set and nothing under Your models, and holds a second without downloading the set's file again", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const [first, second] = found;
+    if (first === undefined || second === undefined) {
+      throw new Error("fewer than two assemblies of 2150-1 matched");
+    }
+    const setFile = await pinnedSetFile(first.set);
+    const minifigsInFile = [
+      ...setFile.bytes.toString("utf8").matchAll(/^0 FILE (.*minifig.*)\.ldr\s*$/gimu),
+    ]
+      .map(([, name]) => name)
+      .toSorted();
+    let downloads = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      downloads += 1;
+      return new Response(setFile.bytes);
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
+
+    const placed = await placer.place(first);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === first.item);
+    const held = heldItem(editor.snapshot())?.item === view?.id;
+    const placedSecond = await placer.place(second);
+
+    expect({
+      titles: found.map((assembly) => assembly.title).toSorted(),
+      sets: [...new Set(found.map((assembly) => assembly.setLabel))],
+      placed,
+      held,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      shelf: view?.shelf,
+      label: view?.label,
+      yours: editor.snapshot().catalog.filter((item) => item.shelf?.id === YOUR_MODELS.id).length,
+      wholeFileListedAs: editor
+        .snapshot()
+        .catalog.filter((item) => item.listing?.kind === "copy")
+        .map(catalogItemOf),
+      placedSecond,
+      downloads,
+    }).toEqual({
+      titles: minifigsInFile,
+      sets: ["2150-1 Train Station (1996)"],
+      placed: true,
+      held: true,
+      piece: true,
+      shelf: null,
+      label: `${first.title}, from 2150-1 Train Station (1996)`,
+      yours: 0,
+      wholeFileListedAs: [first.set],
+      placedSecond: true,
+      downloads: 1,
+    });
+  }, 120_000);
+
+  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+    const { container } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("2150 minifig 2");
+    const [minifig] = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    if (minifig === undefined) throw new Error("no assembly of 2150-1 matched");
+    const setFile = await pinnedSetFile(minifig.set);
+    let arrivesWhole = false;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== setFile.source) return new Response(null, { status: 404 });
+      if (arrivesWhole) return new Response(setFile.bytes);
+      return new Response(
+        new ReadableStream({
+          start: (controller) => controller.error(new Error("connection reset")),
+        }),
+      );
+    });
+    const placer = container.get(ASSEMBLY_PLACER);
+
+    const brokenOff = await placer.place(minifig);
+    const refused = placer.view();
+    arrivesWhole = true;
+    const placed = await placer.place(minifig);
+
+    expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
+      brokenOff: false,
+      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      placed: true,
+      after: { pending: null, refused: null },
+    });
+  }, 120_000);
+
+  it("lists the named sub-models of a user's own .mpd as assemblies from that file, and holds one as a piece of it seated by its own connectors", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = new TextEncoder().encode(
+      [
+        "0 FILE my-depot.mpd",
+        "0 My depot",
+        "0 Name: my-depot.mpd",
+        "0 Author: lug-layout test",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+        "0 NOFILE",
+        "0 FILE my-cart.ldr",
+        "0 My cart",
+        "0 Name: my-cart.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "0 FILE my-wall.ldr",
+        "0 My wall",
+        "0 Name: my-wall.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 NOFILE",
+        "",
+      ].join("\n"),
+    );
+    expect(await editor.importModelFile({ name: "my-depot.mpd", bytes })).toBe(true);
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("my depot");
+    const found = search
+      .snapshot()
+      .ranked.flatMap((row): ReadonlyArray<SetAssemblyView> =>
+        row.kind === "assembly" ? [row.assembly] : [],
+      );
+    const cart = found.find((assembly) => assembly.title === "my-cart");
+    if (cart === undefined) throw new Error("the depot's cart isn't offered as an assembly");
+
+    const placed = await container.get(ASSEMBLY_PLACER).place(cart);
+    const view = editor.snapshot().catalog.find((item) => catalogItemOf(item) === cart.item);
+
+    expect({
+      titles: found.map((assembly) => `${assembly.title} ${assembly.parts}`).toSorted(),
+      placed,
+      held: heldItem(editor.snapshot())?.item === view?.id,
+      piece: view?.id.startsWith(PIECE_REF_PREFIX),
+      ownSeat: view === undefined ? null : pieceOfRef(view.id)?.seat,
+      label: view?.label,
+      parts: view?.parts,
+    }).toEqual({
+      titles: ["my-cart 2", "my-wall 2"],
+      placed: true,
+      held: true,
+      piece: true,
+      ownSeat: "own",
+      label: `my-cart, from ${cart.setLabel}`,
+      parts: 2,
     });
   }, 120_000);
 });
@@ -1754,7 +2264,8 @@ describe("on-demand sets", () => {
     if (modelled === undefined) throw new Error("the shipped bundle lists no set with a model");
 
     search.setQuery(modelled);
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
     search.setTab("sets");
     expect(search.snapshot().omrSets?.hits[0]?.number).toBe(modelled);
@@ -1801,6 +2312,7 @@ describe("on-demand sets", () => {
     expect(placer.view().refused).toEqual({
       file: pinned.file,
       reason: `the downloaded ${pinned.file} isn't the file its SHA-256 pins`,
+      transient: false,
     });
 
     served = bytes;
@@ -1849,7 +2361,8 @@ describe("on-demand sets", () => {
     });
     const search = container.get(PALETTE_SEARCH);
     search.setQuery("9999-1");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    await untilNotified(search, () => search.snapshot().omrSets?.status !== "loading");
+    expect(search.snapshot().omrSets?.status).toBe("ready");
     expect(search.snapshot().omrSets?.hits.map((set) => set.number)).toEqual(["9999-1"]);
 
     expect(await editor.importModelFile({ name: "my-container-and-tank-wagons.ldr", bytes })).toBe(

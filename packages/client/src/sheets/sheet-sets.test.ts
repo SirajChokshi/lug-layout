@@ -178,6 +178,55 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
   });
 });
 
+it("keeps a world's sheets in view, each with its own id, while another tab's save reloads that world, and then shows the sheets it saved", async () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
+  const saved: StoredSheetSets[] = [];
+  sets.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  sets.update(planId, sets.add(planId).id, { name: "Yard sheet" });
+  const stored = saved.at(-1);
+  const yard = stored?.plans[planId]?.at(-1);
+  if (!stored || !yard) throw new Error("the yard sheet was stored");
+  const shown = () => sets.sets(planId).map(({ id, name }) => ({ id, name }));
+  const before = shown();
+  const reloaded = Promise.withResolvers<StoredSheetSets>();
+
+  plans.reload({ regions: plans.plans(), activePlanId: planId, tableTypes: [] });
+  const reopened = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
+  sets.showWorld({ load: () => reloaded.promise, save: () => undefined, refused: () => undefined });
+  const loadingSaved = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
+  reloaded.resolve({
+    ...stored,
+    plans: { [planId]: [...(stored.plans[planId] ?? []), { ...yard, name: "Crew sheet" }] },
+  });
+  await vi.waitFor(() => expect(sets.sets(planId)).toHaveLength(before.length + 1));
+
+  const landed = { reloading: sets.reloading(), shown: shown() };
+
+  expect({ reopened, loadingSaved, landed }).toEqual({
+    reopened: { loading: false, reloading: true, shown: before },
+    loadingSaved: { loading: false, reloading: true, shown: before },
+    landed: {
+      reloading: false,
+      shown: [...before, { id: expect.any(String), name: "Crew sheet" }],
+    },
+  });
+  expect({
+    names: before.map(({ name }) => name),
+    distinctIds: new Set(landed.shown.map(({ id }) => id)).size,
+  }).toEqual({
+    names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    distinctIds: landed.shown.length,
+  });
+});
+
 it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
   const services = container();
   const plans = services.get(PLAN_SERVICE);

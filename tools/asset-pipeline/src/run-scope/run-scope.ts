@@ -19,7 +19,13 @@ export interface ChangedRun {
   readonly rootScripts: Readonly<Record<string, string>>;
 }
 
-type ScopedJob = "verify" | "client-tests" | "e2e" | "library-connectors" | "library-bake";
+type ScopedJob =
+  | "verify"
+  | "client-tests"
+  | "e2e"
+  | "held-out"
+  | "library-connectors"
+  | "library-bake";
 
 export const WORKFLOW_FILE = ".github/workflows/ci.yml";
 export const ACTIONS_DIRECTORY = ".github/actions";
@@ -28,6 +34,7 @@ const SCOPED_JOBS: ReadonlyArray<ScopedJob> = [
   "verify",
   "client-tests",
   "e2e",
+  "held-out",
   "library-connectors",
   "library-bake",
 ];
@@ -39,7 +46,7 @@ const DOCS_DIRECTORIES = ["docs", ".cursor"];
 const NOT_DOCS_DIRECTORIES = ["docs/verified-facts"];
 const DOCS_FILES = ["AGENTS.md", "README.md"];
 
-export const EVERYTHING_INPUTS = [
+const EVERYTHING_INPUTS = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
@@ -75,8 +82,8 @@ const RUN_COMMAND = /^\s*(?:- )?run:\s*(.+)$/;
 const PNPM_SCRIPT = /^pnpm\s+(?:run\s+)?([\w:-]+)\s*$/;
 const WORKSPACE_PATH = /(?:^|\s)((?:apps|packages|tools)\/[\w.@/-]+)/g;
 
-export const PIPELINE_PACKAGES = ["@brr/asset-pipeline", "@brr/import"];
-export const PIPELINE_OTHER_INPUTS = [
+const PIPELINE_PACKAGES = ["@brr/asset-pipeline", "@brr/import"];
+const PIPELINE_OTHER_INPUTS = [
   "crates",
   "Cargo.toml",
   "Cargo.lock",
@@ -165,7 +172,7 @@ function dependencyClosure(
   return [...reached].toSorted();
 }
 
-export function pipelineInputs(packages: ReadonlyArray<WorkspacePackage>): ReadonlyArray<string> {
+function pipelineInputs(packages: ReadonlyArray<WorkspacePackage>): ReadonlyArray<string> {
   const missing = PIPELINE_PACKAGES.filter(
     (name) => !packages.some((workspacePackage) => workspacePackage.name === name),
   );
@@ -215,7 +222,7 @@ function commandOf(step: string): string | undefined {
   return undefined;
 }
 
-export function rustToolInputs(
+function rustToolInputs(
   workflow: string,
   rootScripts: Readonly<Record<string, string>>,
   packages: ReadonlyArray<WorkspacePackage>,
@@ -424,7 +431,7 @@ function ciScope({ jobs, verifyFlags }: CiTouch): RunScope {
     verify: jobs.has("verify") || clientTests,
     ...verifyFlags,
     verifyCode: verifyFlags.verifyCode || clientTests,
-    e2e: jobs.has("e2e"),
+    e2e: jobs.has("e2e") || jobs.has("held-out"),
     libraryConnectors: jobs.has("library-connectors"),
     libraryBake: jobs.has("library-bake"),
   };

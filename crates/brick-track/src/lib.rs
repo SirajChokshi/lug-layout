@@ -3,7 +3,14 @@
 pub mod clear_closure;
 pub mod clearance;
 pub mod kit;
+pub mod ladder;
+pub mod laid;
+pub mod miss;
+#[cfg(feature = "layout")]
+pub mod network;
 pub mod polygon;
+pub mod studded_top;
+pub mod wide;
 
 #[cfg(feature = "layout")]
 mod layout;
@@ -11,6 +18,16 @@ mod layout;
 pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use kit::{Frame, KitFrames, HEADINGS};
+pub use ladder::{yard_ladder, PieceMove, Turnout};
+pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
+pub use miss::{end_miss, fit_miss, EndAt, EndMiss, FitMiss};
+#[cfg(feature = "layout")]
+pub use network::{
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
+    TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+};
+pub use studded_top::rests_on_studded_top;
+pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]
 pub use layout::{TrackLayout, DESCRIPTOR, END};

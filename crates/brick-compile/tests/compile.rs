@@ -14,6 +14,7 @@ use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR};
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::{Library, Lod};
 use brick_math::trig::{atan2, planar_length};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use common::{fixture_library, MemoryLibrary};
 
 fn memory(files: &[(&str, &str)]) -> MemoryLibrary {
@@ -297,8 +298,8 @@ fn technic_of(library: &MemoryLibrary, part: &str) -> Option<TechnicPart> {
         .technic
 }
 
-const COUNTERBORE: i32 = 8 * 16;
-const BORE: i32 = 6 * 16;
+const COUNTERBORE: i32 = 8 * SIXTEENTHS_PER_LDU;
+const BORE: i32 = 6 * SIXTEENTHS_PER_LDU;
 
 fn technic_brick_hole() -> Vec<i32> {
     let mut radii = vec![COUNTERBORE; 2];

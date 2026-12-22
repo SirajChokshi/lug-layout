@@ -5,16 +5,19 @@
     "brick-connect",
     "brick-ldraw",
     "brick-extract",
-    "brick-solid"
+    "brick-solid",
+    "brick-plugin",
+    "brick-layout"
   ],
   "other": [
     "brick-compile",
     "brick-compile-cli",
     "brick-compile-wasm",
-    "brick-layout",
     "brick-layout-wasm",
     "brick-outcome",
-    "brick-plugin",
+    "brick-pins",
+    "brick-roads",
+    "brick-rolling",
     "brick-studio",
     "brick-tablegen",
     "brick-track",
@@ -33,5 +36,17 @@
     "serde_core",
     "serde_json",
     "zmij"
-  ]
+  ],
+  "app": [
+    "brick-compile-cli",
+    "brick-compile-wasm",
+    "brick-layout-wasm",
+    "brick-pins",
+    "brick-roads",
+    "brick-rolling",
+    "brick-track",
+    "lug-engine"
+  ],
+  "importer": ["brick-compile", "brick-compile-wasm"],
+  "partNumbers": ["brick-compile-cli"]
 }

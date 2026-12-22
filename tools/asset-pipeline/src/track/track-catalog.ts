@@ -6,6 +6,7 @@ import type {
   TrackInterlock,
   TrackPathSegment,
   TrackPiece,
+  TrackPieceSize,
 } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import {
@@ -20,15 +21,11 @@ import {
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { nativeTrack, rootsOf } from "./native-track.ts";
 import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
+import { trackPowerReport, type ContactColor, type TrackPowerReport } from "./track-power.ts";
 
-export type PathFamily =
-  | "straight"
-  | "arc"
-  | "arc-then-straight"
-  | "straight-then-arc"
-  | "reversed-arcs";
+type PathFamily = "straight" | "arc" | "arc-then-straight" | "straight-then-arc" | "reversed-arcs";
 
-export interface ConnectorCheck {
+interface ConnectorCheck {
   readonly connector: number;
   readonly marker: string;
   readonly derivation: string;
@@ -40,7 +37,7 @@ export interface ConnectorCheck {
   readonly rail: string;
 }
 
-export interface RouteCheck {
+interface RouteCheck {
   readonly from: number;
   readonly to: number;
   readonly family: PathFamily;
@@ -51,14 +48,14 @@ export interface RouteCheck {
   }>;
 }
 
-export interface PieceChecks {
+interface PieceChecks {
   readonly id: string;
   readonly railTopY: string;
   readonly connectors: ReadonlyArray<ConnectorCheck>;
   readonly routes: ReadonlyArray<RouteCheck>;
 }
 
-export interface MeasuredCurveReport {
+interface MeasuredCurveReport {
   readonly part: string;
   readonly centreLdu: readonly [number, number] | null;
   readonly cleanRings: number;
@@ -72,18 +69,18 @@ export interface MeasuredCurveReport {
   readonly system: string;
 }
 
-export interface MeasuredEndFaceReport {
+interface MeasuredEndFaceReport {
   readonly spanLdu: readonly [number, number];
   readonly across: readonly [ExactRationalText, ExactRationalText] | null;
   readonly reason: string;
 }
 
-export interface ThirdPartyTrackReport {
+interface ThirdPartyTrackReport {
   readonly source: string;
   readonly curves: ReadonlyArray<MeasuredCurveReport>;
 }
 
-export interface TrackSystemsReport {
+interface TrackSystemsReport {
   readonly rule: string;
   readonly classes: ReadonlyArray<{
     readonly system: string;
@@ -110,6 +107,8 @@ export interface TrackCatalogReport {
   readonly checks: ReadonlyArray<PieceChecks>;
   readonly systems: TrackSystemsReport;
   readonly interlock: v.InferInput<typeof TrackInterlock>;
+  readonly contactColors: ReadonlyArray<number>;
+  readonly power: TrackPowerReport;
   readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
 }
 
@@ -127,8 +126,22 @@ interface NativeRailReason {
   readonly nearest?: { readonly part: string; readonly deviation: unknown } | null;
 }
 
+interface NativeRailColorReason {
+  readonly kind: "mixed-heads";
+  readonly colors: ReadonlyArray<number | null>;
+}
+
+function railColorReasonOf(reason: NativeRailColorReason): {
+  readonly kind: "mixed-heads";
+  readonly colors: Array<number | null>;
+} {
+  return { kind: reason.kind, colors: [...reason.colors] };
+}
+
 interface NativeRail {
   readonly railPart: string | null;
+  readonly color: number | null;
+  readonly colorReason?: NativeRailColorReason;
   readonly deviation: unknown;
   readonly reason: NativeRailReason;
 }
@@ -178,12 +191,15 @@ interface NativePiece {
     readonly certified: boolean;
     readonly residualLdu: number;
     readonly railPart: string | null;
+    readonly railColor: number | null;
+    readonly railColorReason?: NativeRailColorReason;
   }>;
   readonly routes: ReadonlyArray<{
     readonly from: number;
     readonly to: number;
     readonly path: NativePath;
   }>;
+  readonly size: TrackPieceSize;
   readonly partFrame: NativePartFrame;
   readonly railTopY: string;
   readonly checks: ReadonlyArray<{
@@ -222,6 +238,7 @@ interface NativeOutcome {
     readonly faceOffsetsLdu: readonly [number, number];
     readonly ends: readonly [NativeMeasuredEnd, NativeMeasuredEnd];
     readonly path: NativePath;
+    readonly size: TrackPieceSize;
     readonly partFrame: NativePartFrame;
     readonly railTopY: string;
   } | null;
@@ -501,6 +518,10 @@ function officialPiece(
       status: connector.certified ? "certified" : "unverified",
       residualLdu: connector.residualLdu,
       railPart: connector.railPart === null ? null : bundlePartId(connector.railPart),
+      railColor: connector.railColor,
+      ...(connector.railColorReason === undefined
+        ? {}
+        : { railColorReason: railColorReasonOf(connector.railColorReason) }),
     })),
     routes: native.routes.map(({ from, to, path }) => ({
       from,
@@ -508,6 +529,7 @@ function officialPiece(
       lengthLdu: path.lengthLdu,
       segments: path.segments.map(segment),
     })),
+    size: native.size,
     partFrame: partFrame(native.partFrame),
     ...(fromHelp === undefined
       ? {}
@@ -629,6 +651,10 @@ function measuredPiece(
         status: "unverified" as const,
         residualLdu: end.residualLdu,
         railPart: railPartId(end.rail),
+        railColor: end.rail.color,
+        ...(end.rail.colorReason === undefined
+          ? {}
+          : { railColorReason: railColorReasonOf(end.rail.colorReason) }),
         ...(across === null
           ? {}
           : { endFace: { from: across[0], to: across[1], status: "unverified" as const } }),
@@ -642,6 +668,7 @@ function measuredPiece(
         segments: native.path.segments.map(segment),
       },
     ],
+    size: native.size,
     partFrame: partFrame(native.partFrame),
   };
   const checks: PieceChecks = {
@@ -663,11 +690,13 @@ export function buildTrackCatalog(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
   thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
+  contacts: ReadonlyArray<ContactColor> = [],
 ): TrackCatalogReport {
   const native = nativeTrack({
     op: "catalog",
     roots: rootsOf(library),
     parts,
+    contactColors: contacts.map(({ code }) => code),
     curves: thirdParty.map((source) => ({
       id: source.id,
       namespace: source.namespace,
@@ -690,13 +719,16 @@ export function buildTrackCatalog(
     };
   });
   const offered = measured.flatMap(({ offered: pieces }) => pieces);
+  const pieces = [...built, ...offered].map(({ piece }) => piece);
   return {
     frame: "bundle +Y up (z = −z_LDraw); x → Re, z → Im; connector 0 at the origin facing −x",
     n: ZETA16_ORDER,
-    pieces: [...built, ...offered].map(({ piece }) => piece),
+    pieces,
     checks: [...built, ...offered].map(({ checks }) => checks),
     systems: systemsReport(native.systems),
     interlock: interlockReport(native.interlock),
+    contactColors: contacts.map(({ code }) => code),
+    power: trackPowerReport(pieces, contacts),
     thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

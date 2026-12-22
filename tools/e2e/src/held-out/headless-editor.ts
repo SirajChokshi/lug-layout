@@ -9,14 +9,21 @@ import {
   type IImportWorkerPool,
   type ImportRun,
   type IPlanService,
+  type LayoutModuleStatus,
 } from "@brr/client";
 import {
+  blueBrickLayout,
+  blueBrickParts,
   BrickCompiler,
   importStudioFile,
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
   studioSource,
+  type BlueBrickLayout,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartsRequest,
   type FetchFunction,
   type IBakeHelper,
   type ImportResult,
@@ -70,6 +77,8 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-cam
 import { SliceClock } from "./slice-clock.ts";
 
 const RAY_HEIGHT_LDU = 10_000;
+const LAYOUT_LOAD_DEADLINE_MS = 60_000;
+const LAYOUT_LOAD_POLL_MS = 20;
 const UNFETCHED_BUNDLE_URL = "https://bundle.invalid/";
 const NO_BAKE_HELPERS: ReadonlyArray<IBakeHelper> = [];
 const NO_LOOK: LookSettings = {
@@ -129,6 +138,7 @@ export class AimedBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
@@ -360,6 +370,8 @@ class MemoryWorldRepository implements IWorldRepository {
 }
 
 class InProcessImportPool implements IImportWorkerPool {
+  cancelImports(): void {}
+
   constructor(
     private readonly bundle: Bundle,
     private readonly fetchUrl: FetchFunction,
@@ -409,6 +421,25 @@ class InProcessImportPool implements IImportWorkerPool {
     );
   }
 
+  blueBrickLayout({
+    bytes,
+    bundle,
+  }: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout> {
+    return blueBrickLayout(
+      new BrickCompiler(this.bundle.compiler),
+      new LdrawMirror(bundle.source, this.fetchUrl),
+      bytes,
+      bundle,
+    );
+  }
+
+  async blueBrickParts({
+    bytes,
+    targets,
+  }: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements> {
+    return blueBrickParts(new BrickCompiler(this.bundle.compiler), bytes, targets);
+  }
+
   async thumbnail(): Promise<string> {
     throw new Error("the held-out harness draws no thumbnails");
   }
@@ -436,6 +467,17 @@ async function runScheduledFrames(): Promise<void> {
   const startMs = performance.now();
   for (const callback of due) callback(startMs);
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function settledLayoutModule(
+  editor: IEditor,
+  clock: SliceClock,
+): Promise<LayoutModuleStatus> {
+  const deadline = clock.realMs() + LAYOUT_LOAD_DEADLINE_MS;
+  while (editor.snapshot().engine.layout.state === "loading" && clock.realMs() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, LAYOUT_LOAD_POLL_MS));
+  }
+  return editor.snapshot().engine.layout;
 }
 
 export async function startHeadlessEditor(
@@ -467,7 +509,7 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const { layout } = editor.snapshot().engine;
+  const layout = await settledLayoutModule(editor, clock);
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
   }

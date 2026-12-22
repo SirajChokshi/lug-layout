@@ -6,6 +6,7 @@ pub mod exact_tree;
 pub mod flatten;
 pub mod ldraw;
 pub mod library;
+pub mod lsynth;
 pub mod malformed;
 pub mod model;
 pub mod pieces;

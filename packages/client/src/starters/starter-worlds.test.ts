@@ -58,6 +58,7 @@ import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import {
@@ -65,7 +66,7 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -79,6 +80,8 @@ import {
   type SourceInstance,
 } from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
+import { copiedChunk } from "../edit/copied-chunk.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -153,7 +156,7 @@ class HeadlessBackend implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);
@@ -170,6 +173,7 @@ class HeadlessBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
@@ -385,7 +389,13 @@ async function startEditor(
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const shipped = container.get(PART_BUNDLE_LOADER);
   const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
@@ -410,6 +420,7 @@ async function startEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   return { container, editor, backend, repository, starters };
 }
 
@@ -529,6 +540,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function unloadedWarning(editor: IEditor): string | null {
+  const { unloadedParts } = editor.snapshot();
+  return unloadedParts === null ? null : reasonText(unloadedParts);
+}
+
 it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
@@ -549,14 +565,14 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         id: LOOP,
         name: "Loop and brick",
         summary: "A train on a run of track beside a baseplate with a brick on it.",
-        placements: authored.placed.length,
+        placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
       },
       {
         id: MISSING_PART,
         name: "Loop and brick",
         summary: "The same world, but its baseplate isn't a real part.",
-        placements: authored.placed.length,
+        placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
       },
     ],
@@ -594,7 +610,7 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     world: editor.snapshot().world?.name,
     stored: (await repository.list()).map((entry) => entry.name).toSorted(),
     placed: placed(editor),
-    note: editor.snapshot().unloadedNote,
+    note: unloadedWarning(editor),
   }).toEqual({
     opened: true,
     welcome: false,

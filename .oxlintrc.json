@@ -41,13 +41,57 @@
         "packages/workers/*/src/**/*.ts"
       ],
       "rules": {
-        "brr/no-mils": "error"
+        "brr/no-mils": "error",
+        "brr/no-part-numbers": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/**/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "apps/*/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "tools/asset-pipeline/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/engine-in-rust": ["error", { "ratchet": "tools/oxlint-plugin/engine-ratchet.json" }]
+      }
+    },
+    {
+      "files": [
+        "packages/client/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/ui/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/render/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "apps/web/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/layout-kernel-off-main-thread": [
+          "error",
+          { "workerHost": "packages/workers/layout-worker/package.json" }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/domain/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/math/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/schema/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/catalog/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/storage/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "packages/rpc/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "brr/layout-kernel-off-main-thread": [
+          "error",
+          { "workerHost": "packages/workers/layout-worker/package.json", "scope": "shared" }
+        ]
       }
     },
     {
       "files": ["**/*.test.ts", "**/*.test.tsx", "**/*test-support*.ts"],
       "rules": {
-        "brr/no-mils": "off"
+        "brr/no-mils": "off",
+        "brr/no-part-numbers": "off",
+        "brr/engine-in-rust": "off",
+        "brr/layout-kernel-off-main-thread": "off"
       }
     },
     {

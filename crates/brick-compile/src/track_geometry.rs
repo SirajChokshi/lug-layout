@@ -27,13 +27,16 @@ use crate::track_piece::{
 };
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
-    flat_polygons_of, rail_surfaces_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree,
+    flat_polygons_of, rational_to_f64, top_polygons_of, ExactMatrix, FlatPolygon, PlacementTree,
     PlanPoint, TreeLibrary,
 };
 use brick_ldraw::ldraw::header_of;
 use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
-use brick_math::zeta16::{conjugate, encode, normalize_heading};
+use brick_math::units::STUD_LDU;
+use brick_math::zeta16::{
+    conjugate, encode, normalize_heading, rotate, subtract, Zeta16, HALF_TURN, ORDER,
+};
 
 fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
@@ -102,12 +105,15 @@ fn end_rail(value: &EndRail) -> Value {
             "nearest": nearest.as_ref().map(|(part, deviation)| json!({ "part": part, "deviation": rational(deviation) })),
         }),
     };
-    json!({
+    let mut rail = json!({
         "railPart": value.rail_part,
+        "color": value.color,
         "bands": value.bands.iter().map(interval).collect::<Vec<_>>(),
         "deviation": value.deviation.as_ref().map(rational),
         "reason": reason,
-    })
+    });
+    note_unmeasured_rail_color(&mut rail, "colorReason", &value.unmeasured_color);
+    rail
 }
 
 fn section(value: &Option<RailSection>) -> Value {
@@ -164,6 +170,69 @@ fn derivation(value: &Derivation) -> Value {
     }
 }
 
+fn straight_studs(ends: &[(Zeta16, i64)], from: usize, to: usize) -> Option<i64> {
+    let (entry, entry_heading) = ends.get(from)?;
+    let (exit, exit_heading) = ends.get(to)?;
+    let frame = HALF_TURN - entry_heading;
+    if normalize_heading(frame + exit_heading) != 0 {
+        return None;
+    }
+    let [along, rest @ ..] = rotate(&subtract(exit, entry), frame);
+    (along > 0 && rest.iter().all(|&coefficient| coefficient == 0)).then_some(along)
+}
+
+fn turn_steps(ends: &[(Zeta16, i64)]) -> Option<i64> {
+    let [(_, entry_heading), (_, exit_heading), ..] = ends else {
+        return None;
+    };
+    let turn = normalize_heading(HALF_TURN - entry_heading + exit_heading);
+    Some(turn.min(ORDER - turn))
+}
+
+fn piece_size(ends: &[(Zeta16, i64)], routes: &[(usize, usize, &FittedPath)]) -> Value {
+    let straight = routes
+        .iter()
+        .filter(|(_, _, path)| {
+            path.segments
+                .iter()
+                .all(|segment| matches!(segment, Segment::Straight { .. }))
+        })
+        .find_map(|&(from, to, _)| straight_studs(ends, from, to));
+    let radius = routes
+        .iter()
+        .flat_map(|(_, _, path)| &path.segments)
+        .find_map(|segment| match segment {
+            Segment::Arc { radius_ldu, .. } => {
+                Some((radius_ldu / f64::from(STUD_LDU)).round() as i64)
+            }
+            Segment::Straight { .. } => None,
+        });
+    json!({ "straightStuds": straight, "turnSteps": turn_steps(ends), "radiusStuds": radius })
+}
+
+fn built_size(piece: &BuiltPiece) -> Value {
+    let ends: Vec<(Zeta16, i64)> = piece
+        .connectors
+        .iter()
+        .map(|connector| (connector.coefficients, connector.heading))
+        .collect();
+    let routes: Vec<(usize, usize, &FittedPath)> = piece
+        .routes
+        .iter()
+        .map(|route| (route.from, route.to, &route.path))
+        .collect();
+    piece_size(&ends, &routes)
+}
+
+fn measured_size(piece: &MeasuredPiece) -> Value {
+    let ends: Vec<(Zeta16, i64)> = piece
+        .ends
+        .iter()
+        .map(|end| (conjugate(&end.position), normalize_heading(-end.heading)))
+        .collect();
+    piece_size(&ends, &[(0, 1, &piece.path)])
+}
+
 fn built_piece(value: &BuiltPiece, system: &str) -> Value {
     json!({
         "part": value.part,
@@ -171,14 +240,20 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
         "kind": value.kind.name(),
         "system": system,
         "certified": value.certified,
-        "connectors": value.connectors.iter().map(|connector| json!({
-            "coefficients": encode(&connector.coefficients),
-            "heading": connector.heading,
-            "certified": connector.certified,
-            "residualLdu": connector.residual_ldu,
-            "railPart": connector.rail_part,
-        })).collect::<Vec<_>>(),
+        "connectors": value.connectors.iter().map(|connector| {
+            let mut built = json!({
+                "coefficients": encode(&connector.coefficients),
+                "heading": connector.heading,
+                "certified": connector.certified,
+                "residualLdu": connector.residual_ldu,
+                "railPart": connector.rail_part,
+                "railColor": connector.rail_color,
+            });
+            note_unmeasured_rail_color(&mut built, "railColorReason", &connector.unmeasured_rail_color);
+            built
+        }).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
+        "size": built_size(value),
         "partFrame": {
             "xLdu": value.part_frame.x_ldu,
             "zLdu": value.part_frame.z_ldu,
@@ -237,6 +312,7 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
                 "faceAcross": end.face_across.as_ref().map(interval),
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
+            "size": measured_size(piece),
             "partFrame": {
                 "xLdu": piece.part_frame.x_ldu,
                 "zLdu": piece.part_frame.z_ldu,
@@ -318,7 +394,7 @@ impl<'a, L: Library> Geometry<'a, L> {
             .trees
             .placement_tree(part, true)
             .map_err(|e| e.to_string())?;
-        let flat = rail_surfaces_of(&tree);
+        let flat = top_polygons_of(&tree);
         let ends = end_faces_of(&tree);
         Ok(PartFaces { tree, flat, ends })
     }
@@ -332,6 +408,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         part: &str,
         faces: &PartFaces,
         rails: &[MeasuredRail],
+        contacts: &[u32],
     ) -> Result<(BuiltPiece, Vec<EndShape>), String> {
         let source = part_source(self.library, part).unwrap_or("");
         let rotation = rotation_point_of(self.library, &faces.tree, source);
@@ -342,6 +419,7 @@ impl<'a, L: Library> Geometry<'a, L> {
             &faces.ends,
             &faces.flat,
             rails,
+            contacts,
         )?;
         let shapes = faces
             .ends
@@ -498,7 +576,7 @@ pub fn track_geometry<L: Library, V: Library>(
                     .placement_tree(&part, true)
                     .map_err(|e| e.to_string())?;
                 let ends = end_faces_of(&tree);
-                let flat = rail_surfaces_of(&tree);
+                let flat = top_polygons_of(&tree);
                 let bands: Vec<Value> = ends
                     .iter()
                     .map(|end| {
@@ -551,10 +629,11 @@ pub fn track_geometry<L: Library, V: Library>(
                 .filter_map(|(part, faces)| profile_of(part, faces))
                 .collect();
             let rails = rails_from(&profiles);
+            let contacts = contact_colors(request)?;
             let mut built_pieces = Vec::new();
             let mut shapes = Vec::new();
             for (part, faces) in parts.iter().zip(&faces) {
-                let (piece, ends) = geometry.piece(part, faces, &rails)?;
+                let (piece, ends) = geometry.piece(part, faces, &rails, &contacts)?;
                 built_pieces.push(piece);
                 shapes.push(ends);
             }
@@ -580,7 +659,8 @@ pub fn track_geometry<L: Library, V: Library>(
                     let flat = vendor_trees
                         .flat_polygons(&part)
                         .map_err(|e| e.to_string())?;
-                    let outcome = build_measured_curve(&part, curve.as_ref(), &flat, &rails)?;
+                    let outcome =
+                        build_measured_curve(&part, curve.as_ref(), &flat, &rails, &contacts)?;
                     let bands_identify = outcome.piece.as_ref().is_some_and(|piece| {
                         piece.ends.iter().any(|end| {
                             official_bands
@@ -672,6 +752,15 @@ fn triangle_from(value: &Value) -> Result<FaceTriangle, String> {
     Ok([a, b, c])
 }
 
+fn contact_colors(request: &Value) -> Result<Vec<u32>, String> {
+    listed(&request["contactColors"], |color| {
+        color
+            .as_u64()
+            .and_then(|code| u32::try_from(code).ok())
+            .ok_or_else(|| "a contact colour is not an LDraw colour code".to_string())
+    })
+}
+
 fn listed<T>(value: &Value, read: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<T>, String> {
     value
         .as_array()
@@ -688,6 +777,7 @@ fn index_from(value: &Value, what: &str) -> Result<usize, String> {
 
 struct ImportInputs {
     rails: Vec<MeasuredRail>,
+    contacts: Vec<u32>,
     wheelsets: Vec<(Vec<RollingSurface>, usize)>,
     faces: Vec<Vec<FaceTriangle>>,
     published: Vec<PublishedEnd>,
@@ -767,6 +857,7 @@ fn import_inputs(request: &Value) -> Result<ImportInputs, String> {
     let interlock = &request["interlock"];
     Ok(ImportInputs {
         rails: measured_rails(&rails),
+        contacts: contact_colors(request)?,
         wheelsets,
         faces: listed(&interlock["faces"], |face| listed(face, triangle_from))?,
         published: listed(&interlock["ends"], published_end_from)?,
@@ -863,24 +954,36 @@ fn y_up_rows(world: &ExactMatrix) -> Vec<String> {
         .collect()
 }
 
+fn note_unmeasured_rail_color(value: &mut Value, key: &str, colors: &Option<Vec<Option<u32>>>) {
+    if let Some(colors) = colors {
+        value[key] = json!({ "kind": "mixed-heads", "colors": colors });
+    }
+}
+
 fn wire_piece(piece: &BuiltPiece) -> Value {
     json!({
         "title": piece.title,
         "kind": piece.kind.name(),
         "status": "unverified",
-        "connectors": piece.connectors.iter().map(|connector| json!({
-            "coefficients": encode(&connector.coefficients),
-            "heading": connector.heading,
-            "status": "unverified",
-            "residualLdu": connector.residual_ldu,
-            "railPart": connector.rail_part,
-        })).collect::<Vec<_>>(),
+        "connectors": piece.connectors.iter().map(|connector| {
+            let mut wire = json!({
+                "coefficients": encode(&connector.coefficients),
+                "heading": connector.heading,
+                "status": "unverified",
+                "residualLdu": connector.residual_ldu,
+                "railPart": connector.rail_part,
+                "railColor": connector.rail_color,
+            });
+            note_unmeasured_rail_color(&mut wire, "railColorReason", &connector.unmeasured_rail_color);
+            wire
+        }).collect::<Vec<_>>(),
         "routes": piece.routes.iter().map(|route| json!({
             "from": route.from,
             "to": route.to,
             "lengthLdu": route.path.length_ldu,
             "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "size": built_size(piece),
         "partFrame": {
             "xLdu": piece.part_frame.x_ldu,
             "zLdu": piece.part_frame.z_ldu,
@@ -896,7 +999,13 @@ fn measured_connector(end: &MeasuredEndResult) -> Value {
         "status": "unverified",
         "residualLdu": end.residual_ldu,
         "railPart": end.rail.rail_part,
+        "railColor": end.rail.color,
     });
+    note_unmeasured_rail_color(
+        &mut connector,
+        "railColorReason",
+        &end.rail.unmeasured_color,
+    );
     if let Some(across) = &end.face_across {
         connector["endFace"] = json!({
             "from": rational(&across.from),
@@ -919,6 +1028,7 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
             "lengthLdu": piece.path.length_ldu,
             "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         }],
+        "size": measured_size(piece),
         "partFrame": {
             "xLdu": piece.part_frame.x_ldu,
             "zLdu": piece.part_frame.z_ldu,
@@ -941,7 +1051,7 @@ fn measured_import<L: Library>(
     let curve = measure_curve(geometry.library, part).ok().flatten()?;
     let flat = flat_polygons_of(tree);
     let faces = measured_curve_faces(&curve);
-    let built = build_measured_curve(part, Some(&curve), &flat, &inputs.rails);
+    let built = build_measured_curve(part, Some(&curve), &flat, &inputs.rails, &inputs.contacts);
     let mut row = json!({
         "part": part,
         "faceEnds": 0,
@@ -996,7 +1106,7 @@ fn import_part<L: Library>(
             offered: None,
         };
     }
-    let flat = rail_surfaces_of(&tree);
+    let flat = top_polygons_of(&tree);
     let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
     let gate = gate_json(&flat, &faces, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
@@ -1008,6 +1118,7 @@ fn import_part<L: Library>(
         &ends,
         &flat,
         &inputs.rails,
+        &inputs.contacts,
     );
     let mut row = json!({ "part": part, "faceEnds": ends.len(), "gate": gate, "placed": placed });
     let offered = match built {

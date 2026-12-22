@@ -153,7 +153,7 @@ const LIBRARY_VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ];
-const STUDS_META = /^\d+×\d+ studs$/u;
+const STUDS_META = /^\d+(?:\.\d)? × \d+(?:\.\d)? studs$/u;
 const SVG_SKETCH = /^data:image\/svg\+xml,/u;
 const RENDERED_THUMBNAIL = /^data:image\/png;base64,/u;
 const NINE_VOLT_OVAL = "track-blueprint:oval:ldraw:74746";

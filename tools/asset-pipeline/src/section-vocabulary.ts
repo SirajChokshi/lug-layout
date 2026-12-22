@@ -105,7 +105,7 @@ export async function extractShadowArchive(
   return treeFiles(extracted.tree);
 }
 
-export function shadowVocabularyAttribution(source: GithubArchive): string {
+function shadowVocabularyAttribution(source: GithubArchive): string {
   return `Section sizes and lengths derived from the LDCad Shadow Library by ${SHADOW_AUTHORS}, github.com/${source.repo} at ${source.commit}, ${CONNECTIVITY_LICENSE}`;
 }
 

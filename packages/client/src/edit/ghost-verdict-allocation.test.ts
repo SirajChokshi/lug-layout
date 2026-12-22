@@ -19,6 +19,7 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WALL = "my-long-wall.ldr";
@@ -66,19 +67,21 @@ const HEADLESS: BackendInfo = {
   look: NO_LOOK,
   shadows: false,
 };
-const REFUSED: GhostVerdict = { tone: "refused", hit: null, precise: true };
+const REFUSED: GhostVerdict = { tone: "refused", hit: null, blockers: [], precise: true };
 const REFUSED_ON_THE_PLACED_WALL: GhostVerdict = {
   tone: "refused",
   hit: { minX: 120, minY: 0, minZ: -20, maxX: 160, maxY: 72, maxZ: 20 },
+  blockers: [],
   precise: true,
 };
 const REFUSED_ON_A_SIXTEENTHS_BAND_OF_THE_PLACED_WALL: GhostVerdict = {
   tone: "refused",
   hit: { minX: 140, minY: 0.5, minZ: 0, maxX: 160, maxY: 9, maxZ: 20 },
+  blockers: [],
   precise: true,
 };
-const WARNS: GhostVerdict = { tone: "warns", hit: null, precise: true };
-const FITS: GhostVerdict = { tone: "fits", hit: null, precise: false };
+const WARNS: GhostVerdict = { tone: "warns", hit: null, blockers: [], precise: true };
+const FITS: GhostVerdict = { tone: "fits", hit: null, blockers: [], precise: false };
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -103,6 +106,7 @@ async function startOnTheRealBackend() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

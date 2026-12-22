@@ -17,6 +17,7 @@ import {
   type LibraryFilesFile,
   type Palette,
   type PaletteModel,
+  type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
@@ -40,13 +41,19 @@ import {
   recordBundleBuild,
   type BundleBuildKey,
 } from "./built-bundle.ts";
+import { blueBrickParts, readBlueBrickAliases } from "./catalog/bluebrick-aliases.ts";
 import { deriveCrosswalk, LDRAW_NAMESPACE, type LdrawPartFacts } from "./catalog/crosswalk.ts";
 import {
   deriveElementExistence,
   type DerivedElementExistence,
 } from "./catalog/element-existence.ts";
 import {
+  deriveAssemblyCompositions,
+  readAssemblyCompositions,
+} from "./catalog/assembly-compositions.ts";
+import {
   catalogSources,
+  compositionPins,
   crosswalkSources,
   ldrawArchivePath,
   readCrosswalkInputs,
@@ -55,9 +62,15 @@ import {
   readInventoryTables,
   readPartCategories,
   readPartGroups,
+  readRebrickableParts,
   readSetCatalog,
 } from "./catalog/inputs.ts";
-import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
+import {
+  erratumOf,
+  inventoryErrata,
+  isInventoryErratum,
+  ldrawPartOf as ldrawPartForRebrickable,
+} from "./catalog/inventory-errata.ts";
 import {
   correctedModels,
   modelPartUses,
@@ -65,9 +78,11 @@ import {
   type ErrataInputs,
 } from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
+import { deriveRealSetInputs } from "./catalog/real-set-inputs.ts";
+import { SetInventories } from "./catalog/set-inventory.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
-import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
+import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
   attachPartCategories,
   paletteCategoryProblems,
@@ -165,6 +180,7 @@ import {
   attachElementExistence,
   attachLibraryParts,
   attachOmrSets,
+  attachRealSetInputs,
   attachRollingDiagnostics,
   attachSectionVocabulary,
   MANIFEST_FILE,
@@ -173,6 +189,7 @@ import {
 } from "./publish.ts";
 import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
+import { attachModelAssemblies } from "./catalog/model-assemblies.ts";
 import {
   extractShadowArchive,
   pinnedShadowArchive,
@@ -183,12 +200,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
-import {
-  isPartBundlePublished,
-  unservedManifests,
-  uploadPartBundle,
-  waitUntilServed,
-} from "./remote-bundle.ts";
+import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
   derivedTrackCatalog,
@@ -224,10 +236,12 @@ const palettePath = join(repoRoot, BUNDLE_DATA_FILES.palette);
 const primitiveTablePath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
 const fixtureModelsPath = join(repoRoot, BUNDLE_DATA_FILES.fixtureModels);
 const omrErrataPath = join(repoRoot, BUNDLE_DATA_FILES.omrErrata);
+const assemblyCompositionsPath = join(repoRoot, BUNDLE_DATA_FILES.assemblyCompositions);
 const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
+const LDCONFIG_FILE = "LDConfig.ldr";
 const omrErrataScratch = join(repoRoot, ".cache", "omr-errata");
 const auditRoot = join(repoRoot, ".cache", "ldraw-audit");
 const connectivityRoot = join(repoRoot, ".cache", "ldcad-shadow");
@@ -669,6 +683,65 @@ async function inventoryErrataCommand(check: boolean): Promise<void> {
   process.stdout.write(`${BUNDLE_DATA_FILES.omrErrata} matches: ${summary}\n`);
 }
 
+function paletteSets(palette: Palette): ReadonlyMap<string, string> {
+  return new Map(
+    palette.models.flatMap((model) => {
+      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
+      return set === null ? [] : [[model.name, set] as const];
+    }),
+  );
+}
+
+function pinnedOmrSets(pin: OmrLibraryPin): ReadonlyArray<string> {
+  return Object.keys(pin.files).flatMap((file) => {
+    const set = omrModelSet(file);
+    return set === null ? [] : [set];
+  });
+}
+
+async function assemblyCompositionsCommand(check: boolean): Promise<void> {
+  await restoreCommand();
+  const lock = await readLock();
+  const catalog = catalogLock(lock);
+  const sets = new Set([
+    ...paletteSets(await readPalette(palettePath)).values(),
+    ...pinnedOmrSets(await readOmrLibrary()),
+  ]);
+  const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
+  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const inventories = new SetInventories(await readInventoryTables(catalog, catalogRoot, sets));
+  const generated = deriveAssemblyCompositions({
+    assemblies: [...sets].flatMap((set) => [
+      ...(inventories.setInventory(set)?.parts.keys() ?? []),
+    ]),
+    crosswalk,
+    ldrawParts: crosswalkInputs.ldrawParts,
+    ldrawOf: (part) => ldrawPartForRebrickable(crosswalk, crosswalkInputs.ldrawParts, part),
+    parts: await readRebrickableParts(catalog, catalogRoot),
+    colors: crosswalkInputs.apiColors,
+    pins: compositionPins(catalog),
+  });
+  for (const { assembly, reason } of generated.reported) {
+    process.stdout.write(`${assembly}: left undecomposed, ${reason}\n`);
+  }
+  const text = `${JSON.stringify(generated, null, 2)}\n`;
+  const summary = `${generated.compositions.length} assembly compositions, ${generated.reported.length} assemblies reported`;
+  if (!check) {
+    await writeFile(assemblyCompositionsPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.assemblyCompositions}: ${summary}\n`);
+    return;
+  }
+  const committed = await readFile(assemblyCompositionsPath, "utf8");
+  if (text !== committed) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.assemblyCompositions} differs from the compositions the pinned inputs give (${summary}); run assembly-compositions and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.assemblyCompositions} matches: ${summary}\n`);
+}
+
 async function sectionVocabularyCommand(check: boolean): Promise<void> {
   const lock = await readLock();
   await restoreCatalog(lock, "connectors");
@@ -817,13 +890,16 @@ async function factsCommand(check: boolean): Promise<void> {
   const curveSources = measuredCurveSources(thirdParty, thirdPartyRoot);
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
-    repoRoot,
     ldraw: ldrawRoot,
     palette: palettePath,
     primitives: primitiveTablePath,
   });
   const track = derivedTrack(palette.parts, curveSources, gate);
-  const catalog = derivedTrackCatalog(measuredLibrary, track);
+  const catalog = derivedTrackCatalog(
+    measuredLibrary,
+    track,
+    await readFile(join(ldrawRoot, LDCONFIG_FILE), "utf8"),
+  );
   const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
   const tablePlane = await deriveTablePlane(catalog);
   const crossing = levelCrossingData(
@@ -1079,8 +1155,10 @@ async function trackBrushesCommand(
   }
 }
 
+const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+
 function runCargo(args: ReadonlyArray<string>): void {
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
+  const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
 }
 
@@ -1088,6 +1166,14 @@ async function fileSha256(path: string): Promise<string> {
   return createHash("sha256")
     .update(await readFile(path))
     .digest("hex");
+}
+
+async function trackCatalogParts(): Promise<ReadonlySet<string>> {
+  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
+  const catalog: unknown = JSON.parse(await readFile(catalogPath, "utf8"));
+  return new Set(
+    decodedOrThrow(decode(TrackCatalog, catalog), catalogPath).pieces.map((piece) => piece.part),
+  );
 }
 
 async function addVerifiedFacts(directory: string, palettePathOfBuild: string): Promise<void> {
@@ -1122,6 +1208,7 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     n: catalog["n"],
     pieces: catalog["pieces"],
     interlock: catalog["interlock"],
+    contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
   };
   const gatePath = join(repoRoot, BUNDLE_DATA_FILES.trackGate);
@@ -1269,6 +1356,7 @@ interface SharedBuild {
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
+  readonly realSetInputs: RealSetInputsFile;
   readonly outlines: CatalogOutlines;
 }
 
@@ -1331,6 +1419,10 @@ async function buildLod(
     "--part-roles",
     partRolesPath,
   ]);
+  await attachPierCourseColors(
+    join(out, MANIFEST_FILE),
+    libraryProducedColors(shared.libraryParts.file.parts, shared.crosswalk),
+  );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await attachMovedFrom(
@@ -1339,12 +1431,14 @@ async function buildLod(
   );
   await addVerifiedFacts(out, palette);
   await attachModelTrackPieces(out, shared.ldrawParts);
-  await attachRealSets(out, shared.realSets);
+  await attachModelAssemblies(out);
+  await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);
+    await attachRealSetInputs(out, shared.realSetInputs);
   }
   await attachRecords(out, shared.outlines);
   await attachLibraryBake(out, join(repoRoot, BUNDLE_DATA_FILES.libraryBakePin));
@@ -1411,7 +1505,7 @@ async function bundleCommand(): Promise<void> {
     },
   ];
   const outputs = builds.map((build) => build.out);
-  if (await isBundleBuiltFrom(repoRoot, bundleRoot, outputs, buildKey)) {
+  if (await isBundleBuiltFrom(repoRoot, bundleRoot, BundleLod.options, outputs, buildKey)) {
     await reportReusedBundle(buildKey);
     return;
   }
@@ -1420,7 +1514,15 @@ async function bundleCommand(): Promise<void> {
   const lock = await readLock();
   const catalog = catalogLock(lock);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
-  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const derived = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const crosswalk = {
+    ...derived,
+    bluebrickParts: blueBrickParts(
+      await readBlueBrickAliases(join(repoRoot, BUNDLE_DATA_FILES.blueBrickAliases)),
+      derived.bricklinkParts,
+      await trackCatalogParts(),
+    ),
+  };
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
   );
@@ -1460,18 +1562,18 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["inventory-check"]),
   );
   reportElementExistence(elementExistence);
-  const paletteSets = new Map(
-    palette.models.flatMap((model) => {
-      const set = model.origin === "omr" ? omrModelSet(model.file) : null;
-      return set === null ? [] : [[model.name, set] as const];
-    }),
-  );
-  const realSetData = realSets({
+  const setOf = paletteSets(palette);
+  const realSetInputs = {
     crosswalk,
     ldrawParts,
+    partCategories: await readPartCategories(catalog, catalogRoot),
     relationships: elementsAndRelationships.relationships,
-    tables: await readInventoryTables(catalog, catalogRoot, paletteSets.values()),
-    setOf: paletteSets,
+    compositions: await readAssemblyCompositions(assemblyCompositionsPath),
+  };
+  const realSetData = realSets({
+    ...realSetInputs,
+    tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
+    setOf,
   });
   const omrSets = deriveOmrSets(
     {
@@ -1482,6 +1584,28 @@ async function bundleCommand(): Promise<void> {
     catalogSources(catalog, ["sets"]),
   );
   reportOmrSets(omrSets);
+  const matchedSets = [
+    ...setOf.values(),
+    ...omrSets.file.models.set.flatMap((set) => {
+      const number = omrSets.file.sets.number[set];
+      return number === undefined ? [] : [number];
+    }),
+  ];
+  const importSets = deriveRealSetInputs({
+    sets: matchedSets,
+    realSets: realSets({
+      ...realSetInputs,
+      tables: await readInventoryTables(catalog, catalogRoot, matchedSets),
+      setOf: new Map(),
+    }),
+    crosswalk,
+    compositions: realSetInputs.compositions,
+    compositionsSha256: await fileSha256(assemblyCompositionsPath),
+    sources: catalogSources(catalog, ["crosswalk", "inventory-check"]),
+  });
+  process.stdout.write(
+    `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
+  );
   const libraryFiles = await readLibraryFiles(
     ldrawArchivePath(catalog, catalogRoot, lock.source),
     lock.source,
@@ -1498,6 +1622,7 @@ async function bundleCommand(): Promise<void> {
     elementExistence,
     realSets: realSetData,
     omrSets,
+    realSetInputs: importSets,
     outlines,
   };
   await withRunDirectory(coverCachePrefix, async (coverCache) => {
@@ -1506,7 +1631,7 @@ async function bundleCommand(): Promise<void> {
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
   }
-  await recordBundleBuild(bundleRoot, buildKey);
+  await recordBundleBuild(bundleRoot, BundleLod.options, buildKey);
 }
 
 const STUD_AUDIT_LOD: BundleLod = "standard";
@@ -1532,10 +1657,6 @@ async function studAuditCommand(out: string | undefined): Promise<boolean> {
 }
 
 const partBundleStorePath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const DEFAULT_WAIT_MINUTES = 20;
-const WAIT_INTERVAL_MS = 15_000;
-const MS_PER_MINUTE = 60_000;
-
 function requiredEnv(name: string): string {
   const value = process.env[name];
   if (value === undefined || value === "") throw new Error(`${name} is not set`);
@@ -1627,21 +1748,6 @@ async function servedCommand(): Promise<void> {
   await writeStepOutput("served", String(missing.length === 0));
 }
 
-async function awaitServedCommand(): Promise<void> {
-  const baseUrl = requiredEnv("VITE_BUNDLE_BASE_URL");
-  const manifestFile = currentManifestFile();
-  const minutes = Number(process.env["PART_BUNDLE_WAIT_MINUTES"] ?? DEFAULT_WAIT_MINUTES);
-  await waitUntilServed(baseUrl, BundleLod.options, manifestFile, {
-    timeoutMs: minutes * MS_PER_MINUTE,
-    intervalMs: WAIT_INTERVAL_MS,
-    onWait: (missing) =>
-      process.stderr.write(
-        `waiting for CI to publish ${missing.length} manifests ${manifestFile}\n`,
-      ),
-  });
-  process.stdout.write(`${manifestFile}\n`);
-}
-
 const command = process.argv[2];
 switch (command) {
   case "fetch":
@@ -1659,29 +1765,6 @@ switch (command) {
   case "bundle":
     await bundleCommand();
     break;
-  case "bom-check": {
-    const exportDirectory = process.argv[3];
-    const outIndex = process.argv.indexOf("--out");
-    const out = outIndex > 0 ? process.argv[outIndex + 1] : undefined;
-    if (exportDirectory === undefined || out === undefined) {
-      process.stderr.write("usage: cli.ts bom-check <export-directory> --out <report.json>\n");
-      process.exitCode = 2;
-      break;
-    }
-    const lock = await readLock();
-    await restoreCatalog(lock, "inventory-check");
-    const problems = await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check");
-    if (problems.length > 0) throw new Error(problems.join("\n"));
-    process.stdout.write(
-      await bomCheck({
-        exportDirectory,
-        out,
-        inventoryDirectory: catalogSourceDirectory(catalogRoot, "rebrickable-inventories"),
-        partsCsv: join(catalogSourceDirectory(catalogRoot, "rebrickable-dump"), "parts.csv.gz"),
-      }),
-    );
-    break;
-  }
   case "facts":
     await factsCommand(process.argv.includes("--check"));
     break;
@@ -1699,6 +1782,9 @@ switch (command) {
     break;
   case "inventory-errata":
     await inventoryErrataCommand(process.argv.includes("--check"));
+    break;
+  case "assembly-compositions":
+    await assemblyCompositionsCommand(process.argv.includes("--check"));
     break;
   case "colors":
     await colorsCommand(
@@ -1718,9 +1804,6 @@ switch (command) {
       process.argv.includes("--check"),
     );
     break;
-  case "manifest-file":
-    process.stdout.write(`${currentManifestFile()}\n`);
-    break;
   case "published":
     await publishedCommand();
     break;
@@ -1730,12 +1813,9 @@ switch (command) {
   case "served":
     await servedCommand();
     break;
-  case "await-served":
-    await awaitServedCommand();
-    break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

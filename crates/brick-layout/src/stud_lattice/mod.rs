@@ -6,9 +6,12 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-pub use classes::{ClassTableError, MateClassTable};
+#[cfg(test)]
+pub(crate) use classes::round_table;
+pub use classes::{MateClassTable, MateClasses, UnknownShape};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
+use phases::{centred_cell, partner_phase};
 
 use crate::ids::{PartKey, PlacementId};
 use crate::model_cache::{Counted, ModelCache};
@@ -18,6 +21,7 @@ use crate::stud_plane::{CellOwner, PlaneError, StudPlane};
 use crate::turn::QuarterTurn;
 use crate::units::{
     sixteenths_within_reach, stud_cell, stud_phase, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU,
+    STUD_SIXTEENTHS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +46,7 @@ const KEPT_ENGAGEMENTS: usize = 1 << 16;
 pub enum StudLatticeError {
     UnknownPart(PartKey),
     UnknownPlacement(PlacementId),
+    PlacedElsewhere(PlacementId),
     PlacedTwice(PlacementId),
     ProvenanceOutOfRange(u8),
     ClassesDisagree { connectors: usize, classes: usize },
@@ -65,6 +70,7 @@ struct Engagement {
     provenance: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Placed {
     part: PartKey,
     pose: LatticePose,
@@ -246,11 +252,20 @@ impl StudLatticeFinder {
         Ok(())
     }
 
-    pub fn remove(&mut self, placement: PlacementId) -> Result<(), StudLatticeError> {
-        let Placed { part, pose } = self
+    pub fn remove(
+        &mut self,
+        placement: PlacementId,
+        part: PartKey,
+        pose: LatticePose,
+    ) -> Result<(), StudLatticeError> {
+        let placed = self
             .placed
-            .remove(&placement)
+            .get(&placement)
             .ok_or(StudLatticeError::UnknownPlacement(placement))?;
+        if *placed != (Placed { part, pose }) {
+            return Err(StudLatticeError::PlacedElsewhere(placement));
+        }
+        self.placed.remove(&placement);
         self.stamp(part, pose, placement, false)
     }
 
@@ -479,25 +494,35 @@ impl StudLatticeFinder {
         let p = u32::from(self.provenances);
         let mut stamps = std::mem::take(&mut self.stamps);
         stamps.clear();
-        let listed = self.with_phases(part, |_, phases| {
-            let Some(at) = locate(phases, pose.turn, reached) else {
-                return;
+        let loaded = self
+            .parts
+            .get(&part)
+            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phase = partner_phase(stud_phase(reached.x)) * STUD_SIXTEENTHS
+            + partner_phase(stud_phase(reached.z));
+        for ((origin, axis, provenance), &class) in loaded.connectors.iter().zip(&loaded.classes) {
+            let Some(axis) = axis else {
+                continue;
             };
-            for g in phases.groups_of(at.phase) {
-                let group = phases.group(g);
-                for member in phases.members_of(group) {
-                    stamps.push(Stamp {
-                        bucket: (group.class * 2 + u32::from(group.axis_sign > 0)) * p
-                            + u32::from(member.provenance),
-                        y: group.y + at.base_y,
-                        cell_x: at.cell_x + member.cell_x,
-                        cell_z: at.cell_z + member.cell_z,
-                        provenance: member.provenance,
-                    });
-                }
+            let axis_sign = axis.vertical_sign();
+            if axis_sign == 0 {
+                continue;
             }
-        });
-        let applied = listed.and_then(|()| self.apply(&stamps, placement.0 as i32, adding));
+            let [x, y, z] = origin;
+            let (tx, tz) = pose.turn.rotate(x, z);
+            if stud_phase(tx) * STUD_SIXTEENTHS + stud_phase(tz) != phase {
+                continue;
+            }
+            stamps.push(Stamp {
+                bucket: (class * 2 + u32::from(axis_sign > 0)) * p + u32::from(provenance),
+                y: y + reached.y,
+                cell_x: stud_cell(reached.x) + centred_cell(tx),
+                cell_z: stud_cell(reached.z) + centred_cell(tz),
+                provenance,
+            });
+        }
+        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
+        let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied
     }
@@ -609,8 +634,12 @@ mod tests {
     use crate::axis::Axis;
     use crate::units::STUD_SIXTEENTHS;
 
+    use crate::face::Gender;
+    use brick_connect::{CAP_FAR, CAP_ROOT};
+
     const STUD: u32 = 0;
     const SOCKET: u32 = 1;
+    const STUD_LENGTH_LDU: f64 = 4.0;
     const PLATE_PART: PartKey = PartKey(1);
     const HELD: PartKey = PartKey(2);
 
@@ -627,14 +656,10 @@ mod tests {
     }
 
     fn classes() -> MateClassTable {
-        MateClassTable::new(
-            vec![0, 1, 2],
-            vec![SOCKET, STUD],
-            vec![0, 1, 2],
-            vec![0, 0],
-            vec![0, 0],
-        )
-        .unwrap_or_default()
+        round_table(&[
+            (CAP_ROOT, STUD_LENGTH_LDU, Gender::Male),
+            (CAP_FAR, STUD_LENGTH_LDU, Gender::Female),
+        ])
     }
 
     fn plate(wide: i32, deep: i32, provenance: u8) -> (StudConnectors, Vec<u32>) {
@@ -736,7 +761,55 @@ mod tests {
     }
 
     #[test]
-    fn counts_transient_parts_from_one_reused_slot_and_keeps_the_placed_parts_phases() {
+    fn a_stamp_refused_partway_leaves_none_of_its_part_behind() {
+        let mut finder = StudLatticeFinder::new(1);
+        finder.set_classes(classes());
+        let half = STUD_SIXTEENTHS / 2;
+        let load = |finder: &mut StudLatticeFinder, part, connectors: &StudConnectors, classes| {
+            finder
+                .load(
+                    part,
+                    &StudFacts {
+                        connectors,
+                        classes,
+                        transient: false,
+                    },
+                )
+                .unwrap();
+        };
+        let mut filler = StudConnectors::with_capacity(1);
+        filler.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut refused = StudConnectors::with_capacity(2);
+        refused.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
+        refused.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut held = StudConnectors::with_capacity(1);
+        held.push(
+            [half + STUD_SIXTEENTHS, PLATE_SIXTEENTHS, half],
+            Some(Axis::PosY),
+            0,
+        );
+        load(&mut finder, PLATE_PART, &filler, &[STUD]);
+        load(&mut finder, PartKey(3), &refused, &[SOCKET, STUD]);
+        load(&mut finder, HELD, &held, &[STUD]);
+        let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        for owner in 0..255 {
+            finder.insert(PlacementId(owner), PLATE_PART, at).unwrap();
+        }
+        assert!(finder.insert(PlacementId(999), PartKey(3), at).is_err());
+        let mut mates = Vec::new();
+        finder
+            .mates(
+                HELD,
+                LatticePose::new(0, 0, -1, QuarterTurn::R0),
+                &mut mates,
+                &mut Probes::default(),
+            )
+            .unwrap();
+        assert!(mates.is_empty());
+    }
+
+    #[test]
+    fn counts_transient_parts_from_one_reused_slot_and_keeps_phases_only_for_the_held_part() {
         let mut finder = finder();
         finder
             .insert(
@@ -764,7 +837,7 @@ mod tests {
             );
         }
         let cache = finder.phases.borrow();
-        assert!(cache.get(PLATE_PART).is_some() && cache.get(HELD).is_some());
+        assert!(cache.get(PLATE_PART).is_none() && cache.get(HELD).is_some());
         assert!((0..subsets).all(|k| cache.get(PartKey(1_000 + k)).is_none()));
         drop(cache);
         assert_eq!(finder.parts.len(), 3);
@@ -913,15 +986,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(owners(&finder), [9, 5, 3]);
-        finder.remove(PlacementId(5)).unwrap();
+        finder.remove(PlacementId(5), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [9, 3]);
-        finder.remove(PlacementId(9)).unwrap();
+        finder.remove(PlacementId(9), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [3]);
         assert_eq!(
-            finder.remove(PlacementId(9)),
+            finder.remove(PlacementId(9), PLATE_PART, base),
             Err(StudLatticeError::UnknownPlacement(PlacementId(9)))
         );
-        finder.remove(PlacementId(3)).unwrap();
+        assert_eq!(
+            finder.remove(PlacementId(3), PLATE_PART, on_top),
+            Err(StudLatticeError::PlacedElsewhere(PlacementId(3)))
+        );
+        assert_eq!(owners(&finder), [3]);
+        finder.remove(PlacementId(3), PLATE_PART, base).unwrap();
         assert_eq!(signature(&finder, on_top), (0, Vec::new()));
     }
 }

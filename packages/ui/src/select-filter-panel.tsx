@@ -1,11 +1,11 @@
 import type {
-  EditorSnapshot,
   IEditor,
   ILayerService,
   SelectKinds,
   SelectShape,
   SelectionFilter,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useId, useState, useSyncExternalStore } from "react";
 
 const KINDS: ReadonlyArray<{ readonly kinds: SelectKinds; readonly label: string }> = [
@@ -38,7 +38,7 @@ export function SelectFilterPanel({
   layers,
 }: {
   readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly layers: ILayerService;
 }) {
   const table = useSyncExternalStore(

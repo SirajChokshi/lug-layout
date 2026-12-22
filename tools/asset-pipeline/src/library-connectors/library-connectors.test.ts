@@ -2,6 +2,7 @@ import {
   CONNECTIVITY_LICENSE,
   CONNECTOR_SOURCE,
   LIBRARY_CONNECTORS_INDEX_FILE,
+  contentDigestOf,
   type LibraryConnectorsPin,
 } from "@brr/schema/bundle";
 import { execFile } from "node:child_process";
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import * as v from "valibot";
 import { afterEach, expect, it } from "vitest";
 import { contentAddressedName } from "../publish.ts";
 import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
@@ -21,10 +23,11 @@ import {
   publicationIndexKey,
   pruneUnreferenced,
   uploadPublication,
+  verifyServedPointer,
 } from "../publication/pinned-publication.ts";
 import { liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
-import type { ObjectStore, PrunableStore, StoredObject } from "../r2.ts";
+import { sha256Hex, type ObjectStore, type PrunableStore, type StoredObject } from "../r2.ts";
 import { CA_LICENSE_LINES } from "../verify/license-audit.ts";
 
 const [PART_LICENSE = ""] = CA_LICENSE_LINES;
@@ -384,6 +387,68 @@ it("the library-connectors pointer's manifest references the pinned index, both 
   );
 });
 
+it("the library-connectors pointer verifies the previous index an earlier release wrote, and prune keeps every file it names, in top and part fields this release doesn't know too", async () => {
+  const store = new MemoryStore();
+  const stored = async (name: string, text: string): Promise<string> => {
+    const addressed = contentAddressedName(name, sha256Hex(text));
+    await store.put(`library-connectors/${addressed}`, new TextEncoder().encode(text));
+    return addressed;
+  };
+  const storedJson = (key: string): unknown => {
+    const bytes = store.objects.get(key);
+    if (bytes === undefined) throw new Error(`${key} is not stored`);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+  const earlier = await assembled(2);
+  const current = await assembled(3);
+  for (const { out, pin } of [earlier, current]) {
+    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  }
+  const top = v.parse(
+    v.looseObject({ connectors: v.looseObject({ file: v.string() }) }),
+    storedJson(publicationIndexKey(libraryConnectorsPublication, earlier.pin)),
+  );
+  const packageFile = top.connectors.file;
+  const packageDigest = contentDigestOf(packageFile);
+  if (packageDigest === null) throw new Error(`${packageFile} is not content-addressed`);
+  const packageIndex = v.parse(
+    v.looseObject({ parts: v.record(v.string(), v.nullable(v.looseObject({ file: v.string() }))) }),
+    storedJson(`library-connectors/${packageFile}`),
+  );
+  const part = packageIndex.parts["ldraw:3815c01"];
+  if (part === undefined || part === null) throw new Error("the part's records");
+  const retiredTopFile = await stored("retired/package.json", "named only by a top-level field");
+  const retiredPartFile = await stored("retired/3815c01.json", "named only by a part field");
+  const olderPackage = await stored(
+    packageFile.replace(`.${packageDigest}`, ""),
+    JSON.stringify({
+      ...packageIndex,
+      parts: { ...packageIndex.parts, "ldraw:3815c01": { ...part, retiredFile: retiredPartFile } },
+    }),
+  );
+  const olderText = JSON.stringify({
+    ...top,
+    connectors: { ...top.connectors, file: olderPackage },
+    retiredPackage: { file: retiredTopFile },
+  });
+  const olderIndex = await stored(LIBRARY_CONNECTORS_INDEX_FILE, olderText);
+  await store.put(
+    libraryConnectorsPointer.key,
+    libraryConnectorsPointer.encode({
+      current: current.pin.index,
+      previous: { file: LIBRARY_CONNECTORS_INDEX_FILE, sha256: sha256Hex(olderText) },
+    }),
+  );
+  const named = [olderIndex, olderPackage, retiredTopFile, retiredPartFile].map(
+    (file) => `library-connectors/${file}`,
+  );
+
+  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
+  await pruneUnreferenced(libraryConnectorsPointer, store, false);
+  expect(named.filter((key) => !store.objects.has(key))).toEqual([]);
+  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
+});
+
 it("prune keeps the current and previous indexes and every record they share, deletes the rest, and refuses while a kept package index is missing", async () => {
   const store = new MemoryStore();
   const pins: LibraryConnectorsPin[] = [];
@@ -421,7 +486,7 @@ it("prune keeps the current and previous indexes and every record they share, de
   expect([...store.objects.keys()].toSorted()).toEqual(before);
 });
 
-it("the library-connectors prune keeps the index a live bundle manifest names beyond its own current and previous, and refuses while a named index is missing", async () => {
+it("the library-connectors prune keeps the index the bundle the replaced app pins names beyond its own current and previous, and refuses while a named index is missing", async () => {
   const store = new MemoryStore();
   const pins: LibraryConnectorsPin[] = [];
   for (const piece of [2, 3, 4, 5]) {
@@ -429,16 +494,12 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
     await uploadPublication(libraryConnectorsPublication, store, out, pin);
     pins.push(pin);
   }
-  const [fallbackPin, firstPin, secondPin, thirdPin] = pins;
-  if (!fallbackPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
-  const root = await mkdtemp(join(tmpdir(), "brr-library-live-"));
-  directories.push(root);
-  const fallbackPath = join(root, "bundle-fallback.json");
+  const [replacedPin, firstPin, secondPin, thirdPin] = pins;
+  if (!replacedPin || !firstPin || !secondPin || !thirdPin) throw new Error("four pins");
   const manifests = {
-    fallback: "manifest.0000000000000001.json",
+    replaced: "manifest.0000000000000001.json",
     current: "manifest.0000000000000002.json",
   };
-  await writeFile(fallbackPath, JSON.stringify({ manifest_file: manifests.fallback }));
   const nameIndex = async (manifest: string, index: LibraryConnectorsPin["index"]) => {
     for (const lod of ["standard", "low", "far"]) {
       await store.put(
@@ -447,13 +508,16 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
       );
     }
   };
-  await nameIndex(manifests.fallback, fallbackPin.index);
+  await nameIndex(manifests.replaced, replacedPin.index);
   await nameIndex(manifests.current, thirdPin.index);
-  const bundle = partBundlePointer(fallbackPath);
-  await store.put(bundle.key, bundle.encode({ current: manifests.current, previous: null }));
+  const bundle = partBundlePointer();
+  await store.put(
+    bundle.key,
+    bundle.encode({ current: manifests.current, previous: manifests.replaced }),
+  );
   const adapter = {
     ...libraryConnectorsPointer,
-    retained: () => liveBundleLibraryConnectorsIndexes(store.read, fallbackPath),
+    retained: () => liveBundleLibraryConnectorsIndexes(store.read),
   };
   for (const pin of [firstPin, secondPin, thirdPin]) await movePointer(adapter, store, pin.index);
   const keys = async (pin: LibraryConnectorsPin) => {
@@ -461,7 +525,7 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
     return [...indexes, ...files.map((file) => file.key)];
   };
   const kept = new Set([
-    ...(await keys(fallbackPin)),
+    ...(await keys(replacedPin)),
     ...(await keys(secondPin)),
     ...(await keys(thirdPin)),
   ]);
@@ -471,10 +535,10 @@ it("the library-connectors prune keeps the index a live bundle manifest names be
   const outcome = await pruneUnreferenced(adapter, store, false);
 
   expect(outcome.doomed.map((object) => object.key).toSorted()).toEqual(firstOnly.toSorted());
-  expect((await keys(fallbackPin)).every((key) => store.objects.has(key))).toBe(true);
+  expect((await keys(replacedPin)).every((key) => store.objects.has(key))).toBe(true);
   expect((await pruneUnreferenced(adapter, store, false)).deleted).toBe(0);
 
-  await nameIndex(manifests.fallback, firstPin.index);
+  await nameIndex(manifests.replaced, firstPin.index);
   const before = [...store.objects.keys()].toSorted();
   await expect(pruneUnreferenced(adapter, store, false)).rejects.toThrow("is not stored");
   expect([...store.objects.keys()].toSorted()).toEqual(before);

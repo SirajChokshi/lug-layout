@@ -2,7 +2,8 @@ import { SCENE_BACKEND, type ChunkTier, type FrameStats, type ISceneBackend } fr
 import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IScaleBar } from "../camera/scale-bar.ts";
-import { EDITOR_CAMERA, SCALE_BAR, WORLD_SESSION } from "../tokens.ts";
+import { EDITOR_CAMERA, PLAN_TRACK_HEIGHTS, SCALE_BAR, WORLD_SESSION } from "../tokens.ts";
+import type { IPlanTrackHeights } from "./plan-track-heights.ts";
 import type { IWorldSession } from "./world-session.ts";
 
 export interface EditorStats {
@@ -49,6 +50,8 @@ export interface IEditorFrameLoop {
   subscribe(listener: () => void): () => void;
   stats(): EditorStats | null;
   subscribeStats(listener: () => void): () => void;
+  renderedFrames(): number;
+  frameOwed(): boolean;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -108,6 +111,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
   private framesSinceStats = 0;
   private statsSinceMs = 0;
+  private rendered = 0;
+  private awaitingGpu = false;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -118,6 +123,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "frame" | "resize">,
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "pollCamera">,
     @inject(SCALE_BAR) private readonly scaleBar: Pick<IScaleBar, "refresh">,
+    @inject(PLAN_TRACK_HEIGHTS) private readonly trackHeights: Pick<IPlanTrackHeights, "refresh">,
   ) {}
 
   view(): FrameLoopView {
@@ -136,6 +142,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   subscribeStats(listener: () => void): () => void {
     this.statsListeners.add(listener);
     return () => this.statsListeners.delete(listener);
+  }
+
+  renderedFrames(): number {
+    return this.rendered;
+  }
+
+  frameOwed(): boolean {
+    return this.awaitingGpu || this.awaitsGpu() || this.backend.needsFrame();
+  }
+
+  private awaitsGpu(): boolean {
+    return this.onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
   }
 
   private update(patch: Partial<FrameLoopView>): void {
@@ -183,12 +201,17 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       const startMs = performance.now();
       this.camera.frame(startMs);
       this.scaleBar.refresh();
+      this.trackHeights.refresh();
       this.session.pollCamera();
       const onPresented = this.onPresented;
-      const awaitsGpu = onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
-      if (awaitsGpu || this.backend.needsFrame()) this.backend.renderFrame(this.frameStats);
+      const awaitsGpu = this.awaitsGpu();
+      if (awaitsGpu || this.backend.needsFrame()) {
+        this.backend.renderFrame(this.frameStats);
+        this.rendered++;
+      }
       this.frameWork?.(startMs);
       if (awaitsGpu) {
+        this.awaitingGpu = true;
         void this.finishAwaitedFrame(startMs, onPresented);
         return;
       }
@@ -220,6 +243,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
         this.update({ coldStartMs: performance.now() });
       }
       this.tallyStats(startMs);
+      this.awaitingGpu = false;
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);

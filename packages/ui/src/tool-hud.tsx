@@ -3,9 +3,11 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
+  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
+  type IEditor,
   type IHotbar,
   type IOutcomes,
   type PlaySnapshot,
@@ -14,6 +16,7 @@ import {
   type ToolHintView,
   type ToolSpeech,
 } from "@brr/client";
+import type { ShellSnapshot } from "./use-editor.ts";
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
@@ -23,6 +26,7 @@ import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
+  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
@@ -30,14 +34,14 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
 }
 
 interface HotbarSlotsProps {
-  readonly snapshot: EditorSnapshot;
+  readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly slots: ReadonlyArray<HotbarSlotView>;
 }
@@ -163,7 +167,7 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
         <img className="hotbar-sketch" src={slot.sketch} alt="" />
       )}
       <span className="hotbar-size" aria-hidden="true">
-        {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
+        {footprint?.sizeLabel ?? ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
@@ -222,6 +226,30 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
+function HeldReplaceOffer({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: ShellSnapshot;
+}) {
+  const { modelImport, activeItem, mode, readOnly } = snapshot;
+  const item = modelImport?.item ?? null;
+  const offer = modelImport?.replaces;
+  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="tool-replace"
+      data-action="replace-placed-copies"
+      disabled={readOnly}
+      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
+    >
+      {replaceOfferText(offer)}
+    </button>
+  );
+}
+
 function UnreachableBundle({
   error,
   onTryAgain,
@@ -244,7 +272,23 @@ function UnreachableBundle({
   );
 }
 
-export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
+function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="reload" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
   const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
@@ -252,6 +296,7 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
+        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"
@@ -263,6 +308,9 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
+          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
+            <MissingLayoutEngine error={snapshot.error} />
           )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">

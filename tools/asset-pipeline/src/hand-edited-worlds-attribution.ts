@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
 
-export const HAND_EDITED_WORLDS_DIRECTORY = join("packages", "test-fixtures", "hand-edited-worlds");
+const HAND_EDITED_WORLDS_DIRECTORY = join("packages", "test-fixtures", "hand-edited-worlds");
 const SOURCES_FILE = "sources.json";
 const WORLD_EXTENSION = ".brr.zip";
 const STARTER_MANIFEST = "manifest.json";

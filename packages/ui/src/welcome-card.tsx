@@ -47,9 +47,11 @@ function StarterButton({
 export function WelcomeCard({
   starters,
   view,
+  onImport,
 }: {
   readonly starters: IStarterWorlds;
   readonly view: WelcomeView;
+  readonly onImport: () => void;
 }) {
   const dialog = useRef<HTMLElement>(null);
   useDialogFocus(dialog);
@@ -88,6 +90,21 @@ export function WelcomeCard({
             <StarterButton key={starter.id} starters={starters} starter={starter} view={view} />
           ))}
         </ul>
+        <p className="welcome-import">
+          Built something yourself? Bring in an LDraw (.ldr, .mpd) or Studio (.io) file, or drop it
+          on the table.{" "}
+          <button
+            type="button"
+            data-action="import-model"
+            disabled={view.opening !== null}
+            onClick={() => {
+              starters.dismiss();
+              onImport();
+            }}
+          >
+            Import a model file… <kbd>{shortcutText("import-model")}</kbd>
+          </button>
+        </p>
         {view.error !== null && (
           <p className="error" role="alert">
             {view.error}

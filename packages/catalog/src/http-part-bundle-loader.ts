@@ -1,5 +1,6 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 import { retryAfterMs } from "./asset-retry.ts";
+import { BundlePartUnloaded } from "./part-library-failures.ts";
 import {
   ConnectorRecords,
   type ConnectorIndexPaths,
@@ -9,7 +10,6 @@ import {
   type ReadJson,
 } from "./connector-records.ts";
 import {
-  ALPHA_OPAQUE,
   BundleIndex,
   ConnectorPackage,
   ConnectorPackFile,
@@ -19,6 +19,7 @@ import {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RealSetInputsFile,
   ModelFile,
   PartShape,
   PartTableFile,
@@ -34,12 +35,12 @@ import {
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE, BundlePointer } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { inject, injectable } from "inversify";
 import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
+import { NO_SEAT_OFFSET } from "./part-bundle.ts";
 import { modelPartCells } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
@@ -98,12 +99,6 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
     .map((byte) => byte.toString(HEX_RADIX).padStart(BYTE_HEX_DIGITS, "0"))
     .join("");
 }
-const POINTER_ATTEMPTS = 2;
-
-interface ResolvedManifest {
-  readonly file: string;
-  readonly fromPointer: boolean;
-}
 const FAR_LOD: BundleLod = "far";
 
 function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
@@ -115,6 +110,7 @@ function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
     aabbMin: lattice.aabb.min,
     aabbMax: lattice.aabb.max,
     framed: lattice.framed === true,
+    seatOffset: lattice.seatOffset ?? NO_SEAT_OFFSET,
   };
 }
 
@@ -130,6 +126,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
     restY: cells.bottomY,
     footprint: Uint32Array.from(cells.footprint),
     flat: Uint32Array.from(cells.flat),
+    unenclosed: Uint32Array.from(cells.unenclosed),
     columnBottom: Int16Array.from(cells.columnBottom),
     columnTop: Int16Array.from(cells.columnTop),
     footing: {
@@ -145,6 +142,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           label,
         )
       : null,
+    fieldStuds: cells.fieldStuds,
   };
 }
 
@@ -238,7 +236,9 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
+  private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -254,68 +254,30 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
   >();
-  private resolvedManifest: Promise<ResolvedManifest> | undefined;
-
   private readonly pool: FetchPool;
 
   constructor(
     @inject(ASSET_FETCHER) private readonly fetcher: IAssetFetcher,
-    @inject(BUNDLE_MANIFEST_FILE) private readonly fallbackManifestFile: string,
+    @inject(BUNDLE_MANIFEST_FILE) private readonly manifestFile: string,
     @inject(FETCH_POOL_POLICY) poolPolicy: FetchPoolPolicy,
   ) {
     this.pool = new FetchPool(poolPolicy);
   }
 
-  async loadManifestFile(): Promise<string> {
-    return (await this.manifestFile()).file;
-  }
-
-  private manifestFile(): Promise<ResolvedManifest> {
-    this.resolvedManifest ??= this.resolveManifestFile();
-    return this.resolvedManifest;
-  }
-
-  private async resolveManifestFile(): Promise<ResolvedManifest> {
-    for (let attempt = 0; attempt < POINTER_ATTEMPTS; attempt++) {
-      const pointed = await this.pointer();
-      if (pointed !== undefined) return { file: pointed, fromPointer: true };
-    }
-    return { file: this.fallbackManifestFile, fromPointer: false };
+  loadManifestFile(): Promise<string> {
+    return Promise.resolve(this.manifestFile);
   }
 
   private async manifestIndex(lod: BundleLod): Promise<v.InferOutput<typeof BundleIndex>> {
-    const { file, fromPointer } = await this.manifestFile();
-    const path = `${lod}/${file}`;
+    const path = `${lod}/${this.manifestFile}`;
     try {
       return await this.json(BundleIndex, path);
     } catch (error) {
-      this.resolvedManifest = undefined;
-      const source = fromPointer
-        ? `the manifest ${BUNDLE_POINTER_FILE} names`
-        : `${BUNDLE_POINTER_FILE} could not be read and the fallback manifest`;
       const cause = error instanceof Error ? error.message : String(error);
-      throw new PartBundleUnreachable(
-        `The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`,
-        { cause: error },
-      );
+      throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
+        cause: error,
+      });
     }
-  }
-
-  private async pointer(): Promise<string | undefined> {
-    let text: string;
-    try {
-      text = await this.text(BUNDLE_POINTER_FILE);
-    } catch {
-      return undefined;
-    }
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      return undefined;
-    }
-    const pointer = decode(BundlePointer, json, BUNDLE_POINTER_FILE);
-    return pointer.ok ? pointer.value.manifestFile : undefined;
   }
 
   private bytes(path: string, lane: FetchLane): Promise<ArrayBuffer> {
@@ -406,6 +368,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       entry,
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
+      identification: file.authoredIdentification ?? null,
     };
   }
 
@@ -482,8 +445,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const key = `${lod}/${part.file}`;
     const cached = this.partAssets.get(key);
     if (cached) return cached;
-    const loading = this.bytes(key, "high").then((bytes) =>
-      toPartAsset(part, bytes, studPrimitiveNames),
+    const loading = this.bytes(key, "high").then(
+      (bytes) => toPartAsset(part, bytes, studPrimitiveNames),
+      (cause: unknown) => {
+        throw new BundlePartUnloaded(part.id, part.title, cause);
+      },
     );
     this.partAssets.set(key, loading);
     loading.catch(() => this.partAssets.delete(key));
@@ -564,9 +530,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       cavityProbe: manifest.compiler.cavityProbe,
       partIds: manifest.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
-      translucentCodes: manifest.colors
-        .filter((color) => color.alpha < ALPHA_OPAQUE)
-        .map((color) => color.code),
+      compilerColors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
       track: importTrackContext(manifest),
@@ -710,6 +674,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     });
   }
 
+  loadRealSetInputs(lod: BundleLod): Promise<RealSetInputsFile | null> {
+    return this.cached(this.realSetInputFiles, lod, async () => {
+      const { realSetInputs } = await this.loadIndex(lod);
+      if (realSetInputs === undefined) return null;
+      return this.json(RealSetInputsFile, `${lod}/${realSetInputs.file}`);
+    });
+  }
+
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
     return this.cached(this.rollingDiagnosticsFiles, lod, async () => {
       const { rollingDiagnostics } = await this.loadIndex(lod);
@@ -739,13 +711,23 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
-  async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
-    return crosswalkMaps(file, manifest.parts);
+  loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
+    const cached = this.crosswalkMaps.get(lod);
+    if (cached) return cached;
+    const loading = Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]).then(
+      ([file, manifest]) => crosswalkMaps(file, manifest.parts),
+    );
+    this.crosswalkMaps.set(lod, loading);
+    loading.catch(() => this.crosswalkMaps.delete(lod));
+    return loading;
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
     return (await this.crosswalkFile(lod)).bricklinkParts;
+  }
+
+  async loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return (await this.crosswalkFile(lod)).bluebrickParts ?? {};
   }
 
   async loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
@@ -889,6 +871,7 @@ function partModel(file: ModelFile): PartModel {
       parent: Int32Array.from(file.submodels.parent),
       matrices: Float64Array.from(file.submodels.matrices),
       ofPart: Int32Array.from(file.submodels.ofPart),
+      names: file.submodels.names,
     },
     vehicles: file.vehicles.map((vehicle) => ({
       ...vehicle,
@@ -898,6 +881,7 @@ function partModel(file: ModelFile): PartModel {
         instances: Uint32Array.from(bogie.instances),
       })),
     })),
+    ...(file.vehicleIssue === undefined ? {} : { vehicleIssue: file.vehicleIssue }),
   };
 }
 

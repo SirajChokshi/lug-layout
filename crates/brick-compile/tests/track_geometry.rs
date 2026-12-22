@@ -244,7 +244,7 @@ fn end_rails(
     end_faces_of(&tree)
         .iter()
         .map(|end| {
-            let rail = identify_end_rail(&flat, &end.line(), &rails);
+            let rail = identify_end_rail(&flat, &end.line(), &rails, &[]);
             (rail.rail_part, rail.reason)
         })
         .collect()
@@ -458,8 +458,48 @@ fn placed_straight(x: &str, y: &str) -> String {
     format!("1 16 {x} {y} 0 1 0 0 0 1 0 0 0 1 rail-straight.dat")
 }
 
+const CONTACT_COLOR: &str = "494";
+const PLAIN_RAIL_COLOR: &str = "72";
+const CONTACT_COLORS: [u32; 2] = [494, 495];
+
+fn heads_drawn_in(lines: Vec<String>, color: &str, side: impl Fn(&str) -> bool) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| match line.strip_prefix("1 16 ") {
+            Some(rest) if line.ends_with("head.dat") && side(rest) => format!("1 {color} {rest}"),
+            _ => line,
+        })
+        .collect()
+}
+
+fn on_positive_side(rest: &str) -> bool {
+    rest.split_whitespace()
+        .nth(2)
+        .and_then(|z| z.parse::<f64>().ok())
+        .is_some_and(|z| z > 0.0)
+}
+
 fn import_fixtures() -> MemoryLibrary {
+    let straight = || clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH);
     library(&[
+        (
+            "my-contact-straight",
+            heads_drawn_in(straight(), CONTACT_COLOR, |_| true),
+        ),
+        (
+            "my-one-contact-rail",
+            heads_drawn_in(straight(), CONTACT_COLOR, on_positive_side),
+        ),
+        (
+            "my-two-colour-rails",
+            heads_drawn_in(straight(), PLAIN_RAIL_COLOR, on_positive_side),
+        ),
+        (
+            "my-recoloured-straight",
+            vec![format!(
+                "1 {CONTACT_COLOR} 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat"
+            )],
+        ),
         (
             "rail-straight",
             clip_straight(NINE_VOLT_INNER, NINE_VOLT_OUTER, CLIP_NOTCH),
@@ -511,7 +551,7 @@ fn surfaces_json(surfaces: &[RollingSurface]) -> Value {
 
 fn imported_rows(library: &MemoryLibrary, parts: &[&str]) -> Vec<Value> {
     let catalog = track_geometry(
-        &json!({ "op": "catalog", "parts": ["rail-straight"] }),
+        &json!({ "op": "catalog", "parts": ["rail-straight"], "contactColors": CONTACT_COLORS }),
         library,
         &no_vendor_sources,
     )
@@ -522,6 +562,7 @@ fn imported_rows(library: &MemoryLibrary, parts: &[&str]) -> Vec<Value> {
         "op": "import-pieces",
         "parts": parts,
         "catalogParts": ["rail-straight"],
+        "contactColors": CONTACT_COLORS,
         "rails": [{
             "part": "rail-straight",
             "heads": [[format!("-{outer}"), format!("-{inner}")], [inner, outer]],
@@ -744,6 +785,49 @@ fn the_catalog_parts_a_part_places_are_listed_at_their_exact_y_up_poses() {
                 straight,
                 row_matrix(["0", "0", "-1", "640", "0", "1", "0", "8", "1", "0", "0", "320"])
             ),
+        ]
+    );
+}
+
+fn rail_colors(row: &Value) -> Vec<Value> {
+    connector_values(row, "railColor")
+}
+
+fn connector_values(row: &Value, key: &str) -> Vec<Value> {
+    row["piece"]["connectors"]
+        .as_array()
+        .expect("the built piece's connectors")
+        .iter()
+        .map(|connector| connector[key].clone())
+        .collect()
+}
+
+#[test]
+fn each_end_records_the_colour_its_rail_heads_are_drawn_in_or_the_one_contact_colour_among_several_and_otherwise_why_it_has_none(
+) {
+    let rows = imported_rows(
+        &import_fixtures(),
+        &[
+            "my-straight",
+            "my-contact-straight",
+            "my-recoloured-straight",
+            "my-one-contact-rail",
+            "my-two-colour-rails",
+        ],
+    );
+    let contact = json!(494);
+    let none = vec![Value::Null, Value::Null];
+    let mixed = json!({ "kind": "mixed-heads", "colors": [16, 72] });
+    assert_eq!(
+        rows.iter()
+            .map(|row| (rail_colors(row), connector_values(row, "railColorReason")))
+            .collect::<Vec<_>>(),
+        vec![
+            (vec![json!(16), json!(16)], none.clone()),
+            (vec![contact.clone(), contact.clone()], none.clone()),
+            (vec![contact.clone(), contact.clone()], none.clone()),
+            (vec![contact.clone(), contact], none.clone()),
+            (none, vec![mixed.clone(), mixed]),
         ]
     );
 }

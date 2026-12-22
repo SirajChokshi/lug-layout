@@ -1,6 +1,8 @@
 import type { IssueSeverity, LduRect, OutlineRing, TableTop } from "@brr/domain";
 import type { AisleSide, ObstacleKind } from "@brr/schema/world";
 import type { PlanRowSegment } from "./plan-service.ts";
+import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
+import type { PlacementIssue } from "./issue-labels.ts";
 import type { IssueTally } from "./plan-verdict.ts";
 
 export interface SheetPlacement {
@@ -10,17 +12,19 @@ export interface SheetPlacement {
   readonly parts: number;
   readonly segment: PlanRowSegment;
   readonly rings: ReadonlyArray<OutlineRing>;
-  readonly flagged: boolean;
+  readonly top: number;
+  readonly colours: ReadonlyArray<SheetColourPatch>;
+  readonly issue: PlacementIssue | null;
   readonly straddles?: boolean;
 }
 
-export interface SheetObstacle {
+interface SheetObstacle {
   readonly name: string;
   readonly rect: LduRect;
   readonly kind: ObstacleKind;
 }
 
-export interface SheetAisle {
+interface SheetAisle {
   readonly name: string;
   readonly rect: LduRect;
   readonly side: AisleSide;
@@ -59,7 +63,7 @@ export interface SheetEvent {
   readonly comment: string | null;
 }
 
-export interface SheetZone {
+interface SheetZone {
   readonly kind: "zone";
   readonly name: string;
   readonly owner: string | null;
@@ -68,7 +72,7 @@ export interface SheetZone {
   readonly textElsewhere?: true;
 }
 
-export interface SheetLabel {
+interface SheetLabel {
   readonly kind: "text";
   readonly text: string;
   readonly color: string;
@@ -78,7 +82,7 @@ export interface SheetLabel {
   readonly heightLdu: number;
 }
 
-export interface SheetRuler {
+interface SheetRuler {
   readonly kind: "ruler";
   readonly color: string;
   readonly from: readonly [number, number];
@@ -104,5 +108,6 @@ export interface PlanSheet {
   readonly notes: ReadonlyArray<SheetNote>;
   readonly partsList: SheetPartsList | null;
   readonly verdict: SheetVerdict;
+  readonly tableShortfalls: ReadonlyArray<string>;
   readonly disclaimer: string;
 }

@@ -14,7 +14,7 @@ export const WorldIndexEntry = v.strictObject(
 );
 export type WorldIndexEntry = v.InferOutput<typeof WorldIndexEntry>;
 
-export const KIT_LIBRARIES = ["personal", "club"] as const;
+const KIT_LIBRARIES = ["personal", "club"] as const;
 export type KitLibrary = (typeof KIT_LIBRARIES)[number];
 
 export const KitIndexEntry = v.strictObject(

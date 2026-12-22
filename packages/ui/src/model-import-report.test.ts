@@ -14,6 +14,8 @@ const TIED_MODULE: ImportReport = {
   looseGeometry: [],
   unknownColors: [],
   directColors: [],
+  fileColors: [],
+  mainColorParts: [],
   instanceCount: 3,
   drawnInstanceCount: 3,
   withoutConnectorRecords: [],

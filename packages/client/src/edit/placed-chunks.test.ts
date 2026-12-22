@@ -13,6 +13,7 @@ import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
@@ -43,7 +44,7 @@ class ChunkRecorder implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);
@@ -65,6 +66,7 @@ class ChunkRecorder implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -283,7 +285,7 @@ function identified(ldu: number): number {
     : ldu;
 }
 
-it("finds the highest part top over a point, the parts meeting a plan rectangle and the models over a box exactly as a scan of every part box does, at every turn", async () => {
+it("finds the parts meeting a plan rectangle and the models over a box exactly as a scan of every part box does, at every turn", async () => {
   const placeables = [
     await fixtureModelPlaceable("switch-then-reversed-curve"),
     await fixtureModelPlaceable(ROAD_PLATES),
@@ -346,11 +348,9 @@ it("finds the highest part top over a point, the parts meeting a plan rectangle 
     }
     for (const model of models) {
       const boxes = model.worldPartBoxes();
-      let top = Number.NEGATIVE_INFINITY;
       let meets = false;
       for (let b = 0; b < boxes.length; b += 6) {
-        const [minX = 0, , minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = boxes.subarray(b, b + 6);
-        if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) top = Math.max(top, maxY);
+        const [minX = 0, , minZ = 0, maxX = 0, , maxZ = 0] = boxes.subarray(b, b + 6);
         const inPlan =
           identified(minX) < rect.maxX &&
           identified(maxX) > rect.minX &&
@@ -361,13 +361,7 @@ it("finds the highest part top over a point, the parts meeting a plan rectangle 
         }
       }
       const at = `model ${model.id} at ${x}, ${z} ± ${span}`;
-      const highest = Float64Array.of(Number.NEGATIVE_INFINITY);
-      model.raiseToTopOver(x, z, highest);
-      expect({ at, top: highest[0], meets: model.meetsInPlan(rect) }).toEqual({
-        at,
-        top,
-        meets,
-      });
+      expect({ at, meets: model.meetsInPlan(rect) }).toEqual({ at, meets });
     }
   }
 }, 120_000);

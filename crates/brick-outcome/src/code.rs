@@ -96,10 +96,6 @@ impl Code {
     pub fn is_core(&self) -> bool {
         self.namespace == CORE.as_str()
     }
-
-    pub fn belongs_to(&self, plugin: PluginId) -> bool {
-        self.namespace == plugin.as_str()
-    }
 }
 
 impl fmt::Display for Code {

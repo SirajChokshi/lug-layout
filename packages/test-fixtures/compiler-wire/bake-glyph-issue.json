@@ -10,10 +10,11 @@
       "partBoxes": [10000,0],
       "partCell": [10000,0],
       "partInstance": [10000,0],
+      "unenclosed": [0,0],
       "visibleBits": [10000,0]
     },
     "cover": {
-      "cells": {"bottomY":0.0,"origin":[0.0,-20.0],"size":[2500,1]},
+      "cells": {"bottomY":0.0,"fieldStuds":null,"origin":[0.0,-20.0],"size":[2500,1]},
       "coveredStuds": 0,
       "keptOpenBelow": 0,
       "studs": 0
@@ -54,11 +55,11 @@
       "key": "compiler-wire-corpus"
     },
     "request": {
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
       "glyph": true,
       "op": "bake",
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
       "tableDepthLdu": 4.0,
-      "translucentColors": [36,47],
       "unofficialAllowlist": [],
       "vehicles": null
     },
@@ -69,6 +70,7 @@
       "faceGenders": [101,0],
       "faceGroups": [101,2],
       "faceParts": [89,4],
+      "facePieces": [107,0],
       "faceSectionCodes": [107,0],
       "faceSectionLengths": [107,0],
       "faceSectionSizes": [107,0],

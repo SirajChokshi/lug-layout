@@ -1,4 +1,5 @@
 import { isCustomPartId } from "@brr/schema/bundle";
+import { FRAME_ORIGIN_META } from "../edit/frame-variant.ts";
 import { partItemId, partTitle } from "../edit/placeable.ts";
 import { colorDisplayName } from "./palette-index.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
@@ -6,6 +7,8 @@ import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 export type CatalogListing =
   | { readonly kind: "part"; readonly item: string }
   | { readonly kind: "variant"; readonly item: string }
+  | { readonly kind: "assembly"; readonly item: string }
+  | { readonly kind: "copy"; readonly item: string }
   | { readonly kind: "generated" };
 
 export type ImportListing =
@@ -29,8 +32,8 @@ export interface ImportFacts {
   readonly colorOf: (code: number) => CatalogColorView | undefined;
 }
 
-export const APP_AUTHOR = "Brick Railroad";
-export const FRAME_VARIANT_PREFIX = "brr-frame-";
+const APP_AUTHOR = "Brick Railroad";
+const FRAME_VARIANT_PREFIX = "brr-frame-";
 
 const FRAME_VARIANT_FILE = new RegExp(
   `^[ \\t]*0[ \\t]+FILE[ \\t]+${FRAME_VARIANT_PREFIX}(?<tag>[0-9a-f]{16})-\\S+\\.ldr[ \\t]*\\r?\\n[ \\t]*0[ \\t]+(?<source>.+?), \\S+ \\S+ \\S+ LDU from its own origin[ \\t]*$`,
@@ -64,10 +67,12 @@ function singlePart(facts: ImportFacts): ImportListing | null {
   };
 }
 
+function isFrameVariantLine(line: string): boolean {
+  return FRAME_VARIANT_HEADER.test(line) || line.trim() === FRAME_ORIGIN_META;
+}
+
 function hasOwnHeader(text: string): boolean {
-  return text
-    .split(/\r?\n/u)
-    .some((line) => HEADER_LINE.test(line) && !FRAME_VARIANT_HEADER.test(line));
+  return text.split(/\r?\n/u).some((line) => HEADER_LINE.test(line) && !isFrameVariantLine(line));
 }
 
 export function importListing(facts: ImportFacts): ImportListing {

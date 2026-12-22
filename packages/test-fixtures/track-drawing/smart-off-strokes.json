@@ -7,7 +7,14 @@
    "missStuds": 64,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -29,7 +36,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -63,7 +77,14 @@
    "missStuds": 63.17487586347509,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -85,7 +106,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -196,7 +224,14 @@
    "missStuds": 53.92336013492561,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "4",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": true
@@ -242,7 +277,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "4",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -437,7 +479,14 @@
    "missStuds": 80,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -459,7 +508,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -493,7 +549,14 @@
    "missStuds": 105.54994443573048,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -515,7 +578,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -788,7 +858,14 @@
    "missStuds": 200,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "19",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -806,7 +883,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "19",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -825,7 +909,14 @@
    "missStuds": 152,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "1",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -849,7 +940,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "1",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -976,7 +1074,14 @@
    "missStuds": 75.58940068782623,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "13",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -996,7 +1101,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "13",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1023,7 +1135,14 @@
    "missStuds": 133.10999065338274,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1045,7 +1164,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1206,7 +1332,14 @@
    "missStuds": 123.00017894737363,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1230,7 +1363,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1330,7 +1470,14 @@
    "missStuds": 112.6044946647858,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1350,7 +1497,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1377,7 +1531,14 @@
    "missStuds": 118.74447355561436,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "7",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1395,7 +1556,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "7",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1518,7 +1686,14 @@
    "missStuds": 59.103326491590806,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1538,7 +1713,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1565,7 +1747,14 @@
    "missStuds": 134.1118935814419,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "20",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1583,7 +1772,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "20",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1855,7 +2051,14 @@
    "missStuds": 60.29204116219178,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "15",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -1875,7 +2078,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "15",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -1997,7 +2207,14 @@
    "missStuds": 77.02110100485451,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2017,7 +2234,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2044,7 +2268,14 @@
    "missStuds": 37.23237838226293,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "9",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2062,7 +2293,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "9",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2149,7 +2387,14 @@
    "missStuds": 110.53559109398175,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2179,7 +2424,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2241,7 +2493,14 @@
    "missStuds": 109.52287354440217,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2265,7 +2524,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2469,7 +2735,14 @@
    "missStuds": 97.51694454700164,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "15",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2491,7 +2764,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "15",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2611,7 +2891,14 @@
    "missStuds": 55.997668956115845,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "11",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2637,7 +2924,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "11",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2685,7 +2979,14 @@
    "missStuds": 136.9843262815887,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2709,7 +3010,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2750,7 +3058,14 @@
    "missStuds": 117.21439195538046,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2770,7 +3085,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2797,7 +3119,14 @@
    "missStuds": 92.94383791019803,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2819,7 +3148,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "8",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2853,7 +3189,14 @@
    "missStuds": 73.22055722268168,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "13",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2873,7 +3216,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "13",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2900,7 +3250,14 @@
    "missStuds": 90.97415796032898,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "4",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2920,7 +3277,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "4",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -2947,7 +3311,14 @@
    "missStuds": 52.20996253298445,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "9",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -2969,7 +3340,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "9",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3003,7 +3381,14 @@
    "missStuds": 147.6905548774193,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "19",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3021,7 +3406,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "19",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3108,7 +3500,14 @@
    "missStuds": 64.32728814430156,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3126,7 +3525,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3145,7 +3551,14 @@
    "missStuds": 28.85307609250702,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3163,7 +3576,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3182,7 +3602,14 @@
    "missStuds": 74.60263203126797,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3202,7 +3629,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3843,7 +4277,14 @@
    "missStuds": 35.51408171415952,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3861,7 +4302,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "5",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3939,7 +4387,14 @@
    "missStuds": 34.35476677260377,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3957,7 +4412,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "3",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -3976,7 +4438,14 @@
    "missStuds": 115.21498826164738,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -3998,7 +4467,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -4032,7 +4508,14 @@
    "missStuds": 85.8817468157545,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -4058,7 +4541,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "0",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -4106,7 +4596,14 @@
    "missStuds": 131.65941490018824,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -4126,7 +4623,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "2",
+      "name": "Train Track 9V Straight"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,
@@ -4153,7 +4657,14 @@
    "missStuds": 33.380383460949034,
    "closure": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "6",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "fromOpenEnd": false
@@ -4171,7 +4682,14 @@
   "outcome": {
    "refusal": null,
    "blocked": {
-    "kind": "track"
+    "code": "brick-track:crosses-piece",
+    "subjects": [
+     {
+      "kind": "lug:track-piece",
+      "id": "6",
+      "name": "Train Track 9V Curved"
+     }
+    ]
    },
    "withheld": null,
    "goal": null,

@@ -143,7 +143,7 @@ fn every_truncation_of_a_bake_request_is_refused_without_trapping() {
         "op": "bake",
         "studPrimitives": stud_primitives(),
         "unofficialAllowlist": [],
-        "translucentColors": [],
+        "colors": [],
         "tableDepthLdu": table_depth(),
         "vehicles": null,
         "shard": null,

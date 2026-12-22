@@ -7,8 +7,8 @@ use brick_extract::SectionVocabulary;
 pub use brick_extract::{patch_path, verified_patch_paths};
 use brick_ldraw::library::Library;
 
-pub mod connector_words;
 pub mod errata;
+pub mod layout_inputs;
 pub mod ldconfig;
 pub mod rails;
 pub mod shipped;

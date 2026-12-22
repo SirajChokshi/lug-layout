@@ -32,7 +32,6 @@ const extractRoot = join(repoRoot, ".cache", "ldraw-library");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "ldraw-library.json");
 const bundleStoreConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const STORE_VARIABLES: StoreVariables = {
   endpoint: "LDRAW_LIBRARY_R2_ENDPOINT",
   baseUrl: "LDRAW_LIBRARY_BASE_URL",
@@ -98,7 +97,7 @@ async function publicBaseUrl(): Promise<string | undefined> {
 }
 
 const libraryPointer = ldrawLibraryPointer(async () =>
-  liveBundleSources(httpReader(await bundleBaseUrl(bundleStoreConfigPath)), bundleFallbackPath),
+  liveBundleSources(httpReader(await bundleBaseUrl(bundleStoreConfigPath))),
 );
 
 async function writeStepOutput(name: string, value: string): Promise<void> {

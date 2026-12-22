@@ -9,6 +9,7 @@ import {
   type MeasuredCurveSource,
   type TrackCatalogReport,
 } from "../track/track-catalog.ts";
+import { contactColorsOf } from "../track/track-power.ts";
 import {
   gateCandidates,
   isRidden,
@@ -239,8 +240,9 @@ export function derivedTrack(
 export function derivedTrackCatalog(
   library: LdrawLibrary,
   track: DerivedTrack,
+  ldconfig: string,
 ): TrackCatalogReport {
-  return buildTrackCatalog(library, track.parts, track.thirdParty);
+  return buildTrackCatalog(library, track.parts, track.thirdParty, contactColorsOf(ldconfig));
 }
 
 export function trackGateReports(gate: TrackGate): ReadonlyArray<FactReport> {

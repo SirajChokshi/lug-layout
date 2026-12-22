@@ -8,7 +8,7 @@ import {
   type ThirdPartyTrackFile,
 } from "./third-party/third-party-sources.ts";
 
-export const COMPILER_WIRE_DIRECTORY = join("packages", "test-fixtures", "compiler-wire");
+const COMPILER_WIRE_DIRECTORY = join("packages", "test-fixtures", "compiler-wire");
 const CORPUS_EXTENSION = ".json";
 const CORPUS_AUTHOR = "Brick Railroad";
 const CORPUS_LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";

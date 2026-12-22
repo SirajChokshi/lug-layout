@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use brick_math::units::CHUNK_LDU;
 use rustc_hash::FxHashMap;
 
 use crate::polygon::{
@@ -9,7 +10,7 @@ use crate::polygon::{
 pub const NO_OBSTACLE: i32 = -1;
 pub const RUN_CROSSING: i32 = -2;
 const FIRST_STUDLESS_TOP: i32 = -3;
-const CELL_LDU: f64 = 640.0;
+const CELL_LDU: f64 = CHUNK_LDU as f64;
 const MIN_CELL: f64 = -3_355_444.0;
 const MAX_CELL: f64 = 3_355_443.0;
 

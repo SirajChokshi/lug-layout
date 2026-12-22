@@ -2,6 +2,7 @@ import {
   EDITOR,
   EDITOR_CAMERA,
   INPUT_CONTROLLER,
+  OUTCOMES,
   mainThreadModules,
   PALETTE,
   PANEL_LAYOUT,
@@ -9,6 +10,7 @@ import {
   SHOWCASE,
   type EditorOptions,
   type InputShell,
+  type IOutcomes,
   type ShellCommandId,
 } from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -18,6 +20,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
+import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
@@ -44,9 +47,11 @@ function services() {
     camera: container.get(EDITOR_CAMERA),
     input: container.get(INPUT_CONTROLLER),
     paletteDrag: container.get(PALETTE).drag,
+    thumbnails: container.get(PALETTE).thumbnails,
     showcase: container.get(SHOWCASE),
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
+    outcomes: container.get(OUTCOMES),
   };
 }
 
@@ -62,11 +67,13 @@ function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
 function Layout({
   onShellCommand = () => {},
   children = null,
+  made = services(),
 }: {
   readonly onShellCommand?: (id: ShellCommandId) => void;
   readonly children?: ReactNode;
+  readonly made?: ReturnType<typeof services>;
 }) {
-  const { editor, input, paletteDrag, showcase, panels, plans } = services();
+  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = made;
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -81,7 +88,7 @@ function Layout({
         paletteDrag,
         options: CANVAS_OPTIONS,
       }),
-      createElement(EditorHud, { editor, snapshot, panels, plans }),
+      createElement(EditorHud, { editor, snapshot, panels, plans, thumbnails }),
       children,
     );
   }
@@ -124,6 +131,25 @@ function taken(control: HTMLElement, key: string): boolean {
 function byRole(role: string, name: string): HTMLElement {
   return screen.getByRole(role, { name });
 }
+
+function refusalsFrom(outcomes: IOutcomes, target: HTMLElement, key: string): number {
+  const before = outcomes.recent().length;
+  press(target, key);
+  return outcomes.recent().length - before;
+}
+
+const MENU_ITEMS = [
+  createElement(
+    "button",
+    { key: "scroll", type: "button", role: "menuitemradio", "aria-checked": false },
+    "Scroll: Pan",
+  ),
+  createElement(
+    "button",
+    { key: "edges", type: "button", role: "menuitemcheckbox", "aria-checked": false },
+    "Show edges",
+  ),
+];
 
 const CONTROLS = [
   createElement("button", { key: "go", type: "button" }, "Go"),
@@ -181,6 +207,60 @@ describe("editor keys and focused controls", () => {
       aboutEnter: false,
       aboutSpace: true,
     });
+  });
+
+  it("leaves Enter and Space to a focused menu item of any kind, so choosing a tool or a scroll setting from a menu by keyboard never reaches an editor command, as Enter on the layout does", () => {
+    const made = services();
+    render(createElement(Layout, { made }, MENU_ITEMS));
+    const scroll = byRole("menuitemradio", "Scroll: Pan");
+    const edges = byRole("menuitemcheckbox", "Show edges");
+    const refused = (target: HTMLElement, key: string): number => {
+      target.focus();
+      return refusalsFrom(made.outcomes, target, key);
+    };
+
+    expect({
+      layoutEnter: refusalsFrom(made.outcomes, canvas(), "Enter"),
+      radioEnter: refused(scroll, "Enter"),
+      radioSpace: refused(scroll, " "),
+      checkboxEnter: refused(edges, "Enter"),
+      checkboxSpace: refused(edges, " "),
+    }).toEqual({
+      layoutEnter: 1,
+      radioEnter: 0,
+      radioSpace: 0,
+      checkboxEnter: 0,
+      checkboxSpace: 0,
+    });
+  });
+
+  it("gives Space and Enter back to the layout after a menu item is picked with the mouse, though focus returns to the menu's button", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const picked: string[] = [];
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(Menu, {
+          key: "zoom",
+          label: "Zoom",
+          items: () => [
+            { action: "zoom-in", label: "Zoom in", onSelect: () => picked.push("zoom-in") },
+          ],
+        }),
+      ),
+    );
+    const zoom = screen.getByRole("button", { name: "Zoom" });
+    await user.click(zoom);
+    await user.click(screen.getByRole("menuitem", { name: "Zoom in" }));
+
+    expect({
+      picked,
+      focusBack: document.activeElement === zoom,
+      spaceToLayout: press(zoom, " "),
+      enterRefusals: refusalsFrom(made.outcomes, zoom, "Enter"),
+    }).toEqual({ picked: ["zoom-in"], focusBack: true, spaceToLayout: true, enterRefusals: 1 });
   });
 
   it("gives Space, Enter and arrows back to the layout after a control is clicked, so the clicked button never fires again", async () => {

@@ -5,7 +5,9 @@ import {
   StrokePath,
   TrackClearance,
   studlessTopOf,
+  type ClearedBlock,
   type ClosureResult,
+  type ObstacleSkips,
   type ClosureSite,
   type FollowedRun,
   type MoveFrame,
@@ -36,6 +38,13 @@ import {
   type SmartRun,
 } from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
+import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import type { Reason } from "@brr/schema/outcome";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
+import { NO_FIT_MISS } from "./smart-run.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
+
+export type LiftRefusalOf = (placement: number) => TrackBlock | null;
 
 export type ClosureState =
   | "exact"
@@ -49,11 +58,8 @@ export type TrackRefusal = "impossible" | "blocked" | "limit" | "pending" | "too
 export type DragRefusal = Exclude<TrackRefusal, "pending">;
 export type JoinWithheld = "unsupported" | "pending";
 
-export type TrackBlockView =
-  | { readonly kind: "track" }
-  | { readonly kind: "run" }
-  | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
-  | { readonly kind: "locked"; readonly layer: string };
+const CROSSES_RUN: TrackBlock = { code: TRACK_REASON.crossesRun, subjects: [] };
+const NO_NAME = (): string | null => null;
 
 export type SmartSkip =
   | { readonly kind: "off" }
@@ -87,25 +93,6 @@ export interface SmartPieces {
   readonly mismatched: ReadonlyArray<RailMismatch>;
 }
 
-export function trackBlockText(block: TrackBlockView): string {
-  switch (block.kind) {
-    case "track":
-      return "cross the track laid there";
-    case "run":
-      return "cross this run";
-    case "model":
-      return block.unseated
-        ? `sit on ${block.label} where it has no studs`
-        : `run into ${block.label}`;
-    case "locked":
-      return `replace track on locked layer "${block.layer}"`;
-    default: {
-      const unhandled: never = block;
-      throw new Error(`unhandled block ${String(unhandled)}`);
-    }
-  }
-}
-
 const NO_PART_FITS = "no part fits there exactly";
 const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
 const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
@@ -114,7 +101,7 @@ const ALONG_TRACK = "the stroke follows the track laid there";
 function sideMissText({ hand, block }: SideMiss): string {
   if (hand === null) return "no switch toward the stroke fits here";
   const wanted = `a ${hand} switch toward the stroke`;
-  return block === null ? `${wanted} doesn't fit here` : `${wanted} would ${trackBlockText(block)}`;
+  return block === null ? `${wanted} doesn't fit here` : `${wanted} ${reasonText(block)}`;
 }
 
 export function noFitText(noFit: NoFit): string {
@@ -142,13 +129,14 @@ export interface TrackDragView {
   readonly smart: SmartPieces | null;
   readonly missStuds: number;
   readonly closure: ClosureState;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly fromOpenEnd: boolean;
   readonly smartSkip: SmartSkip | null;
   readonly solveMs: number;
   readonly replaces: number;
   readonly noFit: NoFit | null;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 export interface DragTargetView {
@@ -163,7 +151,7 @@ export interface DragEnds {
   placement(end: number): number | undefined;
 }
 
-export interface RunEndStuds {
+interface RunEndStuds {
   readonly endXStuds: number;
   readonly endZStuds: number;
 }
@@ -193,16 +181,18 @@ export interface DragRoute {
   readonly goal: Pose16 | null;
   readonly goalEnd: number | null;
   readonly smartSkip: SmartSkip | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
   readonly noFit: NoFit | null;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
+const NO_CLEARING = (): ClearedBlock | null => null;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -211,15 +201,15 @@ export type SupportedPiece = (
   studlessTops: TrackClearance,
 ) => boolean;
 
-const TRACK_BLOCK: TrackBlockView = { kind: "track" };
-const RUN_BLOCK: TrackBlockView = { kind: "run" };
+const CROSSES_UNNAMED_PIECE: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
 
 export class DragField {
   readonly clearance = new TrackClearance();
   readonly flatTops = new TrackClearance();
   readonly support: SupportSite;
-  private readonly rectViews = new Map<number, TrackBlockView>();
-  private readonly outlineViews = new Map<number, TrackBlockView>();
+  private readonly pieceBlocks = new Map<number, TrackBlock>();
+  private readonly rectBlocks = new Map<number, TrackBlock>();
+  private readonly outlineBlocks = new Map<number, TrackBlock>();
   private readonly pieceIds: Int32Array;
   private readonly placementOfId: Int32Array;
   private readonly rectBase: number;
@@ -230,6 +220,7 @@ export class DragField {
     outlines: ReadonlyArray<Float64Array | null>,
     private readonly obstacles: TrackObstacles,
     supported: SupportedPiece,
+    private readonly pieceName: (placement: number) => string | null = NO_NAME,
   ) {
     const studlessTops = new TrackClearance();
     this.support = {
@@ -237,14 +228,17 @@ export class DragField {
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);
-    const placementOf: number[] = [];
+    const placementOfId: number[] = [];
     outlines.forEach((outline, placement) => {
       if (!outline) return;
-      this.pieceIds[placement] = this.clearance.add(outline);
-      placementOf.push(placement);
+      const id = this.clearance.add(outline);
+      this.pieceIds[placement] = id;
+      placementOfId[id] = placement;
     });
-    this.placementOfId = Int32Array.from(placementOf);
     this.rectBase = this.clearance.count;
+    this.placementOfId = Int32Array.from({ length: this.rectBase }, (_, id) => {
+      return placementOfId[id] ?? NO_OBSTACLE;
+    });
     const { rects, unseated } = obstacles;
     const solid: number[] = [];
     const studless: number[] = [];
@@ -304,39 +298,69 @@ export class DragField {
     return Int32Array.from(ids);
   }
 
+  pushOwnerIds(owner: number, into: ObstacleSkips): void {
+    const owners = this.obstacles.owners;
+    for (let k = 0; k < this.solidRectOf.length; k++) {
+      if ((owners[this.solidRectOf[k] ?? -1] ?? NO_OBSTACLE) === owner)
+        into.push(this.rectBase + k);
+    }
+  }
+
+  solidOwner(blocker: number): number {
+    const rect = blocker - this.rectBase;
+    if (blocker < 0 || rect < 0 || rect >= this.solidRectOf.length) return NO_OBSTACLE;
+    return this.obstacles.owners[this.solidRectOf[rect] ?? -1] ?? NO_OBSTACLE;
+  }
+
   isTrack(blocker: number): boolean {
     return blocker >= 0 && blocker < this.rectBase;
   }
 
-  describe(blocker: number): TrackBlockView | null {
-    if (blocker === RUN_CROSSING) return RUN_BLOCK;
+  describe(blocker: number): TrackBlock | null {
+    if (blocker === RUN_CROSSING) return CROSSES_RUN;
     const top = studlessTopOf(blocker);
-    if (top !== NO_OBSTACLE) return this.modelView(this.studlessRectOf[top] ?? -1);
+    if (top !== NO_OBSTACLE) return this.modelBlock(this.studlessRectOf[top] ?? -1);
     if (blocker < 0) return null;
-    if (blocker < this.rectBase) return TRACK_BLOCK;
+    if (blocker < this.rectBase) return this.pieceBlock(this.placementOf(blocker));
     const rect = blocker - this.rectBase;
-    if (rect < this.solidRectOf.length) return this.modelView(this.solidRectOf[rect] ?? -1);
+    if (rect < this.solidRectOf.length) return this.modelBlock(this.solidRectOf[rect] ?? -1);
     const owner = this.obstacles.outlineOwners[rect - this.solidRectOf.length] ?? -1;
-    let view = this.outlineViews.get(owner);
-    if (!view) {
-      view = { kind: "model", label: this.obstacles.labels[owner] ?? "", unseated: false };
-      this.outlineViews.set(owner, view);
+    let block = this.outlineBlocks.get(owner);
+    if (!block) {
+      block = this.ownedBlock(TRACK_REASON.runsInto, owner);
+      this.outlineBlocks.set(owner, block);
     }
-    return view;
+    return block;
   }
 
-  private modelView(rect: number): TrackBlockView {
-    let view = this.rectViews.get(rect);
-    if (!view) {
+  private pieceBlock(index: number | null): TrackBlock {
+    if (index === null) return CROSSES_UNNAMED_PIECE;
+    const name = this.pieceName(index);
+    const known = this.pieceBlocks.get(index);
+    if (known && (known.subjects[0]?.name ?? null) === name) return known;
+    const block = { code: TRACK_REASON.crossesPiece, subjects: [trackPieceSubject(index, name)] };
+    this.pieceBlocks.set(index, block);
+    return block;
+  }
+
+  private modelBlock(rect: number): TrackBlock {
+    let block = this.rectBlocks.get(rect);
+    if (!block) {
       const owner = this.obstacles.owners[rect] ?? -1;
-      view = {
-        kind: "model",
-        label: this.obstacles.labels[owner] ?? "",
-        unseated: this.obstacles.unseated[rect] === 1,
-      };
-      this.rectViews.set(rect, view);
+      const code =
+        this.obstacles.unseated[rect] === 1 ? TRACK_REASON.onStudlessTop : TRACK_REASON.runsInto;
+      block = this.ownedBlock(code, owner);
+      this.rectBlocks.set(rect, block);
     }
-    return view;
+    return block;
+  }
+
+  private ownedBlock(
+    code: typeof TRACK_REASON.onStudlessTop | typeof TRACK_REASON.runsInto,
+    owner: number,
+  ): TrackBlock {
+    const blocker = this.obstacles.blockers[owner];
+    return { code, subjects: blocker ? [blocker] : [] };
   }
 }
 
@@ -394,6 +418,8 @@ export class TrackDrag {
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
     private readonly skipOf: SmartSkipOf | null = null,
+    private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
+    private readonly liftRefusal: LiftRefusalOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
     this.hitX = press.hitX;
@@ -414,11 +440,12 @@ export class TrackDrag {
 
   private siteOf(field: DragField): StrokeSite {
     const start = this.fromEnd === null ? undefined : this.ends.placement(this.fromEnd);
-    return {
-      clearance: field.clearance,
-      support: field.support,
-      startOwner: field.pieceOwner(start),
-    };
+    const { clearance, support } = field;
+    const startOwner = field.pieceOwner(start);
+    const cleared = this.clearedIn(field);
+    return cleared
+      ? { clearance, support, startOwner, cleared }
+      : { clearance, support, startOwner };
   }
 
   private owner(end: number): number {
@@ -702,16 +729,28 @@ export class TrackDrag {
       goal: this.goal,
       goalEnd: this.goal === null ? null : this.target,
       smartSkip: this.smartSkip,
-      blocked: this.field.describe(this.blocker),
+      blocked: this.blockedReason(),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
       noFit: smart?.noFit ?? null,
+      fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
     this.routeField = this.field;
     this.routeSmart = smart;
     return route;
+  }
+
+  private blockedReason(): TrackBlock | null {
+    const described = this.field.describe(this.blocker);
+    if (this.liftRefusal === null || described?.code !== TRACK_REASON.crossesPiece)
+      return described;
+    const placement = this.field.placementOf(this.blocker);
+    const held = placement === null ? null : this.liftRefusal(placement);
+    return held === null
+      ? described
+      : { ...held, subjects: [...held.subjects, ...described.subjects] };
   }
 
   view(solveMs: number): TrackDragView {
@@ -738,6 +777,7 @@ export class TrackDrag {
       solveMs,
       replaces: route.replaces.pieces.length,
       noFit: route.noFit,
+      fitMiss: route.fitMiss,
     };
     this.lastView = view;
     this.viewRevision = this.revised;

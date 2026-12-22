@@ -10,6 +10,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
   emptyFacts,
+  FACT_NEVER_PRODUCED,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -20,6 +21,7 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planCoverage } from "./plan-coverage.ts";
 import { planRecord } from "./plan-document.ts";
 
 class IssueBoxBackend implements ISceneBackend {
@@ -57,6 +59,7 @@ class IssueBoxBackend implements ISceneBackend {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -143,6 +146,83 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+function carrier(id: number, x: number, minY: number) {
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 5, slot: id, x, z: 320, name: null },
+    placeable: { id: "my-run.ldr", label: "my-run.ldr" },
+    box: { minX: x - 160, minY, minZ: 160, maxX: x + 160, maxY: minY + 24, maxZ: 480 },
+    shape: null,
+    carried: { outlines: [], bodyBox: null },
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 2400, depth: 1200 },
+    heightMm: 750,
+  });
+  const delta = new PlanDelta();
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance");
+  const flatOnTheTable = carrier(1, 320, 0);
+  const floating = carrier(2, 960, 24);
+  const viaductOnTheTable = carrier(3, 1600, 0);
+  writeFullRebuild(delta, [flatOnTheTable, floating, viaductOnTheTable], null);
+  plans.apply(delta);
+
+  const nothingReported = headroom();
+  plans.setRaisedTrack(new Map(), new Map([[viaductOnTheTable.id, 3]]));
+  const viaductReported = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+
+  expect({
+    nothingReported: nothingReported?.coverage,
+    viaductReported: viaductReported?.coverage,
+    measured: measured?.coverage,
+  }).toEqual({
+    nothingReported: { kind: "nothingToCheck" },
+    viaductReported: {
+      kind: "notChecked",
+      notChecked: { count: 3, text: "3 raised track pieces" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
+  });
+});
+
+it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const drawn = [0, 1, 2].map((i) => {
+    plans.activatePlan(null);
+    return plans.drawTable({ minX: i * 6400, minZ: 0, maxX: i * 6400 + 1280, maxZ: 640 }).planId;
+  });
+  plans.removePlan(drawn[1] ?? "");
+  plans.activatePlan(null);
+  plans.drawTable({ minX: 19_200, minZ: 0, maxX: 20_480, maxZ: 640 });
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual(["Plan 1", "Plan 3", "Plan 2"]);
 });
 
 const ONE_STUD = 20;
@@ -497,4 +577,52 @@ it("a table drawn in a reopened plan file whose tables skip a number takes a nam
     ?.footprint.tables.map((table) => table.name);
 
   expect(names).toEqual(["Table 1", "Table 3", "Table 2"]);
+});
+
+it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const facts = emptyFacts();
+  facts[FACT_NEVER_PRODUCED] = 2;
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      {
+        id: 1,
+        order: 1,
+        handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
+        placeable: { id: "ldraw:3001", label: "3001" },
+        box: { minX: 200, minY: 0, minZ: 100, maxX: 280, maxY: 24, maxZ: 140 },
+        shape: null,
+        carried: null,
+        facts,
+        meetings: NO_MEETINGS,
+      },
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const neverProduced = () =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "realElements")
+      .map((issue) => issue.message);
+
+  const before = neverProduced();
+  plans.describeElementsWith(() => ({
+    neverProduced: ["3001 in Glow In Dark Opaque ×1", "3001 in Chrome Gold ×1"],
+    explained: [],
+    unverifiable: [],
+  }));
+
+  expect({ before, after: neverProduced() }).toEqual({
+    before: ["3001 at stud 0, 0 uses 2 part and colour pairs that were never produced."],
+    after: [
+      "3001 at stud 0, 0 uses 2 part and colour pairs that were never produced: 3001 in Glow In Dark Opaque ×1; 3001 in Chrome Gold ×1.",
+    ],
+  });
 });

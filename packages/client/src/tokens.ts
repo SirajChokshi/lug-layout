@@ -3,11 +3,13 @@ import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
+import type { IPlanTrackHeights } from "./edit/plan-track-heights.ts";
 import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import type { ILibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
+import type { IAssemblyPlacer } from "./catalog/assembly-placer.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
 import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -27,9 +29,8 @@ import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
-import type { IStudClearance } from "./connect/stud-clearance.ts";
-import type { SparseFinder } from "./connect/sparse-finder.ts";
-import type { StudFinder } from "./connect/stud-finder.ts";
+import type { RestFaces } from "./connect/rest-faces.ts";
+import type { BodyIndex } from "./connect/body-index.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
@@ -51,6 +52,7 @@ import type { ILayerService } from "./layers/layer-service.ts";
 import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
 import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import type { ITrackNetwork } from "./layout/track-network.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -66,23 +68,19 @@ import type { IBomService } from "./bom/bom-service.ts";
 import type { IOwnedParts } from "./bom/owned-parts-service.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import type { IRunningGear } from "./running-gear/running-gear-editor.ts";
-import type { IImportScene } from "./scene/import-scene.ts";
-import type { IModelScene } from "./scene/model-scene.ts";
-import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
 import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
+import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
 import type { IShowcase } from "./showcase/showcase.ts";
 
-export const MODEL_SCENE: ServiceIdentifier<IModelScene> = Symbol.for("brr.client.ModelScene");
-export const TRACK_SCENE: ServiceIdentifier<ITrackScene> = Symbol.for("brr.client.TrackScene");
 export const EDITOR: ServiceIdentifier<IEditor> = Symbol.for("brr.client.Editor");
 export const WORLD_SESSION: ServiceIdentifier<IWorldSession> =
   Symbol.for("brr.client.WorldSession");
@@ -102,6 +100,9 @@ export const TRACK_PATH_SELECTION: ServiceIdentifier<ITrackPathSelection> = Symb
 export const EDITOR_CAMERA: ServiceIdentifier<IEditorCamera> =
   Symbol.for("brr.client.EditorCamera");
 export const SCALE_BAR: ServiceIdentifier<IScaleBar> = Symbol.for("brr.client.ScaleBar");
+export const PLAN_TRACK_HEIGHTS: ServiceIdentifier<IPlanTrackHeights> = Symbol.for(
+  "brr.client.PlanTrackHeights",
+);
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
 export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
@@ -135,6 +136,9 @@ export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
   Symbol.for("brr.client.OmrSetSearch");
 export const OMR_SET_PLACER: ServiceIdentifier<IOmrSetPlacer> =
   Symbol.for("brr.client.OmrSetPlacer");
+export const ASSEMBLY_PLACER: ServiceIdentifier<IAssemblyPlacer> = Symbol.for(
+  "brr.client.AssemblyPlacer",
+);
 export const PALETTE_DRAG: ServiceIdentifier<IPaletteDrag> = Symbol.for("brr.client.PaletteDrag");
 export const PALETTE_PREFETCH: ServiceIdentifier<IPalettePrefetch> = Symbol.for(
   "brr.client.PalettePrefetch",
@@ -165,6 +169,8 @@ export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symb
 export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
   "brr.client.LayoutKernelInstaller",
 );
+export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
+  Symbol.for("brr.client.TrackNetwork");
 export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
   "brr.client.ConnectorSnap",
 );
@@ -180,7 +186,6 @@ export const IMPORT_WORKER_POOL: ServiceIdentifier<IImportWorkerPool> = Symbol.f
 export const MODEL_IMPORTER: ServiceIdentifier<IModelImporter> = Symbol.for(
   "brr.client.ModelImporter",
 );
-export const IMPORT_SCENE: ServiceIdentifier<IImportScene> = Symbol.for("brr.client.ImportScene");
 export const SIM_CLIENT: ServiceIdentifier<ISimClient> = Symbol.for("brr.client.SimClient");
 export const SIM_WORKER_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.client.SimWorkerPort");
 export const PLAN_SERVICE: ServiceIdentifier<IPlanService> = Symbol.for("brr.client.PlanService");
@@ -277,21 +282,15 @@ export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",
 );
 export const SNAP_MATING: ServiceIdentifier<SnapMating> = Symbol.for("brr.client.SnapMating");
-export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
-  "brr.client.LatticeStudFinder",
-);
-export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
-  "brr.client.SparseConnectorFinder",
-);
+export const BODY_INDEX: ServiceIdentifier<BodyIndex> = Symbol.for("brr.client.BodyIndex");
+export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
 export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
   "brr.client.TrackEndFinder",
 );
 export const CONNECTION_SOLVER: ServiceIdentifier<ConnectionSolver> = Symbol.for(
   "brr.client.ConnectionSolver",
 );
-export const STUD_CLEARANCE: ServiceIdentifier<IStudClearance> = Symbol.for(
-  "brr.client.StudClearance",
-);
+export const HOLE_PINS: ServiceIdentifier<IHolePins> = Symbol.for("brr.client.HolePins");
 export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
   "brr.client.PlacementSearch",
 );

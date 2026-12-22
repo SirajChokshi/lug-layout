@@ -10,6 +10,9 @@ const POLICY: KernelPolicy = {
   kernel: ["brick-math", "brick-geom"],
   other: ["brick-tablegen", "brick-outcome"],
   allowed: ["libm", "brick-tablegen"],
+  app: ["brick-outcome"],
+  importer: ["brick-tablegen"],
+  partNumbers: [],
 };
 const WORKSPACE: PackageFacts = { workspace: true, procMacro: false };
 const REGISTRY: PackageFacts = { workspace: false, procMacro: false };
@@ -30,12 +33,14 @@ function violationsWith(
   geomDependencies: ReadonlyArray<string>,
   policy = POLICY,
   members = MEMBERS,
+  importerDependencies: ReadonlyArray<string> = [],
 ) {
   const trees = new Map<string, ReadonlyArray<string>>([
     ["brick-math", ["brick-math", "libm", "brick-tablegen"]],
     ["brick-geom", ["brick-geom", "brick-math", "libm", ...geomDependencies]],
   ]);
-  return kernelViolations(policy, { members, packages: PACKAGES, trees });
+  const importerTrees = new Map([["brick-tablegen", ["brick-tablegen", ...importerDependencies]]]);
+  return kernelViolations(policy, { members, packages: PACKAGES, trees, importerTrees });
 }
 
 describe("treePackages", () => {
@@ -88,6 +93,20 @@ describe("kernelViolations", () => {
       { kind: "classified-twice", crate: "brick-geom" },
       { kind: "missing", crate: "brick-sold", list: "kernel" },
       { kind: "missing", crate: "brick-trak", list: "other" },
+    ]);
+  });
+
+  it("refuses an importer whose build without default features reaches an app crate", () => {
+    expect(violationsWith([], POLICY, MEMBERS, ["brick-math", "brick-outcome"])).toEqual([
+      { kind: "importer-app", crate: "brick-tablegen", dependency: "brick-outcome" },
+    ]);
+  });
+
+  it("refuses exempting a kernel crate from the app-concept or part-number bans", () => {
+    const policy = { ...POLICY, app: ["brick-outcome", "brick-geom"], partNumbers: ["brick-math"] };
+    expect(violationsWith([], policy)).toEqual([
+      { kind: "kernel-exempt", crate: "brick-geom", list: "app" },
+      { kind: "kernel-exempt", crate: "brick-math", list: "partNumbers" },
     ]);
   });
 });

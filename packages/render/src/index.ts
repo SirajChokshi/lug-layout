@@ -1,18 +1,14 @@
 export type {
   EdgeMarker,
-  MarkerKind,
   BackendInfo,
   BufferMemory,
-  CapturedPicture,
   ChunkInstances,
   ChunkTier,
   FarModelPlacement,
   FrameStats,
-  GeometrySet,
   GhostGlyphs,
   GhostSideMarks,
   GhostSprite,
-  GhostTone,
   GhostVerdict,
   GraphicsApi,
   GroundRect,
@@ -28,15 +24,13 @@ export type {
   NoteArea,
   NotePath,
   NoteShapes,
+  EnvelopeShape,
   PartMeshUpdate,
   PaletteColors,
-  PaletteFinish,
   PaletteLevel,
   PartPalette,
   PlanOverlay,
-  PlanTableOverlay,
   RebaseEvent,
-  SceneBackendConfig,
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
@@ -47,7 +41,6 @@ export {
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
   finishIndexOf,
-  GHOST_PART_HIDDEN,
   GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -84,5 +77,12 @@ export {
   PLAN_POSE_Y,
   PLAN_POSE_Z,
 } from "./plan-scene.ts";
+export type { TrackLevelTone } from "./plan-track-levels.ts";
+export {
+  GROUND_CENTRELINE_SRGB,
+  srgbHex,
+  trackLevelTone,
+  trackRampFootTone,
+} from "./plan-track-levels.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, SHOWCASE_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";

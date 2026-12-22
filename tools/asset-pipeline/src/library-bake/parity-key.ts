@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const WASM_PARITY_KEY_MODULE = "tools/asset-pipeline/src/library-bake/parity-key.ts";
+const WASM_PARITY_KEY_MODULE = "tools/asset-pipeline/src/library-bake/parity-key.ts";
 
 export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   ".github/actions/pnpm-install",
@@ -32,6 +32,7 @@ export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   "tools/asset-pipeline/shadow-library.json",
   WASM_PARITY_KEY_MODULE,
   "tools/asset-pipeline/third-party-track.json",
+  "tools/cargo-reproducible.sh",
   "tools/e2e/package.json",
   "tools/e2e/src/library-bake-parity.ts",
   "tools/e2e/src/library-bake-rolling.ts",

@@ -14,18 +14,45 @@ import {
   type Node,
   Vector2,
 } from "three/webgpu";
-import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import { CUE_REFUSED_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import type { WorldBox } from "../scene-backend.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import {
+  PLAN_BLOCKER_CORE_RENDER_ORDER,
+  PLAN_BLOCKER_FILL_RENDER_ORDER,
+  PLAN_BLOCKER_HALO_RENDER_ORDER,
   PLAN_SELECTION_CORE_RENDER_ORDER,
   PLAN_SELECTION_FILL_RENDER_ORDER,
   PLAN_SELECTION_HALO_RENDER_ORDER,
 } from "./render-orders.ts";
 
-export const PLAN_SELECTION_FILL_OPACITY = 0.22;
-export const PLAN_SELECTION_HALO_HALF_PX = 2.5;
-export const PLAN_SELECTION_CORE_HALF_PX = 1.25;
+export interface PlanHighlightStyle {
+  readonly coreSrgb: number;
+  readonly haloSrgb: number;
+  readonly fillOrder: number;
+  readonly haloOrder: number;
+  readonly coreOrder: number;
+}
+
+export const PLAN_SELECTION_STYLE: PlanHighlightStyle = {
+  coreSrgb: CUE_SELECTION_SRGB,
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  fillOrder: PLAN_SELECTION_FILL_RENDER_ORDER,
+  haloOrder: PLAN_SELECTION_HALO_RENDER_ORDER,
+  coreOrder: PLAN_SELECTION_CORE_RENDER_ORDER,
+};
+
+export const PLAN_BLOCKER_STYLE: PlanHighlightStyle = {
+  coreSrgb: CUE_REFUSED_SRGB,
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  fillOrder: PLAN_BLOCKER_FILL_RENDER_ORDER,
+  haloOrder: PLAN_BLOCKER_HALO_RENDER_ORDER,
+  coreOrder: PLAN_BLOCKER_CORE_RENDER_ORDER,
+};
+
+const PLAN_SELECTION_FILL_OPACITY = 0.22;
+const PLAN_SELECTION_HALO_HALF_PX = 2.5;
+const PLAN_SELECTION_CORE_HALF_PX = 1.25;
 
 const VEC4 = 4;
 const INITIAL_BOXES = 16;
@@ -66,12 +93,12 @@ function overlayMaterial(opacity = 1): MeshBasicNodeMaterial {
   });
 }
 
-function fillMaterial(): MeshBasicNodeMaterial {
+function fillMaterial(srgb: number): MeshBasicNodeMaterial {
   const material = overlayMaterial(PLAN_SELECTION_FILL_OPACITY);
   const corner = positionGeometry.xz;
   const box = attribute(FILL_BOX, "vec4");
   material.positionNode = vec3(mix(box.x, box.z, corner.x), 0, mix(box.y, box.w, corner.y));
-  material.colorNode = linearRgb(CUE_SELECTION_SRGB);
+  material.colorNode = linearRgb(srgb);
   return material;
 }
 
@@ -113,21 +140,9 @@ export class PlanSelection {
   private capacity = INITIAL_BOXES;
   private rects = instanced(INITIAL_BOXES * VEC4);
   private edges = instanced(INITIAL_BOXES * EDGES_PER_BOX * VEC4);
-  private readonly fill = overlayMesh(
-    quads(FILL_BOX, this.rects),
-    fillMaterial(),
-    PLAN_SELECTION_FILL_RENDER_ORDER,
-  );
-  private readonly halo = overlayMesh(
-    quads(EDGE, this.edges),
-    strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, CUE_SELECTION_HALO_SRGB, this.lduPerPx.x),
-    PLAN_SELECTION_HALO_RENDER_ORDER,
-  );
-  private readonly core = overlayMesh(
-    this.halo.geometry,
-    strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, CUE_SELECTION_SRGB, this.lduPerPx.x),
-    PLAN_SELECTION_CORE_RENDER_ORDER,
-  );
+  private readonly fill: OverlayMesh;
+  private readonly halo: OverlayMesh;
+  private readonly core: OverlayMesh;
   private boxes: ReadonlyArray<WorldBox> = [];
   private stale = false;
   private anchorX = 0;
@@ -136,7 +151,22 @@ export class PlanSelection {
   private renderOriginX = 0;
   private renderOriginZ = 0;
 
-  constructor() {
+  constructor(style: PlanHighlightStyle) {
+    this.fill = overlayMesh(
+      quads(FILL_BOX, this.rects),
+      fillMaterial(style.coreSrgb),
+      style.fillOrder,
+    );
+    this.halo = overlayMesh(
+      quads(EDGE, this.edges),
+      strokeMaterial(PLAN_SELECTION_HALO_HALF_PX, style.haloSrgb, this.lduPerPx.x),
+      style.haloOrder,
+    );
+    this.core = overlayMesh(
+      this.halo.geometry,
+      strokeMaterial(PLAN_SELECTION_CORE_HALF_PX, style.coreSrgb, this.lduPerPx.x),
+      style.coreOrder,
+    );
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
     this.group.add(this.fill, this.halo, this.core);

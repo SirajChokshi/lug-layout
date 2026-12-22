@@ -6,7 +6,7 @@ import { EDITOR, RAIL_YARD, TRAIN_PLAY } from "../tokens.ts";
 import type { IRailYard } from "./rail-yard.ts";
 import { SWITCH_LEG_POINT_FLOATS, type RailTrack, type SwitchLegs } from "./rail-track.ts";
 
-export interface SwitchRouteLegView {
+interface SwitchRouteLegView {
   readonly switchIndex: number;
   readonly leg: number;
   readonly first: number;

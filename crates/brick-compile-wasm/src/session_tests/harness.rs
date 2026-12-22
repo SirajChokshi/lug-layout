@@ -74,6 +74,7 @@ pub struct Face {
     pub slide: u8,
     pub group: String,
     pub sections: Vec<(u8, f64, f64)>,
+    pub piece: u16,
 }
 
 pub fn words(values: &[u32]) -> Vec<u8> {
@@ -91,6 +92,7 @@ pub fn face_segments(instance_parts: &[u32], parts: &[Vec<Face>]) -> Vec<(&'stat
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut groups: Vec<&str> = Vec::new();
     let (mut codes, mut sizes, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pieces: Vec<u8> = Vec::new();
     for part in parts {
         for face in part {
             sixteenths.extend(face.origin.iter().flat_map(|value| value.to_le_bytes()));
@@ -99,6 +101,7 @@ pub fn face_segments(instance_parts: &[u32], parts: &[Vec<Face>]) -> Vec<(&'stat
             caps.push(face.caps);
             slides.push(face.slide);
             groups.push(face.group.as_str());
+            pieces.extend(face.piece.to_le_bytes());
             for &(code, size, length) in &face.sections {
                 codes.push(code);
                 sizes.extend(size.to_le_bytes());
@@ -124,6 +127,7 @@ pub fn face_segments(instance_parts: &[u32], parts: &[Vec<Face>]) -> Vec<(&'stat
         (wire::face_segment::SECTION_CODES, codes),
         (wire::face_segment::SECTION_SIZES, sizes),
         (wire::face_segment::SECTION_LENGTHS, lengths),
+        (wire::face_segment::PIECES, pieces),
     ]
 }
 

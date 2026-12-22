@@ -7,6 +7,3 @@ type ReadonlyTable<T> = { readonly [K in keyof T]: ReadonlyTable<T[K]> };
 const table = { ...brickMath, ...brickConnect, ...wire };
 
 export const COMPILER_WIRE: ReadonlyTable<typeof table> = table;
-
-export type FaceSegmentField = keyof typeof table.faceSegment;
-export type CompilerBlobName = keyof typeof table.blob;
