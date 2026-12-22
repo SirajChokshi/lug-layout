@@ -47,6 +47,10 @@ interface FitCase {
   readonly models: ReadonlyArray<LduRect>;
   readonly obstacles?: ReadonlyArray<LduRect>;
   readonly rooms?: ReadonlyArray<LduRect>;
+  readonly otherPlan?: {
+    readonly tables: ReadonlyArray<TableTop>;
+    readonly rooms: ReadonlyArray<LduRect>;
+  };
   readonly fitted: LduRect | null;
 }
 
@@ -133,6 +137,26 @@ const CASES: ReadonlyArray<FitCase> = [
     fitted: rect(0, 0, 400, 320),
   },
   {
+    name: "the table reaches into an adjoining room as far as the rooms' union goes",
+    tables: [table(1, rect(-320, -320, 0, 320))],
+    models: [rect(-320, -320, 320, 320)],
+    rooms: [rect(-640, -320, 0, 320), rect(0, -320, 640, 200)],
+    fitted: rect(-320, -320, 320, 200),
+  },
+  {
+    name: "a neighbour at the corner stops only one edge",
+    tables: [table(1, rect(-640, -640, 160, 160)), table(2, rect(160, 160, 640, 640))],
+    models: [rect(-320, -320, 320, 320)],
+    fitted: rect(-320, -320, 160, 320),
+  },
+  {
+    name: "another plan's room walls don't hold this table",
+    tables: [table(1, rect(0, 0, 320, 320))],
+    models: [rect(0, 0, 400, 320)],
+    otherPlan: { tables: [table(2, rect(2000, 2000, 2480, 2320))], rooms: [rect(0, 0, 320, 320)] },
+    fitted: rect(0, 0, 480, 320),
+  },
+  {
     name: "a library table gives none",
     tables: [table(1, rect(0, 0, 1280, 960), 1)],
     models: [rect(100, 100, 300, 300)],
@@ -153,11 +177,13 @@ const CASES: ReadonlyArray<FitCase> = [
 ];
 
 describe("tablesAroundTheirModels", () => {
-  it.each(CASES)("$name", ({ tables, models, obstacles, rooms, fitted }) => {
+  it.each(CASES)("$name", ({ tables, models, obstacles, rooms, otherPlan, fitted }) => {
     const [first] = tables;
     if (!first) throw new Error("a case needs a table");
-    const floor = { tables, obstacles: obstacles ?? [], rooms: rooms ?? [] };
-    const reversed = { ...floor, tables: tables.toReversed() };
+    const others = otherPlan ? [{ ...otherPlan, obstacles: [] }] : [];
+    const plan = { tables, obstacles: obstacles ?? [], rooms: rooms ?? [] };
+    const floor = [plan, ...others];
+    const reversed = [{ ...plan, tables: tables.toReversed() }, ...others];
     expect(tablesAroundTheirModels(placements(models), floor).get(first.id)).toEqual(fitted);
     expect(tablesAroundTheirModels(placements(models), reversed).get(first.id)).toEqual(fitted);
   });

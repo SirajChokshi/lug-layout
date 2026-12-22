@@ -1359,15 +1359,12 @@ export class PlanService implements IPlanService {
   fittedTable(planId: string, tableId: string): LduRect | null {
     if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
     if (this.fits?.changes !== this.changes) {
-      const regions = this.tableRegions();
-      const floor = {
-        tables: regions.flatMap((region) => region.tables),
-        obstacles: regions.flatMap((region) => tableBlocks(region.region)),
-        rooms: regions.flatMap((region) =>
-          region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
-        ),
-      };
-      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, floor) };
+      const plans = this.tableRegions().map((region) => ({
+        tables: region.tables,
+        obstacles: tableBlocks(region.region),
+        rooms: region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
+      }));
+      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, plans) };
     }
     return this.fits.fitted.get(tableId) ?? null;
   }

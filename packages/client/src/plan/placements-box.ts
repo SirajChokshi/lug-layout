@@ -60,20 +60,55 @@ function spansMeet(aMin: number, aMax: number, bMin: number, bMax: number): bool
   return aMin < bMax && bMin < aMax;
 }
 
-function stoppedAt(fitted: LduRect, surface: LduRect, blocks: ReadonlyArray<LduRect>): LduRect {
+function stoppedAt(
+  fitted: LduRect,
+  held: LduRect,
+  surface: LduRect,
+  blocks: ReadonlyArray<LduRect>,
+): LduRect {
   let minX = fitted.minX;
   let minZ = fitted.minZ;
   let maxX = fitted.maxX;
   let maxZ = fitted.maxZ;
+  const corners: LduRect[] = [];
   for (const block of blocks) {
-    const acrossX = spansMeet(block.minZ, block.maxZ, fitted.minZ, fitted.maxZ);
-    const acrossZ = spansMeet(block.minX, block.maxX, fitted.minX, fitted.maxX);
-    if (acrossX && block.minX >= surface.maxX) maxX = Math.min(maxX, block.minX);
-    if (acrossX && block.maxX <= surface.minX) minX = Math.max(minX, block.maxX);
-    if (acrossZ && block.minZ >= surface.maxZ) maxZ = Math.min(maxZ, block.minZ);
-    if (acrossZ && block.maxZ <= surface.minZ) minZ = Math.max(minZ, block.maxZ);
+    if (sharedArea(block, fitted) === 0) continue;
+    const besideX = spansMeet(block.minZ, block.maxZ, surface.minZ, surface.maxZ);
+    const besideZ = spansMeet(block.minX, block.maxX, surface.minX, surface.maxX);
+    if (besideX && block.minX >= surface.maxX) maxX = Math.min(maxX, block.minX);
+    else if (besideX && block.maxX <= surface.minX) minX = Math.max(minX, block.maxX);
+    else if (besideZ && block.minZ >= surface.maxZ) maxZ = Math.min(maxZ, block.minZ);
+    else if (besideZ && block.maxZ <= surface.minZ) minZ = Math.max(minZ, block.maxZ);
+    else if (!besideX && !besideZ) corners.push(block);
   }
-  return { minX, minZ, maxX, maxZ };
+  const sided = { minX, minZ, maxX, maxZ };
+  let stopped = sided;
+  for (const corner of corners) {
+    if (sharedArea(corner, stopped) === 0) continue;
+    const alongX =
+      corner.minX >= surface.maxX
+        ? { ...sided, maxX: Math.min(sided.maxX, corner.minX) }
+        : { ...sided, minX: Math.max(sided.minX, corner.maxX) };
+    const alongZ =
+      corner.minZ >= surface.maxZ
+        ? { ...sided, maxZ: Math.min(sided.maxZ, corner.minZ) }
+        : { ...sided, minZ: Math.max(sided.minZ, corner.maxZ) };
+    const keptX = sharedArea(alongX, held);
+    const keptZ = sharedArea(alongZ, held);
+    const takeX = keptX > keptZ || (keptX === keptZ && areaOf(alongX) >= areaOf(alongZ));
+    stopped = takeX
+      ? {
+          ...stopped,
+          minX: Math.max(stopped.minX, alongX.minX),
+          maxX: Math.min(stopped.maxX, alongX.maxX),
+        }
+      : {
+          ...stopped,
+          minZ: Math.max(stopped.minZ, alongZ.minZ),
+          maxZ: Math.min(stopped.maxZ, alongZ.maxZ),
+        };
+  }
+  return stopped;
 }
 
 function clearOf(
@@ -116,24 +151,48 @@ function covered(box: LduRect, rooms: ReadonlyArray<LduRect>): boolean {
   return true;
 }
 
-function insideRooms(fitted: LduRect, surface: LduRect, rooms: ReadonlyArray<LduRect>): LduRect {
+function edgesWithin(min: number, max: number, edges: ReadonlyArray<number>): number[] {
+  return [...new Set([min, max, ...edges.filter((edge) => edge > min && edge < max)])].toSorted(
+    (a, b) => a - b,
+  );
+}
+
+function insideRooms(
+  fitted: LduRect,
+  held: LduRect,
+  surface: LduRect,
+  rooms: ReadonlyArray<LduRect>,
+): LduRect | null {
   if (rooms.length === 0 || covered(fitted, rooms)) return fitted;
-  let room: LduRect | null = null;
-  let most = 0;
-  for (const candidate of rooms) {
-    const shared = sharedArea(candidate, surface);
-    if (shared > most) {
-      room = candidate;
-      most = shared;
+  if (!rooms.some((room) => sharedArea(room, surface) > 0)) return fitted;
+  const xs = edgesWithin(
+    fitted.minX,
+    fitted.maxX,
+    rooms.flatMap((r) => [r.minX, r.maxX]),
+  );
+  const zs = edgesWithin(
+    fitted.minZ,
+    fitted.maxZ,
+    rooms.flatMap((r) => [r.minZ, r.maxZ]),
+  );
+  let best: LduRect | null = null;
+  for (let a = 0; a < xs.length; a++) {
+    for (let b = a + 1; b < xs.length; b++) {
+      for (let c = 0; c < zs.length; c++) {
+        for (let d = c + 1; d < zs.length; d++) {
+          const box = { minX: xs[a] ?? 0, maxX: xs[b] ?? 0, minZ: zs[c] ?? 0, maxZ: zs[d] ?? 0 };
+          if (sharedArea(box, surface) === 0 || !covered(box, rooms)) continue;
+          if (best === null) {
+            best = box;
+            continue;
+          }
+          const kept = sharedArea(box, held) - sharedArea(best, held);
+          if (kept > 0 || (kept === 0 && areaOf(box) > areaOf(best))) best = box;
+        }
+      }
     }
   }
-  if (room === null) return fitted;
-  return {
-    minX: Math.max(fitted.minX, room.minX),
-    minZ: Math.max(fitted.minZ, room.minZ),
-    maxX: Math.min(fitted.maxX, room.maxX),
-    maxZ: Math.min(fitted.maxZ, room.maxZ),
-  };
+  return best;
 }
 
 function tableAroundItsModels(
@@ -145,9 +204,11 @@ function tableAroundItsModels(
   const { surface } = table;
   const blocks = [
     ...floor.tables.filter((other) => other.id !== table.id).map((other) => other.surface),
-    ...floor.obstacles,
+    ...floor.obstaclesOf(table.id),
   ];
-  let fitted = stoppedAt(insideRooms(guideGridAround(held), surface, floor.rooms), surface, blocks);
+  const inRooms = insideRooms(guideGridAround(held), held, surface, floor.roomsOf(table.id));
+  if (inRooms === null) return null;
+  let fitted = stoppedAt(inRooms, held, surface, blocks);
   for (const block of blocks) {
     const cleared = clearOf(fitted, held, surface, block);
     if (cleared === null) return null;
@@ -162,17 +223,29 @@ function tableAroundItsModels(
     : fitted;
 }
 
-export interface FitFloor {
+export interface FitPlan {
   readonly tables: ReadonlyArray<TableTop>;
   readonly obstacles: ReadonlyArray<LduRect>;
   readonly rooms: ReadonlyArray<LduRect>;
 }
 
+interface FitFloor {
+  readonly tables: ReadonlyArray<TableTop>;
+  obstaclesOf(tableId: string): ReadonlyArray<LduRect>;
+  roomsOf(tableId: string): ReadonlyArray<LduRect>;
+}
+
 export function tablesAroundTheirModels(
   view: PlanPlacementsView,
-  floor: FitFloor,
+  plans: ReadonlyArray<FitPlan>,
 ): ReadonlyMap<string, LduRect | null> {
-  const { tables } = floor;
+  const tables = plans.flatMap((plan) => plan.tables);
+  const planOf = new Map(plans.flatMap((plan) => plan.tables.map((table) => [table.id, plan])));
+  const floor: FitFloor = {
+    tables,
+    obstaclesOf: (id) => planOf.get(id)?.obstacles ?? [],
+    roomsOf: (id) => planOf.get(id)?.rooms ?? [],
+  };
   const held = heldByTable(view, tables);
   return new Map(
     tables.map((table) => [table.id, tableAroundItsModels(table, held.get(table.id), floor)]),
