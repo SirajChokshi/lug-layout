@@ -599,6 +599,10 @@ const CLI_LIBRARY = "crates/brick-compile-cli";
 const LAYOUT_MODULE = "crates/brick-compile-cli/src/layout_inputs.rs";
 const SETUP_OR_CACHE =
   /uses: (?:\.\/\.github\/actions\/(?:pnpm-install|ldraw-inputs)|actions\/cache\/|dtolnay\/rust-toolchain|Swatinem\/rust-cache)/u;
+const SAFETY_BUILDS = [
+  "cargo build --release --quiet -p brick-compile-cli --bin shadow-patches --bin library-connectors --bin track-geometry --bin model-glyphs",
+  ENGINE_BUILD_COMMAND,
+];
 const ROOT_IDENTIFIERS: Readonly<Record<string, string>> = {
   REPO_ROOT: ".",
   repoRoot: ".",
@@ -912,9 +916,30 @@ describe.each(LIBRARY_PASSES)("the $name pass", (pass) => {
           conditionOf(step) !== passGate(pass) &&
           !SETUP_OR_CACHE.test(step) &&
           commandOf(step) !== `cat .cache/${pass.name}-pass/pass.txt` &&
+          !SAFETY_BUILDS.includes(commandOf(step)) &&
           !step.includes("name: Record main's pass"),
       );
     expect(unexplained).toEqual([]);
+  });
+
+  it("still builds what it compiles from the layout crates when it reuses main's pass", () => {
+    const steps = libraryJobSteps();
+    const branchPush = workflowEnvExpression("BRANCH_PUSH");
+    const github = { "github.event_name": "pull_request", "github.ref": "refs/pull/1/merge" };
+    const context = {
+      ...github,
+      "env.BRANCH_PUSH": String(evaluateExpression(branchPush, github)),
+      "steps.inputs.outputs.changed": "true",
+      [`steps.${pass.name}-pass.outputs.cache-hit`]: "true",
+    };
+    const built = steps.filter((step) => {
+      const condition = conditionOf(step);
+      return condition !== null && isTruthy(evaluateExpression(condition, context));
+    });
+    const commands = built.map(commandOf);
+    expect(commands.filter((command) => command.includes("--bin model-glyphs"))).toHaveLength(1);
+    expect(commands.includes(ENGINE_BUILD_COMMAND)).toBe(pass.name === "glyph-parity");
+    expect(commands.filter((command) => pass.commands.includes(command))).toEqual([]);
   });
 
   it("records main's pass only on main, after every check it gates", () => {

@@ -381,15 +381,21 @@ jobs:
       - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.glyph-parity-pass.outputs.cache-hit == 'true' }}
         name: Reuse main's pass of the plan glyph parity bake, whose inputs are byte-identical to this run's
         run: cat .cache/glyph-parity-pass/pass.txt
-      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true' || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
           targets: wasm32-wasip1, wasm32-unknown-unknown
-      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true' || steps.glyph-parity-pass.outputs.cache-hit != 'true') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && (steps.library-connectors-pass.outputs.cache-hit == 'true' || steps.glyph-parity-pass.outputs.cache-hit == 'true') }}
+        name: Build the checks' native commands, whose keys leave out the layout crates they also compile
+        run: cargo build --release --quiet -p brick-compile-cli --bin shadow-patches --bin library-connectors --bin track-geometry --bin model-glyphs
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.glyph-parity-pass.outputs.cache-hit == 'true' }}
+        name: Build the shipped WASM modules the plan glyph parity bake builds
+        run: pnpm --filter @brr/engine-wasm build
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.library-connectors-pass.outputs.cache-hit != 'true') }}
         id: catalog-cache
         uses: actions/cache/restore@v4
