@@ -386,8 +386,7 @@ it("takes a world's picture scene only when its picture is drawn, not on every s
   expect(await on.editor.newWorld("Garden")).toBe(true);
   const garden = await saved(on, "Garden");
   await on.editor.worldPicture(garden.id);
-  if (!(on.editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-  const snapshots = vi.spyOn(on.editor, "pictureMembers");
+  const snapshots = vi.spyOn(Editor.prototype, "pictureMembers");
   await place(on, "ldraw:3811@2", 0, 0);
   await saved(on, "Garden");
   await place(on, "ldraw:3811@2", 640, 0);
