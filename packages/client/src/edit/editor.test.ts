@@ -45729,6 +45729,35 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   editor.dragMove(tableEnd[0], tableEnd[1]);
   editor.dragEnd(tableEnd[0], tableEnd[1], 0);
   const tableSwapped = tableSurface();
+  editor.undo(0);
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Club board",
+    widthMm: 1280,
+    depthMm: 640,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 2,
+  });
+  if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+  pressKey(input, "p");
+  await settle("orbit", 120_000);
+  editor.armTableType(added.value);
+  const stamp = (): void => {
+    editor.dragStart(spot[0], spot[1]);
+    editor.dragEnd(spot[0], spot[1], 0);
+  };
+  input.hover(spot[0], spot[1]);
+  stamp();
+  const stamped = tableSurface();
+  editor.undo(0);
+  editor.armTableType(added.value);
+  input.hover(spot[0], spot[1]);
+  pressKey(input, "p");
+  await settle("plan", 130_000);
+  stamp();
+  const stampedAfterSwap = tableSurface();
+  editor.armTableType(null);
   editor.setTableTool(false);
 
   expect(beforeRestore).not.toEqual(liveAfterRestore);
@@ -45737,6 +45766,8 @@ it("keeps a user's own held model on the same spot when P swaps 3D and the plan 
   expect(tableStarted).toBe(true);
   expect(tableDrawn).toHaveLength(1);
   expect(tableSwapped).toEqual(tableDrawn);
+  expect(stamped).toHaveLength(1);
+  expect(stampedAfterSwap).toEqual(stamped);
   expect(camera.snapshot().mode).toBe("plan");
   expect(held.pose).not.toBeNull();
   expect(inPlan).toEqual(held);
