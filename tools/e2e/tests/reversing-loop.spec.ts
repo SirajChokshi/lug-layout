@@ -126,7 +126,7 @@ function ruled(rows: ReadonlyArray<PlanRow>, rule: string): ReadonlyArray<PlanRo
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
+  await page.locator('section[aria-label="Plan issues"]').scrollIntoViewIfNeeded();
   await page
     .locator(".plan-panel")
     .screenshot({ path: test.info().outputPath(`${name}-rows.png`) });
@@ -176,7 +176,9 @@ const SECOND_TABLE_TO = { x: 6240, z: 1280 } as const;
 const SECOND_PLACED_AT = { x: 4160, z: 0 } as const;
 
 function reversingRow(page: Page) {
-  return page.locator('.plan-checks > li[data-check="trackReversing"] .plan-issues > li');
+  return page.locator(
+    '.plan-panel .plan-checks > li[data-check="trackReversing"] .plan-issues > li',
+  );
 }
 
 async function reversingSeverities(editor: EditorPage): Promise<ReadonlyArray<string>> {
@@ -204,7 +206,7 @@ test("my own balloon loop marked as isolated is a warning, so with its stem's en
   await reversingRow(page).locator('[data-action="mark-loop-isolated"]').click();
   await page
     .locator(
-      '.plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-dead-end"]',
+      '.plan-panel .plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-dead-end"]',
     )
     .click();
   await editor.saved();

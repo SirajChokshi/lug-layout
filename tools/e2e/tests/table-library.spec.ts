@@ -43,10 +43,12 @@ const FOLDING_CURSORS: ReadonlyArray<LatticePoint> = [
 const HUT_ON_TABLE_ONE: LatticePoint = { x: 1600, z: 800 };
 
 async function addTableType(page: Page, fields: Readonly<Record<string, string>>): Promise<void> {
+  await page.locator('[data-action="new-table-type"]').click();
   for (const [key, value] of Object.entries(fields)) {
     await page.locator(`input[name="new-table-type-${key}"]`).fill(value);
   }
   await page.locator('[data-action="add-table-type"]').click();
+  await expect(page.locator(".table-type-new")).toHaveCount(0);
 }
 
 async function placeType(page: Page, typeId: number): Promise<void> {

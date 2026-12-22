@@ -46,7 +46,13 @@ function namedField(name: string): HTMLInputElement {
   return input;
 }
 
+function openNewTableType(): void {
+  const opener = screen.queryByRole("button", { name: "New table type…" });
+  if (opener) fireEvent.click(opener);
+}
+
 function addTableType(values: Readonly<Record<string, string>>): void {
+  openNewTableType();
   for (const [key, value] of Object.entries(values)) {
     fireEvent.change(namedField(`new-table-type-${key}`), { target: { value } });
   }
@@ -227,6 +233,7 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
     ok: ruleKinds("ok"),
     nothingToCheck: ruleKinds("nothingToCheck").length,
     listed: { open: notMade.open, rows: notMadeRows.length },
+    folded: quietFold(),
     applying: notMadeRows
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
@@ -235,11 +242,29 @@ it("reads a plan with only a table as nothing to fix but waiting on each check n
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
     listed: { open: true, rows: UNCHECKED_PLAN_RULES.length },
+    folded: {
+      open: false,
+      summary: `1 check passes · ${rules.length - 1} have nothing to check`,
+      listedOutside: [],
+    },
     applying: [
       "not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set.",
     ],
   });
 });
+
+function quietFold() {
+  const fold = document.querySelector("details.plan-quiet");
+  if (!(fold instanceof HTMLDetailsElement)) throw new Error("no fold of passing checks");
+  return {
+    open: fold.open,
+    summary: fold.querySelector(":scope > summary")?.textContent,
+    listedOutside: Array.from(
+      document.querySelectorAll(".plan-section > .plan-checks > li[data-check]"),
+      (row) => row.getAttribute("data-check"),
+    ),
+  };
+}
 
 function withPlacementsLeftToMeasure(plans: IPlanService, unmeasured: number): IPlanService {
   return new Proxy(plans, {
@@ -398,19 +423,20 @@ it("names each table, table type, obstacle and aisle's group after its own headi
   plans.addVenueItem(planId, "aisles", { name: "Crew", rect, side: "crew" });
   renderPanel(container);
   addTableType({ name: "Club 6ft", widthMm: "1830", depthMm: "760" });
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Club 6ft" })).getByRole("button", { name: "Edit…" }),
+  );
 
   expect({
     secondTableWidth: inGroup("2 · Table 2", "spinbutton", "Width in studs"),
     pillarKind: inGroup("Pillar", "combobox", "Kind"),
     crewSide: inGroup("Crew", "combobox", "Side"),
     clubTableOwned: inGroup("Club 6ft", "spinbutton", "Owned"),
-    openPlanFile: inGroup("Plan files", "button", "Open plan file"),
   }).toEqual({
     secondTableWidth: true,
     pillarKind: true,
     crewSide: true,
     clubTableOwned: true,
-    openPlanFile: true,
   });
 });
 
@@ -587,8 +613,6 @@ it("puts the plan's checks right after its name, room fields and actions, ahead 
     "Obstacles",
     "Aisles",
     "Print sheets",
-    "Save plan file",
-    "Open plan file",
   ]);
 });
 

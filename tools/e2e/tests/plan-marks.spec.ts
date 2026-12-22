@@ -44,13 +44,13 @@ function tally(rows: ReadonlyArray<PlanRow>, rule: string): string {
 function endRow(page: Page, mark: "continues" | "dead-end") {
   return page
     .locator(
-      `.plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-${mark}"]`,
+      `.plan-panel .plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-${mark}"]`,
     )
     .first();
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
+  await page.locator('section[aria-label="Plan issues"]').scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
@@ -154,7 +154,7 @@ test("my MILS corner module across the corner of an L of two butted tables stand
   await page.locator('.plan-joints [data-joint="1-2"] input').check();
   await editor.saved();
   const oneTop = await seamRows();
-  const seamCheck = page.locator('.plan-checks > li[data-check="seam"]');
+  const seamCheck = page.locator('.plan-panel .plan-checks > li[data-check="seam"]');
   const seamErrors = await seamCheck.getAttribute("data-check-errors");
   await shot(page, "corner-one-top");
   await editor.undo();

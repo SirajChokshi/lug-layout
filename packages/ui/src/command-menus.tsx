@@ -1,6 +1,7 @@
 import {
   commandEnabled,
   commandSpec,
+  type EditorSnapshot,
   type IEditor,
   type IInputController,
   type PlaySnapshot,
@@ -11,9 +12,20 @@ import { Menu } from "./menu.tsx";
 
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["new-world", "open-world", "show-starters"],
-  ["import-model", "import-layout", "import-bluebrick", "add-to-world", "import-world"],
-  ["export-world", "save-picture", "save-picture-2x"],
+  [
+    "import-model",
+    "import-layout",
+    "import-bluebrick",
+    "add-to-world",
+    "import-world",
+    "open-plan",
+  ],
+  ["export-world", "save-plan", "save-picture", "save-picture-2x"],
 ];
+
+function offered(id: RunnableCommandId, snapshot: EditorSnapshot): boolean {
+  return id !== "save-plan" || snapshot.activePlan !== null;
+}
 
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["undo", "redo"],
@@ -44,14 +56,16 @@ function CommandMenu({
       label={label}
       items={() =>
         groups.flatMap((ids, group) =>
-          ids.map((id, index) => ({
-            action: id,
-            label: commandSpec(id).title,
-            shortcut: shortcutText(id),
-            separatorBefore: group > 0 && index === 0,
-            disabled: !commandEnabled(id, editor.snapshot(), play),
-            onSelect: () => input.run(id, performance.now()),
-          })),
+          ids
+            .filter((id) => offered(id, editor.snapshot()))
+            .map((id, index) => ({
+              action: id,
+              label: commandSpec(id).title,
+              shortcut: shortcutText(id),
+              separatorBefore: group > 0 && index === 0,
+              disabled: !commandEnabled(id, editor.snapshot(), play),
+              onSelect: () => input.run(id, performance.now()),
+            })),
         )
       }
     />
