@@ -484,7 +484,7 @@ function FillTablesButton({
 
 const FIT_TABLE_HINT = "Sizes this table round the models on it, on the 8-stud grid";
 const FIT_TABLE_OFF =
-  "Off: this table already fits the models standing mostly on it, or none stands on it";
+  "Off: this table already fits the models standing mostly on it, none stands on it, or fitting it would run into a table, obstacle, aisle or wall beside it";
 
 const TableRow = memo(function TableRow({
   planId,
