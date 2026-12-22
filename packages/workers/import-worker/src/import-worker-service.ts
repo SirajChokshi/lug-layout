@@ -226,12 +226,13 @@ export class ImportWorkerService implements IImportWorkerService {
     );
     const files = new PartFileCount(onProgress);
     this.files = files;
+    mirror.countFilesIn(files);
     try {
       switch (input.kind) {
         case "ldraw":
-          return await engine.importText(input.job, onPlaced, [], files);
+          return await engine.importText(input.job, onPlaced);
         case "studio":
-          return await importStudioFile(engine, compiler, mirror, input, onPlaced, files);
+          return await importStudioFile(engine, compiler, mirror, input, onPlaced);
         default: {
           const unhandled: never = input;
           throw new Error(`unhandled import input ${JSON.stringify(unhandled)}`);
@@ -239,6 +240,7 @@ export class ImportWorkerService implements IImportWorkerService {
       }
     } finally {
       if (this.files === files) this.files = UNCOUNTED_FILES;
+      mirror.countFilesIn(UNCOUNTED_FILES);
     }
   }
 }

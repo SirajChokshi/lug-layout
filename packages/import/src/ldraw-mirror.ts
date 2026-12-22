@@ -47,6 +47,7 @@ export class LdrawMirror {
   private found = 0;
   private notFound = 0;
   private bytes = 0;
+  private files: PartFileCount = UNCOUNTED_FILES;
   readonly baseUrl: string;
 
   constructor(
@@ -65,8 +66,21 @@ export class LdrawMirror {
     return `${this.baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`;
   }
 
+  countFilesIn(files: PartFileCount): void {
+    this.files = files;
+  }
+
   async file(path: string): Promise<string | undefined> {
     if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
+    this.files.asked(1);
+    try {
+      return await this.fetched(path);
+    } finally {
+      this.files.settled();
+    }
+  }
+
+  private async fetched(path: string): Promise<string | undefined> {
     const url = this.url(path);
     this.requests++;
     const response = await this.fetchUrl(url).catch((error: unknown) => {
@@ -99,11 +113,8 @@ export class LdrawMirror {
     return listed.files.has(path);
   }
 
-  async probe(
-    paths: ReadonlyArray<string>,
-    concurrency: number,
-    progress: PartFileCount = UNCOUNTED_FILES,
-  ): Promise<Probe> {
+  async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
+    const progress = this.files;
     const groups = new Map<string, string[]>();
     for (const path of paths) {
       const key = referenceOf(path);
@@ -118,7 +129,10 @@ export class LdrawMirror {
     const worker = async (): Promise<void> => {
       for (let group = queue.shift(); group; group = queue.shift()) {
         for (const path of group) {
-          const text = await this.file(path);
+          const text =
+            this.listing !== null && !(await this.lists(this.listing, path))
+              ? undefined
+              : await this.fetched(path);
           if (text === undefined) {
             absent.push(path);
             continue;

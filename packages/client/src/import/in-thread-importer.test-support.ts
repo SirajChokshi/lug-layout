@@ -10,7 +10,6 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
-  IGNORE_PLACEMENT,
   PartFileCount,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -661,43 +660,40 @@ export class InThreadModelImporter implements IModelImporter {
   ): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
+    const mirror = new LdrawMirror(
+      context.source,
+      listing === null ? this.mirror : listing.mirror(this.mirror),
+      undefined,
+      listing,
+    );
+    mirror.countFilesIn(new PartFileCount(onProgress));
     const engine = new ModelImportEngine(
       await this.compiler(),
-      new LdrawMirror(
-        context.source,
-        listing === null ? this.mirror : listing.mirror(this.mirror),
-        undefined,
-        listing,
-      ),
+      mirror,
       this.connectorsFor(fileName, context),
       null,
       () => 0,
       [],
       null,
     );
-    const result = await engine.importText(
-      {
-        fileName,
-        text,
-        lod,
-        source: context.source,
-        studPrimitives: context.studPrimitiveNames,
-        unofficialAllowlist: context.unofficialAllowlist,
-        primitives: context.primitives,
-        sectionVocabulary: context.sectionVocabulary.vocabulary,
-        cavityProbe: context.cavityProbe,
-        bundlePartIds: context.partIds,
-        ldconfigCodes: context.ldconfigCodes,
-        colors: context.compilerColors,
-        tableDepthLdu: context.tableDepthLdu,
-        vehicles: context.vehicles,
-        track: context.track,
-        ...piece,
-      },
-      IGNORE_PLACEMENT,
-      [],
-      new PartFileCount(onProgress),
-    );
+    const result = await engine.importText({
+      fileName,
+      text,
+      lod,
+      source: context.source,
+      studPrimitives: context.studPrimitiveNames,
+      unofficialAllowlist: context.unofficialAllowlist,
+      primitives: context.primitives,
+      sectionVocabulary: context.sectionVocabulary.vocabulary,
+      cavityProbe: context.cavityProbe,
+      bundlePartIds: context.partIds,
+      ldconfigCodes: context.ldconfigCodes,
+      colors: context.compilerColors,
+      tableDepthLdu: context.tableDepthLdu,
+      vehicles: context.vehicles,
+      track: context.track,
+      ...piece,
+    });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }
 
