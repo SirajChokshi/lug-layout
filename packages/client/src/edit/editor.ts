@@ -3446,7 +3446,6 @@ interface HeldTrackMiss {
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
-  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
   private boxedCause: Reason | null = null;
   private boxedPlaced = -1;
   private boxedTrack = -1;
@@ -4149,6 +4148,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly ids: ReadonlySet<number>;
   } | null = null;
   private heldJoinTargets: ReadonlyArray<number> = NO_END_TARGETS;
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -4337,23 +4337,23 @@ export class Editor implements IEditor, IEditedWorld {
       this.state = { ...this.state, hoverPick: null };
     }
     this.showGhostVerdict();
-    if (this.state.opening === null) {
-      this.notifyListeners();
+    if (this.state.opening !== null) {
+      this.notifyLater();
       return;
     }
-    if (this.notifyTimer !== null) return;
-    this.notifyTimer = setTimeout(() => {
-      this.notifyTimer = null;
-      this.notifyListeners();
-    }, OPENING_VIEW_INTERVAL_MS);
-  }
-
-  private notifyListeners(): void {
     if (this.notifyTimer !== null) {
       clearTimeout(this.notifyTimer);
       this.notifyTimer = null;
     }
     for (const listener of this.listeners) listener();
+  }
+
+  private notifyLater(): void {
+    if (this.notifyTimer !== null) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      for (const listener of this.listeners) listener();
+    }, OPENING_VIEW_INTERVAL_MS);
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
