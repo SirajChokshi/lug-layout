@@ -59,7 +59,10 @@ function stripOnlyEntries(root: string): string[] {
     for (const [, flags = "", script = ""] of (commandText(file) ?? "").matchAll(NODE_COMMAND)) {
       if (flags.includes(TRANSFORMS_TYPES)) continue;
       const beside = resolve(dirname(file), script);
-      entries.add(existsSync(beside) ? beside : resolve(root, script));
+      const fromRoot = resolve(root, script);
+      const preferred = file.includes("/.github/") ? fromRoot : beside;
+      const fallback = preferred === beside ? fromRoot : beside;
+      entries.add(!existsSync(preferred) && existsSync(fallback) ? fallback : preferred);
     }
   }
   return [...entries].toSorted();
@@ -81,7 +84,12 @@ function nodeResolver(): (specifier: string, parent: string) => string {
   });
   let count = 0;
   return (specifier, parent) => {
-    const current = { tag: `strip-only:${count++}`, specifier, parent, outcome: "" };
+    const current: NonNullable<typeof job> = {
+      tag: `strip-only:${count++}`,
+      specifier,
+      parent,
+      outcome: "",
+    };
     job = current;
     void import(current.tag).catch(() => undefined);
     job = null;
@@ -121,11 +129,7 @@ async function stripOnly(root: string) {
     if (loaded.has(url) || exportsOf.has(url)) return;
     if (!isRepoModule(root, url)) {
       exportsOf.set(url, []);
-      try {
-        exportsOf.set(url, await foreignExports(url));
-      } catch (error) {
-        throw error;
-      }
+      exportsOf.set(url, await foreignExports(url));
       return;
     }
     const file = fileURLToPath(url);
@@ -136,7 +140,6 @@ async function stripOnly(root: string) {
         javascript = stripTypeScriptTypes(source, { mode: "strip" });
       } catch (error) {
         report(file, error);
-        javascript = "";
         try {
           javascript = stripTypeScriptTypes(source, { mode: "transform" });
         } catch {
@@ -144,38 +147,41 @@ async function stripOnly(root: string) {
         }
       }
     }
-    const entry: Loaded = { url, file, javascript, requests: [] };
-    loaded.set(url, entry);
+    loaded.set(url, { url, file, javascript: "", requests: [] });
     const requests: Request[] = [];
     let compiled: vm.SourceTextModule;
     try {
       compiled = compile(javascript, url);
     } catch (error) {
-      report(file, error);
-      loaded.set(url, { ...entry, javascript: "" });
-      return;
+      const decorator = /^\s*@[A-Za-z_$]/mu.test(javascript);
+      report(file, decorator ? "TypeScript decorator is not supported in strip-only mode" : error);
+      if (!decorator) return;
+      javascript = javascript.replace(/^\s*@[A-Za-z_$][^\n]*$/gmu, "");
+      try {
+        compiled = compile(javascript, url);
+      } catch {
+        return;
+      }
     }
     for (const { specifier, attributes } of compiled.moduleRequests) {
+      let target: string;
       try {
-        const target = resolveFrom(specifier, url);
-        const json = attributes["type"] === "json";
-        if (target.endsWith(".json") !== json) {
-          report(
-            file,
-            json
-              ? `${specifier} is imported with { type: "json" } but isn't a JSON file`
-              : `${specifier} is a JSON file and needs an import attribute of "type: json"`,
-          );
-        }
-        requests.push({ specifier, url: target });
-        try {
-          await load(target);
-        } catch (error) {
-          report(file, error);
-        }
+        target = resolveFrom(specifier, url);
       } catch (error) {
         report(file, error);
+        continue;
       }
+      const json = attributes["type"] === "json";
+      if (target.endsWith(".json") !== json) {
+        report(
+          file,
+          json
+            ? `${specifier} is imported with { type: "json" } but isn't a JSON file`
+            : `${specifier} is a JSON file and needs an import attribute of "type: json"`,
+        );
+      }
+      requests.push({ specifier, url: target });
+      await load(target).catch((error: unknown) => report(file, error));
     }
     for (const [, dynamic, worker] of javascript.matchAll(LAZY_LOAD)) {
       const specifier = dynamic ?? worker ?? "";
@@ -185,7 +191,7 @@ async function stripOnly(root: string) {
         report(file, error);
       }
     }
-    loaded.set(url, { ...entry, requests });
+    loaded.set(url, { url, file, javascript, requests });
   };
 
   const link = async (module: Loaded, reportMissing: boolean): Promise<ReadonlyArray<string>> => {
@@ -224,7 +230,7 @@ async function stripOnly(root: string) {
           return [];
         }
         const [, specifier = "", name = ""] = missing;
-        if (reportMissing) report(module.file, error);
+        if (reportMissing && known.has(specifier)) report(module.file, error);
         known.set(specifier, new Set([...(known.get(specifier) ?? []), name]));
       }
     }
@@ -239,7 +245,7 @@ async function stripOnly(root: string) {
     entries.push(relative(root, entry));
     await load(pathToFileURL(entry).href);
   }
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const module of loaded.values()) {
       const names = await link(module, false);
@@ -257,7 +263,7 @@ async function stripOnly(root: string) {
   return { entries, files, issues };
 }
 
-const root = fileURLToPath(new URL("../../../../", import.meta.url)).replace(/\/$/u, "");
+const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const checked = process.argv[2] === undefined ? root : resolve(process.argv[2]);
 const { entries, files, issues } = await stripOnly(checked);
 process.stdout.write(
