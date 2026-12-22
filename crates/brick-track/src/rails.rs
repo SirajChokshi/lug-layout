@@ -52,11 +52,14 @@ fn head_of(rail: &EndRail) -> Option<&RailHead> {
 }
 
 pub fn rail_meeting(first: &EndRail, second: &EndRail) -> RailMeeting {
+    if first.band.is_none() || second.band.is_none() {
+        return RailMeeting::Unknown;
+    }
     let bands = compared(first.band.as_ref(), second.band.as_ref());
     let heads = compared(head_of(first), head_of(second));
     if bands == Compared::Unlike || heads == Compared::Unlike {
         RailMeeting::Mixed
-    } else if bands == Compared::Alike || heads == Compared::Alike {
+    } else if bands == Compared::Alike {
         RailMeeting::Same
     } else {
         RailMeeting::Unknown
@@ -100,8 +103,12 @@ mod tests {
         let contact_only = rail(UNMEASURED, UNMEASURED, RailHead::Contact);
 
         assert_eq!(rail_meeting(&known, &unread), RailMeeting::Unknown);
-        assert_eq!(rail_meeting(&known, &head_only), RailMeeting::Same);
-        assert_eq!(rail_meeting(&known, &contact_only), RailMeeting::Mixed);
+        assert_eq!(rail_meeting(&known, &head_only), RailMeeting::Unknown);
+        assert_eq!(rail_meeting(&known, &contact_only), RailMeeting::Unknown);
+        assert_eq!(
+            rail_meeting(&head_only, &contact_only),
+            RailMeeting::Unknown
+        );
         assert!(EndRail::read(UNMEASURED, "53.1", RailHead::Plain).is_none());
         assert!(EndRail::read("x", "53.1", RailHead::Plain).is_none());
     }

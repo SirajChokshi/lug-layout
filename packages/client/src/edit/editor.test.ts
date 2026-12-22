@@ -13953,7 +13953,9 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toMatch(/(^|; )Smart track: [a-z][^;]*$/u);
+  expect(lineToLine.released).toMatch(
+    /(^|; )Smart track: [a-z][^;]*(; Mixed track systems: [^;]*)?$/u,
+  );
   expect(quiet).toEqual([]);
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
   expect(across).toEqual({
@@ -25245,6 +25247,7 @@ describe("selection groups", () => {
           cause: null,
           opensJoins: 0,
           trackJoins: 0,
+          mixedRails: null,
           placement: expect.objectContaining({
             pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
             accepted: true,
@@ -26018,6 +26021,7 @@ describe("selection groups with laid track", () => {
           cause: null,
           opensJoins: 0,
           trackJoins: 1,
+          mixedRails: null,
           placement: null,
           leaves: [],
           plan: [],
@@ -45256,6 +45260,14 @@ interface RecordedTrackRun {
   readonly answers: ReadonlyArray<unknown>;
 }
 
+function withoutMixedRails<Shown extends { readonly mixedRails: unknown } | null>(
+  shown: Shown,
+): Shown {
+  if (shown === null) return shown;
+  const { mixedRails: _mixedRails, ...kept } = shown;
+  return kept as Shown;
+}
+
 async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
   const gz = await readFile(TRACK_PARITY_ANSWERS);
   const runs: ReadonlyArray<RecordedTrackRun> = JSON.parse(gunzipSync(gz).toString("utf8"));
@@ -45350,7 +45362,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           for (let t = 0; t < turns; t++) editor.rotate(0);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          const held = editor.snapshot().track?.held ?? null;
+          const held = withoutMixedRails(editor.snapshot().track?.held ?? null);
           editor.click(0, 0, 0);
           did = { lay: piece, turns, at, held };
         } else if (roll < 0.45) {
@@ -45392,7 +45404,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           const { closures } = await scannedLoops(editor, frame);
           const closed = closures.length > 0 && rand() < 0.7 ? choose(closures).key : null;
           if (closed !== null) editor.closeTrackLoop(closed, 0);
-          did = { loops: closures, closed };
+          did = { loops: closures.map(withoutMixedRails), closed };
         } else if (roll < 0.84) {
           editor.undo(0);
           did = "undo";
@@ -45401,7 +45413,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          did = { hover: at, held: editor.snapshot().track?.held ?? null };
+          did = { hover: at, held: withoutMixedRails(editor.snapshot().track?.held ?? null) };
         }
         const { laidTrack, trackEnds } = editor.dump();
         const { pieces, openEnds, joins } = editor.snapshot().track ?? {};

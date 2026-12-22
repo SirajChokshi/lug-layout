@@ -1369,7 +1369,10 @@ it(
     expect(observed.map(({ name, mismatched }) => ({ name, mismatched }))).toEqual([
       { name: "9V crossing", mismatched: [crossingIn("9V", "6.25")] },
       { name: "9V switch", mismatched: [] },
-      { name: "6-wide crossing", mismatched: [crossingIn("6 Studs Wide", "6.2")] },
+      {
+        name: "6-wide crossing",
+        mismatched: [crossingIn("9V", "6.25"), crossingIn("6 Studs Wide", "6.2")],
+      },
       {
         name: "6-wide switch",
         mismatched: [

@@ -26,7 +26,7 @@ export function mixedRailText({
   runRailsLdu,
 }: NamedRailMeeting): string {
   const rails =
-    pieceRailsLdu === null || runRailsLdu === null
+    pieceRailsLdu === null || runRailsLdu === null || pieceRailsLdu === runRailsLdu
       ? ""
       : ` (rails ${pieceRailsLdu} vs ${runRailsLdu} LDU wide)`;
   if (part !== "") return `Mixed track systems: ${piece} ${part} in a ${run} run${rails}`;

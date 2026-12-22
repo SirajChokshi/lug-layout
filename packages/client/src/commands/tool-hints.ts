@@ -195,8 +195,13 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
-function pasteDetail(trackJoins: number, plan: ReadonlyArray<HeldPlanHint>): string | null {
+function pasteDetail(
+  trackJoins: number,
+  plan: ReadonlyArray<HeldPlanHint>,
+  mixedRails: RailMismatch | null,
+): string | null {
   const parts = trackJoins > 0 ? [`Joins ${trackEnds(trackJoins)}`] : [];
+  if (mixedRails !== null) parts.push(mixedRailText(mixedRails));
   if (plan.length > 0) parts.push(heldPlanText(plan));
   return parts.length === 0 ? null : parts.join(" · ");
 }
@@ -217,11 +222,11 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "move":
       return {
-        tone: hintTone(tone, "select"),
+        tone: hintTone(tone, drag.mixedRails ? "caution" : "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${drag.mixedRails ? ` · ${mixedRailText(drag.mixedRails)}` : ""}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -230,9 +235,9 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "paste":
       return {
-        tone: hintTone(tone, "place"),
+        tone: hintTone(tone, drag.mixedRails ? "caution" : "place"),
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
+        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -660,9 +665,17 @@ function extendView(
         track,
       )
     : { tone: "track", title: "Next piece", detail: null };
+  const mixed = track.extendMixedRails.map(mixedRailText);
   const shown = blocked ? offered : withPreview(offered, track);
+  const offer =
+    mixed.length === 0
+      ? shown
+      : {
+          ...shown,
+          detail: shown.detail === null ? mixed.join("; ") : `${shown.detail}; ${mixed.join("; ")}`,
+        };
   return {
-    ...(released ?? shown),
+    ...(released ? withNextMixedRails(released, track.extendMixedRails) : offer),
     hints: [
       gesture("Click", "lay it"),
       key("extend-straight", "lay a straight"),
@@ -676,6 +689,18 @@ function extendView(
       key("select-tool", extend.continuing ? "let go of the end" : "done"),
     ],
   };
+}
+
+function withNextMixedRails<Shown extends Omit<HintView, "hints">>(
+  shown: Shown,
+  mixed: ReadonlyArray<RailMismatch>,
+): Shown {
+  const unsaid = mixed
+    .map(mixedRailText)
+    .filter((text) => !(shown.detail?.includes(text) ?? false));
+  if (unsaid.length === 0) return shown;
+  const next = unsaid.join("; ");
+  return { ...shown, detail: shown.detail === null ? next : `${shown.detail}; ${next}` };
 }
 
 const LAID_HERE = "move off it to lay another";

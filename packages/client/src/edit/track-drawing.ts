@@ -64,6 +64,7 @@ import {
   freePlacement,
   layMoves,
   NO_END,
+  NOT_JOINED,
   NO_TRACK_CHANGE,
   OUTLINE_BOX_FLOATS,
   outlineBox,
@@ -293,7 +294,7 @@ import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
-import { MixedRails } from "./mixed-rails.ts";
+import { MixedRails, mixedRailText } from "./mixed-rails.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
@@ -437,11 +438,20 @@ const HELD_LEVEL: LevelVerdict = { held: true };
 const RAMP_HIGH_END = 1;
 const NO_REPLACED: ReadonlySet<number> = new Set();
 
-interface MixedRailPiece {
+export interface MixedRailPiece {
   readonly catalogIndex: number;
   readonly placement: Pose16;
   readonly plates: number;
   readonly rise: number;
+}
+
+interface MixedRailSet {
+  readonly pieces: ReadonlyArray<MixedRailPiece>;
+  readonly ends: ReadonlyArray<Pose16>;
+  readonly endPlates: Int16Array;
+  readonly partner: Int32Array;
+  readonly start: Int32Array;
+  readonly owner: Int32Array;
 }
 const RAMP_CONNECTORS = 2;
 const INT16_MAX = 2 ** 15 - 1;
@@ -952,11 +962,13 @@ export interface ExtensionPlan {
   readonly change: TrackChange;
   readonly goal: Pose16 | null;
   readonly end: Pose16;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
 }
 
 export interface LoopPlan {
   readonly closure: LoopClosure;
   readonly change: TrackChange;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
 }
 
 export interface LoopPartCount {
@@ -972,6 +984,7 @@ export interface LoopClosureView {
   readonly gapLdu: number;
   readonly pieces: number;
   readonly parts: ReadonlyArray<LoopPartCount>;
+  readonly mixedRails: string | null;
 }
 
 export interface TrackLoopsView {
@@ -996,6 +1009,14 @@ interface DragRun extends PreviewRun {
   readonly blocked: TrackBlock | null;
   readonly replaces: Replacements;
 }
+
+interface RunRails {
+  readonly start: Pose16;
+  readonly moves: ReadonlyArray<TrackMove>;
+  readonly heights: RunHeights;
+}
+
+const namesPart = (join: RailMismatch): boolean => join.part !== "";
 
 export interface TrackPreviewSupport {
   readonly unsupported: number;
@@ -1576,6 +1597,51 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
+interface MovedRailPiece {
+  readonly catalogIndex: number;
+  placement: Pose16;
+  plates: number;
+  readonly rise: number;
+}
+
+export class CarriedRails {
+  private readonly pieces: MovedRailPiece[];
+  private readonly ends: Pose16[];
+  private readonly endPlates: Int16Array;
+  private readonly world: MixedRailSet;
+
+  constructor(private readonly local: MixedRailSet) {
+    this.pieces = local.pieces.map((piece) => ({ ...piece }));
+    this.ends = local.ends.slice();
+    this.endPlates = local.endPlates.slice();
+    this.world = {
+      pieces: this.pieces,
+      ends: this.ends,
+      endPlates: this.endPlates,
+      partner: local.partner,
+      start: local.start,
+      owner: local.owner,
+    };
+  }
+
+  placed(frame: Pose16, plates: number): MixedRailSet {
+    const { pieces, ends, endPlates } = this.local;
+    for (let i = 0; i < pieces.length; i++) {
+      const from = pieces[i];
+      const to = this.pieces[i];
+      if (!from || !to) continue;
+      to.placement = composePose16(frame, from.placement);
+      to.plates = from.plates + plates;
+    }
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e];
+      if (end) this.ends[e] = composePose16(frame, end);
+      this.endPlates[e] = (endPlates[e] ?? GROUND_PLATES) + plates;
+    }
+    return this.world;
+  }
+}
+
 export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   readonly extension: TrackExtension;
   readonly closer: LoopCloser;
@@ -1635,7 +1701,32 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
   private endOwners: number[] = [];
-  private endConnectors: number[] = [];
+  private readonly carriedRails = new WeakMap<ReadonlyArray<HeldTrackPiece>, CarriedRails>();
+  private readonly arrangementRails = new WeakMap<TrackArrangement, CarriedRails>();
+  private heldRails: {
+    readonly arrangement: TrackArrangement;
+    readonly snap: PieceSnap;
+    readonly graph: TrackGraph;
+    readonly found: ReadonlyArray<RailMismatch>;
+  } | null = null;
+  private railGraphKeys: ReadonlyMap<string, ReadonlyArray<number>> | null = null;
+  private railGraphKeysFrom: TrackGraph | null = null;
+  private readonly runRails = new WeakMap<
+    RunRails,
+    { readonly graph: TrackGraph; readonly found: ReadonlyArray<RailMismatch> }
+  >();
+  private mixedView: {
+    readonly run: DragRun;
+    readonly graph: TrackGraph;
+    readonly from: TrackDragView;
+    readonly view: TrackDragView;
+  } | null = null;
+  private smartViewGraph: TrackGraph | null = null;
+  private extensionRails: {
+    readonly run: ExtensionRun;
+    readonly graph: TrackGraph;
+    readonly found: ReadonlyArray<RailMismatch>;
+  } | null = null;
   private endJoinable: boolean[] = [];
   private endsAtPoint: Int32Array = new Int32Array(0);
   private placedEnds: ReadonlyArray<PieceEnds> = [];
@@ -2668,74 +2759,204 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.railMeetings;
   }
 
+  mixedRailsOf(carried: ReadonlyArray<HeldTrackPiece>): CarriedRails {
+    let known = this.carriedRails.get(carried);
+    if (!known) {
+      known = new CarriedRails(
+        this.railSet(
+          carried.map((piece) => ({
+            catalogIndex: piece.catalogIndex,
+            placement: piece.placement,
+            plates: piece.yPlates,
+            rise: 0,
+          })),
+        ),
+      );
+      this.carriedRails.set(carried, known);
+    }
+    return known;
+  }
+
   mixedRailsMeeting(
-    carried: ReadonlyArray<HeldTrackPiece>,
+    carried: CarriedRails,
     frame: Pose16,
     yPlates: number,
+    leaving: ReadonlySet<number> = NO_REPLACED,
   ): RailMismatch | null {
-    return (
-      this.mixedJoinsOf(
-        carried.map((piece) => ({
-          catalogIndex: piece.catalogIndex,
-          placement: composePose16(frame, piece.placement),
-          plates: yPlates + piece.yPlates,
-          rise: 0,
-        })),
-        NO_REPLACED,
-      )[0] ?? null
-    );
+    return this.mixedJoinsOf(carried.placed(frame, yPlates), leaving)[0] ?? null;
+  }
+
+  carriedRailsOf(moved: ReadonlyArray<MixedRailPiece>): CarriedRails {
+    return new CarriedRails(this.railSet(moved));
   }
 
   heldMixedRails(arrangement: TrackArrangement, snap: PieceSnap): ReadonlyArray<RailMismatch> {
-    return this.mixedJoinsOf(
-      arrangement.pieces.map((piece) => ({
-        catalogIndex: piece.piece,
-        placement: composePose16(snap.placement, piece.placement),
-        plates: snap.yPlates,
-        rise: 0,
+    const shown = this.heldRails;
+    if (
+      shown &&
+      shown.arrangement === arrangement &&
+      shown.snap === snap &&
+      shown.graph === this.graph
+    ) {
+      return shown.found;
+    }
+    let rails = this.arrangementRails.get(arrangement);
+    if (!rails) {
+      rails = new CarriedRails(
+        this.railSet(
+          arrangement.pieces.map((piece) => ({
+            catalogIndex: piece.piece,
+            placement: piece.placement,
+            plates: 0,
+            rise: 0,
+          })),
+        ),
+      );
+      this.arrangementRails.set(arrangement, rails);
+    }
+    const found = this.mixedJoinsOf(rails.placed(snap.placement, snap.yPlates), snap.replaces);
+    this.heldRails = { arrangement, snap, graph: this.graph, found };
+    return found;
+  }
+
+  private railSet(pieces: ReadonlyArray<MixedRailPiece>): MixedRailSet {
+    const ends: Pose16[] = [];
+    const endPlates: number[] = [];
+    const start = new Int32Array(pieces.length + 1);
+    pieces.forEach((piece, i) => {
+      start[i] = ends.length;
+      const connectors = this.pieces[piece.catalogIndex]?.connectors.length ?? 0;
+      for (let c = 0; c < connectors; c++) {
+        ends.push(this.connectorPose(piece.catalogIndex, piece.placement, c));
+        endPlates.push(c === RAMP_HIGH_END ? piece.plates + piece.rise : piece.plates);
+      }
+      start[i + 1] = ends.length;
+    });
+    const { partner } = this.kernel().networkAmong(
+      ends.map((pose, e) => ({
+        pose,
+        yPlates: endPlates[e] ?? GROUND_PLATES,
+        frame: WORLD_TRACK_FRAME.id,
       })),
-      snap.replaces,
     );
+    const owner = new Int32Array(ends.length);
+    pieces.forEach((_, i) => owner.fill(i, start[i] ?? 0, start[i + 1] ?? 0));
+    return {
+      pieces,
+      ends,
+      endPlates: Int16Array.from(endPlates),
+      partner: Int32Array.from(ends, (_, e) => {
+        const met = partner[e];
+        return met === undefined || met === NOT_JOINED ? NO_END : met;
+      }),
+      start,
+      owner,
+    };
+  }
+
+  private graphEndKeys(): ReadonlyMap<string, ReadonlyArray<number>> {
+    const graph = this.graph;
+    if (this.railGraphKeysFrom === graph && this.railGraphKeys) return this.railGraphKeys;
+    const keyed = new Map<string, number[]>();
+    for (let end = 0; end < graph.endCount; end++) {
+      if (graph.endFrame[end] !== WORLD_TRACK_FRAME.id) continue;
+      const owner = graph.endPlacement[end] ?? 0;
+      const connector = graph.endConnector[end] ?? 0;
+      const pose = this.combined.connectorPose(owner, connector);
+      const key = endKeyOf(pose, graph.endYPlates[end] ?? GROUND_PLATES);
+      const list = keyed.get(key);
+      if (list) list.push(end);
+      else keyed.set(key, [end]);
+    }
+    this.railGraphKeys = keyed;
+    this.railGraphKeysFrom = graph;
+    return keyed;
   }
 
   private mixedJoinsOf(
-    carried: ReadonlyArray<MixedRailPiece>,
-    replaced: ReadonlySet<number>,
+    set: MixedRailSet,
+    leaving: ReadonlySet<number>,
+    named: ReadonlySet<number> = NO_REPLACED,
   ): ReadonlyArray<RailMismatch> {
     const rails = this.mixedRails();
-    const found: RailMismatch[] = [];
-    for (const laid of replaced) {
-      const run = this.placedAt(laid).part;
-      const inserted = carried.find((piece) =>
-        this.piecesMixRails(piece.catalogIndex, run.catalogIndex),
-      );
-      if (!inserted) continue;
-      const spec = this.pieces[inserted.catalogIndex];
-      if (spec) found.push(this.railJoin(spec, run.piece));
-    }
-    for (const piece of carried) {
-      const spec = this.pieces[piece.catalogIndex];
-      if (!spec) continue;
-      const { placement } = piece;
-      for (let c = 0; c < spec.connectors.length; c++) {
-        const end = this.connectorPose(piece.catalogIndex, placement, c);
-        const plates = c === RAMP_HIGH_END ? piece.plates + piece.rise : piece.plates;
-        for (const index of this.openEndsAt(endKeyOf(end, plates))) {
-          const open = this.ends[index];
-          const owner = this.endOwners[index];
-          if (!open || owner === undefined || this.endJoinable[index] !== true) continue;
-          if (!posesJoin16(open, end)) continue;
-          const met = this.combined.piece(owner);
-          if (!rails.mixed(piece.catalogIndex, c, met, this.endConnectors[index] ?? 0)) continue;
-          const metPiece = this.pieces[met];
-          if (metPiece) found.push(this.railJoin(spec, metPiece));
+    const graph = this.graph;
+    const keys = this.graphEndKeys();
+    let found: RailMismatch[] | null = null;
+    for (let i = 0; i < set.pieces.length; i++) {
+      const piece = set.pieces[i];
+      const spec = piece && this.pieces[piece.catalogIndex];
+      if (!piece || !spec) continue;
+      const first = set.start[i] ?? 0;
+      for (let e = first; e < (set.start[i + 1] ?? 0); e++) {
+        const end = set.ends[e];
+        if (!end) continue;
+        const within = set.partner[e] ?? NO_END;
+        if (within !== NO_END) {
+          const j = set.owner[within] ?? NO_END;
+          const other = set.pieces[j];
+          const metPiece = other && this.pieces[other.catalogIndex];
+          if (
+            !other ||
+            !metPiece ||
+            !rails.mixed(
+              piece.catalogIndex,
+              e - first,
+              other.catalogIndex,
+              within - (set.start[j] ?? 0),
+            )
+          ) {
+            continue;
+          }
+          const swap = named.has(i) ? false : named.has(j) || within < e;
+          const joined = swap ? this.railJoin(metPiece, spec) : this.railJoin(spec, metPiece);
+          const at = swap ? j : i;
+          const shown = named.has(at)
+            ? this.namedJoin(swap ? other.catalogIndex : piece.catalogIndex, joined)
+            : joined;
+          found ??= [];
+          if (!found.some((one) => one.piece === shown.piece && one.run === shown.run)) {
+            found.push(shown);
+          }
+          continue;
+        }
+        const at = keys.get(endKeyOf(end, set.endPlates[e] ?? GROUND_PLATES));
+        if (!at) continue;
+        let staying = 0;
+        let metEnd = NO_END;
+        for (const other of at) {
+          const owner = graph.endPlacement[other] ?? 0;
+          if (leaving.has(owner)) continue;
+          staying++;
+          const partner = graph.endPartner[other] ?? NO_END;
+          if (partner !== NO_END && !leaving.has(graph.endPlacement[partner] ?? 0)) continue;
+          const pose = this.combined.connectorPose(owner, graph.endConnector[other] ?? 0);
+          if (posesJoin16(pose, end)) metEnd = other;
+        }
+        if (metEnd === NO_END || staying !== 1) continue;
+        const owner = graph.endPlacement[metEnd] ?? 0;
+        const met = this.combined.piece(owner);
+        const metPiece = this.pieces[met];
+        if (!metPiece) continue;
+        if (!rails.mixed(piece.catalogIndex, e - first, met, graph.endConnector[metEnd] ?? 0)) {
+          continue;
+        }
+        const joined = this.railJoin(spec, metPiece);
+        const shown = named.has(i) ? this.namedJoin(piece.catalogIndex, joined) : joined;
+        found ??= [];
+        if (!found.some((other) => other.piece === shown.piece && other.run === shown.run)) {
+          found.push(shown);
         }
       }
     }
-    return found.filter(
-      (join, at) =>
-        found.findIndex((other) => other.piece === join.piece && other.run === join.run) === at,
-    );
+    return found ?? NO_MISMATCHES;
+  }
+
+  private namedJoin(catalogIndex: number, joined: RailMismatch): RailMismatch {
+    return {
+      ...joined,
+      piece: trackPieceName(this.pieceSet.element(catalogIndex).title),
+      part: this.pieceSet.partNumber(catalogIndex),
+    };
   }
 
   private railJoin(piece: TrackPiece, run: TrackPiece): RailMismatch {
@@ -4815,44 +5036,84 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!run) return view;
     if (run.refusal) return { ...view, closure: run.refusal, blocked: run.blocked };
     if (run.lifts.length > 0) return this.smartDragView(view, run);
-    if (run.moves.length === view.pieces) return this.withMixedJoins(view, run);
+    if (run.moves.length === view.pieces) return this.withMixedJoins(view, view, run);
+    const shown = this.mixedView;
+    if (shown && shown.run === run && shown.graph === this.graph && shown.from === view) {
+      return shown.view;
+    }
     const straights = run.moves.filter((move) => move.turn === 0).length;
     const curves = run.moves.length - straights;
     return this.withMixedJoins(
+      view,
       { ...view, pieces: run.moves.length, straights, curves, blocked: run.blocked },
       run,
     );
   }
 
-  private withMixedJoins(view: TrackDragView, run: DragRun): TrackDragView {
-    const mixedJoins = this.joinedRailMismatches(run);
-    return mixedJoins.length === 0 ? view : { ...view, mixedJoins };
+  private withMixedJoins(from: TrackDragView, view: TrackDragView, run: DragRun): TrackDragView {
+    const shown = this.mixedView;
+    if (shown && shown.run === run && shown.graph === this.graph && shown.from === from) {
+      return shown.view;
+    }
+    const mixedJoins =
+      view.noFit === null && view.smartSkip === null ? this.dragJoinedRails(run) : NO_MISMATCHES;
+    const next = mixedJoins.length === 0 ? view : { ...view, mixedJoins };
+    this.mixedView = { run, graph: this.graph, from, view: next };
+    return next;
   }
 
-  private joinedRailMismatches(run: PreviewRun): ReadonlyArray<RailMismatch> {
+  private joinedRailMismatches(
+    run: RunRails,
+    leaving: ReadonlySet<number> = NO_REPLACED,
+    named: ReadonlySet<number> = NO_REPLACED,
+  ): ReadonlyArray<RailMismatch> {
+    const known = this.runRails.get(run);
+    if (known && known.graph === this.graph) return known.found;
     const { placed } = layMoves(run.start, run.moves);
-    return this.mixedJoinsOf(
-      run.moves.flatMap((move, i) => {
-        const at = placed[i];
-        if (!at) return [];
-        return [
-          {
-            catalogIndex: this.movePart(move).catalogIndex,
-            placement: at.placement,
-            plates: run.heights.yPlates[i] ?? this.dragPlates,
-            rise: run.heights.rise[i] ?? 0,
-          },
-        ];
-      }),
-      NO_REPLACED,
+    const found = this.mixedJoinsOf(
+      this.railSet(
+        run.moves.flatMap((move, i) => {
+          const at = placed[i];
+          if (!at) return [];
+          return [
+            {
+              catalogIndex: this.movePart(move).catalogIndex,
+              placement: at.placement,
+              plates: run.heights.yPlates[i] ?? this.dragPlates,
+              rise: run.heights.rise[i] ?? 0,
+            },
+          ];
+        }),
+      ),
+      leaving,
+      named,
+    );
+    this.runRails.set(run, { graph: this.graph, found });
+    return found;
+  }
+
+  private dragJoinedRails(run: DragRun): ReadonlyArray<RailMismatch> {
+    const known = this.runRails.get(run);
+    if (known && known.graph === this.graph) return known.found;
+    return this.joinedRailMismatches(
+      run,
+      new Set(run.lifts),
+      new Set(run.lifts.length > 0 ? run.replaces.partAt : []),
     );
   }
 
   private smartDragView(view: TrackDragView, run: DragRun): TrackDragView {
-    if (view === this.smartViewFrom && run === this.smartViewRun && this.smartView) {
+    if (
+      view === this.smartViewFrom &&
+      run === this.smartViewRun &&
+      this.graph === this.smartViewGraph &&
+      this.smartView
+    ) {
       return this.smartView;
     }
     const straights = run.moves.filter((move) => move.turn === 0).length;
+    const mixed =
+      view.noFit === null && view.smartSkip === null ? this.dragJoinedRails(run) : NO_MISMATCHES;
     const shown: TrackDragView = {
       ...view,
       pieces: run.moves.length,
@@ -4860,16 +5121,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       curves: run.moves.length - straights,
       blocked: run.blocked,
       replaces: run.lifts.length,
-      smart: this.smartPieces(run),
-      mixedJoins: this.joinedRailMismatches(run),
+      smart: this.smartPieces(run, mixed.filter(namesPart)),
+      mixedJoins: mixed.filter((join) => !namesPart(join)),
     };
     this.smartViewFrom = view;
     this.smartViewRun = run;
+    this.smartViewGraph = this.graph;
     this.smartView = shown;
     return shown;
   }
 
-  private smartPieces({ moves, replaces, lifts }: DragRun): SmartPieces {
+  private smartPieces(
+    { moves, replaces, lifts }: DragRun,
+    mismatched: ReadonlyArray<RailMismatch>,
+  ): SmartPieces {
     const insertedAt = new Set(replaces.partAt);
     const inserted: Array<Omit<NamedPieceCount, "count">> = [];
     const leads: PieceKind[] = [];
@@ -4885,43 +5150,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       inserted: partCounts(inserted),
       leads: kindCounts(leads),
       lifted: kindCounts(lifts.map((laid) => this.placedAt(laid).part.piece.kind)),
-      mismatched: this.railMismatches(moves, replaces),
+      mismatched,
     };
-  }
-
-  private railMismatches(
-    moves: ReadonlyArray<TrackMove>,
-    { pieces, partAt }: Replacements,
-  ): ReadonlyArray<RailMismatch> {
-    const found = new Map<string, RailMismatch>();
-    for (let i = 0; i < pieces.length; i++) {
-      const move = moves[partAt[i] ?? -1];
-      const laid = pieces[i];
-      if (!move || laid === undefined) continue;
-      const inserted = this.movePart(move);
-      const replaced = this.placedAt(laid).part;
-      if (!this.piecesMixRails(inserted.catalogIndex, replaced.catalogIndex)) continue;
-      const part = this.pieceSet.partNumber(inserted.catalogIndex);
-      const joined = this.railJoin(inserted.piece, replaced.piece);
-      found.set(`${part}|${joined.run}`, {
-        ...joined,
-        piece: trackPieceName(this.pieceSet.element(inserted.catalogIndex).title),
-        part,
-      });
-    }
-    return [...found.values()];
-  }
-
-  private piecesMixRails(first: number, second: number): boolean {
-    const rails = this.mixedRails();
-    const a = this.pieces[first]?.connectors.length ?? 0;
-    const b = this.pieces[second]?.connectors.length ?? 0;
-    for (let i = 0; i < a; i++) {
-      for (let j = 0; j < b; j++) {
-        if (rails.mixed(first, i, second, j)) return true;
-      }
-    }
-    return false;
   }
 
   private systemName(system: string): string {
@@ -5326,10 +5556,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
-    const lifted =
-      run.lifts.length > 0 ? this.railMismatches(run.moves, run.replaces) : NO_MISMATCHES;
-    const joined = this.joinedRailMismatches(run);
-    const mismatched = joined.length === 0 ? lifted : [...lifted, ...joined];
+    const mismatched =
+      noFit === null && route.smartSkip === null ? this.dragJoinedRails(run) : NO_MISMATCHES;
     return { change, goal, end, mismatched, refusal: null, blocked, withheld, noFit, fitMiss };
   }
 
@@ -5458,14 +5686,31 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { heights } = this.extensionHeights(run);
     const { change, end } = this.runChange(run.start, run.choice.moves, heights);
     const goal = run.choice.joins === null ? null : (this.ends[run.choice.joins] ?? null);
-    return { run, change, goal, end };
+    const laid = { start: run.start, moves: run.choice.moves, heights };
+    return { run, change, goal, end, mismatched: this.joinedRailMismatches(laid) };
+  }
+
+  extensionMixedRails(): ReadonlyArray<RailMismatch> {
+    const run = this.drag ? null : this.extension.chosen();
+    if (!run) return NO_MISMATCHES;
+    const known = this.extensionRails;
+    if (known && known.run === run && known.graph === this.graph) return known.found;
+    const { heights } = this.extensionHeights(run);
+    const found = this.joinedRailMismatches({ start: run.start, moves: run.choice.moves, heights });
+    this.extensionRails = { run, graph: this.graph, found };
+    return found;
   }
 
   loopPlan(key: string | null): LoopPlan | null {
     const closure = this.drag ? null : this.closer.find(key);
     if (!closure) return null;
     const { heights } = this.loopHeights(closure);
-    return { closure, change: this.runChange(closure.start, closure.moves, heights).change };
+    const laid = { start: closure.start, moves: closure.moves, heights };
+    return {
+      closure,
+      change: this.runChange(closure.start, closure.moves, heights).change,
+      mismatched: this.joinedRailMismatches(laid),
+    };
   }
 
   loops(): TrackLoopsView {
@@ -5482,6 +5727,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.loopsView;
   }
 
+  private loopMixedRails(closure: LoopClosure): string | null {
+    const { heights } = this.loopHeights(closure);
+    const found = this.joinedRailMismatches({
+      start: closure.start,
+      moves: closure.moves,
+      heights,
+    });
+    return found.length === 0 ? null : found.map(mixedRailText).join("; ");
+  }
+
   private loopView(closure: LoopClosure): LoopClosureView {
     const counts = new Map<string, LoopPartCount>();
     for (const move of closure.moves) {
@@ -5496,6 +5751,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       gapLdu: closure.gapLdu,
       pieces: closure.moves.length,
       parts: [...counts.values()].toSorted((a, b) => a.part.localeCompare(b.part)),
+      mixedRails: this.loopMixedRails(closure),
     };
   }
 
@@ -6873,7 +7129,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
-    const connectors: number[] = [];
     const joinable: boolean[] = [];
     const crowded = new Set(this.graph.issues.flatMap((issue) => issue.ends));
     const worldWidths: Array<number | null> = [];
@@ -6894,7 +7149,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         (this.endSlotStart[placement] ?? 0) + (this.graph.endConnector[end] ?? 0)
       ] = world.length;
       owners.push(placement);
-      connectors.push(connector);
       joinable.push(!crowded.has(end));
       world.push(open);
       worldWidths.push(this.trackWidthAt(placement, connector));
@@ -6902,7 +7156,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
-    this.endConnectors = connectors;
     this.endJoinable = joinable;
     this.endsAtPoint = endsAtPointOf(world);
     this.openEndCoefficients = null;
