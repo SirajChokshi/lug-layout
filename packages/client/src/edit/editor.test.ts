@@ -8580,6 +8580,51 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
 }, 240_000);
 
+const SHED_OFF_GRID = [0.5, 0];
+
+it("saves the compiler's off-grid offset with a layout piece and names that offset again after reopening it a quarter turn round", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+  const frames = vi.spyOn(saving.container.get(MODEL_IMPORTER), "layoutFrames");
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  const asked = frames.mock.calls.at(-1)?.[0] ?? [];
+  const answered = await frames.mock.results.at(-1)?.value;
+  const shed = asked.findIndex((piece) => piece.name === "shed.ldr");
+  const member = answered?.members[shed];
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.editor.rotate(0, QUARTER_TURN);
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(5), { timeout: 60_000 });
+  const [stored] = await repository.list();
+  const read = await repository.read(stored?.id ?? "");
+  const placements = (read.ok ? read.value.shards : []).flatMap((shard, i) => {
+    const decoded = decodeWorldShard(shard, `shard ${i}`);
+    return decoded.ok ? decoded.value.placements : [];
+  });
+  const shedRefs = new Set(
+    saving.catalog
+      .placeables()
+      .filter((placeable) => placeable.label === "shed.ldr")
+      .map((placeable) => placeable.id),
+  );
+  const storedShed = placements.find((placement) => shedRefs.has(placement.ref));
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(member).toMatchObject({ offGrid: SHED_OFF_GRID });
+  expect(storedShed?.offGrid).toEqual(member && member.kind !== "out" ? member.offGrid : null);
+  expect(storedShed?.rot).toBe(QUARTER_TURN);
+  expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.5 LDU in z");
+}, 240_000);
+
 const MY_LOOSE_YARD = [
   "0 FILE my-loose-yard.mpd",
   "0 My loose yard: loose parts between studs, turned and tipped",
