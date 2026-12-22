@@ -13,8 +13,6 @@ interface DragSession {
   readonly item: string;
   readonly activeBefore: string | null;
   readonly modeBefore: EditorMode;
-  readonly activeDuring: string | null;
-  readonly modeDuring: EditorMode;
 }
 
 interface Drop {
@@ -55,15 +53,8 @@ export class PaletteDrag implements IPaletteDrag {
 
   start(item: string): void {
     const { activeItem, mode } = this.editor.snapshot();
+    this.session = { item, activeBefore: activeItem, modeBefore: mode };
     this.editor.chooseItem(item);
-    const during = this.editor.snapshot();
-    this.session = {
-      item,
-      activeBefore: activeItem,
-      modeBefore: mode,
-      activeDuring: during.activeItem,
-      modeDuring: during.mode,
-    };
   }
 
   drop(ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -115,8 +106,6 @@ export class PaletteDrag implements IPaletteDrag {
     this.held?.stop();
     this.held = null;
     if (dragged === null) return;
-    const { activeItem, mode } = this.editor.snapshot();
-    if (activeItem !== dragged.activeDuring || mode !== dragged.modeDuring) return;
     const note = noteToolOf(dragged.modeBefore);
     if (note !== null) this.editor.setNoteTool(note);
     else if (dragged.modeBefore === "measure") this.editor.setMeasuring(true);

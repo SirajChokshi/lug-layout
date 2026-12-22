@@ -27442,6 +27442,30 @@ it("keeps the Draw track tool and puts down a held track piece when another worl
   }).toEqual({ heldBefore: "ldraw:53401", mode: "track", activeItem: tool, held: null });
 }, 120_000);
 
+it("keeps the Draw track tool when a library drag whose model failed to load is cut short by another world opening", async () => {
+  const gate = heldConnectivity();
+  const { editor, container } = await startEditor([], gate, [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  drag.start(BASEPLATE);
+  await vi.waitFor(() => expect(gate.held).toBe(1));
+  gate.fail("offline");
+  await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+  const afterFailure = editor.snapshot().activeItem;
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.end();
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({ afterFailure, mode, activeItem }).toEqual({
+    afterFailure: null,
+    mode: "track",
+    activeItem: tool,
+  });
+}, 120_000);
+
 it("keeps the Draw track tool when a library drag that began from it is cut short by another world opening", async () => {
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
