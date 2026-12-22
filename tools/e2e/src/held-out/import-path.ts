@@ -104,7 +104,7 @@ export async function importThroughWorkerPath(
           compilerStartMs,
           result: await engine.importText({
             ...job,
-            text: new TextDecoder().decode(input.bytes),
+            text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(input.bytes),
           }),
         };
       case "studio":

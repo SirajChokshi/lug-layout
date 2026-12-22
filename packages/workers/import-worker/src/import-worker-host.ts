@@ -1,6 +1,7 @@
 import {
   blueBrickParts,
   correctedPinnedOmr,
+  withoutByteOrderMark,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -111,7 +112,7 @@ export class ImportWorkerHost {
                 compiler,
                 message.fileName,
                 (await correctedPinnedOmr(message.text, message.omrErrata ?? null))?.text ??
-                  message.text,
+                  withoutByteOrderMark(message.text),
               ),
             )
             .then(

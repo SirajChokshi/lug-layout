@@ -14,13 +14,9 @@ async function pinnedErrata(
   text: string,
   pinned: PinnedOmrErrataFile,
 ): Promise<{ readonly sha256: string; readonly errata: ReadonlyArray<ModelErratum> } | null> {
-  const sources = text.startsWith(BOM_CHARACTER) ? [text] : [text, BOM_CHARACTER + text];
-  for (const source of sources) {
-    const sha256 = await sha256Hex(utf8.encode(source));
-    const errata = pinned.files[sha256];
-    if (errata !== undefined) return { sha256, errata };
-  }
-  return null;
+  const sha256 = await sha256Hex(utf8.encode(text));
+  const errata = pinned.files[sha256];
+  return errata === undefined ? null : { sha256, errata };
 }
 
 function withOmrErrata(text: string, errata: ReadonlyArray<ModelErratum>): string {
@@ -41,6 +37,10 @@ function withOmrErrata(text: string, errata: ReadonlyArray<ModelErratum>): strin
   return lines.join("\n");
 }
 
+export function withoutByteOrderMark(text: string): string {
+  return text.startsWith(BOM_CHARACTER) ? text.slice(BOM_CHARACTER.length) : text;
+}
+
 export async function correctedPinnedOmr(
   text: string,
   pinned: PinnedOmrErrataFile | null,
@@ -48,5 +48,5 @@ export async function correctedPinnedOmr(
   if (pinned === null) return null;
   const found = await pinnedErrata(text, pinned);
   if (found === null) return null;
-  return { ...found, text: withOmrErrata(text, found.errata) };
+  return { ...found, text: withOmrErrata(withoutByteOrderMark(text), found.errata) };
 }

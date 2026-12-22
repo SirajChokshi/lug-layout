@@ -15,6 +15,7 @@ import {
   servedConnectors,
   wholeLibraryImporter,
 } from "./in-thread-importer.test-support.ts";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import { extractLibraryArchive } from "./ldraw-library-archive.test-support.ts";
 
 const STALE_RECORD = "computed from another LDraw library";
@@ -304,7 +305,7 @@ const LIBRARY_PART_LINE = /^\s*1(?:\s+\S+){13}\s+(?<file>\S.*?\.dat)\s*$/iu;
 const IMPORT_TIMEOUT_MS = 120_000;
 
 async function pinnedOmr(name: string): Promise<string> {
-  return new TextDecoder().decode(await readFile(new URL(`${name}.mpd`, pinnedOmrRoot)));
+  return ldrawText(await readFile(new URL(`${name}.mpd`, pinnedOmrRoot)));
 }
 
 async function libraryImporterFor(file: string, text: string): Promise<InThreadModelImporter> {
@@ -349,6 +350,20 @@ it(
     const result = await (await libraryImporterFor(file, edited)).importText(file, edited);
     expect(result.report.omrErrata).toBeUndefined();
     expect(result.bake?.vehicleIssue).not.toBeNull();
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+it.each([
+  ["10002-1", (text: string) => `\uFEFF${text}`],
+  ["4558-1", (text: string) => text.slice(1)],
+])(
+  "leaves a copy of %s that only adds or drops a byte-order mark as its own file",
+  async (name, edit) => {
+    const file = `my-${name}.mpd`;
+    const text = edit(await pinnedOmr(name));
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata).toBeUndefined();
   },
   IMPORT_TIMEOUT_MS,
 );

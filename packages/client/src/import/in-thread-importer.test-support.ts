@@ -1,4 +1,5 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   blueBrickLayout,
@@ -10,6 +11,7 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   correctedPinnedOmr,
+  withoutByteOrderMark,
   layoutParts,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
@@ -577,7 +579,7 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      this.cancellable(this.imported(fileName, ldrawText(bytes), lod, job)),
       fileName,
       this.recordFailure,
     );
@@ -691,7 +693,11 @@ export class InThreadModelImporter implements IModelImporter {
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     const context = await this.loader.importContext("standard");
     const corrected = await correctedPinnedOmr(text, context.omrErrata);
-    return layoutParts(await this.compiler(), fileName, corrected?.text ?? text);
+    return layoutParts(
+      await this.compiler(),
+      fileName,
+      corrected?.text ?? withoutByteOrderMark(text),
+    );
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

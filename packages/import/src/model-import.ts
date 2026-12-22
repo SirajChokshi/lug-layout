@@ -81,7 +81,7 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
-import { correctedPinnedOmr } from "./omr-errata.ts";
+import { correctedPinnedOmr, withoutByteOrderMark } from "./omr-errata.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -764,7 +764,7 @@ export class ModelImportEngine {
     customFiles: ReadonlyArray<CustomSource> = [],
   ): Promise<ImportResult> {
     const corrected = await correctedPinnedOmr(source.text, source.omrErrata ?? null);
-    const job = corrected === null ? source : { ...source, text: corrected.text };
+    const job = { ...source, text: corrected?.text ?? withoutByteOrderMark(source.text) };
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const identification = {

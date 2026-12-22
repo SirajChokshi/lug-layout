@@ -2,6 +2,12 @@ import type { ModelErratum, PinnedOmrErrataFile, RecordedIdentification } from "
 import type { ImportedFile } from "@brr/schema/world";
 import { frameVariantFile } from "../edit/frame-variant.ts";
 
+const ldrawDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+export function ldrawText(bytes: Uint8Array): string {
+  return ldrawDecoder.decode(bytes);
+}
+
 export function pinnedOmrText(
   file: ImportedFile,
   text: string,

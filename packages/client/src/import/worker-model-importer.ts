@@ -5,6 +5,7 @@ import {
   type IPartBundleLoader,
 } from "@brr/catalog";
 import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type {
   BlueBrickBundle,
   BlueBrickLayout,
@@ -130,7 +131,7 @@ export class WorkerModelImporter implements IModelImporter {
     }
     const job = {
       ...(await this.job(fileName, lod)),
-      text: new TextDecoder().decode(bytes),
+      text: ldrawText(bytes),
       piece,
       ...recordedJob(recorded),
     };
