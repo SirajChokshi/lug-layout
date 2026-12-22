@@ -225,6 +225,29 @@ it("names a plan drawn with no plan active after the lowest plan number not in u
   expect(plans.plans().map((plan) => plan.name)).toEqual(["Plan 1", "Plan 3", "Plan 2"]);
 });
 
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const first = plans.plans().find((plan) => plan.id === planId);
+  if (!first) throw new Error("the plan is gone");
+  const hall = { ...planRecord(first), name: "Club hall" };
+  plans.updatePlan(planId, { name: "Club hall" });
+
+  for (const record of [hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
+  ]);
+});
+
 const ONE_STUD = 20;
 
 interface TrackRow {
