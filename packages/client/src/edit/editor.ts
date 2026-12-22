@@ -248,6 +248,7 @@ import {
   type GroupRecordV2,
   type ImportedFile,
   type KitLibrary,
+  type LayerRecordV2,
   type LeftOutPieceV2,
   type PlacementRecordV2,
   type TrackRecordV1,
@@ -12728,10 +12729,14 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
     if (this.refusedForChild("move")) return;
     const target = this.layers.table().layer(layer);
+    if (!target) {
+      this.refuseLayerMove(`Layer ${layer} isn't in this world.`);
+      return;
+    }
     const members = this.grouping.withGroups(this.selection.members);
-    const refusal = this.moveToLayerRefusal(layer, members);
-    if (!target || refusal !== null) {
-      this.refuseLayerMove(target ? refusal : `Layer ${layer} isn't in this world.`);
+    const refusal = this.moveToLayerRefusal(target, members);
+    if (refusal !== null) {
+      this.refuseLayerMove(refusal);
       return;
     }
     const track = this.trackWorld.drawing();
@@ -12754,21 +12759,19 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const pivot = this.selection.rememberedPivot;
-    const update = this.show(edit, eventTimeMs);
+    const update = this.show(edit, eventTimeMs, this.sampleOf(edit), this.state.activeItem, {
+      changes: [],
+      reasons: target.visible
+        ? []
+        : [explained(`"${target.name}" is hidden, so its parts can't be picked until it's shown`)],
+    });
     this.select(keptSelection(members, update), pivot);
-    if (!target.visible) {
-      this.update({
-        selectionNote: `Moved to hidden layer "${target.name}", where they can't be picked.`,
-      });
-    }
   }
 
   private moveToLayerRefusal(
-    layer: number,
+    target: LayerRecordV2,
     members: ReadonlyArray<SelectionMember>,
   ): string | null {
-    const target = this.layers.table().layer(layer);
-    if (!target) return `Layer ${layer} isn't in this world.`;
     if (target.kind !== "parts")
       return `"${target.name}" isn't a parts layer, and parts go on a parts layer.`;
     if (target.locked) return `Layer "${target.name}" is locked, so nothing can be moved onto it.`;
@@ -12787,7 +12790,7 @@ export class Editor implements IEditor, IEditedWorld {
       const group = record.group ?? null;
       return (
         group !== null &&
-        (record.layer ?? BASE_LAYER_ID) !== layer &&
+        (record.layer ?? BASE_LAYER_ID) !== target.id &&
         groups.has(this.groupTable.outermost(group) ?? group)
       );
     });
@@ -12802,8 +12805,7 @@ export class Editor implements IEditor, IEditedWorld {
     return null;
   }
 
-  private refuseLayerMove(refusal: string | null): void {
-    if (refusal === null) return;
+  private refuseLayerMove(refusal: string): void {
     this.update({ selectionRefusal: refusal });
     reportRefused(this.outcomes, MOVE_TO_LAYER, explained(refusal));
   }

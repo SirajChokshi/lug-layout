@@ -4007,6 +4007,17 @@ describe("layers", () => {
     const lockedMove = editor.snapshot().selectionRefusal;
     layers.setLocked(scenery, false);
 
+    layers.setVisible(scenery, false);
+    editor.setSelectionFilter({ kinds: "models", layer: BASE_LAYER_ID, shape: "box" });
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionToLayer(scenery, 0);
+    const ontoHidden = {
+      said: saidLast(container.get(OUTCOMES)),
+      selected: editor.snapshot().selection,
+    };
+    editor.undo(0);
+    layers.setVisible(scenery, true);
+
     editor.setSelectionFilter({ kinds: "models", layer: BASE_LAYER_ID, shape: "box" });
     selectAt(editor, backend, 0, 0);
     editor.moveSelectionToLayer(scenery, 0);
@@ -4033,6 +4044,7 @@ describe("layers", () => {
     const trackUndone = trackLayers();
     const keptSelection = editor.snapshot().selection?.primary.item ?? null;
     editor.redo(0);
+    const trackRedone = trackLayers();
 
     editor.setSelectionFilter({ kinds: "everything", layer: scenery, shape: "box" });
     editor.selectAll();
@@ -4062,24 +4074,103 @@ describe("layers", () => {
     const primaryBefore = editor.snapshot().selection?.primary.kind;
     editor.moveSelectionToLayer(scenery, 0);
     const primaryKept = [primaryBefore, editor.snapshot().selection?.primary.kind];
+
+    const labels = layers.create("Labels", "notes");
+    if (!labels.ok) throw new Error("the notes layer wasn't made");
+    container.get(ANNOTATION_SERVICE).add({
+      kind: "text",
+      layer: labels.value,
+      text: "Depot",
+      x: 0,
+      z: 0,
+      rot: 0,
+      heightStuds: 2,
+      color: "#000000",
+    });
+
+    const archived = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    });
+    await placer(archived.editor, archived.backend)(BASEPLATE, 0, 0);
+    await placer(archived.editor, archived.backend)(BASEPLATE, 640, 0);
+    archived.editor.chooseItem(null);
+    archived.editor.selectAll();
+    archived.editor.groupSelection(0);
+    const archivedLayers = archived.container.get(LAYER_SERVICE);
+    const lost = archivedLayers.create("Lost", "parts");
+    if (!lost.ok) throw new Error("the layer wasn't made");
+    archived.container.get(PLAN_SERVICE).createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    const archiveStore = archived.container.get(WORLD_REPOSITORY);
+    const archive = await archiveStore.readArchive((await archived.editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const lostPlacement = archive.value.shards.flatMap((shard) => shard.placements)[1];
+    const damaged = await archived.editor.importWorld(
+      archiveStore.packArchive({
+        ...archive.value,
+        shards: archive.value.shards.map((shard) => ({
+          ...shard,
+          placements: shard.placements.map((placement) =>
+            placement === lostPlacement
+              ? { ...placement, ref: "ldraw:3811m", color: 2, layer: lost.value }
+              : placement,
+          ),
+        })),
+      }),
+    );
+    const planLayer =
+      archivedLayers.table().layers.find((layer) => layer.kind === "plan")?.id ?? -1;
+    archived.editor.chooseItem(null);
+    archived.editor.setSelectionFilter({ kinds: "models", layer: null, shape: "box" });
+    archived.editor.selectAll();
+    const spare = archivedLayers.create("Spare", "parts");
+    if (!spare.ok) throw new Error("the layer wasn't made");
+    archived.editor.moveSelectionToLayer(spare.value, 0);
+    const unloadedGroup = saidLast(archived.container.get(OUTCOMES))?.detail;
+    const refusals = {
+      unloadedGroup,
+      notes: editor.removeLayer(labels.value).map(({ message }) => message),
+      plans: archived.editor.removeLayer(planLayer).map(({ message }) => message),
+      unloaded: archived.editor.removeLayer(lost.value).map(({ message }) => message),
+      damaged,
+    };
     expect({
       selectedLayer,
       lockedMove,
+      ontoHidden,
       afterCottage,
       moved: { ...moved, track: moved.track.length },
       heldRemoval,
       baseplateOnly,
       trackUndone,
       keptSelection,
+      trackRedone,
       emptied,
       removed,
       restoredLayer,
       primaryKept,
+      refusals,
       backOnScenery: itemsOnLayers(editor).includes(`${cottage} on ${scenery}`),
       reopened: reopened.container.get(LAYER_SERVICE).table().layer(scenery),
     }).toEqual({
       selectedLayer: { kind: "one", layer: BASE_LAYER_ID },
       lockedMove: 'Layer "Scenery" is locked, so nothing can be moved onto it.',
+      ontoHidden: {
+        said: {
+          status: "applied",
+          headline: "Moved to another layer my-cottage.mpd",
+          detail: "\"Scenery\" is hidden, so its parts can't be picked until it's shown",
+        },
+        selected: null,
+      },
       afterCottage: {
         layers: [`${cottage} on ${scenery}`, `${BASEPLATE} on 0`],
         selected: { kind: "one", layer: scenery },
@@ -4100,10 +4191,19 @@ describe("layers", () => {
       baseplateOnly: BASEPLATE,
       trackUndone: new Set([BASE_LAYER_ID]),
       keptSelection: BASEPLATE,
+      trackRedone: new Set([scenery]),
       emptied: [],
       removed: { layer: undefined, filter: null, undo: 'remove layer "Scenery"' },
       restoredLayer: "Scenery",
       primaryKept: ["track", "track"],
+      refusals: {
+        unloadedGroup:
+          "Part of this group didn't load, so the group can't move to another layer until all of it does.",
+        notes: ["holds 1 note; remove them first"],
+        plans: ["holds 1 table plan; remove them first"],
+        unloaded: ["holds 1 model; move them to another layer or delete them first"],
+        damaged: true,
+      },
       backOnScenery: true,
       reopened: undefined,
     });
