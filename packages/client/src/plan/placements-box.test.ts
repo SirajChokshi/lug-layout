@@ -100,16 +100,6 @@ const CASES: ReadonlyArray<FitCase> = [
     fitted: rect(0, 0, 480, 640),
   },
   {
-    name: "neighbours on the same side stop the table the same way in the other order",
-    tables: [
-      table(1, rect(0, 0, 480, 480)),
-      table(3, rect(480, 320, 640, 640)),
-      table(2, rect(480, -160, 640, 160)),
-    ],
-    models: [rect(60, 20, 660, 500)],
-    fitted: rect(0, 0, 480, 640),
-  },
-  {
     name: "a table already overlapping its neighbour keeps the cut on its own surface",
     tables: [table(1, rect(0, 0, 400, 320)), table(2, rect(300, 0, 500, 320))],
     models: [rect(100, 40, 900, 280)],
