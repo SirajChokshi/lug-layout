@@ -81,8 +81,6 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
 
   await editor.saved();
   await editor.reload();
-  await expect
-    .poll(async () => (await editor.poses()).find((pose) => pose.item === minifig.item))
-    .toEqual(standing);
+  expect((await editor.poses()).find((pose) => pose.item === minifig.item)).toEqual(standing);
   await expect(recent).toContainText("2150 - minifig 2");
 });
