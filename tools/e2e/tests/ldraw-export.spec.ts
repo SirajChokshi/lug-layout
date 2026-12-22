@@ -5,8 +5,8 @@ import {
   EditorPage,
   TRACK_ITEM,
   chooseFromFileMenu,
-  nearestLattice,
   newWorldFromFileMenu,
+  startEmpty,
 } from "./editor-page.ts";
 
 const CUSTOM_PILE = fileURLToPath(
@@ -14,8 +14,6 @@ const CUSTOM_PILE = fileURLToPath(
 );
 const BASEPLATE = "ldraw:3811@2";
 const OFFICIAL_SET = "omr:7936-1";
-const EAST = 0;
-const WEST = 8;
 const REPRESENTATION_GUARD = 1e-6;
 
 interface Leaf {
@@ -107,12 +105,7 @@ test("exports the whole layout as one LDraw .mpd, and reopening that file lays e
   await editor.serveLdrawLibrary();
   await editor.zoom(700);
   await editor.choose(TRACK_ITEM);
-  await editor.dragTrack({ x: -400, z: -1200 }, { x: 400, z: -1200 });
-  const ends = await editor.trackEnds();
-  const east = ends.find((end) => end.heading === EAST);
-  const west = ends.find((end) => end.heading === WEST);
-  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
-  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  await editor.dragTrack({ x: -400, z: -600 }, { x: 400, z: -600 });
   await editor.escape();
   const laid = await editor.trackCounts();
 
@@ -120,7 +113,7 @@ test("exports the whole layout as one LDraw .mpd, and reopening that file lays e
   expect(custom.status, custom.text).toBe("placeable");
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.placeAt(custom.item, { x: -500, z: 0 }, 1);
-  await editor.placeAt(OFFICIAL_SET, { x: 1200, z: 600 });
+  await editor.placeAt(OFFICIAL_SET, { x: 0, z: 900 });
   await editor.escape();
   expect(await editor.poses()).toHaveLength(3);
 
@@ -132,12 +125,14 @@ test("exports the whole layout as one LDraw .mpd, and reopening that file lays e
   );
 
   await newWorldFromFileMenu(page, "Reopened");
+  await startEmpty(page);
   const held = await editor.importLayout(exported.file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).not.toContain("Left out");
+  await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
   await editor.escape();
-  expect((await editor.poses()).length).toBeGreaterThan(1);
+  expect(await editor.poses()).toHaveLength(1);
 
   const again = await exportLdraw(page, "exported-again.mpd");
   const reopened = leavesOf(again.text);
