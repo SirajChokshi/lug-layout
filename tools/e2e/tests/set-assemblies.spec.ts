@@ -64,7 +64,7 @@ test("a set's own minifig, offered as an assembly from the set and found by its 
   await expect(row).toContainText(`from ${STATION} Train Station (1996)`);
   const minifig = await editor.pickAssembly(MINIFIG);
   expect(minifig.status, minifig.text).toBe("placeable");
-  const onThePlatform = await editor.screenOfTopFace(platformBox);
+  const onThePlatform = await editor.topFaceCentre(platformBox);
   await page.mouse.click(onThePlatform.sx, onThePlatform.sy);
   await editor.escape();
 

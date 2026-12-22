@@ -612,13 +612,16 @@ export class EditorPage {
     return map;
   }
 
-  async screenOfTopFace(box: Box): Promise<ScreenPoint> {
+  async topFaceCentre(box: Box): Promise<ScreenPoint> {
     const view: CameraView = JSON.parse(
       (await this.page.locator("#camera-state").textContent()) ?? "",
     );
-    const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
-    const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
-    const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
+    const forwardX = -Math.cos(view.pitch) * Math.cos(view.yaw);
+    const forwardY = -Math.sin(view.pitch);
+    const forwardZ = -Math.cos(view.pitch) * Math.sin(view.yaw);
+    const eyeX = view.targetX - forwardX * view.distance;
+    const eyeY = view.targetY - forwardY * view.distance;
+    const eyeZ = view.targetZ - forwardZ * view.distance;
     const toTable = eyeY / (eyeY - box.maxY);
     const tableX = eyeX + ((box.minX + box.maxX) / 2 - eyeX) * toTable;
     const tableZ = eyeZ + ((box.minZ + box.maxZ) / 2 - eyeZ) * toTable;

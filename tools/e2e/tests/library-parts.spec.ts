@@ -1,14 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  STUD,
-  byPosition,
-  type Box,
-  type HoverState,
-  type LatticePoint,
-  type ScreenPoint,
-} from "./editor-page.ts";
+import { EditorPage, STUD, byPosition, type HoverState, type LatticePoint } from "./editor-page.ts";
 import { libraryPart } from "./library-part.ts";
 
 const BASEPLATE = "ldraw:3811@2";
@@ -263,7 +255,7 @@ test("a library part seats on top of an imported custom model, on the studs its 
   await editor.searchPalette("fence spindled 1 x 4 x 2");
   const fence = await editor.pickLibraryPart(FENCE_SPINDLED_1_X_4_X_2, WHITE);
   expect(fence.status, fence.text).toBe("placeable");
-  const onTheWall = await editor.screenOfTopFace(wallBox);
+  const onTheWall = await editor.topFaceCentre(wallBox);
   await page.mouse.click(onTheWall.sx, onTheWall.sy);
   await editor.escape();
 
