@@ -456,7 +456,6 @@ export interface IWorldFiles {
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
-  ldrawExportHeader(): Promise<LdrawExportHeader>;
   ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
   retryWorldImport(): Promise<boolean>;
@@ -471,6 +470,7 @@ export interface IWorldFiles {
 }
 
 export interface IWorldSession extends IWorldFiles {
+  ldrawExportHeader(): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
