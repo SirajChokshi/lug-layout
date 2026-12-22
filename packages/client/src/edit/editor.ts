@@ -1897,6 +1897,12 @@ interface CopiedTrain {
 
 type TrainCarrier = Pick<CopiedTrain, "seat" | "piece" | "carrier">;
 
+function liftedPlates(edit: GroupEdit, train: TrainCarrier, targets: GroupTargets): number {
+  const from = train.carrier === null ? undefined : edit.models[train.carrier]?.pose;
+  const to = train.carrier === null ? undefined : targets.modelPoses[train.carrier];
+  return from && to ? to.yPlates - from.yPlates : 0;
+}
+
 interface RidingTrains {
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
@@ -14565,7 +14571,11 @@ export class Editor implements IEditor, IEditedWorld {
     const move = this.ridingPlanarMove;
     if (!this.ridingMove(edit, train, targets, move)) return null;
     const track = this.trackWorld.drawing();
-    const seat = this.railYard.movedSeat(train.seat, move);
+    const seat = this.railYard.movedSeat(
+      train.seat,
+      move,
+      newTrain ? liftedPlates(edit, train, targets) * PLATE_LDU : 0,
+    );
     const meetsTrack =
       track !== null &&
       track.raisedCount() > 0 &&

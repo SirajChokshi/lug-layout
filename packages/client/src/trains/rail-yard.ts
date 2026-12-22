@@ -11,6 +11,7 @@ import {
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
   composeAffine,
+  liftPoses,
   packGeometry,
   posedBoxBounds,
   rigidLift,
@@ -114,6 +115,7 @@ const RIGID_POSE_FLOATS = 3;
 const SOLID_ROTATION_COLUMNS = 3;
 const SOLID_ROW_Z = 8;
 const SOLID_TRANSLATION_X = 3;
+const SOLID_TRANSLATION_Y = 7;
 const SOLID_TRANSLATION_Z = 11;
 
 export interface RailTrain {
@@ -197,7 +199,7 @@ export interface IRailYard {
     out: ClashOut,
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
-  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat;
+  movedSeat(seat: RailSeat, move: PlanarMove, dyLdu?: number): RailSeat;
   keptSeat(seat: RailSeat, move: PlanarMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
@@ -1008,7 +1010,7 @@ export class RailYard implements IRailYard {
     return label;
   }
 
-  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat {
+  movedSeat(seat: RailSeat, move: PlanarMove, dyLdu = 0): RailSeat {
     const cos = Math.cos(move.turn);
     const sin = Math.sin(move.turn);
     if (this.movedPoses.length < seat.poses.length) {
@@ -1027,6 +1029,7 @@ export class RailYard implements IRailYard {
         poses[o + 2] = (poses[o + 2] ?? 0) + move.turn;
       }
     }
+    if (dyLdu !== 0) liftPoses(poses, dyLdu);
     const { count, partIndex } = seat.solids;
     if (this.movedMatrices.length < seat.solids.matrices.length) {
       this.movedMatrices = new Float64Array(seat.solids.matrices.length);
@@ -1052,6 +1055,8 @@ export class RailYard implements IRailYard {
       const z = (matrices[m + SOLID_TRANSLATION_Z] ?? 0) - move.fromZ;
       matrices[m + SOLID_TRANSLATION_X] = move.toX + x * cos - z * sin;
       matrices[m + SOLID_TRANSLATION_Z] = move.toZ + x * sin + z * cos;
+      if (dyLdu !== 0)
+        matrices[m + SOLID_TRANSLATION_Y] = (matrices[m + SOLID_TRANSLATION_Y] ?? 0) + dyLdu;
       posedBoxBounds(matrices, m, solids.box(partIndex[e] ?? 0), 0, boxes, e * SOLID_BOX_FLOATS);
       growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
     }
@@ -1067,6 +1072,7 @@ export class RailYard implements IRailYard {
     }
     out.poses = poses;
     out.solids = moved;
+    out.groundY = seat.groundY + dyLdu;
     return out;
   }
 

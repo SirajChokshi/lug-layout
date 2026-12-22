@@ -4119,7 +4119,7 @@ function laidGroups(editor: IEditor): ReadonlyArray<number | null> {
 }
 
 describe("groups", () => {
-  it("groups a user's own models so a click on any one selects its outermost group, nests a group in a new one, ungroups one level at a time, keeps each as one undo step, moves a group whole, pastes copies ungrouped and reopens with every group kept", async () => {
+  it("groups a user's own models so a click on any one selects its outermost group, nests a group in a new one, ungroups one level at a time, keeps each as one undo step, moves a group whole, pastes copies as a group of their own and reopens with every group kept", async () => {
     const repository = new MemoryRepository();
     const { editor, backend } = await startImportingEditor(() => repository);
     const cottage = await importUserFile(
@@ -4221,9 +4221,9 @@ describe("groups", () => {
       ].toSorted(),
       pasted: [
         `${BASEPLATE} 0,0 in none`,
-        `${cottage} 0,-200 in none`,
+        `${cottage} 0,-200 in 1`,
         `${cottage} 0,40 in 0`,
-        `${cottage} 200,-200 in none`,
+        `${cottage} 200,-200 in 1`,
         `${cottage} 200,40 in 0`,
       ].toSorted(),
       undone: ["place", "move", 'ungroup "Group 2"', 'group "Group 2"', 'group "Group 1"'],
