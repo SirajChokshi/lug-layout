@@ -89,6 +89,7 @@ import {
   withPlanIds,
 } from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
+import { tableAroundItsModels } from "./placements-box.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -242,6 +243,8 @@ export interface IPlanService {
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   turnTable(planId: string, tableId: string): void;
+  fittedTable(planId: string, tableId: string): LduRect | null;
+  fitTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
   updateVenueItem<L extends VenueList>(
     planId: string,
@@ -1340,6 +1343,18 @@ export class PlanService implements IPlanService {
 
   turnTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId), true);
+  }
+
+  fittedTable(planId: string, tableId: string): LduRect | null {
+    const table = this.regionView(planId).tables.find((top) => top.id === tableId);
+    if (!table) return null;
+    const tables = this.tableRegions().flatMap((region) => region.tables);
+    return tableAroundItsModels(this.view, table, tables);
+  }
+
+  fitTable(planId: string, tableId: string): void {
+    const fitted = this.fittedTable(planId, tableId);
+    if (fitted) this.placeTable(planId, tableId, fitted);
   }
 
   drawAisle(rect: LduRect): string | null {

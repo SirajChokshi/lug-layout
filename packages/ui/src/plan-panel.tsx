@@ -482,17 +482,21 @@ function FillTablesButton({
   );
 }
 
+const FIT_TABLE_HINT = "Sizes this table round the models on it, on the 8-stud grid";
+
 const TableRow = memo(function TableRow({
   planId,
   table,
   type,
   studs,
+  fittable,
   plans,
 }: {
   readonly planId: string;
   readonly table: PlanTable;
   readonly type: TableType | undefined;
   readonly studs: string;
+  readonly fittable: boolean;
   readonly plans: IPlanService;
 }) {
   const headId = useId();
@@ -529,6 +533,17 @@ const TableRow = memo(function TableRow({
       <p className="plan-meta" data-table-studs={table.id}>
         {studs}
       </p>
+      {table.typeId === undefined && (
+        <button
+          type="button"
+          data-action="fit-table"
+          title={FIT_TABLE_HINT}
+          disabled={!fittable}
+          onClick={() => plans.fitTable(planId, table.id)}
+        >
+          Fit to models
+        </button>
+      )}
     </div>
   );
 });
@@ -591,6 +606,7 @@ function TablesEditor({
             table={table}
             type={plans.tableTypes().find((t) => t.id === table.typeId)}
             studs={latticeText(tops, table.id)}
+            fittable={plans.fittedTable(plan.id, table.id) !== null}
             plans={plans}
           />
         ))}
