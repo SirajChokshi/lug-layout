@@ -4,13 +4,18 @@ import {
   BufferGeometry,
   Color,
   CustomBlending,
+  DataTexture,
   Float32BufferAttribute,
   FrontSide,
   LineBasicNodeMaterial,
   LineSegments,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   Mesh,
   MeshBasicNodeMaterial,
   PlaneGeometry,
+  SRGBColorSpace,
+  Texture,
   Vector2,
   type Node,
   type Object3D,
@@ -32,12 +37,18 @@ import {
   sin,
   smoothstep,
   step,
+  texture,
   uniform,
   vec2,
   vec3,
   vec4,
 } from "three/tsl";
-import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
+import {
+  GUIDE_GRID_STUDS,
+  type GroundRect,
+  type GroundSettings,
+  type GroundUnderlay,
+} from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
   GROUND_RENDER_ORDER,
@@ -89,6 +100,7 @@ const ORTHOGRAPHIC_REACH_MARGIN = 1.25;
 const LUMINANCE_R = 0.2126;
 const LUMINANCE_G = 0.7152;
 const LUMINANCE_B = 0.0722;
+const UNDERLAY_MAX_TEXELS = 4096;
 const UNIT_SQUARE_EDGES = [
   -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 0, 0.5,
   -0.5, 0, -0.5,
@@ -137,10 +149,10 @@ function lineCoverage(level: GridLevel, pxPerLdu: Node<"vec2">): Node<"float"> {
   return max(visible.x, visible.y);
 }
 
-function gridded(baseSrgb: number, shown: Node<"float">): Node<"vec3"> {
+function gridded(baseSrgb: number, shown: Node<"float">, base = linearRgb(baseSrgb)): Node<"vec3"> {
   const lduPerPx = max(fwidth(positionWorld.xz), vec2(LEAST_LDU_PER_PX, LEAST_LDU_PER_PX));
   const pxPerLdu = float(1).div(lduPerPx);
-  let color = linearRgb(baseSrgb);
+  let color = base;
   for (const level of linesFor(baseSrgb)) {
     const alpha = lineCoverage(level, pxPerLdu).mul(level.opacity).mul(shown);
     color = mix(color, linearRgb(level.color), alpha);
@@ -175,6 +187,120 @@ function hidden<T extends Mesh | LineSegments>(
   return object;
 }
 
+interface UnderlayPicture {
+  readonly image: Blob;
+  readonly texture: Texture;
+  readonly bitmap: ImageBitmap;
+  readonly widthPx: number;
+  readonly heightPx: number;
+}
+
+function sampled<T extends Texture>(map: T): T {
+  map.colorSpace = SRGBColorSpace;
+  map.flipY = false;
+  map.minFilter = LinearMipmapLinearFilter;
+  map.magFilter = LinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+async function decodedUnderlay(image: Blob): Promise<UnderlayPicture> {
+  const full = await createImageBitmap(image);
+  const widthPx = full.width;
+  const heightPx = full.height;
+  const shrink = Math.min(1, UNDERLAY_MAX_TEXELS / Math.max(widthPx, heightPx));
+  let bitmap = full;
+  if (shrink < 1) {
+    bitmap = await createImageBitmap(full, {
+      resizeWidth: Math.max(1, Math.round(widthPx * shrink)),
+      resizeHeight: Math.max(1, Math.round(heightPx * shrink)),
+      resizeQuality: "high",
+    });
+    full.close();
+  }
+  return { image, texture: sampled(new Texture(bitmap)), bitmap, widthPx, heightPx };
+}
+
+function releasePicture(picture: UnderlayPicture | null): void {
+  picture?.texture.dispose();
+  picture?.bitmap.close();
+}
+
+class UnderlayPaint {
+  private readonly blank = sampled(new DataTexture(new Uint8Array(4), 1, 1));
+  private readonly map = texture(this.blank);
+  private readonly corner = uniform(new Vector2());
+  private readonly size = uniform(new Vector2(1, 1));
+  private readonly opacity = uniform(0);
+  private underlay: GroundUnderlay | null = null;
+  private picture: UnderlayPicture | null = null;
+  private decoding: Blob | null = null;
+  private originX = 0;
+  private originZ = 0;
+
+  constructor(private readonly redraw: () => void) {}
+
+  over(base: Node<"vec3">): Node<"vec3"> {
+    const at = positionWorld.xz.sub(this.corner).div(this.size);
+    const inside = step(0, at.x).mul(step(at.x, 1)).mul(step(0, at.y)).mul(step(at.y, 1));
+    const picture = this.map.sample(at);
+    return mix(base, picture.rgb, picture.a.mul(inside).mul(this.opacity));
+  }
+
+  show(underlay: GroundUnderlay | null, originX: number, originZ: number): void {
+    this.underlay = underlay;
+    this.originX = originX;
+    this.originZ = originZ;
+    const image = underlay?.image ?? null;
+    if (image === null) {
+      if (this.picture === null && this.decoding === null) return this.place();
+      this.decoding = null;
+      this.map.value = this.blank;
+      releasePicture(this.picture);
+      this.picture = null;
+    } else if (image !== this.picture?.image && image !== this.decoding) {
+      this.decode(image);
+    }
+    this.place();
+  }
+
+  private decode(image: Blob): void {
+    this.decoding = image;
+    decodedUnderlay(image).then(
+      (picture) => {
+        if (this.decoding !== image) {
+          releasePicture(picture);
+          return;
+        }
+        this.decoding = null;
+        releasePicture(this.picture);
+        this.picture = picture;
+        this.map.value = picture.texture;
+        this.place();
+        this.redraw();
+      },
+      () => {
+        if (this.decoding === image) this.decoding = null;
+      },
+    );
+  }
+
+  private place(): void {
+    const { underlay, picture } = this;
+    if (underlay === null || picture === null || picture.image !== underlay.image) {
+      this.opacity.value = 0;
+      return;
+    }
+    this.corner.value.set(underlay.cornerX - this.originX, underlay.cornerZ - this.originZ);
+    this.size.value.set(
+      picture.widthPx * underlay.lduPerPixel,
+      picture.heightPx * underlay.lduPerPixel,
+    );
+    this.opacity.value = underlay.opacity;
+  }
+}
+
 function unitSquareOutline(): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(UNIT_SQUARE_EDGES, 3));
@@ -203,16 +329,19 @@ export class DisplayGround {
   private holding = false;
   private anchoredX = Number.NaN;
   private anchoredZ = Number.NaN;
+  private readonly underlay: UnderlayPaint;
 
   constructor(
     parent: Object3D,
     private readonly farPlaneLdu: number,
+    redraw: () => void,
   ) {
+    this.underlay = new UnderlayPaint(redraw);
     const floorGeometry = new PlaneGeometry(1, 1);
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      this.underlaid(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -232,6 +361,10 @@ export class DisplayGround {
       ),
       STAGE_EXTENT_RENDER_ORDER,
     );
+  }
+
+  underlaid(baseSrgb: number, gridShown: Node<"float"> = float(0)): Node<"vec3"> {
+    return gridded(baseSrgb, gridShown, this.underlay.over(linearRgb(baseSrgb)));
   }
 
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
@@ -265,7 +398,7 @@ export class DisplayGround {
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
     const side = vec4(cloth.mul(faceShade()), shown);
-    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
+    const top = vec4(this.underlaid(TABLE_TOP_COLOR, this.gridShown), 1);
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -278,7 +411,7 @@ export class DisplayGround {
 
   planTableTop(tableSrgb: number): Node<"vec3"> {
     const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
-    return gridded(onStage.getHex(), this.gridShown);
+    return this.underlaid(onStage.getHex(), this.gridShown);
   }
 
   configure(settings: GroundSettings | null): void {
@@ -300,6 +433,7 @@ export class DisplayGround {
   }
 
   anchor(originX: number, originZ: number): void {
+    this.underlay.show(this.settings?.underlay ?? null, originX, originZ);
     if (originX === this.anchoredX && originZ === this.anchoredZ) return;
     this.anchoredX = originX;
     this.anchoredZ = originZ;

@@ -9119,6 +9119,7 @@ class StagelessGround implements ITableGround {
   }
   lay(): void {}
   setShowGrid(): void {}
+  setUnderlay(): void {}
   topHit(): number {
     return Number.POSITIVE_INFINITY;
   }

@@ -1401,7 +1401,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
   private readonly blockerGroup = addContainerGroup(this.overlayRoot);
-  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
+  private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU, () => {
+    this.changed = true;
+  });
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
   private readonly selectionGroup = addContainerGroup(this.overlayRoot);
@@ -3121,11 +3123,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const group = new Group();
     group.matrixAutoUpdate = false;
     const floorMaterial = new MeshStandardNodeMaterial({
-      color: overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
       roughness: 1,
       depthTest: false,
       depthWrite: false,
     });
+    floorMaterial.colorNode = this.ground.underlaid(
+      overlay.active ? FLOOR_COLOR : INACTIVE_FLOOR_COLOR,
+    );
     for (const floor of overlay.floors) {
       const slab = boxMesh(
         { ...floor, minY: floor.minY - FLOOR_THICKNESS_LDU },
