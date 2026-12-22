@@ -43514,6 +43514,26 @@ describe("names and owners", () => {
         ),
       ],
     };
+    const otherGrace = roster.add("Grace");
+    if (!otherGrace.ok) throw new Error("a second Grace wasn't added");
+    expect(await editor.addToWorld({ name: kit.fileName, bytes: kit.bytes })).toBe(true);
+    clickGround(editor, backend, 8000, 8000);
+    editor.chooseItem(null);
+    const again = editor.dump();
+    const sharedNameKit = {
+      models: again.placements.refId
+        .flatMap((ref, i) =>
+          (again.placements.x[i] ?? 0) >= 7000
+            ? [`${again.refs[ref] ?? ref} ${again.placements.owner[i] ?? "none"}`]
+            : [],
+        )
+        .toSorted(),
+      track: [
+        ...new Set(
+          again.laidTrack.slice(after.laidTrack.length).map((piece) => piece.owner ?? "none"),
+        ),
+      ],
+    };
 
     expect({
       mixed: mixed?.target,
@@ -43534,6 +43554,7 @@ describe("names and owners", () => {
       skipped: [hiddenSkipped, lockedSkipped],
       kitOwners,
       placedKit,
+      sharedNameKit,
     }).toEqual({
       mixed: "models",
       trackOnly: "models",
@@ -43568,6 +43589,10 @@ describe("names and owners", () => {
       placedKit: {
         models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
         track: [grace.value],
+      },
+      sharedNameKit: {
+        models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
+        track: ["none"],
       },
     });
   }, 240_000);

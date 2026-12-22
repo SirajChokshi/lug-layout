@@ -1329,6 +1329,17 @@ const NDC_SPAN = 2;
 const NOTE_PLANE_Y_LDU = 0;
 const NO_NOTE_MODELS: ReadonlyArray<NoteModelView> = [];
 const NO_BUILDERS: ReadonlyArray<ContributorRecordV2> = [];
+
+function onlyBuilderNamed(builders: ReadonlyArray<ContributorRecordV2>): Map<string, number> {
+  const only = new Map<string, number>();
+  const shared = new Set<string>();
+  for (const builder of builders) {
+    if (only.has(builder.name)) shared.add(builder.name);
+    only.set(builder.name, builder.id);
+  }
+  for (const name of shared) only.delete(name);
+  return only;
+}
 const HALF_STUD_LDU = STUD_LDU / 2;
 const RAY_DIRECTION = 3;
 
@@ -15835,11 +15846,12 @@ export class Editor implements IEditor, IEditedWorld {
     shards: ReadonlyArray<WorldShardV2>,
     builders: ReadonlyArray<ContributorRecordV2>,
   ): ReadonlyArray<WorldShardV2> {
-    const here = new Map(this.roster.contributors().map((builder) => [builder.name, builder.id]));
+    const here = onlyBuilderNamed(this.roster.contributors());
+    const there = onlyBuilderNamed(builders);
     const mapped = new Map<number, number>();
-    for (const builder of builders) {
-      const id = here.get(builder.name);
-      if (id !== undefined) mapped.set(builder.id, id);
+    for (const [name, from] of there) {
+      const id = here.get(name);
+      if (id !== undefined) mapped.set(from, id);
     }
     const remapped = <T extends { readonly owner?: number }>(
       record: T,
