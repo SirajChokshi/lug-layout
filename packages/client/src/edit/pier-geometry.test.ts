@@ -170,6 +170,10 @@ it("reads the same pier geometry from a user's own one-part file of every kit co
 
 const TALL_BRICKS = new URL("../../../test-fixtures/mils/my-tall-bricks.mpd", import.meta.url);
 const PIER_PLATES = 9;
+const BRICK_PLATES = 3;
+const BRICK_LDU = BRICK_PLATES * PLATE_LDU;
+const TALL_BRICK_LDU = PIER_PLATES * PLATE_LDU;
+const BOX_FLOATS = 6;
 const HELD_BLOCK = Int32Array.from([0, 1, 2, 3].flatMap((x) => [0, 1].flatMap((z) => [x, z])));
 
 it("builds a raised run's pier from a builder's own tall brick once their model brings it in, one brick where the bundle's courses take three", async () => {
@@ -200,12 +204,12 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   const catalog = container.get(PLACEABLE_CATALOG);
-  const pier = async () => {
+  const pier = async (plates = PIER_PLATES) => {
     const poses = await container.get(TRACK_PIERS).piersFor({
       pieces: [
         {
           indices: [],
-          bottomLdu: PIER_PLATES * PLATE_LDU,
+          bottomLdu: plates * PLATE_LDU,
           antiStuds: HELD_BLOCK,
           heldAntiStuds: HELD_BLOCK,
           restPoints: new Float64Array(0),
@@ -218,20 +222,45 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     });
     return poses.flatMap((pose) => {
       const found = catalog.placeables()[pose.refId];
-      return found ? [{ label: found.label, parts: found.parts.count }] : [];
+      return found
+        ? [
+            {
+              label: found.label,
+              parts: found.parts.count,
+              heights: Array.from(
+                { length: found.parts.count },
+                (_, part) =>
+                  (found.partBoxes[part * BOX_FLOATS + 4] ?? 0) -
+                  (found.partBoxes[part * BOX_FLOATS + 1] ?? 0),
+              ).toSorted((a, b) => a - b),
+            },
+          ]
+        : [];
     });
   };
+  const tall = readFileSync(TALL_BRICKS, "utf8");
+  const importTall = async (name: string, part: string) => {
+    expect(
+      await editor.importModelFile({
+        name,
+        bytes: new TextEncoder().encode(tall.replaceAll("my-tall-brick.dat", part)),
+      }),
+    ).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  };
   const before = await pier();
-  expect(
-    await editor.importModelFile({
-      name: "my-tall-bricks.mpd",
-      bytes: new Uint8Array(readFileSync(TALL_BRICKS)),
-    }),
-  ).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
   const label = `Track pier 2 x 4, ${PIER_PLATES} plates`;
-  expect({ before, after: await pier() }).toEqual({
+  const summary = (found: Awaited<ReturnType<typeof pier>>) =>
+    found.map(({ label: shown, parts }) => ({ label: shown, parts }));
+  expect({ before: summary(before), after: summary(await pier()) }).toEqual({
     before: [{ label, parts: 3 }],
     after: [{ label, parts: 1 }],
   });
+  await importTall("my-library-named-brick.mpd", "3001.dat");
+  const mixed = await pier(PIER_PLATES + BRICK_PLATES);
+  expect(mixed.map(({ heights }) => heights)).toEqual([[BRICK_LDU, TALL_BRICK_LDU]]);
+  expect(summary(await pier(2 * PIER_PLATES))).toEqual([
+    { label: `Track pier 2 x 4, ${2 * PIER_PLATES} plates`, parts: 2 },
+  ]);
 }, 120_000);

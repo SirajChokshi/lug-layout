@@ -1340,6 +1340,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       adoption,
     );
     this.lsynthById.set(added.placeable.id, first.lsynth);
+    this.learnedPierCourses = learnedPiers(this.learnedPierCourses, first.pierCourses);
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",

@@ -30,4 +30,5 @@ pub trait FactsLedger {
 pub trait PartFacts: Described {
     fn op(&self) -> &'static str;
     fn ledger(&self, known: &Value) -> Result<Box<dyn FactsLedger>, String>;
+    fn remember(&self, known: &Value, measured: &Value) -> Value;
 }

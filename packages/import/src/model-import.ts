@@ -990,7 +990,8 @@ export class ModelImportEngine {
       const partId = shape.partIds[shape.partIndex[i] ?? -1];
       if (partId === undefined) continue;
       const used = colors.get(partId) ?? new Set<number>();
-      used.add(shape.ldrawColor[i] ?? 0);
+      const color = shape.ldrawColor[i] ?? 0;
+      if (color !== MAIN_COLOR) used.add(color);
       colors.set(partId, used);
     }
     const candidates = new Map<string, PierCandidate>();

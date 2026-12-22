@@ -601,4 +601,22 @@ impl PartFacts for PierFacts {
             caps: known_list(known, "caps")?,
         }))
     }
+
+    fn remember(&self, known: &Value, measured: &Value) -> Value {
+        let merged = |key: &str| {
+            let mut seen = std::collections::HashSet::new();
+            [known, measured]
+                .into_iter()
+                .filter_map(|source| source[key].as_array())
+                .flatten()
+                .filter(|course| {
+                    course["part"]
+                        .as_str()
+                        .is_some_and(|part| seen.insert(part.to_string()))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        json!({ "courses": merged("courses"), "caps": merged("caps") })
+    }
 }

@@ -3,6 +3,7 @@ import type { ImportedPierCourse, ImportedPierCourses } from "@brr/import";
 import {
   CUSTOM_PART_NAMESPACE,
   type BundleLod,
+  type MeasuredPierCourse,
   type PierCourse,
   type PierCourses,
 } from "@brr/schema/bundle";
@@ -13,8 +14,6 @@ type KitFile = { readonly name: string; readonly text: string };
 type KitBuilder<K> = (courses: PierCourses) => K;
 const PIER_PARTS_LOD: BundleLod = "standard";
 const LDR_SUFFIX = /\.ldr$/u;
-const RESERVED_FOLDER = /^brr-custom\/[0-9a-f]{12}\//u;
-const RESERVED_PATHS = /brr-custom\/[0-9a-f]{12}\//gu;
 const PART_EXTENSION = /\.dat$/u;
 
 type PierWriter<K, S> = (kit: K, stack: S, colors: ReadonlyArray<number>) => KitFile | null;
@@ -82,13 +81,27 @@ export function learnedPiers(
   };
 }
 
+function shippedColors(
+  course: PierCourse | MeasuredPierCourse,
+  shipped: ReadonlyArray<PierCourse>,
+): ReadonlyArray<number> {
+  const alike = shipped.filter(
+    (other) => other.columns === course.columns && other.rows === course.rows,
+  );
+  return [
+    ...new Set((alike.length > 0 ? alike : shipped).flatMap((other) => other.producedColors)),
+  ];
+}
+
 function learnedCourse(
   { colors, ...course }: ImportedPierCourse,
   produced: ReadonlyMap<string, ReadonlyArray<number>>,
+  shipped: ReadonlyArray<PierCourse>,
 ): PierCourse {
   const listed = course.part.startsWith(CUSTOM_PART_NAMESPACE)
     ? []
     : (produced.get(course.part) ?? []);
+  const own = [...listed, ...colors.filter((color) => !listed.includes(color))];
   return {
     part: course.part,
     plates: course.plates,
@@ -98,7 +111,7 @@ function learnedCourse(
     centreZ: course.centreZ,
     topSixteenths: course.topSixteenths,
     bottomSixteenths: course.bottomSixteenths,
-    producedColors: [...listed, ...colors.filter((color) => !listed.includes(color))],
+    producedColors: own.length > 0 ? own : [...shippedColors(course, shipped)],
   };
 }
 
@@ -126,36 +139,18 @@ export function withLearnedCourses(
   produced: ReadonlyMap<string, ReadonlyArray<number>>,
 ): PierCourses {
   const known = new Set([...bundled.courses, ...bundled.caps].map((course) => course.part));
-  const added = (courses: ReadonlyArray<ImportedPierCourse>) =>
+  const added = (courses: ReadonlyArray<ImportedPierCourse>, shipped: ReadonlyArray<PierCourse>) =>
     courses
       .filter((course) => !known.has(course.part))
-      .map((course) => learnedCourse(course, produced));
-  const courses = [...bundled.courses, ...added(learned.courses)];
-  const caps = [...bundled.caps, ...added(learned.caps)];
+      .map((course) => learnedCourse(course, produced, shipped));
+  const courses = [...bundled.courses, ...added(learned.courses, bundled.courses)];
+  const caps = [...bundled.caps, ...added(learned.caps, bundled.caps)];
   return {
     courses,
     stacks: pairsOf(courses, courses, learned.stacks, bundled.stacks),
     caps,
     capStacks: pairsOf(courses, caps, learned.capStacks, bundled.capStacks),
   };
-}
-
-function ownName(reserved: string): string {
-  return reserved.replace(RESERVED_FOLDER, "");
-}
-
-function shownNames(reserved: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
-  const texts = new Map<string, Set<string>>();
-  for (const [file, text] of reserved) {
-    const own = ownName(file);
-    texts.set(own, (texts.get(own) ?? new Set<string>()).add(text.replaceAll(RESERVED_PATHS, "")));
-  }
-  return new Map(
-    [...reserved.keys()].map((file) => {
-      const own = ownName(file);
-      return [file, texts.get(own)?.size === 1 ? own : file] as const;
-    }),
-  );
 }
 
 export class PierKitBook<K> {
@@ -219,28 +214,19 @@ export class PierKitBook<K> {
     for (const course of used) {
       for (const file of course.embedded) reserved.set(file.name, file.text);
     }
-    const shown = shownNames(reserved);
-    const name = (file: string) => shown.get(file) ?? file;
     const written = write(
       kit,
       stack.map((course) => {
         const own = custom.get(course.part);
         return own === undefined
           ? course
-          : { ...course, part: name(own.reference).replace(PART_EXTENSION, "") };
+          : { ...course, part: own.reference.replace(PART_EXTENSION, "") };
       }),
       colors,
     );
     if (written === null) return null;
     const file = written.name.replace(LDR_SUFFIX, ".mpd");
-    const sections = new Map(
-      [...reserved].map(([reservedName, body]) => {
-        let text = body;
-        for (const [from, to] of shown) text = text.replaceAll(from, to);
-        return [name(reservedName), text] as const;
-      }),
-    );
-    const embedded = [...sections].map(
+    const embedded = [...reserved].map(
       ([section, body]) => `0 FILE ${section}\n${body.trimEnd()}\n`,
     );
     return { name: file, text: `0 FILE ${file}\n${written.text}${embedded.join("")}` };
