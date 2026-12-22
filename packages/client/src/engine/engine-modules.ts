@@ -9,6 +9,7 @@ export type EngineModuleSource =
 export interface EngineModuleSources {
   readonly layout: EngineModuleSource;
   readonly compiler: EngineModuleSource;
+  readonly sim?: EngineModuleSource;
 }
 
 export type EngineModuleName = keyof EngineModuleSources;
@@ -102,7 +103,7 @@ export class EngineModules implements IEngineModules {
   private compiledOf(name: EngineModuleName): Promise<Compiled | null> {
     const known = this.compiling.get(name);
     if (known) return known;
-    const built = compiled(name, this.sources[name], this.fetchUrl);
+    const built = compiled(name, this.sources[name] ?? null, this.fetchUrl);
     this.compiling.set(name, built);
     built.catch(() => {
       if (this.compiling.get(name) === built) this.compiling.delete(name);

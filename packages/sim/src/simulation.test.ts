@@ -824,3 +824,55 @@ describe("A train running at a model's part", () => {
     expect(worst).toBeLessThan(1e-9);
   });
 });
+
+function slabAt(angle: number, thickness: number): SimObstacles {
+  const half = thickness / 2;
+  const slab = boxTriangles([-half, 0, -120], [half, 60, 120]);
+  const body = boxTriangles(BODY_LO, BODY_HI);
+  const x = RADIUS * Math.sin(angle);
+  const z = -RADIUS * Math.cos(angle);
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const at = [c, 0, -s, x, 0, 1, 0, 0, s, 0, c, z];
+  const reach = Math.abs(c) * half + Math.abs(s) * 120;
+  const reachZ = Math.abs(s) * half + Math.abs(c) * 120;
+  return {
+    ...blockAt(0, 0),
+    solids: {
+      boxes: Float64Array.of(-half, 0, -120, half, 60, 120, ...BODY_LO, ...BODY_HI),
+      triangleStart: Int32Array.of(0, slab.length / 9, (slab.length + body.length) / 9),
+      bodyTriangles: Int32Array.of(slab.length / 9, body.length / 9),
+      triangles: Float64Array.from([...slab, ...body]),
+      studStart: Int32Array.of(0, 0, 0),
+      studFrames: new Float64Array(0),
+      studPrimitive: new Uint8Array(0),
+      primitiveStart: Int32Array.of(0),
+      primitiveBoxes: new Float64Array(0),
+      primitiveTriangles: new Float64Array(0),
+    },
+    modelMatrices: Float64Array.from(at),
+    modelBoxes: Float64Array.of(x - reach, 0, z - reachZ, x + reach, 60, z + reachZ),
+  };
+}
+
+describe("A train meeting a thin wall between ticks", () => {
+  it("stops against a wall thinner than one tick's travel, at the same place whatever its speed", () => {
+    const stops = [150, 600].map((speed) => {
+      const sim = createSimSession({
+        ...circle(),
+        obstacles: slabAt(Math.PI * 0.75, 2),
+      }).simulation;
+      sim.drive(0, speed);
+      run(sim, 12);
+      const poses = new Float64Array(2 * POSE_FLOATS_PER_VEHICLE);
+      sim.writeVehiclePoses(poses);
+      return {
+        blocked: sim.trainBlockedBy[0],
+        angle: Math.atan2(poses[0] ?? 0, -(poses[1] ?? 0)),
+      };
+    });
+    const [slow, fast] = stops;
+    expect(stops.map((stop) => stop.blocked)).toEqual([1, 1]);
+    expect(Math.abs(((slow?.angle ?? 0) - (fast?.angle ?? 0)) * RADIUS)).toBeLessThan(0.5);
+  });
+});

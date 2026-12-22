@@ -26,6 +26,7 @@ export function loadSession(createSession: SimSessionFactory, load: SimLoad): Lo
       tickHz: SIM_TICK_HZ,
       maxEndResidualLdu: built.maxEndResidualLdu,
       maxEndHeadingResidualRadians: built.maxEndHeadingResidualRadians,
+      engineProtocol: session.simulation.engineProtocol,
     },
   };
 }

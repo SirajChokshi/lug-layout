@@ -732,8 +732,8 @@ export {
   type OwnerSkip,
   type VolumeHit,
 } from "./volume-index.ts";
+export { PROBE_RAYS } from "./probe-rays.ts";
 export {
-  PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,

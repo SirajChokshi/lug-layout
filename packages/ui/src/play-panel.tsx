@@ -162,6 +162,9 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       className="inspector play-panel"
       aria-label="Play"
       data-play-status={snapshot.status}
+      data-sim-engine={
+        snapshot.engineProtocol === null ? "" : `brick-sim/${snapshot.engineProtocol}`
+      }
       data-play-missing={snapshot.missing ?? ""}
       data-speed={snapshot.speedLduPerS.toFixed(1)}
       data-direction={snapshot.direction}

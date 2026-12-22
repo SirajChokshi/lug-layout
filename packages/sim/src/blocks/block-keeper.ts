@@ -176,17 +176,25 @@ export class BlockKeeper {
     return MODE_NAMES[this.mode[train] ?? MODE_MANUAL] ?? "manual";
   }
 
-  heldSuccessor(train: number, edge: number, switchStates: Uint8Array): number {
-    let seq = this.frontSeq[train] ?? 0;
+  heldChain(train: number, edge: number, out: Int32Array): number {
     const next = this.ringNext[train] ?? 0;
-    while (seq < next && this.ringEdge[this.slot(train, seq)] !== edge) seq++;
-    if (seq + 1 >= next) return NO_EDGE;
-    const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
-    const switchId = this.blocks.edgeSwitchSetting(following);
-    if (switchId !== NO_SWITCH) {
-      switchStates[switchId] = this.blocks.graph.edgeRoute[following] ?? 0;
+    let current = edge;
+    let count = 0;
+    while (count * 3 + 2 < out.length) {
+      let seq = this.frontSeq[train] ?? 0;
+      while (seq < next && this.ringEdge[this.slot(train, seq)] !== current) seq++;
+      if (seq + 1 >= next) break;
+      const following = this.ringEdge[this.slot(train, seq + 1)] ?? NO_EDGE;
+      if (following === NO_EDGE) break;
+      const switchId = this.blocks.edgeSwitchSetting(following);
+      out[count * 3] = following;
+      out[count * 3 + 1] = switchId;
+      out[count * 3 + 2] =
+        switchId === NO_SWITCH ? 0 : (this.blocks.graph.edgeRoute[following] ?? 0);
+      count++;
+      current = following;
     }
-    return following;
+    return count;
   }
 
   switchHolder(switchId: number): number {
