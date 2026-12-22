@@ -184,8 +184,10 @@ interface RemoveLayerProps {
 function RemoveLayer({ editor, rows, readOnly, report }: RemoveLayerProps) {
   const choices = rows.filter((row) => !row.permanent);
   const [picked, setPicked] = useState<number | null>(null);
-  const chosen =
-    choices.find((row) => row.id === picked) ?? choices.find((row) => row.active) ?? choices[0];
+  const fallback = choices.find((row) => row.active) ?? choices[0];
+  const pickedRow = choices.find((row) => row.id === picked);
+  if (picked !== null && !pickedRow) setPicked(fallback?.id ?? null);
+  const chosen = pickedRow ?? fallback;
   if (!chosen) return null;
   const remove = (): void => {
     const issues = editor.removeLayer(chosen.id);

@@ -281,8 +281,33 @@ it("offers no layer to remove until one can go, keeps the base layer and the las
     issue: root.querySelector(".layers-issue")?.textContent ?? null,
   };
   act(() => editor.undo(0));
+  const undone = shownRows(root);
+  const removeChoice = screen.getByLabelText("Layer to remove");
+  if (!(removeChoice instanceof HTMLSelectElement)) throw new Error("no layer to remove");
+  const scenery = layers.table().layers.find((layer) => layer.name === "Scenery")?.id ?? -1;
+  fireEvent.change(removeChoice, { target: { value: String(scenery) } });
+  act(() => {
+    editor.removeLayer(scenery);
+  });
+  let reusedId = false;
+  act(() => {
+    const reused = layers.create("Spare", "notes");
+    reusedId = reused.ok && reused.value === scenery;
+  });
+  click("Remove layer");
+  const afterReuse = layers.table().layers.map((layer) => layer.name);
 
-  expect({ none, choices, locked, removed, undone: shownRows(root) }).toEqual({
+  expect({
+    none,
+    choices,
+    locked,
+    removed,
+    undone,
+    reusedId,
+    afterReuse,
+  }).toEqual({
+    reusedId: true,
+    afterReuse: ["Parts", "Notes", "Spare"],
     none: null,
     choices: ["Scenery", "Labels", "Notes"],
     locked: '"Scenery": is locked; unlock it before removing it',
