@@ -73,6 +73,7 @@ export const LAYOUT_ASK = {
   snap: 31,
   snapJoins: 32,
   hover: 33,
+  roadRefill: 34,
 } as const;
 
 export const CONNECTOR_KIND_NAMES = ["track.end"] as const;

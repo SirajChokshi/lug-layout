@@ -200,6 +200,16 @@ export interface RoadWorld {
     stepCount: number,
     out: Uint8Array,
   ): void;
+  refill(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    lifted: Uint32Array,
+    liftedCount: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    steps: Int32Array,
+    stepCount: number,
+    into: RefillTiles,
+  ): number;
   footprint(
     volumes: RoadCellVolumes,
     x: number,

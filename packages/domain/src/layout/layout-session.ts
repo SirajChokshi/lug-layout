@@ -24,6 +24,7 @@ import {
   RoadSnaps,
 } from "../kernel-roads.ts";
 import type { RoadCellVolumes } from "../layout-kernel.ts";
+import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
 import { KernelHoleWorld } from "./kernel-hole-world.ts";
 import { registeredSearch } from "./kernel-placement-walk.ts";
@@ -882,6 +883,9 @@ export class LayoutSession {
       case LAYOUT_ASK.roadLift:
         this.roadLift();
         return;
+      case LAYOUT_ASK.roadRefill:
+        this.roadRefill();
+        return;
       case LAYOUT_ASK.roadReport:
         this.roadReport();
         return;
@@ -1523,6 +1527,53 @@ export class LayoutSession {
     if (this.verdicts.length < verdicts) this.verdicts = new Uint8Array(verdicts * 2);
     world.lift(held, pose, this.footprints, footprintCount, this.steps, stepCount, this.verdicts);
     this.words.list(this.verdicts, verdicts);
+  }
+
+  private readonly refillTiles = new RefillTiles();
+  private readonly refillPlates: RoadCellVolumes[] = [];
+
+  private roadRefill(): void {
+    const cursor = this.cursor;
+    const world = this.roads();
+    const held = this.roadVolumes(cursor.next());
+    const pose = cursor.pose(this.at);
+    const footprintCount = cursor.next();
+    if (this.footprints.length < footprintCount * FOOTPRINT_WORDS) {
+      this.footprints = new Uint32Array(footprintCount * FOOTPRINT_WORDS * 2);
+    }
+    for (let f = 0; f < footprintCount; f++) {
+      const volumes = this.roadVolumes(cursor.next());
+      world.footprint(volumes, cursor.next(), cursor.next(), cursor.next(), this.footprints, f);
+    }
+    const plates = this.refillPlates;
+    plates.length = 0;
+    const plateCount = cursor.next();
+    for (let p = 0; p < plateCount; p++) plates.push(this.roadVolumes(cursor.next()));
+    const stepCount = cursor.next();
+    if (this.steps.length < stepCount * STEP_WORDS) {
+      this.steps = new Int32Array(stepCount * STEP_WORDS * 2);
+    }
+    for (let k = 0; k < stepCount * STEP_WORDS; k++) this.steps[k] = cursor.next();
+    const into = this.refillTiles;
+    const step = world.refill(
+      held,
+      pose,
+      this.footprints,
+      footprintCount,
+      plates,
+      this.steps,
+      stepCount,
+      into,
+    );
+    const words = this.words;
+    words.push(step);
+    words.push(into.count);
+    for (let t = 0; t < into.count; t++) {
+      words.push(into.plate[t] ?? 0);
+      words.push(into.x[t] ?? 0);
+      words.push(into.z[t] ?? 0);
+      words.push(into.rot[t] ?? 0);
+    }
   }
 
   private roadReport(): void {

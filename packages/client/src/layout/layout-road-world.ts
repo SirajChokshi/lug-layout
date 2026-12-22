@@ -2,6 +2,7 @@ import {
   LAYOUT_ASK,
   LIVE_ROAD_VIEW,
   type KernelPose,
+  type RefillTiles,
   type RoadCall,
   type RoadCellVolumes,
   type RoadEdgeSegment,
@@ -412,6 +413,52 @@ export class LayoutRoadWorld implements RoadWorld {
     const answer = this.link.ask(LAYOUT_ASK.roadLift);
     const count = answer.next();
     for (let v = 0; v < count; v++) out[v] = answer.next();
+  }
+
+  refill(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    lifted: Uint32Array,
+    liftedCount: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    steps: Int32Array,
+    stepCount: number,
+    into: RefillTiles,
+  ): number {
+    const heldKey = this.cellsKey(held);
+    const plateKeys = plates.map((plate) => this.cellsKey(plate));
+    const words = this.link.request();
+    words.push(heldKey);
+    words.pose(pose);
+    words.push(liftedCount);
+    const asked = liftedCount * LIFT_FOOTPRINT_WORDS;
+    if (this.liftWords.length < asked) this.liftWords = new Float64Array(asked * 2);
+    const lift = this.liftWords;
+    for (let f = 0; f < liftedCount; f++) {
+      const at = f * FOOTPRINT_WORDS;
+      const to = f * LIFT_FOOTPRINT_WORDS;
+      lift[to] = (lifted[at] ?? 0) + (lifted[at + 1] ?? 0) * KEY_SPAN;
+      lift[to + 1] = lifted[at + 2] ?? 0;
+      lift[to + 2] = lifted[at + 3] ?? 0;
+      lift[to + 3] = lifted[at + 4] ?? 0;
+    }
+    words.copy(lift, 0, asked);
+    words.push(plateKeys.length);
+    for (const key of plateKeys) words.push(key);
+    words.push(stepCount);
+    words.copy(steps, 0, stepCount * STEP_WORDS);
+    const answer = this.link.ask(LAYOUT_ASK.roadRefill);
+    const step = answer.next();
+    const tiles = answer.next();
+    into.reserve(tiles);
+    for (let t = 0; t < tiles; t++) {
+      into.plate[t] = answer.next();
+      into.x[t] = answer.next();
+      into.z[t] = answer.next();
+      into.rot[t] = answer.next();
+    }
+    into.count = tiles;
+    return step;
   }
 
   footprint(
