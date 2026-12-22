@@ -279,6 +279,7 @@ const SUN_ACROSS = new Vector3().crossVectors(SHADOW_UP, SUN_TOWARD).normalize()
 const SUN_UP = new Vector3().crossVectors(SUN_TOWARD, SUN_ACROSS);
 const NEAR_MIN_STUD_PITCH_PX = 12;
 const MID_MIN_STUD_PITCH_PX = 2.3;
+const TIER_LEAVE_SHARE = 0.9;
 const TIER_NEAR = 0;
 const TIER_MID = 1;
 const TIER_FAR = 2;
@@ -3955,9 +3956,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (!this.tiered) return TIER_NEAR;
     if (this.forcedTier !== null) return this.forcedTier;
     const studPitchPx = record.studPitchPx;
-    if (studPitchPx >= NEAR_MIN_STUD_PITCH_PX) return TIER_NEAR;
-    if (studPitchPx >= MID_MIN_STUD_PITCH_PX) return TIER_MID;
-    return TIER_FAR;
+    const held = record.tier;
+    const nearFloor =
+      held === TIER_NEAR ? NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE : NEAR_MIN_STUD_PITCH_PX;
+    const midFloor =
+      held === TIER_MID || held === TIER_NEAR
+        ? MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE
+        : MID_MIN_STUD_PITCH_PX;
+    if (studPitchPx >= nearFloor) return TIER_NEAR;
+    return studPitchPx >= midFloor ? TIER_MID : TIER_FAR;
   }
 
   private readTierStats(out: FrameStats): void {
