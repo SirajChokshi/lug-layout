@@ -13,9 +13,18 @@ export function useEditorSnapshot(editor: IEditor): EditorSnapshot {
   );
 }
 
+function sameGestureKind(
+  shown: EditorSnapshot["gesture"],
+  next: EditorSnapshot["gesture"],
+): boolean {
+  return shown !== null && next !== null && shown.kind === next.kind;
+}
+
 function sameBesidesPointer(shown: EditorSnapshot, next: EditorSnapshot): boolean {
   for (const key of Object.keys(next) as Array<keyof EditorSnapshot>) {
-    if (shown[key] !== next[key] && !POINTER_FIELD_SET.has(key)) return false;
+    if (shown[key] === next[key] || POINTER_FIELD_SET.has(key)) continue;
+    if (key === "gesture" && sameGestureKind(shown.gesture, next.gesture)) continue;
+    return false;
   }
   return true;
 }

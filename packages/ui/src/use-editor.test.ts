@@ -2,6 +2,7 @@ import {
   EDITOR,
   mainThreadModules,
   type EditorSnapshot,
+  type GestureView,
   type HoverView,
   type IEditor,
   type RoadSnapView,
@@ -94,4 +95,47 @@ it("keeps the shell on its snapshot while only the pointer moves, and takes ever
 
   act(() => feed.publish({ ...pointed, placements: first.placements + 1 }));
   expect(shown.at(-1)?.placements).toBe(first.placements + 1);
+});
+
+function heldGroup(dx: number, refusal: string | null): GestureView {
+  return {
+    kind: "move",
+    models: 4,
+    pieces: 0,
+    trains: 0,
+    dx,
+    dz: 0,
+    refusal,
+    cause: null,
+    opensJoins: 0,
+    trackJoins: 0,
+    placement: null,
+    leaves: [],
+    plan: [],
+  };
+}
+
+it("keeps the shell on its snapshot while a held group is dragged, and takes the drag's start and end", () => {
+  const first = startingSnapshot();
+  const feed = new SnapshotFeed(first);
+  const shown: ShellSnapshot[] = [];
+  function Shell() {
+    shown.push(useShellSnapshot(feed));
+    return null;
+  }
+  render(createElement(Shell));
+
+  const started = { ...first, gesture: heldGroup(0, null) };
+  act(() => feed.publish(started));
+  expect(shown.at(-1)).toBe(started);
+  const renders = shown.length;
+
+  act(() => feed.publish({ ...started, gesture: heldGroup(20, null) }));
+  act(() => feed.publish({ ...started, gesture: heldGroup(40, "Blocked") }));
+  expect(shown.length).toBe(renders);
+  expect(shown.at(-1)).toBe(started);
+
+  const ended = { ...started, gesture: null };
+  act(() => feed.publish(ended));
+  expect(shown.at(-1)).toBe(ended);
 });
