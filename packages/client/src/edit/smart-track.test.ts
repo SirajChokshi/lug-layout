@@ -120,6 +120,8 @@ const USERS_YARD_PLATES = -1;
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
+const BRANCHING_RIGHT = "ldraw:75541-f1";
+const BRANCHING_LEFT = "ldraw:75542-f1";
 const CURVE_STROKE_STUDS = 14;
 const MIDWAY_STUDS = 48;
 const SEAM_BEFORE_MIDWAY_STUDS = 46;
@@ -1161,6 +1163,100 @@ it(
   TIMEOUT_MS,
 );
 
+interface RecoveredBranch {
+  readonly layout: string;
+  readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+  readonly stroke: ReadonlyArray<StudPoint>;
+  readonly side: 1 | -1;
+  readonly turnout: string;
+}
+
+function shedBeside(fromStuds: number, toStuds: number): SupportBandAt {
+  const obstacles: TrackObstacles = {
+    ...NO_TRACK_OBSTACLES,
+    rects: Float64Array.from([fromStuds, 6, toStuds, 14], (studs) => studs * STUD_LDU),
+    owners: new Int32Array(1),
+    unseated: new Uint8Array(1),
+    blockers: [{ kind: SUBJECT.placement, id: "my-goods-shed", name: "my-goods-shed.ldr" }],
+  };
+  return () => ({ obstacles, pending: false });
+}
+
+const RECOVERED_BRANCHES: ReadonlyArray<RecoveredBranch> = [
+  {
+    layout: "a line 16 studs away that starts past the pressed piece",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 9);
+      layLine(layout, [48, SWITCH_BLOCKING_STUDS], 0, 6);
+      return Promise.resolve();
+    },
+    stroke: [
+      [36, 0.4],
+      [80, SWITCH_BLOCKING_STUDS],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a user's own long shed beside the line",
+    lay: (layout) => {
+      layLine(layout, [0, 0], 0, 12);
+      layout.setBands(shedBeside(16, 128));
+      return Promise.resolve();
+    },
+    stroke: [
+      [10, 0.4],
+      [70, 10],
+    ],
+    side: 1,
+    turnout: BRANCHING_RIGHT,
+  },
+  {
+    layout: "a user's own yard with a third line laid partway beside it",
+    lay: async (layout) => {
+      await usersYardLaid(layout);
+      layLine(layout, [0, -SWITCH_BLOCKING_STUDS], 0, 4, -1);
+    },
+    stroke: [
+      [20, -0.4],
+      [56, -SWITCH_BLOCKING_STUDS],
+    ],
+    side: -1,
+    turnout: BRANCHING_LEFT,
+  },
+];
+
+it(
+  "lays an exact switch on the stroke's side when the switch nearest the press is blocked there or the branch can't finish on the line it ends on",
+  async () => {
+    const observed = [];
+    for (const { layout: name, lay, stroke: points, side } of RECOVERED_BRANCHES) {
+      const layout = drawing(true);
+      await lay(layout);
+      const before = laidViews(layout);
+      const drawn = stroke(layout, polyline(points));
+      const fresh = newlyLaid(before, laidViews(layout));
+      observed.push({
+        layout: name,
+        noFit: drawn.outcome.noFit,
+        turnouts: drawn.laid.filter(isTurnout),
+        farSide: fresh.filter((piece) => Math.sign(piece.zLdu) === -side).length,
+        faults: endsJoinedOrOpen(layout, allPieces(layout)),
+      });
+    }
+    expect(observed).toEqual(
+      RECOVERED_BRANCHES.map(({ layout, turnout }) => ({
+        layout,
+        noFit: null,
+        turnouts: [turnout],
+        farSide: 0,
+        faults: [],
+      })),
+    );
+  },
+  TIMEOUT_MS,
+);
+
 it(
   "a stroke from open ground that ends on laid track merges into it through the catalog switch it fits, joining exactly",
   () => {
@@ -1186,7 +1282,7 @@ it(
 );
 
 it(
-  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing lays nothing, saying no part fits",
+  "a stroke from one line to a parallel line the crossover blueprint's spacing apart composes a crossover of two switches, and at any other spacing lays a switch and its run on the stroke's side, stopping short of the other line",
   () => {
     const spacing = crossoverSpacingStuds();
     const exact = lineToLine(spacing);
@@ -1196,16 +1292,24 @@ it(
     expect(laidTurnouts(exact.layout).map((turnout) => Math.sign(turnout.zStuds))).toEqual([0, 1]);
     expect(exact.layout.openEnds()).toHaveLength(4);
     expect(exact.faults).toEqual([]);
-    expect(wider.drawn.view).toMatchObject({ closure: "blocked", noFit: "spacing", pieces: 0 });
-    expect(wider.drawn.outcome).toMatchObject({ refusal: "blocked", noFit: "spacing" });
-    expect(wider.drawn.outcome.change).toEqual({ lift: [], lay: [] });
+    const pieces = laidViews(wider.layout);
+    const between = pieces.filter(
+      (piece) => piece.zLdu > 0 && piece.zLdu < (spacing + 8) * STUD_LDU,
+    );
+    expect(wider.drawn.view).toMatchObject({ closure: null, noFit: null });
+    expect(laidTurnouts(wider.layout)).toEqual([{ id: BRANCHING_RIGHT, zStuds: 0 }]);
+    expect(between.length).toBeGreaterThan(0);
+    expect(pieces.every((piece) => piece.zLdu >= 0 && piece.zLdu <= (spacing + 8) * STUD_LDU)).toBe(
+      true,
+    );
+    expect(wider.layout.openEnds()).toHaveLength(5);
     expect(wider.faults).toEqual([]);
   },
   TIMEOUT_MS,
 );
 
 it(
-  "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays nothing, saying switches and crossings fit only on straight track",
+  "a second crossover drawn across the first, the other half of a scissors, meets its curves, so it lays a switch on the stroke's side and stops short of them without a crossing",
   () => {
     const spacing = crossoverSpacingStuds();
     const layout = drawing(true);
@@ -1229,8 +1333,17 @@ it(
     );
     const all = Array.from({ length: layout.pieceCount }, (_v, p) => p);
 
-    expect(second.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
-    expect(second.outcome.change).toEqual({ lift: [], lay: [] });
+    expect(second.view).toMatchObject({ noFit: null, closure: null });
+    expect(second.laid).toEqual([BRANCHING_LEFT]);
+    expect(
+      laidTurnouts(layout)
+        .filter(({ zStuds }) => zStuds === 0)
+        .map(({ id }) => id)
+        .toSorted(),
+    ).toEqual([BRANCHING_RIGHT, BRANCHING_LEFT]);
+    expect(
+      laidViews(layout).every((piece) => piece.zLdu >= 0 && piece.zLdu <= spacing * STUD_LDU),
+    ).toBe(true);
     expect(second.laid.filter(isCrossing)).toEqual([]);
     expect(endsJoinedOrOpen(layout, all)).toEqual([]);
   },
@@ -1499,7 +1612,7 @@ it(
 );
 
 it(
-  "a stroke that branches off one line and ends on another it can't reach exactly lays nothing, lifts nothing and says no part fits, on generated lines and on a user's own layout",
+  "a stroke that branches off one line and ends on another it can't reach exactly lays a switch on the stroke's side and stops short on that side, on generated lines and on a user's own layout",
   async () => {
     const layouts: ReadonlyArray<
       readonly [(layout: TrackDrawing) => Promise<unknown>, ReadonlyArray<StudPoint>, string]
@@ -1515,7 +1628,7 @@ it(
           [60, 20],
           [100, 39.6],
         ],
-        "spacing",
+        BRANCHING_RIGHT,
       ],
       [
         usersYardLaid,
@@ -1524,19 +1637,21 @@ it(
           [30, -16],
           [60, -31.6],
         ],
-        "no-exact",
+        BRANCHING_LEFT,
       ],
     ];
-    for (const [lay, points, noFit] of layouts) {
+    for (const [lay, points, turnout] of layouts) {
       const layout = drawing(true);
       await lay(layout);
-      const before = layout.records();
+      const before = laidViews(layout);
       const branched = stroke(layout, polyline(points));
+      const side = Math.sign((points.at(-1)?.[1] ?? 0) - (points[0]?.[1] ?? 0));
+      const fresh = newlyLaid(before, laidViews(layout));
 
-      expect(branched.view).toMatchObject({ pieces: 0, closure: "blocked", noFit });
-      expect(branched.outcome).toMatchObject({ refusal: "blocked", noFit });
-      expect(branched.outcome.change).toEqual({ lift: [], lay: [] });
-      expect(layout.records()).toEqual(before);
+      expect(branched.view).toMatchObject({ noFit: null });
+      expect(branched.laid.filter(isTurnout)).toEqual([turnout]);
+      expect(fresh.filter((piece) => Math.sign(piece.zLdu) === -side)).toEqual([]);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     }
   },
   TIMEOUT_MS,

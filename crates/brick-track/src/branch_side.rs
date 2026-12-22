@@ -1,0 +1,119 @@
+pub type Point = [f64; 2];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StrokeSide {
+    pub side: Point,
+    pub travel: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BranchChoice {
+    pub line_from: Point,
+    pub line_to: Point,
+    pub free: Point,
+    pub entry: Point,
+    pub exit: Point,
+    pub cost: f64,
+    pub clear: bool,
+}
+
+fn lateral(from: Point, to: Point, at: Point) -> f64 {
+    (to[0] - from[0]) * (at[1] - from[1]) - (to[1] - from[1]) * (at[0] - from[0])
+}
+
+fn side_of(from: Point, to: Point, at: Point) -> i8 {
+    let value = lateral(from, to, at);
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+pub fn leaves_toward(choice: &BranchChoice, stroke: &StrokeSide) -> bool {
+    let asked = side_of(choice.line_from, choice.line_to, stroke.side);
+    asked != 0 && asked == side_of(choice.line_from, choice.line_to, choice.free)
+}
+
+fn trails(choice: &BranchChoice, stroke: &StrokeSide) -> bool {
+    let dx = choice.exit[0] - choice.entry[0];
+    let dz = choice.exit[1] - choice.entry[1];
+    stroke.travel[0] * dx + stroke.travel[1] * dz < 0.0
+}
+
+pub fn same_side_branches(choices: &[BranchChoice], stroke: &StrokeSide) -> Vec<usize> {
+    let mut kept: Vec<usize> = (0..choices.len())
+        .filter(|&at| {
+            let choice = &choices[at];
+            choice.clear && !choice.cost.is_nan() && leaves_toward(choice, stroke)
+        })
+        .collect();
+    kept.sort_by(|&a, &b| {
+        trails(&choices[a], stroke)
+            .cmp(&trails(&choices[b], stroke))
+            .then(choices[a].cost.total_cmp(&choices[b].cost))
+            .then(a.cmp(&b))
+    });
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turnout(along: f64, aside: f64, backward: bool, cost: f64, clear: bool) -> BranchChoice {
+        let (entry, exit) = if backward {
+            ([along + 640.0, 0.0], [along, aside])
+        } else {
+            ([along, 0.0], [along + 640.0, aside])
+        };
+        BranchChoice {
+            line_from: [along, 0.0],
+            line_to: [along + 640.0, 0.0],
+            free: exit,
+            entry,
+            exit,
+            cost,
+            clear,
+        }
+    }
+
+    const TOWARD_SOUTH: StrokeSide = StrokeSide {
+        side: [200.0, 80.0],
+        travel: [800.0, 300.0],
+    };
+
+    #[test]
+    fn keeps_only_clear_branches_on_the_stroke_side_forward_ones_first() {
+        let choices = [
+            turnout(0.0, 160.0, false, 0.0, false),
+            turnout(320.0, -160.0, false, 0.0, true),
+            turnout(640.0, 160.0, true, 0.0, true),
+            turnout(960.0, 160.0, false, 9.0, true),
+            turnout(1280.0, 160.0, false, 3.0, true),
+        ];
+        assert_eq!(same_side_branches(&choices, &TOWARD_SOUTH), vec![4, 3, 2]);
+    }
+
+    #[test]
+    fn gives_nothing_when_every_branch_on_the_stroke_side_is_blocked() {
+        let choices = [
+            turnout(0.0, 160.0, false, 0.0, false),
+            turnout(320.0, -160.0, false, 1.0, true),
+            turnout(640.0, 160.0, true, 2.0, false),
+        ];
+        assert!(same_side_branches(&choices, &TOWARD_SOUTH).is_empty());
+    }
+
+    #[test]
+    fn gives_nothing_when_the_stroke_stays_on_the_line() {
+        let choices = [turnout(0.0, 160.0, false, 0.0, true)];
+        let along = StrokeSide {
+            side: [300.0, 0.0],
+            travel: [600.0, 0.0],
+        };
+        assert!(same_side_branches(&choices, &along).is_empty());
+    }
+}

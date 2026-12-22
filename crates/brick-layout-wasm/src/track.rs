@@ -1,4 +1,5 @@
 use brick_math::zeta16::Pose16;
+use lug_engine::track::branch_side::{same_side_branches, BranchChoice, Point, StrokeSide};
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
     end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
@@ -222,7 +223,56 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
     Some((pieces, turnout, moves))
 }
 
+const STROKE_SIDE_FLOATS: usize = 5;
+const BRANCH_CHOICE_FLOATS: usize = 12;
+
+fn point_at(floats: &[f64], at: usize) -> Point {
+    [floats[at], floats[at + 1]]
+}
+
+fn branch_side_input(floats: &[f64]) -> Option<(StrokeSide, Vec<BranchChoice>)> {
+    let header = floats.get(..STROKE_SIDE_FLOATS)?;
+    let rest = &floats[STROKE_SIDE_FLOATS..];
+    if !rest.len().is_multiple_of(BRANCH_CHOICE_FLOATS) {
+        return None;
+    }
+    let stroke = StrokeSide {
+        side: point_at(header, 0),
+        travel: point_at(header, 2),
+    };
+    let merges = header[4] != 0.0;
+    let mut choices = Vec::with_capacity(rest.len() / BRANCH_CHOICE_FLOATS);
+    for at in (0..rest.len()).step_by(BRANCH_CHOICE_FLOATS) {
+        let c = &rest[at..at + BRANCH_CHOICE_FLOATS];
+        let (entry, exit) = (point_at(c, 6), point_at(c, 8));
+        choices.push(BranchChoice {
+            line_from: point_at(c, 0),
+            line_to: point_at(c, 2),
+            free: point_at(c, 4),
+            entry: if merges { exit } else { entry },
+            exit: if merges { entry } else { exit },
+            cost: c[10],
+            clear: c[11] != 0.0,
+        });
+    }
+    Some((stroke, choices))
+}
+
 impl State {
+    pub fn track_branch_side(&mut self, floats: usize) -> i32 {
+        let Some((stroke, choices)) = self.floats.get(..floats).and_then(branch_side_input) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for at in same_side_branches(&choices, &stroke) {
+            let Ok(index) = u32::try_from(at) else {
+                return CELL_OUT_OF_RANGE;
+            };
+            self.out.push(index);
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
         let Some((pieces, turnout, moves)) = self.words.get(..words).and_then(ladder_input) else {
             return BAD_TRACK_STAGING;
@@ -536,6 +586,12 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_branch_side(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_branch_side(floats))
 }
 
 #[allow(unsafe_code)]

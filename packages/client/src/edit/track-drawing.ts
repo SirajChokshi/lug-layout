@@ -2859,11 +2859,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         partName: (catalogIndex) => this.pieceByIndex(catalogIndex).piece.title,
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
+        turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
+        branchSide: (asked) => this.kernel().trackBranchSide(asked),
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,
@@ -2970,12 +2972,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     placement: number,
     thirdParty: boolean,
     role: SmartRole,
+    wholeRun = false,
   ): ReadonlyArray<SmartFit> {
     const line = this.straightLineOf(placement);
     if (!line) return NO_SMART_FITS;
     const seen = new Set<string>();
     const fits: SmartFit[] = [];
-    for (const through of this.runNeighbours(placement)) {
+    for (const through of wholeRun
+      ? this.runStraight(placement, line)
+      : this.runNeighbours(placement)) {
       const along = this.straightLineOf(through);
       if (!along || !onLine(line, along)) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
@@ -2986,6 +2991,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     return fits;
+  }
+
+  private runStraight(placement: number, line: Pose16): ReadonlyArray<number> {
+    this.freshSmartFits();
+    const { graph } = this;
+    const found = [placement];
+    const seen = new Set(found);
+    for (let at = 0; at < found.length; at++) {
+      const piece = found[at] ?? placement;
+      const last = graph.endStart[piece + 1] ?? 0;
+      for (let end = graph.endStart[piece] ?? 0; end < last; end++) {
+        const partner = graph.endPartner[end] ?? NO_END;
+        if (partner === NO_END) continue;
+        const next = graph.endPlacement[partner] ?? placement;
+        if (next >= this.layout.count || seen.has(next)) continue;
+        const along = this.straightLineOf(next);
+        if (!along || !onLine(line, along)) continue;
+        seen.add(next);
+        found.push(next);
+      }
+    }
+    return found;
   }
 
   private straightLineOf(placement: number): Pose16 | null {
