@@ -7,13 +7,13 @@ import {
   type ResolvedLine,
 } from "./catalog-ids.ts";
 
-export interface OwnedPart {
+interface OwnedPart {
   readonly part: string;
   readonly color: number;
   readonly quantity: number;
 }
 
-export interface RejectedRow {
+interface RejectedRow {
   readonly line: number;
   readonly text: string;
 }

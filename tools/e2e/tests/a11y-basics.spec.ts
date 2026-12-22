@@ -99,7 +99,7 @@ test("the library search controls a list that's on the page, while browsing and 
   expect(await controlled()).toBe(1);
 });
 
-test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboard focus ring", async ({
+test("the Scroll select, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -117,7 +117,7 @@ test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboa
   await editor.startPlay();
   const scroll = page.locator(".view-scroll select");
   const throttle = page.locator(".play-throttle input");
-  const follow = page.locator(".play-follow input");
+  const cameraButton = page.locator('.play-camera [data-camera="free"]');
 
   await page.locator('button[title^="Zoom in"]').focus();
   await page.keyboard.press("Tab");
@@ -129,13 +129,13 @@ test("the Scroll select, Play's Throttle and its Follow checkbox show the keyboa
   const throttleRing = await ringOf(throttle);
   await page.locator('[data-action="stop-play"]').focus();
   await page.keyboard.press("Tab");
-  await expect(follow).toBeFocused();
-  const followRing = await ringOf(follow);
+  await expect(cameraButton).toBeFocused();
+  const cameraRing = await ringOf(cameraButton);
 
-  expect({ scrollRing, throttleRing, followRing }).toEqual({
+  expect({ scrollRing, throttleRing, cameraRing }).toEqual({
     scrollRing: FOCUS_RING,
     throttleRing: FOCUS_RING,
-    followRing: FOCUS_RING,
+    cameraRing: FOCUS_RING,
   });
 });
 

@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { importTrackContext } from "@brr/catalog/import-track-context";
 import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
@@ -29,7 +30,6 @@ import type * as v from "valibot";
 import { producedLdrawColors, type ProducedColorsOf } from "./produced-elements.ts";
 
 const LOD = "standard";
-const OPAQUE_ALPHA = 255;
 const RECORDS_URL = "file:///library-bake/";
 const LIBRARY_CONNECTORS_URL = "file:///library-connectors/";
 const HTTP_NOT_FOUND = 404;
@@ -51,7 +51,7 @@ export interface Bundle {
   readonly recordsIndex: string | null;
 }
 
-export interface ElementTables {
+interface ElementTables {
   readonly crosswalk: CrosswalkFile;
   readonly existence: ElementExistence;
 }
@@ -136,7 +136,7 @@ export async function openBundle(
   const [table, crosswalk, wasm, vocabulary] = await Promise.all([
     decodedFile(PartTableFile, join(directory, index.partTable.file)),
     decodedFile(CrosswalkFile, join(directory, index.crosswalk.file)),
-    readFile(join(directory, index.compiler.file)),
+    engineModuleBytes("compiler"),
     decodedFile(SectionVocabularyFile, join(directory, index.compiler.sectionVocabulary.file)),
   ]);
   const elements = await elementTablesOf(directory, index, crosswalk);
@@ -183,9 +183,7 @@ export async function openBundle(
       cavityProbe: index.compiler.cavityProbe,
       bundlePartIds: table.parts.map((part) => part.id),
       ldconfigCodes: index.colors.map((color) => color.code),
-      translucentColors: index.colors
-        .filter((color) => color.alpha < OPAQUE_ALPHA)
-        .map((color) => color.code),
+      colors: index.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: index.tablePlane.depthBelowTopLdu,
       vehicles: index.compiler.vehicles ?? null,
       track: importTrackContext(index),

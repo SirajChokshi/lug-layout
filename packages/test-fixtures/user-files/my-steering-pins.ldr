@@ -1,0 +1,9 @@
+0 my-steering-pins.ldr, a user's own steering assembly of official parts: a Technic brick pinned to the outside of a 32069 fork arm, and another pinned into a 69636 bearing's pin hole
+0 Name: my-steering-pins.ldr
+0 Author: lug-layout tests
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 32069.dat
+1 4 -28 -40 0 0 0 1 0 1 0 -1 0 0 3700.dat
+1 0 -18 -30 0 1 0 0 0 1 0 0 0 1 2780.dat
+1 71 0 0 200 1 0 0 0 1 0 0 0 1 69636.dat
+1 4 -30 10 210 0 0 1 0 1 0 -1 0 0 3700.dat
+1 0 -20 20 210 1 0 0 0 1 0 0 0 1 2780.dat

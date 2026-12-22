@@ -22,10 +22,6 @@ const FIRST_Y = 1;
 const SECOND_X = 2;
 const SECOND_Y = 3;
 const SLOTS = 12;
-const NEITHER_REPORTED = 0;
-const FIRST_REPORTED = 1;
-const SECOND_REPORTED = 2;
-const BOTH_REPORTED = FIRST_REPORTED | SECOND_REPORTED;
 
 export type TwoFingerGesture = "pinch" | "twist" | "pan" | "tilt";
 
@@ -59,7 +55,6 @@ export class TwoFingerTouch {
   private height = 1;
   private locked: TwoFingerGesture | null = null;
   private deciding = false;
-  private reported = NEITHER_REPORTED;
 
   constructor(private readonly camera: TwoFingerCamera) {}
 
@@ -96,7 +91,6 @@ export class TwoFingerTouch {
     this.secondId = secondId;
     this.locked = null;
     this.deciding = false;
-    this.reported = NEITHER_REPORTED;
     this.at[TO + FIRST_X] = firstX;
     this.at[TO + FIRST_Y] = firstY;
     this.at[TO + SECOND_X] = secondX;
@@ -109,11 +103,10 @@ export class TwoFingerTouch {
     this.secondId = NO_FINGER;
     this.locked = null;
     this.deciding = false;
-    this.reported = NEITHER_REPORTED;
   }
 
-  move(pointer: PointerPosition): boolean {
-    if (!this.holds(pointer.pointerId)) return false;
+  move(pointer: PointerPosition): void {
+    if (!this.holds(pointer.pointerId)) return;
     const at = this.at;
     at.copyWithin(FROM, TO, TO + SECOND_Y + 1);
     const xAt = TO + (pointer.pointerId === this.firstId ? FIRST_X : SECOND_X);
@@ -121,21 +114,16 @@ export class TwoFingerTouch {
     at[xAt + 1] = pointer.clientY;
     if (this.locked !== null) {
       this.apply(this.locked);
-      return false;
+      return;
     }
-    const finger = pointer.pointerId === this.firstId ? FIRST_REPORTED : SECOND_REPORTED;
     if (this.deciding) {
-      this.reported |= finger;
-      if (this.reported === BOTH_REPORTED) this.decide(this.camera.snapshot().mode === "plan");
-      return false;
+      this.decide(this.camera.snapshot().mode === "plan");
+      return;
     }
     const startAt = START + xAt - TO;
     const travelX = pointer.clientX - (at[startAt] ?? 0);
     const travelY = pointer.clientY - (at[startAt + 1] ?? 0);
-    if (travelX * travelX + travelY * travelY <= DECIDE_AFTER_PX * DECIDE_AFTER_PX) return false;
-    this.deciding = true;
-    this.reported = finger;
-    return true;
+    this.deciding = travelX * travelX + travelY * travelY > DECIDE_AFTER_PX * DECIDE_AFTER_PX;
   }
 
   decide(plan: boolean): TwoFingerGesture | null {

@@ -24,11 +24,9 @@ export async function bundleBaseUrl(storeConfigPath: string): Promise<string> {
 
 export async function liveBundleManifestValues<const TSchema extends v.GenericSchema>(
   read: ObjectReader,
-  fallbackPath: string,
   schema: TSchema,
 ): Promise<Array<v.InferOutput<TSchema>>> {
-  const bundle = partBundlePointer(fallbackPath);
-  const pointer = await readPointer(bundle, read);
+  const pointer = await readPointer(partBundlePointer(), read);
   if (pointer === null) {
     throw new Error(
       `${BUNDLE_POINTER_FILE} is not served, so what the live bundles name is unknown`,
@@ -36,7 +34,6 @@ export async function liveBundleManifestValues<const TSchema extends v.GenericSc
   }
   const manifests = [pointer.current];
   if (pointer.previous !== null) manifests.push(pointer.previous);
-  manifests.push(...(await bundle.retained()));
   const values: Array<v.InferOutput<TSchema>> = [];
   for (const manifest of new Set(manifests)) {
     for (const lod of BundleLod.options) {
@@ -60,19 +57,15 @@ const ManifestLibraryConnectors = v.object({
 
 export async function liveBundleLibraryConnectorsIndexes(
   read: ObjectReader,
-  fallbackPath: string,
 ): Promise<PinnedIndex[]> {
-  const values = await liveBundleManifestValues(read, fallbackPath, ManifestLibraryConnectors);
+  const values = await liveBundleManifestValues(read, ManifestLibraryConnectors);
   return values.flatMap(({ compiler }) =>
     compiler?.libraryConnectors === undefined ? [] : [compiler.libraryConnectors],
   );
 }
 
-export async function liveBundleLibraryBakeIndexes(
-  read: ObjectReader,
-  fallbackPath: string,
-): Promise<PinnedIndex[]> {
-  const values = await liveBundleManifestValues(read, fallbackPath, ManifestLibraryBake);
+export async function liveBundleLibraryBakeIndexes(read: ObjectReader): Promise<PinnedIndex[]> {
+  const values = await liveBundleManifestValues(read, ManifestLibraryBake);
   return values.flatMap(({ compiler }) =>
     compiler?.libraryBake === undefined ? [] : [compiler.libraryBake],
   );

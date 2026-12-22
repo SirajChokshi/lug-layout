@@ -22,8 +22,6 @@ export const ZONE_VERTEX_MIN = 3;
 export const ZONE_VERTEX_MAX = 4096;
 export const TEXT_HEIGHT_STUDS_MAX = 256;
 export const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
-export type NoteKind = (typeof NOTE_KINDS)[number];
-
 const NoteFields = {
   index: Count,
   layer: LayerId,
@@ -150,7 +148,7 @@ export const LegendNoteV2 = v.strictObject(
   },
   strictMessage,
 );
-export type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
+type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
 
 export const NoteRecordV2 = v.variant(
   "kind",
@@ -267,7 +265,7 @@ function canonicalNote(note: NoteRecordV2): NoteRecordV2 {
   return note.kind === "zone" ? { ...note, outline: canonicalOutline(note.outline) } : note;
 }
 
-export function noteShard(superChunk: SuperChunk, notes: ReadonlyArray<NoteRecordV2>): NoteShardV2 {
+function noteShard(superChunk: SuperChunk, notes: ReadonlyArray<NoteRecordV2>): NoteShardV2 {
   return {
     format: NOTE_SHARD_FORMAT,
     schemaVersion: 2,

@@ -99,12 +99,11 @@ function lockTo(
     CENTRE.x + HALF_SPREAD_PX,
     CENTRE.y,
   );
-  let ready = false;
-  for (let move = 0; !ready && move < moves.length; move++) {
+  for (let move = 0; touch.gesture === null && move < moves.length; move++) {
     const pointer = moves[move];
-    if (pointer) ready = touch.move(pointer);
+    if (pointer) touch.move(pointer);
   }
-  return touch.decide(false);
+  return touch.gesture;
 }
 
 function feed(touch: TwoFingerTouch, moves: ReadonlyArray<PointerPosition>, count: number): void {

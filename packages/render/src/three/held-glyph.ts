@@ -28,6 +28,7 @@ import {
 } from "three/tsl";
 import type { PlanSprite } from "../plan-scene.ts";
 import {
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -36,8 +37,16 @@ import {
   type GhostStreetSide,
   type GhostTone,
 } from "../scene-backend.ts";
+import {
+  CUE_INK_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
+import { HATCHED, SOLID, hatchKept } from "./hatch.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
+import { QUARTER_TURN_RADIANS, setQuarterTurns } from "./quarter-turn.ts";
 import {
   HELD_GLYPH_RENDER_ORDER,
   HELD_HALO_RENDER_ORDER,
@@ -53,11 +62,12 @@ const AFFINE_ZX = 2;
 const AFFINE_ZZ = 3;
 const AFFINE_TX = 4;
 const AFFINE_TZ = 5;
-const HALO_SRGB = 0xffffff;
-const INK_SRGB = 0x1e1e1e;
-const REFUSED_SRGB = 0xc42b2b;
+const HALO_SRGB = CUE_SELECTION_HALO_SRGB;
+const INK_SRGB = CUE_INK_SRGB;
+const REFUSED_SRGB = CUE_REFUSED_SRGB;
 const WARNED_WASH_SRGB = 0xf0b400;
-const WARNED_INK_SRGB = 0x9a5b00;
+const WARNED_INK_SRGB = CUE_WARNS_SRGB;
+const LIFTED_SRGB = 0x901f76;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
 const SIDE_SRGB = 0x1d63c9;
@@ -71,6 +81,7 @@ const STREET_SHAFT_PX = 18;
 const STREET_HEAD_PX = 10;
 const STREET_HEAD_HALF_WIDTH_PX = 8;
 const STREET_STROKES_PER_SIDE = 4;
+const NO_STREETS: ReadonlyArray<GhostStreetSide> = [];
 const PIN_STROKES = Float32Array.of(0, 0, 0, PIN_LENGTH_PX);
 const HOLE_STROKES = Float32Array.of(
   -HOLE_HALF_WIDTH_PX,
@@ -91,8 +102,8 @@ const VEC4 = 4;
 const HELD_GLYPH_OPACITY = 0.85;
 const REFUSED_GLYPH_TINT = 0.45;
 const WARNED_GLYPH_TINT = 0.6;
+const LIFTED_GLYPH_TINT = 0.55;
 const ALPHA_FLOOR = 1 / 255;
-const QUARTER_TURN = Math.PI / 2;
 const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
 const QUAD_CORNERS = [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1];
 const VERTEX_FLOATS = 3;
@@ -118,31 +129,34 @@ const TONE_INK: Readonly<Record<GhostTone, Color>> = {
   refused: new Color(REFUSED_SRGB),
 };
 
-function markColors(
-  plainAmount: number,
-  refusedSrgb: number,
-  refusedAmount: number,
-  warnedSrgb: number,
-  warnedAmount: number,
-): Float32Array {
-  const out = new Float32Array((GHOST_PART_WARNED + 1) * VEC4);
+interface MarkColor {
+  readonly mark: number;
+  readonly srgb: number;
+  readonly amount: number;
+}
+
+function markColors(colors: ReadonlyArray<MarkColor>): Float32Array {
+  const out = new Float32Array((GHOST_PART_LIFTED + 1) * VEC4);
   const color = new Color();
-  out[GHOST_PART_PLAIN * VEC4 + 3] = plainAmount;
-  color.setHex(refusedSrgb).toArray(out, GHOST_PART_REFUSED * VEC4);
-  out[GHOST_PART_REFUSED * VEC4 + 3] = refusedAmount;
-  color.setHex(warnedSrgb).toArray(out, GHOST_PART_WARNED * VEC4);
-  out[GHOST_PART_WARNED * VEC4 + 3] = warnedAmount;
+  for (const { mark, srgb, amount } of colors) {
+    color.setHex(srgb).toArray(out, mark * VEC4);
+    out[mark * VEC4 + 3] = amount;
+  }
   return out;
 }
 
-const MARK_TINTS = markColors(
-  0,
-  REFUSED_SRGB,
-  REFUSED_GLYPH_TINT,
-  WARNED_WASH_SRGB,
-  WARNED_GLYPH_TINT,
-);
-const MARK_INKS = markColors(1, REFUSED_SRGB, 0, WARNED_INK_SRGB, 0);
+const MARK_TINTS = markColors([
+  { mark: GHOST_PART_PLAIN, srgb: 0, amount: 0 },
+  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: REFUSED_GLYPH_TINT },
+  { mark: GHOST_PART_WARNED, srgb: WARNED_WASH_SRGB, amount: WARNED_GLYPH_TINT },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: LIFTED_GLYPH_TINT },
+]);
+const MARK_INKS = markColors([
+  { mark: GHOST_PART_PLAIN, srgb: 0, amount: 1 },
+  { mark: GHOST_PART_REFUSED, srgb: REFUSED_SRGB, amount: 0 },
+  { mark: GHOST_PART_WARNED, srgb: WARNED_INK_SRGB, amount: 0 },
+  { mark: GHOST_PART_LIFTED, srgb: LIFTED_SRGB, amount: 0 },
+]);
 
 export interface HeldMembers {
   readonly count: number;
@@ -159,8 +173,8 @@ export function quarterTurnAffine(
   out: Float32Array,
   at: number,
 ): void {
-  const c = Math.round(Math.cos(rot * QUARTER_TURN));
-  const s = Math.round(Math.sin(rot * QUARTER_TURN));
+  const c = Math.round(Math.cos(rot * QUARTER_TURN_RADIANS));
+  const s = Math.round(Math.sin(rot * QUARTER_TURN_RADIANS));
   out[at + AFFINE_XX] = c;
   out[at + AFFINE_XZ] = s;
   out[at + AFFINE_ZX] = -s;
@@ -308,7 +322,7 @@ function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
 
 function sideStrokes(sides: GhostSideMarks | null): number {
   if (!sides) return 0;
-  let count = sides.streets.length * STREET_STROKES_PER_SIDE;
+  let count = (sides.streets ?? NO_STREETS).length * STREET_STROKES_PER_SIDE;
   for (let mark = 0; mark < sides.count; mark++) {
     count += strokesOf(sides, mark).length / STROKE_FLOATS;
   }
@@ -387,6 +401,7 @@ function glyphMaterial(
   page: AtlasPage,
   refused: UniformNode<"color", Color>,
   refusedAmount: Node<"float">,
+  hatch: Node<"float">,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
@@ -410,7 +425,7 @@ function glyphMaterial(
   const sampled = texture(page.texture, varying(rect.xy.add(corner.mul(rect.zw)).div(page.size)));
   const marked = mix(sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))), tint.rgb, tint.a);
   material.colorNode = mix(marked, refused, refusedAmount);
-  material.opacityNode = sampled.a.mul(HELD_GLYPH_OPACITY);
+  material.opacityNode = sampled.a.mul(HELD_GLYPH_OPACITY).mul(hatchKept(hatch));
   return material;
 }
 
@@ -437,6 +452,7 @@ export class HeldGlyph {
   private readonly lduPerPxAndTint = uniform(new Vector2(1, 0));
   private readonly ink = uniform(new Color(INK_SRGB));
   private readonly refused = uniform(new Color(REFUSED_SRGB));
+  private readonly hatch = uniform(SOLID);
   private readonly segments = new InstanceBuffers(SEGMENT_ATTRIBUTES);
   private readonly halo = overlayMesh(
     this.segments.geometry,
@@ -515,6 +531,7 @@ export class HeldGlyph {
   setTone(tone: GhostTone | null): void {
     this.ink.value.copy(tone === null ? UNTONED_INK : TONE_INK[tone]);
     this.lduPerPxAndTint.value.y = tone === "refused" ? REFUSED_GLYPH_TINT : 0;
+    this.hatch.value = tone === "refused" ? HATCHED : SOLID;
   }
 
   setScale(scale: Float64Array): void {
@@ -549,7 +566,7 @@ export class HeldGlyph {
     buffers.reserve(FIRST_CAPACITY);
     const mesh = overlayMesh(
       buffers.geometry,
-      glyphMaterial(atlasPage, this.refused, this.lduPerPxAndTint.y),
+      glyphMaterial(atlasPage, this.refused, this.lduPerPxAndTint.y, this.hatch),
       HELD_GLYPH_RENDER_ORDER,
     );
     this.group.add(mesh);
@@ -703,7 +720,7 @@ export class HeldGlyph {
         at += VEC4;
       }
     }
-    for (const street of sides.streets) {
+    for (const street of sides.streets ?? NO_STREETS) {
       for (const stroke of streetStrokes(street)) {
         writeStreetStroke(from, to, at, stroke);
         at += VEC4;
@@ -721,7 +738,7 @@ export class HeldGlyph {
       pose[1] ?? 0,
       (pose[2] ?? 0) - this.originZ,
     );
-    this.group.rotation.set(0, (pose[3] ?? 0) * QUARTER_TURN, 0);
+    setQuarterTurns(this.group, pose[3] ?? 0);
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
   }

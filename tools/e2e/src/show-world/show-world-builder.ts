@@ -1,5 +1,4 @@
 import type { IPlanService } from "@brr/client";
-import { importedSha256 } from "@brr/schema/world";
 import type { EditorPath } from "../held-out/editor-pairs.ts";
 import type { ShowModule } from "../held-out/generator.ts";
 import {
@@ -122,7 +121,7 @@ export class ShowWorldBuilder {
     if (!plan) throw new Error("the show world's tables formed no plan to export");
     return {
       edits: this.editScript(rows, items),
-      counts: this.counts(models),
+      counts: this.counts(models, new Set(items)),
       refusedModelCells: this.refusedModelCells,
       unplacedModels: this.unplacedModels,
       phases: this.phases,
@@ -248,7 +247,7 @@ export class ShowWorldBuilder {
     };
   }
 
-  private counts(models: ReadonlyArray<ShowModule>): ShowCounts {
+  private counts(models: ReadonlyArray<ShowModule>, showItems: ReadonlySet<string>): ShowCounts {
     const snapshot = this.path.editor.snapshot();
     const catalog = new Map(snapshot.catalog.map((item) => [item.id, item]));
     const { refs, placements } = this.path.editor.dump();
@@ -263,7 +262,7 @@ export class ShowWorldBuilder {
       parts += item?.parts ?? 0;
       if (ref === this.items.baseplate) baseplates++;
       else if (item?.kind === "road-plate") roadPlates++;
-      else if (item && importedSha256(ref) !== null) {
+      else if (item && showItems.has(ref)) {
         placedModels++;
         modelParts += item.parts;
       }

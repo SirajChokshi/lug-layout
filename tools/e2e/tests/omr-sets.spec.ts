@@ -1,6 +1,7 @@
 import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { EditorPage } from "./editor-page.ts";
@@ -10,6 +11,10 @@ const MY_WAGONS = fileURLToPath(
   new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
 );
 const NOT_THE_PINNED_FILE = "0 a file the index doesn't pin\n";
+const PALETTE_SET = "7936-1";
+const IMPORTED_TIMEOUT_MS = 180_000;
+const QUIET_AFTER_READY_MS = 5_000;
+const PALETTE_SET_FILE = new URL(`../../../.cache/omr/${PALETTE_SET}.mpd`, import.meta.url);
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 
 interface ShippedSets {
@@ -71,4 +76,97 @@ test("a set the palette doesn't carry is found by its number and refused unless 
   const wagons = await editor.importOwnFileOfSet(sets.unmodelled, MY_WAGONS);
   expect(wagons.status, wagons.text).toBe("placeable");
   expect(wagons.item).toMatch(IMPORT_REF);
+});
+
+test("the editor fetches the real-set inputs only once a More sets pick has downloaded an official set's pinned file, never while it opens or sits ready", async ({
+  page,
+}) => {
+  const manifest = decodedOrThrow(
+    decode(BundleIndex, await bundleJson("manifest.json")),
+    "manifest",
+  );
+  const { omrSets, realSetInputs } = manifest;
+  if (omrSets === undefined || realSetInputs === undefined) {
+    throw new Error("the shipped bundle has no OMR set index or real-set inputs");
+  }
+  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  const bytes = await readFile(PALETTE_SET_FILE);
+  const set = index.sets.number.length;
+  const withPaletteSet: OmrSetsFile = {
+    ...index,
+    sets: {
+      number: [...index.sets.number, PALETTE_SET],
+      name: [...index.sets.name, "Level Crossing"],
+      year: [...index.sets.year, 2010],
+      theme: [...index.sets.theme, 0],
+      parts: [...index.sets.parts, 1],
+    },
+    models: {
+      file: [...index.models.file, `${PALETTE_SET}.mpd`],
+      variant: [...index.models.variant, ""],
+      sha256: [...index.models.sha256, createHash("sha256").update(bytes).digest("hex")],
+      bytes: [...index.models.bytes, bytes.length],
+      set: [...index.models.set, set],
+    },
+  };
+  let downloaded = false;
+  const inputRequests: Array<{ readonly afterDownload: boolean }> = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith(realSetInputs.file)) {
+      inputRequests.push({ afterDownload: downloaded });
+    }
+  });
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.context().route(`**/${omrSets.file}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(withPaletteSet),
+    }),
+  );
+  await page.context().route(`${index.baseUrl}**`, async (route) => {
+    downloaded = true;
+    await route.fulfill({ status: 200, body: bytes });
+  });
+  await page.waitForTimeout(QUIET_AFTER_READY_MS);
+
+  await editor.searchSets(PALETTE_SET);
+  const refused = await editor.pickOmrModel(`${PALETTE_SET}.mpd`);
+  await expect(
+    page.locator('.palette-result[data-group^="import:"]', {
+      hasText: `${PALETTE_SET} Level Crossing (2010)`,
+    }),
+  ).toBeVisible({ timeout: IMPORTED_TIMEOUT_MS });
+
+  expect({ refused, inputRequests }).toEqual({
+    refused: null,
+    inputRequests: [{ afterDownload: true }],
+  });
+});
+
+test("the Sets tab browses a theme and a part of it with no query, says which sets have no LDraw model, and with only sets that have a model hides and counts the rest", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  await palette.locator('[role="tab"][data-filter="sets"]').click();
+  const theme = palette.locator('[data-set-filter="theme"]');
+  await expect(theme.locator('option[value="Train"]')).toHaveCount(1);
+  await theme.selectOption("Train");
+  await palette.locator('[data-set-filter="subtheme"]').selectOption("9V");
+  const sets = palette.locator(".palette-results [data-omr-set]");
+  const unmodelled = palette.locator('.palette-results [data-omr-set][data-modelled="false"]');
+  await expect(sets.first()).toBeVisible();
+  const tags = await sets.locator(".palette-tag").allTextContents();
+  expect(new Set(tags)).toEqual(new Set(["Train › 9V"]));
+  await expect(unmodelled.first().locator('[data-badge="no-model"]')).toBeVisible();
+
+  await palette.locator('[data-set-filter="modelled"]').check();
+  await expect(unmodelled).toHaveCount(0);
+  const hidden = palette.locator("[data-sets-without-model]");
+  expect(Number(await hidden.getAttribute("data-sets-without-model"))).toBeGreaterThan(0);
+  await hidden.locator("button").click();
+  await expect(unmodelled.first()).toBeVisible();
+  await expect(hidden).toHaveCount(0);
 });

@@ -78,7 +78,7 @@ function keywordIds(facts: LdrawPartFacts | undefined, system: string): string[]
   });
 }
 
-function expandsToComponents(facts: LdrawPartFacts | undefined): boolean {
+export function expandsToComponents(facts: LdrawPartFacts | undefined): boolean {
   return (facts?.ldrawOrg.split(/\s+/u) ?? []).some((kind) => EXPANDED_ORG_KINDS.has(kind));
 }
 

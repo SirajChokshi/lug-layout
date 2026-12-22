@@ -18,7 +18,7 @@ const MS_PER_S = 1000;
 const BITS_PER_BYTE = 8;
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
-const CONTENT_ADDRESSED = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png|webp)$/u;
+const CONTENT_ADDRESSED = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png|webp|bin)$/u;
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".glb": "model/gltf-binary",
   ".json": "application/json",

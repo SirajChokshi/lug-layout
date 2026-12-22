@@ -1,0 +1,467 @@
+use std::rc::Rc;
+
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
+use rustc_hash::FxHashMap;
+
+use crate::fit::RoadFit;
+use crate::lift::{shape_of, LiftCover, LiftVerdict, Shape};
+use crate::meeting::{RoadMeeting, Surroundings};
+use crate::network::{RoadNetwork, RoadReport, Segment, Side};
+use crate::placed::{cell_extent, FitSource, Nearby, NearbyNetwork, PlacedRoads, RoadPlacement};
+use crate::snap::{
+    overlapping_road_cells, road_snaps_near, RestingHeights, RoadSnap, SnapQuery, SnapScratch,
+};
+use crate::surface::{PoseError, RoadSurface, QUARTER_TURNS};
+use crate::tops::{CellVolumes, PlacedPose, PlacedTops, TopBox, TopsBody};
+
+pub const LIVE_VIEW: u32 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldError {
+    Pose(PoseError),
+    UnknownBody,
+    UnknownCells,
+    UnknownView,
+    UnknownPlacement,
+    BadBody,
+    BadRotation,
+}
+
+impl From<PoseError> for WorldError {
+    fn from(error: PoseError) -> Self {
+        WorldError::Pose(error)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heights {
+    Resting { table_plates: i32 },
+    Fixed { y_ldu: i32 },
+}
+
+struct Resting<'a> {
+    tops: &'a PlacedTops,
+    table_plates: i32,
+}
+
+impl RestingHeights for Resting<'_> {
+    fn resting_y_ldu(&self, x: i32, z: i32) -> i32 {
+        self.tops.resting_y_plates(x, z, self.table_plates) * PLATE_LDU
+    }
+}
+
+struct Fixed(i32);
+
+impl RestingHeights for Fixed {
+    fn resting_y_ldu(&self, _: i32, _: i32) -> i32 {
+        self.0
+    }
+}
+
+struct View {
+    roads: PlacedRoads,
+    nearby: NearbyNetwork,
+}
+
+pub struct Pose {
+    pub x: i32,
+    pub z: i32,
+    pub y_ldu: i32,
+    pub rot: u8,
+}
+
+pub struct Footprint {
+    pub cells: u64,
+    pub x: i32,
+    pub z: i32,
+    pub rot: u32,
+}
+
+#[derive(Default)]
+pub struct RoadWorld {
+    bodies: FxHashMap<u64, Rc<TopsBody>>,
+    cells: FxHashMap<u64, (CellVolumes, Shape)>,
+    tops: PlacedTops,
+    network: RoadNetwork,
+    live: Vec<RoadPlacement>,
+    live_roads: Option<PlacedRoads>,
+    views: Vec<Option<View>>,
+    scratch: SnapScratch,
+    meeting: RoadMeeting,
+    lift: LiftCover,
+}
+
+fn checked_rot(rot: u32) -> Result<u8, WorldError> {
+    u8::try_from(rot)
+        .ok()
+        .filter(|&rot| rot < QUARTER_TURNS)
+        .ok_or(WorldError::BadRotation)
+}
+
+impl RoadWorld {
+    pub fn new() -> RoadWorld {
+        RoadWorld::default()
+    }
+
+    pub fn body(&mut self, key: u64, boxes: Vec<TopBox>, road: bool) -> Result<(), WorldError> {
+        let body = TopsBody::new(boxes, road).ok_or(WorldError::BadBody)?;
+        self.bodies.insert(key, Rc::new(body));
+        Ok(())
+    }
+
+    pub fn drop_body(&mut self, key: u64) {
+        self.bodies.remove(&key);
+    }
+
+    pub fn cells(&mut self, key: u64, volumes: CellVolumes) -> Result<(), WorldError> {
+        let count = volumes.cell_x.len();
+        if volumes.cell_z.len() != count
+            || volumes.bottom_ldu.len() != count
+            || volumes.top_ldu.len() != count
+        {
+            return Err(WorldError::BadBody);
+        }
+        let shape = shape_of(&volumes);
+        self.cells.insert(key, (volumes, shape));
+        Ok(())
+    }
+
+    pub fn drop_cells(&mut self, key: u64) {
+        self.cells.remove(&key);
+    }
+
+    pub fn place(&mut self, id: i32, body: u64, pose: &PlacedPose) -> Result<(), WorldError> {
+        checked_rot(u32::from(pose.rot))?;
+        let body = self
+            .bodies
+            .get(&body)
+            .cloned()
+            .ok_or(WorldError::UnknownBody)?;
+        self.tops.place(id, body, pose);
+        Ok(())
+    }
+
+    pub fn unplace(&mut self, id: i32) -> bool {
+        self.tops.remove(id)
+    }
+
+    pub fn unplace_all(&mut self) {
+        self.tops.clear();
+    }
+
+    fn placement(
+        id: i32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+    ) -> Result<RoadPlacement, WorldError> {
+        checked_rot(u32::from(pose.rot))?;
+        Ok(RoadPlacement {
+            id,
+            x: pose.x,
+            z: pose.z,
+            y_ldu: pose.y_ldu,
+            rot: pose.rot,
+            surface: Rc::clone(surface),
+        })
+    }
+
+    pub fn network_add(
+        &mut self,
+        id: i32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+    ) -> Result<(), WorldError> {
+        let placement = Self::placement(id, surface, pose)?;
+        self.network.add(&placement)?;
+        self.live.push(placement);
+        self.live_roads = None;
+        Ok(())
+    }
+
+    pub fn network_remove(&mut self, id: i32) -> Result<(), WorldError> {
+        if !self.network.remove(id) {
+            return Err(WorldError::UnknownPlacement);
+        }
+        if let Some(rank) = self.live.iter().position(|placement| placement.id == id) {
+            self.live.remove(rank);
+        }
+        self.live_roads = None;
+        Ok(())
+    }
+
+    pub fn network_clear(&mut self) {
+        self.network.clear();
+        self.live.clear();
+        self.live_roads = None;
+    }
+
+    pub fn network_touch(
+        &mut self,
+        min_cell_x: i32,
+        min_cell_z: i32,
+        max_cell_x: i32,
+        max_cell_z: i32,
+    ) {
+        self.network
+            .touch(min_cell_x, min_cell_z, max_cell_x, max_cell_z);
+    }
+
+    pub fn network_report(&mut self) -> RoadReport {
+        let surroundings: &dyn Surroundings = &self.tops;
+        self.network.report(Some(surroundings))
+    }
+
+    pub fn ends_road(&self, segment: &Segment) -> bool {
+        let Some(placement) = self
+            .live
+            .iter()
+            .find(|placement| placement.id == segment.placement)
+        else {
+            return false;
+        };
+        let Some(lowest) = placement.surface.lowest_road_top else {
+            return false;
+        };
+        let lowest = lowest + i64::from(placement.y_ldu) * i64::from(SIXTEENTHS_PER_LDU);
+        let extent = cell_extent(placement);
+        let line = segment.line as f64;
+        let on_outer_edge = match segment.side {
+            Side::MinX => line == extent.min_x,
+            Side::MaxX => line == extent.max_x,
+            Side::MinZ => line == extent.min_z,
+            Side::MaxZ => line == extent.max_z,
+        };
+        segment.top_sixteenths == lowest && on_outer_edge
+    }
+
+    pub fn view_new(&mut self, exempt: &[i32], carry: f64) -> u32 {
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_z, mut max_z) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut largest_side = 0.0f64;
+        for placement in self
+            .live
+            .iter()
+            .filter(|placement| exempt.contains(&placement.id))
+        {
+            let (x, z) = (f64::from(placement.x), f64::from(placement.z));
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
+            let extent = cell_extent(placement);
+            largest_side = largest_side
+                .max(extent.max_x - extent.min_x)
+                .max(extent.max_z - extent.min_z);
+        }
+        let origin_span = (max_x - min_x).max(max_z - min_z);
+        let placements = self
+            .live
+            .iter()
+            .filter(|placement| !exempt.contains(&placement.id))
+            .cloned()
+            .collect();
+        let view = View {
+            roads: PlacedRoads::of(placements),
+            nearby: NearbyNetwork::new(origin_span + largest_side + carry),
+        };
+        let slot = match self.views.iter().position(Option::is_none) {
+            Some(slot) => slot,
+            None => {
+                self.views.push(None);
+                self.views.len() - 1
+            }
+        };
+        self.views[slot] = Some(view);
+        slot as u32 + 1
+    }
+
+    pub fn view_drop(&mut self, view: u32) {
+        if let Some(slot) = (view as usize)
+            .checked_sub(1)
+            .and_then(|slot| self.views.get_mut(slot))
+        {
+            *slot = None;
+        }
+    }
+
+    fn live_roads(&mut self) -> &PlacedRoads {
+        self.live_roads
+            .get_or_insert_with(|| PlacedRoads::of(self.live.clone()))
+    }
+
+    fn check_view(&self, view: u32) -> Result<(), WorldError> {
+        if view == LIVE_VIEW {
+            return Ok(());
+        }
+        let slot = view as usize - 1;
+        match self.views.get(slot) {
+            Some(Some(_)) => Ok(()),
+            _ => Err(WorldError::UnknownView),
+        }
+    }
+
+    fn with_view<T>(
+        &mut self,
+        view: u32,
+        run: impl FnOnce(
+            &PlacedRoads,
+            &mut dyn FitSource,
+            &PlacedTops,
+            &mut SnapScratch,
+            &mut RoadMeeting,
+        ) -> Result<T, WorldError>,
+    ) -> Result<T, WorldError> {
+        self.check_view(view)?;
+        if view == LIVE_VIEW {
+            self.live_roads();
+            let roads = self.live_roads.as_ref().ok_or(WorldError::UnknownView)?;
+            return run(
+                roads,
+                &mut self.network,
+                &self.tops,
+                &mut self.scratch,
+                &mut self.meeting,
+            );
+        }
+        let Some(View { roads, nearby }) = self.views[view as usize - 1].as_mut() else {
+            return Err(WorldError::UnknownView);
+        };
+        let mut source = Nearby {
+            network: nearby,
+            roads,
+        };
+        run(
+            roads,
+            &mut source,
+            &self.tops,
+            &mut self.scratch,
+            &mut self.meeting,
+        )
+    }
+
+    pub fn fit(
+        &mut self,
+        view: u32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+    ) -> Result<RoadFit, WorldError> {
+        let probe = Self::placement(-1, surface, pose)?;
+        self.with_view(view, |_, network, _, _, _| Ok(network.fit(&probe)?))
+    }
+
+    pub fn clean(
+        &mut self,
+        view: u32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+        contact: bool,
+    ) -> Result<Option<RoadFit>, WorldError> {
+        let probe = Self::placement(-1, surface, pose)?;
+        self.with_view(view, |_, network, _, _, _| {
+            Ok(if contact {
+                network.clean_contact(&probe)?
+            } else {
+                network.clean_fit(&probe)?
+            })
+        })
+    }
+
+    pub fn overlap(
+        &mut self,
+        view: u32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+        enough: u32,
+    ) -> Result<u32, WorldError> {
+        let probe = Self::placement(-1, surface, pose)?;
+        self.with_view(view, |roads, _, _, scratch, _| {
+            Ok(overlapping_road_cells(roads, &probe, enough, scratch))
+        })
+    }
+
+    pub fn describe(
+        &mut self,
+        view: u32,
+        surface: &Rc<RoadSurface>,
+        pose: &Pose,
+        with_surroundings: bool,
+    ) -> Result<&RoadMeeting, WorldError> {
+        let probe = Self::placement(-1, surface, pose)?;
+        self.with_view(view, |_, network, tops, _, meeting| {
+            let surroundings: Option<&dyn Surroundings> =
+                if with_surroundings { Some(tops) } else { None };
+            Ok(network.describe(&probe, surroundings, meeting)?)
+        })?;
+        Ok(&self.meeting)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn snaps(
+        &mut self,
+        view: u32,
+        surface: &Rc<RoadSurface>,
+        preferred_rot: u32,
+        direction: i64,
+        cursor_x: i32,
+        cursor_z: i32,
+        turns: u32,
+        heights: Heights,
+    ) -> Result<&[RoadSnap], WorldError> {
+        let preferred_rot = checked_rot(preferred_rot)?;
+        let query = SnapQuery {
+            surface,
+            preferred_rot,
+            direction,
+            cursor_x: f64::from(cursor_x),
+            cursor_z: f64::from(cursor_z),
+            turns,
+        };
+        self.with_view(view, |roads, network, tops, scratch, _| {
+            match heights {
+                Heights::Resting { table_plates } => {
+                    let resting = Resting { tops, table_plates };
+                    road_snaps_near(roads, network, &resting, &query, scratch)?;
+                }
+                Heights::Fixed { y_ldu } => {
+                    road_snaps_near(roads, network, &Fixed(y_ldu), &query, scratch)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(&self.scratch.snaps)
+    }
+
+    pub fn resting_y_plates(&self, x: i32, z: i32, table_plates: i32) -> i32 {
+        self.tops.resting_y_plates(x, z, table_plates)
+    }
+
+    pub fn lift_cover(
+        &mut self,
+        held: &Footprint,
+        footprints: &[Footprint],
+        steps: &[(i64, i64)],
+        verdicts: &mut Vec<LiftVerdict>,
+    ) -> Result<(), WorldError> {
+        let (held_cells, held_shape) = self
+            .cells
+            .get(&held.cells)
+            .ok_or(WorldError::UnknownCells)?;
+        self.lift
+            .cover_with(held_cells, held_shape, held.x, held.z, held.rot);
+        for footprint in footprints {
+            let (cells, shape) = self
+                .cells
+                .get(&footprint.cells)
+                .ok_or(WorldError::UnknownCells)?;
+            self.lift
+                .add_footprint(cells, shape, footprint.x, footprint.z, footprint.rot);
+        }
+        verdicts.clear();
+        for &(dx, dz) in steps {
+            for f in 0..footprints.len() {
+                verdicts.push(self.lift.verdict(f, dx, dz));
+            }
+        }
+        Ok(())
+    }
+}

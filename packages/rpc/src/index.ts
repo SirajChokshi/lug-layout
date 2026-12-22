@@ -1,11 +1,4 @@
-export {
-  NO_REPLY,
-  RpcEndpoint,
-  type RpcEnvelope,
-  type RpcMessageEvent,
-  type RpcPort,
-  type RpcProtocol,
-} from "./rpc-endpoint.ts";
+export { RpcEndpoint, type RpcEnvelope, type RpcPort } from "./rpc-endpoint.ts";
 export {
   BAKE_HELPER_PROTOCOL,
   IMPORT_PROTOCOL,

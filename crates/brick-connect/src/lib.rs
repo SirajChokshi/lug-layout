@@ -11,7 +11,9 @@ pub use faces::{
     mating_faces, FaceSection, MatingFace, Unreadable, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
     FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
-pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
+pub use mating::{
+    axial_offset, engaged_offset, EngagedOffsets, FacePose, Mate, PosedFace, ShapeError, SnapShape,
+};
 pub use model::{
     column, direction_code, joined_pieces, same_connector, Bounding, Caps, Connector, Gender,
     GenericMatch, Grid, Scaling, Section, SectionShape, Shape, Source, Status, NO_PIECE,

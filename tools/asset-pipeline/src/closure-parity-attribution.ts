@@ -1,0 +1,34 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+
+const CLOSURE_ANSWERS = join(
+  "packages",
+  "test-fixtures",
+  "track-drawing",
+  "typescript-closure-answers.json.gz",
+);
+const REPLAYED_BY = "packages/client/src/edit/smart-track.test.ts";
+const STROKE_CORPUS = "packages/client/src/edit/stroke-corpus.test-support.ts";
+const USERS_DOUBLE_LINE = "packages/import/test-data/my-twin-line-yard.ldr";
+const DOUBLE_LINE_AUTHOR = "Brick Railroad tests";
+const USERS_LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
+
+export async function renderClosureParityAttribution(repoRoot: string): Promise<string> {
+  await stat(join(repoRoot, CLOSURE_ANSWERS));
+  await stat(join(repoRoot, USERS_DOUBLE_LINE));
+  return [
+    "## Closure parity answers",
+    "",
+    `\`${CLOSURE_ANSWERS}\` is a golden record, replayed by \`${REPLAYED_BY}\`. It was recorded once, on main at 6869a3e0 while the TypeScript clear-closure search still joined drawn strokes and Smart track runs (the test's record mode, in the first commit of the pull request that removed it), and can't be written again. It holds every blueprint of each track system the bundle draws, at four sizes and both hands, and the strokes a standalone track drawing draws with Smart track on: every stroke of \`${STROKE_CORPUS}\` on its layout, and aimed and seeded strokes on a line at the world's edge, runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a user's own double line laid as track, laid reversing-loop, passing-siding and double-oval blueprints, and a comb of short lines. For each stroke it keeps what the drawing showed and laid: the route's pieces, closure and blocker, the ghost's parts and colours, the pieces lifted and laid with their exact poses, and the open ends and joins afterwards. The record is gzipped JSON, \`{ blueprints, corpus, layouts }\`. The track pieces and their outlines were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.`,
+    "",
+    "| Input | Author | License |",
+    "|---|---|---|",
+    "| The LDraw files listed above | each file's author | each file's `!LICENSE` line |",
+    `| \`${USERS_DOUBLE_LINE}\` | ${DOUBLE_LINE_AUTHOR} | ${USERS_LICENSE} |`,
+    "",
+    "| File |",
+    "|---|",
+    `| \`${CLOSURE_ANSWERS}\` |`,
+    "",
+  ].join("\n");
+}

@@ -1,0 +1,28 @@
+0 FILE my-mixed-yard.mpd
+0 my-mixed-yard.mpd, screening worker 2's own layout of official parts
+0 Name: my-mixed-yard.mpd
+0 Author: Screening worker 2
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr
+1 16 215 0 -45 1 0 0 0 1 0 0 0 1 shed.ldr
+1 16 -130 0 77 1 0 0 0 1 0 0 0 1 post.ldr
+1 16 100.5 0 -200 1 0 0 0 1 0 0 0 1 post.ldr
+0
+0 FILE base.ldr
+0 base.ldr
+0 Name: base.ldr
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+0
+0 FILE shed.ldr
+0 shed.ldr
+0 Name: shed.ldr
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat
+1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat
+0
+0 FILE post.ldr
+0 post.ldr
+0 Name: post.ldr
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 10 -24 10 1 0 0 0 1 0 0 0 1 3005.dat
+1 14 10 -48 10 1 0 0 0 1 0 0 0 1 3005.dat

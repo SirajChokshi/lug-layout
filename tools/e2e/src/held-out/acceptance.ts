@@ -7,7 +7,7 @@ import { importThroughWorkerPath, type ImportOutcome } from "./import-path.ts";
 import { namesMils } from "./mils-words.ts";
 import { scenarioProblems } from "./pair-scenario.ts";
 
-export interface Criterion {
+interface Criterion {
   readonly label: string;
   readonly passed: boolean;
   readonly detail: string;

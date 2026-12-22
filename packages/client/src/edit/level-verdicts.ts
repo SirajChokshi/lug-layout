@@ -1,12 +1,12 @@
 import type { LayingBand } from "./track-bands.ts";
-import type { TrackBlockView } from "./track-drag.ts";
+import type { TrackBlock } from "./track-reasons.ts";
 import type { TrackObstacles } from "./track-obstacles.ts";
 import type { TrackPlacement } from "./track-placements.ts";
 import type { TrackSupport } from "./track-support.ts";
 
 export type LevelVerdict =
   | { readonly held: true }
-  | { readonly held: false; readonly block: TrackBlockView | null };
+  | { readonly held: false; readonly block: TrackBlock | null };
 
 interface Judged {
   readonly support: TrackSupport;
