@@ -32,6 +32,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/1-4con18.dat` | Cone 18 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con19.dat` | Cone 19 x 0.25 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con24.dat` | Cone 24 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/1-4con28.dat` | Cone 28 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con3.dat` | Cone 3 x 0.25 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con31.dat` | Cone 31 x 0.25 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4con4.dat` | Cone 4 x 0.25 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -55,6 +56,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/1-4ring13.dat` | Ring 13 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring2.dat` | Ring 2 x 0.25 | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring20.dat` | Ring 20 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/1-4ring28.dat` | Ring 28 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring3.dat` | Ring 3 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring4.dat` | Ring 4 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-4ring5.dat` | Ring 5 x 0.25 | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -480,6 +482,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/8/stud8.dat` | Stud Duplo Tube (Fast-Draw) | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud8a.dat` | Stud Duplo Tube without Base Edge (Fast-Draw) | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud9.dat` | Stud Open with Small Hole (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/8/studel.dat` | Stud with Electric Contact (Fast-Draw) | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/9-16edge.dat` | Circle 0.5625 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2end.dat` | Technic Axle Hole Reduced End Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2ho10.dat` | Technic Axle Hole Reduced Tooth Surface | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -667,6 +670,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/stud8.dat` | Stud Duplo Tube | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud8a.dat` | Stud Duplo Tube without Base Edge | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud9.dat` | Stud Open with Small Holes | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/studel.dat` | Stud with Electric Contact | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-16x16.dat` | Stud Group 16 x 16 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x2.dat` | Stud Group 1 x 2 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x3.dat` | Stud Group 1 x 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
