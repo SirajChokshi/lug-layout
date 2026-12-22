@@ -108,7 +108,7 @@ test("a club's table types from the library are placed on the canvas a quarter t
   await editor.placeAt(hut.item, HUT_ON_TABLE_ONE);
   await editor.escape();
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
 
   const placed = {
     tables: await tablesOf(editor),

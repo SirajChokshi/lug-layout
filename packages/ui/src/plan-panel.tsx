@@ -708,9 +708,19 @@ function TableTypeRow({
   const form = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useFocusFirstField(form, editing);
-  const close = (): void => {
-    setEditing(false);
+  const close = (revert: boolean): void => {
+    if (revert) {
+      const row = toggle.current?.closest(".plan-item");
+      for (const [key, stored] of [
+        ["name", type.name],
+        ["color", type.color],
+      ] as const) {
+        const input = row?.querySelector<HTMLInputElement>(`input[name="${field(key)}"]`);
+        if (input) input.value = stored;
+      }
+    }
     toggle.current?.focus();
+    setEditing(false);
   };
   const field = (key: string): string => `table-type-${type.id}-${key}`;
   const update = (patch: Partial<TableTypeInput>): void =>
@@ -724,7 +734,7 @@ function TableTypeRow({
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !editing) return;
         event.stopPropagation();
-        close();
+        close(true);
       }}
     >
       <div className="plan-item-head">
@@ -776,7 +786,7 @@ function TableTypeRow({
           type="button"
           data-action="edit-table-type"
           aria-expanded={editing}
-          onClick={() => (editing ? close() : setEditing(true))}
+          onClick={() => (editing ? close(false) : setEditing(true))}
         >
           {editing ? "Done" : "Edit…"}
         </button>
