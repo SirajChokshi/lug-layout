@@ -8480,6 +8480,29 @@ describe("replacing a module after the first attempt", () => {
     );
     const afterSmall = editor.snapshot().moduleUpdate;
 
+    const station = await importUserFile(
+      editor,
+      "station.ldr",
+      membersModule("station.ldr", "Alice Example", [
+        "1 4 -600 0 -600 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 -520 0 -600 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 -440 0 -600 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    await place(station, 3600, 0);
+    editor.chooseItem(null);
+    editor.dismissModuleUpdate();
+    const unrelatedStation = await importUserFile(
+      editor,
+      "station-v2.ldr",
+      membersModule("station-v2.ldr", "Bob Example", [
+        "1 1 0 -96 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 1 0 0 600 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 1 600 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    const afterUnrelatedStation = editor.snapshot().moduleUpdate;
+
     await importUserFile(
       editor,
       MODULE_FILE,
@@ -8504,6 +8527,8 @@ describe("replacing a module after the first attempt", () => {
     ).toEqual(["0,0,8", "8,0,0"]);
     expect(seatedBefore.filter((frame) => !seatedAfter.includes(frame))).toEqual([]);
     expect(afterSmall).toEqual(expect.objectContaining({ dismissed: true }));
+    expect(afterUnrelatedStation?.item).not.toBe(unrelatedStation);
+    expect(afterUnrelatedStation?.dismissed ?? true).toBe(true);
     expect(offeredAgain?.dismissed).toBe(false);
     expect(afterNewWorld).toBeNull();
   }, 240_000);

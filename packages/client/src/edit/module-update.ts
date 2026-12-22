@@ -220,6 +220,14 @@ export function sameEarlierModule(a: ModelCredit, b: ModelCredit): boolean {
   return !generic(one.name) && moduleName(one.name) === moduleName(two.name);
 }
 
+export function sameAsFile(earlier: ModelCredit, fresh: ModelCredit): boolean {
+  return fileMatch(moduleIdentity(earlier), moduleIdentity(fresh)) === "same-file";
+}
+
+export function sameBuildAs(earlier: Placeable, fresh: Placeable): boolean {
+  return sameBuild(sharedParts(authoredParts(earlier), authoredParts(fresh)), earlier, fresh);
+}
+
 export interface ModuleUpdate {
   readonly earlier: ReadonlyArray<string>;
   readonly earlierCredit: ModelCredit;
@@ -259,13 +267,9 @@ export function moduleUpdatedBy(
     seen.add(model.id);
     const identity = moduleIdentity(model.credit);
     const shared = sharedParts(authoredParts(model), freshParts);
-    const byFile = fileMatch(identity, freshIdentity);
-    const named =
-      byFile !== null && generic(identity.name) && !sameBuild(shared, model, fresh) ? null : byFile;
-    const match =
-      named ??
-      titleMatch(identity, freshIdentity) ??
-      (sameBuild(shared, model, fresh) ? "same-build" : null);
+    const named = fileMatch(identity, freshIdentity) ?? titleMatch(identity, freshIdentity);
+    const built = sameBuild(shared, model, fresh);
+    const match = named === "same-file" ? named : built ? (named ?? "same-build") : null;
     if (match === null) continue;
     candidates.push({ model, credit: model.credit, match, shared, order: catalogOrder(model.id) });
   }
