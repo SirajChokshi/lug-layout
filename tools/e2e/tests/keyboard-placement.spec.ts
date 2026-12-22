@@ -102,3 +102,58 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
   expect(placedPlate).toMatchObject({ x: atop?.x, z: atop?.z });
   expect(await editor.poses()).toHaveLength(3);
 });
+
+const OTHER_BASEPLATE = "ldraw:4186@2";
+
+async function expectCursorAimed(page: Page): Promise<void> {
+  await expect(page.locator("#layout")).toBeFocused();
+  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
+}
+
+async function dropHeld(page: Page): Promise<void> {
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#edit-state")).not.toHaveAttribute("data-held-item", /.+/u);
+}
+
+test("every keyboard way of picking a part aims the keyboard cursor on it, re-picking the part already held included, and arrows leave other controls alone while nothing is held", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await page.locator("#layout").focus();
+  const baseplate = page.locator(`#library button[data-item="${BASEPLATE}"]`);
+
+  await baseplate.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(baseplate).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press(" ");
+  await expectCursorAimed(page);
+  await baseplate.focus();
+  await page.keyboard.press("Enter");
+  await expectCursorAimed(page);
+  await placeWithEnter(editor, page);
+
+  await dropHeld(page);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("48 x 48");
+  await expect(page.getByRole("dialog").getByText("4186").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
+  await expectCursorAimed(page);
+
+  await dropHeld(page);
+  await page.locator("#library input").first().focus();
+  await page.keyboard.type("32 x 32");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", BASEPLATE);
+  await expectCursorAimed(page);
+
+  await page.locator('[data-action="view-plan"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-action="view-plan"]')).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("2");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
+  await expectCursorAimed(page);
+});

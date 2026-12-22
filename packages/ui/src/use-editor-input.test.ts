@@ -61,6 +61,7 @@ function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
     savePicture: () => {},
     overlayOpen: () => false,
     closeOverlay: () => {},
+    focusLayout: () => {},
   };
 }
 
@@ -77,7 +78,7 @@ function Layout({
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
-    useEditorInput(input, shell, editor);
+    useEditorInput(input, shell);
     return createElement(
       "div",
       null,
@@ -343,7 +344,7 @@ function KeysOnly() {
   const { editor, input } = services();
   const shell = shellFor(() => {});
   function Keys() {
-    useEditorInput(input, shell, editor);
+    useEditorInput(input, shell);
     return createElement("span", {
       "data-override": String(editor.snapshot().placementModeOverride),
     });

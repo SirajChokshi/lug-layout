@@ -2,7 +2,6 @@ import {
   LAYOUT_FOCUS,
   type ControlRole,
   type FocusOrigin,
-  type IEditor,
   type IInputController,
   type InputShell,
   type KeyFocus,
@@ -139,65 +138,44 @@ function returnToLayoutAfter(field: EventTarget | null): void {
 const ENTER_KEY = "Enter";
 const SPACE_KEY = " ";
 const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Shift", "Control", "Meta", "Alt"]);
+const DIGIT = /^[1-9]$/u;
 
-function heldSignature(editor: IEditor): string {
-  const { mode, activeItem, track } = editor.snapshot();
-  return `${mode}|${activeItem ?? ""}|${track?.held?.item ?? ""}`;
+let layoutFocusOwed: (() => void) | null = null;
+
+export function focusLayoutSoon(focused: () => void): void {
+  layoutFocusOwed = focused;
+  setTimeout(payLayoutFocus, 0);
 }
 
-function holdsPlaceable(editor: IEditor): boolean {
-  const { mode, track } = editor.snapshot();
-  return mode === "place" || (mode === "track" && track?.held != null);
+function payLayoutFocus(): void {
+  const focused = layoutFocusOwed;
+  if (focused === null) return;
+  const active = document.activeElement;
+  if (active?.closest(DIALOG) || isTyping(active)) return;
+  layoutFocusOwed = null;
+  focusLayout();
+  focused();
 }
 
-class KeyboardPick {
-  private before: string | null = null;
-  constructor(
-    private readonly editor: IEditor,
-    private readonly input: IInputController,
-  ) {}
-
-  arm(target: EventTarget | null, key: string): void {
-    if (key !== ENTER_KEY && key !== SPACE_KEY) {
-      if (!MODIFIER_KEYS.has(key)) this.before = null;
-      return;
-    }
-    if (!(target instanceof Element) || target.id === LAYOUT_ID || target === document.body) {
-      return;
-    }
-    this.before = heldSignature(this.editor);
-  }
-
-  disarm(): void {
-    this.before = null;
-  }
-
-  private readonly settle = (): void => {
-    if (this.before === null || !holdsPlaceable(this.editor)) return;
-    if (heldSignature(this.editor) === this.before) return;
-    const active = document.activeElement;
-    if (active?.closest(DIALOG) || isTyping(active)) return;
-    this.before = null;
-    focusLayout();
-    this.input.showKeyboardCursor();
-  };
-
-  readonly settleSoon = (): void => {
-    if (this.before !== null) setTimeout(this.settle, 0);
-  };
-}
-
-export function useEditorInput(input: IInputController, shell: InputShell, editor: IEditor): void {
+export function useEditorInput(input: IInputController, shell: InputShell): void {
   useEffect(() => {
     input.setShell(shell);
     return () => input.setShell(null);
   }, [input, shell]);
   useEffect(() => {
     const origins = new FocusOrigins();
-    const pick = new KeyboardPick(editor, input);
-    const unsubscribe = editor.subscribe(pick.settleSoon);
+    const onKeyIntent = (event: KeyboardEvent): void => {
+      const { key, target } = event;
+      if (MODIFIER_KEYS.has(key) || DIGIT.test(key)) return;
+      const onControl =
+        target instanceof Element && target.id !== LAYOUT_ID && target !== document.body;
+      if ((key === ENTER_KEY || key === SPACE_KEY) && onControl) input.noteKeyboardActivation();
+      else {
+        layoutFocusOwed = null;
+        input.forgetKeyboardActivation();
+      }
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
-      pick.arm(event.target, event.key);
       if (event.defaultPrevented) return;
       const route = input.keyDown(keyPress(event, origins));
       if (route === "editor") event.preventDefault();
@@ -205,18 +183,23 @@ export function useEditorInput(input: IInputController, shell: InputShell, edito
         event.preventDefault();
         focusLayout();
       } else if (route === "native-then-layout") returnToLayoutAfter(event.target);
-      pick.settleSoon();
     };
     const onKeyUp = (event: KeyboardEvent): void => {
       if (input.keyUp(keyPress(event, origins))) event.preventDefault();
     };
     const onPointer = (event: PointerEvent): void => {
-      if (event.type === "pointerdown") pick.disarm();
+      if (event.type === "pointerdown") {
+        layoutFocusOwed = null;
+        input.forgetKeyboardActivation();
+      }
       input.pointerModifiers(event.altKey, event.ctrlKey, isTyping(document.activeElement));
     };
+    const onFocusLater = (): void => {
+      if (layoutFocusOwed !== null) setTimeout(payLayoutFocus, 0);
+    };
     const onBlur = (): void => input.blur();
-    document.addEventListener("click", pick.settleSoon, true);
-    document.addEventListener("focusin", pick.settleSoon, true);
+    window.addEventListener("keydown", onKeyIntent, true);
+    document.addEventListener("focusin", onFocusLater, true);
     document.addEventListener("pointerdown", origins.pressStart, true);
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
@@ -236,11 +219,10 @@ export function useEditorInput(input: IInputController, shell: InputShell, edito
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("blur", onBlur);
-      document.removeEventListener("click", pick.settleSoon, true);
-      document.removeEventListener("focusin", pick.settleSoon, true);
-      unsubscribe();
-      pick.disarm();
+      window.removeEventListener("keydown", onKeyIntent, true);
+      document.removeEventListener("focusin", onFocusLater, true);
+      layoutFocusOwed = null;
       input.blur();
     };
-  }, [input, editor]);
+  }, [input]);
 }

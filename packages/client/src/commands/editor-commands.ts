@@ -1417,6 +1417,10 @@ function trackChoiceBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     : refused(REASON.noTrackChoice);
 }
 
+export function holdsPart(snapshot: EditorSnapshot): boolean {
+  return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
+}
+
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
   if (snapshot.gesture !== null) return false;
   if (snapshot.mode === "place" || snapshot.mode === "track") return !snapshot.readOnly;

@@ -1056,6 +1056,7 @@ export interface EditorSnapshot
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
+  readonly holdSerial: number;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
@@ -3494,6 +3495,7 @@ export class Editor implements IEditor, IEditedWorld {
     },
     lastLatency: null,
     lastUse: null,
+    holdSerial: 0,
     latencies: [],
     studs: null,
     tier: null,
@@ -6851,6 +6853,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.holdItem(id);
+    if (id !== null) this.update({ holdSerial: this.state.holdSerial + 1 });
   }
 
   private holdItem(id: string | null): void {

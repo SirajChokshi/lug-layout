@@ -30,6 +30,7 @@ const SHELL: InputShell = {
   savePicture: () => {},
   overlayOpen: () => false,
   closeOverlay: () => {},
+  focusLayout: () => {},
 };
 
 function Editor() {
@@ -46,7 +47,7 @@ function Editor() {
   const paletteDrag = container.get(PALETTE).drag;
   const showcase = container.get(SHOWCASE);
   function WithSheet() {
-    useEditorInput(input, SHELL, editor);
+    useEditorInput(input, SHELL);
     const [open, setOpen] = useState(false);
     return createElement(
       "div",
