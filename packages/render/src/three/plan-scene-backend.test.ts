@@ -5,12 +5,14 @@ import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
   Color,
+  InstancedMesh,
   LineBasicNodeMaterial,
   LineSegments,
   Mesh,
   SRGBColorSpace,
   type InstancedBufferGeometry,
   type Object3D,
+  type WebGPURenderer,
 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import {
@@ -187,6 +189,7 @@ function placements(originX: number, originZ: number, sprite: number): PlanInsta
     sprite: Uint32Array.of(sprite),
     pose,
     rest: Float32Array.of(0),
+    owner: Uint32Array.of(0),
     partStarts: Uint32Array.of(0, 1),
     parts: Uint32Array.of(0),
   };
@@ -846,10 +849,13 @@ describe("the plan scene", () => {
     });
   });
 
-  it("stands in a placement's glyph for the 3D view while its parts have no mesh, and drops it once their meshes arrive", () => {
+  it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {
     const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
     const wagon = { ...trackPart(), id: "wagon" };
     backend.addParts([wagon]);
+    backend.expectMesh(0, "detailed");
+    backend.expectMesh(2, "detailed");
     backend.plan.setSprite(0, {
       glyph: glyph([BLUE], [[SAMPLES, 0]]),
       inheritedColor: RED,
@@ -858,31 +864,66 @@ describe("the plan scene", () => {
     });
     backend.plan.setPlacements(0, {
       ...placements(0, 0, 0),
+      owner: Uint32Array.of(1),
       partStarts: Uint32Array.of(0, 2),
       parts: Uint32Array.of(0, 2),
     });
+    backend.setChunk(0, {
+      originX: 0,
+      originZ: 0,
+      count: 2,
+      partIndex: Uint16Array.of(0, 2),
+      colorIndex: Uint16Array.of(0, 0),
+      matrices: Float32Array.from([...UPRIGHT, ...UPRIGHT]),
+      owners: Uint32Array.of(1, 1),
+      studs: chunkWithStuds(0, []).studs,
+    });
     const standIns = () =>
       backend.plan.standIns.children.flatMap((batch) =>
-        batch.children.filter((child): child is Mesh => child instanceof Mesh),
+        batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
       );
-    backend.plan.prepareStandIns();
-    const waiting = standIns().length;
+    const drawnParts = () => {
+      let drawn = 0;
+      for (const row of backend["chunks"].get(0)?.meshes ?? []) {
+        if (!(row instanceof InstancedMesh)) continue;
+        for (let i = 0; i < row.count; i++) {
+          const m = row.instanceMatrix.array;
+          if (m.subarray(i * 16, i * 16 + 12).some((v) => v !== 0)) drawn++;
+        }
+      }
+      return drawn;
+    };
     const mesh = {
       positions: Float32Array.of(0, 0, 0, 20, 0, 0, 0, 0, 20),
       normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0),
       groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
     };
+    backend.plan.prepareStandIns();
+    const waiting = standIns().length;
+    const glyphGeometry = standIns()[0]?.geometry;
     backend.setPartMeshes([{ index: 0, level: "detailed", part: { ...trackPart(), mesh } }]);
     backend.plan.prepareStandIns();
-    const halfArrived = standIns().length;
-    backend.setPartMeshes([{ index: 2, level: "detailed", part: { ...wagon, mesh } }]);
+    const halfArrived = {
+      standIns: standIns().length,
+      drawnParts: drawnParts(),
+      sameGlyph: standIns()[0]?.geometry === glyphGeometry,
+    };
+    backend.settleMissingMesh(2, "detailed");
     const stillWaiting = backend.plan.prepareStandIns();
+    backend.plan.prepareStandIns();
 
-    expect({ waiting, halfArrived, stillWaiting, after: standIns().length }).toEqual({
+    expect({
+      waiting,
+      halfArrived,
+      stillWaiting,
+      after: standIns().length,
+      drawn: drawnParts(),
+    }).toEqual({
       waiting: 1,
-      halfArrived: 1,
+      halfArrived: { standIns: 1, drawnParts: 0, sameGlyph: true },
       stillWaiting: false,
       after: 0,
+      drawn: 1,
     });
   });
 });

@@ -20,6 +20,11 @@ export interface PlanPlacement {
   readonly z: number;
   readonly yLdu: number;
   readonly rot: number;
+  readonly id: number;
+}
+
+export function standInOwner(id: number): number {
+  return id + 1;
 }
 
 interface PlanSpriteRef {
@@ -103,6 +108,7 @@ export class PlanChunks {
     const sprite = new Uint32Array(count);
     const pose = new Float32Array(count * PLAN_POSE_FLOATS);
     const rest = new Float32Array(count);
+    const owner = new Uint32Array(count);
     const partStarts = new Uint32Array(count + 1);
     const partList: number[] = [];
     let i = 0;
@@ -116,6 +122,7 @@ export class PlanChunks {
       pose[p + PLAN_POSE_Y] = placement.yLdu + ref.topLdu;
       pose[p + PLAN_POSE_ROT] = placement.rot;
       rest[i] = placement.yLdu;
+      owner[i] = standInOwner(placement.id);
       distinctParts(placement.placeable, partList);
       partStarts[i + 1] = partList.length;
       i++;
@@ -127,6 +134,7 @@ export class PlanChunks {
       sprite,
       pose,
       rest,
+      owner,
       partStarts,
       parts: Uint32Array.from(partList),
     });
@@ -134,6 +142,10 @@ export class PlanChunks {
 
   sprite(placeable: Placeable): number | null {
     return this.spriteOf(placeable)?.id ?? null;
+  }
+
+  ownerOf(placeable: Placeable, id: number): number {
+    return this.spriteOf(placeable) ? standInOwner(id) : 0;
   }
 
   private spriteOf(placeable: Placeable & FileColored): PlanSpriteRef | null {

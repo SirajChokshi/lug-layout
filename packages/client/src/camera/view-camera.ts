@@ -466,6 +466,13 @@ export class ViewCamera {
     return { targetX, targetY, targetZ, distance, yaw, pitch };
   }
 
+  storedView(): SavedViewV1 {
+    const view = this.savedView();
+    if (this.mode !== "plan") return view;
+    const orbit = this.orbitAngles;
+    return { ...view, targetY: orbit.targetY, yaw: orbit.yaw, pitch: orbit.pitch };
+  }
+
   matchesView(view: SavedViewV1): boolean {
     const pose = this.pose;
     return (

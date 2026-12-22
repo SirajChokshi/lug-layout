@@ -79,6 +79,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
+  storedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -490,6 +491,10 @@ export class EditorCamera implements IEditorCamera {
 
   savedView(): SavedViewV1 {
     return this.view.savedView();
+  }
+
+  storedView(): SavedViewV1 {
+    return this.view.storedView();
   }
 
   matchesView(view: SavedViewV1): boolean {
