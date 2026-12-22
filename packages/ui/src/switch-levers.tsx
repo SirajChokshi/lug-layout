@@ -117,7 +117,8 @@ function onLever(
   view: PlaySwitchView | undefined,
 ): boolean {
   const head = dy + LEVER_RISE_PX;
-  const reach = view?.lockedBy != null ? Math.max(hitRadius, LEVER_LOCK_RADIUS_PX) : hitRadius;
+  const ringed = view?.lockedBy != null || view?.setByTrain === true;
+  const reach = ringed ? Math.max(hitRadius, LEVER_LOCK_RADIUS_PX) : hitRadius;
   if (dx * dx + head * head <= reach * reach) return true;
   if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
   const tilt = ((view?.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
