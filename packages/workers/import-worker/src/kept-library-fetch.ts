@@ -1,11 +1,16 @@
 import type { FetchFunction } from "@brr/import";
 import type { IAssetCache } from "@brr/storage";
 
-const LIBRARY_KEY = "ldraw-library/";
+export const LIBRARY_KEY = "ldraw-library/";
+export const BUNDLE_CONNECTORS_KEY = "bundle-connectors/";
 
-export function keptLibraryFetch(fetchUrl: FetchFunction, cache: IAssetCache): FetchFunction {
+export function keptFetch(
+  fetchUrl: FetchFunction,
+  cache: IAssetCache,
+  prefix: string,
+): FetchFunction {
   return async (url) => {
-    const key = `${LIBRARY_KEY}${url}`;
+    const key = `${prefix}${url}`;
     const kept = await cache.get(key).catch(() => undefined);
     if (kept !== undefined) return new Response(kept);
     const response = await fetchUrl(url);

@@ -148,7 +148,7 @@ import type {
   StoredSheetSets,
   UnreadableSheetSets,
 } from "../sheets/sheet-sets.ts";
-import { errorText, storageIsFull } from "./error-text.ts";
+import { errorText, releaseOfflineData, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
@@ -1458,9 +1458,10 @@ export class WorldSession implements IWorldSession {
       return await store();
     } catch (error) {
       if (!storageIsFull(error)) throw error;
-      await Promise.all(
-        [this.assets, this.bakes].map((cache) => cache.clear().catch(() => undefined)),
-      );
+      await Promise.all([
+        ...[this.assets, this.bakes].map((cache) => cache.clear().catch(() => undefined)),
+        releaseOfflineData(),
+      ]);
       return store();
     }
   }
