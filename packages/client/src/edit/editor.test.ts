@@ -1,3 +1,4 @@
+import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
   ASSET_FETCHER,
   AssetStalledError,
@@ -69,27 +70,30 @@ import {
   BomCounter,
   CandidatePoses,
   ConnectionSolver,
+  type CrossingTrack,
+  KernelRoadWorld,
+  placementChoice,
+  LAID_TRACK_OWNER,
+  type LatticePose,
+  type LduRect,
+  levelCrossings,
+  type PlanIssue,
   MateReport,
   modelEnd,
-  ProposalProgress,
-  KernelRoadWorld,
   NO_EDGE,
+  type PlacementWindow,
+  ProposalProgress,
   RAIL_SPOT_FLOATS,
+  type RailNetwork,
+  type RampPart,
+  type RoadJoinReport,
+  type RoadPlacement,
+  SETTLED_AT_ONCE,
   SPOT_EDGE,
   SPOT_OFFSET,
-  VEHICLE_POSE_FLOATS,
-  levelCrossings,
-  type CrossingTrack,
-  type LatticePose,
-  type RailNetwork,
-  type RoadJoinReport,
-  type LduRect,
-  type PlanIssue,
-  type RampPart,
-  type RoadPlacement,
   TrackGraph,
-  LAID_TRACK_OWNER,
   type TrackNetworkIndex,
+  VEHICLE_POSE_FLOATS,
 } from "@brr/domain";
 import {
   decodeCatalogPack,
@@ -231,7 +235,6 @@ import {
   ANNOTATION_SERVICE,
   BOM_SERVICE,
   EVENT_DETAILS,
-  CONNECTION_SOLVER,
   NOTE_EDIT_SESSION,
   CONNECTOR_TABLES,
   CONTRIBUTOR_ROSTER,
@@ -250,11 +253,10 @@ import {
   PLACEABLE_CATALOG,
   TRACK_PIERS,
   TRACK_WORLD,
-  TRACK_NETWORK,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
-  LAYOUT_KERNEL_INSTALLER,
-  LAYOUT_KERNEL_LOADER,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   PLAN_TRACK_HEIGHTS,
@@ -265,8 +267,6 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
-  SNAP_MATING,
-  SNAP_SHAPES,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -283,9 +283,15 @@ import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import {
+  layoutConfig,
   layoutEngine,
   layoutKernelForTests,
-  TestLayoutKernelLoader,
+  loopbackLayout,
+  layoutKernelOf,
+  messageChannelPorts,
+  sessionKernel,
+  sessionModel,
+  sessionOf,
 } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
@@ -310,7 +316,7 @@ import {
   WRITE_ADD,
   type PlanDelta,
 } from "@brr/domain";
-import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
+import { layoutExportsOf } from "../layout/layout-module.test-support.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type {
@@ -327,16 +333,6 @@ import {
   laidFrom,
   type ChainStep,
 } from "../connect/track-instances.test-support.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import {
-  placementChoice,
-  SETTLED_AT_ONCE,
-  type IPlacementSearch,
-  type PlacementWindow,
-} from "../connect/placement-search.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { assemblyLabel } from "./assembly-labels.ts";
@@ -389,8 +385,7 @@ import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
@@ -743,6 +738,9 @@ async function startEditor(
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const shippedEngine = { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
   container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
+  const loopback = loopbackLayout();
+  container.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
+  container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
   rebind(container);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -12908,6 +12906,92 @@ it("reads a user's own street's road counts in precise mode, where no road snap 
   });
 }, 120_000);
 
+const WORKER_POSTS_PER_EDIT = 5_000;
+
+async function answeredWithin(posted: { count: number }, done: () => boolean): Promise<boolean> {
+  const limit = posted.count + WORKER_POSTS_PER_EDIT;
+  while (!done() && posted.count < limit) await new Promise((resolve) => setTimeout(resolve, 0));
+  return done();
+}
+
+async function editorAnsweredByMessage() {
+  const posted = { count: 0 };
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+  const { editor, backend } = started;
+  editor.setPlacementMode("precise");
+  const placeAt = async (item: string, x: number, z: number): Promise<boolean> => {
+    const placements = editor.snapshot().placements + 1;
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const placed = await answeredWithin(posted, () => editor.snapshot().placements === placements);
+    editor.chooseItem(null);
+    return placed;
+  };
+  return { ...started, posted, placeAt };
+}
+
+it("nudges a user's own street through a layout worker that answers over a message channel: the nudge waits for the worker's road answers, then lands a stud over as one undo step", async () => {
+  const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  const placed = await placeAt(street, 320, 320);
+  const before = posesOf(editor);
+  const selected = selectAt(editor, backend, 320, 320)?.item ?? null;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const moved = await answeredWithin(posted, () => editor.snapshot().history.undo === "move");
+
+  expect({ placed, before, selected, moved, after: posesOf(editor) }).toEqual({
+    placed: true,
+    before: [`${street} 320,320 y0`],
+    selected: street,
+    moved: true,
+    after: [`${street} 340,320 y0`],
+  });
+}, 120_000);
+
+it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
+  const { editor, backend, placeAt } = await editorAnsweredByMessage();
+  const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
+  const sha256 = importedSha256(item);
+  const placed = await placeAt(item, 0, 0);
+  const [whole] = placedRefs(editor);
+  if (!whole) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
+  clickGround(editor, backend, whole.x, whole.z);
+  clickGround(editor, backend, whole.x, whole.z);
+  const selected = editor.snapshot().selection?.primary;
+  const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const after = placedRefs(editor);
+  expect({
+    placed,
+    tookOut,
+    refs: after.map(({ ref }) => ref),
+    poses: after.map(poseOfPlacement),
+    undo: editor.snapshot().history.undo,
+  }).toEqual({
+    placed: true,
+    tookOut: true,
+    refs: [`piece:s1.${sha256}`, `piece:w-s1.${sha256}`],
+    poses: [poseOfPlacement(whole), poseOfPlacement(whole)],
+    undo: "take-out",
+  });
+}, 120_000);
+
 const USERS_SIDEWALK = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
@@ -13594,7 +13678,7 @@ it("offers none of the world's editing commands in a world another tab holds, an
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -15171,7 +15255,7 @@ it("saves the world without a track run once it is undone, and with it again onc
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -15349,7 +15433,7 @@ it.each([
       ...mainThreadModules({
         bundleBaseUrl: "unused",
         disclaimer: "disclaimer",
-        engine: await layoutEngine(),
+        ...(await layoutConfig()),
       }),
     );
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -18055,10 +18139,10 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
     [],
     (bound) => {
       bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
-      captured.network = bound.get(TRACK_NETWORK);
       captured.world = bound.get(TRACK_WORLD);
     },
   );
+  captured.network = sessionOf(container).search.network;
   const name = "my-metal-railed-oval.mpd";
   const text = await readFile(MY_METAL_RAILED_OVAL, "utf8");
   const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
@@ -19481,7 +19565,7 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container
@@ -19541,7 +19625,7 @@ it("shows only the world that is open: no studs or far models after New World, t
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -21136,7 +21220,6 @@ function startPinEditor() {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
   });
 }
 
@@ -21214,29 +21297,11 @@ function searchVerdict(choice: ReturnType<typeof placementChoice>) {
 }
 
 async function heldSearchInputs(container: Container, item: string) {
-  const catalog = container.get(PLACEABLE_CATALOG);
-  const placeable = await loadCatalogItem(catalog, item);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
-  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
-  const parts = catalog.parts();
-  const boxes = partBoxes(placeable.partBoxes);
-  return {
-    model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
-    boxes,
-    technic: FrozenTechnic.ofParts(
-      parts.map((part) => part.technic),
-      placeable.partTransforms,
-      boxes,
-    ),
-    studs: StudSolids.of({
-      instances: placeable.partTransforms,
-      parts,
-      tables: loaded.tables,
-      primitiveBoxes: catalog.studPrimitiveBoxes(),
-      model,
-    }),
-  };
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), item);
+  await container.get(CONNECTOR_TABLES).load(placeable);
+  const editor = container.get(EDITOR);
+  if (!(editor instanceof Editor)) throw new Error("the container's editor isn't the Editor");
+  return editor["connectedOf"](placeable);
 }
 
 const HELD_QUERY_ID = 2 ** 30 - 1;
@@ -21248,9 +21313,9 @@ it("the hole world takes a placed copy of my own module at every id below the on
     PIN_HOLE_MODULE,
     new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
   );
-  const holes = container.get(HOLE_PINS);
-  await holes.start();
-  const { model } = await heldSearchInputs(container, module);
+  await container.get(HOLE_PINS).start();
+  const holes = sessionOf(container).holes;
+  const model = sessionModel(container, (await heldSearchInputs(container, module)).model);
   const origin = { x: 0, z: 0, yPlates: 0, rot: 0 };
   const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
   const joinsBesideCopyAt = (id: number) => {
@@ -22014,7 +22079,6 @@ it("a click queued while the parts for my own module's lined-up empty holes are 
       bound
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
       const session = bound.get(WORLD_SESSION);
       bound.rebind(WORLD_SESSION).toConstantValue(pinImportsThrowAfter(session, released.promise));
     },
@@ -25165,7 +25229,7 @@ it("counts Technic, side-stud and track votes only where those finders propose a
   await place(PLAIN_MODULE, 320, 320);
   await place(fireBrigade, 960, 320);
   await place(SET, 320, 1600);
-  const solver = container.get(CONNECTION_SOLVER);
+  const solver = sessionOf(container).search["solver"];
   const search = container.get(PLACEMENT_SEARCH);
   const tables = container.get(CONNECTOR_TABLES);
   const proposals = new CandidatePoses();
@@ -25181,7 +25245,10 @@ it("counts Technic, side-stud and track votes only where those finders propose a
   for (const [item, x, z, yPlates] of held) {
     const placeable = await loadCatalogItem(catalog, item);
     const loaded = await tables.load(placeable);
-    const model = search.model(loaded.tables, placeable.partTransforms, []);
+    const model = sessionModel(
+      container,
+      search.model(loaded.tables, placeable.partTransforms, []),
+    );
     solver.proposeMates(model, { x, z, yPlates, rot: 0, ...reach }, proposals);
     const proposed = new Set<string>();
     for (let q = 0; q < proposals.count; q++) {
@@ -25214,17 +25281,17 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   const { editor, backend, catalog, container } = await startEditor(["10190-1", "10218-1"]);
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
-  const solver = container.get(CONNECTION_SOLVER);
+  const session = sessionOf(container);
+  const solver = session.search["solver"];
   const search = container.get(PLACEMENT_SEARCH);
   const tables = container.get(CONNECTOR_TABLES);
-  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
-  if (kernel === null) throw new Error("the editor started without its layout module");
-  const sparse = new ConnectionSolver(container.get(SNAP_MATING), ["sparse"]).useKernel(kernel);
+  const sparse = new ConnectionSolver(session.search.mating, ["sparse"]).useKernel(
+    sessionKernel(session),
+  );
   const placedStreet = await loadCatalogItem(catalog, marketStreet);
-  const street = search.model(
-    (await tables.load(placedStreet)).tables,
-    placedStreet.partTransforms,
-    [],
+  const street = sessionModel(
+    container,
+    search.model((await tables.load(placedStreet)).tables, placedStreet.partTransforms, []),
   );
   const { placements } = editor.dump();
   sparse.insert(
@@ -25237,10 +25304,10 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
     },
     1,
   );
-  const shapes = container.get(SNAP_SHAPES);
+  const shapes = session.search.shapes;
   const placeable = await loadCatalogItem(catalog, petShop);
   const loaded = await tables.load(placeable);
-  const model = search.model(loaded.tables, placeable.partTransforms, []);
+  const model = sessionModel(container, search.model(loaded.tables, placeable.partTransforms, []));
   const full = new CandidatePoses();
   const lattice = new CandidatePoses();
   const report = new MateReport();
@@ -27073,7 +27140,7 @@ async function startStreamingEditor({
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
@@ -27395,7 +27462,7 @@ it("loads and applies a placed set's far model once, however often the set is pl
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -29196,13 +29263,18 @@ it("reads the track graph from the one track network exactly as the combined lay
     network: null,
     world: null,
   };
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-    captured.network = bound.get(TRACK_NETWORK);
-    captured.world = bound.get(TRACK_WORLD);
-  });
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      captured.world = bound.get(TRACK_WORLD);
+    },
+  );
+  captured.network = sessionOf(container).search.network;
   const yard = await importUserFile(
     editor,
     "my-wagon-in-a-crane-yard.ldr",
@@ -29244,12 +29316,16 @@ it("reads the track graph from the one track network exactly as the combined lay
 
 it("makes each of a user's crane yard's own track pieces a whole member of the one track network, its internal joint joined and only its outer ends open, as the track tool reads them", async () => {
   const captured: { network: TrackNetworkIndex | null } = { network: null };
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-    captured.network = bound.get(TRACK_NETWORK);
-  });
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  captured.network = sessionOf(container).search.network;
   const file = await importUserFile(
     editor,
     "my-wagon-in-a-crane-yard.ldr",
@@ -37167,24 +37243,18 @@ function gantry(name: string): Uint8Array {
   );
 }
 
-async function clearanceEditor(
-  layout: Uint8Array<ArrayBuffer> | null,
-  kernel: LayoutKernel | null = null,
-) {
+async function clearanceEditor(kernel: LayoutKernel | null = null) {
   const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    bound
-      .rebind(ENGINE_MODULE_SOURCES)
-      .toConstantValue(layout ? { layout: { bytes: layout }, compiler: null } : NO_ENGINE_MODULES);
-    if (kernel) bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel });
+    if (kernel) {
+      const loopback = loopbackLayout(() => kernel);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
+    }
   });
-  await vi.waitFor(
-    () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
-    { timeout: 60_000 },
-  );
   const place = settledPlacer(started.editor, started.backend);
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
@@ -37204,9 +37274,7 @@ async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Pr
 }
 
 it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -37255,9 +37323,7 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
 const OTHER_TRACK_Z = 32 * STUD;
 
 it("names the train whose track reaches a custom gantry, not a train of the same cars standing on track of its own", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -37293,9 +37359,7 @@ it("names the train whose track reaches a custom gantry, not a train of the same
 }, 180_000);
 
 it("takes the trains' swept envelope off the plan the moment the track under it changes, and draws it again once the trains are checked", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -37355,7 +37419,7 @@ it("frees the guideway and says the trains weren't checked when the layout modul
     },
     brr_layout_envelope_new: () => refused,
   });
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(null, kernel);
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(kernel);
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -39558,9 +39622,7 @@ function rebuiltRoadReport(
   catalog: IPlaceableCatalog,
   roads: ReadonlyArray<RoadPlacement>,
 ): RoadJoinReport {
-  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
-  if (kernel === null) throw new Error("the editor has no layout module");
-  const world = new KernelRoadWorld(kernel);
+  const world = new KernelRoadWorld(sessionKernel(sessionOf(container)));
   const { refs, placements } = editor.dump();
   placements.refId.forEach((ref, i) => {
     const refId = catalog.itemRefId(refs[ref] ?? "");
@@ -41889,7 +41951,6 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
   );
   const search = container.get(PLACEMENT_SEARCH);
   const insertedFixed = vi.spyOn(search, "insertFixed");
-  const added = vi.spyOn(search, "add");
   const platform = await importUserFile(
     editor,
     "my-platform.ldr",
@@ -41905,7 +41966,9 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
   await settledHover(editor, frame);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
-  const platformId = added.mock.calls.filter((call) => call[3] === platform).at(-1)?.[0];
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const platformModel = editor["placed"].models().find((model) => model.placeable.id === platform);
+  const platformId = platformModel ? editor["searchIds"].get(platformModel.id) : undefined;
   if (platformId === undefined) throw new Error("the platform never entered the placement search");
   const laidOwners = new Set(insertedFixed.mock.calls.map(([owner]) => owner));
   const partners = new Set<number>();
@@ -42327,12 +42390,10 @@ const PLATFORM_TOP_PLATES = 4;
 const PLATFORM_EDGE_CELL_X = PLATFORM_X + 30;
 
 async function restFacesEditor() {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => Promise.resolve(kernel) });
   });
 }
 
@@ -45573,7 +45634,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
             .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
         },
       );
-      const network = container.get(TRACK_NETWORK);
+      const network = sessionOf(container).search.network;
       const { trackCatalog } = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
       const farWorld = await withFarTrack(
         editor,

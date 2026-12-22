@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint, type ScreenPoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  STUD,
+  layoutIdle,
+  type LatticePoint,
+  type ScreenPoint,
+} from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const MODEL_FILE = "my-ticket-booth.ldr";
@@ -68,6 +74,7 @@ function ticketBooth(): string {
 }
 
 async function frames(page: Page): Promise<void> {
+  await layoutIdle(page);
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {

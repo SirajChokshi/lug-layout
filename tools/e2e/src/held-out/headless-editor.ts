@@ -3,6 +3,7 @@ import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog"
 import {
   EDITOR,
   IMPORT_WORKER_POOL,
+  LAYOUT_LINK,
   mainThreadModules,
   PLAN_SERVICE,
   type IEditor,
@@ -74,6 +75,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import { CANVAS_HEIGHT, CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-camera.ts";
+import { startLayoutWorkerThread } from "./layout-worker-thread.ts";
 import { SliceClock } from "./slice-clock.ts";
 
 const RAY_HEIGHT_LDU = 10_000;
@@ -451,6 +453,7 @@ export interface HeadlessEditor {
   readonly editor: IEditor;
   readonly backend: AimedBackend;
   readonly frame: () => Promise<void>;
+  readonly answered: () => Promise<void>;
   readonly clock: SliceClock;
   readonly plans: IPlanService;
 }
@@ -494,6 +497,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      startLayoutWorker: startLayoutWorkerThread,
       engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
     }),
   );
@@ -513,5 +517,12 @@ export async function startHeadlessEditor(
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
   }
-  return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
+  const link = container.get(LAYOUT_LINK);
+  const frame = async (): Promise<void> => {
+    await link.idle();
+    await runScheduledFrames();
+    await link.idle();
+  };
+  const answered = (): Promise<void> => link.idle();
+  return { editor, backend, frame, answered, clock, plans: container.get(PLAN_SERVICE) };
 }

@@ -1,18 +1,21 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import type { LatticePose } from "@brr/domain";
+import {
+  partBoxes,
+  FrozenTechnic,
+  FrozenVolumes,
+  placementChoice,
+  type LatticePose,
+  PlacementSearch,
+  StudSolids,
+} from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { engineSearchIn } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
-import { partBoxes } from "./part-boxes.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
-import { placementChoice, type IPlacementSearch } from "./placement-search.ts";
-import { StudSolids } from "./stud-solids.ts";
+import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
 
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 20;
@@ -45,17 +48,16 @@ function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
 async function liftScene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  await installTestLayoutKernel(container);
+  const search = await engineSearchIn(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
   const tables = container.get(CONNECTOR_TABLES);
-  const search = container.get(PLACEMENT_SEARCH);
   const piece = async (item: string) => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
     const boxes = partBoxes(placeable.partBoxes);
-    const model = search.model(parts, placeable.partTransforms, []);
+    const model = PlacementSearch.model(search.mating, parts, placeable.partTransforms, []);
     return {
       model,
       volumes: FrozenVolumes.ofPlaceable(placeable),
@@ -105,7 +107,7 @@ async function liftScene() {
   return { search, restsOnTable: (owner: number) => (yPlates[owner] ?? 0) <= TABLE_Y_PLATES };
 }
 
-function liftChecks(search: IPlacementSearch, restsOnTable: (owner: number) => boolean) {
+function liftChecks(search: PlacementSearch, restsOnTable: (owner: number) => boolean) {
   const lifts: ReadonlyArray<ReadonlySet<number>> = [
     new Set([SEATED[1] ?? 0]),
     new Set([SEATED[0] ?? 0]),

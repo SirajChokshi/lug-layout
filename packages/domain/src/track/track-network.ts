@@ -10,7 +10,6 @@ import {
 import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
 import { QUARTER_TURNS } from "../connect/lattice-frame.ts";
 
-export const LAID_TRACK_OWNER = 0xffffffff;
 export const NO_TRACK_INSTANCE = 0xffffffff;
 export const WORLD_NETWORK_FRAME = 0;
 export const NO_EXCEPT = -1;

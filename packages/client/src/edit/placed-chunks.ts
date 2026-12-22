@@ -50,7 +50,7 @@ import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
-import type { TopsListener } from "../layout/kernel-roads.ts";
+import type { TopsListener } from "../layout/road-index.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,

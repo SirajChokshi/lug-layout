@@ -23,6 +23,7 @@
     "@brr/client": "workspace:*",
     "@brr/engine-wasm": "workspace:*",
     "@brr/import": "workspace:*",
+    "@brr/layout-worker": "workspace:*",
     "@brr/math": "workspace:*",
     "@brr/render": "workspace:*",
     "@brr/schema": "workspace:*",

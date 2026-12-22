@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -35,7 +36,7 @@ import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GROUND_PARTS = ["ldraw:3811", "ldraw:30225b"];
@@ -112,7 +113,7 @@ class Sequence {
   readonly next: () => number;
   readonly history = new EditHistory(new World());
   readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
-  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   readonly plansBackend = new RecordingBackend();
   readonly plans = withRegions(new PlanService(this.plansBackend));
   readonly delta = new PlanDelta();

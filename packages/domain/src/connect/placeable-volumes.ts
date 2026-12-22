@@ -1,13 +1,12 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
-import type { CellParts, RestModel, RoadSurface } from "@brr/domain";
+import type { RoadSurface } from "../road-joins.ts";
+import type { CellParts } from "../volume-index.ts";
+import type { RestModel } from "./kernel-rest-faces.ts";
+import { SOLID_BOX_FLOATS as BOX_FLOATS } from "../solid-contact.ts";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
-import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { PlaceableCells } from "../edit/placeable.ts";
+import { EMPTY_COLUMN } from "@brr/schema/bundle";
 
-type ColumnCells = Pick<
-  PlaceableCells,
-  "cellX0" | "cellZ0" | "width" | "depth" | "columnBottom" | "columnTop" | "parts"
->;
+type ColumnCells = Readonly<Record<"cellX0" | "cellZ0" | "width" | "depth", number>> &
+  Readonly<Record<"columnBottom" | "columnTop", Int16Array>> & { readonly parts: CellParts };
 
 export interface PlaceableColumns {
   readonly cells: ColumnCells;

@@ -9,11 +9,11 @@ import {
   ZETA16_ORDER,
 } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { writeCandidateLatticePose } from "../connect/connector-snap.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -164,7 +164,7 @@ it.for(HELD_MODELS)(
       ...mainThreadModules({
         bundleBaseUrl: "unused",
         disclaimer: "unused",
-        engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+        ...(await layoutConfig()),
       }),
     );
     container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

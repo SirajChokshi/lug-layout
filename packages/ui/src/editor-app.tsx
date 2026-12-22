@@ -50,6 +50,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -272,6 +273,17 @@ function CameraState({
     };
   }, [camera, editor]);
   return <pre id="camera-state" ref={dump} />;
+}
+
+function useLayoutWorkerAttribute(editor: IEditor, root: HTMLDivElement | null): void {
+  useLayoutEffect(() => {
+    if (!root) return undefined;
+    const show = (): void => {
+      root.setAttribute("data-layout-worker", editor.layoutWaiting() ? "waiting" : "idle");
+    };
+    show();
+    return editor.subscribeLayoutWaiting(show);
+  }, [editor, root]);
 }
 
 function OutcomeState({ outcomes }: { readonly outcomes: IOutcomes }) {
@@ -501,6 +513,7 @@ function EditorShell({
     [input],
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  useLayoutWorkerAttribute(editor, root);
   useSafeArea(camera, root);
   usePointerAttributes(editor, root);
   useToastReach(root);

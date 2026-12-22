@@ -1,32 +1,44 @@
-import { KernelClearClosure, type LayoutKernel, type ResumableClearClosure } from "@brr/domain";
+import {
+  KernelClearClosure,
+  type ClosureKernel,
+  type LayoutKernel,
+  type ResumableClearClosure,
+} from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
+import { withTopsMirror } from "./track-drawing.ts";
 
 export async function layoutKernel(): Promise<LayoutKernel> {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
 
 export async function searchingClosures(
-  kernel: LayoutKernel | null = null,
+  kernel: ClosureKernel | null = null,
 ): Promise<ResumableClearClosure> {
   const search = new KernelClearClosure(kernel ?? (await layoutKernel()));
-  return {
-    prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),
-    begin: (...closure) => {
-      const job = search.begin(...closure);
-      return { advance: () => job.advance(1), drop: () => job.drop() };
+  return withTopsMirror(
+    {
+      prepare: (clearance, studlessTops) => search.prepare(clearance, studlessTops, 1),
+      begin: (...closure) => {
+        const job = search.begin(...closure);
+        return { advance: () => job.advance(1), drop: () => job.drop() };
+      },
     },
-  };
+    (tops) => search.mirrored(tops),
+  );
 }
 
-export function settledClosures(kernel: LayoutKernel): ResumableClearClosure {
+export function settledClosures(kernel: ClosureKernel): ResumableClearClosure {
   const search = new KernelClearClosure(kernel);
-  return {
-    prepare: (clearance, studlessTops) =>
-      search.prepare(clearance, studlessTops, Number.MAX_SAFE_INTEGER),
-    begin: (...closure) => {
-      const job = search.begin(...closure);
-      return { advance: () => job.advance(Number.MAX_SAFE_INTEGER), drop: () => job.drop() };
+  return withTopsMirror(
+    {
+      prepare: (clearance, studlessTops) =>
+        search.prepare(clearance, studlessTops, Number.MAX_SAFE_INTEGER),
+      begin: (...closure) => {
+        const job = search.begin(...closure);
+        return { advance: () => job.advance(Number.MAX_SAFE_INTEGER), drop: () => job.drop() };
+      },
     },
-  };
+    (tops) => search.mirrored(tops),
+  );
 }

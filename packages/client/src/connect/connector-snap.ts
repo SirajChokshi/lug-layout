@@ -11,7 +11,7 @@ import {
   CONNECTOR_POSITION,
   CONNECTOR_WORDS,
   NO_TARGET,
-  type LayoutKernel,
+  type ConnectorKernel,
   type SnapAim,
 } from "@brr/domain";
 import {
@@ -25,8 +25,8 @@ import {
   type Pose16,
 } from "@brr/math";
 import { inject, injectable } from "inversify";
-import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
-import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import type { ConnectorSource } from "../layout/layout-connector-kernel.ts";
+import { LAYOUT_CONNECTORS } from "../tokens.ts";
 
 const TRACK_END_KIND = "track.end";
 export type SnapLattice = "track" | "quarter-turn";
@@ -70,7 +70,7 @@ export interface ConnectorAim {
 
 export interface IConnectorSnap {
   aim(world: SnapWorld, held: HeldConnectors, aim: ConnectorAim): number;
-  synced(world: SnapWorld, held: HeldConnectors): LayoutKernel | null;
+  synced(world: SnapWorld, held: HeldConnectors): ConnectorKernel | null;
   candidates(): Int32Array;
 }
 
@@ -161,7 +161,7 @@ export function keepCandidate(
 
 @injectable()
 export class ConnectorSnap implements IConnectorSnap {
-  private kernel: LayoutKernel | null = null;
+  private kernel: ConnectorKernel | null = null;
   private endKind = -1;
   private readonly lattices = new Map<SnapLattice, number | null>();
   private world: SnapWorld | null = null;
@@ -181,8 +181,8 @@ export class ConnectorSnap implements IConnectorSnap {
   };
 
   constructor(
-    @inject(LAYOUT_KERNEL_INSTALLER)
-    private readonly installer: Pick<ILayoutKernelInstaller, "kernel">,
+    @inject(LAYOUT_CONNECTORS)
+    private readonly installer: ConnectorSource,
   ) {}
 
   aim(world: SnapWorld, held: HeldConnectors, aim: ConnectorAim): number {
@@ -211,7 +211,7 @@ export class ConnectorSnap implements IConnectorSnap {
     return kernel.snap(staged);
   }
 
-  synced(world: SnapWorld, held: HeldConnectors): LayoutKernel | null {
+  synced(world: SnapWorld, held: HeldConnectors): ConnectorKernel | null {
     const kernel = this.ready();
     if (!kernel) return null;
     if (world !== this.world || world.version !== this.worldVersion) {
@@ -238,7 +238,7 @@ export class ConnectorSnap implements IConnectorSnap {
     return this.kernel?.candidates() ?? NO_CANDIDATES;
   }
 
-  private ready(): LayoutKernel | null {
+  private ready(): ConnectorKernel | null {
     const kernel = this.installer.kernel;
     if (kernel !== this.kernel) {
       this.kernel = kernel;
@@ -261,7 +261,7 @@ export class ConnectorSnap implements IConnectorSnap {
     kernel.place(placement, ends.length);
   };
 
-  private latticeOf(kernel: LayoutKernel, name: SnapLattice): number | null {
+  private latticeOf(kernel: ConnectorKernel, name: SnapLattice): number | null {
     const known = this.lattices.get(name);
     if (known !== undefined) return known;
     const found = kernel.lattice(name);

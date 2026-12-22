@@ -1,4 +1,12 @@
-import { ModelConnectors, type LatticePose, type PlacementPose } from "@brr/domain";
+import {
+  ConnectionSolver,
+  ModelConnectors,
+  SOLVER_FAMILIES,
+  SnapMating,
+  SnapShapes,
+  type LatticePose,
+  type PlacementPose,
+} from "@brr/domain";
 import {
   PLATE_LDU,
   STUD_LDU,
@@ -10,12 +18,9 @@ import {
   zeta16,
   type Rot90,
 } from "@brr/math";
-import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import { latticeFrame } from "../connect/model-track-ends.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
-import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import {
   QUAD_FLOATS,
   footprintInside,
@@ -33,14 +38,13 @@ function pose(x: number, z: number, rot: Rot90, yPlates = 0): PlacementPose {
 }
 
 async function poseChecks(): Promise<(pose: LatticePose) => number> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  await installTestLayoutKernel(container);
-  const solver = container.get(CONNECTION_SOLVER);
+  const mating = new SnapMating(new SnapShapes());
+  const solver = new ConnectionSolver(mating, SOLVER_FAMILIES);
+  solver.useKernel(await layoutKernelForTests());
   const model = ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    container.get(SNAP_MATING),
+    mating,
   );
   return (checked) => solver.votes(model, checked);
 }

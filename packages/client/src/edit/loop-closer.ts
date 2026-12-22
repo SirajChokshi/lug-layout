@@ -94,8 +94,8 @@ export class LoopCloser {
     for (let solved = 0; this.next < pairs.length; solved++) {
       if (solved > 0 && performance.now() >= deadlineMs) break;
       const pair = pairs[this.next];
-      this.next++;
       const closure = pair ? this.closureOf(pair) : null;
+      this.next++;
       if (closure) this.found = [...this.found, closure];
     }
     this.changes++;

@@ -10,13 +10,13 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
@@ -292,7 +292,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl: "unused",
     disclaimer: "unused",
-    engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+    ...(await layoutConfig()),
   }),
 );
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
