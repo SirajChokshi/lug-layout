@@ -705,6 +705,7 @@ function needsSameNearParts(needs: ChunkNeeds, page: InstancePage, seen: Uint8Ar
 
 class GhostPartRow {
   active = false;
+  filled = 0;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   alpha = -1;
@@ -737,6 +738,7 @@ class GhostPartRow {
 
 class GhostStudRow {
   active = false;
+  filled = 0;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   material: MeshStandardNodeMaterial | null = null;
@@ -1485,7 +1487,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private viewHeightPx = 1;
   private ghost: Group | undefined;
   private fitPose: FitGhostPose | null = null;
-  private readonly fitShown = new Map<GhostPartRow | GhostStudRow, number>();
+  private readonly fitShown = new Set<GhostPartRow | GhostStudRow>();
   private readonly fitSwaps = new Map<InstancedBufferAttribute, InstancedBufferAttribute>();
   private readonly fitMatrix = new Matrix4();
   private readonly fitInverse = new Matrix4();
@@ -2507,17 +2509,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private dropFitInstances(): void {
     for (const row of this.ghostPartRows) {
-      const n = this.fitShown.get(row);
-      if (n === undefined) continue;
+      if (!this.fitShown.has(row)) continue;
       this.swapFitParts(row, false);
-      row.mesh.count = n;
+      row.mesh.count = row.filled;
       fitInstancedSphere(row.mesh);
     }
     for (const row of this.ghostStudRows) {
-      const n = this.fitShown.get(row);
-      if (n === undefined) continue;
+      if (!this.fitShown.has(row)) continue;
       this.swapFitStuds(row, false);
-      row.mesh.setInstanceCount(n);
+      row.mesh.setInstanceCount(row.filled);
       row.mesh.computeBoundingSphere();
     }
     for (const swapped of this.fitSwaps.values()) swapped.dispose();
@@ -2667,6 +2667,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     copyRange(page.colorIndex, start, count, found.colorIndices);
     writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
     mesh.count = count;
+    found.filled = count;
     fitInstancedSphere(mesh);
     mesh.visible = true;
     found.active = true;
@@ -2802,7 +2803,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     copyRange(page.studBasisAndColorIndex, studStart, count, found.basisAndColorIndex);
     writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
-    mesh.geometry.instanceCount = count;
+    mesh.setInstanceCount(count);
+    found.filled = count;
     mesh.computeBoundingSphere();
     mesh.visible = true;
     found.active = true;
@@ -2919,8 +2921,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private fitInstancesOf(attribute: InstancedBufferAttribute, n: number): InstancedBufferAttribute {
     const length = n * attribute.itemSize;
     let swapped = this.fitSwaps.get(attribute);
-    if (!swapped) {
+    if (!swapped || swapped.array.length < 2 * length) {
       const Ctor = attribute.array.constructor as typeof Float32Array;
+      swapped?.dispose();
       swapped = new InstancedBufferAttribute(new Ctor(2 * length), attribute.itemSize);
       this.fitSwaps.set(attribute, swapped);
     }
@@ -2961,8 +2964,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const m = this.fitInstance;
       for (const row of this.ghostPartRows) {
         if (!row.active) continue;
-        const n = this.fitShown.get(row) ?? row.mesh.count;
-        this.fitShown.set(row, n);
+        const n = row.filled;
+        this.fitShown.add(row);
         const matrices = this.fitInstancesOf(row.matrices, n).array;
         for (let i = 0; i < n; i++) {
           const o = i * MATRIX4_FLOATS;
@@ -2988,8 +2991,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       for (const row of this.ghostStudRows) {
         if (!row.active) continue;
         const mesh = row.mesh;
-        const n = this.fitShown.get(row) ?? mesh.geometry.instanceCount;
-        this.fitShown.set(row, n);
+        const n = row.filled;
+        this.fitShown.add(row);
         const t = this.fitInstancesOf(row.translations, n).array;
         for (let i = 0; i < n; i++) {
           const o = i * TRANSLATION_FLOATS;

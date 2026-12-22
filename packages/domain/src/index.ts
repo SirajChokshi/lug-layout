@@ -635,7 +635,6 @@ export {
   type KernelSegment,
   type KernelTrackPose,
   type KernelZetaPose,
-  type KernelEndMiss,
   type KernelEndFit,
   type KernelModelAt,
   type KernelFitMiss,

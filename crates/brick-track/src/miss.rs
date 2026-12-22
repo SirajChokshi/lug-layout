@@ -102,14 +102,6 @@ pub struct EndAt {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EndMiss {
-    Higher(i64),
-    Lower(i64),
-    Turned(i64),
-    Short(i64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitMiss {
     pub aside: i64,
     pub along: i64,
@@ -122,31 +114,6 @@ fn signed_turn(steps: i64) -> i64 {
         turn - ORDER
     } else {
         turn
-    }
-}
-
-pub fn end_miss(end: &EndAt, open: &EndAt) -> Option<EndMiss> {
-    let turned = signed_turn(open.heading - end.heading - HALF_TURN);
-    if turned % QUARTER_TURN != 0 {
-        return Some(EndMiss::Turned(turned.abs()));
-    }
-    if turned != 0 {
-        return None;
-    }
-    let offset = rotate(&subtract(&open.position, &end.position), -end.heading);
-    if offset[ALONG + 1..]
-        .iter()
-        .any(|&coefficient| coefficient != 0)
-    {
-        return None;
-    }
-    let along = i64::try_from(offset[ALONG]).ok()?;
-    let rise = open.plates - end.plates;
-    match (along, rise) {
-        (0, rise) if rise > 0 => Some(EndMiss::Higher(rise)),
-        (0, rise) if rise < 0 => Some(EndMiss::Lower(-rise)),
-        (along, 0) if along > 0 => Some(EndMiss::Short(along)),
-        _ => None,
     }
 }
 
@@ -205,30 +172,30 @@ mod tests {
         }
     }
 
+    const ORIGIN: ModelAt = ModelAt {
+        x: 0,
+        z: 0,
+        plates: 0,
+        rot: 0,
+    };
+
+    fn offsets(found: Option<EndFit>) -> Option<(i64, i64, i64, i64, i64)> {
+        found.map(|f| (f.along, f.aside, f.rise, f.turn, f.quarter))
+    }
+
     #[test]
-    fn a_held_end_facing_a_laid_end_names_the_one_way_it_misses() {
+    fn a_held_end_facing_a_laid_end_names_every_way_it_misses() {
         let held = end(0, 0, 0, 0);
-        assert_eq!(
-            end_miss(&held, &end(1, 0, HALF_TURN, 0)),
-            Some(EndMiss::Short(1))
-        );
-        assert_eq!(
-            end_miss(&held, &end(0, 0, HALF_TURN, 1)),
-            Some(EndMiss::Higher(1))
-        );
-        assert_eq!(
-            end_miss(&held, &end(0, 0, HALF_TURN, -2)),
-            Some(EndMiss::Lower(2))
-        );
-        assert_eq!(
-            end_miss(&held, &end(3, 0, HALF_TURN + 1, 0)),
-            Some(EndMiss::Turned(1))
-        );
-        assert_eq!(end_miss(&held, &end(0, 0, HALF_TURN, 0)), None);
-        assert_eq!(end_miss(&held, &end(1, 1, HALF_TURN, 0)), None);
-        assert_eq!(end_miss(&held, &end(-1, 0, HALF_TURN, 0)), None);
-        assert_eq!(end_miss(&held, &end(1, 0, HALF_TURN, 1)), None);
-        assert_eq!(end_miss(&held, &end(1, 0, 0, 0)), None);
+        let miss = |open: EndAt| offsets(end_fit(&ORIGIN, &held, &open));
+        assert_eq!(miss(end(1, 0, HALF_TURN, 0)), Some((1, 0, 0, 0, 0)));
+        assert_eq!(miss(end(0, 0, HALF_TURN, 1)), Some((0, 0, 1, 0, 0)));
+        assert_eq!(miss(end(0, 0, HALF_TURN, -2)), Some((0, 0, -2, 0, 0)));
+        assert_eq!(miss(end(3, 0, HALF_TURN + 1, 0)), Some((3, 0, 0, 1, 0)));
+        assert_eq!(miss(end(0, 0, HALF_TURN, 0)), None);
+        assert_eq!(miss(end(1, 1, HALF_TURN, 0)), Some((1, 1, 0, 0, 0)));
+        assert_eq!(miss(end(-1, 0, HALF_TURN, 0)), Some((-1, 0, 0, 0, 0)));
+        assert_eq!(miss(end(1, 0, HALF_TURN, 1)), Some((1, 0, 1, 0, 0)));
+        assert_eq!(miss(end(1, 0, 0, 0)), Some((1, 0, 0, 0, 2)));
     }
 
     #[test]
@@ -319,12 +286,12 @@ mod tests {
         let anchor = studs(far, -far);
 
         assert_eq!(
-            end_miss(&held, &end(far + 1, -far, HALF_TURN, 0)),
-            Some(EndMiss::Short(1))
+            offsets(end_fit(&ORIGIN, &held, &end(far + 1, -far, HALF_TURN, 0))),
+            Some((1, 0, 0, 0, 0))
         );
         assert_eq!(
-            end_miss(&held, &end(far, -far, HALF_TURN, 2)),
-            Some(EndMiss::Higher(2))
+            offsets(end_fit(&ORIGIN, &held, &end(far, -far, HALF_TURN, 2))),
+            Some((0, 0, 2, 0, 0))
         );
         assert_eq!(
             fit_miss(
@@ -345,7 +312,7 @@ mod tests {
         let held = end(-i128::from(i64::MAX), 0, 0, 0);
 
         assert_eq!(
-            end_miss(&held, &end(i128::from(i64::MAX), 0, HALF_TURN, 0)),
+            end_fit(&ORIGIN, &held, &end(i128::from(i64::MAX), 0, HALF_TURN, 0)),
             None
         );
     }

@@ -1,5 +1,6 @@
 import { HALF_TURN_16, POSE16_IDENTITY, pose16, zeta16 } from "@brr/math";
 import { describe, expect, it } from "vitest";
+import type { KernelEndFit } from "../layout-kernel.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { KernelTrackNetwork } from "./kernel-track-network.ts";
 import { WORLD_NETWORK_FRAME, type NetworkMember } from "./track-network.ts";
@@ -69,6 +70,19 @@ describe("the layout module's track network past int32", () => {
   });
 });
 
+function noEndFit(): KernelEndFit {
+  return {
+    along: 0,
+    aside: 0,
+    rise: 0,
+    turn: 0,
+    quarter: 0,
+    skewed: false,
+    fitted: false,
+    fit: { x: 0, z: 0, plates: 0, rot: 0 },
+  };
+}
+
 describe("the layout module's track misses past exact doubles", () => {
   const PELL_NUMERATOR = 14_398_739_476_117_879n;
   const PELL_DENOMINATOR = 10_181_446_324_101_389n;
@@ -87,12 +101,21 @@ describe("the layout module's track misses past exact doubles", () => {
   it("names a held end a stud short of a laid end, and a laid end above it, whose coefficients pass exact doubles", () => {
     const kernel = freshLayoutKernel();
 
+    const origin = { x: 0, z: 0, plates: 0, rot: 0 };
+    const short = noEndFit();
+    const higher = noEndFit();
+    const missed = [
+      kernel.trackEndFit(origin, pose16(far, 0), 0, pose16(ahead, HALF_TURN_16), 0, short),
+      kernel.trackEndFit(origin, pose16(far, 0), 0, pose16(far, HALF_TURN_16), 2, higher),
+    ];
     expect({
-      short: kernel.trackEndMiss(pose16(far, 0), 0, pose16(ahead, HALF_TURN_16), 0),
-      higher: kernel.trackEndMiss(pose16(far, 0), 0, pose16(far, HALF_TURN_16), 2),
+      missed,
+      short: short.along,
+      higher: higher.rise,
     }).toEqual({
-      short: { kind: "short", count: 1 },
-      higher: { kind: "higher", count: 2 },
+      missed: [true, true],
+      short: 1,
+      higher: 2,
     });
   });
 });

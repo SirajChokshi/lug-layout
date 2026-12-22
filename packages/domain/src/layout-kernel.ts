@@ -312,16 +312,10 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
-const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
-}
-
-export interface KernelEndMiss {
-  readonly kind: NonNullable<(typeof END_MISS_KINDS)[number]>;
-  readonly count: number;
 }
 
 export interface KernelModelAt {
@@ -432,7 +426,6 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
-  readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_end_fit: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
@@ -583,7 +576,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
-  "brr_layout_track_end_miss",
   "brr_layout_track_end_fit",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
@@ -758,7 +750,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
-    brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_end_fit: take("brr_layout_track_end_fit"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
@@ -1711,25 +1702,6 @@ export class LayoutKernel {
 
   trackKitDrop(handle: number): void {
     this.exports.brr_layout_track_kit_drop(handle);
-  }
-
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
-    open: KernelZetaPose,
-    openPlates: number,
-  ): KernelEndMiss | null {
-    this.stagePositions(held, open);
-    const code = this.exports.brr_layout_track_end_miss(
-      held.heading,
-      heldPlates,
-      open.heading,
-      openPlates,
-    );
-    if (code < 0) throw this.failure(code);
-    const kind = END_MISS_KINDS[code] ?? null;
-    if (kind === null) return null;
-    return { kind, count: this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0 };
   }
 
   trackEndFit(

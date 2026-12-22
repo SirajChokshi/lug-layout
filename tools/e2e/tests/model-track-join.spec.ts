@@ -275,7 +275,7 @@ const STATION_MODULE = userFile("my-station-module.ldr", [
 ]);
 
 const RAISED_STATION_MODULE = userFile("my-raised-station-module.ldr", [
-  "1 2 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
     (x) => `1 71 ${x} -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
   ),
