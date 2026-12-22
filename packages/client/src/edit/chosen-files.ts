@@ -6,12 +6,13 @@ export interface ChosenFile {
 }
 
 const LDRAW_MODEL = /\.(?:ldr|mpd)$/iu;
+const LINKABLE_FILE = /\.(?:ldr|mpd|dat)$/iu;
 
 export async function withFolderModels(
   files: ReadonlyArray<ChosenFile>,
 ): Promise<ReadonlyArray<ChosenFile>> {
-  const ldraw = files.filter((file) => LDRAW_MODEL.test(file.name));
-  if (ldraw.length < 2) return files;
+  const ldraw = files.filter((file) => LINKABLE_FILE.test(file.name));
+  if (ldraw.length < 2 || !ldraw.some((file) => LDRAW_MODEL.test(file.name))) return files;
   const read = await Promise.allSettled(ldraw.map((file) => file.read()));
   const folder: FolderFile[] = [];
   const byFile = new Map<ChosenFile, string>();

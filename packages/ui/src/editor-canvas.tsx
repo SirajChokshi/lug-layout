@@ -234,6 +234,7 @@ export function EditorCanvas({
         const folder = droppedFolder(event);
         if (folder !== null) {
           void openDroppedFolder(club, folder);
+          if (folder.loose.length > 0) void importModelFiles(editor, folder.loose);
           return;
         }
         const files = [...(event.dataTransfer?.files ?? [])];

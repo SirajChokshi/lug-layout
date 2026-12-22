@@ -111,6 +111,8 @@ it("marks a member's model updated when its folder is read again with a new vers
   expect(after.get("Shared/module-base.ldr")?.updated).toBe(false);
 
   await club.pick("Alice/shed.ldr");
+  expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(true);
+  await club.seen("Alice/shed.ldr");
   expect(club.view().items.find((item) => item.path === "Alice/shed.ldr")?.updated).toBe(false);
 });
 
@@ -150,4 +152,23 @@ it("builds files chosen together with the submodels chosen beside them", async (
   );
   const shed = decode((await chosen[0]?.read()) ?? new Uint8Array());
   expect(sections(shed)).toEqual(["..\\shared\\module-base.ldr", "roof.ldr"]);
+});
+
+it("links submodels whose names aren't plain ASCII or that start with a byte-order mark", async () => {
+  const club = await openApp(new IDBFactory());
+  const cafe = ldraw("Caf\u00e9.ldr", "Alice Moreno", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 terrace.ldr"]);
+  await club.open(
+    "Club Library",
+    folder({
+      ["Paris/Caf\u00e9.ldr".normalize("NFD")]: cafe,
+      "Paris/terrace.ldr": `\uFEFF${ROOF}`,
+      "Paris/Caf\u00e9 annexe.ldr": ldraw("annexe.ldr", "Alice Moreno", [
+        "1 15 0 0 0 1 0 0 0 1 0 0 0 1 Caf\u00e9.ldr",
+      ]),
+    }),
+  );
+  const annexe = decode((await club.pick("Paris/Caf\u00e9 annexe.ldr"))?.bytes ?? new Uint8Array());
+  expect(annexe).toContain("0 FILE Caf\u00e9.ldr");
+  expect(annexe).toContain("0 FILE terrace.ldr");
+  expect(annexe).not.toContain("\uFEFF");
 });

@@ -45,6 +45,7 @@ const NOFILE_META = /^\s*0\s+NOFILE\s*$/iu;
 const SUBFILE = /^(\s*1\s+(?:\S+\s+){13})(\S.*?)\s*$/u;
 const CLUB_NAMESPACE = "brr-club/";
 const latin1Decoder = new TextDecoder("latin1");
+const utf8Strict = new TextDecoder("utf-8", { fatal: true });
 
 function latin1(bytes: Uint8Array): string {
   return latin1Decoder.decode(bytes);
@@ -60,6 +61,22 @@ function normalized(reference: string): string {
   return reference.trim().replaceAll("\\", "/").toLowerCase();
 }
 
+const utf8 = new TextEncoder();
+const BOM = "\u00ef\u00bb\u00bf";
+
+function folderKey(path: string, form: "NFC" | "NFD" = "NFC"): string {
+  return latin1(utf8.encode(path.normalize(form))).toLowerCase();
+}
+
+function referenceKey(reference: string): string {
+  const raw = normalized(reference);
+  try {
+    return latin1(utf8.encode(utf8Strict.decode(latin1Bytes(raw)).normalize("NFC")));
+  } catch {
+    return raw;
+  }
+}
+
 function body(line: string): string {
   return line.replace(/\r?\n$/u, "");
 }
@@ -70,15 +87,20 @@ function lineEnding(line: string): string {
 }
 
 function referenceOf(line: string): Reference | null {
-  const text = body(line);
+  const text = withoutBom(body(line));
   if (text.trimStart().charCodeAt(0) !== 49) return null;
   const match = SUBFILE.exec(text);
   return match?.[1] === undefined || match[2] === undefined
     ? null
-    : { prefix: match[1], name: match[2] };
+    : { prefix: `${line.startsWith(BOM) ? BOM : ""}${match[1]}`, name: match[2] };
+}
+
+function withoutBom(line: string): string {
+  return line.startsWith(BOM) ? line.slice(BOM.length) : line;
 }
 
 function metaCandidate(line: string): boolean {
+  line = withoutBom(line);
   return line.slice(0, 16).toUpperCase().includes("FILE");
 }
 
@@ -86,7 +108,7 @@ function sectionsOf(text: string): ReadonlyArray<Section> {
   const sections: Array<{ name: string | null; lines: string[] }> = [];
   for (const line of text.split(LINE_BREAK)) {
     if (line === "") continue;
-    const name = metaCandidate(line) ? (FILE_META.exec(body(line))?.[1] ?? null) : null;
+    const name = metaCandidate(line) ? (FILE_META.exec(body(withoutBom(line)))?.[1] ?? null) : null;
     const current = sections.at(-1);
     if (name !== null || current === undefined) sections.push({ name, lines: [line] });
     else current.lines.push(line);
@@ -104,8 +126,8 @@ function basenameOf(path: string): string {
 }
 
 function resolvedPath(directory: string, reference: string): string | null {
-  const parts = directory === "" ? [] : directory.toLowerCase().split("/");
-  for (const part of normalized(reference).split("/")) {
+  const parts = directory === "" ? [] : folderKey(directory).split("/");
+  for (const part of referenceKey(reference).split("/")) {
     if (part === "" || part === ".") continue;
     if (part !== "..") parts.push(part);
     else if (parts.length === 0) return null;
@@ -120,15 +142,21 @@ export function folderIndex(files: ReadonlyArray<FolderFile>, flat: boolean): Fo
   const memo = new Map<string, Map<string, FolderFile | null>>();
   for (const file of files) {
     if (!LINKABLE.test(file.path)) continue;
-    byPath.set(file.path.toLowerCase(), file);
-    const name = basenameOf(file.path).toLowerCase();
+    byPath.set(folderKey(file.path), file);
+    const decomposed = folderKey(file.path, "NFD");
+    if (decomposed !== folderKey(file.path)) byPath.set(decomposed, file);
+    if ([...file.path].every((char) => char.charCodeAt(0) <= 0xff)) {
+      const legacy = file.path.toLowerCase();
+      if (!byPath.has(legacy)) byPath.set(legacy, file);
+    }
+    const name = folderKey(basenameOf(file.path));
     byName.set(name, byName.has(name) ? null : file);
   }
   const find = (directory: string, reference: string): FolderFile | null => {
     const path = resolvedPath(directory, reference);
     const exact = path === null ? undefined : byPath.get(path);
     if (exact !== undefined || !flat) return exact ?? null;
-    return byName.get(basenameOf(normalized(reference))) ?? null;
+    return byName.get(basenameOf(referenceKey(reference))) ?? null;
   };
   return {
     lookup(from, reference) {
@@ -263,8 +291,10 @@ class Assembly {
       return `${reference.prefix}${renamed}${lineEnding(line)}`;
     });
     if (binding.file !== this.root) {
-      if (section.name === null) lines.unshift(`0 FILE ${binding.name}\n`);
-      else lines[0] = `0 FILE ${binding.name}\n`;
+      if (section.name === null) {
+        lines[0] = withoutBom(lines[0] ?? "");
+        lines.unshift(`0 FILE ${binding.name}\n`);
+      } else lines[0] = `0 FILE ${binding.name}\n`;
     }
     return lines;
   }

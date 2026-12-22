@@ -96,20 +96,47 @@ async function walked(
   return found;
 }
 
-export function droppedFolder(event: globalThis.DragEvent): FileSystemDirectoryEntry | null {
+export interface DroppedFolder {
+  readonly folder: FileSystemDirectoryEntry;
+  readonly others: ReadonlyArray<string>;
+  readonly loose: ReadonlyArray<File>;
+}
+
+export function droppedFolder(event: globalThis.DragEvent): DroppedFolder | null {
+  const folders: FileSystemDirectoryEntry[] = [];
+  const loose: File[] = [];
   for (const item of event.dataTransfer?.items ?? []) {
     if (item.kind !== "file") continue;
     const entry = item.webkitGetAsEntry();
-    if (entry !== null && isDirectory(entry)) return entry;
+    if (entry !== null && isDirectory(entry)) folders.push(entry);
+    else {
+      const file = item.getAsFile();
+      if (file !== null) loose.push(file);
+    }
   }
-  return null;
+  const [folder, ...rest] = folders;
+  return folder === undefined ? null : { folder, others: rest.map((other) => other.name), loose };
 }
 
 export async function openDroppedFolder(
   club: IClubLibrary,
-  directory: FileSystemDirectoryEntry,
+  { folder, others }: DroppedFolder,
 ): Promise<void> {
-  await club.open(directory.name, await walked(directory, ""));
+  let files: ClubFolderFile[];
+  try {
+    files = await walked(folder, "");
+  } catch (error) {
+    club.refuse(
+      `${folder.name} couldn't be read: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
+  await club.open(folder.name, files);
+  if (others.length > 0) {
+    club.refuse(
+      `Only one club folder opens at a time; ${others.join(", ")} ${others.length === 1 ? "was" : "were"} left out`,
+    );
+  }
 }
 
 export function carriesFiles(event: globalThis.DragEvent): boolean {

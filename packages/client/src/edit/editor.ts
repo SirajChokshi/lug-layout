@@ -5908,7 +5908,8 @@ export class Editor implements IEditor, IEditedWorld {
     batch: ImportBatch,
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
-    for (const file of await withFolderModels(files)) {
+    const packed = await withFolderModels(files);
+    for (const file of packed) {
       started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
     }
     const offered = started.filter((start) => start.offered).length;
@@ -5916,7 +5917,7 @@ export class Editor implements IEditor, IEditedWorld {
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
-      this.offerRetry(files.filter((_, at) => retriesImport(results[at] ?? null)));
+      this.offerRetry(packed.filter((_, at) => retriesImport(results[at] ?? null)));
       const told = results.flatMap((result) =>
         result === null ? [] : [this.namedAsChosen(result)],
       );

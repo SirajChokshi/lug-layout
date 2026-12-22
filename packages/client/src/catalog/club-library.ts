@@ -37,6 +37,7 @@ export interface IClubLibrary {
   open(folder: string, files: ReadonlyArray<ClubFolderFile>): Promise<void>;
   pick(path: string): Promise<ClubPick | null>;
   close(): Promise<void>;
+  seen(path: string): Promise<void>;
   refuse(problem: string): void;
 }
 
@@ -105,6 +106,7 @@ export class ClubLibraryService implements IClubLibrary {
   private stored: ClubLibraryRecord | null = null;
   private state = EMPTY;
   private loading: Promise<void> | null = null;
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(
     @inject(CLUB_LIBRARY_REPOSITORY) private readonly repository: IClubLibraryRepository,
@@ -132,7 +134,7 @@ export class ClubLibraryService implements IClubLibrary {
   }
 
   open(folder: string, files: ReadonlyArray<ClubFolderFile>): Promise<void> {
-    return this.guard(async () => {
+    return this.serially(async () => {
       await this.load();
       const read = await readFolder(files);
       const models = await folderModelsInTurns(read, nextTurn);
@@ -169,7 +171,11 @@ export class ClubLibraryService implements IClubLibrary {
     });
   }
 
-  async pick(path: string): Promise<ClubPick | null> {
+  pick(path: string): Promise<ClubPick | null> {
+    return this.serially(() => this.picked(path));
+  }
+
+  private async picked(path: string): Promise<ClubPick | null> {
     const record = this.stored;
     const entry = record?.entries.find((candidate) => candidate.path === path);
     if (record === null || entry === undefined) return null;
@@ -179,16 +185,23 @@ export class ClubLibraryService implements IClubLibrary {
       return null;
     }
     if (entry.updated) {
+    }
+    return { name: basenameOf(path), bytes, kind: entry.kind };
+  }
+
+  seen(path: string): Promise<void> {
+    return this.serially(async () => {
+      const record = this.stored;
+      if (record === null) return;
       const seen: ClubLibraryRecord = {
         ...record,
         entries: record.entries.map((other) =>
           other.path === path ? { ...other, updated: false } : other,
         ),
       };
-      this.publish(seen, null);
       await this.repository.update(seen);
-    }
-    return { name: basenameOf(path), bytes, kind: entry.kind };
+      this.publish(seen, null);
+    });
   }
 
   refuse(problem: string): void {
@@ -196,9 +209,22 @@ export class ClubLibraryService implements IClubLibrary {
   }
 
   close(): Promise<void> {
-    return this.guard(async () => {
+    return this.serially(async () => {
+      await this.load();
       await this.repository.clear();
       this.publish(null, null);
+    });
+  }
+
+  private serially<T>(step: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(step);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.catch((error: unknown): never => {
+      this.publish(this.stored, error instanceof Error ? error.message : String(error));
+      throw error;
     });
   }
 
