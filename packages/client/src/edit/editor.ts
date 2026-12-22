@@ -4118,6 +4118,18 @@ export class Editor implements IEditor, IEditedWorld {
   private awaitedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTables: ReadonlyArray<ModelMember> | null = null;
   private pinDrop: (() => void) | null = null;
+  private readonly replayDeferredGroup = (): void => {
+    if (this.queuedGroup === null) {
+      this.releaseDeferredGroup();
+      this.replayOrRehover();
+      return;
+    }
+    this.replayQueuedGroup();
+  };
+
+  private releaseDeferredGroup(): void {
+    if (this.pinDrop === this.replayDeferredGroup) this.pinDrop = null;
+  }
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
   private readonly framePoses: (PlacementHandle | undefined)[] = [];
@@ -8987,6 +8999,7 @@ export class Editor implements IEditor, IEditedWorld {
   private dropQueuedGroup(): void {
     if (this.queuedGroup === null) return;
     this.queuedGroup = null;
+    this.releaseDeferredGroup();
     queueMicrotask(() => this.settleQueuedClick());
   }
 
@@ -13056,6 +13069,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.queueClick(null);
     if (this.queuedGroup !== null) {
       this.queuedGroup = null;
+      this.releaseDeferredGroup();
       this.update({ selectionRefusal: null });
     }
     this.releaseKeyboard();
@@ -14458,6 +14472,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
     if (this.state.readOnly || this.gesture) {
       this.queuedGroup = null;
+      this.releaseDeferredGroup();
     } else {
       const placement = this.placeGroup(edit, targets, false);
       const pins =
@@ -14465,10 +14480,10 @@ export class Editor implements IEditor, IEditedWorld {
           ? NO_PIN_OFFERS
           : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       if (pins.waiting) {
-        this.pinDrop = () => this.replayQueuedGroup();
+        this.pinDrop = this.replayDeferredGroup;
         return;
       }
-      this.pinDrop = null;
+      this.releaseDeferredGroup();
       this.queuedGroup = null;
       this.commitGroup(
         kind,
