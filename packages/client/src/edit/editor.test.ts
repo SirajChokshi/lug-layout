@@ -45588,3 +45588,76 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const house = await importUserFile(
+    editor,
+    "my-porch.ldr",
+    userRoadFile("my-porch.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -8 30 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await placer(editor, backend)(baseplate, 0, 0);
+  const view = orbitCameraAt(0, 0, -1);
+  backend.camera = view;
+  const camera = container.get(EDITOR_CAMERA);
+  const input = container.get(INPUT_CONTROLLER);
+  await chosen(editor, house);
+  const spot = [0.3, -0.2] as const;
+  const settle = async (mode: "orbit" | "plan", at: number): Promise<void> => {
+    view.setMode(mode);
+    view.step(at);
+    view.step(at + 5_000);
+    await frame();
+  };
+  const aim = async () => {
+    input.hover(spot[0], spot[1]);
+    await framesToSettle(editor, frame);
+    const hover = editor.snapshot().hover;
+    return { x: hover?.x ?? null, z: hover?.z ?? null, pose: hover?.placement?.pose ?? null };
+  };
+  const held = await aim();
+
+  pressKey(input, "p");
+  await settle("plan", 20_000);
+  const inPlan = await aim();
+  pressKey(input, "p");
+  await settle("orbit", 30_000);
+  const backIn3D = await aim();
+  pressKey(input, "p");
+  await settle("plan", 40_000);
+  const before = editor.snapshot().placements;
+  editor.click(spot[0], spot[1], 0);
+  const placed = editor.snapshot().placements;
+  const { x: xs, z: zs } = editor.dump().placements;
+  const clickedAt = [xs.at(-1), zs.at(-1)];
+
+  editor.pointerMove(spot[0] + 0.2, spot[1]);
+  await framesToSettle(editor, frame);
+  const moved = editor.snapshot().hover;
+  const under = groundUnder(view, spot[0] + 0.2, spot[1]);
+
+  expect(camera.snapshot().mode).toBe("plan");
+  expect(held.pose).not.toBeNull();
+  expect(inPlan).toEqual(held);
+  expect(backIn3D).toEqual(held);
+  expect(placed).toBe(before + 1);
+  expect(clickedAt).toEqual([held.pose?.x, held.pose?.z]);
+  expect(moved?.x).toBe(Math.round(under[0] / STUD) * STUD);
+  expect(moved?.z).toBe(Math.round(under[1] / STUD) * STUD);
+}, 240_000);
+
+function groundUnder(view: ViewCamera, ndcX: number, ndcY: number): readonly [number, number] {
+  const ray = new Float64Array(6);
+  view.rayThrough(ndcX, ndcY, ray);
+  const t = -(ray[1] ?? 0) / (ray[4] ?? -1);
+  return [(ray[0] ?? 0) + (ray[3] ?? 0) * t, (ray[2] ?? 0) + (ray[5] ?? 0) * t];
+}

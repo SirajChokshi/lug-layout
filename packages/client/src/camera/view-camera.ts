@@ -108,6 +108,7 @@ export interface CapturedView {
   readonly pose: SavedViewV1;
   readonly orbitYaw: number;
   readonly orbitPitch: number;
+  readonly orbitTargetY: number;
 }
 
 function requireFiniteTarget(x: number, z: number): void {
@@ -497,6 +498,7 @@ export class ViewCamera {
       pose: { targetX, targetY, targetZ, distance, yaw, pitch },
       orbitYaw: orbit.yaw,
       orbitPitch: orbit.pitch,
+      orbitTargetY: orbit.targetY,
     };
   }
 
@@ -511,6 +513,7 @@ export class ViewCamera {
     this.to.pitch = pose.pitch;
     this.orbitAngles.yaw = view.orbitYaw;
     this.orbitAngles.pitch = view.orbitPitch;
+    this.orbitAngles.targetY = view.orbitTargetY;
     if (view.mode === "orbit") this.orthographic = false;
     this.mode = view.mode;
     this.startTween();
@@ -636,6 +639,7 @@ export class ViewCamera {
       this.orthographic = false;
       this.to.yaw = this.orbitAngles.yaw;
       this.to.pitch = this.orbitAngles.pitch;
+      if (this.mode === "plan") this.to.targetY = this.orbitAngles.targetY;
     }
     this.mode = mode;
     const boxes = box ? boxFloats(box) : null;
