@@ -67,7 +67,10 @@ export class OmrSetPlacer implements IOmrSetPlacer {
 
   constructor(
     @inject(EDITOR)
-    private readonly editor: Pick<IEditor, "importModelFile" | "snapshot" | "chooseItem">,
+    private readonly editor: Pick<
+      IEditor,
+      "importModelFile" | "snapshot" | "chooseItem" | "loadingPick" | "failLoadingPick"
+    >,
   ) {}
 
   view(): OmrPlacementView {
@@ -86,9 +89,14 @@ export class OmrSetPlacer implements IOmrSetPlacer {
       return true;
     }
     this.set({ pending: model.file, refused: null });
-    const bytes = await pinnedBytes(model);
+    this.editor.loadingPick(omrModelTitle(set, model));
+    const bytes = await pinnedBytes(model).catch((error: unknown) => {
+      this.editor.failLoadingPick(errorText(error));
+      throw error;
+    });
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
+    if (!downloaded) this.editor.failLoadingPick(bytes.reason);
     const placed = downloaded && (await this.editor.importModelFile({ name, bytes }));
     const refused: OmrPlacementRefusal = downloaded
       ? {

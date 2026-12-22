@@ -23,9 +23,11 @@ import {
   itemLabel,
   leftJoins,
   lineText,
+  pickFailureText,
   placementFeedback,
   queuedText,
   showsLate,
+  type PickCue,
   type PlacementFeedback,
   type PlacementLine,
   type PlacementTone,
@@ -841,6 +843,23 @@ function releaseMessage(
   };
 }
 
+function pickCueView(cue: PickCue): HintView {
+  if (cue.failure !== null) {
+    return {
+      tone: "warn",
+      title: pickFailureText(cue),
+      detail: null,
+      hints: [key("open-palette", "another part"), key("select-tool", "cancel")],
+    };
+  }
+  return {
+    tone: "place",
+    title: `Loading ${cue.name}`,
+    detail: null,
+    hints: [key("open-palette", "another part")],
+  };
+}
+
 function loadingView(snapshot: EditorSnapshot, held: HeldItemView): HintView {
   const { queued } = held;
   return {
@@ -1105,6 +1124,8 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       hints: [],
     };
   }
+  const cue = snapshot.pickCue;
+  if (cue !== null) return pickCueView(cue);
   switch (snapshot.mode) {
     case "place": {
       const held = heldItem(snapshot);
