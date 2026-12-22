@@ -308,7 +308,11 @@ import {
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
-import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
+import type {
+  ConnectedPlaceable,
+  IConnectorTables,
+  PlaceableConnectorTables,
+} from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import {
@@ -20082,17 +20086,48 @@ const FOUR_PLATES_REFILLED = [
 ];
 const TAN_BASEPLATE = "ldraw:3811@19";
 const GROUPED_TRACK_X = 3800;
+const WAITING_FRAMES = 20;
 const FOUR_PLATES_OFFER = "Magnetic · 0° · Click replaces 4 plates and lays 12 plates around it";
 
-async function myModuleOverFourPlates() {
+class HeldPlateTables implements IConnectorTables {
+  private open: () => void = () => {};
+  private readonly opened = new Promise<void>((resolve) => {
+    this.open = resolve;
+  });
+
+  constructor(
+    private readonly inner: IConnectorTables,
+    private readonly held: (id: string) => boolean,
+  ) {}
+
+  load(placeable: ConnectedPlaceable): Promise<PlaceableConnectorTables> {
+    if (!this.held(placeable.id)) return this.inner.load(placeable);
+    return this.opened.then(() => this.inner.load(placeable));
+  }
+
+  loaded(placeable: ConnectedPlaceable): PlaceableConnectorTables | null {
+    return this.inner.loaded(placeable);
+  }
+
+  release(): void {
+    this.open();
+  }
+}
+
+async function myModuleOverFourPlates(tables?: (inner: IConnectorTables) => IConnectorTables) {
   const started = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
     [USER_BRICK],
-    (bound) =>
+    (bound) => {
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      if (tables) {
+        const inner = bound.get(CONNECTOR_TABLES);
+        bound.rebind(CONNECTOR_TABLES).toConstantValue(tables(inner));
+      }
+    },
   );
   const { editor, backend, catalog, frame } = started;
   const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
@@ -20321,6 +20356,114 @@ it("my own module on its own baseplate, held in a corner of a table plate, repla
     undone: table,
   });
 }, 120_000);
+
+const MY_LONG_MODULE_FILE = "my-long-module.ldr";
+
+function turnedPosesOf(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map(
+      (ref, i) =>
+        `${refs[ref]} ${placements.x[i]},${placements.z[i]} y${placements.yPlates[i]} r${placements.rot[i]}`,
+    )
+    .toSorted();
+}
+
+it.each([1, 3])(
+  "my own 16 x 32 module turned %i quarter turns, held along one side of a table plate, replaces the plate and lays a turned 16 x 32 plate in the other half, flush, as one undo step",
+  async (turns) => {
+    const { editor, backend, frame } = await myModuleOverFourPlates();
+    const module = await importUserFile(
+      editor,
+      MY_LONG_MODULE_FILE,
+      userRoadFile(MY_LONG_MODULE_FILE, [
+        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3857.dat",
+        "1 15 -200 -24 -100 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 200 -24 100 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    const table = turnedPosesOf(editor);
+    await chosen(editor, module);
+    for (let turn = 0; turn < turns; turn++) editor.rotate(0);
+    backend.aim(160, 320);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const hint = shownHint(editor.snapshot()).detail;
+    editor.click(0, 0, 0);
+    const placed = turnedPosesOf(editor);
+    editor.undo(0);
+
+    expect({ hint, placed, undone: turnedPosesOf(editor) }).toEqual({
+      hint: `Magnetic · ${turns * 90}° · Click replaces 1 plate and lays 1 plate around it`,
+      placed: [
+        ...table.filter((pose) => pose !== `${BASEPLATE} 320,320 y0 r0`),
+        `${module} 160,320 y0 r${turns}`,
+        "ldraw:3857@2 480,320 y0 r1",
+      ].toSorted(),
+      undone: table,
+    });
+  },
+  120_000,
+);
+
+it.each(["paste", "drag"] as const)(
+  "my own module's %s onto a table plate's corner while the green plates around it still load waits for them, then replaces the plate and lays them in one undo step",
+  async (gesture) => {
+    const holding: { tables?: HeldPlateTables } = {};
+    const { editor, backend, frame, module, place } = await myModuleOverFourPlates((inner) => {
+      holding.tables = new HeldPlateTables(inner, (id) => id.endsWith("@2") && id !== BASEPLATE);
+      return holding.tables;
+    });
+    await place(module, MODULE_AWAY_X, 0);
+    const table = posesOf(editor);
+    const depth = editor.snapshot().history.undoDepth;
+    selectAt(editor, backend, MODULE_AWAY_X, 0);
+    if (gesture === "paste") {
+      editor.copySelection();
+      editor.pasteClipboard();
+    } else {
+      backend.aim(MODULE_AWAY_X, 0);
+      editor.selectDragStart(0, 0, false);
+    }
+    backend.aim(160, 160);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
+    const held = editor.snapshot().gesture;
+    const waiting = held?.kind === "move" || held?.kind === "paste" ? held.placement : null;
+    if (gesture === "paste") editor.click(0, 0, 0);
+    else editor.selectDragEnd(0, 0, 0);
+    const queued = posesOf(editor);
+    holding.tables?.release();
+    await vi.waitFor(() => expect(posesOf(editor)).not.toEqual(queued));
+    const placed = posesOf(editor);
+    editor.undo(0);
+
+    expect({
+      settled: waiting?.settled,
+      queued,
+      placed,
+      undoDepth: editor.snapshot().history.undoDepth,
+      undone: posesOf(editor),
+    }).toEqual({
+      settled: false,
+      queued: table,
+      placed: [
+        ...table.filter(
+          (pose) =>
+            pose !== `${BASEPLATE} 320,320 y0` &&
+            (gesture === "paste" || pose !== `${module} ${MODULE_AWAY_X},0 y0`),
+        ),
+        `${module} 160,160 y0`,
+        "ldraw:3857@2 480,320 y0",
+        "ldraw:3867@2 160,480 y0",
+      ].toSorted(),
+      undoDepth: depth,
+      undone: table,
+    });
+  },
+  120_000,
+);
 
 it("my own module held across a green and a tan table plate replaces both and lays no plates around it, as the plates it would lay take one colour, and one undo puts both back", async () => {
   const { editor, backend, frame, catalog } = await startEditor(

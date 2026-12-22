@@ -68,6 +68,7 @@ export interface GroupVerdict<Group> {
   readonly refusal: string | null;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly refills: number;
+  readonly waits: boolean;
   readonly group: Group;
 }
 
@@ -629,8 +630,8 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
-    const settled = stage !== "provisional";
-    this.shownShapesWait = false;
+    const settled = stage !== "provisional" && !verdict.waits;
+    this.shownShapesWait = verdict.waits;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = verdict.group;
     this.shown = {
