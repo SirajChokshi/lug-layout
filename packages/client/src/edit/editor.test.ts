@@ -38999,6 +38999,8 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
   await seatAt(0, -12 * STUD);
   const pillarSeatAbove = pillarSeat();
   const abovePillar = await seatAt(12 * STUD, -12 * STUD);
+  heights.choose(0);
+  const tableOverDeck = await seatAt(100, -12 * STUD);
 
   expect(onFloor).toEqual({ y: MIDDLE_PLATES, joints: 8, refusal: null });
   expect(floorEnd).toBeGreaterThan(floorDepth);
@@ -39010,6 +39012,8 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
   });
   expect(abovePillar.joints).toBe(0);
   expect(abovePillar.refusal).not.toBeNull();
+  expect(tableOverDeck.joints).toBe(0);
+  expect(tableOverDeck.refusal).not.toBeNull();
 }, 180_000);
 
 it("refuses to move a group where nothing on the chosen level lies under the pointer, and aims a held model at the top of a deck that ends at the chosen level", async () => {
