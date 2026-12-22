@@ -272,7 +272,7 @@ it("clears a model of two outline boxes in one ask, from the piece's placement",
     support: {
       ...base.support,
       clears: (id, frame, xStuds, zStuds, placedHeading, skips) => {
-        asked.push([id, frame, xStuds, zStuds, placedHeading]);
+        asked.push([id, outlines.frames.indexOf(frame), xStuds, zStuds, placedHeading]);
         if (asked.length > clearance.count) return false;
         for (let box = 0; box < clearance.count; box++) skips.push(box);
         return true;

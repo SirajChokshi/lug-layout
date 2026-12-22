@@ -1,14 +1,4 @@
 import type { KernelKit, LayoutKernel } from "./layout-kernel.ts";
-import type { ObstacleSkips } from "./track/track-clearance.ts";
-
-export type ClearsModel = (
-  id: number,
-  frame: number,
-  xStuds: number,
-  zStuds: number,
-  placedHeading: number,
-  skips: ObstacleSkips,
-) => boolean;
 
 export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
@@ -22,6 +12,12 @@ export const TRACK_DRAG_BESIDE = 8;
 export const TRACK_DRAG_DONE = 16;
 export const TRACK_DRAG_SUPPORT = 17;
 export const TRACK_DRAG_CLEAR = 18;
+
+export function askedFrame<Frame>(frames: ReadonlyArray<Frame>, index: number): Frame {
+  const frame = frames[index];
+  if (frame === undefined) throw new Error(`the layout module asked about frame ${index}`);
+  return frame;
+}
 
 const INITIAL_WORDS = 256;
 const INITIAL_FLOATS = 512;

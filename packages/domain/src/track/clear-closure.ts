@@ -1,14 +1,13 @@
 import type { Pose16 } from "@brr/math";
 import type { ResumableClearClosure } from "./closure.ts";
 import type { KitOutlines, MoveFrame } from "./kit-outlines.ts";
-import type { ClearsModel } from "../kernel-track-drag.ts";
-import type { TrackClearance } from "./track-clearance.ts";
+import type { ObstacleSkips, TrackClearance } from "./track-clearance.ts";
 import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
 
 export interface SupportSite {
   readonly studlessTops: TrackClearance;
-  clears?: ClearsModel | null;
   supported(frame: MoveFrame, pose: Pose16): boolean;
+  clears?(id: number, frame: MoveFrame, x: number, z: number, h: number, s: ObstacleSkips): boolean;
 }
 
 export interface ClosureSite {

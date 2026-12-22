@@ -191,7 +191,7 @@ const QUARTER_TURN_RADIANS = Math.PI / 2;
 const MIN_START_DRAG_LDU = STUD_LDU;
 const STROKE_SPACING_LDU = STUD_LDU / 2;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-const NO_CLEARING = (_field: DragField): SupportSite["clears"] => null;
+const NO_CLEARING = (_field: DragField): SupportSite["clears"] => undefined;
 const LOOP_BACK_PIECES = 4;
 
 export type SupportedPiece = (
@@ -224,7 +224,6 @@ export class DragField {
     const studlessTops = new TrackClearance();
     this.support = {
       studlessTops,
-      clears: null,
       supported: (frame, pose) => supported(frame, pose, studlessTops),
     };
     this.pieceIds = new Int32Array(outlines.length).fill(NO_OBSTACLE);

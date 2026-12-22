@@ -16,6 +16,7 @@ import {
   TRACK_DRAG_GOAL,
   TRACK_DRAG_STUDLESS,
   TRACK_DRAG_SUPPORT,
+  askedFrame,
   stageTrackCoefficients,
   type TrackDrag,
 } from "../kernel-track-drag.ts";
@@ -179,7 +180,7 @@ export class StrokeRouter {
           retrySkips.clear();
           const yes = clears(
             out[0] ?? NO_OBSTACLE,
-            out[1] ?? 0,
+            askedFrame(frames, out[1] ?? 0),
             engine.floatAt(out, 3),
             engine.floatAt(out, 5),
             out[2] ?? 0,
@@ -429,8 +430,7 @@ export class StrokeRouter {
         const status = engine.step(handle);
         const out = engine.out();
         if (status !== TRACK_DRAG_SUPPORT) return engine.scanned(status, out);
-        const frame = this.outlines.frames[out[0] ?? 0];
-        if (!frame) throw new Error(`the layout module asked about frame ${out[0]}`);
+        const frame = askedFrame(this.outlines.frames, out[0] ?? 0);
         const pose = pose16(
           addZeta16(start.position, zeta16(engine.supportOffset(out))),
           out[1] ?? 0,

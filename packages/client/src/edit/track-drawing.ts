@@ -2799,26 +2799,20 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private clearedBlock(field: DragField): SupportSite["clears"] {
-    if (!this.modelMeets) return null;
+    if (!this.modelMeets) return undefined;
     const known = this.clearedFor.get(field);
     if (known) return known;
-    const frames = this.active.outlines.frames;
-    const clears: SupportSite["clears"] = (id, frame, xStuds, zStuds, placedHeading, skips) => {
-      const move = frames[frame]?.move;
-      return (
-        move !== undefined &&
-        this.clearsModel(
-          field,
-          id,
-          this.movePart(move),
-          xStuds,
-          zStuds,
-          placedHeading,
-          this.dragPlates,
-          skips,
-        )
+    const clears: SupportSite["clears"] = (id, frame, xStuds, zStuds, placedHeading, skips) =>
+      this.clearsModel(
+        field,
+        id,
+        this.movePart(frame.move),
+        xStuds,
+        zStuds,
+        placedHeading,
+        this.dragPlates,
+        skips,
       );
-    };
     this.clearedFor.set(field, clears);
     return clears;
   }
