@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 38;
+export const LAYOUT_PROTOCOL = 27;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -318,6 +318,11 @@ const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
+export interface KernelEndPose {
+  readonly position: readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
+  readonly heading: number;
+}
+
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
   readonly heading: number;
@@ -366,7 +371,39 @@ export const SUPPORT_QUERY_COEFFICIENTS = 2;
 export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
 export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
 export const CLEAR_QUERY_BLOCKER = SUPPORT_QUERY_WORDS;
-export const CLEAR_QUERY_WORDS = CLEAR_QUERY_BLOCKER + 1;
+export const CLEAR_QUERY_PLACED_HEADING = CLEAR_QUERY_BLOCKER + 1;
+export const CLEAR_QUERY_X_STUDS = CLEAR_QUERY_PLACED_HEADING + 1;
+export const CLEAR_QUERY_Z_STUDS = CLEAR_QUERY_X_STUDS + 2;
+export const CLEAR_QUERY_WORDS = CLEAR_QUERY_Z_STUDS + 2;
+
+export type ClearsModel<Frame, Skips> = (
+  id: number,
+  frame: Frame,
+  xStuds: number,
+  zStuds: number,
+  placedHeading: number,
+  skips: Skips,
+) => boolean;
+
+const CLEAR_QUERY_BITS = new Int32Array(2);
+const CLEAR_QUERY_FLOAT = new Float64Array(CLEAR_QUERY_BITS.buffer);
+const ENTRY_FLOATS = ZETA_COEFFICIENTS + 1;
+const CLEARING_FIELDS = 4;
+const PLACED_FIELDS = 3;
+
+export type PlacePiece<Frame> = (
+  frame: Frame,
+  originX: number,
+  originZ: number,
+  coefficients: Float64Array,
+  heading: number,
+) => Float64Array;
+
+export function clearQueryStuds(query: Int32Array, at: number): number {
+  CLEAR_QUERY_BITS[0] = query[at] ?? 0;
+  CLEAR_QUERY_BITS[1] = query[at + 1] ?? 0;
+  return CLEAR_QUERY_FLOAT[0] ?? 0;
+}
 const NO_CLOSURE_SKIPS = { ids: new Int32Array(0), length: 0 };
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
@@ -421,6 +458,7 @@ export interface LayoutExports {
   readonly brr_layout_track_studded_rest: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
+  readonly brr_layout_track_placement: Call;
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
@@ -572,6 +610,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_studded_rest",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
+  "brr_layout_track_placement",
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
@@ -747,6 +786,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_studded_rest: take("brr_layout_track_studded_rest"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
+    brr_layout_track_placement: take("brr_layout_track_placement"),
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
@@ -1060,6 +1100,17 @@ export interface KernelKitFrame {
   readonly lengthLdu: number;
   readonly boxes: ArrayLike<number>;
   readonly outlines: ReadonlyArray<ArrayLike<number>>;
+  readonly move: KernelKitMove;
+}
+
+export interface KernelKitMove {
+  readonly from: number;
+  readonly piece: {
+    readonly connectors: ReadonlyArray<{
+      readonly position: ArrayLike<bigint>;
+      readonly heading: number;
+    }>;
+  };
 }
 
 export interface KernelKit {
@@ -1676,7 +1727,8 @@ export class LayoutKernel {
       });
     });
     const header = 2 + 2 * ZETA_COEFFICIENTS;
-    const total = header + kit.frames.length * frameFloats + outlineFloats;
+    const total =
+      header + kit.frames.length * frameFloats + outlineFloats + kit.frames.length * ENTRY_FLOATS;
     const floats = this.floatsView(total);
     floats[0] = kit.maxStepLdu;
     floats[1] = kit.minLengthLdu;
@@ -1699,6 +1751,12 @@ export class LayoutKernel {
         for (let p = 0; p < outline.length; p++) floats[at++] = outline[p] ?? 0;
       }
     }
+    for (const frame of kit.frames) {
+      const entry = frame.move.piece.connectors[frame.move.from];
+      if (!entry) throw new RangeError(`a track kit frame has no connector ${frame.move.from}`);
+      for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[at++] = Number(entry.position[k] ?? 0);
+      floats[at++] = entry.heading;
+    }
     this.stageWords(lengths);
     const handle = this.exports.brr_layout_track_kit_new(kit.frames.length, total);
     if (handle < 0) throw this.failure(handle);
@@ -1707,6 +1765,35 @@ export class LayoutKernel {
 
   trackKitDrop(handle: number): void {
     this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  readonly placed = new Float64Array(PLACED_FIELDS);
+
+  trackPlacement(
+    kit: number,
+    frame: number,
+    heading: number,
+    originX: number,
+    originZ: number,
+    coefficients: ArrayLike<number>,
+  ): Float64Array {
+    const floats = this.floatsView(2 + ZETA_COEFFICIENTS);
+    floats[0] = originX;
+    floats[1] = originZ;
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) floats[2 + k] = coefficients[k] ?? 0;
+    const code = this.exports.brr_layout_track_placement(kit, frame, heading);
+    if (code < 0) throw this.failure(code);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    const placed = this.placed;
+    placed[0] = words[at] ?? 0;
+    CLEAR_QUERY_BITS[0] = words[at + 1] ?? 0;
+    CLEAR_QUERY_BITS[1] = words[at + 2] ?? 0;
+    placed[1] = CLEAR_QUERY_FLOAT[0] ?? 0;
+    CLEAR_QUERY_BITS[0] = words[at + 3] ?? 0;
+    CLEAR_QUERY_BITS[1] = words[at + 4] ?? 0;
+    placed[2] = CLEAR_QUERY_FLOAT[0] ?? 0;
+    return placed;
   }
 
   trackEndMiss(
@@ -1870,6 +1957,26 @@ export class LayoutKernel {
 
   closureBlocker(): number {
     return this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0;
+  }
+
+  readonly clearing = new Float64Array(CLEARING_FIELDS);
+
+  closureEnd(start: { readonly position: ArrayLike<bigint> }, query: Int32Array): KernelEndPose {
+    const at = (k: number): bigint =>
+      (start.position[k] ?? 0n) + BigInt(query[SUPPORT_QUERY_COEFFICIENTS + k] ?? 0);
+    return {
+      position: [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)],
+      heading: (((query[SUPPORT_QUERY_HEADING] ?? 0) % KIT_HEADINGS) + KIT_HEADINGS) % KIT_HEADINGS,
+    };
+  }
+
+  closureClearing(query: Int32Array): Float64Array {
+    const clearing = this.clearing;
+    clearing[0] = query[CLEAR_QUERY_BLOCKER] ?? -1;
+    clearing[1] = clearQueryStuds(query, CLEAR_QUERY_X_STUDS);
+    clearing[2] = clearQueryStuds(query, CLEAR_QUERY_Z_STUDS);
+    clearing[3] = query[CLEAR_QUERY_PLACED_HEADING] ?? 0;
+    return clearing;
   }
 
   closureAnswer(

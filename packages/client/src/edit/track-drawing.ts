@@ -1816,6 +1816,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartFitsTables = -1;
   private closures: { readonly kernel: LayoutKernel; readonly engine: KernelClearClosure } | null =
     null;
+  private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
   private kernelClosures(): KernelClearClosure {
     const kernel = this.kernel();
@@ -1962,6 +1963,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const result = drawingKit(parts.map((part) => part.def));
     if (!straight || !straightPart || result.kind !== "kit") return null;
     const outlines = new KitOutlines(result.kit, (piece) => this.placeablePiece(piece.id).outline);
+    for (const frame of outlines.frames) this.outlinesOfFrame.set(frame, outlines);
     return {
       system: straight.piece.system,
       members,
@@ -2803,6 +2805,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         yPlates,
         skips,
       );
+    field.support.place = (frame, originX, originZ, coefficients, heading) => {
+      const outlines = this.outlinesOfFrame.get(frame);
+      if (!outlines) throw new RangeError(`${frame.move.piece.id} is in no track kit`);
+      const engine = this.kernelClosures();
+      return engine.kernel.trackPlacement(
+        engine.kitHandle(outlines),
+        outlines.frames.indexOf(frame),
+        heading,
+        originX,
+        originZ,
+        coefficients,
+      );
+    };
   }
 
   private clearsModel(

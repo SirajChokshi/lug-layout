@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 use crate::clearance::{
     studless_top_blocker, Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING,
 };
-use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS, HEADINGS};
+use crate::kit::{add_rotated, normalize_heading, KitFrames, Placement, COEFFICIENTS, HEADINGS};
 use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap};
 
 const TABLE_DEPTH: u32 = 7;
@@ -77,6 +77,18 @@ pub struct SupportQuery {
 pub struct ClearQuery {
     pub piece: SupportQuery,
     pub blocker: i32,
+}
+
+impl ClearQuery {
+    pub fn placement(&self, kit: &KitFrames, ends: &ClosureEnds) -> Placement {
+        kit.placement(
+            self.piece.frame as usize,
+            i32::from(self.piece.heading),
+            &self.piece.coefficients.map(|c| c as f64),
+            ends.origin_x,
+            ends.origin_z,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -796,6 +808,10 @@ impl ClearClosure {
             Phase::Searching(_, search) => search.expanded,
             _ => self.expanded,
         }
+    }
+
+    pub fn placement(&self, kit: &KitFrames, query: &ClearQuery) -> Placement {
+        query.placement(kit, &self.ends)
     }
 
     pub fn ask_clearing(&mut self) {

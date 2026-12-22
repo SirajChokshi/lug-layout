@@ -1,8 +1,8 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, ClearQuery,
-    Clearance, ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step,
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
+    ClosureEnds, EndAt, EndMiss, Entry, Frame, KitFrames, Outcome, PieceMove, Placed, Step,
     SupportQuery, Turnout, HEADINGS,
 };
 
@@ -35,6 +35,8 @@ pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
+pub(crate) const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
+const PLACEMENT_FLOATS: usize = 2 + COEFFICIENTS;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
 pub(crate) const NO_RUN: u32 = u32::MAX;
@@ -123,6 +125,16 @@ fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
             at += length;
         }
         built.push(Frame::new(delta, turn, length_ldu, boxes, outlines));
+    }
+    let entries = &floats[at..];
+    if entries.len() != frames * ENTRY_FLOATS {
+        return None;
+    }
+    for (frame, staged) in built.iter_mut().zip(entries.as_chunks::<ENTRY_FLOATS>().0) {
+        frame.entry = Entry {
+            coefficients: coefficients(staged)?,
+            heading: staged[COEFFICIENTS] as i32,
+        };
     }
     Some(KitFrames {
         frames: built,
@@ -417,6 +429,31 @@ impl State {
         }
     }
 
+    pub fn track_placement(&mut self, handle: u32, frame: u32, heading: i32) -> i32 {
+        let Some(kit) = get(&self.tracks.kits, handle) else {
+            return UNKNOWN_KIT;
+        };
+        let frame = frame as usize;
+        if frame >= kit.frames.len() {
+            return FRAME_NOT_IN_KIT;
+        }
+        let Some(staged) = self.floats.get(..PLACEMENT_FLOATS) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(coefficients) = coefficients(&staged[2..]) else {
+            return BAD_TRACK_STAGING;
+        };
+        let placement = kit.placement(frame, heading, &coefficients, staged[0], staged[1]);
+        self.out.clear();
+        self.out.push(placement.heading as u32);
+        for studs in [placement.x_studs, placement.z_studs] {
+            let bits = studs.to_bits();
+            self.out.push(bits as u32);
+            self.out.push((bits >> 32) as u32);
+        }
+        0
+    }
+
     pub fn track_kit_drop(&mut self, handle: u32) {
         if let Some(entry) = self.tracks.kits.get_mut(handle as usize) {
             *entry = None;
@@ -540,9 +577,16 @@ impl State {
                 self.stage_query(query, left);
                 CLOSURE_NEEDS_SUPPORT
             }
-            Step::NeedClearing(ClearQuery { piece, blocker }) => {
-                self.stage_query(piece, left);
-                self.out.push(blocker as u32);
+            Step::NeedClearing(query) => {
+                let placement = job.closure.placement(kit, &query);
+                self.stage_query(query.piece, left);
+                self.out.push(query.blocker as u32);
+                self.out.push(placement.heading as u32);
+                for studs in [placement.x_studs, placement.z_studs] {
+                    let bits = studs.to_bits();
+                    self.out.push(bits as u32);
+                    self.out.push((bits >> 32) as u32);
+                }
                 CLOSURE_NEEDS_CLEARING
             }
             Step::Done(Outcome::Exact(moves)) => {
@@ -610,6 +654,12 @@ pub extern "C" fn brr_layout_track_studded_rest(
 #[no_mangle]
 pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_kit_new(frames, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_placement(handle: u32, frame: u32, heading: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_placement(handle, frame, heading))
 }
 
 #[allow(unsafe_code)]

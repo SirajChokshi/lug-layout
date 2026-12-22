@@ -5,9 +5,13 @@ import {
   StrokePath,
   StrokeRouter,
   TrackClearance,
+  drawingKit,
   layMoves,
+  poseLdu,
   runMoves,
   type ClosureResult,
+  type ClosureSite,
+  type MoveFrame,
   type FollowedRun,
   type StrokeGoal,
   type StrokeSite,
@@ -15,7 +19,15 @@ import {
   type TrackMove,
   type TrackRun,
 } from "@brr/domain";
-import { HALF_TURN_16, normalizeHeading16, pose16, zeta16, type Pose16 } from "@brr/math";
+import {
+  HALF_TURN_16,
+  ZETA16_ORDER,
+  normalizeHeading16,
+  pose16,
+  zeta16,
+  zeta16ToStuds,
+  type Pose16,
+} from "@brr/math";
 import { beforeAll, expect, it } from "vitest";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -41,6 +53,7 @@ interface Fixture {
 }
 
 let fixture: Fixture;
+let fixtureKits: ReadonlyArray<{ readonly kit: DrawingKit; readonly outlines: KitOutlines }> = [];
 
 function strokeAlongX(lengthLdu: number): StrokePath {
   const stroke = new StrokePath(0, 0, STROKE_SPACING_LDU);
@@ -100,6 +113,20 @@ beforeAll(async () => {
     const outline = outlineById.get(piece.id);
     if (!outline) throw new Error(`${piece.id} has no outline`);
     return outline;
+  });
+  const systems = new Set(bundle.trackCatalog.pieces.map((piece) => piece.system));
+  fixtureKits = [...systems].flatMap((system) => {
+    const parts = bundle.trackCatalog.pieces.filter((piece) => piece.system === system);
+    const result = drawingKit(
+      parts.map((piece) => ({ id: piece.id, connectors: piece.connectors.map((c) => c.pose) })),
+    );
+    if (result.kind !== "kit") return [];
+    const kitOutlines = new KitOutlines(result.kit, (piece) => {
+      const outline = outlineById.get(piece.id) ?? outlineById.get(kit.straight.piece.id);
+      if (!outline) throw new Error(`${piece.id} has no outline`);
+      return outline;
+    });
+    return [{ kit: result.kit, outlines: kitOutlines }];
   });
   const origin = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
   const ahead = endOf(kit, origin, straights(1));
@@ -222,3 +249,93 @@ it("a reused router's follow, join and studless scan equal a fresh router's at e
     expect(reused.studlessScan(start, run.moves, stepSite, goal.owner)).toBe(scan);
   }
 });
+
+interface AskedPlacement {
+  readonly frame: MoveFrame;
+  readonly xStuds: number;
+  readonly zStuds: number;
+  readonly heading: number;
+}
+
+function expectedPlacement(start: Pose16, move: TrackMove): Omit<AskedPlacement, "frame"> {
+  const placed = layMoves(start, [move]).placed[0];
+  if (!placed) throw new Error(`${move.piece.id} was not laid`);
+  const studs = zeta16ToStuds(placed.placement.position);
+  return { xStuds: studs.x, zStuds: studs.z, heading: placed.placement.heading };
+}
+
+function samePlacement(
+  asked: Omit<AskedPlacement, "frame">,
+  expected: Omit<AskedPlacement, "frame">,
+) {
+  return (
+    asked.heading === expected.heading &&
+    Math.abs(asked.xStuds - expected.xStuds) < 1e-9 &&
+    Math.abs(asked.zStuds - expected.zStuds) < 1e-9
+  );
+}
+
+it("reports the laid placement of every fixture-kit frame at every heading", () => {
+  const covered: string[] = [];
+  const expectedCover: string[] = [];
+  for (const [k, { kit, outlines }] of fixtureKits.entries()) {
+    const handle = closures.kitHandle(outlines);
+    for (let heading = 0; heading < ZETA16_ORDER; heading++) {
+      const start = pose16(zeta16([3n, -2n, 1n, 0n, 1n, 0n, -1n, 2n]), heading);
+      const origin = poseLdu(start);
+      const asked: AskedPlacement[] = [];
+      const solid = clearanceOf([[origin.x - 400, origin.z - 400, origin.x + 400, origin.z + 400]]);
+      const blocked: ClosureSite = {
+        clearance: solid,
+        support: {
+          studlessTops: clearanceOf([]),
+          supported: () => true,
+          clears: (_id, frame, xStuds, zStuds, placedHeading) => {
+            asked.push({ frame, xStuds, zStuds, heading: placedHeading });
+            return true;
+          },
+        },
+        outlines,
+        startOwner: NO_OBSTACLE,
+        goalOwner: NO_OBSTACLE,
+      };
+      for (const [f, frame] of outlines.frames.entries()) {
+        const goal = endOf(kit, start, runOf(kit, frame.move));
+        const job = closures.begin(kit, start, goal, blocked, {
+          run: runOf(kit, frame.move),
+          fewestPieces: 1,
+          withinTurns: [runOf(kit, frame.move)],
+        });
+        job.advance(Number.MAX_SAFE_INTEGER);
+        job.drop();
+        const expected = expectedPlacement(start, frame.move);
+        const key = `${k}:${f}:${heading}`;
+        expectedCover.push(key);
+        if (asked.some((one) => one.frame === frame && samePlacement(one, expected))) {
+          covered.push(key);
+        }
+        const placed = kernel.trackPlacement(
+          handle,
+          f,
+          heading,
+          origin.x,
+          origin.z,
+          new Float64Array(8),
+        );
+        expect(
+          samePlacement(
+            { heading: placed[0] ?? -1, xStuds: placed[1] ?? 0, zStuds: placed[2] ?? 0 },
+            expected,
+          ),
+        ).toBe(true);
+      }
+    }
+  }
+  expect(fixtureKits.length).toBeGreaterThan(0);
+  expect(covered).toEqual(expectedCover);
+});
+
+function runOf(kit: DrawingKit, move: TrackMove): TrackRun {
+  if (move === kit.straight) return straights(1);
+  return { segments: [{ kind: "turn", sign: move === kit.left ? 1 : -1, curves: 1 }], pieces: 1 };
+}

@@ -1,4 +1,5 @@
 import type { Pose16 } from "@brr/math";
+import type { ClearsModel, PlacePiece } from "../layout-kernel.ts";
 import type { ResumableClearClosure } from "./closure.ts";
 import type { KitOutlines, MoveFrame } from "./kit-outlines.ts";
 import type { ObstacleSkips, TrackClearance } from "./track-clearance.ts";
@@ -7,7 +8,8 @@ import { closuresWithinTurns, type TrackRun } from "./track-solver.ts";
 export interface SupportSite {
   readonly studlessTops: TrackClearance;
   supported(frame: MoveFrame, pose: Pose16): boolean;
-  clears?(id: number, frame: MoveFrame, x: number, z: number, h: number, s: ObstacleSkips): boolean;
+  clears?: ClearsModel<MoveFrame, ObstacleSkips> | null;
+  place?: PlacePiece<MoveFrame> | null;
 }
 
 export interface ClosureSite {
@@ -29,10 +31,7 @@ export interface AlgebraicClosure {
   readonly withinTurns: ReadonlyArray<TrackRun>;
 }
 
-export function settled<Result>(job: {
-  advance(work: number): Result | null;
-  drop(): void;
-}): Result {
+export function settled<R>(job: { advance(work: number): R | null; drop(): void }): R {
   try {
     for (;;) {
       const result = job.advance(Number.MAX_SAFE_INTEGER);
