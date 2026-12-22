@@ -17,7 +17,7 @@ export class HeldSeam {
   read(model: ModelConnectors, pose: LatticePose, except: number | null): KernelSeam {
     const { kernel, handle, keys } = this.solver.engine;
     const heldTrack = model.trackEndCount > 0;
-    if (heldTrack) this.trackEnds.count(model, pose);
+    if (heldTrack) this.trackEnds.hold(model);
     return kernel.solverSeam(handle, keys.keyOf(model), pose, except, heldTrack, this.seam);
   }
 }

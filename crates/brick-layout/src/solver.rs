@@ -209,6 +209,21 @@ pub struct SeamJoins {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct SeamSite {
+    owner: i32,
+    held: bool,
+    axis: u8,
+    line: [i32; 2],
+    met: bool,
+}
+
+impl SeamSite {
+    fn key(&self) -> (i32, bool, u8, [i32; 2]) {
+        (self.owner, self.held, self.axis, self.line)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum MateRun<'a> {
     Studs(&'a [StudMate]),
     Sparse(&'a [MateRow]),
@@ -389,7 +404,7 @@ struct Scratch {
     levels: Vec<(QuarterTurn, i32)>,
     walked: Vec<[i32; 4]>,
     pairs: Vec<SeamPair>,
-    sites: Vec<(i32, bool, u8, [i32; 2], bool)>,
+    sites: Vec<SeamSite>,
 }
 
 pub struct ConnectionSolver {
@@ -831,15 +846,19 @@ impl ConnectionSolver {
                 let along = usize::from(axis >> 1);
                 let met = (0..3).all(|k| k == along || pair.at[k] == pair.partner_at[k]);
                 let line = [at[1], at[2 - along]];
-                scratch.sites.push((pair.owner, held, axis, line, met));
+                scratch.sites.push(SeamSite {
+                    owner: pair.owner,
+                    held,
+                    axis,
+                    line,
+                    met,
+                });
             }
         }
-        scratch.sites.sort_unstable();
-        let site = |k: usize| scratch.sites.get(k).map(|&(o, h, a, l, _)| (o, h, a, l));
-        for (k, &(owner, _, _, _, met)) in scratch.sites.iter().enumerate() {
-            if site(k + 1) == site(k) {
-                continue;
-            }
+        scratch.sites.sort_unstable_by_key(SeamSite::key);
+        for group in scratch.sites.chunk_by(|a, b| a.key() == b.key()) {
+            let owner = group[0].owner;
+            let met = group.iter().any(|site| site.met);
             match out.last_mut() {
                 Some(joins) if joins.owner == owner => {
                     joins.places += 1;
