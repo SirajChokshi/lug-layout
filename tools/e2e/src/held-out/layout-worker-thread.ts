@@ -16,5 +16,11 @@ export const startLayoutWorkerThread: NonNullable<MainThreadConfig["startLayoutW
     addEventListener: (_type, listener) => {
       worker.on("message", (data: unknown) => listener({ data }));
     },
+    onFailure: (listener) => {
+      worker.on("error", (error: Error) => listener(error.message));
+      worker.on("exit", (code: number) => {
+        if (code !== 0) listener(`the layout worker stopped with code ${code}`);
+      });
+    },
   };
 };

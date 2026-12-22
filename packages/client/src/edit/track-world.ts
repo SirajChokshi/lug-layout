@@ -507,7 +507,18 @@ export class TrackWorld implements ITrackWorld {
       carrying.length === this.heldTrackModels.length &&
       carrying.every((model, i) => model === this.heldTrackModels[i]);
     if (unchanged) return false;
+    const previous = this.heldTrackModels;
     this.heldTrackModels = carrying;
+    try {
+      this.syncCarrying(drawing, carrying);
+    } catch (error) {
+      this.heldTrackModels = previous;
+      throw error;
+    }
+    return true;
+  }
+
+  private syncCarrying(drawing: TrackDrawing, carrying: ReadonlyArray<PlacedModel>): void {
     this.heldRanges.clear();
     this.exactLayers.clear();
     const held: FramedTrackPiece[] = [];
@@ -543,7 +554,6 @@ export class TrackWorld implements ITrackWorld {
       });
     }
     drawing.syncHeld(held, carriers);
-    return true;
   }
 
   groupTrackEnds(

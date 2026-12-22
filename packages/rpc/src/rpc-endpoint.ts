@@ -5,6 +5,7 @@ interface RpcMessageEvent {
 export interface RpcPort {
   postMessage(message: unknown, transfer: Transferable[]): void;
   addEventListener(type: "message", listener: (event: RpcMessageEvent) => void): void;
+  onFailure?(listener: (reason: string) => void): void;
 }
 
 export interface RpcProtocol {

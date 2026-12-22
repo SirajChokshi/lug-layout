@@ -785,8 +785,9 @@ export {
   type SearchStep,
   type Stranding,
   type TableColumns,
-} from "./layout/kernel-placement-search.ts";
+} from "./layout/placement-search.ts";
 export { HELD_PLACEMENT, KernelHoleWorld, type IHoleWorld } from "./layout/kernel-hole-world.ts";
+export { registeredSearch } from "./layout/kernel-placement-walk.ts";
 export {
   TrackNetworkService,
   sameMember,
@@ -834,6 +835,6 @@ export {
   type SolidFacts,
   SOLID_MATRIX_WORDS,
 } from "./layout/layout-protocol.ts";
-export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
+export { LayoutSession, type LayoutReplier } from "./layout/placement-search.ts";
 export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
 export { resumableClearClosure } from "./layout/closure-factory.ts";

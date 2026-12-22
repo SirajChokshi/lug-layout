@@ -18,7 +18,7 @@ import {
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
-import type { LayoutLink } from "./layout-link.ts";
+import { LAYOUT_PENDING, type LayoutLink } from "./layout-link.ts";
 
 const ROAD_FIT = 0;
 const ROAD_CLEAN_FIT = 1;
@@ -371,7 +371,13 @@ export class LayoutRoadWorld implements RoadWorld {
     words.push(x);
     words.push(z);
     words.push(tablePlates);
-    return this.link.ask(LAYOUT_ASK.roadResting).next();
+    try {
+      return this.link.ask(LAYOUT_ASK.roadResting).next();
+    } catch (error) {
+      if (error !== LAYOUT_PENDING || !this.link.held) throw error;
+      this.link.restingLater(x, z, tablePlates);
+      return tablePlates;
+    }
   }
 
   lift(
@@ -402,6 +408,7 @@ export class LayoutRoadWorld implements RoadWorld {
     words.copy(lift, 0, asked);
     words.push(stepCount);
     words.copy(steps, 0, stepCount * STEP_WORDS);
+    this.link.rememberRoadLift();
     const answer = this.link.ask(LAYOUT_ASK.roadLift);
     const count = answer.next();
     for (let v = 0; v < count; v++) out[v] = answer.next();

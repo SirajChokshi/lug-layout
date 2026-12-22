@@ -14,6 +14,7 @@ export interface ILayoutClock {
 }
 
 const SLICE_MS = 4;
+const BACKGROUND_IDLE_MS = 30;
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -46,6 +47,7 @@ export class LayoutWorkerHost {
       const instance = await WebAssembly.instantiate(module, LAYOUT_IMPORTS);
       const kernel = new LayoutKernel(layoutExportsFrom(instance.exports));
       const session = new LayoutSession(kernel, this.reply, () => this.clock.now());
+      session.deferBackground();
       this.session = session;
       this.endpoint.post(session.ready);
     } catch (error) {
@@ -67,7 +69,7 @@ export class LayoutWorkerHost {
   private drive(): void {
     if (this.driving || !this.session?.busy) return;
     this.driving = true;
-    this.clock.soon(this.slice);
+    setTimeout(this.slice, BACKGROUND_IDLE_MS);
   }
 
   private readonly slice = (): void => {

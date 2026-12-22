@@ -18,7 +18,7 @@ import type { RoadSurface } from "../road-joins.ts";
 import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
-import type { BodyFacts, TableColumns } from "./kernel-placement-search.ts";
+import type { BodyFacts, TableColumns } from "./placement-search.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
 
@@ -32,6 +32,7 @@ export const LAYOUT_EDIT = {
   pinModels: 7,
   settleWithdrawn: 8,
   cancelWalk: 9,
+  ownerTop: 10,
 } as const;
 
 export type LayoutEditOp = (typeof LAYOUT_EDIT)[keyof typeof LAYOUT_EDIT];
@@ -71,6 +72,7 @@ export const LAYOUT_ASK = {
   roadReport: 30,
   snap: 31,
   snapJoins: 32,
+  hover: 33,
 } as const;
 
 export const CONNECTOR_KIND_NAMES = ["track.end"] as const;
@@ -275,9 +277,28 @@ export type LayoutReply =
       readonly answer: Float64Array;
       readonly answerCount: number;
     }
+  | Hovered
   | ClosureStepped
   | EnvelopeReply
   | EngineReply;
+
+export interface HoverAnswer {
+  readonly op: LayoutAskOp;
+  readonly args: Float64Array;
+  readonly argCount: number;
+  readonly answer: Float64Array;
+  readonly answerCount: number;
+  readonly error: unknown;
+}
+
+export interface Hovered {
+  readonly kind: "hovered";
+  readonly generation: number;
+  readonly answers: ReadonlyArray<HoverAnswer>;
+  readonly firstShape: number;
+  readonly shapes: ShapeDefinitions | null;
+  readonly lifted: ReadonlyArray<number>;
+}
 
 export type EngineCall =
   | {

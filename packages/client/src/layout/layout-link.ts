@@ -72,6 +72,27 @@ export type LayoutModuleStatus =
 export type LayoutWorkerFactory = () => RpcPort;
 
 const NO_BUDGET = -1;
+const HOVER_PLAN_WORDS = 9;
+
+interface HoverAim {
+  readonly generation: number;
+  readonly generationB: number;
+  readonly args: Float64Array;
+  readonly argCount: number;
+  readonly answer: Float64Array;
+  readonly answerCount: number;
+  readonly error: unknown;
+}
+
+export interface HoverPlan {
+  model: number;
+  volumes: number;
+  baseTop: number;
+  flags: number;
+  turnWalk: number;
+}
+
+export const HOVER_PLAN = { lift: 1, turn: 2, holes: 4, resting: 8 } as const;
 const WORLD_LANE_A = 0x3c6ef372;
 const WORLD_LANE_B = 0x5be0cd19;
 const FLIGHTS = 1024;
@@ -321,6 +342,7 @@ export class LayoutLink {
   private readonly models: ModelDefinition[] = [];
   private sending = 0;
   private owedReplies = 0;
+  private readonly backgroundJobs = new Set<number>();
   private arrived = false;
   private readonly listeners: Array<() => void> = [];
   private readonly waiters: Array<() => void> = [];
@@ -412,14 +434,34 @@ export class LayoutLink {
 
   private open(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
     if (this.endpoint) return this.endpoint;
+    const port = this.worker();
     const endpoint = new RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>(
-      this.worker(),
+      port,
       LAYOUT_RPC_PROTOCOL,
     );
     endpoint.listen(this.receive);
+    port.onFailure?.(this.workerFailed);
+    this.asynchronous = port.onFailure !== undefined;
     this.endpoint = endpoint;
     return endpoint;
   }
+
+  private failureListener: ((reason: string) => void) | null = null;
+
+  onFailure(listener: (reason: string) => void): void {
+    this.failureListener = listener;
+  }
+
+  private readonly workerFailed = (reason: string): void => {
+    const failed: LayoutReply = { kind: "failed", reason };
+    const settle = this.settleStart;
+    this.settleStart = null;
+    this.current = { state: "failed", reason };
+    this.owedReplies = 0;
+    this.batchWords.reset();
+    if (settle) settle(failed);
+    else this.failureListener?.(reason);
+  };
 
   private loaded(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
     if (this.current.state !== "loaded" || !this.endpoint) {
@@ -434,17 +476,15 @@ export class LayoutLink {
 
   private readonly receive = (reply: LayoutReply): void => {
     switch (reply.kind) {
-      case "ready":
-      case "failed": {
+      case "ready": {
         const settle = this.settleStart;
         this.settleStart = null;
         if (settle) settle(reply);
-        else
-          throw new Error(
-            `the layout worker failed: ${reply.kind === "failed" ? reply.reason : ""}`,
-          );
         return;
       }
+      case "failed":
+        this.workerFailed(reply.reason);
+        return;
       case "pinned": {
         this.owedReplies--;
         const settle = this.settlePins;
@@ -458,6 +498,12 @@ export class LayoutLink {
         this.landed(reply);
         this.arrive();
         return;
+      case "hovered":
+        this.owedReplies--;
+        this.learnShapes(reply.firstShape, reply.shapes);
+        this.landedHover(reply);
+        this.arriveNow();
+        return;
       case "closureStep":
         this.owedReplies--;
         this.closureListener?.(reply);
@@ -465,9 +511,13 @@ export class LayoutLink {
         return;
       case "guideway":
       case "envelope":
+        this.owedReplies--;
+        this.envelopeListener?.(reply);
+        this.arrive();
+        return;
       case "clearance":
       case "outline":
-        this.owedReplies--;
+        if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
         this.arrive();
         return;
@@ -501,10 +551,50 @@ export class LayoutLink {
     }
   };
 
+  private arriveNow(): void {
+    if (this.sending > 0) return;
+    this.asynchronous = true;
+    this.notify();
+  }
+
   private arrive(): void {
     if (this.sending > 0 || this.arrived) return;
+    this.asynchronous = true;
     this.arrived = true;
     queueMicrotask(this.notify);
+  }
+
+  private holding = false;
+
+  private asynchronous = false;
+
+  hold(): void {
+    this.holding = this.asynchronous;
+  }
+
+  release(): void {
+    this.holding = false;
+    this.flush();
+  }
+
+  get deferred(): boolean {
+    return this.asynchronous;
+  }
+
+  get held(): boolean {
+    return this.holding;
+  }
+
+  private laterResting: Float64Array | null = null;
+  private roadLiftTemplate: Float64Array | null = null;
+
+  rememberRoadLift(): void {
+    const words = this.requestWords;
+    this.roadLiftTemplate = words.words.slice(0, words.count);
+  }
+
+  restingLater(x: number, z: number, tablePlates: number): void {
+    this.laterResting = Float64Array.of(x, z, tablePlates);
   }
 
   flush(): void {
@@ -522,7 +612,7 @@ export class LayoutLink {
     const batch = this.batchWords;
     if (batch.count === 0) return;
     const request = this.batchRequest;
-    request.words = batch.words;
+    request.words = batch.words.slice(0, batch.count);
     request.count = batch.count;
     batch.reset();
     endpoint.post(request);
@@ -716,7 +806,8 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
+    if (call.op === "check" || call.op === "outline") this.backgroundJobs.add(call.job);
+    else if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
     this.post(endpoint, { kind: "envelopes", call });
   }
 
@@ -852,6 +943,117 @@ export class LayoutLink {
     slot.used = ++this.uses;
   }
 
+  private readonly hoverAims: HoverAim[] = [];
+
+  private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>): void {
+    const at = reply.generation % FLIGHTS;
+    if (this.flightIds[at] !== reply.generation) return;
+    const generation = this.flightLanes[at * 2] ?? STATELESS;
+    const generationB = this.flightLanes[at * 2 + 1] ?? NO_LANE;
+    this.hoverAims.length = 0;
+    this.lifted = reply.lifted;
+    for (const answer of reply.answers) {
+      const op = answer.op;
+      const lane =
+        op === LAYOUT_ASK.snap || op === LAYOUT_ASK.snapJoins ? this.connectorEpoch : generation;
+      const laneB = STATELESS_ASKS.has(op) || CONNECTOR_ASKS.has(op) ? NO_LANE : generationB;
+      if (op === LAYOUT_ASK.aim) {
+        this.hoverAims.push({
+          generation: lane,
+          generationB: laneB,
+          args: answer.args,
+          argCount: answer.argCount,
+          answer: answer.answer,
+          answerCount: answer.answerCount,
+          error: answer.error,
+        });
+        continue;
+      }
+      const hash = hashOf(op, answer.args, answer.argCount);
+      const current = lane === this.generationOf(op) && laneB === this.generationBOf(op);
+      if (!current) continue;
+      const slot =
+        this.find(op, lane, laneB, hash, answer.args, answer.argCount) ??
+        this.claim(op, lane, laneB, hash, answer.args, answer.argCount);
+      slot.answerWith(answer.answer, answer.answerCount, answer.error);
+      slot.used = ++this.uses;
+    }
+    this.flightIds[at] = NO_FLIGHT;
+    const pending = this.hoverPending;
+    this.hoverPending = null;
+    if (pending) this.serveHoverAim(pending);
+  }
+
+  private hoverPending: AnswerSlot | null = null;
+  lifted: ReadonlyArray<number> = [];
+
+  private serveHoverAim(slot: AnswerSlot): void {
+    const found = this.hoverAimOf(slot);
+    if (!found) return;
+    slot.answerWith(found.answer, found.answerCount, found.error);
+    slot.used = ++this.uses;
+  }
+
+  private hoverAimOf(slot: AnswerSlot): HoverAim | null {
+    for (const aim of this.hoverAims) {
+      const hash = hashOf(LAYOUT_ASK.aim, aim.args, aim.argCount);
+      if (
+        slot.holds(LAYOUT_ASK.aim, aim.generation, aim.generationB, hash, aim.args, aim.argCount)
+      ) {
+        return aim;
+      }
+    }
+    return null;
+  }
+
+  hover(plan: HoverPlan): LayoutCursor {
+    const endpoint = this.loaded();
+    const words = this.requestWords;
+    const generation = this.generationOf(LAYOUT_ASK.aim);
+    const generationB = this.generationBOf(LAYOUT_ASK.aim);
+    const hash = hashOf(LAYOUT_ASK.aim, words.words, words.count);
+    const aimCount = words.count;
+    let slot = this.find(LAYOUT_ASK.aim, generation, generationB, hash, words.words, words.count);
+    if (slot === null) {
+      slot = this.claim(LAYOUT_ASK.aim, generation, generationB, hash, words.words, words.count);
+      const known = this.hoverAimOf(slot);
+      if (known) {
+        slot.answerWith(known.answer, known.answerCount, known.error);
+      } else {
+        this.flushFacts(endpoint);
+        if (this.owedReplies === 0 && !this.passing) this.beginBatch();
+        const batch = this.batchWords;
+        batch.push(LAYOUT_BATCH.ask);
+        batch.push(LAYOUT_ASK.hover);
+        batch.push(this.flight(generation, generationB));
+        const countAt = batch.count;
+        batch.push(aimCount + HOVER_PLAN_WORDS);
+        batch.copy(words.words, 0, aimCount);
+        batch.push(plan.model);
+        batch.push(plan.volumes);
+        batch.push(plan.baseTop);
+        const resting = this.laterResting;
+        this.laterResting = null;
+        batch.push(resting ? plan.flags | HOVER_PLAN.resting : plan.flags);
+        batch.push(plan.turnWalk);
+        batch.push(resting?.[0] ?? 0);
+        batch.push(resting?.[1] ?? 0);
+        batch.push(resting?.[2] ?? 0);
+        const lift = this.roadLiftTemplate;
+        batch.push(lift?.length ?? 0);
+        if (lift) batch.copy(lift, 0, lift.length);
+        batch.words[countAt] = batch.count - countAt - 1;
+        this.hoverPending = slot;
+        this.owedReplies++;
+        this.flush();
+      }
+    }
+    if (!slot.answered) throw LAYOUT_PENDING;
+    if (slot.error !== null) throw slot.error;
+    slot.used = ++this.uses;
+    return slot.read(this.answerCursor);
+  }
+
   private nextEpoch(): void {
     const words = this.epochWords;
     words[0] = this.epoch;
@@ -915,7 +1117,7 @@ export class LayoutLink {
       batch.push(words.count);
       batch.copy(words.words, 0, words.count);
       this.owedReplies++;
-      this.flush();
+      if (!this.holding) this.flush();
     }
     if (!slot.answered) throw LAYOUT_PENDING;
     if (slot.error !== null) throw slot.error;
@@ -1070,6 +1272,16 @@ export class LayoutLink {
       known.running = true;
       this.owedReplies++;
     }
+  }
+
+  reserveWalk(): number {
+    const walk = this.nextWalk++;
+    const known = this.walks[walk % WALK_RING];
+    if (!known) throw new RangeError(`walk ${walk} has no slot`);
+    this.stopRunning(known);
+    known.id = walk;
+    known.count = 0;
+    return walk;
   }
 
   beginWalk(): number {

@@ -11,7 +11,7 @@ import {
 } from "../layout-kernel.ts";
 import type { OverlapHit } from "../volume-index.ts";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import type { Footing, PlacementBody } from "./kernel-placement-search.ts";
+import type { Footing, PlacementBody } from "./placement-search.ts";
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";
 

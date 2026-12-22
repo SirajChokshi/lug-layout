@@ -1,7 +1,7 @@
 import type { LatticePose } from "../connect/candidate-poses.ts";
 import type { MateReport } from "../connect/mate-report.ts";
 import type { OverlapHit } from "../volume-index.ts";
-import type { Footing, PlacementChoice } from "./kernel-placement-search.ts";
+import type { Footing, PlacementChoice } from "./placement-search.ts";
 
 const INITIAL_WORDS = 64;
 const FOOTINGS: ReadonlyArray<Footing> = [

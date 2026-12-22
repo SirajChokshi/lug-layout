@@ -58,8 +58,21 @@ const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
-const startLayoutWorker = (): Worker =>
-  new Worker(new URL("@brr/layout-worker/entry", import.meta.url), { type: "module" });
+const startLayoutWorker = (): Worker & { onFailure(listener: (reason: string) => void): void } => {
+  const worker = new Worker(new URL("@brr/layout-worker/entry", import.meta.url), {
+    type: "module",
+  }) as Worker & { onFailure(listener: (reason: string) => void): void };
+  worker.onFailure = (listener) => {
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      listener(event.message || "the layout worker's script didn't load");
+    });
+    worker.addEventListener("messageerror", () =>
+      listener("the layout worker sent an unreadable message"),
+    );
+  };
+  return worker;
+};
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },

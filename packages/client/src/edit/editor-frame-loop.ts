@@ -59,11 +59,13 @@ export interface IEditorFrameLoop {
   timeNextFrame(onPresented: (frame: FrameTimes) => void): void;
   setFrameWork(work: FrameWork | null): void;
   setBeforeRender(work: (() => void) | null): void;
+  holdRender(hold: (() => boolean) | null): void;
 }
 
 export type FrameWork = (startMs: number) => void;
 
 const STATS_INTERVAL_MS = 500;
+const RENDER_HOLD_MS = 40;
 const MEASURE_WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
@@ -197,6 +199,22 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.frameWork = work;
   }
 
+  private renderHold: (() => boolean) | null = null;
+  private heldSince = -1;
+
+  holdRender(hold: (() => boolean) | null): void {
+    this.renderHold = hold;
+  }
+
+  private holdingRender(now: number): boolean {
+    if (this.renderHold?.() !== true) {
+      this.heldSince = -1;
+      return false;
+    }
+    if (this.heldSince < 0) this.heldSince = now;
+    return now - this.heldSince < RENDER_HOLD_MS;
+  }
+
   setBeforeRender(work: (() => void) | null): void {
     this.beforeRender = work;
   }
@@ -222,7 +240,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.runBeforeRender();
       const onPresented = this.onPresented;
       const awaitsGpu = this.awaitsGpu();
-      if (awaitsGpu || this.backend.needsFrame()) {
+      if (awaitsGpu || (this.backend.needsFrame() && !this.holdingRender(startMs))) {
         this.backend.renderFrame(this.frameStats);
         this.rendered++;
       }

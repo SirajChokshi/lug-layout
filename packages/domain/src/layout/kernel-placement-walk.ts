@@ -12,7 +12,25 @@ import {
   SEARCH_ANSWER,
   SOLVER_FAMILIES,
 } from "../layout-kernel.ts";
-import type { PlacementBody, PlacementChoice, PlacementWindow } from "./kernel-placement-search.ts";
+import type {
+  PlacementBody,
+  PlacementChoice,
+  PlacementSearch,
+  PlacementWindow,
+} from "./placement-search.ts";
+
+export type SearchFactory = typeof PlacementSearch;
+
+let searchFactory: SearchFactory | null = null;
+
+export function registerSearch(factory: SearchFactory): void {
+  searchFactory = factory;
+}
+
+export function registeredSearch(): SearchFactory {
+  if (!searchFactory) throw new Error("the placement search is not registered");
+  return searchFactory;
+}
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { FOOTINGS, readHit } from "./kernel-placement-check.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";

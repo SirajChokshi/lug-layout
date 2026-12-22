@@ -1,8 +1,7 @@
 import {
   LAYOUT_ASK,
   LAYOUT_EDIT,
-  PlacementSearch,
-  SETTLED_AT_ONCE,
+  registeredSearch,
   type BodyFacts,
   type CellVolumes,
   type ConnectorTable,
@@ -25,7 +24,7 @@ import {
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK, SNAP_MATING } from "../tokens.ts";
-import { type LayoutLink } from "./layout-link.ts";
+import { HOVER_PLAN, type HoverPlan, type LayoutLink } from "./layout-link.ts";
 
 export type { PlacementBody, PlacementChoice, PlacementWindow, SearchStep, Stranding };
 export type { TableCellCovered };
@@ -66,6 +65,9 @@ export interface IPlacementSearch {
     moving: number | null,
     out: PlacementChoice,
   ): number;
+  planHover(body: PlacementBody | null, baseTop: number, lift: boolean, turn: boolean): void;
+  ownerTop(owner: number, topLdu: number): void;
+  deferred(): boolean;
   advance(ticket: number, deadlineMs: number): SearchStep;
   step(ticket: number, budget: number): SearchStep;
   cancel(): void;
@@ -115,6 +117,8 @@ const NOT_STRANDED: Stranding = { kind: "none" };
 const NO_OVERRIDES: StrandingOverrides = new Map();
 const FIXED_TAG = -2;
 const AIM_WORDS = 32;
+const EVERY_TURN = 4;
+const NEXT_TURN = 1;
 
 type PlacementCountAsk =
   | typeof LAYOUT_ASK.holdingMates
@@ -140,14 +144,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private readonly placed = new Map<number, Placed>();
   private readonly fixed = new Map<number, Float64Array>();
   private edits = 0;
-  private walk = SETTLED_AT_ONCE;
+  private walk = registeredSearch().settledAtOnce;
   private walkRevision = 0;
   private walkOut: PlacementChoice | null = null;
   private aimWords = new Float64Array(AIM_WORDS);
   private aimCount = 0;
   private aimGeneration = -1;
   private aimGenerationB = -1;
-  private aimed = SETTLED_AT_ONCE;
+  private aimed = registeredSearch().settledAtOnce;
   private readonly owners: number[] = [];
   private readonly asked: number[] = [];
   private readonly coverage: number[] = [];
@@ -162,7 +166,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   body(item: string, facts: BodyFacts): PlacementBody {
-    const body = PlacementSearch.body(this.mating, facts);
+    const body = registeredSearch().body(this.mating, facts);
     this.link.registerBody(item, facts, body);
     return body;
   }
@@ -173,7 +177,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
-    const model = PlacementSearch.model(this.mating, parts, instances, trackEnds, trackPieces);
+    const model = registeredSearch().model(this.mating, parts, instances, trackEnds, trackPieces);
     this.link.registerModel(model, { tables: parts, instances, trackEnds, trackPieces });
     return model;
   }
@@ -258,7 +262,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     out: PlacementChoice,
   ): void {
     const ticket = this.begin(body, window, tableYPlates, moving, out);
-    if (ticket !== SETTLED_AT_ONCE) this.step(ticket, Number.POSITIVE_INFINITY);
+    if (ticket !== registeredSearch().settledAtOnce) this.step(ticket, Number.POSITIVE_INFINITY);
   }
 
   begin(
@@ -281,11 +285,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     words.push(moving ?? NO_MOVING);
     const walk = this.walkFor(words);
     words.push(walk);
-    const answer = this.link.ask(LAYOUT_ASK.aim);
-    this.aimed = SETTLED_AT_ONCE;
+    const answer =
+      this.hovering && this.link.deferred
+        ? this.link.hover(this.hoverPlan)
+        : this.link.ask(LAYOUT_ASK.aim);
+    this.aimed = registeredSearch().settledAtOnce;
     const settled = answer.next() === SETTLED;
     answer.choice(out);
-    if (settled) return SETTLED_AT_ONCE;
+    if (settled) return registeredSearch().settledAtOnce;
     if (this.walk !== walk) this.link.walkRunning(walk);
     this.walk = walk;
     this.walkRevision = this.edits;
@@ -293,22 +300,75 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     return walk;
   }
 
+  private hovering = false;
+  private readonly hoverPlan: HoverPlan = {
+    model: ABSENT,
+    volumes: ABSENT,
+    baseTop: 0,
+    flags: 0,
+    turnWalk: 0,
+  };
+  private turnWalk = 0;
+
+  planHover(body: PlacementBody | null, baseTop: number, lift: boolean, turn: boolean): void {
+    this.hovering = body !== null;
+    if (body === null) return;
+    const plan = this.hoverPlan;
+    plan.model = this.modelId(body.model);
+    plan.volumes = this.volumesId(body.volumes);
+    plan.baseTop = baseTop;
+    plan.flags = (lift ? HOVER_PLAN.lift : 0) | (turn ? HOVER_PLAN.turn : 0) | HOVER_PLAN.holes;
+  }
+
+  deferred(): boolean {
+    return this.link.deferred;
+  }
+
+  ownerTop(owner: number, topLdu: number): void {
+    const words = this.link.editWords();
+    words.push(owner);
+    words.push(topLdu);
+    this.link.edit(LAYOUT_EDIT.ownerTop);
+  }
+
   private walkFor(words: LayoutWords): number {
     const generation = this.link.generation;
     const generationB = this.link.generationB;
     const aim = this.aimWords;
-    let same = this.aimed !== SETTLED_AT_ONCE && this.aimGeneration === generation;
+    let same = this.aimed !== registeredSearch().settledAtOnce && this.aimGeneration === generation;
     same &&= this.aimGenerationB === generationB;
     same &&= aim.length >= words.count;
     for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
     if (same && this.aimCount === words.count) return this.aimed;
+    if (this.hovering && this.turnWalk !== 0 && this.isTurnAim(words)) {
+      const walk = this.turnWalk;
+      this.turnWalk = 0;
+      if (aim.length < words.count) this.aimWords = new Float64Array(words.count * 2);
+      for (let k = 0; k < words.count; k++) this.aimWords[k] = words.words[k] ?? 0;
+      this.aimCount = words.count;
+      this.aimGeneration = generation;
+      this.aimGenerationB = generationB;
+      this.aimed = walk;
+      return walk;
+    }
     if (aim.length < words.count) this.aimWords = new Float64Array(words.count * 2);
     for (let k = 0; k < words.count; k++) this.aimWords[k] = words.words[k] ?? 0;
     this.aimCount = words.count;
     this.aimGeneration = generation;
     this.aimGenerationB = generationB;
     this.aimed = this.link.beginWalk();
+    if (this.hovering && (this.hoverPlan.flags & HOVER_PLAN.turn) !== 0) {
+      this.turnWalk = this.link.reserveWalk();
+      this.hoverPlan.turnWalk = this.turnWalk;
+    }
     return this.aimed;
+  }
+
+  private isTurnAim(words: LayoutWords): boolean {
+    const withdrawn = words.words[0] ?? 0;
+    const laidAt = 1 + withdrawn;
+    const prefix = laidAt + 1 + (words.words[laidAt] ?? 0);
+    return words.words[prefix + 7] === EVERY_TURN && words.words[prefix + 9] === NEXT_TURN;
   }
 
   advance(ticket: number, deadlineMs: number): SearchStep {
@@ -321,14 +381,15 @@ export class LayoutPlacementSearch implements IPlacementSearch {
 
   private stepWalk(ticket: number, deadlineMs: number, budget: number): SearchStep {
     const out = this.walkOut;
-    if (ticket !== this.walk || ticket === SETTLED_AT_ONCE || out === null) return "stale";
+    if (ticket !== this.walk || ticket === registeredSearch().settledAtOnce || out === null)
+      return "stale";
     if (this.walkRevision !== this.edits) {
       this.cancel();
       return "stale";
     }
     const answer = this.link.walkAnswer(ticket, deadlineMs, budget);
     if (answer === null) return "running";
-    this.walk = SETTLED_AT_ONCE;
+    this.walk = registeredSearch().settledAtOnce;
     this.walkOut = null;
     if (answer.next() !== SETTLED) return "stale";
     answer.choice(out);
@@ -336,9 +397,9 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   cancel(): void {
-    if (this.walk === SETTLED_AT_ONCE) return;
+    if (this.walk === registeredSearch().settledAtOnce) return;
     this.link.walkCancelled(this.walk);
-    this.walk = SETTLED_AT_ONCE;
+    this.walk = registeredSearch().settledAtOnce;
     this.walkOut = null;
     this.link.editWords();
     this.link.edit(LAYOUT_EDIT.cancelWalk);

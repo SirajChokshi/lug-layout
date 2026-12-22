@@ -103,6 +103,7 @@ export interface PlacementHost<Group> {
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
+  liftBase(placeable: Placeable): number;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -290,7 +291,7 @@ export class PlacementQuery<Group> {
   }
 
   get awaitsFirstPublish(): boolean {
-    return this.provisionalDue && this.awaitsPublish;
+    return this.provisionalDue && this.awaitsPublish && this.shown !== null;
   }
 
   get snapTurn(): number | null {
@@ -313,6 +314,12 @@ export class PlacementQuery<Group> {
       return;
     }
     this.drop();
+    if (this.search.deferred()) {
+      this.forgotten = true;
+      this.shown = null;
+      this.shownGroup = null;
+      this.shownReason = null;
+    }
     this.pick.copy(window);
     this.subject = subject;
     this.phase = "aiming";
@@ -354,6 +361,7 @@ export class PlacementQuery<Group> {
       }
       const published = this.continue(startedMs, slice);
       if (published || !this.provisionalDue || this.phase !== "held") return published;
+      if (this.ticket !== SETTLED_AT_ONCE && this.search.deferred()) return false;
       if (!this.provisionalShows(slice)) return false;
       this.publish(subject, "provisional");
       this.provisionalDue = false;
@@ -371,6 +379,21 @@ export class PlacementQuery<Group> {
 
   cancel(): void {
     this.drop();
+    this.shown = null;
+    this.shownGroup = null;
+    this.shownReason = null;
+  }
+
+  get unanswered(): boolean {
+    return this.forgotten || (this.searching && this.shown === null);
+  }
+
+  private forgotten = false;
+
+  forget(): void {
+    this.forgotten = true;
+    this.drop();
+    this.cell.forget();
     this.shown = null;
     this.shownGroup = null;
     this.shownReason = null;
@@ -396,9 +419,20 @@ export class PlacementQuery<Group> {
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
-    return this.withoutWithheld(subject, () =>
-      this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
+    const item = subject.kind === "item";
+    this.search.planHover(
+      subject.connected,
+      item ? this.host.liftBase(subject.placeable) : 0,
+      item,
+      item,
     );
+    try {
+      return this.withoutWithheld(subject, () =>
+        this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
+      );
+    } finally {
+      this.search.planHover(null, 0, false, false);
+    }
   }
 
   private continue(startedMs: number, slice: QuerySlice): boolean {
@@ -640,6 +674,7 @@ export class PlacementQuery<Group> {
       ...(track.trackJoins < track.trackEnds ? this.host.trackMiss(placeable, pose) : null),
     };
     this.shown = shown;
+    this.forgotten = false;
     this.shownReason =
       joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
@@ -670,6 +705,7 @@ export class PlacementQuery<Group> {
     this.shownShapesWait = verdict.waits;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = verdict.group;
+    this.forgotten = false;
     this.shown = {
       pose,
       accepted: verdict.refusal === null,

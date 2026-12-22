@@ -31,7 +31,7 @@ import { PLATE_LDU } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { KernelPlacementCheck, PlacementCheckAnswer, copyHit } from "./kernel-placement-check.ts";
-import { KernelPlacementWalk, type WalkScratch } from "./kernel-placement-walk.ts";
+import { KernelPlacementWalk, registerSearch, type WalkScratch } from "./kernel-placement-walk.ts";
 import { TrackNetworkService } from "./kernel-track-network-service.ts";
 
 const EXTENT_X0 = 0;
@@ -42,7 +42,6 @@ const EXTENT_INTS = 4;
 const NO_PLACEMENT = -1;
 const ANY_TABLE_Y_PLATES = 0;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
-
 export const SETTLED_AT_ONCE = 0;
 
 export type SearchStep = "settled" | "running" | "stale";
@@ -290,6 +289,8 @@ export class PlacementSearch {
     }
   };
 
+  static readonly settledAtOnce = SETTLED_AT_ONCE;
+  static readonly choice = placementChoice;
   static model(
     mating: SnapMating,
     parts: ReadonlyArray<TableColumns | null>,
@@ -424,13 +425,15 @@ export class PlacementSearch {
   advance(ticket: number, deadlineMs: number): SearchStep {
     const out = this.flown(ticket);
     if (!out) return "stale";
-    return this.walks().advanceUntil(deadlineMs, out) === "settled" ? this.settled() : "running";
+    return this.walks().advanceUntil(deadlineMs, out) === "settled"
+      ? (this.cancel(), "settled")
+      : "running";
   }
 
   step(ticket: number, budget: number): SearchStep {
     const out = this.flown(ticket);
     if (!out) return "stale";
-    return this.walks().advance(budget, out) === "settled" ? this.settled() : "running";
+    return this.walks().advance(budget, out) === "settled" ? (this.cancel(), "settled") : "running";
   }
 
   cancel(): void {
@@ -444,11 +447,6 @@ export class PlacementSearch {
     if (this.flightRevision === this.edits) return this.flightOut;
     this.cancel();
     return null;
-  }
-
-  private settled(): SearchStep {
-    this.cancel();
-    return "settled";
   }
 
   private atCursor(
@@ -857,3 +855,5 @@ export class PlacementSearch {
     out.overlap.owner = NO_PLACEMENT;
   }
 }
+registerSearch(PlacementSearch);
+export { LayoutSession, type LayoutReplier } from "./layout-session.ts";

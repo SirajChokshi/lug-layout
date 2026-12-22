@@ -1743,6 +1743,7 @@ const NO_LAID_SETS: ReadonlyArray<LatticeStudSet> = [];
 const UNSYNCED_LAID_REVISION = -1;
 const NO_LAID_DRAWING_REVISION = -2;
 const NO_END_TARGETS: ReadonlyArray<number> = [];
+const HOVER_SEARCHING = "Checking where it lands";
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
   return a.length === b.length && a.every((value, i) => value === b[i]);
@@ -3784,6 +3785,7 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedClick: QueuedClick | null = null;
   private layoutWaits = false;
   private shownEdits = 0;
+  private modelTrackOwed = false;
   private editing = 0;
   private readonly queuedEdits: Array<() => void> = [];
   private roadReportOwed = false;
@@ -4342,8 +4344,10 @@ export class Editor implements IEditor, IEditedWorld {
       carriedParts: (placeable) => this.trackWorld.carriedParts(placeable),
     });
     frames.setFrameWork(this.frameWork);
+    frames.holdRender(() => this.query.unanswered);
     frames.setBeforeRender(this.flushLayoutEdits);
     layoutLink.onAnswers(this.layoutAnswered);
+    layoutLink.onFailure(this.layoutFailed);
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
@@ -7417,7 +7421,26 @@ export class Editor implements IEditor, IEditedWorld {
     return check;
   }
 
+  private verdictX = Number.NaN;
+  private verdictZ = Number.NaN;
+
+  private hoverMoved(): boolean {
+    if (this.verdictX === this.hoverX && this.verdictZ === this.hoverZ) return false;
+    this.verdictX = this.hoverX;
+    this.verdictZ = this.hoverZ;
+    return true;
+  }
+
   private placeGhost(): void {
+    this.layoutLink.hold();
+    try {
+      this.placeHeldGhost();
+    } finally {
+      this.layoutLink.release();
+    }
+  }
+
+  private placeHeldGhost(): void {
     const placeable = this.active;
     this.frameCopyBuilding = false;
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
@@ -7430,6 +7453,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.startPins();
     this.betweenFrames.cancel();
+    if (this.layoutLink.deferred && this.hoverMoved()) {
+      this.query.forget();
+      this.update({ hover: this.hoverView() });
+    }
     if (this.placeOnRails(placeable)) {
       this.releaseHeldJoins();
       this.showFrameRefusal(null);
@@ -7449,6 +7476,7 @@ export class Editor implements IEditor, IEditedWorld {
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
+      this.prepareLiftCover(placeable, connected);
       this.query.propose(
         { kind: "item", placeable, connected, mode },
         { kind: "pointer", aim: this.pick },
@@ -7747,6 +7775,18 @@ export class Editor implements IEditor, IEditedWorld {
     }
   };
 
+  private readonly layoutFailed = (reason: string): void => {
+    this.query.leave();
+    this.queuedEdits.length = 0;
+    this.deferredWork.clear();
+    this.update({
+      status: "error",
+      error: `The layout engine stopped: ${reason}. Reload the page to keep building.`,
+      startNotice: "engine",
+      hover: null,
+    });
+  };
+
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
     if (this.layoutLink.waiting) return;
@@ -7902,6 +7942,7 @@ export class Editor implements IEditor, IEditedWorld {
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
+      liftBase: (placeable) => partTopsLdu(placeable)[BASE_TOP] ?? 0,
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
@@ -8234,6 +8275,17 @@ export class Editor implements IEditor, IEditedWorld {
         const exhaustive: never = lift;
         throw new Error(`unhandled lift ${String(exhaustive)}`);
       }
+    }
+  }
+
+  private prepareLiftCover(placeable: Placeable, connected: Connected): void {
+    const tops = partTopsLdu(placeable);
+    const baseTopLdu = tops[BASE_TOP] ?? 0;
+    if (this.pick.cells === 0 || (tops[HIGHEST_TOP] ?? 0) <= baseTopLdu) return;
+    try {
+      this.measureLiftCover(placeable, connected, this.pick, this.pick, baseTopLdu);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
     }
   }
 
@@ -8938,7 +8990,11 @@ export class Editor implements IEditor, IEditedWorld {
         : (this.layers.activeLayerReason() ?? (grouped ? null : this.query.reason));
     const shown = this.state.hover;
     const refusal = onRails ? this.railRefusal : this.causeText(cause, shown);
-    const waiting = onRails ? this.railWaiting : null;
+    const waiting = onRails
+      ? this.railWaiting
+      : this.active !== null && this.query.unanswered
+        ? HOVER_SEARCHING
+        : null;
     const yPlates =
       this.drawingTrack()?.drawingPlates ??
       (grouped ? RESTS_ON_TABLE_Y_PLATES : this.query.yPlates);
@@ -11314,9 +11370,9 @@ export class Editor implements IEditor, IEditedWorld {
     let carriedTrackChanged = false;
     if (!documentOnly) {
       this.settleOr("roads", () => this.refreshRoads());
-      carriedTrackChanged = this.syncModelTrack();
-      if (trackChanged) this.railsChanged();
-      this.refreshTrains();
+      carriedTrackChanged = this.syncModelTrackSoon();
+      if (trackChanged) this.settleOr("rails", () => this.railsChanged());
+      this.settleOr("trains", () => this.refreshTrains());
       this.settleOr("ghost", () => this.placeGhost());
       if (!GROUP_EDITS.has(edit.kind)) {
         this.settleOr("selection", () => this.followSelection(edit.track));
@@ -11337,7 +11393,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
     if (!documentOnly) {
-      if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();
+      if (hasTrack && this.state.mode === "track") {
+        this.settleOr("obstacles", () => this.trackWorld.ensureObstacles());
+      }
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
@@ -11347,10 +11405,10 @@ export class Editor implements IEditor, IEditedWorld {
       hover: this.hoverView(),
       studs: this.placed.studTotals(),
       history: this.historyView(),
-      ...this.tracks.view(),
+      ...this.trackViewSoon(),
       lastFill: null,
     });
-    this.repaintTrackPreview();
+    this.settleOr("track preview", this.repaintTrackPreviewNow);
     if (edit.layers && !documentOnly) this.followSelection(edit.track);
     if (edit.layers) this.layersChanged();
     if (edit.groups && documentOnly)
@@ -11897,7 +11955,17 @@ export class Editor implements IEditor, IEditedWorld {
   private endFillDrag(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
     if (this.groundHit(ndcX, ndcY)) fill.drag(this.hitX, this.hitZ);
     const settling = this.active;
-    if (fill.previewing && settling) this.settleFill(fill, settling);
+    if (fill.previewing && settling) {
+      this.settleFill(fill, settling);
+      if (!fill.overLimit && this.layers.activeLayerReason() === null) {
+        fill.requests(
+          this.activeRefId,
+          settling.worldColor,
+          this.ghostRot,
+          this.layers.activeLayer(),
+        );
+      }
+    }
     const started = fill.previewing;
     fill.end();
     if (fill.cancelled) return;
@@ -16260,6 +16328,7 @@ export class Editor implements IEditor, IEditedWorld {
     const id = this.nextSearchId++;
     const pose = { x, z, yPlates, rot };
     this.search.add(id, this.connectedOf(model.placeable), pose, restsOnTable(model));
+    this.search.ownerTop(id, topOfLdu(model));
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
@@ -16270,6 +16339,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pose = { x, z, yPlates, rot };
     this.search.remove(id);
     this.search.add(id, this.connectedOf(model.placeable), pose, restsOnTable(model));
+    this.search.ownerTop(id, topOfLdu(model));
     this.searchModels.set(id, model);
   }
 
@@ -16382,6 +16452,34 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.update(this.tracks.view());
     return true;
+  }
+
+  private syncModelTrackSoon(): boolean {
+    let changed = false;
+    this.settleOr("model track", () => {
+      if (!this.modelTrackOwed) changed = this.trackWorld.syncModelTrack();
+      else changed = true;
+      if (!changed) return;
+      this.modelTrackOwed = true;
+      this.tracks.clearEnds();
+      this.railsChanged();
+      this.update(this.tracks.view());
+      this.facts.noteTrackChanged();
+      this.queueFactFlush();
+      this.modelTrackOwed = false;
+    });
+    return changed && !this.modelTrackOwed;
+  }
+
+  private trackViewSoon(): Partial<ReturnType<ITrackEditSession["view"]>> {
+    try {
+      const view = this.tracks.view();
+      return view;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.settleOr("track view", () => this.update(this.tracks.view()));
+      return {};
+    }
   }
 
   private railsChanged(): void {
@@ -16938,27 +17036,34 @@ export class Editor implements IEditor, IEditedWorld {
         return placeable ? [{ placement: this.history.adopt(handle), handle, placeable }] : [];
       }),
     );
+    this.queuedEdits.length = 0;
+    this.deferredWork.clear();
+    this.queuedClick = null;
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
-    this.syncLaidTrack();
     this.bridgedPieces.clear();
     this.syncedSeatPieces = null;
+    this.forgetLayout();
+    this.update({
+      placements: world.size,
+      history: this.historyView(),
+      studs: this.placed.studTotals(),
+      catalogError: null,
+      lastFill: null,
+    });
+    this.settleOr("opened world", this.finishOpenedWorld);
+  }
+
+  private readonly finishOpenedWorld = (): void => {
+    this.syncLaidTrack();
     this.syncTrackBridges();
     if (this.trackWorld.drawing() !== null && this.state.mode === "track") {
       this.trackWorld.setObstacles();
     }
     this.trackWorld.setRoads([]);
-    this.forgetLayout();
-    this.update({
-      placements: world.size,
-      history: this.historyView(),
-      ...this.tracks.view(),
-      studs: this.placed.studTotals(),
-      catalogError: null,
-      lastFill: null,
-    });
+    this.update(this.tracks.view());
     this.repaintTrackPreview();
-  }
+  };
 
   get worldNameMaxLength(): number {
     return this.session.worldNameMaxLength;
