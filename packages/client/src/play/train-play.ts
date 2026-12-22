@@ -40,11 +40,30 @@ import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
 export type PlayMissing = "track" | "train";
 
+export interface SwitchLock {
+  readonly why: string;
+  readonly unlock: string;
+  readonly notice: string;
+}
+
+function switchLock(label: string, holder: string | null, ahead: boolean): SwitchLock | null {
+  if (holder === null) return null;
+  const where = ahead ? `${holder} is about to reach it` : `${holder} is on it`;
+  const unlock = ahead
+    ? `Back ${holder} away to unlock it`
+    : `Drive ${holder} off this switch to unlock it`;
+  return {
+    why: `Locked: ${where}`,
+    unlock,
+    notice: `${label} is locked: ${where}. ${unlock}.`,
+  };
+}
+
 export interface PlaySwitchView {
   readonly index: number;
   readonly label: string;
   readonly diverging: boolean;
-  readonly lockedBy: string | null;
+  readonly lock: SwitchLock | null;
   readonly refused: boolean;
   readonly setByTrain: boolean;
   readonly x: number;
@@ -440,7 +459,7 @@ export class TrainPlay implements ITrainPlay {
     this.refusedSwitch = NO_SWITCH;
     this.update({
       driven: 0,
-      switches: this.switchViews(rails.switchStates, null),
+      switches: this.switchViews(rails.switchStates, null, null),
       openEnds: rails.graph.openEnds.length,
     });
     this.poseVehicles();
@@ -530,7 +549,9 @@ export class TrainPlay implements ITrainPlay {
     const layout = this.layout;
     const holder =
       frame && layout ? this.heldByLabel(frame.data[layout.switchHeldStart + index]) : null;
-    return holder === null ? `${label} is locked` : `${label} is locked by ${holder}`;
+    const ahead =
+      frame !== null && layout !== null && (frame.data[layout.switchAheadStart + index] ?? 0) === 1;
+    return switchLock(label, holder, ahead)?.notice ?? `${label} is locked`;
   }
 
   private heldByLabel(held: number | undefined): string | null {
@@ -785,9 +806,10 @@ export class TrainPlay implements ITrainPlay {
     });
     const states = data.subarray(layout.switchStart, layout.switchStart + layout.switches);
     const held = data.subarray(layout.switchHeldStart, layout.switchHeldStart + layout.switches);
+    const ahead = data.subarray(layout.switchAheadStart, layout.switchAheadStart + layout.switches);
     const released = this.lockReleased(held);
-    const switches = this.switchesChanged(states, held)
-      ? this.switchViews(states, held)
+    const switches = this.switchesChanged(states, held, ahead)
+      ? this.switchViews(states, held, ahead)
       : this.state.switches;
     const driven = trains[this.state.driven];
     this.update({
@@ -832,7 +854,11 @@ export class TrainPlay implements ITrainPlay {
     return true;
   }
 
-  private switchesChanged(states: ArrayLike<number>, held: ArrayLike<number>): boolean {
+  private switchesChanged(
+    states: ArrayLike<number>,
+    held: ArrayLike<number>,
+    ahead: ArrayLike<number>,
+  ): boolean {
     let changed = false;
     for (let s = 0; s < this.state.switches.length; s++) {
       const view = this.state.switches[s];
@@ -844,7 +870,8 @@ export class TrainPlay implements ITrainPlay {
         changed = true;
       }
       if (
-        view.lockedBy !== this.heldByLabel(held[s]) ||
+        view.lock?.notice !==
+          switchLock(view.label, this.heldByLabel(held[s]), (ahead[s] ?? 0) === 1)?.notice ||
         view.refused !== (s === this.refusedSwitch) ||
         view.setByTrain !== (this.setByTrain[s] === 1)
       ) {
@@ -854,12 +881,19 @@ export class TrainPlay implements ITrainPlay {
     return changed;
   }
 
-  private switchViews(states: ArrayLike<number>, held: ArrayLike<number> | null): PlaySwitchView[] {
+  private switchViews(
+    states: ArrayLike<number>,
+    held: ArrayLike<number> | null,
+    ahead: ArrayLike<number> | null,
+  ): PlaySwitchView[] {
     return (this.rails?.sites ?? []).map((site, index) => ({
       index,
       label: site.label,
       diverging: (states[index] ?? STRAIGHT) === DIVERGING,
-      lockedBy: held === null ? null : this.heldByLabel(held[index]),
+      lock:
+        held === null
+          ? null
+          : switchLock(site.label, this.heldByLabel(held[index]), (ahead?.[index] ?? 0) === 1),
       refused: index === this.refusedSwitch,
       setByTrain: this.setByTrain[index] === 1,
       x: site.x,

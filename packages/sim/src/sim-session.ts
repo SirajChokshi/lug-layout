@@ -69,6 +69,7 @@ export interface SimFrameLayout {
   readonly trainHeldStart: number;
   readonly switchHeldStart: number;
   readonly trainEndAheadStart: number;
+  readonly switchAheadStart: number;
   readonly floats: number;
 }
 
@@ -92,6 +93,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const trainHeldStart = trainBlockedStart + trains;
   const switchHeldStart = trainHeldStart + trains;
   const trainEndAheadStart = switchHeldStart + switches;
+  const switchAheadStart = trainEndAheadStart + trains;
   return {
     poseFloatsPerVehicle: POSE_FLOATS_PER_VEHICLE,
     vehicles,
@@ -117,7 +119,8 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     trainHeldStart,
     switchHeldStart,
     trainEndAheadStart,
-    floats: trainEndAheadStart + trains,
+    switchAheadStart,
+    floats: switchAheadStart + switches,
   };
 }
 
@@ -154,6 +157,7 @@ export class SimSession {
     for (let s = 0; s < layout.switches; s++) {
       out[layout.switchStart + s] = sim.switchStates[s] ?? 0;
       out[layout.switchHeldStart + s] = keeper ? keeper.switchHolder(s) + 1 : NOT_HELD;
+      out[layout.switchAheadStart + s] = keeper?.switchAhead(s, sim) ? 1 : 0;
     }
     for (let t = 0; t < layout.trains; t++) {
       out[layout.arrivalsStart + t] = keeper?.arrivals[t] ?? 0;

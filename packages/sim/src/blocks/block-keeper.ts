@@ -195,6 +195,24 @@ export class BlockKeeper {
     return this.placementOwner[placement] ?? NO_TRAIN;
   }
 
+  switchAhead(switchId: number, trains: KeeperTrainBodies): boolean {
+    const holder = this.switchHolder(switchId);
+    if (holder === NO_TRAIN) return false;
+    const end = this.blocks.graph.switchEnd[switchId] ?? 0;
+    const placement = this.blocks.graph.endPlacement[end] ?? 0;
+    const sFront =
+      (this.ringStartS[this.frontSlot(holder)] ?? 0) + (trains.trainOffset[holder] ?? 0);
+    const next = this.ringNext[holder] ?? 0;
+    let ahead = false;
+    for (let seq = this.ringHead[holder] ?? 0; seq < next; seq++) {
+      const at = this.slot(holder, seq);
+      if (this.placementOf(this.ringEdge[at] ?? 0) !== placement) continue;
+      if ((this.ringStartS[at] ?? 0) < sFront) return false;
+      ahead = true;
+    }
+    return ahead;
+  }
+
   canThrow(switchId: number): boolean {
     return this.switchHolder(switchId) === NO_TRAIN;
   }

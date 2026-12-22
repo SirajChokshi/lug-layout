@@ -304,7 +304,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.layerHidden]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
-    `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
+    `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}": untick Locked for it in Layers to unlock it`,
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",
@@ -329,8 +329,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `would sit on ${nameOf(subjects[0])} where it has no studs`,
   [TRACK_REASON.trainOnPiece]: ({ subjects }) =>
     subjects[1] === undefined
-      ? `${nameOf(subjects[0])} stands on this track`
-      : `${nameOf(subjects[0])} stands on the ${nameOf(subjects[1], "track")} it would replace`,
+      ? `${nameOf(subjects[0])} stands on this track: move it off to unlock this track`
+      : `${nameOf(subjects[0])} stands on the ${nameOf(subjects[1], "track")} it would replace: move it off first`,
   [PLAN_TRACK_REASON.reversingLoop]: ({ subjects, count }) =>
     `reversing loop ${loopPlace(subjects[0])} (${counted(count ?? 0, "piece", "pieces")}): it turns a train round, which shorts two-rail powered track`,
   [PLAN_TRACK_REASON.posesUnverified]: ({ subjects, count }) =>

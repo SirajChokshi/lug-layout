@@ -1,0 +1,121 @@
+import { expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  chooseShellMode,
+  isCurve,
+  nearestLattice,
+  routeMiddle,
+} from "./editor-page.ts";
+
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
+const WAGONS = "my-container-and-tank-wagons.ldr";
+const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
+const HEADINGS = 16;
+const EAST = 0;
+const WEST = HEADINGS / 2;
+const UNLOCK_LAYER = "untick Locked for it in Layers to unlock it";
+
+test("a locked switch says why it is locked and how to unlock it: a user's own train standing on it in Build, a locked layer, and in Play a train on it or about to reach it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+  expect((await editor.dragTrack(nearestLattice(east), nearestLattice(west))).openEnds).toBe(0);
+  await editor.escape();
+  const middle = (await editor.trackRoutes())
+    .filter((route) => !isCurve(route))
+    .map(routeMiddle)
+    .toSorted((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+  if (!middle) throw new Error("the oval has no straight");
+  await editor.placeAt(RIGHT_SWITCH, middle);
+  await editor.escape();
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  await editor.placeAt(wagons.item, middle);
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
+  const switchRef = async () =>
+    (await editor.laidTrack()).find((piece) => piece.ref.includes("75541"))?.ref;
+  const before = await switchRef();
+
+  const outcome = page.locator(".tool-outcome-detail");
+  const drawTrack = page.getByRole("button", { name: "Draw track" });
+  const throwInBuild = async () => {
+    if ((await drawTrack.getAttribute("aria-pressed")) !== "true") await drawTrack.click();
+    await expect(drawTrack).toHaveAttribute("aria-pressed", "true");
+    await editor.clickAt(middle);
+  };
+  await throwInBuild();
+  await editor.escape();
+  await expect(outcome).toHaveText(
+    "my-container-and-tank-wagons stands on this track: move it off to unlock this track",
+  );
+  expect(await switchRef()).toBe(before);
+
+  const layers = page.locator("details.layers-panel");
+  if ((await layers.getAttribute("open")) === null) await layers.locator("> summary").click();
+  const lock = layers.getByRole("checkbox", { name: "Lock Parts", exact: true });
+  await lock.check();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await editor.clickAt(middle);
+  await expect.poll(() => editor.toolHint()).toContain(`Layer "Parts" is locked: ${UNLOCK_LAYER}`);
+  expect(await switchRef()).toBe(before);
+  await lock.uncheck();
+
+  await chooseShellMode(page, "play");
+  const panel = page.locator("section.play-panel");
+  await expect(panel).toHaveAttribute("data-play-status", "running");
+  const lever = page.locator(".switch-lever");
+  const callout = page.locator(".switch-lever-callout tspan");
+  await expect(lever).toHaveAttribute("data-locked", "true");
+  await lever.locator(".switch-lever-base").click();
+  await expect(callout).toHaveText([
+    `Locked: ${WAGONS} is on it`,
+    `Drive ${WAGONS} off this switch to unlock it`,
+  ]);
+  await expect(panel.locator(".play-error")).toHaveText(
+    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
+  );
+  await expect(panel).toHaveAttribute("data-switches", "s");
+
+  const stop = panel.locator("button.play-stop");
+  await panel.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(lever).toHaveAttribute("data-locked", "false");
+  await stop.click();
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await expect(callout).toHaveCount(0);
+
+  const throttle = panel.locator('input[type="range"]');
+  const creep = Number(await throttle.getAttribute("step"));
+  await throttle.fill(String(creep));
+  await expect(lever).toHaveAttribute("data-locked", "true", { timeout: 120_000 });
+  await stop.click();
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await lever.locator(".switch-lever-base").click();
+  await expect(callout).toHaveText([
+    `Locked: ${WAGONS} is about to reach it`,
+    `Back ${WAGONS} away to unlock it`,
+  ]);
+  await expect(panel.locator(".play-error")).toHaveText(
+    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Back ${WAGONS} away to unlock it.`,
+  );
+  await expect(panel).toHaveAttribute("data-switches", "s");
+
+  await panel.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(lever).toHaveAttribute("data-locked", "false");
+  await stop.click();
+  await expect(lever).toHaveAttribute("data-refused", "false");
+  await lever.locator(".switch-lever-base").click();
+  await expect(panel).toHaveAttribute("data-switches", "d");
+});

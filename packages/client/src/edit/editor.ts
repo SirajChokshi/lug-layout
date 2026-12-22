@@ -10459,7 +10459,9 @@ export class Editor implements IEditor, IEditedWorld {
     const layer = this.memberLayer(member);
     if (layer === null) return null;
     const record = this.layers.table().layer(layer);
-    return record?.locked ? `Layer "${record.name}" is locked` : null;
+    return record?.locked
+      ? `Layer "${record.name}" is locked: untick Locked for it in Layers to unlock it`
+      : null;
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
