@@ -10,7 +10,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
-const WORKING_VIEW = { xLdu: 0, zLdu: 0, distanceLdu: 2_600 } as const;
+const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
@@ -336,38 +336,11 @@ export async function chooseFromFileMenu(page: Page, action: string): Promise<vo
   await page.locator(`.menu-list [data-action="${action}"]`).click();
 }
 
-const workingViews = new WeakMap<Page, () => Promise<void>>();
-
 export async function newWorldFromFileMenu(page: Page, name: string): Promise<void> {
   await chooseFromFileMenu(page, "new-world");
   await page.locator(".worlds-dialog").getByLabel("New world").fill(name);
   await page.locator(".worlds-dialog .world-new button[type=submit]").click();
   await expect(page.locator(".world-title-name")).toHaveText(name);
-  const setWorkingView = workingViews.get(page);
-  if (!setWorkingView) return;
-  const dialog = page.locator(".worlds-dialog");
-  const dialogWasOpen = await dialog.isVisible();
-  if (dialogWasOpen) await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await page.locator(".overlay:visible").evaluateAll((elements) => {
-    for (const element of elements) {
-      const overlay = element as HTMLElement;
-      overlay.dataset.harnessDisplay = overlay.style.display;
-      overlay.style.display = "none";
-    }
-  });
-  await setWorkingView();
-  await page.locator(".overlay[data-harness-display]").evaluateAll((elements) => {
-    for (const element of elements) {
-      const overlay = element as HTMLElement;
-      overlay.style.display = overlay.dataset.harnessDisplay ?? "";
-      delete overlay.dataset.harnessDisplay;
-    }
-  });
-  if (dialogWasOpen) {
-    await chooseFromFileMenu(page, "new-world");
-    await expect(dialog).toBeVisible();
-  }
 }
 
 export async function openWorldSection(page: Page): Promise<Locator> {
@@ -436,7 +409,6 @@ export class EditorPage {
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
   private mappedView = "";
-  private workingView = "";
   private mappedPlane = "";
 
   private constructor(
@@ -451,33 +423,7 @@ export class EditorPage {
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
     const editor = await EditorPage.load(page, query, api);
     await startEmpty(page);
-    await editor.setWorkingView();
-    workingViews.set(page, () => editor.setWorkingView());
     return editor;
-  }
-
-  private async setWorkingView(): Promise<void> {
-    const stats = this.page.locator(".editor-hud");
-    const wasOpen = (await stats.getAttribute("open")) !== null;
-    const drawer = this.page.locator('.toolstrip [data-action="toggle-side-drawer"]');
-    const drawerWasOpen =
-      (await drawer.count()) > 0 && (await drawer.getAttribute("aria-expanded")) === "true";
-    await this.openStats();
-    await stats.getByLabel("Go to x (LDU)").fill(String(WORKING_VIEW.xLdu));
-    await stats.getByLabel("Go to z (LDU)").fill(String(WORKING_VIEW.zLdu));
-    await stats.getByLabel("Camera distance (LDU)").fill(String(WORKING_VIEW.distanceLdu));
-    await stats.getByRole("button", { name: "Go to x, z" }).click();
-    await stats.getByLabel("Camera distance (LDU)").fill("");
-    if (!wasOpen) await stats.locator("> summary").click();
-    if (
-      !drawerWasOpen &&
-      (await drawer.count()) > 0 &&
-      (await drawer.getAttribute("aria-expanded")) === "true"
-    ) {
-      await drawer.click();
-    }
-    this.workingView = await this.viewAtRest();
-    this.map = null;
   }
 
   static async openStarter(
@@ -497,7 +443,9 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=${api}&state=1&dev=1${query}`);
+    await page.goto(
+      `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
+    );
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -529,12 +477,8 @@ export class EditorPage {
   }
 
   async reload(): Promise<void> {
-    const atWorkingView =
-      workingViews.has(this.page) && (await this.viewAtRest()) === this.workingView;
     await this.page.reload();
     await this.reopened();
-    if (atWorkingView && (await this.viewAtRest()) !== this.workingView)
-      await this.setWorkingView();
   }
 
   async reopened(): Promise<void> {

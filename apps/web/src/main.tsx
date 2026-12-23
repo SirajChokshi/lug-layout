@@ -152,6 +152,7 @@ function root(): ReactNode {
         pixelRatio: scenePixelRatio(),
         look: params.look,
         tier: params.tier,
+        openingDistanceLdu: params.openingDistanceLdu,
       }}
       disclaimer={TRADEMARK_DISCLAIMER}
       showState={params.showEditState}

@@ -74,6 +74,7 @@ export interface IEditorCamera {
   showsGround(x: number, z: number): boolean;
   goTo(x: number, z: number, animate: boolean): void;
   setDistance(distanceLdu: number): void;
+  setOpeningDistance(distanceLdu: number | null): void;
   follow(x: number, z: number): void;
   viewPlan(planId: string): void;
   viewFootprint(out: Float64Array): boolean;
@@ -193,6 +194,7 @@ export class EditorCamera implements IEditorCamera {
   private fitsPlan = false;
   private emptyWorld: WorldBox | null = null;
   private opening: SavedViewV1 | null = null;
+  private openingDistance: number | null = null;
   private openingWorld: WorldBox | null = null;
   private zoomOutLayout: Float64Array = new Float64Array(0);
   private zoomOutPlansVersion = Number.NaN;
@@ -508,6 +510,13 @@ export class EditorCamera implements IEditorCamera {
     this.framed();
   }
 
+  setOpeningDistance(distanceLdu: number | null): void {
+    this.openingDistance = distanceLdu;
+    const opening = this.opening;
+    if (opening !== null && this.stillOpening()) this.frameOpening(opening, this.emptyWorldBox());
+    this.view.apply(this.backend);
+  }
+
   follow(x: number, z: number): void {
     this.view.follow(x, z);
   }
@@ -588,7 +597,8 @@ export class EditorCamera implements IEditorCamera {
 
   private frameOpening(opening: SavedViewV1, emptyWorld: WorldBox): void {
     this.view.restore(null);
-    this.view.frameAtOnce(emptyWorld);
+    if (this.openingDistance === null) this.view.frameAtOnce(emptyWorld);
+    else this.view.setDistance(this.openingDistance);
     this.view.copyView(opening);
     this.openingWorld = emptyWorld;
   }
