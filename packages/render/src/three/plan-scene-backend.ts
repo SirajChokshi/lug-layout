@@ -47,6 +47,7 @@ import {
   type PlanPartLines,
   type PlanSprite,
 } from "../plan-scene.ts";
+import { CUE_INK_SRGB } from "../design-tokens.ts";
 import { GROUND_CENTRELINE_SRGB, RAISED_TRACK_MIN_LDU } from "../plan-track-levels.ts";
 import {
   COLOR_CHANNELS,
@@ -59,6 +60,7 @@ import {
   type GhostSideMarks,
   type GhostTone,
   type LdrawColor,
+  type TrackJoinMarker,
 } from "../scene-backend.ts";
 import {
   EDGE_STROKES,
@@ -67,7 +69,13 @@ import {
   STROKE_SHOWN_THRESHOLD,
   writeStrokeRhythm,
 } from "./cue-styles.ts";
-import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
+import {
+  type AtlasPage,
+  type AtlasSlot,
+  GlyphAtlas,
+  rimmedGlyphColor,
+  type LdrawColorOf,
+} from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
 import {
   TrackLevelScale,
@@ -84,6 +92,7 @@ import {
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
 import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { PlanTrackJoins } from "./plan-track-joins.ts";
 import {
   PLAN_DECK_FILL_RENDER_ORDER,
   PLAN_DECK_HALO_RENDER_ORDER,
@@ -199,7 +208,13 @@ function atlasGlyphMaterial(page: AtlasPage, rect: Node<"vec4">): MeshBasicNodeM
   });
   const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
   const sampled = texture(page.texture, texel);
-  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.colorNode = rimmedGlyphColor(
+    page,
+    texel,
+    sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))),
+    sampled.a,
+    CUE_INK_SRGB,
+  );
   material.opacityNode = sampled.a;
   return material;
 }
@@ -491,6 +506,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private filling: Group | null = null;
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
+  private readonly trackJoins = new PlanTrackJoins();
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
   private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
@@ -529,7 +545,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
-    this.overlays.add(this.markerGroup, this.held.group);
+    this.overlays.add(this.markerGroup, this.trackJoins.group, this.held.group);
     this.root.add(this.overlays);
   }
 
@@ -617,6 +633,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.placeGroup(this.markerGroup, anchorX, anchorZ);
   }
 
+  setTrackJoins(joins: ReadonlyArray<TrackJoinMarker>): void {
+    this.trackJoins.set(joins);
+    this.source.changed();
+  }
+
   setTrackLevels(heightsLdu: Float64Array): void {
     if (!this.levels.set(heightsLdu)) return;
     for (const batch of this.batches.values()) this.markDirty(batch);
@@ -699,6 +720,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
+    this.trackJoins.rebase(renderOriginX, renderOriginZ);
   }
 
   prepare(scale: Float64Array): void {
@@ -712,6 +734,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.setScale(scale);
     this.lduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
+    this.trackJoins.setScale(scale);
     this.markerGroup.visible = true;
     const detail = detailAt(scale);
     if (detail === this.detail) return;
