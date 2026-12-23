@@ -202,6 +202,7 @@ test("a world's undo and redo stay with it across opening another world and back
     .getByRole("button", { name: "Open" })
     .click();
   await expect(page.locator(".world-title")).toHaveAttribute("data-world-id", first);
+  await expect(page.locator(".worlds-dialog")).toHaveCount(0);
   await expect(undoButton).toBeEnabled();
   await editor.undo();
   expect(await editor.poses()).toHaveLength(1);

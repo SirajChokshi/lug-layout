@@ -257,7 +257,7 @@ import {
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
-import type { LibraryImport } from "@brr/storage";
+import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   lsynthInputs,
@@ -15547,12 +15547,17 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  undoHistory(): KeptUndoHistory | null {
+  undoHistoryRevision(): number {
+    return this.history.revision;
+  }
+
+  async undoHistory(): Promise<KeptUndoHistory | null> {
     const names = this.historyNames();
     const history = this.history.stored(names, this.historyBinding());
     if (history === null) return null;
+    const stamp = this.historyStamp();
     return {
-      stamp: this.historyStamp(),
+      stamp: await stamp,
       history,
       titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
         const title = this.stepTitles.get(serial);
@@ -15562,8 +15567,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async restoreUndoHistory(kept: unknown): Promise<boolean> {
-    if (!isKeptUndoHistory(kept) || kept.stamp !== this.historyStamp()) return false;
+    if (!isKeptUndoHistory(kept)) return false;
     const history = this.history;
+    const revision = history.revision;
+    const stamp = await this.historyStamp();
+    if (kept.stamp !== stamp || this.history !== history || history.revision !== revision)
+      return false;
     if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
       return false;
     this.stepTitles = new Map(kept.titles);
@@ -15624,7 +15633,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private historyStamp(): string {
+  private historyStamp(): Promise<string> {
     const placements = this.placed
       .models()
       .map(({ handle }) =>
@@ -15642,7 +15651,7 @@ export class Editor implements IEditor, IEditedWorld {
         ].join(","),
       )
       .toSorted();
-    return JSON.stringify(
+    const text = JSON.stringify(
       [
         placements,
         this.trackRecords(),
@@ -15657,6 +15666,7 @@ export class Editor implements IEditor, IEditedWorld {
       ],
       (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
     );
+    return contentSha256(new TextEncoder().encode(text));
   }
 
   contents(): WorldContents {

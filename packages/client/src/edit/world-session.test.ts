@@ -175,7 +175,11 @@ class BaseplateWorld implements IEditedWorld {
     return this.world.size;
   }
 
-  undoHistory(): unknown {
+  undoHistoryRevision(): number {
+    return this.history.revision;
+  }
+
+  async undoHistory(): Promise<unknown> {
     return null;
   }
 
