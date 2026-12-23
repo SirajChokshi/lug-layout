@@ -522,7 +522,6 @@ export interface LayoutExports {
   readonly brr_layout_roads_clear: Call;
   readonly brr_layout_roads_touch: Call;
   readonly brr_layout_roads_report: Call;
-  readonly brr_layout_roads_hold: Call;
   readonly brr_layout_roads_view: Call;
   readonly brr_layout_roads_view_drop: Call;
   readonly brr_layout_roads_fit: Call;
@@ -674,7 +673,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_clear",
   "brr_layout_roads_touch",
   "brr_layout_roads_report",
-  "brr_layout_roads_hold",
   "brr_layout_roads_view",
   "brr_layout_roads_view_drop",
   "brr_layout_roads_fit",
@@ -850,7 +848,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_clear: take("brr_layout_roads_clear"),
     brr_layout_roads_touch: take("brr_layout_roads_touch"),
     brr_layout_roads_report: take("brr_layout_roads_report"),
-    brr_layout_roads_hold: take("brr_layout_roads_hold"),
     brr_layout_roads_view: take("brr_layout_roads_view"),
     brr_layout_roads_view_drop: take("brr_layout_roads_view_drop"),
     brr_layout_roads_fit: take("brr_layout_roads_fit"),
@@ -3189,10 +3186,6 @@ export class LayoutKernel {
 
   roadsReport(world: number): number {
     return this.roads(this.exports.brr_layout_roads_report(world));
-  }
-
-  roadsHold(world: number, key: number): void {
-    this.roads(this.exports.brr_layout_roads_hold(world, lowHalf(key), highHalf(key)));
   }
 
   roadsView(world: number, exempt: ArrayLike<number>, count: number, carryLdu: number): number {

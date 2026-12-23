@@ -236,11 +236,6 @@ export class KernelRoads implements TopsListener {
     for (const model of placed) this.placed(model);
   }
 
-  hold(placeable: Placeable): void {
-    const surface = placeable.road;
-    if (surface !== null) this.world?.hold(surface);
-  }
-
   modelOf(id: number): PlacedModel | undefined {
     return this.models.get(id);
   }
