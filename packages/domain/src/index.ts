@@ -15,6 +15,8 @@ export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
   LIVE_ROAD_VIEW,
+  NO_REFILL,
+  RefillTiles,
   type LiftVerdict,
   type RoadCellVolumes,
   type RoadFitCounts,
@@ -23,7 +25,14 @@ export {
   type RoadMeetingRows,
   type RoadTurns,
 } from "./kernel-roads.ts";
-export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
+export {
+  SLOT_LIVE,
+  World,
+  groupAt,
+  ownerAt,
+  type PlacementHandle,
+  type PlacementLabels,
+} from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -270,13 +279,15 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
-  freeTableName,
   lowestFreePlanName,
   lowestFreeTableNumber,
+  numberedByName,
   placedTableCounts,
   retypedRegion,
   tableName,
   tableNeeds,
+  rememberTableEdit,
+  survivingTables,
   tableTypeRect,
   tableTypeSize,
   turnedTable,
