@@ -73,6 +73,7 @@ import {
   footprintOutline,
   regionHolds,
   outlineContains,
+  type EndFitOf,
   prepareInsertions,
   prepareTurnSequences,
   straightThrough,
@@ -1817,6 +1818,46 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly modelArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
+  private readonly endFitIds = new Map<string, number>();
+  private heldModelFits: Uint32Array | null = null;
+  private modelEndFits(track: ModelTrackEnds): Uint32Array {
+    const fits = new Uint32Array(track.openEnds.length * 2);
+    const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
+    track.openEnds.forEach((end, e) => {
+      for (const held of carried) {
+        if (held.instance !== end.instance) continue;
+        const piece = this.pieces[held.catalogIndex];
+        const connector = piece?.connectors.findIndex((candidate) =>
+          pose16Equals(composePose16(held.placement, candidate.pose), end.pose),
+        );
+        if (piece === undefined || connector === undefined || connector < 0) continue;
+        const [system, rail] = this.endFit(piece, connector);
+        fits[e * 2] = system;
+        fits[e * 2 + 1] = rail;
+        break;
+      }
+    });
+    return fits;
+  }
+
+  private readonly endFitOf: EndFitOf = (placement, connector) => {
+    const piece = this.pieces[this.combined.piece(placement)];
+    return this.endFit(piece, connector);
+  };
+
+  private endFit(piece: TrackPiece | undefined, connector: number): readonly [number, number] {
+    const rail = piece?.connectors[connector]?.railPart;
+    if (!piece || !rail) return [0, 0];
+    return [this.endFitId(`system:${piece.system}`), this.endFitId(`rail:${rail}`)];
+  }
+
+  private endFitId(name: string): number {
+    const known = this.endFitIds.get(name);
+    if (known !== undefined) return known;
+    const id = this.endFitIds.size + 1;
+    this.endFitIds.set(name, id);
+    return id;
+  }
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
@@ -2916,7 +2957,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSmart(on: boolean): void {
     if (on) {
       prepareTurnSequences(this.active.kit);
-      if (!this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined);
+      if (!this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined, this.endFitOf);
     }
     this.smartOn = on;
   }
@@ -3236,6 +3277,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         this.layout.count,
         through,
         arrangement,
+        this.endFitOf,
       );
       for (const { placement, yPlates, replaces, ends, otherRuns } of insertions) {
         if (otherRuns > 0) continue;
@@ -5730,7 +5772,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   modelInsertion(track: ModelTrackEnds, xLdu: number, zLdu: number): PieceSnap | null {
     const arrangement = this.modelArrangement(track);
     if (arrangement === null) return null;
-    return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
+    this.heldModelFits = this.modelEndFits(track);
+    try {
+      return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
+    } finally {
+      this.heldModelFits = null;
+    }
   }
 
   private modelArrangement(track: ModelTrackEnds): TrackArrangement | null {
@@ -6272,6 +6319,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.layout.count,
       through,
       arrangement,
+      this.endFitOf,
+      this.heldModelFits ?? undefined,
     ).map((insertion): ScoredInsertion => {
       const { placement, yPlates, replaces } = insertion;
       const centre = this.arrangementCentre(arrangement, placement);
@@ -6941,7 +6990,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = this.graphOf(ends);
-    if (this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined);
+    if (this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined, this.endFitOf);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
     for (let p = 0; p < ends.length; p++) {

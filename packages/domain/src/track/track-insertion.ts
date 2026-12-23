@@ -41,20 +41,20 @@ const RUN_REACH = 16;
 const RUN_PIECE_ENDS = 2;
 const PREPARE = 0;
 const QUERY = 1;
+const MODEL_QUERY = 2;
+const FIT_WORDS = 2;
+
+export type EndFitOf = (placement: number, connector: number) => readonly [number, number];
+const fitted = new WeakMap<LayoutKernel, EndFitOf>();
+const NO_FIT: EndFitOf = () => [0, 0];
 const COEFFICIENT_WORDS = 2;
 const ZETA_COEFFICIENTS = 8;
 interface ExactIndex {
   readonly poses: ReadonlyArray<Pose16>;
-  readonly endsAt: ReadonlyMap<string, ReadonlyArray<number>>;
-  readonly piecesAlong: ReadonlyMap<string, ReadonlyArray<number>>;
 }
 
 const exactIndexes = new WeakMap<TrackGraph, ExactIndex>();
 const prepared = new WeakMap<LayoutKernel, TrackGraph>();
-
-function poseKey({ position, heading }: Pose16): string {
-  return `${normalizeHeading16(heading)}:${position.join(",")}`;
-}
 
 function lineKey(heading: number, position: Zeta16): string {
   const along = normalizeHeading16(heading) % HALF_TURN_16;
@@ -62,42 +62,25 @@ function lineKey(heading: number, position: Zeta16): string {
   return `${along}:${subtractZeta16(turned, conjugateZeta16(turned)).join(",")}`;
 }
 
-function listed(lists: Map<string, number[]>, key: string, value: number): void {
-  const list = lists.get(key);
-  if (list) list.push(value);
-  else lists.set(key, [value]);
-}
-
 function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   const known = exactIndexes.get(graph);
   if (known) return known;
   const poses: Pose16[] = [];
-  const endsAt = new Map<string, number[]>();
-  const piecesAlong = new Map<string, number[]>();
   for (let end = 0; end < graph.endPlacement.length; end++) {
-    const pose = layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
-    poses.push(pose);
-    listed(endsAt, poseKey(pose), end);
+    poses.push(layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0));
   }
-  for (let placement = 0; placement < graph.placementCount; placement++) {
-    const start = graph.endStart[placement] ?? 0;
-    const near = poses[start];
-    const far = poses[start + 1];
-    if ((graph.endStart[placement + 1] ?? 0) - start !== RUN_PIECE_ENDS || !near || !far) continue;
-    listed(piecesAlong, lineKey(far.heading, near.position), placement);
-  }
-  const index = { poses, endsAt, piecesAlong };
+  const index = { poses };
   exactIndexes.set(graph, index);
   return index;
 }
 
-function stagedLayout(graph: TrackGraph, layout: TrackLayout): Uint32Array {
+function stagedLayout(graph: TrackGraph, layout: TrackLayout, fitOf: EndFitOf): Uint32Array {
   let ends = 0;
   for (let p = 0; p < layout.count; p++) {
     ends += (graph.endStart[p + 1] ?? 0) - (graph.endStart[p] ?? 0);
   }
   const words = new Uint32Array(
-    1 + layout.count * (4 + NETWORK_POSE_WORDS) + ends * (NETWORK_POSE_WORDS + 1),
+    1 + layout.count * (4 + NETWORK_POSE_WORDS) + ends * (NETWORK_POSE_WORDS + 1 + FIT_WORDS),
   );
   let at = 0;
   words[at++] = layout.count;
@@ -111,26 +94,33 @@ function stagedLayout(graph: TrackGraph, layout: TrackLayout): Uint32Array {
     const end = graph.endStart[p + 1] ?? start;
     words[at++] = end - start;
     for (let e = start; e < end; e++) {
-      writeNetworkPose(words, at, layout.connectorPose(p, graph.endConnector[e] ?? 0));
+      const connector = graph.endConnector[e] ?? 0;
+      writeNetworkPose(words, at, layout.connectorPose(p, connector));
       at += NETWORK_POSE_WORDS;
       words[at++] = (graph.endPartner[e] ?? NO_END) >>> 0;
+      const [system, rail] = fitOf(p, connector);
+      words[at++] = system;
+      words[at++] = rail;
     }
   }
   return words;
 }
 
-function stagedArrangement(arrangement: TrackArrangement): Uint32Array {
+function stagedArrangement(arrangement: TrackArrangement, fits?: Uint32Array): Uint32Array {
   const words = new Uint32Array(
     2 +
-      arrangement.ends.length * NETWORK_POSE_WORDS +
+      arrangement.ends.length * (NETWORK_POSE_WORDS + (fits ? FIT_WORDS : 0)) +
       arrangement.pieces.length * (1 + NETWORK_POSE_WORDS),
   );
   let at = 0;
   words[at++] = arrangement.ends.length;
-  for (const end of arrangement.ends) {
+  arrangement.ends.forEach((end, e) => {
     writeNetworkPose(words, at, end);
     at += NETWORK_POSE_WORDS;
-  }
+    if (!fits) return;
+    words[at++] = fits[e * FIT_WORDS] ?? 0;
+    words[at++] = fits[e * FIT_WORDS + 1] ?? 0;
+  });
   words[at++] = arrangement.pieces.length;
   for (const piece of arrangement.pieces) {
     words[at++] = piece.piece;
@@ -160,9 +150,11 @@ export function prepareInsertions(
   kernel: LayoutKernel,
   graph: TrackGraph,
   layout: TrackLayout,
+  fitOf?: EndFitOf,
 ): void {
   exactIndex(graph, layout);
-  kernel.trackInsertions(PREPARE, 0, 0, stagedLayout(graph, layout));
+  if (fitOf) fitted.set(kernel, fitOf);
+  kernel.trackInsertions(PREPARE, 0, 0, stagedLayout(graph, layout, fitted.get(kernel) ?? NO_FIT));
   prepared.set(kernel, graph);
 }
 
@@ -173,13 +165,16 @@ export function trackInsertions(
   liftable: number,
   through: number,
   arrangement: TrackArrangement,
+  fitOf?: EndFitOf,
+  modelFits?: Uint32Array,
 ): ReadonlyArray<TrackInsertion> {
+  if (fitOf) fitted.set(kernel, fitOf);
   if (prepared.get(kernel) !== graph) prepareInsertions(kernel, graph, layout);
   const { count, words } = kernel.trackInsertions(
-    QUERY,
+    modelFits ? MODEL_QUERY : QUERY,
     through,
     liftable,
-    stagedArrangement(arrangement),
+    stagedArrangement(arrangement, modelFits),
   );
   const found: TrackInsertion[] = [];
   let at = 0;
