@@ -574,7 +574,7 @@ describe("the plan scene", () => {
     const [changed] = world();
     const geometry = changed?.geometry as InstancedBufferGeometry | undefined;
     const colors = Array.from(geometry?.getAttribute("markerColor").array ?? []);
-    const mismatch = new Color(0xe0202a).toArray();
+    const [red = 0, green = 0, blue = 0] = new Color(0xe0202a).toArray();
 
     expect({
       keptWhenUnchanged: unchanged === first,
@@ -583,9 +583,9 @@ describe("the plan scene", () => {
       showsChangedKind: colors.some(
         (_, i) =>
           i % 4 === 0 &&
-          Math.abs((colors[i] ?? 0) - mismatch[0]) < 1e-6 &&
-          Math.abs((colors[i + 1] ?? 0) - mismatch[1]) < 1e-6 &&
-          Math.abs((colors[i + 2] ?? 0) - mismatch[2]) < 1e-6,
+          Math.abs((colors[i] ?? 0) - red) < 1e-6 &&
+          Math.abs((colors[i + 1] ?? 0) - green) < 1e-6 &&
+          Math.abs((colors[i + 2] ?? 0) - blue) < 1e-6,
       ),
     }).toEqual({
       keptWhenUnchanged: true,
