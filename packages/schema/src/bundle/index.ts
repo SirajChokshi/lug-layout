@@ -1069,7 +1069,7 @@ const WheelTread = v.pipe(
     "a tread runs from below `to`",
   ),
   v.description(
-    "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands",
+    "the running surface: outboard of the flange, below its radius and above the axle's, the widest straight run of the wheel's outer bands, or the meeting runs tied for that width",
   ),
 );
 const WheelFlange = v.pipe(

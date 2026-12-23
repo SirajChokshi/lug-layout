@@ -19,7 +19,7 @@ pub struct Roundness {
     pub coarse_turn_cosine: f64,
 }
 
-use brick_solid::coaxial::{across, PrintedVertices};
+use brick_solid::coaxial::{across, merged_bands, PrintedVertices, ReadBand};
 pub use brick_solid::coaxial::{step_json, RollingSurface};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -429,7 +429,7 @@ pub fn read_printed_rolling(
             .map(|(row, _)| row),
     );
     let mut surfaces = Vec::new();
-    for band in merged(read) {
+    for band in merged_bands(read) {
         match band.surface(&printed) {
             Some(surface) => surfaces.push(surface),
             None => unread.push(UnreadRow {
@@ -1586,92 +1586,4 @@ impl<'a> Strip<'a> {
             }
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ReadBand {
-    axis: usize,
-    at: [i32; 2],
-    lo: f64,
-    hi: f64,
-    radii: [i32; 2],
-    raw_radii: [f64; 2],
-}
-
-impl ReadBand {
-    fn continues_into(&self, next: &ReadBand) -> bool {
-        if self.axis != next.axis
-            || self.at != next.at
-            || self.hi.to_bits() != next.lo.to_bits()
-            || self.radii[1] != next.radii[0]
-            || [self, next]
-                .iter()
-                .any(|band| band.raw_radii.iter().any(|&r| sixteenths_of(r).is_none()))
-        {
-            return false;
-        }
-        let both_cylinders = self.radii[0] == self.radii[1] && next.radii[0] == next.radii[1];
-        if both_cylinders {
-            return true;
-        }
-        match [self.lo, self.hi, next.hi].map(sixteenths_of) {
-            [Some(t0), Some(t1), Some(t2)] => {
-                let [r0, r1, r2] = [self.radii[0], self.radii[1], next.radii[1]].map(i64::from);
-                let [t0, t1, t2] = [t0, t1, t2].map(i64::from);
-                (r1 - r0) * (t2 - t1) == (r2 - r1) * (t1 - t0)
-            }
-            _ => false,
-        }
-    }
-
-    fn surface(&self, printed: &PrintedVertices) -> Option<RollingSurface> {
-        let identified = self.raw_radii.iter().all(|&r| sixteenths_of(r).is_some());
-        let cylinder = self.radii[0] == self.radii[1] && identified;
-        let exact_ends = sixteenths_of(self.lo).is_some() && sixteenths_of(self.hi).is_some();
-        if identified && (cylinder || exact_ends) {
-            let from = end_sixteenths(self.lo, cylinder, f64::ceil)?;
-            let to = end_sixteenths(self.hi, cylinder, f64::floor)?;
-            return (from < to)
-                .then(|| RollingSurface::grid(self.axis, self.at, from, to, self.radii));
-        }
-        let [from, r0] = printed.ring(self.axis, self.at, self.lo, self.raw_radii[0])?;
-        let [to, r1] = printed.ring(self.axis, self.at, self.hi, self.raw_radii[1])?;
-        (from < to).then_some(RollingSurface {
-            axis: self.axis,
-            at: self.at,
-            from,
-            to,
-            radii: [r0, r1],
-        })
-    }
-}
-
-fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i32> {
-    sixteenths_of(end)
-        .or_else(|| cylinder.then(|| inward(end * f64::from(SIXTEENTHS_PER_LDU)) as i32))
-}
-
-fn merged(mut bands: Vec<ReadBand>) -> Vec<ReadBand> {
-    bands.sort_by(|a, b| {
-        (a.axis, a.at)
-            .cmp(&(b.axis, b.at))
-            .then(a.lo.total_cmp(&b.lo))
-            .then(a.radii.cmp(&b.radii))
-            .then(a.hi.total_cmp(&b.hi))
-    });
-    bands.dedup_by(|b, a| {
-        a.axis == b.axis && a.at == b.at && a.lo == b.lo && a.hi == b.hi && a.radii == b.radii
-    });
-    let mut out: Vec<ReadBand> = Vec::new();
-    for band in bands {
-        match out.iter_mut().rev().find(|open| open.continues_into(&band)) {
-            Some(open) => {
-                open.hi = band.hi;
-                open.radii[1] = band.radii[1];
-                open.raw_radii[1] = band.raw_radii[1];
-            }
-            None => out.push(band),
-        }
-    }
-    out
 }

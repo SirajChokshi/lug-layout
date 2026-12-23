@@ -210,6 +210,7 @@ fn custom_wheel() -> String {
         ..Band::along(2, at(60.0, 0.0, 0.0), 0.0, 10.0, [10.0, 10.0])
     };
     let off_grid_radius = Band::along(1, at(-60.0, 0.0, 60.0), -8.0, 0.0, [10.01, 10.01]);
+    let nested_off_grid_radius = Band::along(1, at(-60.0, 0.0, 60.0), -8.0, 0.0, [6.01, 6.01]);
     let off_grid_centre = Band::along(1, at(60.01, 0.0, -60.0), -8.0, 0.0, [10.0, 10.0]);
     let off_grid_end = Band::along(1, at(60.0, 0.0, 60.0), -10.003, 0.0, [10.0, 10.0]);
     let off_grid_cone_end = Band::along(1, at(-100.0, 0.0, 60.0), -10.003, 0.0, [10.0, 12.0]);
@@ -310,6 +311,7 @@ fn custom_wheel() -> String {
         turned,
         octagon,
         off_grid_radius,
+        nested_off_grid_radius,
         off_grid_centre,
         off_grid_end,
         off_grid_cone_end,
@@ -431,6 +433,16 @@ fn a_custom_part_drawn_from_plain_quads_reads_its_bands_and_reports_the_rest() {
                 from: 0.into(),
                 to: printed(20006, 125),
                 radii: [192.into(), 160.into()],
+            },
+            RollingSurface {
+                axis: 1,
+                at: [-960, -960],
+                from: 0.into(),
+                to: 128.into(),
+                radii: [
+                    printed_root(2_257_506_510_368, 244_140_625),
+                    printed_root(2_257_506_510_368, 244_140_625),
+                ],
             },
             RollingSurface {
                 axis: 1,

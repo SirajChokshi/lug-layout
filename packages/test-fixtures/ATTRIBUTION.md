@@ -482,7 +482,6 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/8/stud8.dat` | Stud Duplo Tube (Fast-Draw) | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud8a.dat` | Stud Duplo Tube without Base Edge (Fast-Draw) | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud9.dat` | Stud Open with Small Hole (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
-| `p/8/studel.dat` | Stud with Electric Contact (Fast-Draw) | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/9-16edge.dat` | Circle 0.5625 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2end.dat` | Technic Axle Hole Reduced End Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2ho10.dat` | Technic Axle Hole Reduced Tooth Surface | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -670,7 +669,6 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/stud8.dat` | Stud Duplo Tube | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud8a.dat` | Stud Duplo Tube without Base Edge | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud9.dat` | Stud Open with Small Holes | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
-| `p/studel.dat` | Stud with Electric Contact | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-16x16.dat` | Stud Group 16 x 16 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x2.dat` | Stud Group 1 x 2 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x3.dat` | Stud Group 1 x 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2377,6 +2375,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-9v-motor-car.mpd` | `my-s-2895s01.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/s/2895s01.dat: renamed as the builder's own copy; 2010-07-05 [PTadmin] Official Update 2010-02; 2024-03-23 [OrionP] Updated ring primitives; 2024-03-24 [OrionP] Official Update 2024-02; 2025-09-27 [OrionP] Changed winding to CCW; 2025-09-29 [OrionP] Official Update 2025-09 |
 | `packages/import/test-data/my-9v-motor-car.mpd` | `my-2893.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2893.dat: renamed as the builder's own copy; 2010-12-31 [PTadmin] Official Update 2010-03; 2025-09-27 [OrionP] Changed winding to CCW; 2025-09-29 [OrionP] Official Update 2025-09 |
 | `packages/import/test-data/my-9v-motor-car.mpd` | `my-2894.dat` | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 [lug-layout] Modified from LDraw parts/2894.dat: renamed as the builder's own copy; 2010-12-31 [PTadmin] Official Update 2010-03 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `studel.dat` | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt | 1997-09-29 [PTadmin] Official Update 1997-15; 2002-04-04 [sbliss] Modified for BFC compliance; 2002-04-25 [PTadmin] Official Update 2002-02; 2003-02-02 [cwdee] Changed contact colour to 494; 2003-08-01 [PTadmin] Official Update 2003-02; 2007-06-24 [PTadmin] Header formatted for Contributor Agreement; 2008-07-01 [PTadmin] Official Update 2008-01; 2012-02-16 [Philo] Changed to CCW; 2012-03-30 [PTadmin] Official Update 2012-01; 2013-04-01 [MagFors] Removed t-junction; 2013-07-21 [PTadmin] Official Update 2013-01; 2024-01-19 [Holly-Wood] Complete re-write, original by remco1974; 2024-01-29 [OrionP] Official Update 2024-01 |
+| `packages/import/test-data/my-9v-motor-car.mpd` | `8/studel.dat` | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt | 2013-12-23 [PTadmin] Official Update 2013-02 |
 | `packages/import/test-data/my-articulated-turntable-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2521,6 +2521,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
+| `packages/test-fixtures/compiler-wire/wheelset-rides-rounded.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
 
 ## Excuse cases

@@ -63,11 +63,14 @@ pub struct Cluster {
 }
 
 fn outer_radius(surface: &RollingSurface) -> &BandStep {
-    surface.radii[0].max(&surface.radii[1])
+    (&surface.radii[0]).max(&surface.radii[1])
 }
 
 fn round_band(surface: &RollingSurface) -> bool {
-    surface.radii.iter().all(|radius| *radius > BandStep::from(0))
+    surface
+        .radii
+        .iter()
+        .all(|radius| radius.rational().sign() == Ordering::Greater)
 }
 
 pub fn on_spindle(spindle: &Spindle, surface: &RollingSurface) -> bool {
@@ -543,24 +546,129 @@ pub fn step_json(step: &BandStep) -> serde_json::Value {
     }
 }
 
+fn grid_of(value: f64) -> Option<i32> {
+    sixteenths(value).and_then(|steps| i32::try_from(steps).ok())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReadBand {
+    pub axis: usize,
+    pub at: [i32; 2],
+    pub lo: f64,
+    pub hi: f64,
+    pub radii: [i32; 2],
+    pub raw_radii: [f64; 2],
+}
+
+impl ReadBand {
+    fn off_grid_radii(&self) -> [f64; 2] {
+        self.raw_radii.map(|radius| {
+            if grid_of(radius).is_some() {
+                0.0
+            } else {
+                radius
+            }
+        })
+    }
+
+    fn continues_into(&self, next: &ReadBand) -> bool {
+        if self.axis != next.axis
+            || self.at != next.at
+            || self.hi.to_bits() != next.lo.to_bits()
+            || self.radii[1] != next.radii[0]
+            || [self, next]
+                .iter()
+                .any(|band| band.raw_radii.iter().any(|&r| grid_of(r).is_none()))
+        {
+            return false;
+        }
+        let both_cylinders = self.radii[0] == self.radii[1] && next.radii[0] == next.radii[1];
+        if both_cylinders {
+            return true;
+        }
+        match [self.lo, self.hi, next.hi].map(grid_of) {
+            [Some(t0), Some(t1), Some(t2)] => {
+                let [r0, r1, r2] = [self.radii[0], self.radii[1], next.radii[1]].map(i64::from);
+                let [t0, t1, t2] = [t0, t1, t2].map(i64::from);
+                (r1 - r0) * (t2 - t1) == (r2 - r1) * (t1 - t0)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn surface(&self, printed: &PrintedVertices) -> Option<RollingSurface> {
+        let identified = self.raw_radii.iter().all(|&r| grid_of(r).is_some());
+        let cylinder = self.radii[0] == self.radii[1] && identified;
+        let exact_ends = grid_of(self.lo).is_some() && grid_of(self.hi).is_some();
+        if identified && (cylinder || exact_ends) {
+            let from = end_sixteenths(self.lo, cylinder, f64::ceil)?;
+            let to = end_sixteenths(self.hi, cylinder, f64::floor)?;
+            return (from < to)
+                .then(|| RollingSurface::grid(self.axis, self.at, from, to, self.radii));
+        }
+        let [from, r0] = printed.ring(self.axis, self.at, self.lo, self.raw_radii[0])?;
+        let [to, r1] = printed.ring(self.axis, self.at, self.hi, self.raw_radii[1])?;
+        (from < to).then_some(RollingSurface {
+            axis: self.axis,
+            at: self.at,
+            from,
+            to,
+            radii: [r0, r1],
+        })
+    }
+}
+
+fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i32> {
+    grid_of(end).or_else(|| cylinder.then(|| inward(end * f64::from(SIXTEENTHS_PER_LDU)) as i32))
+}
+
+pub fn merged_bands(mut bands: Vec<ReadBand>) -> Vec<ReadBand> {
+    bands.sort_by(|a, b| {
+        (a.axis, a.at)
+            .cmp(&(b.axis, b.at))
+            .then(a.lo.total_cmp(&b.lo))
+            .then(a.radii.cmp(&b.radii))
+            .then(a.hi.total_cmp(&b.hi))
+            .then(a.off_grid_radii()[0].total_cmp(&b.off_grid_radii()[0]))
+            .then(a.off_grid_radii()[1].total_cmp(&b.off_grid_radii()[1]))
+    });
+    bands.dedup_by(|b, a| {
+        a.axis == b.axis
+            && a.at == b.at
+            && a.lo == b.lo
+            && a.hi == b.hi
+            && a.radii == b.radii
+            && a.off_grid_radii() == b.off_grid_radii()
+    });
+    let mut out: Vec<ReadBand> = Vec::new();
+    for band in bands {
+        match out.iter_mut().rev().find(|open| open.continues_into(&band)) {
+            Some(open) => {
+                open.hi = band.hi;
+                open.radii[1] = band.radii[1];
+                open.raw_radii[1] = band.raw_radii[1];
+            }
+            None => out.push(band),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_part_with_rolling_bands_on_two_lines_is_no_spindle() {
-        let band = |at: [i32; 2], radius: i32| RollingSurface {
-            axis: 0,
-            at,
-            from: 0,
-            to: 96,
-            radii: [radius, radius],
-        };
+        let band = |at: [i32; 2], radius: i32| RollingSurface::grid(0, at, 0, 96, [radius, radius]);
         let main = band([0, 0], 336);
 
-        assert!(spindle(0, &[main, band([0, 0], 160)]).is_some());
-        assert_eq!(spindle(0, &[main, band([400, 0], 80)]), spindle(0, &[main]));
-        assert_eq!(spindle(0, &[main, band([400, 0], 336)]), None);
+        assert!(spindle(0, &[main.clone(), band([0, 0], 160)]).is_some());
+        assert_eq!(
+            spindle(0, &[main.clone(), band([400, 0], 80)]),
+            spindle(0, std::slice::from_ref(&main))
+        );
+        assert_eq!(spindle(0, &[main.clone(), band([400, 0], 336)]), None);
         assert_eq!(
             spindle(
                 0,
@@ -578,28 +686,22 @@ mod tests {
 
     #[test]
     fn bands_a_sixteenth_apart_along_one_line_form_no_cluster() {
-        let axle = RollingSurface {
-            axis: 0,
-            at: [0, 0],
-            from: -704,
-            to: 704,
-            radii: [40, 40],
-        };
-        let wheel = RollingSurface {
-            axis: 0,
-            at: [0, 0],
-            from: 0,
-            to: 128,
-            radii: [336, 336],
-        };
+        let axle = RollingSurface::grid(0, [0, 0], -704, 704, [40, 40]);
+        let wheel = RollingSurface::grid(0, [0, 0], 0, 128, [336, 336]);
         let placed = |x: f64| Affine {
             m: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         };
         let clusters_at = |x: f64| {
             let (a, w) = (placed(0.0), placed(x));
             let spindles = [
-                (spindle(0, &[axle]).unwrap(), &[axle][..]),
-                (spindle(1, &[wheel]).unwrap(), &[wheel][..]),
+                (
+                    spindle(0, std::slice::from_ref(&axle)).unwrap(),
+                    &[axle.clone()][..],
+                ),
+                (
+                    spindle(1, std::slice::from_ref(&wheel)).unwrap(),
+                    &[wheel.clone()][..],
+                ),
             ];
             clusters(&spindles, &[&a, &w]).len()
         };
