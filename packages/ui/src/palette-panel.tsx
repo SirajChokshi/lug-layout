@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { focusLayout } from "./use-editor-input.ts";
 import {
   CATEGORY_LABEL,
   PALETTE_TABS,
@@ -1107,8 +1108,8 @@ export const PalettePanel = memo(function PalettePanel({
         break;
       }
       case "Escape":
-        if (query === "") event.currentTarget.blur();
         setQuery("");
+        focusLayout();
         break;
       default:
         return;
@@ -1143,7 +1144,10 @@ export const PalettePanel = memo(function PalettePanel({
                   className="palette-search-clear"
                   aria-label="Clear the search"
                   title="Clear the search (Esc)"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    focusLayout();
+                  }}
                 >
                   ×
                 </button>

@@ -38,6 +38,38 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
   );
 });
 
+test("clearing the library search hands keyboard focus back to the layout, so the next P switches the view instead of typing into the search", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.locator(".palette-search");
+  const plan = page.getByRole("button", { name: "2D plan" });
+  const planShown = async (): Promise<boolean> =>
+    (await plan.getAttribute("aria-pressed")) === "true";
+  const cleared = async (clear: () => Promise<void>) => {
+    await search.click();
+    await page.keyboard.type("brick");
+    await expect(search).toHaveValue("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("p");
+    await expect.poll(planShown).toBe(!before);
+    return {
+      value: await search.inputValue(),
+      focused: await search.evaluate((input) => document.activeElement === input),
+    };
+  };
+  const afterEscape = await cleared(() => page.keyboard.press("Escape"));
+  const afterClearButton = await cleared(() =>
+    page.getByRole("button", { name: "Clear the search" }).click(),
+  );
+  expect({ afterEscape, afterClearButton }).toEqual({
+    afterEscape: { value: "", focused: false },
+    afterClearButton: { value: "", focused: false },
+  });
+});
+
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({
   page,
 }) => {
