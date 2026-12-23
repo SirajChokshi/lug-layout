@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorMode, IEditor } from "../edit/editor.ts";
+import { noteToolOf } from "../notes/note-tool.ts";
 import { EDITOR } from "../tokens.ts";
 
 export interface IPaletteDrag {
@@ -11,6 +12,7 @@ export interface IPaletteDrag {
 interface DragSession {
   readonly item: string;
   readonly activeBefore: string | null;
+  readonly modeBefore: EditorMode;
   readonly heldMark: number;
 }
 
@@ -36,14 +38,28 @@ export class PaletteDrag implements IPaletteDrag {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "snapshot" | "subscribe" | "chooseItem" | "heldMark" | "restoreHeld" | "pointerMove" | "click"
+      | "snapshot"
+      | "subscribe"
+      | "onWorldClosed"
+      | "chooseItem"
+      | "heldMark"
+      | "restoreHeld"
+      | "setMeasuring"
+      | "setTableTool"
+      | "setNoteTool"
+      | "pointerMove"
+      | "click"
     >,
-  ) {}
+  ) {
+    editor.onWorldClosed(() => this.abandon());
+  }
 
   start(item: string): void {
+    const { activeItem, mode } = this.editor.snapshot();
     this.session = {
       item,
-      activeBefore: this.editor.snapshot().activeItem,
+      activeBefore: activeItem,
+      modeBefore: mode,
       heldMark: this.editor.heldMark(),
     };
     this.editor.chooseItem(item);
@@ -90,6 +106,19 @@ export class PaletteDrag implements IPaletteDrag {
   private place(drop: Drop): void {
     this.editor.pointerMove(drop.ndcX, drop.ndcY);
     this.editor.click(drop.ndcX, drop.ndcY, drop.eventTimeMs);
+  }
+
+  private abandon(): void {
+    const dragged = this.session ?? this.held?.session ?? null;
+    this.session = null;
+    this.held?.stop();
+    this.held = null;
+    if (dragged === null) return;
+    const note = noteToolOf(dragged.modeBefore);
+    if (note !== null) this.editor.setNoteTool(note);
+    else if (dragged.modeBefore === "measure") this.editor.setMeasuring(true);
+    else if (dragged.modeBefore === "table") this.editor.setTableTool(true);
+    else this.restore(dragged);
   }
 
   private restore(finished: DragSession): void {
