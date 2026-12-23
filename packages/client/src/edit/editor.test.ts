@@ -45608,7 +45608,8 @@ for (const seed of ROAD_PARITY_SEEDS) {
     async () => {
       const recorded = await recordedRun("road", seed);
       const span = recorded.span ?? 0;
-      const { editor, backend, frame } = await startImportingEditor();
+      const { editor, backend, frame, container } = await startImportingEditor();
+      container.get(TABLE_GROUND).holdEmpty([]);
       const rand = parityRandom(seed);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const userL = await importUserFile(
