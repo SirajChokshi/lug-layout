@@ -3544,7 +3544,8 @@ function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>)
       `${refs[refId] ?? ""},${chunk.colorId[slot]},${chunk.x[slot]},${chunk.z[slot]},${chunk.yPlates[slot]},${chunk.rot[slot]},${chunk.layer[slot]},${groupAt(chunk, slot)},${ownerAt(chunk, slot)},${name(slot)}`,
     );
   }
-  return parts.join(";");
+  const [key, ...placements] = parts;
+  return [key, ...placements.toSorted()].join(";");
 }
 
 @injectable()

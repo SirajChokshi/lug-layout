@@ -15852,6 +15852,43 @@ function undoState(editor: IEditor) {
   };
 }
 
+it("keeps a world's undo history across a switch and a reload when several placements share a chunk out of order", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([USER_BRICK], new BundleDirectoryFetcher(), [USER_BRICK], (bound) => {
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend } = await open();
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  for (const [x, z] of [
+    [300, 300],
+    [100, 100],
+    [200, 0],
+    [0, 200],
+  ] as const) {
+    await place(HELD_BRICK, x, z);
+  }
+  editor.chooseItem(null);
+  const before = undoState(editor);
+  expect(before.poses).toHaveLength(5);
+  const first = editor.snapshot().world?.id ?? "";
+  await editor.saveWorld();
+  await editor.newWorld("Second");
+  await editor.openWorld(first);
+  const switchedBack = undoState(editor);
+  const reloaded = await open();
+  if (reloaded.editor.snapshot().world?.id !== first) await reloaded.editor.openWorld(first);
+  const afterReload = undoState(reloaded.editor);
+  reloaded.editor.undo(0);
+  const undone = undoState(reloaded.editor);
+  expect({ switchedBack, afterReload, undonePlacements: undone.poses.length }).toEqual({
+    switchedBack: before,
+    afterReload: before,
+    undonePlacements: 4,
+  });
+}, 240_000);
+
 it("keeps each world's undo and redo with that world across switching worlds and reloading the page, for a model from the builder's own file and laid track", async () => {
   const factory = new IDBFactory();
   const open = () =>
