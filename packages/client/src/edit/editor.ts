@@ -488,6 +488,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
+import { crossingRampPreview, rampPreviewTicks } from "./crossing-ramp-preview.ts";
 import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
 import {
   childKey,
@@ -1226,6 +1227,7 @@ export interface EditorDump {
   readonly roads: RoadJoinReport;
   readonly crossings: ReadonlyArray<CrossingDump>;
   readonly studs: StudTotals;
+  readonly rampPreviewParts: number;
   readonly studChecks: number;
 }
 
@@ -2286,30 +2288,9 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
-interface RampOutlines {
-  readonly crossings: ReadonlyArray<SuggestedCrossing>;
-  readonly markers: ReadonlyArray<EdgeMarker>;
-}
-
-const RAMP_OUTLINE_LDU = 4;
-const RAMP_OUTLINE_LIFT_LDU = 5;
-const RAMP_OUTLINE_HEIGHT_LDU = 2;
-
-function rampOutlineMarkers({ rect, undersideLdu }: SeatedRamp): ReadonlyArray<EdgeMarker> {
-  const minY = undersideLdu + RAMP_OUTLINE_LIFT_LDU;
-  const maxY = minY + RAMP_OUTLINE_HEIGHT_LDU;
-  const { minX, minZ, maxX, maxZ } = rect;
-  const edge = (x0: number, z0: number, x1: number, z1: number): EdgeMarker => ({
-    kind: "ramp",
-    box: { minX: x0, minY, minZ: z0, maxX: x1, maxY, maxZ: z1 },
-  });
-  return [
-    edge(minX, minZ, maxX, minZ + RAMP_OUTLINE_LDU),
-    edge(minX, maxZ - RAMP_OUTLINE_LDU, maxX, maxZ),
-    edge(minX, minZ, minX + RAMP_OUTLINE_LDU, maxZ),
-    edge(maxX - RAMP_OUTLINE_LDU, minZ, maxX, maxZ),
-  ];
-}
+const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
+const NO_RAMP_PREVIEW: ReadonlyMap<number, ChunkInstances> = new Map();
+const NO_RAMP_TICKS: ReadonlyArray<EdgeMarker> = [];
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -4208,7 +4189,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
-  private rampOutlines: RampOutlines | null = null;
+  private rampPreview: ReadonlyArray<SuggestedCrossing> | null = null;
+  private rampPreviewParts = 0;
+  private rampPreviewChunks: ReadonlyArray<number> = [];
+  private rampTicks: ReadonlyArray<EdgeMarker> = NO_RAMP_TICKS;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
@@ -12528,19 +12512,41 @@ export class Editor implements IEditor, IEditedWorld {
       this.state.showJoins && !this.playView
         ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
         : [];
-    const ramps = this.playView ? [] : this.rampMarkers();
-    this.backend.setMarkers(ramps.length === 0 ? joins : [...joins, ...ramps]);
+    this.showRampPreview();
+    const ticks = this.rampTicks;
+    this.backend.setMarkers(ticks.length === 0 ? joins : [...joins, ...ticks]);
   }
 
-  private rampMarkers(): ReadonlyArray<EdgeMarker> {
-    const crossings = this.trackWorld.crossings();
-    if (this.rampOutlines?.crossings !== crossings) {
-      this.rampOutlines = {
-        crossings,
-        markers: crossings.flatMap(({ ramps }) => ramps.flatMap(rampOutlineMarkers)),
-      };
+  private showRampPreview(): void {
+    const crossings = this.playView ? NO_CROSSINGS : this.trackWorld.crossings();
+    if (this.rampPreview === crossings) return;
+    this.rampPreview = crossings;
+    const suggested = crossings.flatMap((crossing) => crossing.ramps);
+    this.rampTicks =
+      suggested.length === 0
+        ? NO_RAMP_TICKS
+        : rampPreviewTicks(suggested, (ramp) => {
+            const part = this.catalog.parts().find((asset) => asset.id === ramp.part);
+            return ramp.y + (part?.boundsMax[1] ?? 0);
+          });
+    const ramps = suggested;
+    const preview =
+      ramps.length === 0
+        ? NO_RAMP_PREVIEW
+        : crossingRampPreview(ramps, {
+            parts: this.catalog.parts(),
+            colors: this.catalog.colors(),
+            rampPart: (part) => this.trackWorld.crossingRampPart(part),
+          });
+    for (const key of this.rampPreviewChunks) {
+      if (!preview.has(key)) this.backend.deleteChunk(key);
     }
-    return this.rampOutlines.markers;
+    this.rampPreviewChunks = [...preview.keys()];
+    this.rampPreviewParts = 0;
+    for (const [key, chunk] of preview) {
+      this.backend.setChunk(key, chunk);
+      this.rampPreviewParts += chunk.count;
+    }
   }
 
   private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
@@ -18320,6 +18326,7 @@ export class Editor implements IEditor, IEditedWorld {
         })),
       })),
       studs: this.placed.studTotals(),
+      rampPreviewParts: this.rampPreviewParts,
       studChecks: this.studChecks.size,
     };
   }
