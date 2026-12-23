@@ -176,7 +176,7 @@ describe("play commands", () => {
   it.each<[string, PlaySnapshot, ReadonlyArray<PlayCommandId>]>([
     ["idle", play({ status: "idle" }), ["play"]],
     ["loading the train", play({ status: "loading" }), []],
-    ["running, stopped", play({}), ["play", "throttle-up", "throttle-down"]],
+    ["running, stopped", play({}), ["play", "throttle-up", "throttle-down", "stop-train"]],
     [
       "running forward",
       play({ targetLduPerS: 200, speedLduPerS: 150 }),
