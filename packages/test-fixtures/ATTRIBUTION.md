@@ -1287,6 +1287,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4168.dat` | Train Signal Mast | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4169.dat` | Train Signal Stand | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4174735a.dat` | Sticker 2.8 x 2.8 Round Train Fan | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41749.dat` | Slope Brick Round 3 x 8 x 2 Right | Brent Jackson [bjackson] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4175.dat` | Plate 1 x 2 with Ladder | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2480,7 +2481,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/critic-gap.mpd` | `9999-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: subpart recoloured 4, side quads recoloured 14 |
 | `packages/import/test-data/critic-gap.mpd` | `9998-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: side quads listed from a different starting vertex |
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-apron-halt.ldr` | `` | Brick Railroad tests, a user's own halt module with a one-stud apron on its right edge | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-articulated-turntable-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-bakery-modular.ldr` | `` | lug-layout revival proof | (no !LICENSE line) |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-panel.dat` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { frameVariantFile } from "../edit/frame-variant.ts";
 import { framedCopyText, omrErrataOf, recordedOmrSource } from "./recorded-corrections.ts";
 import { pierFile, type PierCourse } from "../edit/pier-kit.ts";
+import { tippedVariantFile } from "../edit/tipped-variant.ts";
 import { catalogView, importListing, type ImportFacts } from "./catalog-listing.ts";
 import { libraryPartFile } from "./library-part-placer.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
@@ -118,6 +119,32 @@ describe("catalog listing of an imported file", () => {
       part: importListing(facts(text(movedTree.bytes), [["ldraw:3470", 2]])),
     }).toEqual({
       model: { kind: "variant", sourceTag: "0123456789abcdef", sourceName: "station.mpd" },
+      part: expect.objectContaining({ kind: "part", item: "ldraw:3470@2" }),
+    });
+  });
+
+  it("reads a tipped variant as a copy of the file it was tipped from, and lists a tipped variant of a bare part reference as that part", () => {
+    const source = {
+      sha256: "fedcba9876543210".repeat(4),
+      name: "my-mast.ldr",
+      bytes: new Uint8Array(),
+    };
+    const mast = tippedVariantFile(
+      source,
+      {
+        text: "0 My mast\n0 Name: my-mast.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+        customFiles: [],
+      },
+      10,
+    );
+    const tree = text(libraryPartFile(TREE, GREEN).bytes);
+    const tippedTree = tippedVariantFile(source, { text: tree, customFiles: [] }, 10);
+
+    expect({
+      model: importListing(facts(text(mast.bytes), [["ldraw:3001", 7]])),
+      part: importListing(facts(text(tippedTree.bytes), [["ldraw:3470", 2]])),
+    }).toEqual({
+      model: { kind: "variant", sourceTag: "fedcba9876543210", sourceName: "my-mast.ldr" },
       part: expect.objectContaining({ kind: "part", item: "ldraw:3470@2" }),
     });
   });
