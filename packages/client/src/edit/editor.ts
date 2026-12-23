@@ -16118,7 +16118,8 @@ export class Editor implements IEditor, IEditedWorld {
       const piece = this.pieceRef(record.track);
       if (!known || !piece) {
         const current = this.currentConsist(record);
-        this.unloadedIds.set(current, this.unloadedId("train", record));
+        const listedId = this.unloadedIds.get(record);
+        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
         unresolvedConsists.push(current);
         return;
       }
