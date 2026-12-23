@@ -40132,6 +40132,9 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     };
   };
   await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
+  expect(
+    editor.snapshot().catalog.filter((entry) => entry.label.startsWith("4515 Slope Brick")),
+  ).toEqual([]);
   const before = { placements: editor.snapshot().placements, ...crossing() };
   const placed = await editor.placeCrossingRamps(0, 0);
   const after = { placements: editor.snapshot().placements, ...crossing() };

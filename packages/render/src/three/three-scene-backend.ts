@@ -2241,8 +2241,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const page = storage.write(chunk, this.linearColors, this.colorLookSlot, this.studBases);
     this.uploadStudBases();
     this.placeChunk(key, page);
-    this.plan.setPartPage(key, page);
-    if (key === CROSSING_RAMP_PREVIEW_CHUNK) record.group.visible = this.overlaysShown;
+    if (key === CROSSING_RAMP_PREVIEW_CHUNK) {
+      record.group.visible = this.overlaysShown;
+      this.plan.setPartPage(key, this.overlaysShown ? page : null);
+    } else this.plan.setPartPage(key, page);
   }
 
   private addChunkRecord(key: number, chunk: ChunkInstances): ChunkRecord {
@@ -3035,7 +3037,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.overlaysShown = shown;
     this.overlayRoot.visible = shown;
     const preview = this.chunks.get(CROSSING_RAMP_PREVIEW_CHUNK);
-    if (preview) preview.group.visible = shown;
+    if (preview) {
+      preview.group.visible = shown;
+      this.plan.setPartPage(CROSSING_RAMP_PREVIEW_CHUNK, shown ? preview.page : null);
+    }
     this.plan.showOverlays(shown);
     this.configureGround();
     this.showStageExtent();

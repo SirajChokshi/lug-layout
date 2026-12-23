@@ -3968,7 +3968,7 @@ export class Editor implements IEditor, IEditedWorld {
   private metRoads: MetRoads | null = null;
   private rampPreview: RampPreview | null = null;
   private rampPreviewParts = 0;
-  private readonly rampRefs = new Map<string, number | null>();
+  private readonly rampRefs = new Map<string, string>();
   private readonly rampLoads = new Set<string>();
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -5892,6 +5892,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async rampRef(part: string): Promise<number | null> {
+    const item = await this.rampItem(part, "quiet");
+    return item === null ? null : this.catalog.itemRefId(item);
+  }
+
+  private async rampItem(part: string, notice: ModelImportNotice): Promise<string | null> {
     const facts = this.trackWorld.crossingRampPart(part);
     if (!facts) return null;
     const name = this.catalog.colors().nameOfCode(facts.colorCode) ?? String(facts.colorCode);
@@ -5899,10 +5904,10 @@ export class Editor implements IEditor, IEditedWorld {
       { id: part.replace(/^ldraw:/u, ""), title: facts.title },
       { code: facts.colorCode, name, rgb: "" },
     );
-    const added = await this.session.addModelFile(file, "quiet");
+    const added = await this.session.addModelFile(file, notice);
     if (added.kind === "refused") return null;
     await (this.studsLanding.get(added.item) ?? Promise.resolve());
-    return this.catalog.itemRefId(added.item);
+    return added.item;
   }
 
   private pushUnsupported(): void {
@@ -11113,10 +11118,15 @@ export class Editor implements IEditor, IEditedWorld {
   private loadRamp(part: string): void {
     if (this.rampLoads.has(part)) return;
     this.rampLoads.add(part);
-    void this.rampRef(part).then((refId) => {
-      this.rampRefs.set(part, refId);
+    const settled = (item: string | null): void => {
+      if (item === null) {
+        this.rampLoads.delete(part);
+        return;
+      }
+      this.rampRefs.set(part, item);
       this.showMarkers();
-    });
+    };
+    this.rampItem(part, "offer").then(settled, () => settled(null));
   }
 
   private showRampPreview(): void {
@@ -11126,23 +11136,19 @@ export class Editor implements IEditor, IEditedWorld {
     const members: GhostMember[] = [];
     for (const { ramps } of crossings) {
       for (const ramp of ramps) {
-        if (!this.rampRefs.has(ramp.part)) {
+        const item = this.rampRefs.get(ramp.part);
+        const refId = item === undefined ? null : this.catalog.itemRefId(item);
+        if (refId === null) {
+          if (item !== undefined) {
+            this.rampRefs.delete(ramp.part);
+            this.rampLoads.delete(ramp.part);
+          }
           this.loadRamp(ramp.part);
           continue;
         }
-        const refId = this.rampRefs.get(ramp.part) ?? null;
-        const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
-        const pose = refId !== null && placeable ? rampPose(placeable, refId, ramp) : null;
-        if (!placeable || !pose) continue;
-        const layered = this.asNewPlacement(pose);
-        const check: ModelCheck = {
-          models: [{ model: null, placeable, pose: layered, component: 0 }],
-          exempt: NO_MODELS,
-          placedRoads: this.placedRoads,
-          trackSkip: NO_TRACK_SKIP,
-          riding: NO_RIDING_TRAINS,
-        };
-        if (this.modelRefusal(check, [layered]) === null) members.push({ placeable, pose });
+        const placeable = this.catalog.placeables()[refId];
+        const pose = placeable ? rampPose(placeable, refId, ramp) : null;
+        if (placeable && pose) members.push({ placeable, pose });
       }
     }
     this.rampPreview = { crossings, loaded: this.rampRefs.size };
