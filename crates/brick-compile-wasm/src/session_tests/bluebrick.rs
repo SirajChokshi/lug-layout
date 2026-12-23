@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use brick_compile::bluebrick::{
+use crate::bluebrick::{
     read_bbm, AreaCell, BlueBrickError, BlueBrickMap, Brick, BrickLayer, BrickRef, CellPoint,
     Color, ConnectionRef, DecimalText, DistanceUnit, Font, Group, IdHolder, IndexLabels, ItemId,
     Layer, LayerContent, MapDate, Point, ReadIssue, RulerEnd, RulerLayer, RulerShape,

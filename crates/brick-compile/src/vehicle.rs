@@ -338,9 +338,8 @@ impl std::fmt::Display for VehicleError {
                 write!(f, "vehicle geometry: {}", describe_malformed(findings))
             }
             VehicleError::Compile(error) => write!(f, "vehicle geometry: {error}"),
-            VehicleError::NoStudRing => write!(
-                f,
-                "vehicle geometry: the stud primitives draw no closed round ring to read rolling surfaces by"
+            VehicleError::NoStudRing => f.write_str(
+                "vehicle geometry: the stud primitives draw no closed round ring to read rolling surfaces by",
             ),
             VehicleError::UnseparatedWheels { part } => write!(
                 f,
@@ -359,26 +358,20 @@ impl std::fmt::Display for VehicleError {
                 f,
                 "a bogie in it carries {bodies} bodies, but a bogie turns under at most two"
             ),
-            VehicleError::BodyOnBody => write!(
-                f,
-                "a body in it turns on a pivot of another body rather than on a bogie"
-            ),
-            VehicleError::SharedBogieInside => write!(
-                f,
-                "two bodies in it share a bogie that turns inside one body's span rather than at its end"
+            VehicleError::BodyOnBody => {
+                f.write_str("a body in it turns on a pivot of another body rather than on a bogie")
+            }
+            VehicleError::SharedBogieInside => f.write_str(
+                "two bodies in it share a bogie that turns inside one body's span rather than at its end",
             ),
             VehicleError::CouplerAtJoint { part } => write!(
                 f,
                 "a vehicle in it has a coupler, {part}, at the end where it turns on a bogie it shares"
             ),
-            VehicleError::OffTheRails(clearance) => write!(
+            VehicleError::OffTheRails(c) => write!(
                 f,
                 "on the tightest {} curve (radius {:.0} LDU) a wheelset in it {:.1} LDU from the middle of its guides would sit {:.1} LDU off the rails, but its flanges hold only {:.1} LDU",
-                clearance.rail_part,
-                clearance.radius,
-                clearance.along,
-                clearance.offset,
-                clearance.reach
+                c.rail_part, c.radius, c.along, c.offset, c.reach
             ),
             VehicleError::RunningGearCannotCarry { supports } => write!(
                 f,
@@ -1119,6 +1112,45 @@ fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
 
 fn stands_over(upper: &Bounds, lower: &Bounds) -> bool {
     plan_overlap_area(upper, lower) > 0.0 && lower[0][UP] < upper[0][UP]
+}
+
+fn rests_on(part: &Bounds, under: &Bounds) -> bool {
+    part[0][UP] == under[1][UP]
+        && PLAN_AXES
+            .iter()
+            .all(|&axis| overlap_along(part, under, axis) > 0.0)
+}
+
+fn take_resting(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds: &[Bounds]) {
+    loop {
+        let before = loose.len();
+        loose.retain(|group| {
+            let carrier = vehicles
+                .iter()
+                .enumerate()
+                .filter(|(_, members)| {
+                    group
+                        .iter()
+                        .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])))
+                })
+                .map(|(v, members)| {
+                    let area =
+                        plan_overlap_area(&enclosing(group, bounds), &enclosing(members, bounds));
+                    (v, area)
+                })
+                .reduce(|best, next| if next.1 > best.1 { next } else { best });
+            match carrier {
+                Some((v, _)) => {
+                    vehicles[v].extend(group);
+                    false
+                }
+                None => true,
+            }
+        });
+        if loose.len() == before {
+            return;
+        }
+    }
 }
 
 fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
@@ -2152,13 +2184,14 @@ fn running<L: Library>(
     }
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
+    let mut loose = Vec::new();
     for seed in 0..instances.len() {
         if seen[seed] {
             continue;
         }
         let members = component(seed, &neighbours, |_| true, &mut seen);
         match (rolls(&members, &surfaces, &bounds), standing_groups) {
-            (None, _) | (Some(false), StandingGroups::ListMembers) => {}
+            (None, _) | (Some(false), StandingGroups::ListMembers) => loose.push(members),
             (Some(true), _) => vehicles.push(members),
             (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
                 for group in joined_assemblies(
@@ -2167,11 +2200,20 @@ fn running<L: Library>(
                 ) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
                         vehicles.push(group);
+                    } else {
+                        loose.push(group);
                     }
                 }
             }
         }
     }
+    let couplers = coupler_instances(instances, faces);
+    loose.retain(|group| {
+        !group
+            .iter()
+            .any(|&i| couplers.contains(&i) || !lines[i].is_empty())
+    });
+    take_resting(&mut vehicles, &mut loose, &bounds);
     for members in &mut vehicles {
         members.sort_unstable();
     }
@@ -2283,7 +2325,7 @@ pub fn detect_vehicles<L: Library>(
     surfaces: &[&PartSurface],
     gear: RunningGear,
     known: KnownParts,
-) -> Result<Vec<Vehicle>, VehicleError> {
+) -> Result<(Vec<Vehicle>, Option<String>), VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
     let running = running(
         &mut geometry,
@@ -2292,12 +2334,121 @@ pub fn detect_vehicles<L: Library>(
         StandingGroups::SplitBySurfaces(surfaces),
     )?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
+    let mut issues: Vec<String> = Vec::new();
+    let mut refused: Option<VehicleError> = None;
+    let mut carried = vec![false; instances.len()];
     for members in &running.vehicles {
-        let analysed = analyse(&mut geometry, instances, faces, &running, members)
-            .map_err(|reason| explained(reason, instances, faces, &running, members))?;
-        vehicles.extend(analysed);
+        match analyse(&mut geometry, instances, faces, &running, members) {
+            Ok(analysed) => {
+                for vehicle in &analysed {
+                    for &i in vehicle
+                        .body
+                        .iter()
+                        .chain(vehicle.bogies.iter().flat_map(|b| &b.instances))
+                    {
+                        carried[i] = true;
+                    }
+                }
+                vehicles.extend(analysed);
+            }
+            Err(reason) if refuses_running_gear(&reason) => {
+                for &i in members {
+                    carried[i] = true;
+                }
+                let reason = explained(reason, instances, faces, &running, members);
+                issues.push(format!("a car in it won't run on the rails: {reason}"));
+                refused.get_or_insert(reason);
+            }
+            Err(reason) => return Err(reason),
+        }
     }
-    Ok(vehicles)
+    if vehicles.is_empty() {
+        if let Some(first) = refused {
+            return Err(first);
+        }
+        return Ok((vehicles, None));
+    }
+    issues.extend(lost_parts(instances, faces, &running, &carried));
+    let issue = (!issues.is_empty()).then(|| issues.join("; "));
+    Ok((vehicles, issue))
+}
+
+fn lost_parts(
+    instances: &[ModelInstance],
+    faces: &[&[PartFace]],
+    running: &Running,
+    carried: &[bool],
+) -> Vec<String> {
+    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    let mut neighbours = vec![Vec::new(); instances.len()];
+    for i in 0..instances.len() {
+        for j in (i + 1)..instances.len() {
+            if parts_join(&instances[i], face(i), &instances[j], face(j)) {
+                neighbours[i].push(j);
+                neighbours[j].push(i);
+            }
+        }
+    }
+    let cars: Vec<(Bounds, Option<f64>)> = running
+        .vehicles
+        .iter()
+        .map(|members| {
+            let rails = members
+                .iter()
+                .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
+                .reduce(f64::min);
+            (enclosing(members, &running.bounds), rails)
+        })
+        .collect();
+    let mut issues = Vec::new();
+    let mut seen = carried.to_vec();
+    for seed in 0..instances.len() {
+        if seen[seed] {
+            continue;
+        }
+        let group = component(seed, &neighbours, |_| true, &mut seen);
+        let group_box = enclosing(&group, &running.bounds);
+        if !cars.iter().any(|(car, rails)| {
+            boxes_meet(&group_box, car) && rails.is_none_or(|rails| group_box[0][UP] > rails)
+        }) {
+            continue;
+        }
+        let couplers: Vec<usize> = group
+            .iter()
+            .copied()
+            .filter(|&i| couples(&instances[i], &placed_faces(&instances[i], face(i))))
+            .collect();
+        if couplers.is_empty() {
+            let mut names: Vec<&str> = group.iter().map(|&i| instances[i].part.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            issues.push(format!(
+                "{} left off the car: {}",
+                counted(group.len(), "part", "parts"),
+                names.join(", ")
+            ));
+        }
+        issues.extend(couplers.into_iter().map(|i| {
+            let named = near_miss(instances, faces, running, &[i]).map_or_else(
+                || format!("{} is not joined to the car it belongs on", instances[i].part),
+                |miss| {
+                    format!(
+                        "{} sits {} LDU across and {} LDU along its joint from {}, so the two don't join",
+                        miss.part,
+                        trimmed_ldu(miss.across),
+                        trimmed_ldu(miss.along),
+                        miss.other
+                    )
+                },
+            );
+            format!("a coupler in it is lost: {named}")
+        }));
+    }
+    issues
+}
+
+fn boxes_meet(a: &Bounds, b: &Bounds) -> bool {
+    (0..3).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 
 struct Truck {
@@ -2364,7 +2515,15 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
             (from - offset).max(offset - to).max(0.0)
         })
         .reduce(f64::min)?;
-    (across + along > 0.0).then_some((across, along))
+    let bore = |face: &PartFace| {
+        face.sections
+            .iter()
+            .map(|section| section.size)
+            .fold(0.0, f64::max)
+    };
+    let near =
+        across <= bore(male) + bore(female) && along <= face_reach(male) + face_reach(female);
+    (across + along > 0.0 && near).then_some((across, along))
 }
 
 fn near_miss(
@@ -3325,7 +3484,7 @@ mod tests {
                 gear,
                 KnownParts::default()
             ),
-            Ok(Vec::new())
+            Ok((Vec::new(), None))
         );
         assert_eq!(
             detect_vehicles(

@@ -1,3 +1,4 @@
+pub mod bluebrick;
 mod clock;
 mod connectors;
 mod faces;

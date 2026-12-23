@@ -554,7 +554,12 @@ async function verifyCommand(): Promise<void> {
       lock.files,
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
-    ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
+    ...(await verifyOmrErrata(
+      await readOmrErrata(omrErrataPath),
+      palette.models,
+      modelRoots,
+      (await readOmrLibrary()).files,
+    )),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
@@ -1584,6 +1589,7 @@ async function bundleCommand(): Promise<void> {
     {
       pin: await readOmrLibrary(),
       palette: palette.models,
+      errata: (await readOmrErrata(omrErrataPath)).errata,
       ...(await readSetCatalog(catalog, catalogRoot)),
     },
     catalogSources(catalog, ["sets"]),

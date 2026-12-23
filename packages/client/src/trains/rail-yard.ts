@@ -34,6 +34,7 @@ import type { PlayTrack } from "../edit/track-drawing.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import {
   consistVehicles,
+  standingVehicle,
   standingRemainder,
   type ConsistVehicle,
   type StandingRemainder,
@@ -1195,7 +1196,19 @@ export class RailYard implements IRailYard {
       const remainders: StandingRemainder[] = [];
       for (const [member, { model, reversed }] of members.entries()) {
         const gear = this.gearOf(model);
-        const own = consistVehicles(model.model, model.name, reversed, rails.railPart, gear);
+        const standing =
+          gear.length === 0
+            ? standingVehicle(
+                model.model,
+                model.name,
+                reversed,
+                rails.railPart,
+                model.gear.instanceBoxes,
+              )
+            : null;
+        const own = standing
+          ? [standing]
+          : consistVehicles(model.model, model.name, reversed, rails.railPart, gear);
         const first = vehicles.length;
         for (const vehicle of own) {
           vehicles.push(vehicle);

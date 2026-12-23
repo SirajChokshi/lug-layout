@@ -127,6 +127,7 @@ export interface PlacementView extends PlacementModeView {
   readonly mode: string;
   readonly hover: PlacementHoverInput | null;
   readonly heldVehicleIssue?: string | null;
+  readonly heldVehicleRuns?: boolean;
   readonly ghostSettled: boolean;
   readonly gesture: PlacementGestureView | null;
   readonly fillDraft: FillView | null;
@@ -832,7 +833,16 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
     lines.push(line("plan", heldPlanText(plan)));
   }
   const vehicleIssue = view.heldVehicleIssue ?? null;
-  if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
+  if (vehicleIssue !== null) {
+    lines.push(
+      line(
+        "rails",
+        view.heldVehicleRuns
+          ? `Runs on the rails, but ${vehicleIssue}`
+          : `Won't run on the rails: ${vehicleIssue}`,
+      ),
+    );
+  }
   if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));

@@ -1595,6 +1595,26 @@
       }
     },
     {
+      "model": "10170-1",
+      "file": "10170-1.mpd",
+      "sha256": "7a6cebbae04e8d36798c71401e0239e732243420930626eb110ff17c054bf929",
+      "line": 138,
+      "from": "1 16 -103.75 -42.5 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 16 -102 -43 0 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 138,
+          "text": "1 16 -103.75 -42.5 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT"
+        },
+        "seat": {
+          "line": 139,
+          "text": "1 16 -70 -47 0 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing 73092 (line 138) is drawn off the clip of its holder 2920 (line 139), so the casing doesn't join the holder and the car loses its coupler. The casing moves onto the holder's measured seat."
+      }
+    },
+    {
       "model": "10013-1",
       "file": "10013-1.mpd",
       "sha256": "1aaac96c6ed21aa482cde43aa1213e95f0026cc39910b81d9e1bf51549756e45",

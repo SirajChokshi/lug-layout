@@ -1,0 +1,10 @@
+0 LDCad shadow info for "Axle Steel  5 x 112 LDU with Conical Ends"
+
+0 Author: Brick Railroad project additions
+0 !LICENSE CC BY-SA 4.0, see LICENSE.md
+
+0 !HISTORY 2026-12-23 {Brick Railroad} Measured from kulits/ldraw-parts@c70360d1 geometry
+
+0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 84] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=-47 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=47 0 0] [ori=0 1 0 -1 0 0 0 0 1]

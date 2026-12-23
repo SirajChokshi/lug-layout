@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use brick_compile::bluebrick::relay::RelayQuery;
+use crate::bluebrick::relay::RelayQuery;
 use brick_compile::kept_joints::KeptJoints;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::colors::{parse_hex_rgb, ColourTable, ColourValue};

@@ -451,13 +451,26 @@ export async function verifyOmrErrata(
   errata: OmrErrata,
   models: ReadonlyArray<PaletteModel>,
   roots: ModelRoots,
+  library: Readonly<Record<string, { readonly sha256: string }>> = {},
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const erratum of errata.errata) {
     const at = `${erratum.model} line ${erratum.line}`;
-    const model = models.find((m) => m.name === erratum.model && m.origin === "omr");
+    const libraryPin = library[erratum.file];
+    const model =
+      models.find((m) => m.name === erratum.model && m.origin === "omr") ??
+      (libraryPin === undefined
+        ? undefined
+        : ({
+            name: erratum.model,
+            file: erratum.file,
+            origin: "omr",
+            sha256: libraryPin.sha256,
+          } as PaletteModel));
     if (!model) {
-      problems.push(`erratum for ${at}: no OMR model ${erratum.model} in the palette`);
+      problems.push(
+        `erratum for ${at}: no OMR model ${erratum.model} in the palette or the OMR library`,
+      );
       continue;
     }
     if (model.file !== erratum.file || model.sha256 !== erratum.sha256) {
@@ -466,7 +479,11 @@ export async function verifyOmrErrata(
       );
       continue;
     }
-    const bytes = await readFile(modelPath(model, roots)).catch(() => undefined);
+    const bytes =
+      (await readFile(modelPath(model, roots)).catch(() => undefined)) ??
+      (libraryPin === undefined
+        ? undefined
+        : await readFile(join(roots.omr, "..", "omr-library", model.file)).catch(() => undefined));
     if (!bytes) {
       problems.push(`erratum for ${at}: ${model.file} is missing`);
       continue;

@@ -985,6 +985,7 @@ export interface NotRunningModelView {
   readonly label: string;
   readonly reason: string;
   readonly placed: number;
+  readonly runs?: boolean;
 }
 
 export interface ReplaceOfferView {
@@ -1115,6 +1116,7 @@ export interface EditorSnapshot
   readonly trains: ReadonlyArray<RailTrainView>;
   readonly notRunning: ReadonlyArray<NotRunningModelView>;
   readonly heldVehicleIssue: string | null;
+  readonly heldVehicleRuns?: boolean;
   readonly rulers: number;
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
@@ -3635,6 +3637,7 @@ export class Editor implements IEditor, IEditedWorld {
     trains: [],
     notRunning: [],
     heldVehicleIssue: null,
+    heldVehicleRuns: false,
     rulers: 0,
     rulerDraft: false,
     hoveredTable: null,
@@ -6169,6 +6172,9 @@ export class Editor implements IEditor, IEditedWorld {
         file: file.name,
         item: added.item,
         ...(vehicleIssue === null ? {} : { vehicleIssue }),
+        ...(imported && vehicleIssue !== null && this.catalog.playModel(imported)
+          ? { vehicleRuns: true }
+          : {}),
       } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
@@ -6188,6 +6194,10 @@ export class Editor implements IEditor, IEditedWorld {
       ...(noReplace === undefined ? {} : { noReplace }),
       ...(realSetUnread === undefined ? {} : { realSetUnread }),
       ...(vehicleIssue === null ? {} : { vehicleIssue }),
+      ...(vehicleIssue !== null &&
+      (ours?.report?.vehicleRuns || (imported && this.catalog.playModel(imported)))
+        ? { vehicleRuns: true }
+        : {}),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
     return {
@@ -7160,6 +7170,7 @@ export class Editor implements IEditor, IEditedWorld {
       activeItem: placeable?.id ?? null,
       pendingItem: null,
       heldVehicleIssue: placeable ? this.catalog.vehicleIssue(placeable) : null,
+      heldVehicleRuns: placeable ? this.catalog.playModel(placeable) !== null : false,
       hover: this.hoverView(),
       snap,
       ghostRot: this.placeRot,
@@ -11390,7 +11401,7 @@ export class Editor implements IEditor, IEditedWorld {
     const train = { pose };
     for (const { refId, reversed } of consistMembers(pose)) {
       const placeable = this.placeableAt(refId);
-      const model = this.catalog.playModel(placeable);
+      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
       if (!model) return null;
       this.requestMeshes(placeable);
       members.push({ model, reversed, train });
@@ -11527,20 +11538,35 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private notRunningAtConsists = -1;
+
   private notRunningModels(): ReadonlyArray<NotRunningModelView> {
-    if (this.notRunningAt === this.placed.version) return this.state.notRunning;
+    if (
+      this.notRunningAt === this.placed.version &&
+      this.notRunningAtConsists === this.consists.size
+    )
+      return this.state.notRunning;
     this.notRunningAt = this.placed.version;
+    this.notRunningAtConsists = this.consists.size;
     const byItem = new Map<string, NotRunningModelView>();
-    for (const { placeable } of this.placed.models()) {
+    const note = (placeable: Placeable): void => {
       const reason = this.catalog.vehicleIssue(placeable);
-      if (reason === null) continue;
+      if (reason === null) return;
       const known = byItem.get(placeable.id);
       byItem.set(placeable.id, {
         item: placeable.id,
         label: placeable.label,
         reason,
         placed: (known?.placed ?? 0) + 1,
+        ...(this.catalog.playModel(placeable) ? { runs: true } : {}),
       });
+    };
+    for (const { placeable } of this.placed.models()) note(placeable);
+    for (const handle of this.consists.consists()) {
+      for (const refId of vehicleRefs(handle.pose)) {
+        const placeable = this.placeableAt(refId);
+        if (this.catalog.standingModel(placeable)) note(placeable);
+      }
     }
     return [...byItem.values()];
   }
@@ -17006,7 +17032,7 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     const placeable = this.catalog.placeables()[target.refId];
-    if (placeable && !this.catalog.playModel(placeable)) {
+    if (placeable && !this.catalog.playModel(placeable) && !this.catalog.standingModel(placeable)) {
       issues.push({ path, message: `${placeable.label} has no running gear to stand on rails` });
     }
     return target;

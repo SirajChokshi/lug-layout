@@ -5,6 +5,8 @@ import {
   OMR_SETS_FORMAT,
   type BundleSource,
   type CrosswalkSourcePin,
+  type ModelErratum,
+  type OmrErratum,
   type OmrLibraryPin,
   type OmrSetsFile,
   type PaletteModel,
@@ -33,6 +35,7 @@ export interface OmrSetsInputs {
   readonly palette: ReadonlyArray<PaletteModel>;
   readonly setsCsv: string;
   readonly themesCsv: string;
+  readonly errata?: ReadonlyArray<OmrErratum>;
 }
 
 export interface DerivedOmrSets {
@@ -139,7 +142,7 @@ export function omrLibraryProblems(
 }
 
 export function deriveOmrSets(
-  { pin, palette, setsCsv, themesCsv }: OmrSetsInputs,
+  { pin, palette, setsCsv, themesCsv, errata = [] }: OmrSetsInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): DerivedOmrSets {
   const themes = themeTable(themesCsv);
@@ -195,6 +198,22 @@ export function deriveOmrSets(
         sha256: offered.map((model) => model.sha256),
         bytes: offered.map((model) => model.bytes),
         set: offered.map(setOf),
+        ...(errata.some((erratum) => offered.some((model) => model.sha256 === erratum.sha256))
+          ? {
+              errata: offered.map((model): ModelErratum[] =>
+                errata
+                  .filter(
+                    (erratum) => erratum.sha256 === model.sha256 && erratum.file === model.file,
+                  )
+                  .map(({ line, from, to, evidence }) => ({
+                    line,
+                    from,
+                    to,
+                    summary: evidence.summary,
+                  })),
+              ),
+            }
+          : {}),
       },
     },
     report: {

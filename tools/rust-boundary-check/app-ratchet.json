@@ -1,19 +1,8 @@
 {
   "appLines": {
-    "brick-compile": 14756
+    "brick-compile": 12711
   },
   "frozen": [
-    "crates/brick-compile/src/bluebrick/document.rs",
-    "crates/brick-compile/src/bluebrick/element.rs",
-    "crates/brick-compile/src/bluebrick/format.rs",
-    "crates/brick-compile/src/bluebrick/groups.rs",
-    "crates/brick-compile/src/bluebrick/layers.rs",
-    "crates/brick-compile/src/bluebrick/mod.rs",
-    "crates/brick-compile/src/bluebrick/node.rs",
-    "crates/brick-compile/src/bluebrick/reader.rs",
-    "crates/brick-compile/src/bluebrick/references.rs",
-    "crates/brick-compile/src/bluebrick/relay.rs",
-    "crates/brick-compile/src/bluebrick/values.rs",
     "crates/brick-compile/src/closed_sides.rs",
     "crates/brick-compile/src/end_faces.rs",
     "crates/brick-compile/src/end_rails.rs",

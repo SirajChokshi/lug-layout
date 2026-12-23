@@ -1808,6 +1808,7 @@ export const OmrSetsFile = v.pipe(
       sha256: v.array(Sha256Hex),
       bytes: v.array(v.pipe(Count, v.minValue(1))),
       set: v.array(Count),
+      errata: v.optional(v.array(v.array(ModelErratum))),
     }),
   }),
   v.check(({ themes, sets, models }) => {
@@ -1815,7 +1816,7 @@ export const OmrSetsFile = v.pipe(
     const modelCount = models.file.length;
     return (
       [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
-      [models.variant, models.sha256, models.bytes, models.set].every(
+      [models.variant, models.sha256, models.bytes, models.set, models.errata ?? models.file].every(
         (c) => c.length === modelCount,
       ) &&
       sets.theme.every((theme) => theme < themes.length) &&

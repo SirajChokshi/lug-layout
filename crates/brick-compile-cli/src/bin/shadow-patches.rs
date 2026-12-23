@@ -35,6 +35,7 @@ const MEASURED_POSITION: &str = "measuredPosition";
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const OPEN_SLOTS: &str = "openSlots";
 const CORNER_POCKETS: &str = "cornerPockets";
+const AXLE_BANDS: &str = "axleBands";
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -61,6 +62,7 @@ enum Feature {
     DrawnReceptors,
     OpenSlots,
     CornerPockets,
+    AxleBands,
 }
 
 type Extractor<'a> = ConnectorExtractor<'a, LazyLibrary, LazyLibrary>;
@@ -196,6 +198,7 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                 DRAWN_RECEPTORS => Feature::DrawnReceptors,
                 OPEN_SLOTS => Feature::OpenSlots,
                 CORNER_POCKETS => Feature::CornerPockets,
+                AXLE_BANDS => Feature::AxleBands,
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -787,6 +790,85 @@ fn caps_round_trip(
         ));
     }
     Ok(())
+}
+
+fn measure_axle_bands(
+    library: &LazyLibrary,
+    entry: &Entry,
+    text: &str,
+) -> Result<Vec<Value>, String> {
+    let path = patch_path(&entry.part);
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut bands = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with(SNAP_PREFIX)) {
+        let parsed = parse_metas(line)
+            .into_iter()
+            .next()
+            .ok_or(format!("{path}: {line} doesn't parse"))?
+            .map_err(|e| format!("{path}: {e:?}"))?;
+        let Meta::Snap(connector) = parsed.meta else {
+            return Err(format!("{path}: {line} isn't a snap"));
+        };
+        let Shape::Cylinder {
+            sections, center, ..
+        } = &connector.shape
+        else {
+            return Err(format!("{path}: {line} isn't a SNAP_CYL"));
+        };
+        let [section] = sections.as_slice() else {
+            return Err(format!("{path}: an axle band has one section"));
+        };
+        let radius = section.radius;
+        let m = &connector.placement.m;
+        let origin = [m[3], m[7], m[11]];
+        let local_y = [m[1], m[5], m[9]];
+        let along = (0..3)
+            .find(|&k| identifies(local_y[k].abs() - 1.0))
+            .ok_or(format!("{path}: {line}'s axis isn't axis-aligned"))?;
+        let inward = local_y[along];
+        let (from, to) = if *center {
+            (-section.length / 2.0, section.length / 2.0)
+        } else {
+            (0.0, section.length)
+        };
+        let walls: Vec<&Triangle> = flattened
+            .triangles
+            .iter()
+            .filter(|t| {
+                t.points.iter().all(|q| {
+                    let radial = (0..3)
+                        .filter(|&k| k != along)
+                        .map(|k| (q[k] - origin[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    let deep = (q[along] - origin[along]) * inward;
+                    identifies(radial - radius)
+                        && deep >= from - IDENTIFY_LDU
+                        && deep <= to + IDENTIFY_LDU
+                })
+            })
+            .collect();
+        let depths: Vec<f64> = walls
+            .iter()
+            .flat_map(|t| t.points.iter().map(|q| (q[along] - origin[along]) * inward))
+            .collect();
+        let covers = depths.iter().any(|&d| identifies(d - from))
+            && depths.iter().any(|&d| identifies(d - to));
+        if walls.is_empty() || !covers {
+            return Err(format!("{path}: {line} isn't a drawn axle band"));
+        }
+        bands.push(json!({
+            "snap": line,
+            "radius": number(radius),
+            "length": number(section.length),
+        }));
+    }
+    if bands.is_empty() {
+        return Err(format!("{path}: no axle bands"));
+    }
+    Ok(bands)
 }
 
 fn measure_open_slots(
@@ -2106,6 +2188,19 @@ fn run() -> Result<bool, String> {
                     json!({
                         "title": title(&library, &patch_path(&entry.part))?,
                         "slots": slots,
+                    }),
+                    None,
+                ));
+            }
+            Feature::AxleBands => {
+                let text = fs::read_to_string(patches_root.join(patch_path(&entry.part)))
+                    .map_err(|e| format!("{}: {e}", entry.part))?;
+                let bands = measure_axle_bands(&library, entry, &text)?;
+                texts.insert(patch_path(&entry.part), text);
+                measured_rows.push((
+                    json!({
+                        "title": title(&library, &patch_path(&entry.part))?,
+                        "bands": bands,
                     }),
                     None,
                 ));

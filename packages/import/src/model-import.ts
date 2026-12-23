@@ -241,6 +241,7 @@ export interface ImportReport {
   readonly bakeRounds: number;
   readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
+  readonly vehicleRuns?: boolean;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
   readonly bakeShardsFromCache: number;
@@ -876,6 +877,9 @@ export class ModelImportEngine {
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
+        ...(baked.bake?.vehicleIssue != null && (baked.bake.vehicles?.length ?? 0) > 0
+          ? { vehicleRuns: true }
+          : {}),
         bakeHelpersFailed: baked.helpersFailed,
         bakeShards: baked.shards,
         bakeShardsFromCache: baked.shardsFromCache,

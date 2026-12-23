@@ -33,7 +33,6 @@ dependencies = [
  "brick-studio",
  "miniz_oxide",
  "num-bigint",
- "quick-xml",
  "rustc-hash",
  "schemars",
  "serde",
@@ -45,6 +44,7 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-compile-wasm",
  "brick-connect",
  "brick-extract",
  "brick-layout",
@@ -70,6 +70,8 @@ dependencies = [
  "brick-solid",
  "brick-studio",
  "brick-tablegen",
+ "quick-xml",
+ "rustc-hash",
  "serde",
  "serde_json",
  "wasmparser",

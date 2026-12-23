@@ -67,7 +67,8 @@ function sameNameText({ numbered }: ModelImportView): string {
 
 function vehicleIssueText({ report }: ModelImportView): string {
   const issue = report?.vehicleIssue ?? null;
-  return issue === null ? "" : `. It won't run on the rails: ${issue}`;
+  if (issue === null) return "";
+  return report?.vehicleRuns ? `. On the rails, ${issue}` : `. It won't run on the rails: ${issue}`;
 }
 
 function realSetUnreadText({ realSetUnread }: ModelImportView): string {

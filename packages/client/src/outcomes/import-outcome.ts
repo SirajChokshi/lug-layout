@@ -139,12 +139,14 @@ export type ImportedFileResult =
       readonly noReplace?: NoReplaceView;
       readonly realSetUnread?: RealSetUnread;
       readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
     }
   | {
       readonly kind: "already";
       readonly file: string;
       readonly item: string;
       readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
     }
   | {
       readonly kind: "refused";
@@ -261,7 +263,9 @@ export function importOutcome(
           outcome.because({
             code: REASON.vehicleWontRun,
             subjects: [file],
-            detail: result.vehicleIssue,
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
           });
         }
         break;
@@ -271,7 +275,9 @@ export function importOutcome(
           outcome.because({
             code: REASON.vehicleWontRun,
             subjects: [file],
-            detail: result.vehicleIssue,
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
           });
         }
         break;

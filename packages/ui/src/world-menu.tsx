@@ -255,7 +255,9 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
       {snapshot.notRunning.map((model) => (
         <p key={model.item} className="world-warning" data-not-running={model.item}>
           {model.label}
-          {model.placed > 1 ? ` ×${model.placed}` : ""} won&apos;t run on the rails: {model.reason}
+          {model.placed > 1 ? ` ×${model.placed}` : ""}
+          {model.runs ? " runs on the rails, but " : " won't run on the rails: "}
+          {model.reason}
         </p>
       ))}
       {storageWarnings.map((warning) => (

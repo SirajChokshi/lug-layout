@@ -21,6 +21,12 @@ const MAIN_LOG_TRAIN: &str =
 const MAIN_CONTAINER_AND_TANK_WAGONS: &str =
     include_str!("../../../packages/import/test-data/my-unseated-container-and-tank-wagons.ldr");
 
+const MY_COACH_MAGNET_OFF: &str =
+    include_str!("../../../packages/import/test-data/my-coach-magnet-off.ldr");
+
+const MY_WAGONS_SECOND_BOGIE_BARE: &str =
+    include_str!("../../../packages/import/test-data/my-wagons-second-bogie-bare.ldr");
+
 const MY_WAGON_IN_A_CRANE_YARD: &str =
     include_str!("../../../packages/import/test-data/my-wagon-in-a-crane-yard.ldr");
 
@@ -59,16 +65,20 @@ const PART_HEADER: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
 0 BFC CERTIFY CCW
 ";
 
-const AXLE: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [slide=true] [pos=-44 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+const AXLE: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=10 -25 10]
+0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=-10 -25 -10]
 1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+1 16 10 -25 10 1 0 0 0 1 0 0 0 1 stud.dat
+1 16 -10 -25 -10 1 0 0 0 1 0 0 0 1 stud.dat
 ";
 
-const FLANGED_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+const FLANGED_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
 1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 ";
 
-const PLAIN_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+const PLAIN_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
 1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
@@ -431,7 +441,7 @@ fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_ge
 
     assert_eq!(
         refusal,
-        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length: 2878c01.dat sits 20 LDU across and 20 LDU along its joint from 2920.dat, so the two don't join"
+        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length"
     );
 }
 
@@ -653,7 +663,9 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
         .iter()
         .all(|contact| contact.rail_top_y > 46.0 - 29.0));
     match pipeline.vehicles(&off_its_axle) {
-        Err(VehiclesError::Detection(VehicleError::TooFewGuides { guides: 1 })) => {}
+        Err(VehiclesError::Detection(
+            VehicleError::TooFewGuides { guides: 1 } | VehicleError::Misjoined { .. },
+        )) => {}
         read => assert!(read
             .expect("a wheel off its axle is no new error")
             .iter()
@@ -793,28 +805,15 @@ fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_bet
         "1 7 -260 -71 4 1 0 0 0 1 0 0 0 1 3680c01.dat",
         "1 7 -256 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat",
     ] {
-        match refusal(&MY_ARTICULATED_TRAIN.replace(seated, shifted)) {
-            VehicleError::Misjoined { reason, miss } => {
-                assert_eq!(
-                    *reason,
-                    VehicleError::TooFewGuides { guides: 1 },
-                    "{shifted}"
-                );
-                assert_eq!(
-                    (
-                        miss.part.as_str(),
-                        miss.other.as_str(),
-                        miss.across,
-                        miss.along
-                    ),
-                    ("3680c01.dat", "4093b.dat", 4.0, 0.0),
-                    "{shifted}"
-                );
-            }
-            other => {
-                panic!("{shifted} should be refused naming its offset, but reads as {other:?}")
-            }
-        }
+        let (vehicles, issue) =
+            Pipeline::new().reported(&MY_ARTICULATED_TRAIN.replace(seated, shifted));
+        assert!(!vehicles.is_empty(), "{shifted}: the seated cars still run");
+        let issue = issue.unwrap_or_default();
+        assert!(
+            issue
+                .contains("3680c01.dat sits 4 LDU across and 0 LDU along its joint from 4093b.dat"),
+            "{shifted}: {issue}"
+        );
     }
 }
 
@@ -886,22 +885,16 @@ fn a_refusal_names_the_running_gear_miss_that_blocks_it_not_a_smaller_miss_in_a_
         "0 FILE my-loaded-articulated-train.mpd\n{}1 4 0.416 0 0 1 0 0 0 1 0 0 0 1 my-turntable-load.ldr\n0 FILE my-turntable-load.ldr\n0 My turntable load\n1 4 -0.406 -87 0 1 0 0 0 1 0 0 0 1 3680c01.dat\n",
         MY_ARTICULATED_TRAIN.replace(seated, a_plate_low)
     );
-    match Pipeline::new().identified_vehicles(&loaded) {
-        Err(VehiclesError::Detection(VehicleError::Misjoined { miss, .. })) => {
-            assert_eq!(
-                (
-                    miss.part.as_str(),
-                    miss.other.as_str(),
-                    miss.across,
-                    miss.along.abs()
-                ),
-                ("3680c01.dat", "4093b.dat", 0.0, 1.0)
-            );
-        }
-        other => {
-            panic!("the lowered truck should be refused, naming its miss, but reads as {other:?}")
-        }
-    }
+    let (vehicles, issue) = Pipeline::new().reported(&loaded);
+    assert!(!vehicles.is_empty(), "the seated cars still run");
+    let issue = issue.unwrap_or_default();
+    assert!(
+        issue.contains("3680c01.dat sits 0 LDU across and 1 LDU along its joint from 4093b.dat")
+            || issue.contains(
+                "3680c01.dat sits 0 LDU across and -1 LDU along its joint from 4093b.dat"
+            ),
+        "the lowered truck should be named with its miss, but reads as {issue}"
+    );
 }
 
 #[test]
@@ -1234,4 +1227,65 @@ fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_l
     for (a, b) in [(1, 0), (1, 2), (2, 5), (2, 6)] {
         keeps_the_joint(MY_FIGURE, a, b);
     }
+}
+
+#[test]
+fn a_lost_coupler_and_a_refused_car_are_reported_while_the_other_cars_run() {
+    let pipeline = Pipeline::new();
+    let (coach, coach_issue) = pipeline.reported(MY_COACH_MAGNET_OFF);
+    assert_eq!(coach.len(), 1);
+    assert_eq!(
+        coach_issue.as_deref(),
+        Some("a coupler in it is lost: 73092.dat is not joined to the car it belongs on")
+    );
+
+    let (wagons, wagons_issue) = pipeline.reported(MY_WAGONS_SECOND_BOGIE_BARE);
+    assert_eq!(wagons.len(), 1, "the seated car still runs");
+    assert_eq!(
+        wagons_issue.as_deref(),
+        Some(
+            "a car in it won't run on the rails: a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length"
+        )
+    );
+
+    let (yard, yard_issue) = pipeline.reported(MY_WAGON_IN_A_CRANE_YARD);
+    assert_eq!(yard.len(), 1);
+    assert_eq!(yard_issue, None);
+}
+
+#[test]
+fn the_well_car_carries_the_containers_resting_in_its_wells_once_its_magnet_is_seated() {
+    let pipeline = Pipeline::new();
+    let authored = omr("10170-1.mpd");
+    let (as_authored, authored_issue) = pipeline.reported(&authored);
+    assert_eq!(as_authored.len(), 2);
+    let authored_issue = authored_issue.unwrap_or_default();
+    assert_eq!(
+        authored_issue
+            .matches("a coupler in it is lost: 2920.dat sits 2.062 LDU across and 0 LDU along its joint from 73092.dat, so the two don't join")
+            .count(),
+        2,
+        "{authored_issue}"
+    );
+    assert!(
+        !authored_issue.contains("left off the car"),
+        "{authored_issue}"
+    );
+
+    let seated = authored.replace(
+        "1 16 -103.75 -42.5 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT",
+        "1 16 -102 -43 0 0 0 1 0 1 0 -1 0 0 73092.DAT",
+    );
+    let (vehicles, issue) = pipeline.reported(&seated);
+    assert_eq!(issue, None);
+    let drawn = pipeline.identified_model(&seated).instances.len();
+    let carried: usize = vehicles
+        .iter()
+        .map(|vehicle| instances_of(vehicle).len())
+        .sum();
+    assert_eq!(carried, drawn);
+    assert_eq!(
+        vehicles.iter().map(couplings).collect::<Vec<_>>(),
+        vec![[false, true], [true, false]]
+    );
 }

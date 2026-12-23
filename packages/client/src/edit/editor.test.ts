@@ -2204,6 +2204,113 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   expect(labels()).toEqual([whole]);
 }, 240_000);
 
+it("opens a world saved with a coupled car that no longer runs, naming that car and keeping it as a model", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  await chosen(editor, wagons);
+  editor.rotate(0, 1);
+  backend.aim(-550, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([`${LOCOMOTIVE_NAME} + 1`]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const seated = archive.value.imports.find((file) => file.name === MY_WAGONS_FILE);
+  if (!seated) throw new Error("the saved world keeps the wagons' file");
+  const unseated = new Uint8Array(
+    await readFile(
+      new URL(
+        "../../../import/test-data/my-unseated-container-and-tank-wagons.ldr",
+        import.meta.url,
+      ),
+    ),
+  );
+  const unseatedSha = createHash("sha256").update(unseated).digest("hex");
+  const { imports, ...contents } = archive.value;
+  const swapped = JSON.parse(
+    JSON.stringify(contents).replaceAll(seated.sha256, unseatedSha),
+  ) as typeof contents;
+  const saved = repository.packArchive({
+    ...swapped,
+    imports: imports.map((file) =>
+      file.sha256 === seated.sha256 ? { ...file, sha256: unseatedSha, bytes: unseated } : file,
+    ),
+  });
+  const reopened = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(new InThreadSim());
+    },
+  );
+  expect(await reopened.editor.importWorld(saved)).toBe(true);
+  await vi.waitFor(
+    () =>
+      expect(
+        reopened.editor.snapshot().notRunning.map((model) => [model.label, model.reason]),
+      ).toEqual([
+        [
+          MY_WAGONS_FILE,
+          expect.stringContaining(
+            "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
+          ),
+        ],
+      ]),
+    { timeout: 60_000 },
+  );
+  expect(reopened.editor.snapshot().trains.map((train) => train.label)).toEqual([
+    `${LOCOMOTIVE_NAME} + 1`,
+  ]);
+}, 240_000);
+
+it("seats the More sets well car's magnet when its pinned file is imported", async () => {
+  const { editor, catalog } = await startConnectingEditor();
+  declareOutsideParts("10170-1.mpd", ["ldraw:3738", "ldraw:32001", "ldraw:3709b", "ldraw:6087"]);
+  const bytes = await readFile(new URL("../../../../.cache/omr/10170-1.mpd", import.meta.url));
+  const item = await importUserFile(editor, "10170-1.mpd", bytes);
+  const view = editor.snapshot().modelImport;
+  expect(view?.report?.vehicleIssue ?? null).toBeNull();
+  const placeable = catalog.placeables().find((candidate) => candidate?.id === item);
+  if (!placeable) throw new Error("10170-1 wasn't imported");
+  const vehicles = catalog.playModel(placeable)?.model.vehicles ?? [];
+  expect(
+    vehicles.map((vehicle) => [vehicle.frontCoupler !== null, vehicle.rearCoupler !== null]),
+  ).toEqual([
+    [false, true],
+    [true, false],
+  ]);
+}, 120_000);
+
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
 const MY_PUSHED_TOGETHER_TRAIN = new URL(
   "../../../import/test-data/my-pushed-together-train.mpd",

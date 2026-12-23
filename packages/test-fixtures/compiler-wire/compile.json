@@ -1722,6 +1722,48 @@
               },
               "part": "45708",
               "status": "unverified"
+            },
+            {
+              "added": "2026-12-23",
+              "feature": "axleBands",
+              "measured": {
+                "bands": [
+                  {
+                    "length": "84",
+                    "radius": "2.5",
+                    "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 84] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+                  },
+                  {
+                    "length": "10",
+                    "radius": "2.375",
+                    "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=-47 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+                  },
+                  {
+                    "length": "10",
+                    "radius": "2.375",
+                    "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=47 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+                  }
+                ],
+                "title": "~Axle Steel  5 x 112 LDU with Conical Ends"
+              },
+              "part": "70720",
+              "status": "unverified"
+            },
+            {
+              "added": "2026-12-23",
+              "feature": "axleBands",
+              "measured": {
+                "bands": [
+                  {
+                    "length": "10",
+                    "radius": "2.375",
+                    "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.375 10] [slide=true] [pos=0 0 8] [ori=1 0 0 0 0 1 0 -1 0]"
+                  }
+                ],
+                "title": "~Train Wheel with Open Centre for Wheel Bogie"
+              },
+              "part": "2879",
+              "status": "unverified"
             }
           ],
           "refusals": [
