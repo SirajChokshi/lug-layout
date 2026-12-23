@@ -291,74 +291,6 @@ pub fn attach_held<C>(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WELD: f64 = 0.05;
-
-    fn quad(corners: [Vec3; 4], start: usize) -> [Face; 2] {
-        let at = |i: usize| corners[(start + i) % 4];
-        [[at(0), at(1), at(2)], [at(0), at(2), at(3)]]
-    }
-
-    fn rectangle(x0: f64, z0: f64, x1: f64, z1: f64) -> [Face; 2] {
-        quad(
-            [[x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1]],
-            0,
-        )
-    }
-
-    const SQUARE: [Vec3; 4] = [
-        [0.0, 0.0, 0.0],
-        [40.0, 0.0, 0.0],
-        [40.0, 0.0, 20.0],
-        [0.0, 0.0, 20.0],
-    ];
-
-    #[test]
-    fn a_quad_listed_from_another_vertex_is_the_same_surface() {
-        let found = surface_match(&quad(SQUARE, 0), &quad(SQUARE, 1), WELD);
-        assert!(found.within);
-        assert!(found.max_measured < 1e-9);
-    }
-
-    #[test]
-    fn a_retessellated_region_is_the_same_surface() {
-        let middle = [20.0, 0.0, 0.0];
-        let fan = [
-            [SQUARE[0], middle, SQUARE[3]],
-            [middle, SQUARE[2], SQUARE[3]],
-            [middle, SQUARE[1], SQUARE[2]],
-        ];
-        assert!(surface_match(&quad(SQUARE, 0), &fan, WELD).within);
-    }
-
-    #[test]
-    fn a_shift_within_the_weld_matches_and_beyond_it_does_not() {
-        let near = SQUARE.map(|[x, y, z]| [x, y + 0.04, z]);
-        assert!(surface_match(&quad(SQUARE, 0), &quad(near, 0), WELD).within);
-        let far = SQUARE.map(|[x, y, z]| [x, y + 1.5, z]);
-        let shifted = surface_match(&quad(SQUARE, 0), &quad(far, 0), WELD);
-        assert!(!shifted.within);
-        assert!((shifted.max_measured - 1.5).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_hole_away_from_every_vertex_and_midpoint_is_found() {
-        let holed: Vec<Face> = [
-            rectangle(0.0, 0.0, 16.0, 20.0),
-            rectangle(24.0, 0.0, 40.0, 20.0),
-            rectangle(16.0, 0.0, 24.0, 10.0),
-            rectangle(16.0, 15.0, 24.0, 20.0),
-        ]
-        .concat();
-        let found = surface_match(&quad(SQUARE, 0), &holed, WELD);
-        assert!(!found.within);
-        assert!(found.max_measured > WELD);
-    }
-}
-
 pub const PLAN_AXES: [usize; 2] = [0, 2];
 pub const UP: usize = 1;
 
@@ -467,4 +399,72 @@ pub fn enclosing(members: &[usize], bounds: &[[Vec3; 2]]) -> [Vec3; 2] {
             ]
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WELD: f64 = 0.05;
+
+    fn quad(corners: [Vec3; 4], start: usize) -> [Face; 2] {
+        let at = |i: usize| corners[(start + i) % 4];
+        [[at(0), at(1), at(2)], [at(0), at(2), at(3)]]
+    }
+
+    fn rectangle(x0: f64, z0: f64, x1: f64, z1: f64) -> [Face; 2] {
+        quad(
+            [[x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1]],
+            0,
+        )
+    }
+
+    const SQUARE: [Vec3; 4] = [
+        [0.0, 0.0, 0.0],
+        [40.0, 0.0, 0.0],
+        [40.0, 0.0, 20.0],
+        [0.0, 0.0, 20.0],
+    ];
+
+    #[test]
+    fn a_quad_listed_from_another_vertex_is_the_same_surface() {
+        let found = surface_match(&quad(SQUARE, 0), &quad(SQUARE, 1), WELD);
+        assert!(found.within);
+        assert!(found.max_measured < 1e-9);
+    }
+
+    #[test]
+    fn a_retessellated_region_is_the_same_surface() {
+        let middle = [20.0, 0.0, 0.0];
+        let fan = [
+            [SQUARE[0], middle, SQUARE[3]],
+            [middle, SQUARE[2], SQUARE[3]],
+            [middle, SQUARE[1], SQUARE[2]],
+        ];
+        assert!(surface_match(&quad(SQUARE, 0), &fan, WELD).within);
+    }
+
+    #[test]
+    fn a_shift_within_the_weld_matches_and_beyond_it_does_not() {
+        let near = SQUARE.map(|[x, y, z]| [x, y + 0.04, z]);
+        assert!(surface_match(&quad(SQUARE, 0), &quad(near, 0), WELD).within);
+        let far = SQUARE.map(|[x, y, z]| [x, y + 1.5, z]);
+        let shifted = surface_match(&quad(SQUARE, 0), &quad(far, 0), WELD);
+        assert!(!shifted.within);
+        assert!((shifted.max_measured - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_hole_away_from_every_vertex_and_midpoint_is_found() {
+        let holed: Vec<Face> = [
+            rectangle(0.0, 0.0, 16.0, 20.0),
+            rectangle(24.0, 0.0, 40.0, 20.0),
+            rectangle(16.0, 0.0, 24.0, 10.0),
+            rectangle(16.0, 15.0, 24.0, 20.0),
+        ]
+        .concat();
+        let found = surface_match(&quad(SQUARE, 0), &holed, WELD);
+        assert!(!found.within);
+        assert!(found.max_measured > WELD);
+    }
 }
