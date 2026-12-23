@@ -132,7 +132,7 @@ import {
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -1805,6 +1805,7 @@ async function loosePart(id: string): Promise<Placeable> {
   const color = part?.producedColor;
   if (!part || color === undefined) throw new Error(`${id} has no produced colour in the bundle`);
   return partPlaceable(
+    testRoads,
     part,
     index,
     color,

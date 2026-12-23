@@ -1,4 +1,4 @@
-use brick_compile::rolling::RollingSurface;
+use brick_solid::coaxial::RollingSurface;
 
 fn line(axis: usize, at: [i32; 2], bands: &[(i32, i32, [i32; 2])]) -> Vec<RollingSurface> {
     bands

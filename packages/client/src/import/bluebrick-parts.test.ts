@@ -1,3 +1,4 @@
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import type { BlueBrickOutcome, BlueBrickPartPlacement, BlueBrickPlan } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
@@ -23,6 +24,7 @@ const IDENTITY_AT_ORIGIN = "0 0 0 1 0 0 0 1 0 0 0 1";
 async function importingCatalog() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   const importer = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
