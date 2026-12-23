@@ -84,6 +84,29 @@ fn radial(p: Vec3, axis: &BoreAxis) -> f64 {
     dot(off, off).sqrt()
 }
 
+const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
+const ROUNDINGS: f64 = 16.0;
+
+fn magnitude(v: Vec3) -> f64 {
+    v[0].abs() + v[1].abs() + v[2].abs()
+}
+
+fn barycentric_error(origin: Vec3, ray: Vec3, triangle: &Triangle, det: f64) -> f64 {
+    let [a, b, c] = triangle.points;
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let s = sub(origin, a);
+    let size = magnitude(origin) + magnitude(a) + magnitude(b) + magnitude(c);
+    let spread = magnitude(ray) * (magnitude(e1) + magnitude(e2) + magnitude(s) + size);
+    let terms = spread * (magnitude(e1) + magnitude(e2) + magnitude(s) + size);
+    let bound = ROUNDINGS * UNIT_ROUNDOFF * terms / det.abs();
+    if bound.is_finite() {
+        bound
+    } else {
+        f64::INFINITY
+    }
+}
+
 fn hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> Option<f64> {
     let [a, b, c] = triangle.points;
     let e1 = sub(b, a);
@@ -98,10 +121,10 @@ fn hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> Option<f64> {
     let q = cross(s, e1);
     let v = dot(ray, q) / det;
     let t = dot(e2, q) / det;
-    let margin = 1e-6;
-    let inside = if u > margin && v > margin && u + v < 1.0 - margin {
+    let error = barycentric_error(origin, ray, triangle, det);
+    let inside = if u > error && v > error && u + v < 1.0 - 2.0 * error {
         true
-    } else if u < -margin || v < -margin || u + v > 1.0 + margin {
+    } else if u < -error || v < -error || u + v > 1.0 + 2.0 * error {
         false
     } else {
         exact_hit(origin, ray, triangle)
@@ -1474,4 +1497,61 @@ pub fn bore_sections(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triangle(points: [Vec3; 3]) -> Triangle {
+        Triangle {
+            color: 16,
+            points,
+            double_sided: true,
+        }
+    }
+
+    #[test]
+    fn a_ray_just_outside_an_edge_misses_and_a_shared_edge_is_hit_once() {
+        let origin = [0.0, 0.0, 0.0];
+        let first = triangle([[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0]]);
+        let second = triangle([[0.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]);
+        let outside = [0.5, -1e-12, 1.0];
+        assert_eq!(hit(origin, outside, &first), None);
+        let shared = [0.5, 0.5, 1.0];
+        let hits = [&first, &second]
+            .iter()
+            .filter(|t| hit(origin, shared, t).is_some())
+            .count();
+        assert_eq!(hits, 1);
+    }
+
+    #[test]
+    fn segment_widths_are_index_gaps_on_the_ring() {
+        let indices = [0, 2, 5, 7, 10, 13];
+        let corners: Vec<Corner> = indices
+            .iter()
+            .map(|&index| {
+                let angle = 2.0 * PI * index as f64 / 16.0;
+                Corner {
+                    direction: [cos(angle), sin(angle), 0.0],
+                    index,
+                    sides: 16,
+                }
+            })
+            .collect();
+        let tessellation = Tessellation {
+            directions: corners.iter().map(|c| c.direction).collect(),
+            drawn: vec![true; corners.len()],
+            corners,
+            same: same_direction,
+        };
+        assert_eq!(
+            tessellation.widest_segment(),
+            Width {
+                steps: 3,
+                sides: 16
+            }
+        );
+    }
 }
