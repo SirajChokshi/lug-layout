@@ -26,7 +26,7 @@ import {
   SEARCH_ANSWER,
   SOLVER_FAMILIES,
 } from "../layout-kernel.ts";
-import type { PlacementBody, PlacementChoice, PlacementWindow } from "./placement-search.ts";
+import type { PlacementBody, PlacementChoice, PlacementWindow } from "./kernel-search-world.ts";
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { FOOTINGS, readHit } from "./kernel-placement-check.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";

@@ -66,7 +66,6 @@
     "packages/domain/src/connect/submodel-frames.ts": 297,
     "packages/domain/src/connect/track-end-finder.ts": 380,
     "packages/domain/src/layout/kernel-body-index.ts": 140,
-    "packages/domain/src/layout/placement-search.ts": 806,
     "packages/domain/src/layout/kernel-track-network-service.ts": 155,
     "packages/domain/src/level-crossings.ts": 952,
     "packages/domain/src/plan/placed-outline.ts": 421,
@@ -202,7 +201,6 @@
       "packages/domain/src/connect/mate-report.ts#NO_SHAPE",
       "packages/domain/src/connect/placeable-volumes.ts#FrozenVolumes",
       "packages/domain/src/connect/placement-order.ts#placementBefore",
-      "packages/domain/src/layout/placement-search.ts#placementChoice",
       "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",
       "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Y",
       "packages/domain/src/plan/plan-rules.ts#BOX_MAX_Z",
@@ -595,9 +593,7 @@
       "packages/domain/src/plan/plan-rules.ts#regionContext"
     ],
     "packages/client/src/placement/placement-query.ts": [
-      "packages/domain/src/connect/mate-report.ts#MateReport",
-      "packages/domain/src/layout/placement-search.ts#SETTLED_AT_ONCE",
-      "packages/domain/src/layout/placement-search.ts#placementChoice"
+      "packages/domain/src/connect/mate-report.ts#MateReport"
     ],
     "packages/client/src/plan/plan-producer.ts": [
       "packages/domain/src/plan/plan-rules.ts#BOX_MAX_X",

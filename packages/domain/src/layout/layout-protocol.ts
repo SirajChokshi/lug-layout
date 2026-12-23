@@ -18,7 +18,7 @@ import type { RoadSurface } from "../road-joins.ts";
 import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
-import type { BodyFacts, TableColumns } from "./placement-search.ts";
+import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
 import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
@@ -76,6 +76,8 @@ export const LAYOUT_ASK = {
   hover: 33,
   roadRefill: 34,
   holeTip: 35,
+  seam: 36,
+  roadStreetSides: 37,
 } as const;
 
 export const CONNECTOR_KIND_NAMES = ["track.end"] as const;

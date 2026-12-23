@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 30;
+export const LAYOUT_PROTOCOL = 31;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -95,7 +95,7 @@ export const SOLVER_MATE_ROW = {
   partnerAt: 11,
 } as const;
 export const SOLVER_STUD_ROW_WORDS = 5;
-export const SOLVER_ENGAGED_ROW_WORDS = 14;
+export const SOLVER_ENGAGED_ROW_WORDS = 20;
 export const SOLVER_STATUS_SHIFT = 8;
 export const SOLVER_SOURCE_MASK = 0xff;
 export const SOLVER_NO_FAMILY = -59;
@@ -465,6 +465,9 @@ export interface LayoutExports {
   readonly brr_layout_solver_restore: Call;
   readonly brr_layout_solver_revision: Call;
   readonly brr_layout_solver_votes: Call;
+  readonly brr_layout_solver_reaching: Call;
+  readonly brr_layout_solver_stranded: Call;
+  readonly brr_layout_solver_holding: Call;
   readonly brr_layout_solver_mates: Call;
   readonly brr_layout_solver_joins: Call;
   readonly brr_layout_solver_seam: Call;
@@ -494,12 +497,14 @@ export interface LayoutExports {
   readonly brr_layout_volumes_item: Call;
   readonly brr_layout_volumes_add: Call;
   readonly brr_layout_volumes_remove: Call;
+  readonly brr_layout_volumes_footprints_meet: Call;
   readonly brr_layout_volumes_clear: Call;
   readonly brr_layout_volumes_withhold: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
   readonly brr_layout_network_clear: Call;
   readonly brr_layout_network_insert: Call;
+  readonly brr_layout_network_insert_owned: Call;
   readonly brr_layout_network_remove: Call;
   readonly brr_layout_network_remove_owner: Call;
   readonly brr_layout_network_hold: Call;
@@ -619,6 +624,9 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_solver_restore",
   "brr_layout_solver_revision",
   "brr_layout_solver_votes",
+  "brr_layout_solver_reaching",
+  "brr_layout_solver_stranded",
+  "brr_layout_solver_holding",
   "brr_layout_solver_mates",
   "brr_layout_solver_joins",
   "brr_layout_solver_seam",
@@ -648,12 +656,14 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_item",
   "brr_layout_volumes_add",
   "brr_layout_volumes_remove",
+  "brr_layout_volumes_footprints_meet",
   "brr_layout_volumes_clear",
   "brr_layout_volumes_withhold",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
   "brr_layout_network_clear",
   "brr_layout_network_insert",
+  "brr_layout_network_insert_owned",
   "brr_layout_network_remove",
   "brr_layout_network_remove_owner",
   "brr_layout_network_hold",
@@ -793,6 +803,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_item: take("brr_layout_volumes_item"),
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
+    brr_layout_volumes_footprints_meet: take("brr_layout_volumes_footprints_meet"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
@@ -810,6 +821,9 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_solver_restore: take("brr_layout_solver_restore"),
     brr_layout_solver_revision: take("brr_layout_solver_revision"),
     brr_layout_solver_votes: take("brr_layout_solver_votes"),
+    brr_layout_solver_reaching: take("brr_layout_solver_reaching"),
+    brr_layout_solver_stranded: take("brr_layout_solver_stranded"),
+    brr_layout_solver_holding: take("brr_layout_solver_holding"),
     brr_layout_solver_mates: take("brr_layout_solver_mates"),
     brr_layout_solver_joins: take("brr_layout_solver_joins"),
     brr_layout_solver_seam: take("brr_layout_solver_seam"),
@@ -832,6 +846,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_support_settle: take("brr_layout_support_settle"),
     brr_layout_network_clear: take("brr_layout_network_clear"),
     brr_layout_network_insert: take("brr_layout_network_insert"),
+    brr_layout_network_insert_owned: take("brr_layout_network_insert_owned"),
     brr_layout_network_remove: take("brr_layout_network_remove"),
     brr_layout_network_remove_owner: take("brr_layout_network_remove_owner"),
     brr_layout_network_hold: take("brr_layout_network_hold"),
@@ -2548,6 +2563,66 @@ export class LayoutKernel {
     );
   }
 
+  solverReaching(
+    handle: number,
+    part: number,
+    pose: KernelPose,
+    region: ArrayLike<number>,
+  ): number {
+    const at = this.exports.brr_layout_words(6) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    for (let k = 0; k < 6; k++) words[at + k] = region[k] ?? 0;
+    return this.solver(
+      this.exports.brr_layout_solver_reaching(
+        handle,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
+  solverStranded(
+    solver: number,
+    volumes: number,
+    rests: number,
+    removed: Int32Array,
+    removedCount: number,
+    onTable: Int32Array,
+    onTableCount: number,
+  ): number {
+    const at = this.exports.brr_layout_words(removedCount * 2 + 1 + onTableCount) >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    for (let k = 0; k < removedCount; k++) {
+      words[at + k * 2] = removed[k] ?? 0;
+      words[at + k * 2 + 1] = 0;
+    }
+    words[at + removedCount * 2] = onTableCount;
+    for (let k = 0; k < onTableCount; k++) {
+      words[at + removedCount * 2 + 1 + k] = onTable[k] ?? 0;
+    }
+    return (
+      this.solver(this.exports.brr_layout_solver_stranded(solver, volumes, rests, removedCount)) - 1
+    );
+  }
+
+  solverHolding(handle: number, part: number, pose: KernelPose): number {
+    return this.solver(
+      this.exports.brr_layout_solver_holding(
+        handle,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
   solverMates(
     handle: number,
     part: number,
@@ -2918,6 +2993,10 @@ export class LayoutKernel {
     this.volumes(this.exports.brr_layout_volumes_remove(world, owner));
   }
 
+  volumesFootprintsMeet(world: number, a: number, b: number): boolean {
+    return this.volumes(this.exports.brr_layout_volumes_footprints_meet(world, a, b)) === 1;
+  }
+
   volumesClear(world: number): void {
     this.volumes(this.exports.brr_layout_volumes_clear(world));
   }
@@ -3100,6 +3179,32 @@ export class LayoutKernel {
 
   networkClear(): void {
     this.exports.brr_layout_network_clear();
+  }
+
+  networkInsertOwned(
+    owner: number,
+    piece: number,
+    instance: number,
+    frame: number,
+    yPlates: number,
+    words: Uint32Array,
+    x: number,
+    z: number,
+    rot: number,
+  ): void {
+    this.stageWords(words, words.length);
+    const status = this.exports.brr_layout_network_insert_owned(
+      owner,
+      piece,
+      instance,
+      frame,
+      yPlates,
+      words.length,
+      x,
+      z,
+      rot,
+    );
+    if (status !== 0) throw this.failure(status);
   }
 
   networkInsert(

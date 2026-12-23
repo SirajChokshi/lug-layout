@@ -2,6 +2,7 @@ import { type LayoutRequest } from "@brr/domain";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { trackToolId } from "../edit/track-edit-session.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
 import {
   editorOn,
@@ -63,6 +64,68 @@ it("restarts a failed layout worker, ends the old one, and replays the world the
   });
 }, 120_000);
 
+it("restarts a failed layout worker on a world with trains without stopping the editor", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend, container } = await editorOn(wires);
+  editor.chooseItem(trackToolId("ldraw:74746"));
+  backend.aim(-800, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= 8; step++) {
+    backend.aim(-800 + step * 200, 0);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+  await settle(wires);
+  editor.chooseItem("omr:10133-1");
+  await settle(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  editor["frameWork"](performance.now());
+  await settle(wires);
+  const trains = editor.snapshot().trains.length;
+  const first = wires[0];
+  if (!first) throw new Error("no layout worker started");
+  first.fail("the layout worker stopped answering");
+  const during: string[] = [];
+  editor["frameWork"](performance.now());
+  during.push(editor.snapshot().status);
+  backend.aim(200, 0);
+  editor.pointerMove(0, 0);
+  editor["frameWork"](performance.now());
+  during.push(editor.snapshot().status);
+  await settle(wires);
+  editor["frameWork"](performance.now());
+  await settle(wires);
+  const link = container.get(LAYOUT_LINK);
+  backend.aim(400, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor["frameWork"](performance.now());
+  await settle(wires);
+
+  expect({
+    trains: trains > 0,
+    workers: wires.length,
+    during: during.every((status) => status !== "error"),
+    status: editor.snapshot().status === "error",
+    state: engineState(container),
+    owed: link["owedReplies"],
+    trainsAfter: editor.snapshot().trains.length,
+  }).toEqual({
+    trains: true,
+    workers: 2,
+    during: true,
+    status: false,
+    state: "loaded",
+    owed: 0,
+    trainsAfter: trains,
+  });
+}, 120_000);
+
 it("reports a layout worker whose script won't load, and ignores anything that worker says later", async () => {
   const wires: Wire[] = [];
   const { editor, container } = await editorOn(wires);
@@ -71,37 +134,59 @@ it("reports a layout worker whose script won't load, and ignores anything that w
   first.fail("the layout worker stopped answering");
   const second = wires[1];
   if (!second) throw new Error("the layout worker wasn't restarted");
+  await settle(wires);
+  const restarted = engineState(container);
+  first.fail("the old layout worker stopped answering");
+  first.deliverToMain();
+  await settle(wires);
+  const kept = {
+    workers: wires.length,
+    state: engineState(container),
+    terminated: second.terminated,
+  };
   second.dropWorker = true;
-  second.fail("the layout worker's script didn't load");
+  second.fail("the layout worker stopped answering");
+  const third = wires[2];
+  if (!third) throw new Error("the layout worker wasn't restarted again");
+  third.dropWorker = true;
+  third.fail("the layout worker's script didn't load");
   await settle(wires);
   const failed = editor.snapshot();
+  first.fail("the old layout worker stopped answering");
   first.deliverToMain();
   second.deliverToMain();
+  third.deliverToMain();
   await settle(wires);
 
   expect({
+    restarted,
+    kept,
     status: failed.status,
     error: failed.error,
     state: engineState(container),
     later: editor.snapshot().status,
-    terminated: second.terminated,
+    workers: wires.length,
+    terminated: third.terminated,
   }).toEqual({
+    restarted: "loaded",
+    kept: { workers: 2, state: "loaded", terminated: 0 },
     status: "error",
     error:
       "The layout engine stopped: the layout worker's script didn't load. Reload the page to keep building.",
     state: "failed",
     later: "error",
+    workers: 3,
     terminated: 1,
   });
 }, 120_000);
 
 it("leaves a busy worker alone while nothing is owed, and restarts one that stays silent while a reply is owed", async () => {
   const wires: Wire[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const { editor, backend } = await holdingYard(wires);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settle(wires);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.advanceTimersByTime(SILENCE_MS);
   const idleWorkers = wires.length;
   const first = wires[0];
@@ -134,12 +219,19 @@ it("shows Checking where it lands after the held model moves to another cell, un
   backend.aim(200, 120);
   editor.pointerMove(0, 0);
   current.deliverToWorker();
+  const immediately = editor.snapshot().hover?.waiting ?? null;
+  await new Promise((resolve) => setTimeout(resolve, 200));
   const moving = editor.snapshot().hover?.waiting ?? null;
   current.holdMain = false;
   await settle(wires);
   const landed = editor.snapshot().hover?.waiting ?? null;
 
-  expect({ settled, moving, landed }).toEqual({ settled: null, moving: CHECKING, landed: null });
+  expect({ settled, immediately, moving, landed }).toEqual({
+    settled: null,
+    immediately: null,
+    moving: CHECKING,
+    landed: null,
+  });
 }, 120_000);
 
 it("sends one hover request for each lattice move, from the pointer handler", async () => {

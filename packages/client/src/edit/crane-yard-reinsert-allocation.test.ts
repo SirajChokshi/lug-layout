@@ -1,6 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import type { LatticePose, WorldModel } from "@brr/domain";
+import type { LatticePose, ModelConnectors, WorldModel } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
@@ -33,7 +33,7 @@ const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const TIMEOUT_MS = 60_000;
 
 interface Placing {
-  readonly model: WorldModel;
+  readonly model: WorldModel | ModelConnectors;
   readonly pose: LatticePose;
   readonly owner: number;
 }

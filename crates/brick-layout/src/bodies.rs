@@ -265,6 +265,25 @@ impl BodyWorld {
         Ok(row)
     }
 
+    pub fn footprints_meet(&self, a: i32, b: i32) -> bool {
+        let (Some(a), Some(b)) = (self.placed.get(&a), self.placed.get(&b)) else {
+            return false;
+        };
+        let extent = |placed: &Placed| {
+            let grid = self
+                .volumes
+                .volumes(placed.body.volumes)
+                .and_then(CellGrid::of)?;
+            let (x0, z0) = posed_cell(grid.min[0], grid.min[1], placed.pose);
+            let (x1, z1) = posed_cell(grid.max[0], grid.max[1], placed.pose);
+            Some([x0.min(x1), z0.min(z1), x0.max(x1), z0.max(z1)])
+        };
+        let (Some(a), Some(b)) = (extent(a), extent(b)) else {
+            return false;
+        };
+        a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+    }
+
     pub fn remove(&mut self, owner: i32) -> Result<(), BodyError> {
         self.volumes.remove(owner)?;
         if let Some(placed) = self.placed.remove(&owner) {

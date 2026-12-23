@@ -408,7 +408,7 @@ impl VolumeWorlds {
 }
 
 impl State {
-    fn volume_world(&mut self, handle: u32) -> Option<&mut BodyWorld> {
+    pub(crate) fn volume_world(&mut self, handle: u32) -> Option<&mut BodyWorld> {
         self.volumes
             .worlds
             .get_mut(handle as usize)
@@ -553,6 +553,13 @@ impl State {
         match world.remove(owner) {
             Ok(()) => 0,
             Err(error) => report(&mut self.out, error),
+        }
+    }
+
+    pub fn volumes_footprints_meet(&mut self, handle: u32, a: i32, b: i32) -> i32 {
+        match self.volume_world(handle) {
+            None => UNKNOWN_VOLUMES_WORLD,
+            Some(world) => i32::from(world.footprints_meet(a, b)),
         }
     }
 
@@ -881,6 +888,9 @@ impl State {
                 .index
                 .first_overlap(x, z, slab, 0, &mut ignore, &mut hit)
             {
+                self.out.clear();
+                self.out.push(x as u32);
+                self.out.push(z as u32);
                 return c as i32;
             }
         }

@@ -1,8 +1,8 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { measureSteady } from "@brr/config/allocation";
-import type { KernelSeam, LatticePose } from "@brr/domain";
+import type { LatticePose } from "@brr/domain";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -13,17 +13,16 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import {
-  CONNECTION_SOLVER,
   EDITOR,
+  LAYOUT_LINK,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
-  TRACK_END_FINDER,
 } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { HeldSeam } from "./held-seam.ts";
+import { HeldSeam, type HeldSeamRows } from "./held-seam.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const MODULE_LDU = 640;
@@ -62,7 +61,7 @@ interface SeamRow {
   readonly track: string;
 }
 
-function rows(seam: KernelSeam): ReadonlyArray<SeamRow> {
+function rows(seam: HeldSeamRows): ReadonlyArray<SeamRow> {
   return Array.from({ length: seam.count }, (_, k) => ({
     owner: seam.owner[k] ?? 0,
     pins: `${seam.met[k]} of ${seam.places[k]}`,
@@ -89,7 +88,7 @@ it("reads the pins that meet and the track ends that join or miss across a held 
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -131,8 +130,8 @@ it("reads the pins that meet and the track ends that join or miss across a held 
   };
   const bakery = await bodyOf(await usersFile("my-bakery-modular.ldr"));
   const search = container.get(PLACEMENT_SEARCH);
-  search.add(BAKERY, bakery.body, at(0, 0), bakery.item);
-  const seam = new HeldSeam(container.get(CONNECTION_SOLVER), container.get(TRACK_END_FINDER));
+  search.add(BAKERY, bakery.body, at(0, 0), false);
+  const seam = new HeldSeam(container.get(LAYOUT_LINK));
   const held = (model: typeof bakery, pose: LatticePose, except: number | null = null) =>
     rows(seam.read(model.body.model, pose, except));
   const pastTheEdge = () =>
@@ -143,10 +142,10 @@ it("reads the pins that meet and the track ends that join or miss across a held 
   const apron = await bodyOf(await usersFile("my-apron-halt.ldr"));
   const market = await bodyOf("omr:10190-1");
   const grocer = await bodyOf("omr:10185-1");
-  search.add(APRON_HALT, apron.body, at(0, APRON_ROW_Z), apron.item);
-  search.add(MARKET_STREET, market.body, at(MARKET_ROW_X, 0), market.item);
+  search.add(APRON_HALT, apron.body, at(0, APRON_ROW_Z), false);
+  search.add(MARKET_STREET, market.body, at(MARKET_ROW_X, 0), false);
   const axle = await bodyOf(await usersFile("my-axle-through-a-hole.ldr", AXLE_THROUGH_A_HOLE));
-  search.add(AXLE_HOLDER, axle.body, at(-MARKET_ROW_X, 0), axle.item);
+  search.add(AXLE_HOLDER, axle.body, at(-MARKET_ROW_X, 0), false);
   held(grocer, at(MARKET_ROW_X + MODULE_LDU, 0, QUARTER_TURN_BACK));
   expect({ beforeOtherModels, afterOtherModels: pastTheEdge() }).toEqual({
     beforeOtherModels: [pins(BAKERY, "0 of 2"), [], [], [], [], []],

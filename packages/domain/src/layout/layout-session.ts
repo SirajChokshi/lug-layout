@@ -6,6 +6,7 @@ import {
   SUPPORT_QUERY_WORDS,
   type KernelClearance,
   type KernelClosureStatus,
+  KernelSeam,
   type KernelProposals,
   type KernelZetaPose,
   type LayoutKernel,
@@ -32,7 +33,7 @@ import {
   type WorldBody,
   type WorldModel,
 } from "./kernel-search-world.ts";
-import type { PlacementChoice, TableColumns } from "./placement-search.ts";
+import type { PlacementChoice, TableColumns } from "./kernel-search-world.ts";
 import {
   LAYOUT_ASK,
   LAYOUT_BATCH,
@@ -164,6 +165,7 @@ export class LayoutSession {
   private readonly owners: number[] = [];
   private readonly partners = new Set<number>();
   private readonly region = new Float64Array(6);
+  private readonly seam = new KernelSeam();
   private readonly at = freshPose();
   private readonly window: MutableWindow = {
     ...freshPose(),
@@ -823,6 +825,26 @@ export class LayoutSession {
         this.proposals(this.holes.proposals(model, cursor.pose(this.at)));
         return;
       }
+      case LAYOUT_ASK.seam: {
+        const model = this.model(cursor.next());
+        const pose = cursor.pose(this.at);
+        const except = cursor.next();
+        const heldTrack = cursor.next() === 1;
+        const seam = this.seam;
+        this.search.seam(model, pose, except === NO_MOVING ? null : except, heldTrack, seam);
+        words.push(seam.count);
+        for (let k = 0; k < seam.count; k++) {
+          words.push(seam.owner[k] ?? 0);
+          words.push(seam.met[k] ?? 0);
+          words.push(seam.places[k] ?? 0);
+          words.push(seam.endsJoined[k] ?? 0);
+          words.push(seam.endsMissed[k] ?? 0);
+          words.push(seam.missAlongLdu[k] ?? 0);
+          words.push(seam.missAsideLdu[k] ?? 0);
+          words.push(seam.missPlates[k] ?? 0);
+        }
+        return;
+      }
       case LAYOUT_ASK.holeTip: {
         const model = this.model(cursor.next());
         const onto = cursor.next();
@@ -963,6 +985,21 @@ export class LayoutSession {
           words.push(snaps.metCells[k] ?? 0);
           words.push(snaps.joinedCells[k] ?? 0);
           words.push(snaps.joinedRoadCells[k] ?? 0);
+        }
+        return;
+      }
+      case LAYOUT_ASK.roadStreetSides: {
+        const sides = this.roads().streetSides(this.roadSurface(cursor.next()));
+        words.push(sides.length);
+        for (const side of sides) {
+          words.push(ROAD_SIDES.indexOf(side.side));
+          words.push(side.outwardX);
+          words.push(side.outwardZ);
+          words.push(side.line);
+          words.push(side.from);
+          words.push(side.to);
+          words.push(side.topLdu);
+          words.push(side.cells);
         }
         return;
       }
@@ -2261,6 +2298,7 @@ function sameIds(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
 }
 
 function copySet(from: ReadonlySet<number>, to: Set<number>): void {
+  if (from.size === 0 && to.size === 0) return;
   if (sameIds(from, to)) return;
   if (to.size > 0) to.clear();
   for (const value of from) to.add(value);

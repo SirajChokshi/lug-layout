@@ -206,6 +206,7 @@ export interface RoadWorld {
     height: RoadHeight,
     into: RoadSnaps,
   ): RoadSnaps;
+  streetSides(surface: RoadSurface): ReadonlyArray<StreetSide>;
   resting(x: number, z: number, tablePlates: number): number;
   lift(
     held: RoadCellVolumes,

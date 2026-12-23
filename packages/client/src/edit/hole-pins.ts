@@ -229,6 +229,19 @@ export class HolePins implements IHolePins {
 
   tip(model: ModelConnectors, onto: number, at: Float64Array): number | null {
     if (!this.open) return null;
+    const memo = this.tipMemo;
+    const revision = this.link.generation;
+    if (
+      memo.model === model &&
+      memo.onto === onto &&
+      memo.x === (at[0] ?? 0) &&
+      memo.y === (at[1] ?? 0) &&
+      memo.z === (at[2] ?? 0) &&
+      memo.revision === revision &&
+      memo.known
+    ) {
+      return memo.tip;
+    }
     const words = this.link.request();
     words.push(this.link.modelId(model));
     words.push(onto);
@@ -236,9 +249,28 @@ export class HolePins implements IHolePins {
     words.push(at[1] ?? 0);
     words.push(at[2] ?? 0);
     const tip = this.link.ask(LAYOUT_ASK.holeTip).next();
-    if (tip < 0) return null;
-    return UPRIGHT[tip] === true ? null : tip;
+    const answer = tip < 0 || UPRIGHT[tip] === true ? null : tip;
+    memo.model = model;
+    memo.onto = onto;
+    memo.x = at[0] ?? 0;
+    memo.y = at[1] ?? 0;
+    memo.z = at[2] ?? 0;
+    memo.revision = this.link.generation;
+    memo.tip = answer;
+    memo.known = true;
+    return answer;
   }
+
+  private readonly tipMemo: {
+    model: ModelConnectors | null;
+    onto: number;
+    x: number;
+    y: number;
+    z: number;
+    revision: number;
+    tip: number | null;
+    known: boolean;
+  } = { model: null, onto: 0, x: 0, y: 0, z: 0, revision: -1, tip: null, known: false };
 
   pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair> {
     if (!this.open) return NO_PAIRS;
@@ -263,6 +295,7 @@ export class HolePins implements IHolePins {
       if (pin && pair) pair.choices.push({ pin, completion });
     }
     const unmet = answer.next();
+    if (completions === 0 && unmet === 0) return NO_PAIRS;
     for (let u = 0; u < unmet; u++) pairOf(joinsOf(answer));
     return [...pairs.values()].map(({ partner, joins, choices }) => ({
       partner,

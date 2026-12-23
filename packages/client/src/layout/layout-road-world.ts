@@ -16,6 +16,7 @@ import {
   type RoadSurface,
   type RoadTurns,
   type RoadWorld,
+  type StreetSide,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
@@ -53,6 +54,7 @@ export class LayoutRoadWorld implements RoadWorld {
   private revision = 0;
   private readonly views: SharedView[] = [];
   private liftWords = new Float64Array(FIRST_LIFT_FOOTPRINTS * LIFT_FOOTPRINT_WORDS);
+  private plateKeys = new Float64Array(FIRST_LIFT_FOOTPRINTS);
   private readonly placed = new Map<number, Float64Array>();
   private readonly added = new Map<number, Float64Array>();
 
@@ -367,6 +369,28 @@ export class LayoutRoadWorld implements RoadWorld {
     return into;
   }
 
+  streetSides(surface: RoadSurface): ReadonlyArray<StreetSide> {
+    const words = this.link.request();
+    words.push(this.surfaceKey(surface));
+    const answer = this.link.ask(LAYOUT_ASK.roadStreetSides);
+    const count = answer.next();
+    const sides: StreetSide[] = [];
+    for (let k = 0; k < count; k++) {
+      const code = answer.next();
+      sides.push({
+        side: SIDES[code] ?? "minX",
+        outwardX: answer.next(),
+        outwardZ: answer.next(),
+        line: answer.next(),
+        from: answer.next(),
+        to: answer.next(),
+        topLdu: answer.next(),
+        cells: answer.next(),
+      });
+    }
+    return sides;
+  }
+
   resting(x: number, z: number, tablePlates: number): number {
     const words = this.link.request();
     words.push(x);
@@ -426,7 +450,13 @@ export class LayoutRoadWorld implements RoadWorld {
     into: RefillTiles,
   ): number {
     const heldKey = this.cellsKey(held);
-    const plateKeys = plates.map((plate) => this.cellsKey(plate));
+    const plateCount = plates.length;
+    if (this.plateKeys.length < plateCount) this.plateKeys = new Float64Array(plateCount * 2);
+    const plateKeys = this.plateKeys;
+    for (let p = 0; p < plateCount; p++) {
+      const plate = plates[p];
+      plateKeys[p] = plate ? this.cellsKey(plate) : 0;
+    }
     const words = this.link.request();
     words.push(heldKey);
     words.pose(pose);
@@ -443,8 +473,8 @@ export class LayoutRoadWorld implements RoadWorld {
       lift[to + 3] = lifted[at + 4] ?? 0;
     }
     words.copy(lift, 0, asked);
-    words.push(plateKeys.length);
-    for (const key of plateKeys) words.push(key);
+    words.push(plateCount);
+    words.copy(plateKeys, 0, plateCount);
     words.push(stepCount);
     words.copy(steps, 0, stepCount * STEP_WORDS);
     const answer = this.link.ask(LAYOUT_ASK.roadRefill);

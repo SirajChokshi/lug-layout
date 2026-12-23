@@ -6,14 +6,13 @@ import {
   FrozenVolumes,
   placementChoice,
   type LatticePose,
-  type PlacementSearch,
   StudSolids,
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { engineSearchIn } from "../layout/layout-module.test-support.ts";
+import { engineSearchIn, type EngineSearch } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
 
@@ -107,7 +106,7 @@ async function liftScene() {
   return { search, restsOnTable: (owner: number) => (yPlates[owner] ?? 0) <= TABLE_Y_PLATES };
 }
 
-function liftChecks(search: PlacementSearch, restsOnTable: (owner: number) => boolean) {
+function liftChecks(search: EngineSearch, restsOnTable: (owner: number) => boolean) {
   const lifts: ReadonlyArray<ReadonlySet<number>> = [
     new Set([SEATED[1] ?? 0]),
     new Set([SEATED[0] ?? 0]),

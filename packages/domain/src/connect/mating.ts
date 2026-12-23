@@ -1,5 +1,5 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import type { BodyFacts, PlacementBody, TableColumns } from "../layout/placement-search.ts";
+import type { BodyFacts, PlacementBody, TableColumns } from "../layout/kernel-search-world.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import { ConnectorTable, GENDER_MALE } from "./connector-table.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";

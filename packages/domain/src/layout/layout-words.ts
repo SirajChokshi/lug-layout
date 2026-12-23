@@ -1,7 +1,7 @@
 import type { LatticePose } from "../connect/candidate-poses.ts";
 import type { WalkReport as MateReport } from "./kernel-placement-walk.ts";
 import type { OverlapHit } from "../volume-index.ts";
-import type { Footing, PlacementChoice } from "./placement-search.ts";
+import type { Footing, PlacementChoice } from "./kernel-search-world.ts";
 
 const INITIAL_WORDS = 64;
 const FOOTINGS: ReadonlyArray<Footing> = [
@@ -162,7 +162,10 @@ export class LayoutCursor {
   pooledIds(pool: IdSets): Set<number> {
     const count = this.next();
     const first = this.at;
-    for (const set of pool.sets) {
+    const sets = pool.sets;
+    for (let s = 0; s < sets.length; s++) {
+      const set = sets[s];
+      if (!set) continue;
       this.at = first;
       if (set.size !== count) continue;
       let same = true;

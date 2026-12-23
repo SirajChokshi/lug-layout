@@ -787,7 +787,6 @@ export {
   type RampPart,
 } from "./level-crossings.ts";
 export {
-  PlacementSearch,
   SETTLED_AT_ONCE,
   placementChoice,
   type BodyFacts,
@@ -799,7 +798,7 @@ export {
   type SearchStep,
   type Stranding,
   type TableColumns,
-} from "./layout/placement-search.ts";
+} from "./layout/kernel-search-world.ts";
 export { HELD_PLACEMENT, KernelHoleWorld, type IHoleWorld } from "./layout/kernel-hole-world.ts";
 export {
   TrackNetworkService,

@@ -1,4 +1,13 @@
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import type { SearchBody } from "../connect/body-index.ts";
+import type { ConnectorTable } from "../connect/connector-table.ts";
+import type { ModelConnectors, ModelTrackPiece } from "../connect/model-connectors.ts";
+import type { FrozenVolumes, PlaceableColumns } from "../connect/placeable-volumes.ts";
+import type { StudSources } from "../connect/stud-solids.ts";
+import type { PartInstances } from "../connect/submodel-frames.ts";
+import type { TrackEnd } from "../track/end-gaps.ts";
+import type { OverlapHit } from "../volume-index.ts";
+import type { PartTechnic } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { LatticePose, SnapWindow } from "../connect/candidate-poses.ts";
 import {
@@ -16,6 +25,10 @@ import {
   writeNetworkCoefficient,
   writeNetworkHeading,
   writeNetworkPose,
+  stagedBodyWords,
+  stagedRestWords,
+  stagedVolumeWords,
+  type KernelSeam,
   type KernelShapes,
   type LayoutKernel,
 } from "../layout-kernel.ts";
@@ -31,13 +44,54 @@ import {
   type WalkSolver,
 } from "./kernel-placement-walk.ts";
 import type { StagedBody, StagedModel } from "./layout-protocol.ts";
-import type {
-  Footing,
-  PlacementChoice,
-  PlacementWindow,
-  SearchStep,
-  Stranding,
-} from "./placement-search.ts";
+
+export const SETTLED_AT_ONCE = 0;
+
+export type SearchStep = "settled" | "running" | "stale";
+
+export type Footing = "mated" | "table" | "loose" | "tips" | "below-table" | "nothing";
+
+export interface PlacementChoice {
+  accepted: boolean;
+  x: number;
+  z: number;
+  yPlates: number;
+  rot: number;
+  votes: number;
+  walked: number;
+  footing: Footing;
+  footedBy: number;
+  readonly overlap: OverlapHit;
+}
+
+export type Stranding =
+  | { readonly kind: "none" }
+  | { readonly kind: "stranded"; readonly placement: number };
+
+export type RestsOnTable = (placement: number) => boolean;
+
+export interface PlacementBody extends SearchBody {
+  readonly model: ModelConnectors;
+  readonly volumes: FrozenVolumes;
+}
+
+export interface PlacementWindow extends SnapWindow {
+  readonly radiusLdu: number;
+  readonly firstTurn: number;
+}
+
+export type TableColumns = { readonly [K in keyof ConnectorTable]: ConnectorTable[K] };
+
+export interface BodyFacts extends PlaceableColumns {
+  readonly tables: ReadonlyArray<TableColumns | null>;
+  readonly instances: PartInstances;
+  readonly trackEnds: ReadonlyArray<TrackEnd>;
+  readonly trackPieces: ReadonlyArray<ModelTrackPiece>;
+  readonly partBoxes: ArrayLike<number>;
+  readonly technic: ReadonlyArray<PartTechnic | null>;
+  readonly studParts: StudSources["parts"];
+  readonly primitiveBoxes: ReadonlyArray<Float64Array>;
+}
 
 const NO_PLACEMENT = -1;
 const NO_PARTNER = -1;
@@ -45,22 +99,14 @@ const NO_INSTANCE = -1;
 const NO_SHAPE = -1;
 const NOT_ENGAGED = -1;
 const ENGAGEMENT_FLOATS = 6;
-const REST_RESTS = 2;
 const ANY_TABLE_Y_PLATES = 0;
-const GENDER_MALE = COMPILER_WIRE.gender.male;
-const AXIS_POS_Y = COMPILER_WIRE.axis.posY;
-const FREE_AXIS = COMPILER_WIRE.free.axis;
 const SOURCE_SHADOW = COMPILER_WIRE.source.shadow;
 const STATUS_VERIFIED = COMPILER_WIRE.status.verified;
 const WORLD_TRACK_RUN = -1;
 const FIRST_RUN_FRAME = 0x20000000;
-const STEPS_PER_TURN = 4;
-const HALF_STUD_LDU = STUD_LDU / 2;
-const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
 const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NOT_STRANDED: Stranding = { kind: "none" };
-export const SETTLED_AT_ONCE = 0;
 
 export function placementChoice(): PlacementChoice {
   return {
@@ -135,7 +181,7 @@ export class KernelShapesTable implements KernelShapes {
     return shape;
   }
 
-  copyFrom(other: KernelShapesTable): void {
+  copyFrom(other: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {
     for (let shape = this.count; shape < other.count; shape++) {
       const from = other.firstSection(shape);
       const sections = Array.from({ length: other.sectionCount(shape) }, (_, k) => from + k);
@@ -146,8 +192,8 @@ export class KernelShapesTable implements KernelShapes {
         sections.map((s) => other.internedSize(s)),
         sections.map((s) => other.span(s)),
         other.groupName(shape),
-        other.widest(shape, true),
-        other.widest(shape, false),
+        other.widest?.(shape, true),
+        other.widest?.(shape, false),
       );
     }
   }
@@ -382,7 +428,7 @@ interface Placed {
   readonly sequence: number;
 }
 
-function worldModel(staged: StagedModel, transient = false): WorldModel {
+export function worldModel(staged: StagedModel, transient = false): WorldModel {
   return {
     staged,
     transient,
@@ -400,24 +446,6 @@ function worldModel(staged: StagedModel, transient = false): WorldModel {
   };
 }
 
-function turnedX(cellX: number, cellZ: number, pose: LatticePose): number {
-  const rot = pose.rot & 3;
-  const cx = cellX * STUD_LDU + HALF_STUD_LDU;
-  const cz = cellZ * STUD_LDU + HALF_STUD_LDU;
-  const cos = rot === 0 ? 1 : rot === 2 ? -1 : 0;
-  const sin = rot === 1 ? 1 : rot === 3 ? -1 : 0;
-  return Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU);
-}
-
-function turnedZ(cellX: number, cellZ: number, pose: LatticePose): number {
-  const rot = pose.rot & 3;
-  const cx = cellX * STUD_LDU + HALF_STUD_LDU;
-  const cz = cellZ * STUD_LDU + HALF_STUD_LDU;
-  const cos = rot === 0 ? 1 : rot === 2 ? -1 : 0;
-  const sin = rot === 1 ? 1 : rot === 3 ? -1 : 0;
-  return Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU);
-}
-
 function before(a: Placed, b: Placed): boolean {
   const p = a.pose;
   const q = b.pose;
@@ -430,8 +458,6 @@ function before(a: Placed, b: Placed): boolean {
 }
 
 const TRACK_COEFFICIENTS = 8;
-const TRACK_ORDER = 16;
-const TRACK_QUARTER_AXIS = TRACK_COEFFICIENTS / 2;
 const HELD_END_WORDS = NETWORK_POSE_WORDS + 2;
 
 interface TrackMember {
@@ -461,17 +487,8 @@ function writeTrackPose(
   writeNetworkHeading(words, at, heading);
 }
 
-function writeOwnerFrame(words: Uint32Array, pose: LatticePose): void {
-  writeNetworkCoefficient(words, 0, 0, pose.x / STUD_LDU);
-  writeNetworkCoefficient(words, 0, TRACK_QUARTER_AXIS, pose.z / STUD_LDU);
-  writeNetworkHeading(
-    words,
-    0,
-    (((-pose.rot * STEPS_PER_TURN) % TRACK_ORDER) + TRACK_ORDER) % TRACK_ORDER,
-  );
-}
-
-function trackTemplates(model: WorldModel): TrackTemplates {
+function trackTemplates(given: WorldModel | ModelConnectors): TrackTemplates {
+  const model = stagedModelOf(given);
   const track = model.staged.track;
   const members: TrackMember[] = [];
   if (track.pieceCount > 0) {
@@ -524,8 +541,126 @@ function trackTemplates(model: WorldModel): TrackTemplates {
   return { members, runs: track.pieceCount > 0 ? track.runCount : 0, held };
 }
 
+const ENGAGED_SPAN = 14;
+const ENGAGED_SPAN_WORDS = 6;
+
+function copyReport(
+  report: KernelMates,
+  out: Pick<WalkReport, "clear" | "push" | "assignFamily">,
+): void {
+  out.clear();
+  for (let k = 0; k < report.count; k++) {
+    out.push(
+      report.connector[k] ?? 0,
+      report.shape[k] ?? 0,
+      report.gender[k] ?? 0,
+      report.partnerShape[k] ?? 0,
+      report.partnerGender[k] ?? 0,
+      report.sourceMask[k] ?? 0,
+      report.status[k] ?? 0,
+      report.partner[k] ?? 0,
+      report.instance[k] ?? 0,
+      report.partnerInstance[k] ?? 0,
+      report.engagement.subarray(k * ENGAGEMENT_FLOATS, (k + 1) * ENGAGEMENT_FLOATS),
+    );
+    out.assignFamily(k, report.family[k] ?? 0);
+  }
+}
+
+const sharedShapes = new WeakMap<LayoutKernel, KernelShapesTable>();
+const stagedModels = new WeakMap<ModelConnectors, WorldModel>();
+const restingVolumes = new WeakMap<object, StagedBody>();
+
+function stagedModelOf(given: WorldModel | ModelConnectors): WorldModel {
+  if ("staged" in given) return given;
+  const known = stagedModels.get(given);
+  if (known) return known;
+  const model = given;
+  const pieces = model.trackPieces;
+  const stagedModel: StagedModel = {
+    count: model.count,
+    shape: model.shape,
+    gender: model.gender,
+    source: model.source,
+    status: model.status,
+    origin: model.origin,
+    axis: model.axis,
+    instance: model.instance,
+    instanceStart: model.instanceStart,
+    trackEndCount: model.trackEndCount,
+    track: {
+      pieceCount: pieces.count,
+      pieceInstance: pieces.instance,
+      pieceRun: pieces.run,
+      pieceYPlates: pieces.yPlates,
+      pieceEndStart: pieces.endStart,
+      piecePosition: pieces.position,
+      pieceHeading: Int32Array.from(pieces.heading),
+      runCount: pieces.runCount,
+      endHeading: model.trackHeading,
+      endPosition: model.trackPosition,
+      endYPlates: model.trackYPlates,
+      endInstance: model.trackInstance,
+    },
+  };
+  const stagedWorld = worldModel(stagedModel);
+  stagedModels.set(given, stagedWorld);
+  return stagedWorld;
+}
+
+const stagedBodies = new WeakMap<PlacementBody, WorldBody>();
+
+function stagedBodyOf(given: WorldBody | PlacementBody): WorldBody {
+  if ("staged" in given) return given;
+  const known = stagedBodies.get(given);
+  if (known) return known;
+  const volumes = stagedVolumeWords(given.volumes);
+  const rest = stagedRestWords(given.volumes);
+  const staged: StagedBody = {
+    volumes: volumes.words,
+    volumeShape: volumes.shape,
+    cells: {
+      count: given.volumes.count,
+      cellX: Int32Array.from(given.volumes.cellX),
+      cellZ: Int32Array.from(given.volumes.cellZ),
+      bottomLdu: Int32Array.from(given.volumes.bottomLdu),
+      topLdu: Int32Array.from(given.volumes.topLdu),
+      minCellX: given.volumes.minCellX,
+      minCellZ: given.volumes.minCellZ,
+      maxCellX: given.volumes.maxCellX,
+      maxCellZ: given.volumes.maxCellZ,
+    },
+    body: stagedBodyWords(given),
+    rest: rest.words,
+    restTops: rest.tops,
+    restBlocks: rest.blocks,
+  };
+  const body = { model: stagedModelOf(given.model), staged, volumes: staged };
+  stagedBodies.set(given, body);
+  return body;
+}
+
 export class KernelSearchWorld {
-  readonly shapes = new KernelShapesTable();
+  seam(
+    model: WorldModel | ModelConnectors,
+    pose: LatticePose,
+    except: number | null,
+    heldTrack: boolean,
+    out: KernelSeam,
+  ): KernelSeam {
+    if (heldTrack) this.holdTrack(model);
+    return this.kernel.solverSeam(
+      this.solverHandle,
+      this.modelKey(model),
+      pose,
+      except,
+      heldTrack,
+      out,
+    );
+  }
+
+  readonly shapes: KernelShapesTable;
+  private shapeSource: (KernelShapes & Partial<Pick<KernelShapesTable, "widest">>) | null = null;
   readonly mates = new KernelMates();
   readonly candidates = new KernelPoses();
   readonly holes: KernelHoleWorld;
@@ -546,14 +681,25 @@ export class KernelSearchWorld {
   private readonly answer = new PlacementCheckAnswer();
   private readonly walk: KernelPlacementWalk;
   private readonly checker: KernelPlacementCheck;
-  private readonly span = new Float64Array(3);
   private readonly engaged = new Float64Array(ENGAGEMENT_FLOATS);
   private readonly restOwners: number[] = [];
+  private strandRemoved = new Int32Array(64);
+  private strandOnTable = new Int32Array(64);
+  readonly strandEvaluated: number[] = [];
+  private readonly strandedResults: Array<Stranding | undefined> = [];
+
+  private strandedResult(placement: number): Stranding {
+    let result = this.strandedResults[placement];
+    if (result === undefined) {
+      result = { kind: "stranded", placement };
+      this.strandedResults[placement] = result;
+    }
+    return result;
+  }
   private readonly trackRuns = new Map<number, number>();
   private nextRunFrame = FIRST_RUN_FRAME;
   private heldTrack: WorldModel | null = null;
   private readonly trackTemplates = new WeakMap<WorldModel, TrackTemplates>();
-  private readonly spanCache = new WeakMap<WorldModel, Float64Array>();
   private ticket = SETTLED_AT_ONCE;
   private flying = false;
   private flightRevision = 0;
@@ -566,7 +712,17 @@ export class KernelSearchWorld {
   private readonly solverView: WalkSolver;
   private readonly wholeProposal = new Progress();
   readonly solver = {
-    rank: (model: WorldModel, window: SnapWindow, out: WalkPoses): void => {
+    insert: (model: WorldModel | ModelConnectors, pose: LatticePose, owner: number): void => {
+      this.kernel.solverInsert(this.solverHandle, this.modelKey(model), pose, owner);
+      this.trackEnds.insert(model, pose, owner);
+    },
+    remove: (model: WorldModel | ModelConnectors, pose: LatticePose, owner: number): void => {
+      this.kernel.solverRemove(this.solverHandle, this.modelKey(model), pose, owner);
+      this.trackEnds.withdraw(model, pose, owner);
+    },
+    votes: (model: WorldModel | ModelConnectors, pose: LatticePose): number =>
+      this.solver.proposalVotes(model, pose),
+    rank: (model: WorldModel | ModelConnectors, window: SnapWindow, out: WalkPoses): void => {
       const key = this.modelKey(model);
       out.clear();
       out.add(window.x, window.z, window.yPlates, window.rot);
@@ -582,27 +738,44 @@ export class KernelSearchWorld {
       }
       this.kernel.solverRank(this.solverHandle, key, window, true, out);
     },
-    proposeMates: (model: WorldModel, window: SnapWindow, out: WalkPoses): void => {
+    proposeMates: (
+      model: WorldModel | ModelConnectors,
+      window: SnapWindow,
+      out: WalkPoses,
+    ): void => {
       this.wholeProposal.restart();
       this.propose(model, window, out, this.wholeProposal, Number.POSITIVE_INFINITY);
     },
-    proposalVotes: (model: WorldModel, pose: LatticePose): number =>
+    proposalVotes: (model: WorldModel | ModelConnectors, pose: LatticePose): number =>
       this.kernel.solverVotes(
         this.solverHandle,
         this.modelKey(model),
         pose,
         SOLVER_VOTES.proposed,
       ) + this.trackCount(model, pose),
-    evaluate: (model: WorldModel, pose: LatticePose, out: WalkReport): void =>
+    evaluate: (model: WorldModel | ModelConnectors, pose: LatticePose, out: WalkReport): void =>
       this.matesOf(model, pose, out, SOLVER_NO_FAMILY),
-    partMates: (model: WorldModel, pose: LatticePose, out: WalkReport): void =>
-      this.matesOf(model, pose, out, SOLVER_NO_FAMILY, true),
+    partMates: (
+      model: WorldModel | ModelConnectors,
+      pose: LatticePose,
+      out: WalkReport | Pick<WalkReport, "clear" | "push" | "assignFamily">,
+    ): void => {
+      if ("count" in out) {
+        this.matesOf(model, pose, out, SOLVER_NO_FAMILY, true);
+        return;
+      }
+      this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY, true);
+      copyReport(this.report, out);
+    },
   };
 
   constructor(
     private readonly kernel: LayoutKernel,
     now: () => number,
   ) {
+    const shared = sharedShapes.get(kernel) ?? new KernelShapesTable();
+    sharedShapes.set(kernel, shared);
+    this.shapes = shared;
     this.holes = new KernelHoleWorld(kernel);
     this.holes.mirror(this.shapes);
     this.network = new KernelWorldNetwork(kernel);
@@ -663,10 +836,16 @@ export class KernelSearchWorld {
     return { model: worldModel(model), staged, volumes: staged };
   }
 
-  private modelKey(model: WorldModel): number {
+  followShapes(source: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {
+    this.shapeSource = source;
+  }
+
+  private modelKey(given: WorldModel | ModelConnectors): number {
+    const model = stagedModelOf(given);
     const known = this.models.get(model);
     if (known !== undefined) return known;
     const key = this.nextKey++;
+    if (this.shapeSource) this.shapes.copyFrom(this.shapeSource);
     this.kernel.mirror(this.shapes);
     this.kernel.solverLoad(this.solverHandle, key, model);
     this.models.set(model, key);
@@ -687,6 +866,7 @@ export class KernelSearchWorld {
     if (known !== undefined) return known;
     const volumes = this.volumeKey(body.staged);
     const key = this.nextKey++;
+    if (this.shapeSource) this.shapes.copyFrom(this.shapeSource);
     this.kernel.mirror(this.shapes);
     this.kernel.volumesBody(this.bodies, key, volumes, body.staged.body, body.staged.body.length);
     this.bodyKeys.set(body, key);
@@ -712,14 +892,14 @@ export class KernelSearchWorld {
   }
 
   readonly trackEnds = {
-    insert: (model: WorldModel, pose: LatticePose, owner: number): void =>
+    insert: (model: WorldModel | ModelConnectors, pose: LatticePose, owner: number): void =>
       this.insertTrack(model, pose, owner),
-    withdraw: (_model: WorldModel, _pose: LatticePose, owner: number): void => {
+    withdraw: (_model: WorldModel | ModelConnectors, _pose: LatticePose, owner: number): void => {
       this.kernel.networkRemoveOwner(owner);
     },
   };
 
-  private insertTrack(model: WorldModel, pose: LatticePose, owner: number): void {
+  private insertTrack(model: WorldModel | ModelConnectors, pose: LatticePose, owner: number): void {
     if (pose.x % STUD_LDU !== 0 || pose.z % STUD_LDU !== 0) return;
     const track = this.trackOf(model);
     if (track.members.length === 0) return;
@@ -731,19 +911,33 @@ export class KernelSearchWorld {
     }
     for (const member of track.members) {
       const words = member.words;
-      if (member.run === WORLD_TRACK_RUN) writeOwnerFrame(words, pose);
-      this.kernel.networkInsert(
-        owner,
-        member.piece,
-        member.instance,
-        member.run === WORLD_TRACK_RUN ? 0 : firstRun + member.run,
-        pose.yPlates + member.yPlates,
-        words,
-      );
+      if (member.run === WORLD_TRACK_RUN) {
+        this.kernel.networkInsertOwned(
+          owner,
+          member.piece,
+          member.instance,
+          0,
+          pose.yPlates + member.yPlates,
+          words,
+          pose.x,
+          pose.z,
+          pose.rot,
+        );
+      } else {
+        this.kernel.networkInsert(
+          owner,
+          member.piece,
+          member.instance,
+          firstRun + member.run,
+          pose.yPlates + member.yPlates,
+          words,
+        );
+      }
     }
   }
 
-  private trackOf(model: WorldModel): TrackTemplates {
+  private trackOf(given: WorldModel | ModelConnectors): TrackTemplates {
+    const model = stagedModelOf(given);
     let track = this.trackTemplates.get(model);
     if (!track) {
       track = trackTemplates(model);
@@ -752,13 +946,15 @@ export class KernelSearchWorld {
     return track;
   }
 
-  private holdTrack(model: WorldModel): void {
+  private holdTrack(given: WorldModel | ModelConnectors): void {
+    const model = stagedModelOf(given);
     if (this.heldTrack === model) return;
     this.kernel.networkHold(this.trackOf(model).held);
     this.heldTrack = model;
   }
 
-  private placedOwner(model: WorldModel, pose: LatticePose): number {
+  private placedOwner(given: WorldModel | ModelConnectors, pose: LatticePose): number {
+    const model = stagedModelOf(given);
     const records = this.records;
     for (let owner = 0; owner < records.length; owner++) {
       const placed = records[owner];
@@ -776,7 +972,8 @@ export class KernelSearchWorld {
     return NO_PLACEMENT;
   }
 
-  private trackCount(model: WorldModel, pose: LatticePose): number {
+  private trackCount(given: WorldModel | ModelConnectors, pose: LatticePose): number {
+    const model = stagedModelOf(given);
     if (model.trackEndCount === 0) return 0;
     this.holdTrack(model);
     const owner = this.placedOwner(model, pose);
@@ -787,7 +984,12 @@ export class KernelSearchWorld {
     );
   }
 
-  private trackMates(model: WorldModel, pose: LatticePose, out: WalkReport): void {
+  private trackMates(
+    given: WorldModel | ModelConnectors,
+    pose: LatticePose,
+    out: WalkReport,
+  ): void {
+    const model = stagedModelOf(given);
     if (model.trackEndCount === 0) return;
     this.holdTrack(model);
     const owner = this.placedOwner(model, pose);
@@ -816,7 +1018,12 @@ export class KernelSearchWorld {
     }
   }
 
-  private trackPropose(model: WorldModel, window: SnapWindow, out: WalkPoses): void {
+  private trackPropose(
+    given: WorldModel | ModelConnectors,
+    window: SnapWindow,
+    out: WalkPoses,
+  ): void {
+    const model = stagedModelOf(given);
     if (model.trackEndCount === 0) return;
     this.holdTrack(model);
     const owner = this.placedOwner(model, window);
@@ -836,7 +1043,7 @@ export class KernelSearchWorld {
   }
 
   private propose(
-    model: WorldModel,
+    model: WorldModel | ModelConnectors,
     window: SnapWindow,
     out: WalkPoses,
     progress: WalkProgress,
@@ -866,7 +1073,7 @@ export class KernelSearchWorld {
   }
 
   private matesOf(
-    model: WorldModel,
+    model: WorldModel | ModelConnectors,
     pose: LatticePose,
     out: WalkReport,
     family: number,
@@ -891,7 +1098,12 @@ export class KernelSearchWorld {
     }
   }
 
-  private readRun(model: WorldModel, view: Int32Array, run: number, out: WalkReport): number {
+  private readRun(
+    model: WorldModel | ModelConnectors,
+    view: Int32Array,
+    run: number,
+    out: WalkReport,
+  ): number {
     const rows = view[run + RUN.rows] ?? 0;
     const from = out.count;
     let at = run + RUN.words;
@@ -900,7 +1112,7 @@ export class KernelSearchWorld {
     for (let r = 0; r < rows; r++, at += stride) {
       const i = view[at + ROW.connector] ?? 0;
       const provenance = view[at + ROW.provenance] ?? 0;
-      if (engaged) this.engage(model, i, view, at);
+      if (engaged) this.engage(view, at);
       out.push(
         i,
         model.shape[i] ?? 0,
@@ -919,41 +1131,13 @@ export class KernelSearchWorld {
     return at;
   }
 
-  private engage(model: WorldModel, i: number, view: Int32Array, at: number): void {
-    const ownMale = model.gender[i] === GENDER_MALE;
-    const own = model.shape[i] ?? 0;
-    const theirs = view[at + ROW.partnerShape] ?? 0;
-    const male = ownMale ? own : theirs;
-    const female = ownMale ? theirs : own;
-    const offset = view[at + ROW.offset] ?? 0;
-    const shapes = this.shapes;
-    this.span[0] = Math.max(0, offset);
-    this.span[1] = Math.min(
-      shapes.length(male) * SIXTEENTHS_PER_LDU,
-      offset + shapes.length(female) * SIXTEENTHS_PER_LDU,
-    );
-    this.span[2] =
-      Math.max(shapes.widest(male, true), shapes.widest(female, false)) * SIXTEENTHS_PER_LDU;
-    const axis = view[at + ROW.axis] ?? 0;
-    const maleAxis = ownMale ? axis : axis ^ 1;
-    const along = maleAxis >> 1;
-    const sign = (maleAxis & 1) === 0 ? 1 : -1;
-    const from = ownMale ? at + ROW.at : at + ROW.partnerAt;
-    const maleX = view[from] ?? 0;
-    const maleY = view[from + 1] ?? 0;
-    const maleZ = view[from + 2] ?? 0;
-    const root = along === 0 ? maleX : along === 1 ? maleY : maleZ;
-    const start = root + sign * (this.span[0] ?? 0);
-    const end = root + sign * (this.span[1] ?? 0);
-    this.engaged[0] = along;
-    this.engaged[1] = along === 0 ? maleY : maleX;
-    this.engaged[2] = along === 2 ? maleY : maleZ;
-    this.engaged[3] = Math.min(start, end);
-    this.engaged[4] = Math.max(start, end);
-    this.engaged[5] = this.span[2] ?? 0;
+  private engage(view: Int32Array, at: number): void {
+    const from = at + ENGAGED_SPAN;
+    for (let k = 0; k < ENGAGED_SPAN_WORDS; k++) this.engaged[k] = view[from + k] ?? 0;
   }
 
-  add(placement: number, body: WorldBody, pose: LatticePose, item: string): void {
+  add(placement: number, given: WorldBody | PlacementBody, pose: LatticePose, item: string): void {
+    const body = stagedBodyOf(given);
     if (this.placed.has(placement))
       throw new RangeError(`placement ${placement} is already placed`);
     const at: LatticePose = { x: pose.x, z: pose.z, yPlates: pose.yPlates, rot: pose.rot };
@@ -987,7 +1171,8 @@ export class KernelSearchWorld {
     this.edits++;
   }
 
-  insertFixed(owner: number, model: WorldModel): void {
+  insertFixed(owner: number, given: WorldModel | ModelConnectors): void {
+    const model = stagedModelOf(given);
     if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
     this.kernel.solverInsert(this.solverHandle, this.modelKey(model), FIXED_POSE, owner);
     this.trackEnds.insert(model, FIXED_POSE, owner);
@@ -998,6 +1183,7 @@ export class KernelSearchWorld {
       pose: FIXED_POSE,
       sequence: this.sequence++,
     });
+    this.fixedOwners.push(owner);
     this.edits++;
   }
 
@@ -1007,8 +1193,18 @@ export class KernelSearchWorld {
     this.kernel.solverRemove(this.solverHandle, this.modelKey(fixed.model), FIXED_POSE, owner);
     this.kernel.networkRemoveOwner(owner);
     this.fixed.delete(owner);
+    const at = this.fixedOwners.indexOf(owner);
+    if (at >= 0) this.fixedOwners.splice(at, 1);
     this.edits++;
   }
+
+  private readonly fixedOwners: number[] = [];
+
+  private readonly requireStrandPlaced = (placement: number): void => {
+    if (!this.placed.has(placement) && !this.fixed.has(placement)) {
+      throw new RangeError(`placement ${placement} is not placed`);
+    }
+  };
 
   clear(): void {
     if (this.placed.size > 0 || this.fixed.size > 0) {
@@ -1030,10 +1226,12 @@ export class KernelSearchWorld {
     this.edits++;
   }
 
-  pinModels(models: ReadonlySet<WorldModel>): void {
-    this.pinned = models;
+  pinModels(models: ReadonlySet<WorldModel | ModelConnectors>): void {
+    const pinned = new Set<WorldModel>();
+    for (const model of models) pinned.add(stagedModelOf(model));
+    this.pinned = pinned;
     const keys: number[] = [];
-    for (const model of models) keys.push(this.modelKey(model));
+    for (const model of pinned) keys.push(this.modelKey(model));
     this.kernel.solverPin(this.solverHandle, keys);
   }
 
@@ -1048,12 +1246,13 @@ export class KernelSearchWorld {
   }
 
   begin(
-    body: WorldBody,
+    given: WorldBody | PlacementBody,
     window: PlacementWindow,
     tableYPlates: number,
     moving: number | null,
     out: PlacementChoice,
   ): number {
+    const body = stagedBodyOf(given);
     this.cancel();
     if (
       this.walk.aim(body as never, window, tableYPlates, moving ?? NO_PLACEMENT, this.edits, out)
@@ -1067,7 +1266,7 @@ export class KernelSearchWorld {
   }
 
   search(
-    body: WorldBody,
+    body: WorldBody | PlacementBody,
     window: PlacementWindow,
     tableYPlates: number,
     moving: number | null,
@@ -1104,11 +1303,26 @@ export class KernelSearchWorld {
     return null;
   }
 
-  evaluate(model: WorldModel, pose: LatticePose, out: KernelMates): void {
+  evaluate(
+    model: WorldModel | ModelConnectors,
+    pose: LatticePose,
+    out: WalkReport | Pick<WalkReport, "clear" | "push" | "assignFamily">,
+  ): void {
+    if (!("count" in out)) {
+      this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
+      copyReport(this.report, out);
+      return;
+    }
     this.matesOf(model, pose, out, SOLVER_NO_FAMILY);
   }
 
-  check(body: WorldBody, pose: LatticePose, tableYPlates: number, out: PlacementChoice): void {
+  check(
+    given: WorldBody | PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    out: PlacementChoice,
+  ): void {
+    const body = stagedBodyOf(given);
     out.walked = 1;
     const answer = this.checker.run(
       "cursor",
@@ -1131,11 +1345,12 @@ export class KernelSearchWorld {
   }
 
   accepts(
-    body: WorldBody,
+    given: WorldBody | PlacementBody,
     pose: LatticePose,
     tableYPlates: number,
     overlap: PlacementChoice["overlap"],
   ): boolean {
+    const body = stagedBodyOf(given);
     const answer = this.checker.run(
       "verdict",
       body as never,
@@ -1149,7 +1364,58 @@ export class KernelSearchWorld {
     return answer.accepted;
   }
 
-  restingOnInto(body: WorldBody, pose: LatticePose, moving: number | null, out: number[]): number {
+  revision(): number {
+    return this.edits;
+  }
+
+  restingOn(
+    volumes: PlacementBody["volumes"],
+    pose: LatticePose,
+    moving: number | null,
+  ): ReadonlyArray<number> {
+    let known = restingVolumes.get(volumes);
+    if (!known) {
+      const staged = stagedVolumeWords(volumes);
+      known = {
+        volumes: staged.words,
+        volumeShape: staged.shape,
+        cells: {
+          count: volumes.count,
+          cellX: Int32Array.from(volumes.cellX),
+          cellZ: Int32Array.from(volumes.cellZ),
+          bottomLdu: Int32Array.from(volumes.bottomLdu),
+          topLdu: Int32Array.from(volumes.topLdu),
+          minCellX: volumes.minCellX,
+          minCellZ: volumes.minCellZ,
+          maxCellX: volumes.maxCellX,
+          maxCellZ: volumes.maxCellZ,
+        },
+        body: new Uint32Array(0),
+        rest: new Uint32Array(0),
+        restTops: 0,
+        restBlocks: 0,
+      };
+      restingVolumes.set(volumes, known);
+    }
+    const count = this.kernel.volumesRestingOn(this.bodies, this.volumeKey(known), pose, moving);
+    const rows = this.kernel.rows(count);
+    const out = Array.from({ length: count }, (_, i) => rows[i] ?? 0);
+    out.sort((a, b) => {
+      const left = this.records[a];
+      const right = this.records[b];
+      if (!left || !right) return a - b;
+      return before(left, right) ? -1 : before(right, left) ? 1 : 0;
+    });
+    return out;
+  }
+
+  restingOnInto(
+    given: WorldBody | PlacementBody,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number {
+    const body = stagedBodyOf(given);
     const count = this.kernel.volumesRestingOn(
       this.bodies,
       this.volumeKey(body.staged),
@@ -1187,106 +1453,63 @@ export class KernelSearchWorld {
     return view[0] ?? 0;
   }
 
-  private footprintsMeet(a: Placed, b: Placed): boolean {
-    if (!a.body || !b.body) return false;
-    const ca = a.body.staged.cells;
-    const cb = b.body.staged.cells;
-    const ax0 = turnedX(ca.minCellX, ca.minCellZ, a.pose);
-    const az0 = turnedZ(ca.minCellX, ca.minCellZ, a.pose);
-    const ax1 = turnedX(ca.maxCellX, ca.maxCellZ, a.pose);
-    const az1 = turnedZ(ca.maxCellX, ca.maxCellZ, a.pose);
-    const bx0 = turnedX(cb.minCellX, cb.minCellZ, b.pose);
-    const bz0 = turnedZ(cb.minCellX, cb.minCellZ, b.pose);
-    const bx1 = turnedX(cb.maxCellX, cb.maxCellZ, b.pose);
-    const bz1 = turnedZ(cb.maxCellX, cb.maxCellZ, b.pose);
-    return (
-      Math.min(ax0, ax1) <= Math.max(bx0, bx1) &&
-      Math.min(bx0, bx1) <= Math.max(ax0, ax1) &&
-      Math.min(az0, az1) <= Math.max(bz0, bz1) &&
-      Math.min(bz0, bz1) <= Math.max(az0, az1)
-    );
+  private footprintsMeet(a: number, b: number): boolean {
+    return this.kernel.volumesFootprintsMeet(this.bodies, a, b);
   }
 
   strandedByRemoval(
     placements: ReadonlySet<number>,
     restsOnTable: (placement: number) => boolean,
   ): Stranding {
-    for (const placement of placements) {
-      if (!this.placed.has(placement) && !this.fixed.has(placement)) {
-        throw new RangeError(`placement ${placement} is not placed`);
-      }
+    const records = this.records;
+    const fixedOwners = this.fixedOwners;
+    const room = records.length + fixedOwners.length;
+    if (this.strandRemoved.length < room) {
+      this.strandRemoved = new Int32Array(room * 2);
+      this.strandOnTable = new Int32Array(room * 2);
+    }
+    const removed = this.strandRemoved;
+    const onTable = this.strandOnTable;
+    let removedCount = 0;
+    let onTableCount = 0;
+    for (let placement = 0; placement < records.length; placement++) {
+      if (!records[placement]) continue;
+      if (placements.has(placement)) removed[removedCount++] = placement;
+      else if (restsOnTable(placement)) onTable[onTableCount++] = placement;
+    }
+    for (let k = 0; k < fixedOwners.length; k++) {
+      const owner = fixedOwners[k] ?? NO_PLACEMENT;
+      if (placements.has(owner)) removed[removedCount++] = owner;
+      else if (restsOnTable(owner)) onTable[onTableCount++] = owner;
+    }
+    if (removedCount < placements.size) {
+      placements.forEach(this.requireStrandPlaced);
     }
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const candidates: number[] = [];
-    const consider = (other: number): void => {
-      if (!placements.has(other) && !candidates.includes(other)) candidates.push(other);
-    };
-    for (const removed of placements) {
-      const fixed = this.fixed.get(removed);
-      const placed = fixed ?? this.placed.get(removed);
-      if (!placed) continue;
-      this.matesOf(placed.model, placed.pose, this.report, SOLVER_NO_FAMILY);
-      for (let k = 0; k < this.report.count; k++) {
-        const partner = this.report.partner[k] ?? NO_PARTNER;
-        if (partner !== NO_PARTNER) consider(partner);
-      }
-      if (fixed) continue;
-      for (const [other, resting] of this.placed) {
-        if (placements.has(other) || !this.footprintsMeet(resting, placed)) continue;
-        if (this.restOf(resting, other) === REST_RESTS && this.restOwners.includes(removed))
-          consider(other);
-      }
-    }
-    let restsOnRemoved = 0;
-    const kept: number[] = [];
-    for (const other of candidates) {
-      const placed = this.placed.get(other);
-      if (!placed) continue;
-      this.matesOf(placed.model, placed.pose, this.report, SOLVER_NO_FAMILY);
-      let outside = false;
-      for (let k = 0; k < this.report.count; k++) {
-        if (!placements.has(this.report.partner[k] ?? NO_PARTNER)) outside = true;
-      }
-      if (this.report.count > 0 && outside) continue;
-      const verdict = this.restOf(placed, other);
-      if (verdict === REST_RESTS && !this.restOwners.some((owner) => placements.has(owner)))
-        continue;
-      if (this.report.count === 0 && verdict !== REST_RESTS) continue;
-      if (verdict === REST_RESTS) restsOnRemoved++;
-      kept.push(other);
-    }
-    if (restsOnRemoved > 0)
-      for (const placement of placements) this.kernel.restRemove(this.rests, placement);
-    let stranded = NO_PLACEMENT;
-    let strandedPlaced: Placed | undefined;
-    for (const other of kept) {
-      const placed = this.placed.get(other);
-      if (!placed) continue;
-      if (strandedPlaced !== undefined && !before(placed, strandedPlaced)) continue;
-      if (restsOnTable(other)) continue;
-      if (restsOnRemoved > 0 && this.restOf(placed, other) === REST_RESTS) continue;
-      stranded = other;
-      strandedPlaced = placed;
-    }
-    if (restsOnRemoved > 0) {
-      for (const placement of placements) {
-        const placed = this.placed.get(placement);
-        if (placed?.body)
-          this.kernel.restInsert(
-            this.rests,
-            placement,
-            this.restKey(placed.body.staged),
-            placed.pose,
-          );
-      }
-    }
-    return stranded === NO_PLACEMENT ? NOT_STRANDED : { kind: "stranded", placement: stranded };
+    const kernel = this.kernel;
+    const stranded = kernel.solverStranded(
+      this.solverHandle,
+      this.bodies,
+      this.rests,
+      removed,
+      removedCount,
+      onTable,
+      onTableCount,
+    );
+    const evaluated = kernel.rows(1)[0] ?? 0;
+    const owners = kernel.rows(evaluated + 1);
+    const seen = this.strandEvaluated;
+    seen.length = evaluated;
+    for (let k = 0; k < evaluated; k++) seen[k] = owners[k + 1] ?? NO_PLACEMENT;
+    return stranded < 0 ? NOT_STRANDED : this.strandedResult(stranded);
   }
 
   private readonly withdrawEntries: Array<[number, Placed]> = [];
   private withdrawOwners = new Uint32Array(16);
   private readonly noOwners = new Uint32Array(0);
-  private readonly withdrawKeys = { keyOf: (model: WorldModel): number => this.modelKey(model) };
+  private readonly withdrawKeys = {
+    keyOf: (model: WorldModel | ModelConnectors): number => this.modelKey(model),
+  };
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
@@ -1365,17 +1588,12 @@ export class KernelSearchWorld {
     return placed;
   }
 
-  holdingMates(placement: number, holders: Set<number>): number {
+  holdingMates(placement: number, holders: Set<number> = new Set()): number {
     const { model, pose } = this.placedAt(placement);
-    this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
-    let holding = 0;
-    for (let k = 0; k < this.report.count; k++) {
-      const axis = model.axis[this.report.connector[k] ?? 0];
-      if (this.report.family[k] === TRACK_FAMILY || axis === AXIS_POS_Y) continue;
-      holders.add(this.report.partner[k] ?? NO_PARTNER);
-      holding++;
-    }
-    return holding;
+    const count = this.kernel.solverHolding(this.solverHandle, this.modelKey(model), pose);
+    const rows = this.kernel.rows(count);
+    for (let k = 0; k < count; k++) holders.add(rows[k] ?? NO_PARTNER);
+    return count;
   }
 
   matedPartners(placement: number, out: Set<number>): void {
@@ -1396,36 +1614,16 @@ export class KernelSearchWorld {
     }
   }
 
-  private reaching(model: WorldModel, pose: LatticePose, region: Float64Array): WorldModel {
-    const rot = pose.rot & 3;
-    const cos = rot === 0 ? 1 : rot === 2 ? -1 : 0;
-    const sin = rot === 1 ? 1 : rot === 3 ? -1 : 0;
-    const x0 = (region[0] ?? 0) - pose.x * SIXTEENTHS_PER_LDU;
-    const z0 = (region[2] ?? 0) - pose.z * SIXTEENTHS_PER_LDU;
-    const x1 = (region[3] ?? 0) - pose.x * SIXTEENTHS_PER_LDU;
-    const z1 = (region[5] ?? 0) - pose.z * SIXTEENTHS_PER_LDU;
-    const lowX = Math.min(cos * x0 - sin * z0, cos * x1 - sin * z1);
-    const highX = Math.max(cos * x0 - sin * z0, cos * x1 - sin * z1);
-    const lowZ = Math.min(sin * x0 + cos * z0, sin * x1 + cos * z1);
-    const highZ = Math.max(sin * x0 + cos * z0, sin * x1 + cos * z1);
-    const lowY = (region[1] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
-    const highY = (region[4] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
-    const spans = this.spansOf(model);
+  private reaching(
+    given: WorldModel | ModelConnectors,
+    pose: LatticePose,
+    region: Float64Array,
+  ): WorldModel {
+    const model = stagedModelOf(given);
+    const count = this.kernel.solverReaching(this.solverHandle, this.modelKey(model), pose, region);
+    const rows = this.kernel.rows(count);
     const kept: number[] = [];
-    for (let i = 0; i < model.count; i++) {
-      const at = i * 6;
-      if (
-        (spans[at + 3] ?? 0) < lowX ||
-        (spans[at] ?? 0) > highX ||
-        (spans[at + 4] ?? 0) < lowY ||
-        (spans[at + 1] ?? 0) > highY ||
-        (spans[at + 5] ?? 0) < lowZ ||
-        (spans[at + 2] ?? 0) > highZ
-      ) {
-        continue;
-      }
-      kept.push(i);
-    }
+    for (let k = 0; k < count; k++) kept.push(rows[k] ?? 0);
     if (kept.length === model.count) return model;
     const staged = model.staged;
     const n = kept.length;
@@ -1438,11 +1636,9 @@ export class KernelSearchWorld {
       return next;
     };
     const origin = new Int32Array(n * 3);
-    const subSpans = new Float64Array(n * 6);
     for (let k = 0; k < n; k++) {
       const i = kept[k] ?? 0;
       origin.set(staged.origin.subarray(i * 3, i * 3 + 3), k * 3);
-      subSpans.set(spans.subarray(i * 6, i * 6 + 6), k * 6);
     }
     const instanceStart = new Int32Array(staged.instanceStart.length);
     let cursor = 0;
@@ -1465,36 +1661,14 @@ export class KernelSearchWorld {
       },
       true,
     );
-    this.spanCache.set(subset, subSpans);
     return subset;
   }
 
-  private spansOf(model: WorldModel): Float64Array {
-    const known = this.spanCache.get(model);
-    if (known) return known;
-    const spans = new Float64Array(model.count * 6);
-    for (let i = 0; i < model.count; i++) {
-      const at = i * 6;
-      const axis = model.axis[i] ?? FREE_AXIS;
-      for (let d = 0; d < 3; d++) {
-        spans[at + d] = model.origin[i * 3 + d] ?? 0;
-        spans[at + 3 + d] = model.origin[i * 3 + d] ?? 0;
-      }
-      const d = axis >> 1;
-      if (d < 0 || d > 2) continue;
-      const sign = (axis & 1) === 0 ? 1 : -1;
-      const reach =
-        this.shapes.length(model.shape[i] ?? 0) *
-        SIXTEENTHS_PER_LDU *
-        ((model.gender[i] ?? GENDER_MALE) === GENDER_MALE ? sign : -sign);
-      const side = reach < 0 ? at + d : at + 3 + d;
-      spans[side] = (spans[side] ?? 0) + reach;
-    }
-    this.spanCache.set(model, spans);
-    return spans;
-  }
-
-  partnersOfConnectors(model: WorldModel, pose: LatticePose, out: Set<number>): void {
+  partnersOfConnectors(
+    model: WorldModel | ModelConnectors,
+    pose: LatticePose,
+    out: Set<number>,
+  ): void {
     out.clear();
     this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
     for (let k = 0; k < this.report.count; k++) {
@@ -1518,7 +1692,7 @@ export class KernelSearchWorld {
     });
   }
 
-  private connectionsAt(model: WorldModel, pose: LatticePose): number {
+  private connectionsAt(model: WorldModel | ModelConnectors, pose: LatticePose): number {
     this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
     let connections = 0;
     for (let k = 0; k < this.report.count; k++) {
@@ -1549,7 +1723,6 @@ export class KernelSearchWorld {
   ): boolean {
     const placed = this.placedAt(placement);
     if (!placed.body) return false;
-    const cells = placed.body.staged.cells;
     const key = this.volumeKey(placed.body.staged);
     const tableLdu = tableYPlates * PLATE_LDU;
     let from = 0;
@@ -1563,24 +1736,19 @@ export class KernelSearchWorld {
         tableLdu,
         from,
       );
-      const end = next < 0 ? cells.count : next + 1;
-      for (let c = from; c < end; c++) {
-        const bottom = cells.bottomLdu[c] ?? 0;
-        if (bottom > tableLdu || (cells.topLdu[c] ?? 0) <= bottom) continue;
-        const x = turnedX(cells.cellX[c] ?? 0, cells.cellZ[c] ?? 0, placed.pose);
-        const z = turnedZ(cells.cellX[c] ?? 0, cells.cellZ[c] ?? 0, placed.pose);
-        if (!covered(x, z) && c === next) return true;
-      }
+      if (next < 0) return false;
+      const cell = this.kernel.rows(2);
+      if (!covered(cell[0] ?? 0, cell[1] ?? 0)) return true;
       from = next + 1;
     } while (next >= 0);
     return false;
   }
 
-  trackCountAt(model: WorldModel, pose: LatticePose): number {
+  trackCountAt(model: WorldModel | ModelConnectors, pose: LatticePose): number {
     return this.trackCount(model, pose);
   }
 
-  trackProposeAt(model: WorldModel, window: SnapWindow, out: KernelPoses): void {
+  trackProposeAt(model: WorldModel | ModelConnectors, window: SnapWindow, out: KernelPoses): void {
     this.trackPropose(model, window, out);
   }
 }

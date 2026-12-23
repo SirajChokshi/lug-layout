@@ -3,6 +3,7 @@ import {
   HOVER_REPLY,
   LAYOUT_ASK,
   LAYOUT_BATCH,
+  LAYOUT_EDIT,
   LAYOUT_PROTOCOL,
   SOLID_MATRIX_WORDS,
   LayoutCursor,
@@ -41,6 +42,49 @@ import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort 
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
+
+function journaled(request: LayoutRequest): boolean {
+  switch (request.kind) {
+    case "facts":
+    case "laid":
+    case "connectors":
+    case "roads":
+    case "pins":
+      return true;
+    case "closure":
+      return (
+        request.call.op === "clearanceNew" ||
+        request.call.op === "clearanceTruncate" ||
+        request.call.op === "clearanceAdd" ||
+        request.call.op === "clearanceDrop" ||
+        request.call.op === "kitNew" ||
+        request.call.op === "kitDrop"
+      );
+    case "envelopes":
+      return true;
+    case "engine":
+      return (
+        request.call.op === "supportSet" ||
+        request.call.op === "supportRemove" ||
+        request.call.op === "supportClear" ||
+        request.call.op === "supportReplace"
+      );
+    case "batch":
+    case "recycle":
+      return false;
+    default: {
+      const unhandled: never = request;
+      return unhandled;
+    }
+  }
+}
+
+function replayOwes(request: LayoutRequest): boolean {
+  if (request.kind === "pins") return true;
+  if (request.kind !== "envelopes") return false;
+  const op = request.call.op;
+  return op !== "check" && op !== "outline" && op !== "dropGuideway" && op !== "dropEnvelope";
+}
 
 function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
   const volumes = body.volumes;
@@ -412,6 +456,7 @@ export class LayoutLink {
   private arrived = false;
   private readonly listeners: Array<() => void> = [];
   private readonly waiters: Array<() => void> = [];
+  private readonly runningWaiters: Array<() => void> = [];
   private readonly laidListeners: Array<() => void> = [];
   private closureListener: ((step: ClosureStepped) => void) | null = null;
   private envelopeListener: ((reply: EnvelopeReply) => void) | null = null;
@@ -600,7 +645,10 @@ export class LayoutLink {
       this.current = { state: "loaded", protocol: reply.protocol, plugins: reply.plugins };
       const endpoint = this.endpoint;
       if (!endpoint) return;
-      for (const request of this.journal) endpoint.post(request);
+      for (const request of this.journal) {
+        if (replayOwes(request)) this.owedReplies++;
+        endpoint.post(request);
+      }
       for (const request of this.owedEnvelopes.values()) {
         this.owedReplies++;
         endpoint.post(request);
@@ -608,6 +656,10 @@ export class LayoutLink {
       this.watchAlive();
       this.forgetAnswers();
       this.flushFacts(endpoint);
+      const held = this.heldPosts.splice(0);
+      for (const request of held) {
+        if (!journaled(request)) endpoint.post(request);
+      }
       this.flush();
       this.arriveNow();
     };
@@ -629,6 +681,7 @@ export class LayoutLink {
   }
 
   private loaded(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
+    if (this.recovering && this.endpoint) return this.endpoint;
     if (this.current.state === "failed" || this.recovering) throw LAYOUT_PENDING;
     if (this.current.state !== "loaded" || !this.endpoint) {
       throw new Error("the layout engine isn't installed, so nothing can be placed or checked");
@@ -877,13 +930,21 @@ export class LayoutLink {
       const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
       const head = 3 + asking;
       const length = (head + (words[at + head - 1] ?? 0)) | 0;
-      if (asking === 0) {
+      if (asking === 0 && words[at + 1] !== LAYOUT_EDIT.cancelWalk) {
         for (let k = 0; k < length; k++) kept[to++] = words[at + k] ?? 0;
       }
       at += length;
     }
     journal.count = to;
     if (this.journal[this.journal.length - 1] !== journal) this.journal.push(journal);
+  }
+
+  resetJournal(): void {
+    const kept = this.journal.filter((request) => request.kind === "facts");
+    this.journal.length = 0;
+    for (const request of kept) this.journal.push(request);
+    this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+    this.owedEnvelopes.clear();
   }
 
   private remember(request: LayoutRequest): void {
@@ -922,7 +983,14 @@ export class LayoutLink {
         }
         return;
       case "engine":
-        this.journal.push(structuredClone(request));
+        if (
+          request.call.op === "supportSet" ||
+          request.call.op === "supportRemove" ||
+          request.call.op === "supportClear" ||
+          request.call.op === "supportReplace"
+        ) {
+          this.journal.push(structuredClone(request));
+        }
         return;
       case "pins":
         this.journal.push(structuredClone(request));
@@ -959,8 +1027,15 @@ export class LayoutLink {
     if (this.owedReplies === 0) this.beginBatch();
     this.passing = true;
     try {
-      for (const listener of this.listeners) listener();
-      for (const run of this.waiters.splice(0)) run();
+      const listeners = this.listeners;
+      for (let k = 0; k < listeners.length; k++) listeners[k]?.();
+      const waiters = this.waiters;
+      const running = this.runningWaiters;
+      const count = waiters.length;
+      for (let k = 0; k < count; k++) running[k] = waiters[k] ?? this.notify;
+      waiters.length = 0;
+      for (let k = 0; k < count; k++) running[k]?.();
+      running.length = 0;
     } finally {
       this.passing = false;
     }
@@ -1151,6 +1226,12 @@ export class LayoutLink {
     request: LayoutRequest,
   ): void {
     this.remember(request);
+    if (this.recovering) {
+      this.heldPosts.push(
+        request.kind === "closure" ? { kind: "closure", call: request.call } : request,
+      );
+      return;
+    }
     if (this.holding) {
       this.heldPosts.push(
         request.kind === "closure" ? { kind: "closure", call: request.call } : request,
@@ -1207,7 +1288,7 @@ export class LayoutLink {
   }
 
   supportEdit(call: EngineCall): void {
-    if (this.current.state !== "loaded") return;
+    if (this.current.state !== "loaded" && !this.recovering) return;
     this.supportChanged = true;
     this.engine(call);
   }

@@ -1,8 +1,7 @@
 import {
-  KernelHoleWorld,
   LAYOUT_IMPORTS,
   LayoutKernel,
-  PlacementSearch,
+  KernelSearchWorld,
   LayoutSession,
   layoutExportsFrom,
   resumableClearClosure,
@@ -15,7 +14,8 @@ import {
   type WorldBody,
   type WorldModel,
   type ResumableClearClosure,
-  type SnapMating,
+  SnapMating,
+  SnapShapes,
   type TableColumns,
 } from "@brr/domain";
 import {
@@ -38,7 +38,6 @@ import {
   LAYOUT_MODULE,
   PLACEMENT_SEARCH,
   SNAP_MATING,
-  SNAP_SHAPES,
 } from "../tokens.ts";
 import type { ILayoutDrive } from "./layout-link.ts";
 import { layoutModuleError } from "./layout-module-installer.ts";
@@ -195,18 +194,17 @@ export function trackKernelFor(
   ];
 }
 
-export function engineSearchOn(kernel: LayoutKernel, mating?: SnapMating): PlacementSearch {
-  const holes = new KernelHoleWorld(kernel);
-  const search = new PlacementSearch(kernel, holes, () => performance.now(), mating);
-  holes.mirror(search.shapes);
-  return search;
+export type EngineSearch = KernelSearchWorld & { readonly mating: SnapMating };
+
+export function engineSearchOn(kernel: LayoutKernel, mating?: SnapMating): EngineSearch {
+  const search = new KernelSearchWorld(kernel, () => performance.now());
+  const known = mating ?? new SnapMating(new SnapShapes());
+  search.followShapes(known.shapes);
+  return Object.assign(search, { mating: known });
 }
 
-export async function engineSearchIn(container: Container): Promise<PlacementSearch> {
-  const search = engineSearchOn(await layoutKernelForTests());
-  container.rebind(SNAP_SHAPES).toConstantValue(search.shapes);
-  container.rebind(SNAP_MATING).toConstantValue(search.mating);
-  return search;
+export async function engineSearchIn(container: Container): Promise<EngineSearch> {
+  return engineSearchOn(await layoutKernelForTests(), container.get(SNAP_MATING));
 }
 
 export function sessionKernel(session: LayoutSession): LayoutKernel {

@@ -80,11 +80,7 @@ import {
   NO_TRACK_CHANGE,
   tableNeeds,
   tableTypeSize,
-  addShards,
-  type AppliedEdit,
-  type AppliedGroupChange,
   ASSEMBLY_ROOT,
-  BomCounter,
   type RealElementsDescription,
   type ModelAssembly,
   NO_NODE,
@@ -95,7 +91,6 @@ import {
   type TrainClearanceGap,
   type PartInstances,
   type TrackEndFinder,
-  type ConnectionSolver,
   rulerSpan,
   type TrackEnd,
   type UnloadedPoint,
@@ -112,61 +107,31 @@ import {
   CandidatePoses,
   type BodyFacts,
   type ConnectorTable,
-  type ConsistAnchor,
-  type ConsistHandle,
-  ConsistLayout,
-  consistMembers,
-  consistOf,
-  type ConsistPose,
-  consistPoseProblem,
-  type ConsistRef,
-  type ConsistRequest,
-  countPlacements,
-  type CoupledVehicle,
-  type DocumentChange,
-  EditHistory,
   type EditKind,
   type EditSummary,
   type EventChange,
   FrozenVolumes,
   GENDER_MALE,
   type GroupAction as GroupingAction,
-  groupingChange,
-  GroupTable,
   type GroupTableChange,
   type HistoryStep,
-  IdTable,
   labelsOf,
   placementBefore,
   placementChoice,
-  placementKeyText,
   type LatticePose,
   type LayerAction,
   type LayerChange,
   type LayerLocks,
   layOnLayer,
   MateReport,
-  membersSwapped,
-  memberTurned,
   type ModelConnectors,
-  modelEnd,
-  NO_ANCHOR,
-  NO_ID,
-  NO_NODE,
   NO_OBSTACLE,
-  NO_ROW,
   NO_SHAPE,
-  NO_TARGET,
-  NO_TRACK_CHANGE,
-  type NoteBody,
   type NoteChange,
-  pointInRoom,
   outlinesOverlap,
   type OverlapHit,
-  type PartInstances,
   type PartSink,
   PartTally,
-  PlacedCounts,
   type PlacementChoice,
   type PlacementContents,
   type PlacementHandle,
@@ -178,44 +143,24 @@ import {
   type PlacementRequest,
   type PlacementWindow,
   type PlanChange,
-  PlanDelta,
   type PlanState,
   type PlateHeights,
   trackRuns,
-  regionHolds,
   relabellingChange,
   type RoadEdgeSegment,
-  RoadFit,
-  type RoadHeight,
   type RoadJoinReport,
-  RoadMeeting,
   type RoadPlacement,
-  RoadSnaps,
   type RoadWorld,
   type RoadSurface,
   roadwayCells,
-  rulerSpan,
-  shardPoses,
   type SnapMating,
   type SnapShapes,
-  SOLID_BOX_FLOATS,
   type TableCellCovered,
   type TableNeeds,
   type TaggedPose,
   type TrackChange,
-  type TrackEnd,
-  type TrackEndFinder,
   type TrackPieceAt,
   type TrackPieceRef,
-  type TrainBlock,
-  type TrainClearanceGap,
-  ungroupingChange,
-  type UnloadedPoint,
-  UNNAMED_PARTNER,
-  turnedRound,
-  withoutUnresolved,
-  World,
-  WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -367,7 +312,6 @@ import {
   LAYOUT_MODULE,
   LAYOUT_ROADS,
   TRACK_END_FINDER,
-  CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -1834,6 +1778,7 @@ const UNSYNCED_LAID_REVISION = -1;
 const NO_LAID_DRAWING_REVISION = -2;
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 const HOVER_SEARCHING = "Checking where it lands";
+const CHECKING_AFTER_MS = 120;
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
   return a.length === b.length && a.every((value, i) => value === b[i]);
@@ -4337,6 +4282,15 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameConnectors: (LinedConnectors | undefined)[] = [];
   private pinsStarted = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
+  private readonly pinOfferMemo: {
+    placeable: Placeable | null;
+    x: number;
+    z: number;
+    yPlates: number;
+    rot: number;
+    revision: number;
+    offers: PinOffers | null;
+  } = { placeable: null, x: 0, z: 0, yPlates: 0, rot: 0, revision: 0, offers: null };
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
   private readonly framePoses: (PlacementHandle | undefined)[] = [];
@@ -4427,9 +4381,8 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
-    @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
   ) {
-    this.heldSeam = new HeldSeam(solver, trackEnds);
+    this.heldSeam = new HeldSeam(this.layoutLink);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -5722,6 +5675,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
   }
+
+  private clearanceStartMs = 0;
+
+  private readonly clearanceFrameNow = (): void => {
+    this.clearanceFrame(this.clearanceStartMs);
+  };
 
   private clearanceFrame(startMs: number): void {
     const revision = this.clearance.revision();
@@ -7781,7 +7740,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.prepareLiftCover(placeable, connected);
       if (this.layoutLink.deferred && this.hoverMoved()) {
         this.query.forget();
-        this.update({ hover: this.hoverView() });
+        this.checkingShown = false;
+        this.armChecking();
       }
       this.query.propose(
         { kind: "item", placeable, connected, mode },
@@ -8021,15 +7981,32 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameWork = (startMs: number): void => {
     this.keptAimFrame();
     this.betweenFrames.frame(startMs);
-    this.clearanceFrame(startMs);
-    this.envelopeFrame(startMs);
-    this.unlessLayoutWaits(() => this.assistFrame(startMs));
-    this.unlessLayoutWaits(() => this.closureFrame(startMs));
-    this.unlessLayoutWaits(() => this.loopScanFrame(startMs));
+    this.clearanceStartMs = startMs;
+    this.unlessLayoutWaits(this.clearanceFrameNow);
+    this.unlessLayoutWaits(this.envelopeFrameNow);
+    this.unlessLayoutWaits(this.assistFrameNow);
+    this.unlessLayoutWaits(this.closureFrameNow);
+    this.unlessLayoutWaits(this.loopScanFrameNow);
     this.unlessLayoutWaits(this.facingFrame);
     this.replayPublishedClick();
     this.showOwedHover();
     this.showLateAim();
+  };
+
+  private readonly envelopeFrameNow = (): void => {
+    this.envelopeFrame();
+  };
+
+  private readonly assistFrameNow = (): void => {
+    this.assistFrame(this.clearanceStartMs);
+  };
+
+  private readonly closureFrameNow = (): void => {
+    this.closureFrame(this.clearanceStartMs);
+  };
+
+  private readonly loopScanFrameNow = (): void => {
+    this.loopScanFrame(this.clearanceStartMs);
   };
 
   private readonly facingFrame = (): void => {
@@ -8165,6 +8142,27 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private ghostMoved = false;
+  private checkingShown = false;
+  private checkingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private armChecking(): void {
+    if (this.checkingTimer !== null) return;
+    this.checkingTimer = setTimeout(this.showChecking, CHECKING_AFTER_MS);
+  }
+
+  private readonly showChecking = (): void => {
+    this.checkingTimer = null;
+    if (!this.query.unanswered || this.active === null) return;
+    this.checkingShown = true;
+    this.update({ hover: this.hoverView() });
+  };
+
+  private dropChecking(): void {
+    this.checkingShown = false;
+    if (this.checkingTimer === null) return;
+    clearTimeout(this.checkingTimer);
+    this.checkingTimer = null;
+  }
 
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
@@ -8187,7 +8185,10 @@ export class Editor implements IEditor, IEditedWorld {
     } else if (this.state.hover?.waiting != null && !this.query.unanswered) {
       this.unlessLayoutWaits(this.showSettledHover);
     }
-    if (!this.query.unanswered) this.ghostMoved = false;
+    if (!this.query.unanswered) {
+      this.ghostMoved = false;
+      this.dropChecking();
+    }
     this.noteLayoutWaiting();
   };
 
@@ -9486,7 +9487,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = onRails ? this.railRefusal : this.causeText(cause, shown);
     const waiting = onRails
       ? this.railWaiting
-      : this.active !== null && this.query.unanswered
+      : this.active !== null && this.query.unanswered && this.checkingShown
         ? HOVER_SEARCHING
         : null;
     const yPlates =
@@ -10362,14 +10363,42 @@ export class Editor implements IEditor, IEditedWorld {
     if (!placeable) return NO_PIN_OFFERS;
     if (this.holePins.startingFor(connected.technic)) return PINS_STARTING;
     const worldRevision = this.search.revision() - this.pinGateBumps;
+    const memo = this.pinOfferMemo;
+    if (
+      memo.placeable === placeable &&
+      memo.x === pose.x &&
+      memo.z === pose.z &&
+      memo.yPlates === pose.yPlates &&
+      memo.rot === pose.rot &&
+      memo.revision === worldRevision &&
+      memo.offers !== null
+    ) {
+      return memo.offers;
+    }
     const key = `${placeable.id} ${pose.x} ${pose.z} ${pose.yPlates} ${pose.rot} ${worldRevision}`;
     const known = this.pinOffersMemo.get(key);
-    if (known) return known;
+    if (known) {
+      memo.placeable = placeable;
+      memo.x = pose.x;
+      memo.z = pose.z;
+      memo.yPlates = pose.yPlates;
+      memo.rot = pose.rot;
+      memo.revision = worldRevision;
+      memo.offers = known;
+      return known;
+    }
     const pairs = this.holePins.pairs(connected.model, pose);
     const before = this.search.revision();
     const offers =
       pairs.length === 0 ? NO_PIN_OFFERS : this.gatedPins(placeable, connected, pose, pairs);
     this.pinGateBumps += this.search.revision() - before;
+    memo.placeable = placeable;
+    memo.x = pose.x;
+    memo.z = pose.z;
+    memo.yPlates = pose.yPlates;
+    memo.rot = pose.rot;
+    memo.revision = this.search.revision() - this.pinGateBumps;
+    memo.offers = offers;
     if (offers.pending.length > 0) {
       this.awaitPins(offers.pending);
       return offers;
@@ -10479,6 +10508,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pinsSettled(pins: ReadonlyArray<PinPlacement>): void {
     for (const pin of pins) this.awaitedPins.delete(pin.key);
     this.pinOffersMemo.clear();
+    this.pinOfferMemo.offers = null;
     this.replayOrRehover();
   }
 
@@ -17808,6 +17838,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.queuedEdits.length = 0;
     this.deferredWork.clear();
     this.queuedClick = null;
+    this.layoutLink.resetJournal();
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
     this.bridgedPieces.clear();
