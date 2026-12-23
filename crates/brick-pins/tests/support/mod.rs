@@ -134,6 +134,7 @@ impl Scene {
                     .faces(held.part)
                     .expect("the held part is loaded"),
                 pose: held.pose,
+                carried: &[],
             }),
             collide,
             support: &Unchecked,
@@ -160,6 +161,7 @@ impl Scene {
                     .faces(held.part)
                     .expect("the held part is loaded"),
                 pose: held.pose,
+                carried: &[],
             }),
             collide: &Unchecked,
             support: &Unchecked,
@@ -189,6 +191,7 @@ impl Scene {
                     .faces(held.part)
                     .expect("the held part is loaded"),
                 pose: held.pose,
+                carried: &[],
             }),
             collide: &Unchecked,
             support: &Unchecked,
@@ -243,6 +246,37 @@ impl Scene {
             )
             .expect("the held part is loaded");
         out
+    }
+
+    pub fn hold_group(&self, held: Held) -> (Proposals, u32) {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Pins::new())).expect("pins registers");
+        let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
+        for (key, record) in &self.faces {
+            plugins
+                .load("pins", FORMAT, *key, record)
+                .expect("pins admits its own format");
+        }
+        let everywhere = Region {
+            min: [i32::MIN; 3],
+            max: [i32::MAX; 3],
+        };
+        let mut out = Proposals::default();
+        self.world
+            .propose_held(&plugins, held, everywhere, &mut out, &mut Probes::default())
+            .expect("the held part is loaded");
+        let mut scratch = Proposals::default();
+        let count = self
+            .world
+            .count_held(
+                &plugins,
+                held,
+                everywhere,
+                &mut scratch,
+                &mut Probes::default(),
+            )
+            .expect("the held part is loaded");
+        (out, count)
     }
 
     fn face_at(&self, placement: PlacementId, connector: ConnectorId, held: Held) -> PlacedFace {

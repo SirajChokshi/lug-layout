@@ -76,15 +76,14 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
-  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ModuleUpdateView,
   ReplacedCopiesView,
-  ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
   UnloadedPlace,
@@ -550,7 +549,7 @@ export {
 export {
   modelImportText,
   modelImportWarns,
-  replaceOfferText,
+  moduleUpdateText,
   type INotices,
   type Notice,
   type NoticeAction,
@@ -667,7 +666,14 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export {
+  MM_PER_CM,
+  cmText,
+  heightText,
+  sizeText,
+  studsText,
+  tableDepthText,
+} from "./edit/size-labels.ts";
 export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
