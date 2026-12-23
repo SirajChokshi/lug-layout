@@ -210,6 +210,7 @@ import { planSketch } from "./plan-sketch.ts";
 import {
   SMART_OFF,
   TrackDrag,
+  derivedDragView,
   type DragField,
   type DragEnds,
   type DragRoute,
@@ -1668,9 +1669,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
   private lastDragRun: DragRun | null = null;
-  private smartViewFrom: TrackDragView | null = null;
-  private smartViewRun: DragRun | null = null;
-  private smartView: TrackDragView | null = null;
+  private shownDragFrom: TrackDragView | null = null;
+  private shownDragRun: DragRun | null = null;
+  private shownDragView: TrackDragView | null = null;
   private previewFor: PreviewRun | ExtensionRun | null = null;
   private previewAt = -1;
   private previewSupportView: TrackPreviewSupport | null = null;
@@ -2023,7 +2024,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   get activeBrush(): TrackBrushView | null {
-    return this.brushList.find((brush) => brush.key === this.activeKey) ?? null;
+    const brushes = this.brushList;
+    for (let i = 0; i < brushes.length; i++) {
+      const brush = brushes[i];
+      if (brush?.key === this.activeKey) return brush;
+    }
+    return null;
   }
 
   brushOf(catalogIndex: number): TrackBrushView | null {
@@ -4691,7 +4697,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   solveStats(): TrackSolveStats | null {
-    return this.solveSamples.stats();
+    return this.solveSamples.live();
   }
 
   isDragging(): boolean {
@@ -4703,32 +4709,36 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!view) return null;
     const run = this.dragRun();
     if (!run) return view;
-    if (run.refusal) return { ...view, closure: run.refusal, blocked: run.blocked };
-    if (run.lifts.length > 0) return this.smartDragView(view, run);
-    if (run.moves.length === view.pieces) return view;
-    const straights = run.moves.filter((move) => move.turn === 0).length;
-    const curves = run.moves.length - straights;
-    return { ...view, pieces: run.moves.length, straights, curves, blocked: run.blocked };
+    const shown = this.shownDragView;
+    if (shown !== null && view === this.shownDragFrom && run === this.shownDragRun) return shown;
+    this.shownDragFrom = view;
+    this.shownDragRun = run;
+    this.shownDragView = this.derivedDragViewOf(view, run);
+    return this.shownDragView;
   }
 
-  private smartDragView(view: TrackDragView, run: DragRun): TrackDragView {
-    if (view === this.smartViewFrom && run === this.smartViewRun && this.smartView) {
-      return this.smartView;
+  private derivedDragViewOf(view: TrackDragView, run: DragRun): TrackDragView {
+    if (run.refusal) return derivedDragView(view, { closure: run.refusal, blocked: run.blocked });
+    const moves = run.moves;
+    let straights = 0;
+    for (let i = 0; i < moves.length; i++) {
+      if (moves[i]?.turn === 0) straights++;
     }
-    const straights = run.moves.filter((move) => move.turn === 0).length;
-    const shown: TrackDragView = {
-      ...view,
-      pieces: run.moves.length,
+    const counted = {
+      pieces: moves.length,
       straights,
-      curves: run.moves.length - straights,
+      curves: moves.length - straights,
       blocked: run.blocked,
-      replaces: run.lifts.length,
-      smart: this.smartPieces(run),
     };
-    this.smartViewFrom = view;
-    this.smartViewRun = run;
-    this.smartView = shown;
-    return shown;
+    if (run.lifts.length > 0) {
+      return derivedDragView(view, {
+        ...counted,
+        replaces: run.lifts.length,
+        smart: this.smartPieces(run),
+      });
+    }
+    if (moves.length === view.pieces) return view;
+    return derivedDragView(view, counted);
   }
 
   private smartPieces({ moves, replaces, lifts }: DragRun): SmartPieces {
@@ -5145,6 +5155,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   endDrag(): DragOutcome {
     const searching = this.drag;
+    searching?.keepReadout();
     if (searching?.searching) {
       this.active.closures.finish();
       searching.reroute();

@@ -674,7 +674,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       const layers = page.locator(".side-panel .layers-panel");
       await expect(layers).toHaveJSProperty("open", true);
       await expect(layers.locator("> summary")).toBeFocused();
-      await expect(layers.locator(".layer-table")).toBeInViewport();
+      await expect(layers.locator(".layer-list")).toBeInViewport();
     });
   });
 }

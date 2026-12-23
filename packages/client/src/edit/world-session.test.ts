@@ -313,6 +313,10 @@ class BaseplateWorld implements IEditedWorld {
     return "0";
   }
 
+  bomWorld(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }

@@ -39,6 +39,7 @@ L0 math
 | apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
 | tools/oxlint-plugin | `@oxlint/plugins` and Node built-ins (dependency-cruiser `oxlint-plugin-uses-only-node-and-oxlint`). Loaded by `.oxlintrc.json`; its `engine-ratchet-cli.ts` is run by `pnpm lint:engine`. Never imported by code. |
 | tools/wasi-test-runner | Node built-ins only (`@brr/config` as dev tooling). Run by `pnpm test:wasm`, never imported by code. |
+| tools/strip-only | Node built-ins only (`@brr/config` as dev tooling), importing only its own files (dependency-cruiser `strip-only-uses-only-node-built-ins`). Run by `pnpm check:strip-only`, never imported by code. |
 | tools/rust-comment-check, tools/rust-boundary-check | Node built-ins only (`@brr/config` as dev tooling), each importing only its own files (dependency-cruiser `rust-checks-use-only-node-built-ins`). Run by `pnpm lint:rust`, never imported by code. |
 
 - **Pure packages** (`math`, `schema`, `domain`, `sim`) use no DOM, `window`, three.js, IndexedDB, `Worker`, `fetch` or Inversify. They must run unchanged in Node.
