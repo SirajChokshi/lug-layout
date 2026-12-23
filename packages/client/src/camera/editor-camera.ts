@@ -50,6 +50,8 @@ export interface IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
   glideSettled(): boolean;
+  navigations(): number;
+  swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
@@ -255,6 +257,14 @@ export class EditorCamera implements IEditorCamera {
 
   glideSettled(): boolean {
     return this.view.glideSettled();
+  }
+
+  navigations(): number {
+    return this.view.navigations();
+  }
+
+  swapsOnly(): boolean {
+    return this.view.swapsOnly();
   }
 
   onGlideStart(listener: (() => void) | null): void {

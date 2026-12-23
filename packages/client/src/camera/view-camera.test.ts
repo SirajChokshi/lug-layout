@@ -228,20 +228,28 @@ it("the 2D plan looks straight down at true scale with +x to the right and +z do
   expect((right[0] - centre[0]) / (centre[1] - top[1])).toBeCloseTo(WIDTH_PX / HEIGHT_PX, 6);
 });
 
-it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
+it("leaving the 2D plan returns to the 3D angle and target height it was entered from", () => {
   const camera = settledCamera("orbit");
   camera.orbit(140, -60);
+  camera.zoomByRatioAbout(Float64Array.of(120, 240, -80), 2);
   const before = ray(camera, 0, 0).slice(3);
+  const entered = camera.savedView();
+  expect(entered.targetY).toBeGreaterThan(0);
 
   camera.setMode("plan");
   camera.step(SETTLED_MS + 1);
   camera.step(SETTLED_MS * 2);
-  camera.setMode("orbit");
+  expect(camera.savedView().targetY).toBe(0);
+  const captured = camera.capture();
+  camera.resume(captured);
   camera.step(SETTLED_MS * 2 + 1);
+  camera.setMode("orbit");
+  camera.step(SETTLED_MS * 2 + 2);
   camera.step(SETTLED_MS * 3);
 
   const after = ray(camera, 0, 0).slice(3);
   after.forEach((component, i) => expect(component).toBeCloseTo(before[i] ?? Number.NaN, 9));
+  expect(camera.savedView().targetY).toBeCloseTo(entered.targetY, LDU_TOLERANCE_DIGITS);
 });
 
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
