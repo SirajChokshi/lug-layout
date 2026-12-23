@@ -88,6 +88,7 @@ import {
   type RampPart,
   type RoadPlacement,
   TrackGraph,
+  ConsistHandle,
   LAID_TRACK_OWNER,
   type TrackNetworkIndex,
 } from "@brr/domain";
@@ -11229,6 +11230,118 @@ it("picks a vehicle of a train with a builder's own models in it, turns it round
     undo: "rotate",
   });
   expect(caboose).not.toBe("");
+}, 240_000);
+
+it("keeps a builder's name for a train of their own models in the selection, the clearance check and after turning it round, and gives the generated label back on undo", async () => {
+  const { editor, backend, frame } = await coupledTrainEditor();
+  const generated = `${LOCOMOTIVE_NAME} + 2`;
+  const selected = () => {
+    const primary = editor.snapshot().selection?.primary;
+    return primary?.kind === "train" || primary?.kind === "vehicle"
+      ? primary.kind === "train"
+        ? [primary.label, primary.named]
+        : [primary.train, null]
+      : null;
+  };
+  const cleared = async () => {
+    await clearanceSettled(editor, frame);
+    return editor.snapshot().trainClearance.trains;
+  };
+  const train = selectAt(editor, backend, 0, 0);
+  const unnamed = selected();
+  editor.renameSelectedTrain("  Night Mail  ", 0);
+  const renamed = selected();
+  const renameUndo = editor.snapshot().history.undoLabel;
+  const renamedClearance = await cleared();
+  editor.rotate(0);
+  const turned = [selected(), trainLabels(editor)];
+  editor.undo(0);
+  editor.undo(0);
+  const undone = [selected(), trainLabels(editor), await cleared()];
+  editor.redo(0);
+  pickVehicle(editor, backend, () => 2);
+  const vehicle = selected();
+  editor.renameSelectedTrain("", 0);
+  const clearedName = [selected(), trainLabels(editor), editor.snapshot().trains[0]?.named];
+
+  expect(train?.kind).toBe("train");
+  expect(unnamed).toEqual([generated, false]);
+  expect(renamed).toEqual(["Night Mail", true]);
+  expect(renameUndo).toBe("rename train");
+  expect(renamedClearance).toEqual(["Night Mail"]);
+  expect(turned).toEqual([["Night Mail", true], ["Night Mail"]]);
+  expect(undone).toEqual([[generated, false], [generated], [generated]]);
+  expect(vehicle).toEqual(["Night Mail", null]);
+  expect(clearedName).toEqual([[generated, null], [generated], false]);
+}, 240_000);
+
+it("keeps a builder's train name when vehicles are reordered, gives it to the front part on a split, and on coupling keeps the standing train's name or else takes the coupled train's", async () => {
+  const { editor, backend } = await coupledTrainEditor();
+  const caboose = "my-blue-caboose.mpd";
+  const names = () =>
+    editor.snapshot().trains.map((train) => (train.named ? train.label : `(${train.label})`));
+  const nameAt = (index: number, name: string) => editor.renameTrain(index, name, 0);
+  const indexOf = (label: string) => editor.snapshot().trains.findIndex((t) => t.label === label);
+
+  nameAt(0, "Night Mail");
+  pickVehicle(editor, backend, () => 1);
+  editor.moveSelectedVehicle("rear", 0);
+  const reordered = names();
+  editor.undo(0);
+
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
+  const split = names().toSorted();
+  editor.undo(0);
+  const splitUndone = names();
+  pickVehicle(editor, backend, () => 2);
+  editor.uncoupleSelectedVehicle("front", 0);
+  const frontOff = names().toSorted();
+  editor.undo(0);
+  pickVehicle(editor, backend, () => 1);
+  editor.uncoupleSelectedVehicle("rear", 0);
+
+  const rear = indexOf(`${caboose} + 1`);
+  nameAt(rear, "Ore Runner");
+  const bothNamed = names().toSorted();
+  dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
+  const coupledNamedStanding = names();
+  editor.undo(0);
+
+  nameAt(indexOf("Ore Runner"), "");
+  dragTrain(editor, backend, { x: 200, z: 0 }, { x: -700, z: 0 }, "drop");
+  const coupledUnnamedStanding = names();
+
+  expect(reordered).toEqual(["Night Mail"]);
+  expect(split).toEqual([`(${caboose} + 1)`, "Night Mail"]);
+  expect(splitUndone).toEqual(["Night Mail"]);
+  expect(frontOff).toEqual([`(${LOCOMOTIVE_NAME})`, "Night Mail"]);
+  expect(bothNamed).toEqual(["Night Mail", "Ore Runner"]);
+  expect(coupledNamedStanding).toEqual(["Ore Runner"]);
+  expect(coupledUnnamedStanding).toEqual(["Night Mail"]);
+}, 240_000);
+
+it("gives trains that aren't the world's own each a slot of their own and refuses to rename them", async () => {
+  const { editor, container } = await coupledTrainEditor();
+  const standing = container.get(RAIL_YARD).trains()[0]?.handle;
+  if (!standing) throw new Error("no train stands on the rails");
+  const first = new ConsistHandle(standing.pose);
+  const second = new ConsistHandle(standing.pose);
+  const slots = [editor.trainSlot(first), editor.trainSlot(second)];
+  const again = [editor.trainSlot(first), editor.trainSlot(second)];
+  const own = editor.trainSlot(standing);
+  editor.renameRailTrain(first, "Log Hauler", 0);
+
+  expect(slots.every((slot) => slot > 0)).toBe(true);
+  expect(new Set([...slots, own]).size).toBe(3);
+  expect(again).toEqual(slots);
+  expect([editor.trainRenamable(first), editor.trainRenamable(second)]).toEqual([false, false]);
+  expect(editor.trainRenamable(standing)).toBe(true);
+  expect(editor.snapshot().selectionRefusal).toBe(
+    "This train is part of a model, so it can't be given a name of its own.",
+  );
+  expect(first.pose.name).toBeUndefined();
+  expect(editor.snapshot().trains.map((train) => train.named)).toEqual([false]);
 }, 240_000);
 
 it("lists the parts of a builder's own caboose picked on its own with a second click when the parts list is scoped to the selection", async () => {
