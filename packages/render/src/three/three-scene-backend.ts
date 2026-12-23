@@ -94,6 +94,7 @@ import {
   type TrackEndMarker,
   type TrackJoinMarker,
   type WorldBox,
+  isCrossingRampPreviewChunk,
 } from "../scene-backend.ts";
 import {
   DIRECT_COLOR_ALPHA,
@@ -2727,7 +2728,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const page = storage.write(chunk, this.linearColors, this.colorLookSlot, this.studBases);
     this.uploadStudBases();
     this.placeChunk(key, page);
-    this.plan.setPartPage(key, page);
+    if (isCrossingRampPreviewChunk(key)) {
+      record.group.visible = this.overlaysShown;
+      this.plan.setPartPage(key, this.overlaysShown ? page : null);
+    } else this.plan.setPartPage(key, page);
   }
 
   private addChunkRecord(key: number, chunk: ChunkInstances): ChunkRecord {
@@ -2739,7 +2743,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         NO_NEEDS,
       );
     record.key = key;
-    record.edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    record.edgeSlot = isCrossingRampPreviewChunk(key) ? GHOST_EDGE_SLOT : edgeSlot;
     record.tier = TIER_UNSET;
     record.needsRebuild = false;
     this.chunks.set(key, record);
@@ -2998,6 +3003,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.chunkList.copyWithin(at, at + 1);
       this.chunkList.length--;
     }
+    existing.group.visible = true;
     if (this.spareRecords.length < SPARE_CHUNK_RECORDS) this.spareRecords.push(existing);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -3598,6 +3604,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.overlaysShown = shown;
     this.overlayRoot.visible = shown;
+    for (const [key, preview] of this.chunks) {
+      if (!isCrossingRampPreviewChunk(key)) continue;
+      preview.group.visible = shown;
+      this.plan.setPartPage(key, shown ? preview.page : null);
+      this.staleShadows();
+    }
     this.plan.showOverlays(shown);
     this.configureGround();
     this.showStageExtent();

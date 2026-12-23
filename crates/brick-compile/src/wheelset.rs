@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use crate::rolling::RollingSurface;
+use brick_solid::coaxial::RollingSurface;
 
 const HALVES: i64 = 2;
 

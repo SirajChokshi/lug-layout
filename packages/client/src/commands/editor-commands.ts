@@ -265,6 +265,18 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
+  ...CURSOR_MOVES.map(({ id }) => id),
+  "rotate",
+  "rotate-back",
+  "pick-slot",
+  "draw-track",
+]);
+
+export function drivesHeldPart(id: CommandId): boolean {
+  return HELD_PART_KEYS.has(id);
+}
+
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
@@ -915,7 +927,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
   { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
-  { id: "stop-train", title: "Stop the train", group: "Play", keys: [{ key: " " }] },
+  { id: "stop-train", title: "Stop or start the train", group: "Play", keys: [{ key: " " }] },
   { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
 
@@ -1247,10 +1259,7 @@ function playCommandBlocker(
       return play.targetLduPerS > -max ? null : nothingToDo(REASON.topSpeed);
     case "stop-train":
       if (!running) return refused(REASON.notPlaying);
-      if (derailed) return refused(REASON.derailed);
-      return play.targetLduPerS !== 0 || play.speedLduPerS !== 0
-        ? null
-        : nothingToDo(REASON.trainStopped);
+      return derailed ? refused(REASON.derailed) : null;
     case "rerail":
       if (!running) return refused(REASON.notPlaying);
       return derailed ? null : nothingToDo(REASON.notDerailed);
@@ -1415,6 +1424,10 @@ function trackChoiceBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.track?.extend != null || snapshot.track?.held?.resizable === true
     ? null
     : refused(REASON.noTrackChoice);
+}
+
+export function holdsPart(snapshot: EditorSnapshot): boolean {
+  return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
 }
 
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
@@ -1677,6 +1690,10 @@ function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): v
   const cell = { x: from.x + dx, z: from.z + dz };
   editor.aimKeyboard({ kind: "keyboard-step", cell, dx, dz });
   follow(camera, cell.x, cell.z);
+}
+
+export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void {
+  if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
 }
 
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
@@ -1955,7 +1972,7 @@ export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
       play.drive(targetLduPerS - PLAY_THROTTLE_STEP_LDU_PER_S);
       return;
     case "stop-train":
-      play.drive(0);
+      play.toggleRun();
       return;
     case "rerail":
       play.rerail();
