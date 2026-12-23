@@ -130,7 +130,6 @@ import { RequestOrder } from "./request-order.ts";
 import {
   correctedCopyText,
   framedCopyText,
-  markedFramedCopyText,
   ldrawText,
   pinnedOmrText,
   type FramedPinnedFile,
@@ -1132,10 +1131,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
     if (offsetSixteenths === null) return null;
     const framed = { pinned, offsetSixteenths };
-    const wrapped = [framedCopyText, markedFramedCopyText].map((text) =>
-      new TextEncoder().encode(text(corrections, framed)),
-    );
-    return wrapped.some((bytes) => sameBytes(bytes, copy.bytes)) ? framed : null;
+    const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
+    return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
   async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {

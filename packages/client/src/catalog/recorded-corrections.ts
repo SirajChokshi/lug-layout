@@ -1,5 +1,6 @@
 import type { ModelErratum, PinnedOmrErrataFile, RecordedIdentification } from "@brr/schema/bundle";
 import type { ImportedFile } from "@brr/schema/world";
+import { contentSha256 } from "@brr/storage";
 import { frameVariantFile } from "../edit/frame-variant.ts";
 
 const ldrawDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -71,13 +72,6 @@ function sourceSpellings(inner: string): ReadonlyArray<string> {
   return [bare, `${bare}\n`, `${bare}\r\n`].flatMap((text) => [text, BOM + text]);
 }
 
-async function sha256Of(text: string): Promise<string> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-  );
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 async function framedOmrSource(
   text: string,
   pinned: Readonly<Record<string, ReadonlyArray<ModelErratum>>>,
@@ -90,7 +84,12 @@ async function framedOmrSource(
     for (const spelling of spellings) {
       const bom = spelling.startsWith(BOM) ? BOM : "";
       const original = uncorrected(spelling.slice(bom.length), errata);
-      if (original !== null && (await sha256Of(bom + original)) === sha256) return sha256;
+      if (
+        original !== null &&
+        (await contentSha256(new TextEncoder().encode(bom + original))) === sha256
+      ) {
+        return sha256;
+      }
     }
   }
   const marked = recordedOmrSource(new TextEncoder().encode(framed.inner));
@@ -167,16 +166,6 @@ export function framedCopyText(recorded: RecordedCorrections, framed: FramedPinn
   const corrected = withRecordedErrata(new TextDecoder().decode(pinned.bytes), recorded);
   const variant = frameVariantFile(pinned, { text: corrected, customFiles: [] }, offsetSixteenths);
   return new TextDecoder().decode(variant.bytes);
-}
-
-export function markedFramedCopyText(
-  recorded: RecordedCorrections,
-  framed: FramedPinnedFile,
-): string {
-  const text = framedCopyText(recorded, framed);
-  return recorded.errata.length === 0
-    ? text
-    : new TextDecoder().decode(withOmrSource(new TextEncoder().encode(text), framed.pinned.sha256));
 }
 
 export function correctedCopyText(text: string, recorded: RecordedCorrections): string {
