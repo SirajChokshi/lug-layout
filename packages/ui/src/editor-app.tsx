@@ -31,6 +31,7 @@ import {
   type IOwnedParts,
   type IPalette,
   type IPanelLayout,
+  type IToolTips,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
@@ -145,6 +146,7 @@ interface EditorAppProps {
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
+  readonly toolTips: IToolTips;
   readonly hotbar: IHotbar;
   readonly input: IInputController;
   readonly notices: INotices;
@@ -377,6 +379,7 @@ function EditorShell({
   switchRoutes,
   palette,
   panels,
+  toolTips,
   hotbar,
   input,
   notices,
@@ -806,6 +809,7 @@ function EditorShell({
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              toolTips={toolTips}
               welcomeOpen={welcome.open}
               onTryAgain={() => editor.retryStart()}
             />

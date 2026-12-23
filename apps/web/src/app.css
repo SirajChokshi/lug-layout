@@ -462,6 +462,33 @@ button.world-flag {
   margin: 0 0 0 auto;
 }
 
+.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) {
+  flex-wrap: nowrap;
+}
+
+.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) > .tool-hud {
+  flex: 1 1 auto;
+}
+
+.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) > .status-legal {
+  display: flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  min-width: calc(var(--control-min-size) * 4);
+  white-space: nowrap;
+}
+
+.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) .status-legal a {
+  flex: none;
+}
+
+.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) .status-legal-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .status-legal a,
 .startup-legal a {
   display: inline-flex;

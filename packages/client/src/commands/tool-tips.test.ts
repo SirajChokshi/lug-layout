@@ -1,21 +1,22 @@
 import { expect, it } from "vitest";
-import { ToolTips, toolTipId, type TipStorage } from "./tool-tips.ts";
+import { ToolTips, toolTipId, type IToolTipStore, type ToolTipId } from "./tool-tips.ts";
 
-function memoryStorage(initial: string | null = null): TipStorage & { value: string | null } {
-  const storage = {
-    value: initial,
-    read: () => storage.value,
-    write: (value: string) => {
-      storage.value = value;
-    },
-  };
-  return storage;
+class MemoryToolTipStore implements IToolTipStore {
+  constructor(private seen: ReadonlyArray<ToolTipId> = []) {}
+
+  load(): ReadonlyArray<ToolTipId> {
+    return this.seen;
+  }
+
+  save(seen: ReadonlyArray<ToolTipId>): void {
+    this.seen = [...seen];
+  }
 }
 
 it("shows each tool's tip on its first use only, and remembers it after a reload", () => {
-  const storage = memoryStorage();
-  const tips = new ToolTips(storage);
-  const seen: Array<string | null> = [];
+  const store = new MemoryToolTipStore();
+  const tips = new ToolTips(store);
+  const seen: Array<ToolTipId | null> = [];
   tips.enter("select");
   seen.push(tips.shown());
   tips.enter("track");
@@ -29,7 +30,7 @@ it("shows each tool's tip on its first use only, and remembers it after a reload
   tips.enter("track");
   seen.push(tips.shown());
 
-  const reloaded = new ToolTips(storage);
+  const reloaded = new ToolTips(store);
   reloaded.enter("track");
   seen.push(reloaded.shown());
   reloaded.enter("measure");
@@ -38,8 +39,8 @@ it("shows each tool's tip on its first use only, and remembers it after a reload
   expect(seen).toEqual(["select", "track", "track", null, null, null, null, "measure"]);
 });
 
-it("gives Play its own tip and ignores a damaged record of seen tips", () => {
-  const tips = new ToolTips(memoryStorage("{not json"));
+it("gives Play its own tip, apart from the tool it was opened from", () => {
+  const tips = new ToolTips(new MemoryToolTipStore());
   tips.enter(toolTipId("select", "play"));
   const play = tips.shown();
   tips.enter(toolTipId("select", "build"));

@@ -5,12 +5,15 @@ import {
   PINNED_SLOTS,
   replaceOfferText,
   toolHints,
+  TOOL_TIP_TEXTS,
+  toolTipId,
   type EditorMode,
   type EditorSnapshot,
   type HotbarSlotView,
   type IEditor,
   type IHotbar,
   type IOutcomes,
+  type IToolTips,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -31,7 +34,6 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
-import { TOOL_TIPS, toolTipId, toolTips } from "./tool-tips.ts";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
@@ -39,6 +41,7 @@ interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
+  readonly toolTips: IToolTips;
   readonly welcomeOpen: boolean;
   readonly onTryAgain: () => void;
 }
@@ -299,16 +302,21 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
   );
 }
 
-const subscribeTips = (listener: () => void) => toolTips.subscribe(listener);
-const shownTip = () => toolTips.shown();
-
-function useToolTip(mode: EditorMode, shellMode: ShellMode, ready: boolean): string | null {
+function useToolTip(
+  toolTips: IToolTips,
+  mode: EditorMode,
+  shellMode: ShellMode,
+  ready: boolean,
+): string | null {
   const tool = toolTipId(mode, shellMode);
-  const shown = useSyncExternalStore(subscribeTips, shownTip);
+  const shown = useSyncExternalStore(
+    (listener) => toolTips.subscribe(listener),
+    () => toolTips.shown(),
+  );
   useEffect(() => {
     if (ready) toolTips.enter(tool);
-  }, [tool, ready]);
-  return ready && shown === tool ? TOOL_TIPS[tool] : null;
+  }, [toolTips, tool, ready]);
+  return ready && shown === tool ? TOOL_TIP_TEXTS[tool] : null;
 }
 
 export function ToolStatus({
@@ -316,6 +324,7 @@ export function ToolStatus({
   snapshot,
   play,
   shellMode,
+  toolTips,
   welcomeOpen,
   onTryAgain,
 }: ToolStatusProps) {
@@ -323,7 +332,12 @@ export function ToolStatus({
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
-  const tip = useToolTip(snapshot.mode, shellMode, snapshot.status === "ready" && !welcomeOpen);
+  const tip = useToolTip(
+    toolTips,
+    snapshot.mode,
+    shellMode,
+    snapshot.status === "ready" && !welcomeOpen,
+  );
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
@@ -343,32 +357,35 @@ export function ToolStatus({
           {snapshot.status === "error" && snapshot.startNotice === "engine" && (
             <MissingLayoutEngine error={snapshot.error} />
           )}
-          {tip !== null && (
-            <span className="tool-first-tip" data-tool-tip="">
-              <span className="tool-first-tip-text" title={tip}>
-                {tip}
-              </span>
-              <button
-                type="button"
-                className="tool-first-tip-done"
-                onClick={() => toolTips.dismiss()}
-              >
-                Got it
-              </button>
-            </span>
-          )}
-          {view.hints.length > 0 && (
-            <ul className="tool-hints">
-              {view.hints.map((hint) => (
-                <li key={hintKey(hint)} data-hint={hintKey(hint)}>
-                  <HintInput hint={hint} />
-                  <span>{hint.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
+        {tip !== null && (
+          <span className="tool-first-tip" data-tool-tip="">
+            <span className="tool-first-tip-text" title={tip} aria-hidden="true">
+              {tip}
+            </span>
+            <button
+              type="button"
+              className="tool-first-tip-done"
+              onClick={() => toolTips.dismiss()}
+            >
+              Got it
+            </button>
+          </span>
+        )}
+        {view.hints.length > 0 && (
+          <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
+            {view.hints.map((hint) => (
+              <li key={hintKey(hint)} data-hint={hintKey(hint)}>
+                <HintInput hint={hint} />
+                <span>{hint.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
+      <span className="tool-speech" data-speech="tip" role="status" aria-live="polite">
+        {tip}
+      </span>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
     </>
   );
