@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::f64::consts::PI;
 
 use crate::bands::coaxial_radius;
@@ -112,10 +113,112 @@ fn identifies_each(a: Vec3, b: Vec3) -> bool {
 struct CircleLattice {
     directions: Vec<Vec3>,
     drawn: Vec<Vec3>,
+    polygons: Vec<Vec<Vec3>>,
+}
+
+fn rotate(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
+    let (c, s) = (cos(angle), sin(angle));
+    let turn = cross(axis, v);
+    [0, 1, 2].map(|j| v[j] * c + turn[j] * s)
+}
+
+fn raw_polygons(
+    triangles: &[Triangle],
+    spans: &[ReferenceSpan],
+    axis: &BoreAxis,
+    reach: f64,
+) -> Vec<Vec<Vec3>> {
+    let mut primitive = vec![false; triangles.len()];
+    for span in spans.iter().filter(|s| is_circular_primitive(&s.reference)) {
+        for index in span.triangles.clone() {
+            primitive[index] = true;
+        }
+    }
+    let mut edges: Vec<(Vec3, Vec3)> = Vec::new();
+    let mut seen = HashSet::new();
+    for (triangle, _) in triangles.iter().zip(&primitive).filter(|(_, p)| !**p) {
+        let (low, high) = depth_span(triangle, axis);
+        if high < axis.from - IDENTIFY_LDU || low > axis.to + IDENTIFY_LDU {
+            continue;
+        }
+        for k in 0..3 {
+            let a = radial_vector(triangle.points[k], axis);
+            let b = radial_vector(triangle.points[(k + 1) % 3], axis);
+            if a == [0.0, 0.0, 0.0]
+                || b == [0.0, 0.0, 0.0]
+                || same_direction(a, b)
+                || dot(a, a) > reach * reach
+                || dot(b, b) > reach * reach
+            {
+                continue;
+            }
+            let (ka, kb) = (a.map(f64::to_bits), b.map(f64::to_bits));
+            let pair = if ka < kb { (ka, kb) } else { (kb, ka) };
+            if seen.insert(pair) {
+                edges.push((a, b));
+            }
+        }
+    }
+    let mut polygons: Vec<Vec<Vec3>> = Vec::new();
+    let mut covered = vec![false; edges.len()];
+    for (index, &(a, b)) in edges.iter().enumerate() {
+        if covered[index] {
+            continue;
+        }
+        let (ua, ub) = (unit(a), unit(b));
+        let angle = atan2(dot(cross(ua, ub), axis.direction).abs(), dot(ua, ub));
+        let sides = (2.0 * PI / angle).round() as usize;
+        if sides < 3 {
+            continue;
+        }
+        let step = 2.0 * PI / sides as f64;
+        let radius = (dot(a, a).sqrt() + dot(b, b).sqrt()) / 2.0;
+        let radius = sixteenth(radius).unwrap_or(radius);
+        if radius * step <= 2.0 * IDENTIFY_LDU {
+            continue;
+        }
+        let bisector = unit([0, 1, 2].map(|j| ua[j] + ub[j]));
+        let first = rotate(bisector, axis.direction, -step / 2.0);
+        let polygon: Vec<Vec3> = (0..sides)
+            .map(|k| rotate(first, axis.direction, step * k as f64))
+            .collect();
+        let positions: Vec<Vec3> = polygon.iter().map(|d| d.map(|c| c * radius)).collect();
+        let on = |p: Vec3| {
+            let bearing = atan2(dot(cross(first, p), axis.direction), dot(first, p));
+            let k = (bearing / step).round().rem_euclid(sides as f64) as usize % sides;
+            identifies_each(p, positions[k]).then_some(k)
+        };
+        let adjacent = |i: usize, l: usize| (i + 1) % sides == l || (l + 1) % sides == i;
+        match (on(a), on(b)) {
+            (Some(i), Some(l)) if adjacent(i, l) => {}
+            _ => continue,
+        }
+        let mut held: Vec<usize> = Vec::new();
+        let mut members: Vec<usize> = Vec::new();
+        for (j, &(u, v)) in edges.iter().enumerate() {
+            if let (Some(i), Some(l)) = (on(u), on(v)) {
+                if adjacent(i, l) {
+                    held.push(i);
+                    held.push(l);
+                    members.push(j);
+                }
+            }
+        }
+        held.sort_unstable();
+        held.dedup();
+        if held.len() < 4 {
+            continue;
+        }
+        for j in members {
+            covered[j] = true;
+        }
+        polygons.push(polygon);
+    }
+    polygons
 }
 
 impl CircleLattice {
-    fn of(triangles: &[Triangle], spans: &[ReferenceSpan], axis: &BoreAxis) -> Self {
+    fn of(triangles: &[Triangle], spans: &[ReferenceSpan], axis: &BoreAxis, reach: f64) -> Self {
         let coaxial: Vec<&ReferenceSpan> = spans
             .iter()
             .filter(|s| is_circular_primitive(&s.reference))
@@ -137,6 +240,7 @@ impl CircleLattice {
             return Self {
                 directions: Vec::new(),
                 drawn,
+                polygons: raw_polygons(triangles, spans, axis, reach),
             };
         };
         let seed = unit(radial_vector(
@@ -153,7 +257,11 @@ impl CircleLattice {
                 [0, 1, 2].map(|j| seed[j] * c + turn[j] * s)
             })
             .collect();
-        Self { directions, drawn }
+        Self {
+            directions,
+            drawn,
+            polygons: raw_polygons(triangles, spans, axis, reach),
+        }
     }
 
     fn segments(triangles: &[Triangle], coaxial: &[&ReferenceSpan], axis: &BoreAxis) -> usize {
@@ -208,6 +316,7 @@ impl CircleLattice {
         let mut positions: Vec<Vec3> = self
             .directions
             .iter()
+            .chain(self.polygons.iter().flatten())
             .map(|d| d.map(|c| c * radius))
             .collect();
         for &off in &self.drawn {
@@ -350,7 +459,12 @@ impl<'m> InteriorMesh<'m> {
             from: 0.0,
             to: mouth.far + mouth.counterbore_length,
         };
-        let lattice = CircleLattice::of(triangles, spans, &axis);
+        let lattice = CircleLattice::of(
+            triangles,
+            spans,
+            &axis,
+            mouth.counterbore_radius + IDENTIFY_LDU,
+        );
         let mut walls = wall_radii(triangles, spans, &axis, &lattice);
         for span in spans.iter().filter(|s| is_circular_primitive(&s.reference)) {
             if coaxial_radius(span, axis.point, axis.direction).is_none() {
@@ -1108,7 +1222,13 @@ pub fn bore_sections(
     axis: &BoreAxis,
     axle_tip: Option<f64>,
 ) -> Result<Vec<BoreSection>, BoreError> {
-    let lattice = CircleLattice::of(triangles, spans, axis);
+    let reach = spans
+        .iter()
+        .filter(|s| is_circular_primitive(&s.reference))
+        .filter_map(|s| coaxial_radius(s, axis.point, axis.direction))
+        .fold(0.0, f64::max)
+        + IDENTIFY_LDU;
+    let lattice = CircleLattice::of(triangles, spans, axis, reach);
     let walls = wall_radii(triangles, spans, axis, &lattice);
     let mut depths: Vec<f64> = triangles
         .iter()
