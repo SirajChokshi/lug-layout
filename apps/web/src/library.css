@@ -827,6 +827,20 @@
   opacity: 0.45;
 }
 
+.palette-row-head > .part-color {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+  z-index: 1;
+}
+
+.palette-row-head > .part-color .color-choice-button {
+  min-width: var(--control-min-size);
+  height: var(--control-min-size);
+  gap: 2px;
+  padding: 0 3px;
+}
+
 .palette-row-head {
   display: flex;
   align-items: center;

@@ -1,15 +1,13 @@
 import {
   colorDisplayName,
   libraryPartItem,
-  producedColorChoices,
-  type CatalogColorView,
   type ILibraryPartPlacer,
   type LibraryPartHit,
-  type LibraryPartShelf,
+  type PalettePartShelf,
   type LibraryPlacementView,
   type LibrarySearchView,
 } from "@brr/client";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PartColor, SectionColor } from "./color-choice.tsx";
 
 const SHELF_ROWS_SHOWN = 30;
@@ -93,7 +91,6 @@ export function LibraryPartRow({
   const prepare = usePrepareOnHover(placer, part);
   const isHeld = (color: HitColor | undefined): boolean =>
     color !== undefined && held === libraryPartItem(part.id, color.code);
-  const shown = chosen;
   const heldColor = part.colors.find(isHeld);
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
@@ -115,6 +112,9 @@ export function LibraryPartRow({
       <button
         type="button"
         className="palette-result-main"
+        data-library-item={
+          chosen && part.colors.length === 1 ? `${part.id}@${chosen.code}` : undefined
+        }
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
         aria-pressed={isHeld(chosen)}
@@ -136,17 +136,17 @@ export function LibraryPartRow({
           <span>
             {pendingHere
               ? "loading…"
-              : `${shown ? `${colorDisplayName(shown.name)} · ` : ""}${part.colors.length} ${part.colors.length === 1 ? "colour" : "colours"}`}
+              : `${chosen ? `${colorDisplayName(chosen.name)} · ` : ""}${part.colors.length} ${part.colors.length === 1 ? "colour" : "colours"}`}
           </span>
         </span>
       </button>
-      {shown &&
+      {chosen &&
         (part.colors.length > 1 ? (
           <PartColor
             title={part.title}
-            current={shown}
+            current={chosen}
             disabled={readOnly || busy}
-            held={isHeld(shown)}
+            held={isHeld(chosen)}
           >
             {(menu) =>
               part.colors.map((color) => (
@@ -171,9 +171,9 @@ export function LibraryPartRow({
         ) : (
           <span
             className="color-choice part-color color-choice-fixed"
-            title={colorDisplayName(shown.name)}
+            title={colorDisplayName(chosen.name)}
           >
-            <span className="color-choice-swatch" style={{ background: shown.rgb }} />
+            <span className="color-choice-swatch" style={{ background: chosen.rgb }} />
           </span>
         ))}
       {refused && (
@@ -197,33 +197,15 @@ interface ShelfProps {
   readonly readOnly: boolean;
 }
 
-export function PartSectionColor({
-  parts,
-  current,
-  noun = "parts",
-  onChoose,
-}: {
-  readonly parts: ReadonlyArray<Iterable<CatalogColorView | null>>;
-  readonly current: number | null;
-  readonly noun?: string;
-  readonly onChoose: (code: number | null) => void;
-}) {
-  const choices = useMemo(() => producedColorChoices(parts), [parts]);
-  if (choices.length === 0) return null;
-  const offered = choices.some((choice) => choice.color.code === current) ? current : null;
-  return <SectionColor colors={{ choices, current: offered }} noun={noun} onChoose={onChoose} />;
-}
-
 function PartShelf({
   shelf,
   onChooseColor,
   ...props
-}: ShelfProps & { readonly shelf: LibraryPartShelf }) {
+}: ShelfProps & { readonly shelf: PalettePartShelf }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(SHELF_ROWS_SHOWN);
   const { parts } = shelf;
   const more = Math.min(parts.length - shown, SHELF_ROWS_SHOWN);
-  const shelfColors = useMemo(() => parts.map((part) => part.colors), [parts]);
   return (
     <details
       className="palette-section palette-part-shelf"
@@ -234,12 +216,8 @@ function PartShelf({
         <span>{shelf.group ?? UNSHELVED}</span>
         <span className="palette-count">{integer.format(parts.length)}</span>
       </summary>
-      {open && (
-        <PartSectionColor
-          parts={shelfColors}
-          current={props.preferredColor}
-          onChoose={onChooseColor}
-        />
+      {open && shelf.colors.choices.length > 0 && (
+        <SectionColor colors={shelf.colors} noun="parts" onChoose={onChooseColor} />
       )}
       {open && (
         <ul className="palette-results library-results" aria-label={shelf.group ?? UNSHELVED}>
@@ -263,6 +241,7 @@ function PartShelf({
 
 export function PartShelves({
   library,
+  shelves,
   placer,
   preferredColor,
   onChooseColor,
@@ -270,6 +249,7 @@ export function PartShelves({
   readOnly,
 }: {
   readonly library: LibrarySearchView;
+  readonly shelves: ReadonlyArray<PalettePartShelf>;
   readonly placer: ILibraryPartPlacer;
   readonly preferredColor: number | null;
   readonly onChooseColor: (code: number | null) => void;
@@ -305,7 +285,7 @@ export function PartShelves({
         {integer.format(library.parts)} parts in {library.shelves.length} Rebrickable categories,
         the most used first.
       </p>
-      {library.shelves.map((shelf) => (
+      {shelves.map((shelf) => (
         <PartShelf
           key={shelf.group ?? ""}
           shelf={shelf}

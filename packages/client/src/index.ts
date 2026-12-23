@@ -670,7 +670,6 @@ export {
   PALETTE_CATEGORIES,
   PALETTE_TABS,
   colorDisplayName,
-  producedColorChoices,
 } from "./catalog/palette-index.ts";
 export type {
   PaletteCategory,
@@ -683,6 +682,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,

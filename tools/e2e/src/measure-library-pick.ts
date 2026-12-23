@@ -277,15 +277,12 @@ async function pick(
 ): Promise<PickResult> {
   const row = page.locator(`.palette-ranked [data-library-part="${part}"]`);
   const well = row.locator(".part-color .color-choice-button");
-  let swatch = row.locator(".palette-result-main");
-  let color = requestedColor;
-  if ((await well.count()) > 0) {
-    await well.click();
-    await row.locator("[data-library-item]").first().waitFor();
-    const requested = row.locator(`[data-library-item="${part}@${requestedColor}"]`);
-    swatch = (await requested.count()) > 0 ? requested : row.locator("[data-library-item]").first();
-    color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
-  }
+  if ((await well.count()) > 0) await well.click();
+  const offered = row.locator("[data-library-item]");
+  await offered.first().waitFor();
+  const requested = row.locator(`[data-library-item="${part}@${requestedColor}"]`);
+  const swatch = (await requested.count()) > 0 ? requested : offered.first();
+  const color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
   await swatch.scrollIntoViewIfNeeded();
   const canvas = await page.locator(".editor canvas").first().boundingBox();
   if (!canvas) throw new Error("the editor has no canvas");

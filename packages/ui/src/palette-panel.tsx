@@ -20,7 +20,6 @@ import {
   catalogView,
   colorDisplayName,
   itemCaption,
-  type CatalogColorView,
   type CatalogItemView,
   type CatalogRow,
   type EditorSnapshot,
@@ -47,7 +46,6 @@ import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import {
   LibraryPartRow,
-  PartSectionColor,
   PartShelves,
   defaultColor,
   useLibraryPlacement,
@@ -183,18 +181,17 @@ function Swatches({
   readonly chosen: CatalogItemView;
 }) {
   const colored = entry.items.filter((item) => item.color !== null);
-  const shown = chosen;
   const held = snapshot.activeItem === chosen.id;
-  if (!shown.color) return null;
+  if (!chosen.color) return null;
   if (colored.length < 2) {
     return (
-      <span className="color-choice part-color color-choice-fixed" title={swatchTitle(shown)}>
-        <span className="color-choice-swatch" style={{ background: shown.color.rgb }} />
+      <span className="color-choice part-color color-choice-fixed" title={swatchTitle(chosen)}>
+        <span className="color-choice-swatch" style={{ background: chosen.color.rgb }} />
       </span>
     );
   }
   return (
-    <PartColor title={entry.title} current={shown.color} disabled={snapshot.readOnly} held={held}>
+    <PartColor title={entry.title} current={chosen.color} disabled={snapshot.readOnly} held={held}>
       {(menu) =>
         colored.map((item) => (
           <button
@@ -973,6 +970,7 @@ export const PalettePanel = memo(function PalettePanel({
     color,
     sections,
     hits,
+    colors,
     unplaceable,
     counts,
     elsewhere,
@@ -981,6 +979,7 @@ export const PalettePanel = memo(function PalettePanel({
     omrSets,
     ranked,
     setFilter,
+    partShelves,
     browsingSets,
     hiddenThirdParty,
   } = usePaletteSearchSnapshot(search);
@@ -1013,28 +1012,6 @@ export const PalettePanel = memo(function PalettePanel({
   const highlightable = ranking ? listedRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
   const offersParts = ranked.some((row) => row.kind === "part");
-  const resultColors = useMemo(
-    () =>
-      ranking
-        ? ranked.flatMap((row): ReadonlyArray<ReadonlyArray<CatalogColorView | null>> => {
-            switch (row.kind) {
-              case "item":
-                return [row.row.items.map((item) => item.color)];
-              case "part":
-                return [row.hit.colors];
-              case "unplaceable":
-              case "assembly":
-              case "set":
-                return [];
-              default: {
-                const unhandled: never = row;
-                throw new Error(`unhandled catalog row ${String(unhandled)}`);
-              }
-            }
-          })
-        : hits.map((row) => row.items.map((item) => item.color)),
-    [ranking, ranked, hits],
-  );
   useEffect(() => {
     if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
   }, [libraryPlacer, snapshot.readOnly, offersParts]);
@@ -1240,12 +1217,13 @@ export const PalettePanel = memo(function PalettePanel({
                     </button>
                   </p>
                 )}
-                <PartSectionColor
-                  parts={resultColors}
-                  current={color}
-                  noun={RESULT_NOUN[tab]}
-                  onChoose={(code) => search.chooseColor(code)}
-                />
+                {colors.choices.length > 0 && (
+                  <SectionColor
+                    colors={colors}
+                    noun={RESULT_NOUN[tab]}
+                    onChoose={(code) => search.chooseColor(code)}
+                  />
+                )}
                 <ul
                   className="palette-results"
                   role="listbox"
@@ -1350,12 +1328,13 @@ export const PalettePanel = memo(function PalettePanel({
               </section>
             ) : listing ? (
               <>
-                <PartSectionColor
-                  parts={resultColors}
-                  current={color}
-                  noun={RESULT_NOUN[tab]}
-                  onChoose={(code) => search.chooseColor(code)}
-                />
+                {colors.choices.length > 0 && (
+                  <SectionColor
+                    colors={colors}
+                    noun={RESULT_NOUN[tab]}
+                    onChoose={(code) => search.chooseColor(code)}
+                  />
+                )}
                 <ul
                   className="palette-results"
                   role="listbox"
@@ -1388,6 +1367,7 @@ export const PalettePanel = memo(function PalettePanel({
             ) : tab === "parts" && library !== null ? (
               <PartShelves
                 library={library}
+                shelves={partShelves}
                 placer={libraryPlacer}
                 preferredColor={color}
                 onChooseColor={(code) => search.chooseColor(code)}
