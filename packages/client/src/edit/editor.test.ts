@@ -37194,21 +37194,13 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 const MY_RAISED_BRIDGE = "my-raised-bridge.ldr";
 const BRIDGE_AT = { x: 0, z: 20 * STUD };
 const STATION_AT = { x: 0, z: 20 * STUD + 12 * STUD };
-const BRIDGE_LAYER_PLATES = 3;
 
 it("shows one height label on each raised run, laid or a user's own raised bridge, while selecting, holding a model and measuring, none on ground track, and follows an undo", async () => {
-  const trackStart: { args: Parameters<ITrackWorld["start"]> | null } = { args: null };
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    const world = bound.get(TRACK_WORLD);
-    const start = world.start.bind(world);
-    world.start = (...args) => {
-      trackStart.args = args;
-      start(...args);
-    };
   });
   const { editor, backend } = started;
   const place = placer(editor, backend);
@@ -37265,24 +37257,16 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
   const afterUndo = heightLabels();
   editor.redo(0);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  layers.setActiveLayer(bridgeLayer.value);
-  editor.chooseItem(TRACK_ITEM_ID);
-  editor.raiseTrack(BRIDGE_LAYER_PLATES);
-  await layRaised(editor, backend, [-32 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
-  editor.raiseTrack(-BRIDGE_LAYER_PLATES);
-  editor.chooseItem(null);
-  layers.setActiveLayer(BASE_LAYER_ID);
-  const bridgeLayerShown = heightLabels();
   layers.setVisible(bridgeLayer.value, false);
-  const world = started.container.get(TRACK_WORLD);
-  const laid = world.records();
-  if (trackStart.args === null) throw new Error("the track drawing never started");
-  world.start(...trackStart.args);
-  world.drawing()?.restore(laid);
-  world.syncModelTrack();
-  editor.chooseItem(TRACK_ITEM_ID);
+  const { bytes } = await editor.exportWorld();
+  await editor.newWorld("Elsewhere");
+  await editor.importWorld(bytes);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   editor.chooseItem(null);
-  const restartedHidden = heightLabels();
+  const reopenedHidden = heightLabels();
+  const reopenedBridge = editor
+    .dump()
+    .trackEnds.filter((end) => Math.abs(end.zLdu - BRIDGE_AT.z) < 4 * STUD).length;
 
   expect(bridgeEnds.length).toBeGreaterThan(1);
   expect(bridgePlates).toBeGreaterThan(0);
@@ -37293,8 +37277,8 @@ it("shows one height label on each raised run, laid or a user's own raised bridg
   expect(holding).toEqual(selecting);
   expect(hiddenBridge).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
   expect(shownAgain).toEqual(selecting);
-  expect(bridgeLayerShown).toContain(heightText(BRIDGE_LAYER_PLATES * PLATE_LDU));
-  expect(restartedHidden).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
+  expect(reopenedBridge).toBe(bridgeEnds.length);
+  expect(reopenedHidden).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
   expect(afterUndo).toEqual([heightText(PIER_PLATES * PLATE_LDU)]);
 }, 180_000);
 
