@@ -1290,29 +1290,58 @@ fn the_well_car_carries_the_containers_resting_in_its_wells_once_its_magnet_is_s
     );
 }
 
+fn top_assembly(model: &BakedModel, mut submodel: Option<usize>) -> Option<usize> {
+    while let Some(parent) = submodel.and_then(|s| model.submodels[s].parent) {
+        submodel = Some(parent);
+    }
+    submodel
+}
+
 #[test]
 fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
-    let palette: serde_json::Value = serde_json::from_slice(
-        &fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/asset-pipeline/palette.json"),
-        )
-        .expect("the palette reads"),
-    )
-    .expect("the palette parses");
     let pipeline = Pipeline::new();
-    let mut trains = 0;
     let mut left_off = Vec::new();
-    for model in palette["models"].as_array().expect("palette models") {
-        let file = model["file"].as_str().expect("a palette model file");
-        let (vehicles, issue) = pipeline.reported(&corrected_omr(file));
-        if vehicles.is_empty() {
-            continue;
+    for file in [
+        "4555-1.mpd",
+        "10133-1.mpd",
+        "10014-1.mpd",
+        "10020-1.mpd",
+        "10022-1_Dining-Car.mpd",
+        "10025-1_Baggage-Car.mpd",
+        "10205-1.mpd",
+        "10013-1.mpd",
+        "10016-1.mpd",
+        "10017-1.mpd",
+    ] {
+        let text = corrected_omr(file);
+        let (vehicles, issue) = pipeline.reported(&text);
+        assert!(!vehicles.is_empty(), "{file} has rolling stock");
+        let model = pipeline.identified_model(&text);
+        let carried: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
+        let assemblies: Vec<Option<usize>> = carried
+            .iter()
+            .map(|&i| top_assembly(&model, model.instances[i].submodel))
+            .collect();
+        let loose: Vec<&str> = model
+            .instances
+            .iter()
+            .enumerate()
+            .filter(|(i, instance)| {
+                !carried.contains(i)
+                    && assemblies.contains(&top_assembly(&model, instance.submodel))
+            })
+            .map(|(_, instance)| instance.part.as_str())
+            .collect();
+        if !loose.is_empty() {
+            left_off.push(format!(
+                "{file}: {} parts left off the car: {}",
+                loose.len(),
+                loose.join(", ")
+            ));
         }
-        trains += 1;
         if let Some(issue) = issue.filter(|issue| issue.contains("left off the car")) {
             left_off.push(format!("{file}: {issue}"));
         }
     }
-    assert!(trains >= 10, "{trains} pinned official trains");
     assert_eq!(left_off, Vec::<String>::new());
 }

@@ -35,6 +35,10 @@ use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
 };
+use brick_solid::surface::{
+    component, enclosing, lies_within, overlap_along, shared_box, stands_on, take_resting,
+    PLAN_AXES, UP,
+};
 
 const PIN_CLEARANCE_LDU: f64 = 20.0;
 const OBSOLETE_TITLE_MARK: &str = "(Obsolete)";
@@ -450,20 +454,7 @@ impl From<CompileError> for VehicleError {
 
 type Bounds = [Vec3; 2];
 
-pub struct PartSurface<'s> {
-    pub body: &'s PartSolid,
-    pub studs: Vec<(&'s PartSolid, &'s Affine)>,
-}
-
-impl PartSurface<'_> {
-    fn within(&self, matrix: &Affine, within: Bounds) -> bool {
-        self.body.has_surface_within(matrix, within)
-            || self
-                .studs
-                .iter()
-                .any(|(stud, at)| stud.has_surface_within(&matrix.then(at), within))
-    }
-}
+pub use brick_solid::surface::PartSurface;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownParts {
@@ -1103,71 +1094,6 @@ fn heading_bounds(heading: [Vec3; 2], matrix: &Affine, local: Bounds) -> Bounds 
     enclose(corners(matrix, local).map(|p| [dot(p, heading[0]), p[UP], dot(p, heading[1])]))
 }
 
-const PLAN_AXES: [usize; 2] = [0, 2];
-const UP: usize = 1;
-
-fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
-    a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
-}
-
-fn rests_on(part: &Bounds, under: &Bounds) -> bool {
-    part[0][UP] == under[1][UP]
-        && PLAN_AXES
-            .iter()
-            .all(|&axis| overlap_along(part, under, axis) > 0.0)
-}
-
-fn take_resting(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds: &[Bounds]) {
-    loop {
-        let before = loose.len();
-        loose.retain(|group| {
-            let carrier = vehicles
-                .iter()
-                .enumerate()
-                .filter(|(_, members)| {
-                    group
-                        .iter()
-                        .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])))
-                })
-                .map(|(v, members)| {
-                    let area =
-                        plan_overlap_area(&enclosing(group, bounds), &enclosing(members, bounds));
-                    (v, area)
-                })
-                .reduce(|best, next| if next.1 > best.1 { next } else { best });
-            match carrier {
-                Some((v, _)) => {
-                    vehicles[v].extend(group);
-                    false
-                }
-                None => true,
-            }
-        });
-        if loose.len() == before {
-            return;
-        }
-    }
-}
-
-fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
-    (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
-}
-
-fn plan_overlap_area(a: &Bounds, b: &Bounds) -> f64 {
-    PLAN_AXES
-        .iter()
-        .map(|&axis| overlap_along(a, b, axis).max(0.0))
-        .product()
-}
-
-fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
-    height.is_some_and(|height| part[1][UP] <= height)
-}
-
-fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
-    wholly_below(running_surface, under)
-}
-
 struct PartBoxes<'a> {
     instances: &'a [ModelInstance],
     local: &'a [Bounds],
@@ -1241,13 +1167,6 @@ fn uncouple(neighbours: &mut [Vec<usize>], couplers: &[usize], boxes: &PartBoxes
     }
 }
 
-fn shared_box(a: &Bounds, b: &Bounds) -> Bounds {
-    [
-        [0, 1, 2].map(|axis| a[0][axis].max(b[0][axis])),
-        [0, 1, 2].map(|axis| a[1][axis].min(b[1][axis])),
-    ]
-}
-
 fn axle_heights<'l>(
     placed: &'l ModelInstance,
     lines: &'l [AxleLine],
@@ -1265,28 +1184,6 @@ fn running_surface(placed: &ModelInstance, lines: &[AxleLine]) -> Option<f64> {
     axle_heights(placed, lines)
         .map(|(axle, reach)| axle - reach)
         .reduce(f64::min)
-}
-
-fn component(
-    seed: usize,
-    neighbours: &[Vec<usize>],
-    admit: impl Fn(usize) -> bool,
-    seen: &mut [bool],
-) -> Vec<usize> {
-    let mut members = vec![seed];
-    let mut queue = VecDeque::from([seed]);
-    seen[seed] = true;
-    while let Some(current) = queue.pop_front() {
-        for &next in &neighbours[current] {
-            if !seen[next] && admit(next) {
-                seen[next] = true;
-                members.push(next);
-                queue.push_back(next);
-            }
-        }
-    }
-    members.sort_unstable();
-    members
 }
 
 struct Axle {
@@ -2364,110 +2261,71 @@ pub fn detect_vehicles<L: Library>(
         }
         return Ok((vehicles, None));
     }
-    hold_seated_parts(
+    issues.extend(lost_parts(
         &mut vehicles,
         instances,
         faces,
         surfaces,
         &running,
         &mut carried,
-    );
-    issues.extend(lost_parts(instances, faces, &running, &carried));
+    ));
     let issue = (!issues.is_empty()).then(|| issues.join("; "));
     Ok((vehicles, issue))
 }
 
-fn hold_seated_parts(
+fn lost_parts(
     vehicles: &mut [Vehicle],
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
     surfaces: &[&PartSurface],
     running: &Running,
     carried: &mut [bool],
-) {
-    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
-    let bounds = &running.bounds;
-    let meets = |a: usize, b: usize| {
-        let within = shared_box(&bounds[a], &bounds[b]);
-        (0..3).all(|axis| within[0][axis] <= within[1][axis])
-            && surfaces[a].within(&instances[a].matrix, within)
-            && surfaces[b].within(&instances[b].matrix, within)
-    };
-    let neighbours = contact_graph(instances, faces);
-    let mut seen = carried.to_vec();
-    let mut loose = Vec::new();
-    for seed in 0..instances.len() {
-        if seen[seed] {
-            continue;
-        }
-        let group = component(seed, &neighbours, |_| true, &mut seen);
-        let blocked = group.iter().any(|&i| {
-            let own = placed_faces(&instances[i], face(i));
-            couples(&instances[i], &own) || !running.lines[i].is_empty()
-        });
-        if !blocked {
-            loose.push(group);
-        }
-    }
-    loop {
-        let before = loose.len();
-        loose.retain(|group| {
-            let carrier = vehicles.iter().position(|vehicle| {
-                let rails = vehicle
-                    .body
-                    .iter()
-                    .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
-                    .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
-                    .reduce(f64::min);
-                let above = group
-                    .iter()
-                    .all(|&part| rails.is_none_or(|rails| bounds[part][0][UP] > rails));
-                above
-                    && group.iter().any(|&part| {
-                        vehicle
-                            .body
-                            .iter()
-                            .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
-                            .any(|&m| meets(part, m))
-                    })
-            });
-            match carrier {
-                Some(v) => {
-                    for &part in group {
-                        vehicles[v].body.push(part);
-                        carried[part] = true;
-                    }
-                    vehicles[v].body.sort_unstable();
-                    false
-                }
-                None => true,
-            }
-        });
-        if loose.len() == before {
-            return;
-        }
-    }
-}
-
-fn lost_parts(
-    instances: &[ModelInstance],
-    faces: &[&[PartFace]],
-    running: &Running,
-    carried: &[bool],
 ) -> Vec<String> {
     let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    let bounds = &running.bounds;
     let neighbours = contact_graph(instances, faces);
-    let cars: Vec<(Bounds, Option<f64>)> = running
-        .vehicles
+    let mut seen = carried.to_vec();
+    let mut loose: Vec<Vec<usize>> = (0..instances.len())
+        .filter_map(|seed| {
+            let group = (!seen[seed]).then(|| component(seed, &neighbours, |_| true, &mut seen))?;
+            group
+                .iter()
+                .all(|&i| {
+                    !couples(&instances[i], &placed_faces(&instances[i], face(i)))
+                        && running.lines[i].is_empty()
+                })
+                .then_some(group)
+        })
+        .collect();
+    let placed: Vec<_> = instances
         .iter()
-        .map(|members| {
+        .enumerate()
+        .map(|(i, instance)| (surfaces[i], &instance.matrix, &bounds[i]))
+        .collect();
+    brick_solid::surface::attach_held(
+        &placed,
+        UP,
+        vehicles,
+        &mut loose,
+        carried,
+        |vehicle| {
+            let members: Vec<usize> = vehicle
+                .body
+                .iter()
+                .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
+                .copied()
+                .collect();
             let rails = members
                 .iter()
                 .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
                 .reduce(f64::min);
-            (enclosing(members, &running.bounds), rails)
-        })
-        .collect();
+            (members, rails)
+        },
+        |vehicle, group| {
+            vehicle.body.extend(group);
+            vehicle.body.sort_unstable();
+        },
+    );
     let mut issues = Vec::new();
     let mut seen = carried.to_vec();
     for seed in 0..instances.len() {
@@ -2475,12 +2333,18 @@ fn lost_parts(
             continue;
         }
         let group = component(seed, &neighbours, |_| true, &mut seen);
-        let group_box = enclosing(&group, &running.bounds);
-        if !cars.iter().any(|(car, rails)| {
+        let group_box = enclosing(&group, bounds);
+        let beside = running.vehicles.iter().any(|members| {
+            let car = enclosing(members, bounds);
+            let rails = members
+                .iter()
+                .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
+                .reduce(f64::min);
             (0..3).all(|axis| {
                 group_box[0][axis] <= car[1][axis] && car[0][axis] <= group_box[1][axis]
             }) && rails.is_none_or(|rails| group_box[0][UP] > rails)
-        }) {
+        });
+        if !beside {
             continue;
         }
         let couplers: Vec<usize> = group
@@ -2488,7 +2352,11 @@ fn lost_parts(
             .copied()
             .filter(|&i| couples(&instances[i], &placed_faces(&instances[i], face(i))))
             .collect();
-        if couplers.is_empty() {
+        let own_assembly = group.iter().any(|&i| {
+            (0..instances.len())
+                .any(|m| carried[m] && instances[m].submodel == instances[i].submodel)
+        });
+        if couplers.is_empty() && own_assembly {
             let mut names: Vec<&str> = group.iter().map(|&i| instances[i].part.as_str()).collect();
             names.sort_unstable();
             names.dedup();
@@ -2952,18 +2820,6 @@ fn split_bodies(trucks: &mut [Truck], axles: &[Axle], joins: &Joins) -> Vec<Vec<
         body.sort_unstable();
     }
     bodies
-}
-
-fn enclosing(members: &[usize], bounds: &[Bounds]) -> Bounds {
-    members.iter().fold(
-        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-        |[min, max], &i| {
-            [
-                [0, 1, 2].map(|axis| min[axis].min(bounds[i][0][axis])),
-                [0, 1, 2].map(|axis| max[axis].max(bounds[i][1][axis])),
-            ]
-        },
-    )
 }
 
 fn plan_extent(members: &[usize], bounds: &[Bounds]) -> f64 {
