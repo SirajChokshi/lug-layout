@@ -20,6 +20,7 @@ import {
   catalogView,
   colorDisplayName,
   itemCaption,
+  type CatalogColorView,
   type CatalogItemView,
   type CatalogRow,
   type EditorSnapshot,
@@ -32,7 +33,6 @@ import {
   type OmrSetFilter,
   type OmrSetSearchView,
   type PaletteColorChoice,
-  type PaletteColors,
   type PaletteEntry,
   type PaletteRow,
   type PaletteSection,
@@ -47,10 +47,12 @@ import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import {
   LibraryPartRow,
+  PartSectionColor,
   PartShelves,
   defaultColor,
   useLibraryPlacement,
 } from "./library-part-results.tsx";
+import { PartColor, SectionColor } from "./color-choice.tsx";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
@@ -172,36 +174,54 @@ function swatchTitle(item: CatalogItemView): string {
 
 function Swatches({
   entry,
-  items,
-  current,
+  chosen,
   editor,
   snapshot,
   drag,
 }: PaletteProps & {
   readonly entry: PaletteEntry;
-  readonly items: ReadonlyArray<CatalogItemView>;
-  readonly current: number | null;
+  readonly chosen: CatalogItemView;
 }) {
+  const colored = entry.items.filter((item) => item.color !== null);
+  const held = colored.find((item) => item.id === snapshot.activeItem);
+  const shown = held ?? chosen;
+  if (!shown.color) return null;
+  if (colored.length < 2) {
+    return (
+      <span className="color-choice part-color color-choice-fixed" title={swatchTitle(shown)}>
+        <span className="color-choice-swatch" style={{ background: shown.color.rgb }} />
+      </span>
+    );
+  }
   return (
-    <div className="palette-swatches" role="group" aria-label={entry.title}>
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className="palette-swatch"
-          data-item={item.id}
-          data-current-color={item.color !== null && item.color.code === current}
-          aria-pressed={snapshot.activeItem === item.id}
-          aria-busy={snapshot.pendingItem === item.id}
-          aria-label={item.label}
-          title={swatchTitle(item)}
-          style={{ background: item.color?.rgb ?? "transparent" }}
-          disabled={snapshot.readOnly}
-          onClick={() => choosePaletteItem(editor, snapshot, item)}
-          {...paletteDragProps(drag, item)}
-        />
-      ))}
-    </div>
+    <PartColor
+      title={entry.title}
+      current={shown.color}
+      disabled={snapshot.readOnly}
+      held={held !== undefined}
+    >
+      {(menu) =>
+        colored.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="palette-swatch"
+            data-item={item.id}
+            data-current-color={item.id === chosen.id}
+            aria-pressed={snapshot.activeItem === item.id}
+            aria-busy={snapshot.pendingItem === item.id}
+            aria-label={item.label}
+            title={swatchTitle(item)}
+            style={{ background: item.color?.rgb ?? "transparent" }}
+            disabled={snapshot.readOnly}
+            popoverTarget={menu}
+            popoverTargetAction="hide"
+            onClick={() => choosePaletteItem(editor, snapshot, item)}
+            {...paletteDragProps(drag, item)}
+          />
+        ))
+      }
+    </PartColor>
   );
 }
 
@@ -213,10 +233,9 @@ function colorName(choices: ReadonlyArray<PaletteColorChoice>, code: number): st
 function PaintedRow({
   row,
   showsColors,
-  editor,
-  snapshot,
-  drag,
+  ...props
 }: PaletteProps & { readonly row: PaletteRow; readonly showsColors: boolean }) {
+  const { editor, snapshot, drag } = props;
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
@@ -247,56 +266,10 @@ function PaintedRow({
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
         </button>
+        {chosen && <Swatches {...props} entry={entry} chosen={chosen} />}
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
     </li>
-  );
-}
-
-function ColorPicker({
-  colors,
-  noun,
-  onChoose,
-}: {
-  readonly colors: PaletteColors;
-  readonly noun: string;
-  readonly onChoose: (code: number | null) => void;
-}) {
-  const { choices } = colors;
-  const current = choices.find((option) => option.color.code === colors.current);
-  return (
-    <div className="palette-picker">
-      <div className="palette-colors" role="radiogroup" aria-label={`${noun} colour`}>
-        <button
-          type="button"
-          role="radio"
-          className="palette-color-any"
-          aria-checked={colors.current === null}
-          onClick={() => onChoose(null)}
-        >
-          Any
-        </button>
-        {choices.map(({ color, parts }) => (
-          <button
-            key={color.code}
-            type="button"
-            role="radio"
-            className="palette-color"
-            data-color={color.code}
-            aria-checked={colors.current === color.code}
-            aria-label={colorDisplayName(color.name)}
-            title={`${colorDisplayName(color.name)} (LDraw ${color.code}): ${parts} ${noun}`}
-            style={{ background: color.rgb }}
-            onClick={() => onChoose(colors.current === color.code ? null : color.code)}
-          />
-        ))}
-      </div>
-      {current && (
-        <p className="palette-color-name" data-color-name={current.color.code}>
-          {`${colorDisplayName(current.color.name)}: ${current.parts} ${noun}`}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -609,7 +582,7 @@ function PaintedSection({
       title={CATEGORY_LABEL[category]}
       count={partsCount(rows.length + unmade.length)}
     >
-      <ColorPicker colors={colors} noun={noun} onChoose={onChooseColor} />
+      <SectionColor colors={colors} noun={noun} onChoose={onChooseColor} />
       {colors.current === null && color !== null && (
         <p className="palette-hint" data-not-offered={color}>
           Not made in this colour
@@ -710,13 +683,11 @@ function hitItemsText(row: PaletteRow): string {
 function ResultRow({
   row,
   highlighted,
-  color,
   showsCategory,
   ...props
 }: PaletteProps & {
   readonly row: PaletteRow;
   readonly highlighted: boolean;
-  readonly color: number | null;
   readonly showsCategory: boolean;
 }) {
   const { editor, snapshot, drag, prefetch } = props;
@@ -725,7 +696,6 @@ function ResultRow({
     if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
   }, [highlighted]);
   const { entry, chosen } = row;
-  const colored = chosen?.color !== null && chosen !== undefined;
   return (
     <li
       ref={rowRef}
@@ -766,7 +736,7 @@ function ResultRow({
         </span>
       </button>
       <FavoriteStar entryKey={entry.key} title={entry.title} />
-      {colored && <Swatches {...props} entry={entry} items={row.items} current={color} />}
+      {chosen && chosen.color !== null && <Swatches {...props} entry={entry} chosen={chosen} />}
     </li>
   );
 }
@@ -789,6 +759,16 @@ function tabName(tab: PaletteTab): string {
   if (tab === "parts") return "Parts";
   return CATEGORY_LABEL[tab];
 }
+
+const RESULT_NOUN: Record<PaletteTab, string> = {
+  all: "parts",
+  favorites: "favourites",
+  track: "track pieces",
+  baseplates: "baseplates",
+  road: "road plates",
+  sets: "sets",
+  parts: "parts",
+};
 
 const SEARCH_PLACEHOLDER = "Search parts and sets";
 const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
@@ -1038,6 +1018,28 @@ export const PalettePanel = memo(function PalettePanel({
   const highlightable = ranking ? listedRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
   const offersParts = ranked.some((row) => row.kind === "part");
+  const resultColors = useMemo(
+    () =>
+      ranking
+        ? ranked.flatMap((row): ReadonlyArray<ReadonlyArray<CatalogColorView | null>> => {
+            switch (row.kind) {
+              case "item":
+                return [row.row.entry.items.map((item) => item.color)];
+              case "part":
+                return [row.hit.part.colors];
+              case "unplaceable":
+              case "assembly":
+              case "set":
+                return [];
+              default: {
+                const unhandled: never = row;
+                throw new Error(`unhandled catalog row ${String(unhandled)}`);
+              }
+            }
+          })
+        : hits.map((row) => row.entry.items.map((item) => item.color)),
+    [ranking, ranked, hits],
+  );
   useEffect(() => {
     if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
   }, [libraryPlacer, snapshot.readOnly, offersParts]);
@@ -1243,6 +1245,12 @@ export const PalettePanel = memo(function PalettePanel({
                     </button>
                   </p>
                 )}
+                <PartSectionColor
+                  parts={resultColors}
+                  current={color}
+                  noun={RESULT_NOUN[tab]}
+                  onChoose={(code) => search.chooseColor(code)}
+                />
                 <ul
                   className="palette-results"
                   role="listbox"
@@ -1258,7 +1266,6 @@ export const PalettePanel = memo(function PalettePanel({
                             key={row.key}
                             {...props}
                             row={row.row}
-                            color={color}
                             showsCategory={tab === "all" || tab === "favorites"}
                             highlighted={highlighted}
                           />
@@ -1348,6 +1355,12 @@ export const PalettePanel = memo(function PalettePanel({
               </section>
             ) : listing ? (
               <>
+                <PartSectionColor
+                  parts={resultColors}
+                  current={color}
+                  noun={RESULT_NOUN[tab]}
+                  onChoose={(code) => search.chooseColor(code)}
+                />
                 <ul
                   className="palette-results"
                   role="listbox"
@@ -1359,7 +1372,6 @@ export const PalettePanel = memo(function PalettePanel({
                       key={row.entry.key}
                       {...props}
                       row={row}
-                      color={color}
                       showsCategory
                       highlighted={false}
                     />
@@ -1383,6 +1395,7 @@ export const PalettePanel = memo(function PalettePanel({
                 library={library}
                 placer={libraryPlacer}
                 preferredColor={color}
+                onChooseColor={(code) => search.chooseColor(code)}
                 held={held}
                 readOnly={snapshot.readOnly}
               />

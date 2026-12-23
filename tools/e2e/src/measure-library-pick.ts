@@ -227,7 +227,7 @@ async function waitReady(page: Page): Promise<void> {
 
 async function search(page: Page, query: string): Promise<void> {
   await page.locator(".palette-search").fill(query);
-  await page.waitForSelector(`.palette-library[data-library-status="ready"]`, {
+  await page.waitForSelector(`.palette-ranked[data-library-status="ready"]`, {
     timeout: READY_TIMEOUT_MS,
   });
 }
@@ -275,14 +275,16 @@ async function pick(
   round: number,
   first: boolean,
 ): Promise<PickResult> {
-  const requested = page.locator(
-    `.palette-library [data-library-item="${part}@${requestedColor}"]`,
-  );
-  const swatch =
-    (await requested.count()) > 0
-      ? requested
-      : page.locator(`.palette-library [data-library-item^="${part}@"]`).first();
-  const color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
+  const row = page.locator(`.palette-ranked [data-library-part="${part}"]`);
+  const well = row.locator(".part-color .color-choice-button");
+  let swatch = row.locator(".palette-result-main");
+  let color = requestedColor;
+  if ((await well.count()) > 0) {
+    await well.click();
+    const requested = row.locator(`[data-library-item="${part}@${requestedColor}"]`);
+    swatch = (await requested.count()) > 0 ? requested : row.locator("[data-library-item]").first();
+    color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
+  }
   await swatch.scrollIntoViewIfNeeded();
   const canvas = await page.locator(".editor canvas").first().boundingBox();
   if (!canvas) throw new Error("the editor has no canvas");

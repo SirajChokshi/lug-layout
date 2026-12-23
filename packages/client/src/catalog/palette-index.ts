@@ -189,6 +189,24 @@ function colorRanks(items: ReadonlyArray<CatalogItemView>): ReadonlyMap<number, 
   return new Map([...keys.values()].toSorted(byColorKey).map((key, rank) => [key.code, rank]));
 }
 
+export function producedColorChoices(
+  parts: Iterable<Iterable<CatalogColorView | null>>,
+): ReadonlyArray<PaletteColorChoice> {
+  const counts = new Map<number, { color: CatalogColorView; parts: number }>();
+  for (const colors of parts) {
+    for (const color of colors) {
+      if (!color) continue;
+      const choice = counts.get(color.code);
+      if (choice) choice.parts++;
+      else counts.set(color.code, { color, parts: 1 });
+    }
+  }
+  return [...counts.values()]
+    .map((choice) => ({ choice, key: colorKey(choice.color) }))
+    .toSorted((a, b) => byColorKey(a.key, b.key))
+    .map(({ choice }) => choice);
+}
+
 export function itemInColor(entry: PaletteEntry, code: number): CatalogItemView | undefined {
   return entry.items.find((item) => item.color?.code === code);
 }
