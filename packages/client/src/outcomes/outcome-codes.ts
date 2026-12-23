@@ -60,8 +60,6 @@ export const REASON = {
   dragToLay: "lug:drag-to-lay",
   alreadyThereMove: "lug:already-at-position",
   outsideWorld: "lug:outside-world",
-  historyPerWorld: "lug:history-per-world",
-  historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
   kitLeavesOut: "lug:kit-leaves-out",
   storageUnavailable: "lug:storage-unavailable",

@@ -219,10 +219,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: (reason) =>
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
-  [REASON.historyPerWorld]:
-    "undo history starts again in each world you open; your changes there are saved",
-  [REASON.historyAfterLoad]:
-    "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.kitLeavesOut]: ({ detail }) =>

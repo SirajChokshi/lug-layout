@@ -69,6 +69,7 @@ const SHARD_STORE = "shards";
 const MANIFEST_KEY = "manifest";
 const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
+const UNDO_HISTORY_KEY = "undo-history";
 export const WORLD_DATABASE_VERSION = 2;
 const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: MANIFEST_STORE },
@@ -148,6 +149,8 @@ export interface IWorldRepository {
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
   sheetSets(id: string): Promise<unknown>;
   putSheetSets(id: string, sets: unknown): Promise<void>;
+  undoHistory(id: string): Promise<unknown>;
+  putUndoHistory(id: string, history: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNumbers(names: ReadonlyArray<string>): Promise<ReadonlyMap<string, ReadonlyArray<number>>>;
@@ -385,6 +388,24 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     await this.withExistingWorld(id, async (db) => {
       const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
       transaction.objectStore(SHEET_SET_STORE).put(sets, SHEET_SET_KEY);
+      await transactionDone(transaction);
+    });
+  }
+
+  async undoHistory(id: string): Promise<unknown> {
+    if (!(await this.listed(id))) return undefined;
+    return this.withExistingWorld(id, (db) =>
+      requestResult(
+        db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(UNDO_HISTORY_KEY),
+      ),
+    );
+  }
+
+  async putUndoHistory(id: string, history: unknown): Promise<void> {
+    if (!(await this.listed(id))) return;
+    await this.withExistingWorld(id, async (db) => {
+      const transaction = db.transaction(SHEET_SET_STORE, "readwrite");
+      transaction.objectStore(SHEET_SET_STORE).put(history, UNDO_HISTORY_KEY);
       await transactionDone(transaction);
     });
   }

@@ -1,13 +1,14 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
 import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
-import type {
-  GroupAction,
-  GroupChange,
-  GroupRetag,
-  GroupTableChange,
+import {
+  GroupTable,
+  type GroupAction,
+  type GroupChange,
+  type GroupRetag,
+  type GroupTableChange,
 } from "./groups/group-table.ts";
-import type { LayerAction, LayerChange } from "./layers/layer-table.ts";
+import { LayerTable, type LayerAction, type LayerChange } from "./layers/layer-table.ts";
 import type { PlanState } from "./plan/plan-region.ts";
 import {
   ConsistLayout,
@@ -375,6 +376,115 @@ export function layOnLayer(change: TrackChange, layer: number): TrackChange {
   return { lift: change.lift, lay: change.lay.map((piece) => ({ ...piece, layer, group: null })) };
 }
 
+export interface HistoryNames {
+  refName(refId: number): string | null;
+  refId(name: string, colorId: number): number | null;
+  pieceName(piece: number): string | null;
+  pieceIndex(name: string): number | null;
+}
+
+export interface HistoryBinding {
+  placements(): ReadonlyArray<PlacementHandle>;
+  placementRef(handle: PlacementHandle): PlacementRef | null;
+  consists(): ReadonlyArray<ConsistHandle>;
+  consistRef(handle: ConsistHandle): ConsistRef | null;
+}
+
+type Named<T extends { readonly refId: number }> = Omit<T, "refId"> & { readonly ref: string };
+
+type NamedTrackPiece = Omit<TrackPieceAt, "piece"> & { readonly piece: string };
+
+interface StoredTrack {
+  readonly lift: ReadonlyArray<NamedTrackPiece>;
+  readonly lay: ReadonlyArray<NamedTrackPiece>;
+}
+
+interface StoredEdit {
+  readonly kind: EditKind;
+  readonly serial: number;
+  readonly changes: ReadonlyArray<{
+    readonly ref: number;
+    readonly before: Named<TaggedPose> | null;
+    readonly after: Named<TaggedPose> | null;
+  }>;
+  readonly consists: ReadonlyArray<{
+    readonly ref: number;
+    readonly before: NamedConsist | null;
+    readonly after: NamedConsist | null;
+    readonly ridesAlong: boolean;
+  }>;
+  readonly track: StoredTrack;
+  readonly plan: PlanChange | null;
+  readonly notes: NoteChange | null;
+  readonly event: EventChange | null;
+  readonly layers: {
+    readonly action: LayerAction;
+    readonly layer: number;
+    readonly before: LayerTable["layers"];
+    readonly after: LayerTable["layers"];
+  } | null;
+  readonly groups: {
+    readonly action: GroupAction;
+    readonly groups: ReadonlyArray<number>;
+    readonly before: GroupTable["groups"];
+    readonly after: GroupTable["groups"];
+    readonly placements: ReadonlyArray<GroupRetag<number>>;
+    readonly pieces: ReadonlyArray<GroupRetag<number>>;
+  } | null;
+  readonly leftOut: LeftOutChange | null;
+}
+
+export interface StoredHistory {
+  readonly version: 1;
+  readonly recorded: number;
+  readonly placements: ReadonlyArray<string | null>;
+  readonly consists: ReadonlyArray<string | null>;
+  readonly done: ReadonlyArray<StoredEdit>;
+  readonly undone: ReadonlyArray<StoredEdit>;
+}
+
+const HISTORY_VERSION = 1;
+
+function poseKey(pose: unknown): string {
+  return JSON.stringify(pose, (_key, value: unknown) =>
+    typeof value === "bigint" ? `${value}n` : value,
+  );
+}
+
+function keyed<H>(handles: ReadonlyArray<H>, keyOf: (handle: H) => string): Map<H, string> {
+  const seen = new Map<string, number>();
+  const keys = new Map<H, string>();
+  for (const handle of handles) {
+    const key = keyOf(handle);
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    keys.set(handle, `${key}#${count}`);
+  }
+  return keys;
+}
+
+function byKey<H>(keys: ReadonlyMap<H, string>): Map<string, H> {
+  const found = new Map<string, H>();
+  for (const [handle, key] of keys) found.set(key, handle);
+  return found;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+export function isStoredHistory(value: unknown): value is StoredHistory {
+  return (
+    isRecord(value) &&
+    value["version"] === HISTORY_VERSION &&
+    typeof value["recorded"] === "number" &&
+    Array.isArray(value["placements"]) &&
+    Array.isArray(value["consists"]) &&
+    Array.isArray(value["done"]) &&
+    Array.isArray(value["undone"])
+  );
+}
+
 export class EditHistory {
   private readonly done: Edit[] = [];
   private readonly undone: Edit[] = [];
@@ -630,6 +740,207 @@ export class EditHistory {
     return applied;
   }
 
+  stored(names: HistoryNames, binding: HistoryBinding): StoredHistory | null {
+    const placementKeys = keyed(binding.placements(), (handle) =>
+      poseKey(namedPose(poseOf(handle), names)),
+    );
+    const consistKeys = keyed(binding.consists(), (handle) =>
+      poseKey(namedConsist(handle.pose, names)),
+    );
+    const refs = new Map<Ref, number>();
+    const placements: Array<string | null> = [];
+    const trains = new Map<TrainRef, number>();
+    const consists: Array<string | null> = [];
+    const refIndex = (ref: Ref): number => {
+      const known = refs.get(ref);
+      if (known !== undefined) return known;
+      const handle = ref.handle;
+      const index = placements.length;
+      placements.push(handle?.live ? (placementKeys.get(handle) ?? null) : null);
+      refs.set(ref, index);
+      return index;
+    };
+    const trainIndex = (ref: TrainRef): number => {
+      const known = trains.get(ref);
+      if (known !== undefined) return known;
+      const handle = ref.handle;
+      const index = consists.length;
+      consists.push(handle?.live ? (consistKeys.get(handle) ?? null) : null);
+      trains.set(ref, index);
+      return index;
+    };
+    try {
+      const encode = (edit: Edit): StoredEdit => ({
+        kind: edit.kind,
+        serial: this.serials.get(edit) ?? 0,
+        changes: edit.changes.map((change) => ({
+          ref: refIndex(change.ref),
+          before: change.before && namedPose(change.before, names),
+          after: change.after && namedPose(change.after, names),
+        })),
+        consists: edit.consists.map((change) => ({
+          ref: trainIndex(change.ref),
+          before: change.before && namedConsist(change.before, names),
+          after: change.after && namedConsist(change.after, names),
+          ridesAlong: change.ridesAlong,
+        })),
+        track: {
+          lift: edit.track.lift.map((piece) => namedPiece(piece, names)),
+          lay: edit.track.lay.map((piece) => namedPiece(piece, names)),
+        },
+        plan: edit.plan,
+        notes: edit.notes,
+        event: edit.event,
+        layers: edit.layers && {
+          action: edit.layers.action,
+          layer: edit.layers.layer,
+          before: edit.layers.before.layers,
+          after: edit.layers.after.layers,
+        },
+        groups: edit.groups && {
+          action: edit.groups.action,
+          groups: edit.groups.groups,
+          before: edit.groups.before.groups,
+          after: edit.groups.after.groups,
+          placements: edit.groups.placements.map((retag) => ({
+            ...retag,
+            member: refIndex(retag.member),
+          })),
+          pieces: edit.groups.pieces,
+        },
+        leftOut: edit.leftOut ?? null,
+      });
+      const done = this.done.map(encode);
+      const undone = this.undone.map(encode);
+      for (const [ref, index] of refs) {
+        if (ref.handle?.live && placements[index] === null) return null;
+      }
+      for (const [ref, index] of trains) {
+        if (ref.handle?.live && consists[index] === null) return null;
+      }
+      return {
+        version: HISTORY_VERSION,
+        recorded: this.recorded,
+        placements,
+        consists,
+        done,
+        undone,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  restoreStored(stored: StoredHistory, names: HistoryNames, binding: HistoryBinding): boolean {
+    if (this.done.length > 0 || this.undone.length > 0) return false;
+    try {
+      const placementHandles = byKey(
+        keyed(binding.placements(), (handle) => poseKey(namedPose(poseOf(handle), names))),
+      );
+      const consistHandles = byKey(
+        keyed(binding.consists(), (handle) => poseKey(namedConsist(handle.pose, names))),
+      );
+      const refs = stored.placements.map((key) => {
+        if (key === null) return new Ref(this);
+        const handle = placementHandles.get(key);
+        if (!handle) throw new Error("a kept placement is gone");
+        const adopted = binding.placementRef(handle);
+        return this.own(adopted ?? this.adopt(handle));
+      });
+      const trains = stored.consists.map((key) => {
+        if (key === null) return new TrainRef(this);
+        const handle = consistHandles.get(key);
+        if (!handle) throw new Error("a kept train is gone");
+        const adopted = binding.consistRef(handle);
+        return this.ownConsist(adopted ?? this.adoptConsist(handle));
+      });
+      const refAt = (index: number): Ref => {
+        const ref = refs[index];
+        if (!ref) throw new Error("a kept edit names no placement");
+        return ref;
+      };
+      const trainAt = (index: number): TrainRef => {
+        const ref = trains[index];
+        if (!ref) throw new Error("a kept edit names no train");
+        return ref;
+      };
+      const serials = new Map<Edit, number>();
+      const decode = (kept: StoredEdit): Edit => {
+        const layers = kept.layers && {
+          action: kept.layers.action,
+          layer: kept.layers.layer,
+          before: tableOf(LayerTable.of(kept.layers.before, "layers")),
+          after: tableOf(LayerTable.of(kept.layers.after, "layers")),
+        };
+        const groups = kept.groups && {
+          action: kept.groups.action,
+          groups: kept.groups.groups,
+          before: tableOf(GroupTable.of(kept.groups.before, "groups")),
+          after: tableOf(GroupTable.of(kept.groups.after, "groups")),
+          placements: kept.groups.placements.map((retag) => ({
+            ...retag,
+            member: refAt(retag.member),
+          })),
+          pieces: kept.groups.pieces,
+        };
+        const edit: Edit = {
+          kind: kept.kind,
+          changes: kept.changes.map((change) => ({
+            ref: refAt(change.ref),
+            before: change.before && numberedPose(change.before, names),
+            after: change.after && numberedPose(change.after, names),
+          })),
+          consists: kept.consists.map((change) => ({
+            ref: trainAt(change.ref),
+            before: change.before && numberedConsist(change.before, names),
+            after: change.after && numberedConsist(change.after, names),
+            ridesAlong: change.ridesAlong,
+          })),
+          track: {
+            lift: kept.track.lift.map((piece) => numberedPiece(piece, names)),
+            lay: kept.track.lay.map((piece) => numberedPiece(piece, names)),
+          },
+          plan: kept.plan,
+          notes: kept.notes,
+          event: kept.event,
+          layers,
+          groups,
+          ...(kept.leftOut ? { leftOut: kept.leftOut } : {}),
+        };
+        serials.set(edit, kept.serial);
+        return edit;
+      };
+      const done = stored.done.map(decode);
+      const undone = stored.undone.map(decode);
+      for (const [edit, serial] of serials) this.serials.set(edit, serial);
+      this.recorded = stored.recorded;
+      this.done.push(...done);
+      this.undone.push(...undone);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  namedRefs(): ReadonlySet<number> {
+    const refs = new Set<number>();
+    for (const edit of [...this.done, ...this.undone]) {
+      for (const change of edit.changes) {
+        if (change.before) refs.add(change.before.refId);
+        if (change.after) refs.add(change.after.refId);
+      }
+      for (const change of edit.consists) {
+        for (const pose of [change.before, change.after]) {
+          if (!pose) continue;
+          refs.add(pose.refId);
+          for (const vehicle of pose.coupled) refs.add(vehicle.refId);
+          if (pose.anchor.track.kind === "carried") refs.add(pose.anchor.track.carrier.refId);
+        }
+      }
+    }
+    return refs;
+  }
+
   undo(): AppliedEdit | null {
     const edit = this.done.pop();
     if (!edit) return null;
@@ -794,4 +1105,112 @@ export class EditHistory {
     }
     return applied;
   }
+}
+
+function tableOf<T>(decoded: { readonly ok: true; readonly value: T } | { readonly ok: false }): T {
+  if (!decoded.ok) throw new Error("a kept table can't be read");
+  return decoded.value;
+}
+
+function refName(refId: number, names: HistoryNames): string {
+  const name = names.refName(refId);
+  if (name === null) throw new Error(`no name for ref ${refId}`);
+  return name;
+}
+
+function refNumber(ref: string, colorId: number, names: HistoryNames): number {
+  const refId = names.refId(ref, colorId);
+  if (refId === null) throw new Error(`${ref} is not in the catalog`);
+  return refId;
+}
+
+function namedPose(pose: TaggedPose, names: HistoryNames): Named<TaggedPose> {
+  const { refId, ...rest } = pose;
+  return { ...rest, ref: refName(refId, names) };
+}
+
+function numberedPose(pose: Named<TaggedPose>, names: HistoryNames): TaggedPose {
+  const { ref, ...rest } = pose;
+  return { ...rest, refId: refNumber(ref, rest.colorId, names) };
+}
+
+type CarrierOf = Extract<ConsistPose["anchor"]["track"], { kind: "carried" }>["carrier"];
+type VehicleOf = ConsistPose["coupled"][number];
+
+interface NamedConsist extends Omit<ConsistPose, "refId" | "anchor" | "coupled"> {
+  readonly ref: string;
+  readonly anchor: Omit<ConsistPose["anchor"], "track"> & {
+    readonly track:
+      | Extract<ConsistPose["anchor"]["track"], { kind: "laid" }>
+      | (Omit<Extract<ConsistPose["anchor"]["track"], { kind: "carried" }>, "carrier"> & {
+          readonly carrier: Named<CarrierOf>;
+        });
+  };
+  readonly coupled: ReadonlyArray<Named<VehicleOf>>;
+}
+
+function namedConsist(pose: ConsistPose, names: HistoryNames): NamedConsist {
+  const { refId, anchor, coupled, ...rest } = pose;
+  const track = anchor.track;
+  return {
+    ...rest,
+    ref: refName(refId, names),
+    anchor: {
+      ...anchor,
+      track:
+        track.kind === "carried"
+          ? { ...track, carrier: namedCarrier(track.carrier, names) }
+          : track,
+    },
+    coupled: coupled.map((vehicle) => namedVehicle(vehicle, names)),
+  };
+}
+
+function numberedConsist(pose: NamedConsist, names: HistoryNames): ConsistPose {
+  const { ref, anchor, coupled, ...rest } = pose;
+  const track = anchor.track;
+  return {
+    ...rest,
+    refId: refNumber(ref, rest.colorId, names),
+    anchor: {
+      ...anchor,
+      track:
+        track.kind === "carried"
+          ? { ...track, carrier: numberedCarrier(track.carrier, names) }
+          : track,
+    },
+    coupled: coupled.map((vehicle) => numberedVehicle(vehicle, names)),
+  };
+}
+
+function namedCarrier(carrier: CarrierOf, names: HistoryNames): Named<CarrierOf> {
+  const { refId, ...rest } = carrier;
+  return { ...rest, ref: refName(refId, names) };
+}
+
+function numberedCarrier(carrier: Named<CarrierOf>, names: HistoryNames): CarrierOf {
+  const { ref, ...rest } = carrier;
+  return { ...rest, refId: refNumber(ref, rest.colorId, names) };
+}
+
+function namedVehicle(vehicle: VehicleOf, names: HistoryNames): Named<VehicleOf> {
+  const { refId, ...rest } = vehicle;
+  return { ...rest, ref: refName(refId, names) };
+}
+
+function numberedVehicle(vehicle: Named<VehicleOf>, names: HistoryNames): VehicleOf {
+  const { ref, ...rest } = vehicle;
+  return { ...rest, refId: refNumber(ref, rest.colorId, names) };
+}
+
+function namedPiece(piece: TrackPieceAt, names: HistoryNames): NamedTrackPiece {
+  const name = names.pieceName(piece.piece);
+  if (name === null) throw new Error(`no name for track piece ${piece.piece}`);
+  return { ...piece, piece: name };
+}
+
+function numberedPiece(piece: NamedTrackPiece, names: HistoryNames): TrackPieceAt {
+  const index = names.pieceIndex(piece.piece);
+  if (index === null) throw new Error(`${piece.piece} is not a track piece`);
+  return { ...piece, piece: index };
 }

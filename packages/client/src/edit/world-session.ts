@@ -403,6 +403,8 @@ const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
+  undoHistory(): unknown;
+  restoreUndoHistory(kept: unknown): Promise<boolean>;
   loadReport(): WorldLoadReport;
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(): ReadonlyArray<WorldImportCredit>;
@@ -1465,6 +1467,20 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private async keepUndoHistory(id: string, history: unknown): Promise<void> {
+    try {
+      await this.repository.putUndoHistory(id, history);
+    } catch {
+      await this.repository.putUndoHistory(id, null).catch(() => undefined);
+    }
+  }
+
+  private async restoreUndoHistory(id: string): Promise<void> {
+    const kept = await this.repository.undoHistory(id).catch(() => undefined);
+    if (kept === undefined || kept === null) return;
+    await this.editedWorld().restoreUndoHistory(kept);
+  }
+
   private canSave(): boolean {
     return (
       this.lease !== null &&
@@ -1501,6 +1517,7 @@ export class WorldSession implements IWorldSession {
     this.notesDirty = false;
     this.documentDirty = false;
     this.plansDirty = false;
+    const undoHistory = this.editedWorld().undoHistory();
     this.setWorldView(current, { save: "saving" });
     let landed: "stored" | "restored" | null = null;
     let restoredNote: string | null = null;
@@ -1526,6 +1543,7 @@ export class WorldSession implements IWorldSession {
           this.contentSaving = false;
         });
       this.savedNotes.accept(noteChange);
+      await this.keepUndoHistory(id, undoHistory);
       void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -1846,7 +1864,7 @@ export class WorldSession implements IWorldSession {
         this.reportOpened(
           FILE_ACTIONS["discarding the unsaved edits"],
           quotedName(this.current?.name ?? ""),
-          [reasonFor(REASON.historyPerWorld)],
+          [],
         );
       },
       true,
@@ -1908,7 +1926,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     this.onceOpen(FILE_ACTIONS.reopen, quotedName(latest?.name ?? ""), () => {
-      const reopened = this.openedReport([reasonFor(REASON.historyAfterLoad)]);
+      const reopened = this.openedReport([]);
       if (latest && (latest.placements + latest.track > 0 || reopened.noted)) {
         this.reportDone(
           FILE_ACTIONS.reopen,
@@ -2246,6 +2264,7 @@ export class WorldSession implements IWorldSession {
       await this.ensureImports(contents, fileOf, kept);
       await this.loadShards(id, stored.value, contents, started, opening, held);
       this.keptModels = kept;
+      await this.restoreUndoHistory(id);
       return;
     }
     const kept = new Set<string>(contents.models);
@@ -2281,6 +2300,7 @@ export class WorldSession implements IWorldSession {
     this.keptModels = kept;
     if (inTime && keptWaiting.length === 0) {
       await this.storeNumbers(await importing, manifest.name);
+      await this.restoreUndoHistory(id);
       return;
     }
     this.openingModels = opened;
@@ -2323,6 +2343,8 @@ export class WorldSession implements IWorldSession {
     const waiting = this.openedWhenIn;
     this.openedWhenIn = null;
     waiting?.report();
+    const id = this.current?.id ?? null;
+    if (id !== null) await this.restoreUndoHistory(id);
     this.syncUnsaved();
     if (this.unsavedContent() || this.cameraDirty) this.scheduleSave();
     await this.storeNumbers([...numbered, ...keptNumbered], manifest.name);
@@ -2660,10 +2682,11 @@ export class WorldSession implements IWorldSession {
         await this.openStored(id);
         await this.refreshWorlds();
         this.noteKept(kept);
-        this.reportOpened(FILE_ACTIONS.open, quotedName(this.current?.name ?? ""), [
-          reasonFor(REASON.historyPerWorld),
-          ...this.keptReasons(kept),
-        ]);
+        this.reportOpened(
+          FILE_ACTIONS.open,
+          quotedName(this.current?.name ?? ""),
+          this.keptReasons(kept),
+        );
       },
       false,
       true,
@@ -3439,9 +3462,7 @@ export class WorldSession implements IWorldSession {
     if (this.state.storageError !== null) {
       await this.loadShards(null, archive.value, stored, started, "opened", null);
       this.adoptWorldSheets(stored.sheets);
-      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
-        reasonFor(REASON.historyPerWorld),
-      ]);
+      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), []);
       return;
     }
     const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
@@ -3462,7 +3483,6 @@ export class WorldSession implements IWorldSession {
     await this.refreshWorlds();
     this.noteKept(kept);
     this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
-      reasonFor(REASON.historyPerWorld),
       ...this.keptReasons(kept),
       ...(firstWorldNote === null
         ? []

@@ -31,6 +31,7 @@ import {
   countPlacements,
   PlacedCounts,
   EditHistory,
+  isStoredHistory,
   GroupTable,
   groupingChange,
   ungroupingChange,
@@ -52,6 +53,9 @@ import {
   consistPoseProblem,
   type AppliedEdit,
   type AppliedGroupChange,
+  type HistoryBinding,
+  type HistoryNames,
+  type StoredHistory,
   type ConsistHandle,
   type ConsistAnchor,
   type ConsistPose,
@@ -626,7 +630,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -814,7 +817,6 @@ export interface HistoryView {
   readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
-  readonly began: HistoryBegan;
 }
 
 export interface RoadIssueView {
@@ -1166,6 +1168,22 @@ function cellsView(cells: ModelCells): ModelBakeView["cells"] {
     },
     partCellEntries: partCells?.instance.length ?? null,
   };
+}
+
+export interface KeptUndoHistory {
+  readonly stamp: string;
+  readonly history: StoredHistory;
+  readonly titles: ReadonlyArray<readonly [number, string]>;
+}
+
+function isKeptUndoHistory(value: unknown): value is KeptUndoHistory {
+  if (typeof value !== "object" || value === null) return false;
+  const kept = value as Record<string, unknown>;
+  return (
+    typeof kept["stamp"] === "string" &&
+    isStoredHistory(kept["history"]) &&
+    Array.isArray(kept["titles"])
+  );
 }
 
 export interface EditorDump {
@@ -3061,16 +3079,6 @@ function groupAction(kind: EditKind, kitName: string | null): OutcomeAction {
   }
 }
 
-function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBegan {
-  const held =
-    stored.shards.length +
-    stored.consists.length +
-    stored.notes.length +
-    stored.plans.regions.length;
-  if (held === 0) return "new";
-  return worldsLoaded === 1 ? "load" : "open";
-}
-
 function blueBrickAction(file: string): OutcomeAction {
   return { name: `Import ${file} as a world`, done: `"${file}" opened as a world`, object: "" };
 }
@@ -3526,7 +3534,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
-      began: "new",
     },
     lastLatency: null,
     lastUse: null,
@@ -3666,8 +3673,6 @@ export class Editor implements IEditor, IEditedWorld {
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
-  private historyBegan: HistoryBegan = "new";
-  private worldsLoaded = 0;
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
@@ -10562,7 +10567,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
-      began: this.historyBegan,
     };
   }
 
@@ -15165,7 +15169,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
-    const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
+    const empty = REASON.nothingToUndo;
     if (this.historyStepBlocked(UNDO, next, empty)) return;
     this.replay(this.history.undo(), eventTimeMs, "undo");
   }
@@ -15540,6 +15544,115 @@ export class Editor implements IEditor, IEditedWorld {
     return (
       poses.every((pose) => placed.has(placementKey(pose))) &&
       track.every((record) => laid.has(laidPieceKey(record)))
+    );
+  }
+
+  undoHistory(): KeptUndoHistory | null {
+    const names = this.historyNames();
+    const history = this.history.stored(names, this.historyBinding());
+    if (history === null) return null;
+    return {
+      stamp: this.historyStamp(),
+      history,
+      titles: [...this.stepTitles],
+    };
+  }
+
+  async restoreUndoHistory(kept: unknown): Promise<boolean> {
+    if (!isKeptUndoHistory(kept) || kept.stamp !== this.historyStamp()) return false;
+    const history = this.history;
+    if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
+      return false;
+    this.stepTitles = new Map(kept.titles);
+    await this.loadKeptPlaceables();
+    if (this.history !== history) return false;
+    this.update({ history: this.historyView() });
+    return true;
+  }
+
+  private async loadKeptPlaceables(): Promise<void> {
+    const loaded = await Promise.allSettled(
+      [...this.history.namedRefs()].map((refId) => this.catalog.load(refId)),
+    );
+    const placeables = loaded.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+    for (const placeable of placeables) this.requestMeshes(placeable);
+    await Promise.allSettled(placeables.map((placeable) => this.connectorTables.load(placeable)));
+  }
+
+  private historyNames(): HistoryNames {
+    const drawing = this.trackWorld.drawing();
+    let pieces: Map<string, number> | null = null;
+    return {
+      refName: (refId) => this.catalog.refs()[refId] ?? null,
+      refId: (name, colorId) => this.catalog.resolveRef(name, colorId)?.refId ?? null,
+      pieceName: (piece) => {
+        if (!drawing) return null;
+        try {
+          return drawing.pieceByIndex(piece).piece.id;
+        } catch {
+          return null;
+        }
+      },
+      pieceIndex: (name) => {
+        if (!drawing) return null;
+        if (pieces === null) {
+          pieces = new Map();
+          for (const part of drawing.pieceParts()) {
+            if (!pieces.has(part.piece.id)) pieces.set(part.piece.id, part.catalogIndex);
+          }
+        }
+        return pieces.get(name) ?? null;
+      },
+    };
+  }
+
+  private historyBinding(): HistoryBinding {
+    const models = this.placed.models();
+    const refs = new Map<PlacementHandle, PlacementRef>(
+      models.map((model) => [model.handle, model.placement]),
+    );
+    return {
+      placements: () => models.map((model) => model.handle),
+      placementRef: (handle) => refs.get(handle) ?? null,
+      consists: () => this.consists.consists(),
+      consistRef: (handle) => this.consistRefs.get(handle) ?? null,
+    };
+  }
+
+  private historyStamp(): string {
+    const placements = this.placed
+      .models()
+      .map(({ handle }) =>
+        [
+          this.catalog.refs()[handle.refId] ?? "",
+          handle.colorId,
+          handle.x,
+          handle.z,
+          handle.yPlates,
+          handle.rot,
+          handle.layer,
+          handle.group,
+          handle.owner,
+          handle.name,
+        ].join(","),
+      )
+      .toSorted();
+    return JSON.stringify(
+      [
+        placements,
+        this.trackRecords(),
+        this.consistRecords(),
+        this.annotations.records(),
+        this.plans.plans(),
+        this.plans.activePlanId(),
+        this.plans.tableTypes(),
+        this.layers.table().layers,
+        this.groupTable.groups,
+        this.events.event(),
+      ],
+      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
     );
   }
 
@@ -15944,8 +16057,6 @@ export class Editor implements IEditor, IEditedWorld {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
-    this.worldsLoaded += 1;
-    this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;

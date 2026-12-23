@@ -29,6 +29,7 @@ export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels }
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  isStoredHistory,
   labelsOf,
   layOnLayer,
   type AppliedEdit,
@@ -39,7 +40,10 @@ export {
   type EditSummary,
   type DocumentChange,
   type EventChange,
+  type HistoryBinding,
+  type HistoryNames,
   type HistoryStep,
+  type StoredHistory,
   type LayerLocks,
   type PlanChange,
   type PlacementFollower,

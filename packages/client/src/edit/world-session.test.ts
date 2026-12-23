@@ -175,6 +175,14 @@ class BaseplateWorld implements IEditedWorld {
     return this.world.size;
   }
 
+  undoHistory(): unknown {
+    return null;
+  }
+
+  async restoreUndoHistory(): Promise<boolean> {
+    return false;
+  }
+
   place(column: number): AppliedEdit {
     const x = column * BASEPLATE_LDU;
     const edit = this.history.place({
@@ -4157,7 +4165,7 @@ describe("opening an archive in place of the untouched World 1", () => {
         status: "applied",
         headline: 'Imported world "Show"',
         detail:
-          "undo history starts again in each world you open; your changes there are saved; \"World 1\" couldn't be removed (UnknownError: the database couldn't be deleted), so it's still in the world list",
+          "\"World 1\" couldn't be removed (UnknownError: the database couldn't be deleted), so it's still in the world list",
       },
     });
   });

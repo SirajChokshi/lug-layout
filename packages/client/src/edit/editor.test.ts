@@ -15610,7 +15610,7 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
   });
 }, 120_000);
 
-it("says what each world action did, saving, exporting once the file is handed off, starting another world and opening the first again, and why undo has nothing to take back once a world opens", async () => {
+it("says what each world action did, saving, exporting once the file is handed off, starting another world and opening the first again, and undoes that world's earlier edit once it opens again", async () => {
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startEditor(
     [],
@@ -15637,7 +15637,6 @@ it("says what each world action did, saving, exporting once the file is handed o
   editor.undo(0);
   const undo = saidLast(outcomes);
 
-  const perWorld = "undo history starts again in each world you open; your changes there are saved";
   expect(beforeHandOff).toEqual(saved);
   expect({ saved, exported, started, opened, undo }).toEqual({
     saved: {
@@ -15652,10 +15651,95 @@ it("says what each world action did, saving, exporting once the file is handed o
       detail: null,
     },
     started: { status: "applied", headline: 'Opened new world "Second"', detail: null },
-    opened: { status: "applied", headline: `Opened "${first.name}"`, detail: perWorld },
-    undo: { status: "no-change", headline: "Undo", detail: perWorld },
+    opened: { status: "applied", headline: `Opened "${first.name}"`, detail: null },
+    undo: {
+      status: "applied",
+      headline: "Undid place 3811 Baseplate 32 x 32, Green",
+      detail: null,
+    },
   });
+  expect(editor.snapshot().history.redo).toBe("place");
 }, 120_000);
+
+function undoState(editor: IEditor) {
+  return {
+    poses: posesOf(editor),
+    track: editor.dump().laidTrack.length,
+    undo: editor.snapshot().history.undo,
+    redo: editor.snapshot().history.redo,
+    undoTitle: editor.snapshot().history.undoTitle,
+  };
+}
+
+it("keeps each world's undo and redo with that world across switching worlds and reloading the page, for a model from the builder's own file and laid track", async () => {
+  const factory = new IDBFactory();
+  const open = () =>
+    startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    });
+  const { editor, backend } = await open();
+  const module = await importUserFile(
+    editor,
+    "my-pin-module.ldr",
+    new TextEncoder().encode(
+      [
+        "0 My pin module",
+        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+        "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  const placedModule = await place(module, 0, 1280);
+  if (placedModule.reason !== null) throw new Error(`module refused: ${placedModule.reason}`);
+  await place(`${TRACK_PIECE_PREFIX}ldraw:74746`, 1600, 0);
+  editor.chooseItem(null);
+  editor.undo(0);
+  const before = undoState(editor);
+  const first = editor.snapshot().world?.id ?? "";
+  await editor.saveWorld();
+
+  await editor.newWorld("Second");
+  const second = undoState(editor);
+  await editor.openWorld(first);
+  const switchedBack = undoState(editor);
+  editor.redo(0);
+  const redone = undoState(editor);
+  await editor.saveWorld();
+
+  const reloaded = await open();
+  if (reloaded.editor.snapshot().world?.id !== first) await reloaded.editor.openWorld(first);
+  const afterReload = undoState(reloaded.editor);
+  await settledHover(reloaded.editor, reloaded.frame);
+  reloaded.editor.undo(0);
+  reloaded.editor.undo(0);
+  const undoneAfterReload = undoState(reloaded.editor);
+
+  expect(before.poses).toHaveLength(2);
+  expect({ second, switchedBack, redone, afterReload, undoneAfterReload }).toEqual({
+    second: { poses: [], track: 0, undo: null, redo: null, undoTitle: null },
+    switchedBack: before,
+    redone: { ...before, track: 1, undo: "lay-track", redo: null, undoTitle: expect.any(String) },
+    afterReload: redone,
+    undoneAfterReload: {
+      poses: before.poses.filter((pose) => pose.startsWith("ldraw:3811")),
+      track: 0,
+      undo: "place",
+      redo: "place",
+      undoTitle: expect.any(String),
+    },
+  });
+}, 240_000);
 
 const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
