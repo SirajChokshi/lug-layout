@@ -14,6 +14,7 @@ import {
   CATEGORY_LABEL,
   PALETTE_TABS,
   sizeText,
+  tableDepthText,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
   catalogItemOf,
@@ -487,7 +488,11 @@ function TrackSection({
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">
+                    {[sizeText(item.size, "compact"), tableDepthText(item.size)]
+                      .filter((text) => text !== "")
+                      .join(" · ")}
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
