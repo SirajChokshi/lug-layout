@@ -1,8 +1,11 @@
-use brick_layout::units::STUD_LDU;
+use brick_layout::units::{BRICK_LDU, PLATE_LDU, STUD_LDU};
 use brick_layout::{LatticePose, QuarterTurn};
-use brick_math::zeta16::{normalize_heading, Pose16, COEFFICIENTS, HALF_TURN, ORDER, ZERO};
+use brick_math::zeta16::{
+    add, normalize_heading, rotate, Pose16, COEFFICIENTS, HALF_TURN, ORDER, ZERO,
+};
 use rustc_hash::FxHashMap;
 
+use crate::miss::EndGap;
 pub use crate::wide::{Position, WidePose};
 
 pub const WORLD_FRAME: u32 = 0;
@@ -54,6 +57,13 @@ pub struct Mate {
     pub owner: u32,
     pub held_instance: u32,
     pub instance: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeamEnd {
+    pub end: u32,
+    pub owner: u32,
+    pub gap: Option<EndGap>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +230,7 @@ pub struct TrackNetwork {
     slot_next_at_point: Vec<u32>,
     points: FxHashMap<Point, u32>,
     by_heading: [Vec<u32>; HEADINGS],
+    by_place: FxHashMap<(Position, u8), Vec<u32>>,
     holders: Vec<Holder>,
     free: u32,
     members: FxHashMap<Member, Box<[u32]>>,
@@ -300,6 +311,7 @@ impl TrackNetwork {
         for bucket in &mut self.by_heading {
             bucket.clear();
         }
+        self.by_place.clear();
         self.holders.clear();
         self.free = NONE;
         self.members.clear();
@@ -491,6 +503,90 @@ impl TrackNetwork {
         })
     }
 
+    pub fn seam(
+        &self,
+        held: &HeldTrack,
+        pose: LatticePose,
+        except: Option<u32>,
+        out: &mut Vec<SeamEnd>,
+    ) {
+        out.clear();
+        for end in 0..held.len() {
+            if held.crowded[end] {
+                continue;
+            }
+            let Some(key) = held.placed(end, pose) else {
+                continue;
+            };
+            if let Some(across) = self.joinable(held, end, pose, except) {
+                out.push(SeamEnd {
+                    end: u32::try_from(end).unwrap_or(NONE),
+                    owner: self.live_owner(across, except),
+                    gap: None,
+                });
+            } else if self.point_live(&key, except) == 0 {
+                if let Some((owner, gap)) = self.nearest_miss(&key, except) {
+                    out.push(SeamEnd {
+                        end: u32::try_from(end).unwrap_or(NONE),
+                        owner,
+                        gap: Some(gap),
+                    });
+                }
+            }
+        }
+    }
+
+    fn nearest_miss(&self, key: &Key, except: Option<u32>) -> Option<(u32, EndGap)> {
+        let heading = i64::from(key.heading);
+        let facing = heading_index(heading + HALF_TURN);
+        let reach = NEAR_MISS_STUDS as i64;
+        let rise = i64::from(BRICK_LDU / PLATE_LDU);
+        let mut nearest: Option<(u32, EndGap)> = None;
+        for along in -reach..=reach {
+            for aside in -reach..=reach {
+                let mut step = [0i128; COEFFICIENTS];
+                step[REAL_AXIS] = i128::from(along);
+                step[QUARTER_AXIS] = i128::from(aside);
+                let position = add(&key.position, &rotate(&step, heading));
+                let Some(slots) = self.by_place.get(&(position, facing)) else {
+                    continue;
+                };
+                for &slot in slots {
+                    let open = &self.slot_key[slot as usize];
+                    let plates = i64::from(open.y_plates) - i64::from(key.y_plates);
+                    if plates.abs() > rise
+                        || self.live_except(slot, except) != 1
+                        || self.point_live(open, except) != 1
+                    {
+                        continue;
+                    }
+                    let gap = EndGap {
+                        along,
+                        aside,
+                        plates,
+                    };
+                    let better = nearest.is_none_or(|(kept, best)| {
+                        gap.nearer_than(best) || (!best.nearer_than(gap) && slot < kept)
+                    });
+                    if better {
+                        nearest = Some((slot, gap));
+                    }
+                }
+            }
+        }
+        nearest.map(|(slot, gap)| (self.live_owner(slot, except), gap))
+    }
+
+    fn live_owner(&self, slot: u32, except: Option<u32>) -> u32 {
+        let mut owner = NONE;
+        self.each_holder(slot, |holder| {
+            if Some(holder.member.owner) != except {
+                owner = holder.member.owner;
+            }
+        });
+        owner
+    }
+
     fn joinable(
         &self,
         held: &HeldTrack,
@@ -569,6 +665,10 @@ impl TrackNetwork {
         self.slot_next_at_point.push(next);
         if key.frame == WORLD_FRAME {
             self.by_heading[usize::from(key.heading)].push(slot);
+            self.by_place
+                .entry((key.position, key.heading))
+                .or_default()
+                .push(slot);
         }
         self.index.insert(key, slot);
         slot
@@ -621,6 +721,7 @@ fn studs_between(to: &Position, from: &Position) -> Option<(i128, i128)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::miss::{end_gap, EndAt};
     use brick_math::zeta16::{attach_pose16, compose_pose16, inverse_pose16, poses_join16};
 
     const STRAIGHT: [PieceEnd; 2] = [
@@ -728,6 +829,197 @@ mod tests {
                 end: 0
             })
         );
+    }
+
+    fn scanned_miss(
+        network: &TrackNetwork,
+        key: &Key,
+        except: Option<u32>,
+    ) -> Option<(u32, EndGap)> {
+        let at = |key: &Key| EndAt {
+            position: key.position,
+            heading: i64::from(key.heading),
+            plates: i64::from(key.y_plates),
+        };
+        let held = at(key);
+        let facing = heading_index(held.heading + HALF_TURN);
+        let mut nearest: Option<(u32, EndGap)> = None;
+        for &slot in &network.by_heading[usize::from(facing)] {
+            let open = &network.slot_key[slot as usize];
+            if network.live_except(slot, except) != 1 || network.point_live(open, except) != 1 {
+                continue;
+            }
+            let Some(gap) = end_gap(&held, &at(open)) else {
+                continue;
+            };
+            let near = i128::from(gap.along.abs()) <= NEAR_MISS_STUDS
+                && i128::from(gap.aside.abs()) <= NEAR_MISS_STUDS
+                && gap.plates.abs() <= i64::from(BRICK_LDU / PLATE_LDU);
+            if near && nearest.is_none_or(|(_, best)| gap.nearer_than(best)) {
+                nearest = Some((network.live_owner(slot, except), gap));
+            }
+        }
+        nearest
+    }
+
+    #[test]
+    fn the_indexed_near_miss_finds_what_a_scan_of_every_facing_end_finds() {
+        let mut network = TrackNetwork::new();
+        let placed = [
+            (0, 0, 0, 0),
+            (1, 1, 8, 1),
+            (1, -1, 8, -1),
+            (-3, 2, 4, 3),
+            (2, 4, 12, -2),
+            (0, 6, 8, 0),
+            (5, 0, 8, 4),
+            (-2, -2, 8, 0),
+            (30, 2, 0, 0),
+            (30, -2, 0, 0),
+        ];
+        for (owner, (x, z, heading, plates)) in (1u32..).zip(placed) {
+            let mut position = ZERO;
+            position[REAL_AXIS] = x;
+            position[QUARTER_AXIS] = z;
+            let piece = Pose16::new(position, heading);
+            for (k, ends) in [&STRAIGHT[..], &CURVE[..]].into_iter().enumerate() {
+                let ends: Vec<EndPose> = ends
+                    .iter()
+                    .map(|end| piece_end(&Pose16::IDENTITY, &piece, end, plates, WORLD_FRAME))
+                    .collect();
+                network
+                    .insert(
+                        Member {
+                            owner,
+                            piece: u32::try_from(k).unwrap(),
+                        },
+                        0,
+                        &ends,
+                    )
+                    .unwrap();
+            }
+        }
+        let held = held_from(&laid(Pose16::IDENTITY, &[STRAIGHT[0], CURVE[1]]));
+        let mut compared = 0;
+        let mut found = 0;
+        for turn in QuarterTurn::ALL {
+            for x in (-8..=8).chain(26..=34) {
+                for z in -8..=8 {
+                    for y_plates in [-4, -1, 0, 1, 4] {
+                        let pose = LatticePose::new(x * STUD_LDU, z * STUD_LDU, y_plates, turn);
+                        for end in 0..held.len() {
+                            let key = held.placed(end, pose).unwrap();
+                            if network.point_live(&key, None) != 0 {
+                                continue;
+                            }
+                            for except in [None, Some(2)] {
+                                let indexed = network.nearest_miss(&key, except);
+                                assert_eq!(indexed, scanned_miss(&network, &key, except));
+                                compared += 1;
+                                found += usize::from(indexed.is_some());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 100 && found < compared);
+    }
+
+    #[test]
+    fn every_spot_the_miss_rule_admits_is_found_and_none_a_brick_past_it() {
+        let held = held_from(&laid(Pose16::IDENTITY, &[STRAIGHT[0], CURVE[1]]));
+        let reach = NEAR_MISS_STUDS as i64;
+        let rise = i64::from(BRICK_LDU / PLATE_LDU);
+        for end in 0..held.len() {
+            let key = held
+                .placed(end, LatticePose::new(0, 0, 0, QuarterTurn::R0))
+                .unwrap();
+            let heading = i64::from(key.heading);
+            for along in -reach..=reach {
+                for aside in -reach..=reach {
+                    for plates in [-rise - 1, -rise, 0, rise, rise + 1] {
+                        if (along, aside, plates) == (0, 0, 0) {
+                            continue;
+                        }
+                        let mut step = [0i128; COEFFICIENTS];
+                        step[REAL_AXIS] = i128::from(along);
+                        step[QUARTER_AXIS] = i128::from(aside);
+                        let open = EndPose {
+                            pose: WidePose {
+                                position: add(&key.position, &rotate(&step, heading)),
+                                heading: heading + HALF_TURN,
+                            },
+                            y_plates: key.y_plates + plates as i32,
+                            frame: WORLD_FRAME,
+                        };
+                        let mut network = TrackNetwork::new();
+                        network
+                            .insert(Member { owner: 5, piece: 0 }, 0, &[open])
+                            .unwrap();
+                        let expected = (plates.abs() <= rise).then_some((
+                            5,
+                            EndGap {
+                                along,
+                                aside,
+                                plates,
+                            },
+                        ));
+                        assert_eq!(
+                            network.nearest_miss(&key, None),
+                            expected,
+                            "held end {end} at {along} along, {aside} aside, {plates} plates"
+                        );
+                        assert_eq!(scanned_miss(&network, &key, None), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_end_at_the_seam_joins_its_neighbour_or_names_how_far_it_misses() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 7, piece: 0 }, 0, &first)
+            .unwrap();
+        let held = held_from(&laid(after(&first, &STRAIGHT), &STRAIGHT));
+        let seam = |x, z, y_plates, except| {
+            let mut out = Vec::new();
+            network.seam(
+                &held,
+                LatticePose::new(x, z, y_plates, QuarterTurn::R0),
+                except,
+                &mut out,
+            );
+            out
+        };
+        let missed = |along, aside, plates| {
+            vec![SeamEnd {
+                end: 0,
+                owner: 7,
+                gap: Some(EndGap {
+                    along,
+                    aside,
+                    plates,
+                }),
+            }]
+        };
+
+        assert_eq!(
+            seam(0, 0, 0, None),
+            [SeamEnd {
+                end: 0,
+                owner: 7,
+                gap: None
+            }]
+        );
+        assert_eq!(seam(20, 0, 0, None), missed(1, 0, 0));
+        assert_eq!(seam(0, 20, 0, None), missed(0, 1, 0));
+        assert_eq!(seam(0, 0, 1, None), missed(0, 0, -1));
+        assert_eq!(seam(100, 0, 0, None), []);
+        assert_eq!(seam(0, 0, 0, Some(7)), []);
     }
 
     #[test]

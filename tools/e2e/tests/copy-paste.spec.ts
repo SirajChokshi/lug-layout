@@ -84,7 +84,7 @@ test("a copied group of a user's parts, track and model brings its train along a
   await editor.press("Control+a");
   const grouped = await editor.selectionCount();
   await editor.press("Control+g");
-  const panel = page.locator("section.selection-panel");
+  const panel = page.locator(".selection-panel");
   await expect(panel).toContainText('Group "Group 1"');
   await editor.press("Control+c");
   await expect(page.locator(".tool-hud")).toContainText(`Copied ${grouped + 1}`);

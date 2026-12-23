@@ -27,6 +27,7 @@ const PLAN_EYE_HEIGHT_LDU = 40_000;
 const INITIAL_DISTANCE_LDU = 2_600;
 const INITIAL_YAW = NORTH_UP_YAW;
 const INITIAL_PITCH = 0.75;
+const READABLE_PITCH = 0.5;
 export const FRAME_MARGIN = 1.12;
 const TWEEN_MS = 420;
 const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
@@ -108,6 +109,7 @@ export interface CapturedView {
   readonly pose: SavedViewV1;
   readonly orbitYaw: number;
   readonly orbitPitch: number;
+  readonly orbitTargetY: number;
 }
 
 function requireFiniteTarget(x: number, z: number): void {
@@ -127,6 +129,8 @@ export class ViewCamera {
   private reachLayout: Float64Array | null = null;
   private farthestLdu = MAX_DISTANCE_LDU;
   private mode: ViewMode = "orbit";
+  private swapped = false;
+  private navs = 0;
   private orthographic = false;
   private tweening = false;
   private framing: Float64Array | null = null;
@@ -153,10 +157,24 @@ export class ViewCamera {
   private readonly sentView = new Float64Array(VIEW_FLOATS).fill(Number.NaN);
   private readonly footprintNdc = new Float64Array(FOOTPRINT_FLOATS);
   private readonly ndc = new Float64Array(2);
+  private readonly direction = new Float64Array(2);
   private readonly zoom = new Float64Array(ZOOM_FLOATS);
 
   constructor(fovYDegrees: number) {
     this.tanHalfFov = Math.tan((fovYDegrees * Math.PI) / 360);
+  }
+
+  navigations(): number {
+    return this.navs;
+  }
+
+  swapsOnly(): boolean {
+    return this.swapped;
+  }
+
+  private navigated(): void {
+    this.swapped = false;
+    this.navs++;
   }
 
   targetX(): number {
@@ -269,9 +287,15 @@ export class ViewCamera {
   }
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
+    this.groundDirectionInto(rightPx, downPx, this.direction, 0);
+    return { x: this.direction[0] ?? 0, z: this.direction[1] ?? 0 };
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
     const sinYaw = Math.sin(this.pose.yaw);
     const cosYaw = Math.cos(this.pose.yaw);
-    return { x: sinYaw * rightPx + cosYaw * downPx, z: -cosYaw * rightPx + sinYaw * downPx };
+    out[at] = sinYaw * rightPx + cosYaw * downPx;
+    out[at + 1] = -cosYaw * rightPx + sinYaw * downPx;
   }
 
   zoomAt(ndcX: number, ndcY: number, logScale: number): void {
@@ -466,6 +490,13 @@ export class ViewCamera {
     return { targetX, targetY, targetZ, distance, yaw, pitch };
   }
 
+  storedView(): SavedViewV1 {
+    const view = this.savedView();
+    if (this.mode !== "plan") return view;
+    const orbit = this.orbitAngles;
+    return { ...view, targetY: orbit.targetY, yaw: orbit.yaw, pitch: orbit.pitch };
+  }
+
   matchesView(view: SavedViewV1): boolean {
     const pose = this.pose;
     return (
@@ -497,6 +528,7 @@ export class ViewCamera {
       pose: { targetX, targetY, targetZ, distance, yaw, pitch },
       orbitYaw: orbit.yaw,
       orbitPitch: orbit.pitch,
+      orbitTargetY: orbit.targetY,
     };
   }
 
@@ -511,6 +543,7 @@ export class ViewCamera {
     this.to.pitch = pose.pitch;
     this.orbitAngles.yaw = view.orbitYaw;
     this.orbitAngles.pitch = view.orbitPitch;
+    this.orbitAngles.targetY = view.orbitTargetY;
     if (view.mode === "orbit") this.orthographic = false;
     this.mode = view.mode;
     this.startTween();
@@ -518,11 +551,10 @@ export class ViewCamera {
   }
 
   restore(view: SavedViewV1 | null): void {
+    this.navigated();
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
     this.glideLog = 0;
-    this.mode = "orbit";
-    this.orthographic = false;
     const from = view ?? new Pose();
     this.pose.targetX = from.targetX;
     this.pose.targetY = from.targetY;
@@ -530,9 +562,19 @@ export class ViewCamera {
     this.pose.distance = from.distance;
     this.pose.yaw = from.yaw;
     this.pose.pitch = from.pitch;
+    if (this.mode !== "plan") {
+      this.orthographic = false;
+      return;
+    }
+    this.orbitAngles.copy(this.pose);
+    this.orthographic = true;
+    this.pose.yaw = NORTH_UP_YAW;
+    this.pose.pitch = PLAN_PITCH;
+    this.pose.targetY = 0;
   }
 
   place(view: SavedViewV1): void {
+    this.navigated();
     this.tweening = false;
     this.tweenStartMs = Number.NaN;
     this.framing = null;
@@ -595,6 +637,7 @@ export class ViewCamera {
   }
 
   follow(x: number, z: number): void {
+    this.navigated();
     const pose = this.tweening ? this.to : this.pose;
     pose.targetX = x;
     pose.targetY = GROUND_Y_LDU;
@@ -604,6 +647,17 @@ export class ViewCamera {
 
   frame(box: WorldBox): void {
     this.frameBoxes(boxFloats(box));
+  }
+
+  fitAll(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
+    if (!this.tweening) this.to.copy(this.pose);
+    const orbit = this.mode === "plan" ? this.orbitAngles : this.to;
+    if (orbit.pitch < READABLE_PITCH) orbit.pitch = INITIAL_PITCH;
+    if (this.mode === "plan") this.orbitAngles.targetY = 0;
+    this.aimAt(boxes, this.to);
+    this.startTween();
+    this.framing = boxes;
   }
 
   frameBoxes(boxes: Float64Array): void {
@@ -636,12 +690,18 @@ export class ViewCamera {
       this.orthographic = false;
       this.to.yaw = this.orbitAngles.yaw;
       this.to.pitch = this.orbitAngles.pitch;
+      if (this.mode === "plan") this.to.targetY = this.orbitAngles.targetY;
     }
     this.mode = mode;
     const boxes = box ? boxFloats(box) : null;
     if (boxes) this.aimAt(boxes, this.to);
-    this.startTween();
-    this.framing = boxes;
+    if (boxes) {
+      this.startTween();
+      this.framing = boxes;
+      return;
+    }
+    this.beginTween();
+    this.swapped = true;
   }
 
   private aimAt(boxes: Float64Array, out: Pose): void {
@@ -694,6 +754,11 @@ export class ViewCamera {
   }
 
   private startTween(): void {
+    this.navigated();
+    this.beginTween();
+  }
+
+  private beginTween(): void {
     this.landingYaw = Number.NaN;
     this.framing = null;
     this.glideLog = 0;
@@ -705,6 +770,7 @@ export class ViewCamera {
   }
 
   private settle(): void {
+    this.navigated();
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;

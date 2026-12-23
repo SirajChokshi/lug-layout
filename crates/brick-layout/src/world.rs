@@ -182,6 +182,10 @@ impl World {
         Ok(())
     }
 
+    pub(crate) fn part_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
+        self.held_faces(part)
+    }
+
     fn held_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
         self.parts
             .get(&part)
