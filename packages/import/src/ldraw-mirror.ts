@@ -1,3 +1,4 @@
+import { type PartFileCount, UNCOUNTED_FILES } from "./import-progress.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import type { ILibraryListing } from "./library-listing.ts";
 
@@ -46,6 +47,7 @@ export class LdrawMirror {
   private found = 0;
   private notFound = 0;
   private bytes = 0;
+  private files: PartFileCount = UNCOUNTED_FILES;
   readonly baseUrl: string;
 
   constructor(
@@ -64,7 +66,21 @@ export class LdrawMirror {
     return `${this.baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`;
   }
 
+  countFilesIn(files: PartFileCount): void {
+    this.files = files;
+  }
+
   async file(path: string): Promise<string | undefined> {
+    const progress = this.files;
+    progress.asked(1);
+    try {
+      return await this.fetched(path);
+    } finally {
+      progress.settled();
+    }
+  }
+
+  private async fetched(path: string): Promise<string | undefined> {
     if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const url = this.url(path);
     this.requests++;
@@ -99,11 +115,13 @@ export class LdrawMirror {
   }
 
   async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
+    const progress = this.files;
     const groups = new Map<string, string[]>();
     for (const path of paths) {
       const key = referenceOf(path);
       groups.set(key, [...(groups.get(key) ?? []), path]);
     }
+    progress.asked(groups.size);
     const found = new Map<string, string>();
     const absent: string[] = [];
     const queue = [...groups.values()].map((group) =>
@@ -112,7 +130,7 @@ export class LdrawMirror {
     const worker = async (): Promise<void> => {
       for (let group = queue.shift(); group; group = queue.shift()) {
         for (const path of group) {
-          const text = await this.file(path);
+          const text = await this.fetched(path);
           if (text === undefined) {
             absent.push(path);
             continue;
@@ -120,6 +138,7 @@ export class LdrawMirror {
           found.set(path, text);
           break;
         }
+        progress.settled();
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));

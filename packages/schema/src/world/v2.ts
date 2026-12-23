@@ -137,7 +137,6 @@ export type WorldShardV2 = v.InferOutput<typeof WorldShardV2>;
 export const ConsistRecordV2 = v.strictObject(
   {
     ...ConsistRecordV1.entries,
-    name: v.exactOptional(Label),
     owner: v.exactOptional(ContributorId),
   },
   strictMessage,

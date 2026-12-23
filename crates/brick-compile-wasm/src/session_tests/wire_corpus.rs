@@ -351,6 +351,7 @@ impl ModelFaces {
             ShadowSnaps::new(&inputs.library, &shadow).patched(ShadowPatches {
                 files: &patches,
                 verified: &verified,
+                copies: &[],
             }),
             PrimitiveConnectors::new(
                 &inputs.library,
