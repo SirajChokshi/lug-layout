@@ -19,6 +19,10 @@ export interface PlanInstances {
   readonly count: number;
   readonly sprite: Uint32Array;
   readonly pose: Float32Array;
+  readonly rest: Float32Array;
+  readonly owner: Uint32Array;
+  readonly partStarts: Uint32Array;
+  readonly parts: Uint32Array;
 }
 
 export interface PlanPartLines {
