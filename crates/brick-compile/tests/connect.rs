@@ -3,10 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::compile::stud_primitives_from_table;
+#[cfg(not(target_os = "wasi"))]
+use brick_connect::SPHERE;
 use brick_connect::{
     mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
     Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
+    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -25,6 +27,7 @@ use brick_ldraw::pieces::PieceNumbering;
 use brick_ldraw::Library;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
+#[cfg(not(target_os = "wasi"))]
 use brick_math::trig::planar_length;
 use brick_math::units;
 use serde_json::{json, Value};
@@ -80,32 +83,54 @@ fn pinned(folder: &str) -> MemoryLibrary {
     MemoryLibrary(files)
 }
 
+#[cfg(not(target_os = "wasi"))]
+fn archive_hash(archive: &Path) -> String {
+    let output = std::process::Command::new("sha256sum")
+        .arg(archive)
+        .output()
+        .expect("sha256sum runs");
+    assert!(output.status.success(), "{} is hashed", archive.display());
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .and_then(|digest| digest.get(..16))
+        .expect("sha256sum prints a digest")
+        .to_string()
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn archive_root(folder: &Path) -> Option<PathBuf> {
+    if folder.join("parts").is_dir() {
+        return Some(folder.to_path_buf());
+    }
+    fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .map(|path| {
+            if path.join("ldraw/parts").is_dir() {
+                path.join("ldraw")
+            } else {
+                path
+            }
+        })
+        .find(|path| path.join("parts").is_dir())
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn extracted_archive(archive: &str, folder: &str) -> PathBuf {
     let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache");
-    let root = std::env::temp_dir().join(format!("brick-compile-{folder}-{}", std::process::id()));
-    let top = || {
-        fs::read_dir(&root)
-            .ok()?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .map(|path| {
-                if path.join("ldraw/parts").is_dir() {
-                    path.join("ldraw")
-                } else {
-                    path
-                }
-            })
-            .find(|path| path.join("parts").is_dir())
-    };
-    if let Some(found) = top() {
+    let pinned = cache.join("catalog").join(archive);
+    let root = cache.join(format!("{folder}-{}", archive_hash(&pinned)));
+    if let Some(found) = archive_root(&root) {
         return found;
     }
-    let staging = root.with_extension("staging");
+    let staging = cache.join(format!("{folder}-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).expect("scratch archive folder");
     let status = std::process::Command::new("tar")
         .arg("-xzf")
-        .arg(cache.join("catalog").join(archive))
+        .arg(&pinned)
         .arg("-C")
         .arg(&staging)
         .status()
@@ -114,9 +139,10 @@ fn extracted_archive(archive: &str, folder: &str) -> PathBuf {
     if fs::rename(&staging, &root).is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
-    top().expect("the pinned archive holds parts")
+    archive_root(&root).expect("the pinned archive holds parts")
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn pinned_mirror() -> PathBuf {
     static MIRROR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     MIRROR
@@ -124,6 +150,7 @@ fn pinned_mirror() -> PathBuf {
         .clone()
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn pinned_shadow_library() -> PathBuf {
     static SHADOW: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SHADOW
@@ -677,6 +704,7 @@ fn plate_two_by_four_bakes_studs_up_and_receptors_up_into_the_body() {
     assert_eq!(receptors, grid(-8.0));
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn subfiles(library: &MemoryLibrary, path: &str) -> Vec<(String, [f64; 12])> {
     parse(library.source(path).expect("pinned primitive"))
         .lines
@@ -690,6 +718,7 @@ fn subfiles(library: &MemoryLibrary, path: &str) -> Vec<(String, [f64; 12])> {
         .collect()
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn ring_radii(library: &MemoryLibrary, reference: &str) -> (f64, f64) {
     let source = library
         .source(&format!("p/{reference}"))
@@ -768,6 +797,7 @@ fn every_pinned_primitive_the_shadow_library_makes_a_table_stud_is_a_table_stud(
     );
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn the_primitive_table_matches_the_pinned_primitive_geometry() {
     let library = pinned("ldraw");
@@ -2403,6 +2433,7 @@ fn an_included_clear_scoped_to_an_id_flags_only_faces_with_that_id() {
     );
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_read_directed() {
     let library = pinned("ldraw");
@@ -2457,6 +2488,7 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_rea
         .any(|face| face.origin == [0.0, -4.0, 22.0] && face.caps == 0));
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn mirror_library() -> MemoryLibrary {
     let mirror = pinned_mirror();
     let mut files = HashMap::new();
@@ -2483,6 +2515,7 @@ fn mirror_library() -> MemoryLibrary {
     MemoryLibrary(files)
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn full_shadow(parts: &[&str]) -> MemoryLibrary {
     let shadow_root = pinned_shadow_library();
     let mut shadow_files = pinned("ldcad-shadow-bundle").0;
@@ -2493,6 +2526,7 @@ fn full_shadow(parts: &[&str]) -> MemoryLibrary {
     MemoryLibrary(shadow_files)
 }
 
+#[cfg(not(target_os = "wasi"))]
 const GROUPED_SPHERE_PARTS: [&str; 11] = [
     "parts/32494.dat",
     "parts/92906.dat",
@@ -2507,6 +2541,7 @@ const GROUPED_SPHERE_PARTS: [&str; 11] = [
     "parts/77590.dat",
 ];
 
+#[cfg(not(target_os = "wasi"))]
 fn sphere_faces_of(extraction: &brick_extract::Extraction) -> Vec<MatingFace> {
     extraction
         .connectors
@@ -2517,6 +2552,7 @@ fn sphere_faces_of(extraction: &brick_extract::Extraction) -> Vec<MatingFace> {
         .collect()
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn meet(a: &MatingFace, b: &MatingFace, turned: bool) -> bool {
     use brick_connect::{engaged_offset, FacePose, PosedFace, SnapShape};
     let (sa, sb) = (
@@ -2544,6 +2580,7 @@ fn meet(a: &MatingFace, b: &MatingFace, turned: bool) -> bool {
     ) == Some(0)
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate() {
     let library = mirror_library();
@@ -2609,6 +2646,7 @@ fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate(
     assert!(link_male.caps & brick_connect::CAP_GROUP_ONLY != 0);
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
     let library = mirror_library();
@@ -2652,6 +2690,7 @@ fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() {
     let library = mirror_library();
