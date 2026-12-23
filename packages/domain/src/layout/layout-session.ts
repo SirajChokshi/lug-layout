@@ -63,6 +63,7 @@ export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => vo
 
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MOVING = -1;
+const NO_CARRIED = -1;
 const HOVER_LIFT = 1;
 const HOVER_TURN = 2;
 const HOVER_HOLES = 4;
@@ -1612,7 +1613,8 @@ export class LayoutSession {
       const count = evaluate.count;
       this.ask(LAYOUT_ASK.evaluate, generation, evaluate.words, count);
       if ((flags & HOVER_HOLES) !== 0) {
-        this.ask(LAYOUT_ASK.holeProposals, generation, evaluate.words, count);
+        evaluate.push(NO_CARRIED);
+        this.ask(LAYOUT_ASK.holeProposals, generation, evaluate.words, evaluate.count);
       }
     }
     if (volumes !== ABSENT) {

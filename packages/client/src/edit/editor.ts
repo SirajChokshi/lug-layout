@@ -7390,7 +7390,15 @@ export class Editor implements IEditor, IEditedWorld {
   private chooseItemFrom(id: string, fromKeyboard: boolean): void {
     this.heldFromKeyboard = fromKeyboard;
     try {
-      this.chooseItem(id);
+      this.settleEdit(() => {
+        const outer = this.heldFromKeyboard;
+        this.heldFromKeyboard = fromKeyboard;
+        try {
+          this.chooseItemNow(id);
+        } finally {
+          this.heldFromKeyboard = outer;
+        }
+      });
     } finally {
       this.heldFromKeyboard = null;
     }
@@ -12424,10 +12432,18 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    let hovered: EditorSnapshot["hover"];
+    try {
+      hovered = this.hoverView();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      hovered = this.state.hover;
+      this.settleOr("hover view", () => this.update({ hover: this.hoverView() }));
+    }
     this.update({
       ...NO_SELECTION_NOTES,
       placements: this.world.size,
-      hover: this.hoverView(),
+      hover: hovered,
       studs: this.placed.studTotals(),
       history: this.historyView(),
       ...this.trackViewSoon(),

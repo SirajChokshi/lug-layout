@@ -218,6 +218,7 @@ const AIM_ARENA_WORDS = 1 << 12;
 const EPOCH_TAG = -3;
 const STATELESS = -1;
 const STATELESS_ASKS: ReadonlySet<number> = new Set([
+  LAYOUT_ASK.roadsParts,
   LAYOUT_ASK.networkAmong,
   LAYOUT_ASK.trackEndMiss,
   LAYOUT_ASK.trackFitMiss,
@@ -1644,7 +1645,12 @@ export class LayoutLink {
     this.changeWorld(words, words.length);
   }
 
+  private readonly roadSurfaces = new Map<string, BuiltRoadSurface>();
+
   roadsParts(parts: RoadParts): BuiltRoadSurface {
+    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${parts.floats.join(",")}|${parts.words.join(",")}`;
+    const known = this.roadSurfaces.get(key);
+    if (known) return known;
     const words = this.request();
     words.push(parts.minX);
     words.push(parts.minZ);
@@ -1656,7 +1662,11 @@ export class LayoutLink {
     for (let k = 0; k < parts.words.length; k++) words.push(parts.words[k] ?? 0);
     const answer = this.ask(LAYOUT_ASK.roadsParts);
     const skippedRoadParts = answer.next();
-    if (answer.next() === 0) return { road: null, skippedRoadParts };
+    if (answer.next() === 0) {
+      const empty = { road: null, skippedRoadParts };
+      this.roadSurfaces.set(key, empty);
+      return empty;
+    }
     const cells = parts.columns * parts.rows;
     const topSixteenths = new Int32Array(cells);
     const studSixteenths = new Int32Array(cells);
@@ -1668,7 +1678,7 @@ export class LayoutLink {
       road[c] = answer.next();
       occupied[c] = answer.next();
     }
-    return {
+    const built = {
       road: {
         minX: parts.minX,
         minZ: parts.minZ,
@@ -1681,6 +1691,8 @@ export class LayoutLink {
       },
       skippedRoadParts,
     };
+    this.roadSurfaces.set(key, built);
+    return built;
   }
 
   openPins(tables: ReadonlyArray<TableColumns>): Promise<ReadonlyArray<number | null>> {

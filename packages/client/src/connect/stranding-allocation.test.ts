@@ -12,7 +12,11 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { engineSearchIn, type EngineSearch } from "../layout/layout-module.test-support.ts";
+import {
+  bindTestLayoutLoader,
+  engineSearchIn,
+  type EngineSearch,
+} from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
 
@@ -47,6 +51,7 @@ function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
 async function liftScene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   const search = await engineSearchIn(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);

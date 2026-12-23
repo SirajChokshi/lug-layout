@@ -112,7 +112,7 @@ import {
 } from "../scene/file-colors.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
-import type { LayoutLink } from "../layout/layout-link.ts";
+import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
 import type { RoadSurfaces } from "../layout/road-index.ts";
 import { LAYOUT_LINK, MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
@@ -771,6 +771,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   async start(index: BundleIndex): Promise<StartedCatalog> {
     await this.layout.start();
+    return this.settledLayout(() => this.startNow(index));
+  }
+
+  private async settledLayout<T>(compute: () => T | Promise<T>): Promise<T> {
+    for (;;) {
+      try {
+        return await compute();
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        this.layout.flush();
+        await this.layout.idle();
+      }
+    }
+  }
+
+  private async startNow(index: BundleIndex): Promise<StartedCatalog> {
     this.lod = index.lod;
     this.bundleColors = index.colors;
     const colorSource = { colors: index.colors, parts: [] };
@@ -961,11 +977,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model === undefined || model === null) {
       return Promise.reject(new Error(`no catalog item has ref id ${refId}`));
     }
-    const loading = this.requests.adopt(this.loader.loadModelRecord(this.lod, model), (record) => {
-      const placeable = this.placeablesByRefId[refId] ?? this.modelPlaceableFrom(record);
-      this.placeablesByRefId[refId] = placeable;
-      return placeable;
-    });
+    const loading = this.requests.adopt(this.loader.loadModelRecord(this.lod, model), (record) =>
+      this.settledLayout(() => {
+        const placeable = this.placeablesByRefId[refId] ?? this.modelPlaceableFrom(record);
+        this.placeablesByRefId[refId] = placeable;
+        return placeable;
+      }),
+    );
     this.loads.set(refId, loading);
     loading.then(
       () => this.loads.delete(refId),
@@ -1371,7 +1389,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       realSetUnread: added.realSetUnread,
       pending: added.placeable,
       checked: imported.then(
-        (result) => this.checkStuds(added.placeable, added.model, result),
+        (result) => this.settledLayout(() => this.checkStuds(added.placeable, added.model, result)),
         (error: unknown) => ({
           kind: "failed",
           failure: reasonOfError(error) ?? {
@@ -1458,7 +1476,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       ([set, realSets]) => {
         adoption.check();
-        return this.adoptPlaceable(file, model, parts, set, naming, realSets);
+        return this.settledLayout(() =>
+          this.adoptPlaceable(file, model, parts, set, naming, realSets),
+        );
       },
     );
   }
@@ -1853,10 +1873,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const pending = this.pieces.get(ref);
     if (pending) return pending;
-    const loading = this.loadPiece(whole, spec, ref, cut).catch((error: unknown): PieceOutcome => ({
-      kind: "refused",
-      reason: errorText(error),
-    }));
+    const loading = this.settledLayout(() => this.loadPiece(whole, spec, ref, cut)).catch(
+      (error: unknown): PieceOutcome => ({
+        kind: "refused",
+        reason: errorText(error),
+      }),
+    );
     this.pieces.set(ref, loading);
     void loading.then((outcome) => {
       if (outcome.kind === "refused") this.pieces.delete(ref);
