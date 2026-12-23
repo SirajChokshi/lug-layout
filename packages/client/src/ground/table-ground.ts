@@ -4,6 +4,7 @@ import {
   SCENE_BACKEND,
   type GroundRect,
   type GroundSettings,
+  type GroundUnderlay,
   type ISceneBackend,
 } from "@brr/render";
 import type { TablePlane } from "@brr/schema/bundle";
@@ -21,6 +22,7 @@ export interface ITableGround {
   lay(tablePlane: TablePlane): void;
   holdEmpty(footprints: ReadonlyArray<GroundRect>): void;
   setShowGrid(show: boolean): void;
+  setUnderlay(underlay: GroundUnderlay | null): void;
   topHit(ray: Float64Array): number;
   stage(): GroundRect | null;
   emptyWorldStage(): GroundRect;
@@ -87,6 +89,7 @@ function sameSettings(a: GroundSettings, b: GroundSettings | null): boolean {
     a.topYLdu === b.topYLdu &&
     a.floorYLdu === b.floorYLdu &&
     a.grid === b.grid &&
+    a.underlay === b.underlay &&
     sameRect(a.table, b.table)
   );
 }
@@ -98,6 +101,7 @@ export class TableGround implements ITableGround {
   private topYLdu: number | null = null;
   private shown: GroundSettings | null = null;
   private emptyStage: GroundRect = TWO_CHUNKS_SQUARE;
+  private underlay: GroundUnderlay | null = null;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: Pick<ISceneBackend, "setGround">,
@@ -128,6 +132,11 @@ export class TableGround implements ITableGround {
   setShowGrid(show: boolean): void {
     if (show === this.state.showGrid) return;
     this.state = { showGrid: show };
+    this.draw();
+  }
+
+  setUnderlay(underlay: GroundUnderlay | null): void {
+    this.underlay = underlay;
     this.draw();
   }
 
@@ -181,12 +190,14 @@ export class TableGround implements ITableGround {
   private draw(): void {
     const topYLdu = this.topYLdu;
     if (topYLdu === null) return;
-    const settings: GroundSettings = {
+    const ground: GroundSettings = {
       topYLdu,
       floorYLdu: topYLdu - lduFromMm(this.planTableHeightMm() ?? DEFAULT_TABLE_HEIGHT_MM),
       grid: this.state.showGrid,
       table: this.stageRect(),
     };
+    const settings: GroundSettings =
+      this.underlay === null ? ground : { ...ground, underlay: this.underlay };
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;
     this.backend.setGround(settings);
