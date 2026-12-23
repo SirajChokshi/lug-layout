@@ -3,8 +3,8 @@ use std::path::Path;
 
 use brick_connect::{Gender as SnapGender, MatingFace, ShapeError, SnapShape};
 use brick_extract::{
-    published_faces, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
-    ShadowPatches, ShadowSnaps,
+    published_faces, ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, ShadowPatches, ShadowSnaps,
 };
 use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 use brick_ldraw::model::bake_model;
@@ -23,7 +23,9 @@ pub fn library_faces(
     let shadow = LazyLibrary::new(root.join(".cache/ldcad-shadow-bundle"));
     let patch_root = root.join("tools/asset-pipeline/shadow-patches");
     let patches = LazyLibrary::new(patch_root.clone());
-    let verified = verified_patch_paths(&read_json(&patch_root.join("manifest.json"))?);
+    let patch_manifest = read_json(&patch_root.join("manifest.json"))?;
+    let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let inferred = read_json(&root.join("tools/asset-pipeline/inferred-connectors.json"))?;
     let probe = inferred["cavityProbe"]
         .as_str()
@@ -38,6 +40,7 @@ pub fn library_faces(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patches,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(&library, table),
         InferredFeatures::new(&library, vocabulary, &probe)?,

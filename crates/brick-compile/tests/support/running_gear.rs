@@ -8,7 +8,7 @@ use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::kept_joints::keep_authored_joints;
 use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand, Vehicle};
 use brick_extract::{
-    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
+    published_faces, verified_patch_paths, ConnectorExtractor, GeometryCopy, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::colors::ColourTable;
@@ -88,6 +88,7 @@ pub struct Pipeline {
     shadow: Files,
     patches: Files,
     verified: HashSet<String>,
+    copies: Vec<GeometryCopy>,
     table: Value,
     vocabulary: SectionVocabulary,
     probe: String,
@@ -103,6 +104,9 @@ impl Pipeline {
             shadow: files_under(&repo(".cache/ldcad-shadow-bundle")),
             patches: files_under(&repo("tools/asset-pipeline/shadow-patches")),
             verified: verified_patch_paths(&json(
+                "tools/asset-pipeline/shadow-patches/manifest.json",
+            )),
+            copies: GeometryCopy::of_manifest(&json(
                 "tools/asset-pipeline/shadow-patches/manifest.json",
             )),
             table: json("tools/asset-pipeline/primitive-connectors.json"),
@@ -149,6 +153,7 @@ impl Pipeline {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
+                copies: &self.copies,
             }),
             PrimitiveConnectors::new(
                 &self.library,
@@ -214,7 +219,9 @@ impl Pipeline {
     fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {
         let faces = self.faces(instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
-        self.baker().vehicles(instances, &drawn, &self.rails)
+        self.baker()
+            .vehicles(instances, &drawn, &self.rails)
+            .map(|(vehicles, _)| vehicles)
     }
 
     pub fn reported(&self, text: &str) -> (Vec<Vehicle>, Option<String>) {
@@ -222,7 +229,7 @@ impl Pipeline {
         let faces = self.faces(instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
         self.baker()
-            .reported_vehicles(instances, &drawn, &self.rails)
+            .vehicles(instances, &drawn, &self.rails)
             .unwrap_or_else(|e| panic!("the model is read: {e:?}"))
     }
 

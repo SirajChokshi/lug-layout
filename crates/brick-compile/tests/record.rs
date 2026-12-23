@@ -10,7 +10,7 @@ use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand};
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::{
-    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
+    published_faces, verified_patch_paths, ConnectorExtractor, GeometryCopy, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::colors::ColourTable;
@@ -189,13 +189,16 @@ fn drawn_faces(
     };
     let shadow = common::library_at(&root.join(".cache/ldcad-shadow-bundle"));
     let patches = common::library_at(&root.join("tools/asset-pipeline/shadow-patches"));
-    let verified = verified_patch_paths(&json("tools/asset-pipeline/shadow-patches/manifest.json"));
+    let manifest = json("tools/asset-pipeline/shadow-patches/manifest.json");
+    let verified = verified_patch_paths(&manifest);
+    let copies = GeometryCopy::of_manifest(&manifest);
     let table = json("tools/asset-pipeline/primitive-connectors.json");
     let inferred = json("tools/asset-pipeline/inferred-connectors.json");
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(library, &shadow).patched(ShadowPatches {
             files: &patches,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(
             library,
@@ -304,7 +307,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
         let cover = baker
             .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
             .expect("cover");
-        let vehicles = baker.vehicles(&drawn, &faces, &rails).expect("vehicles");
+        let (vehicles, _) = baker.vehicles(&drawn, &faces, &rails).expect("vehicles");
         let refused = drawn.iter().all(|instance| {
             matches!(
                 baker.standard_part(&instance.part),

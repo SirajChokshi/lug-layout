@@ -308,7 +308,9 @@ export function standingVehicle(
   const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
   for (let i = 0; i < model.instanceCount; i++) {
     const b = i * BOX_FLOATS;
-    if (!(instanceBoxes[b + 3] >= instanceBoxes[b])) continue;
+    const boxMinX = instanceBoxes[b] ?? Number.POSITIVE_INFINITY;
+    const boxMaxX = instanceBoxes[b + 3] ?? Number.NEGATIVE_INFINITY;
+    if (!(boxMaxX >= boxMinX)) continue;
     for (let axis = 0; axis < 3; axis++) {
       min[axis] = Math.min(min[axis] ?? 0, instanceBoxes[b + axis] ?? 0);
       max[axis] = Math.max(max[axis] ?? 0, instanceBoxes[b + 3 + axis] ?? 0);

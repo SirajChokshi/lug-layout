@@ -36,6 +36,7 @@ import {
 } from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
+  bundleOutputs,
   forgetBundleBuild,
   isBundleBuiltFrom,
   recordBundleBuild,
@@ -275,7 +276,6 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
   return v.parse(InferredConnectors, JSON.parse(await readFile(inferredConnectorsPath, "utf8")));
 }
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
-const FIXTURE_LOD: BundleLod = "standard";
 const coverCachePrefix = join(toolRoot, "dist", "cover-cache-");
 
 async function readLock(): Promise<InputLock> {
@@ -1499,20 +1499,12 @@ async function bundleCommand(): Promise<void> {
   if (process.exitCode) return;
   const buildKey = await bundleBuildKey(repoRoot);
   const fixturePalette = join(fixtureBundleRoot, "palette.json");
-  const builds: ReadonlyArray<LodBuild> = [
-    ...BundleLod.options.map((lod) => ({
-      palette: palettePath,
-      out: join(bundleRoot, lod),
-      lod,
-      offersSearchFiles: lod === SEARCH_FILES_LOD,
-    })),
-    {
-      palette: fixturePalette,
-      out: join(fixtureBundleRoot, FIXTURE_LOD),
-      lod: FIXTURE_LOD,
-      offersSearchFiles: false,
-    },
-  ];
+  const builds: ReadonlyArray<LodBuild> = bundleOutputs(toolRoot).map(({ lod, out, fixture }) => ({
+    palette: fixture ? fixturePalette : palettePath,
+    out,
+    lod,
+    offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
+  }));
   const outputs = builds.map((build) => build.out);
   if (await isBundleBuiltFrom(repoRoot, bundleRoot, BundleLod.options, outputs, buildKey)) {
     await reportReusedBundle(buildKey);

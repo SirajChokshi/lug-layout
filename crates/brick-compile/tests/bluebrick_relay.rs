@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::bluebrick::read_bbm;
-use crate::bluebrick::relay::{
+use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::{
     relay, ConnectorRecord, PartRecord, PlacedPart, Relay, RelayIssue, RelayQuery, Target,
     TrackPieceRecord,
 };
-use crate::bluebrick::BrickRef;
+use brick_compile::bluebrick::BrickRef;
 use brick_math::trig::{cos, sin};
 use brick_math::units;
 use brick_math::zeta16::{

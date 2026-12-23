@@ -708,16 +708,6 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         drawn: &[ModelInstance],
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
-    ) -> Result<Vec<Vehicle>, VehiclesError> {
-        self.reported_vehicles(drawn, faces, rails)
-            .map(|(vehicles, _)| vehicles)
-    }
-
-    pub fn reported_vehicles(
-        &mut self,
-        drawn: &[ModelInstance],
-        faces: &[&[PartFace]],
-        rails: &[RailHeadBand],
     ) -> Result<(Vec<Vehicle>, Option<String>), VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();

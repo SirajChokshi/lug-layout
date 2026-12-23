@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [features]
@@ -19,8 +19,6 @@ brick-extract.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
 brick-outcome.workspace = true
-quick-xml.workspace = true
-rustc-hash.workspace = true
 brick-solid.workspace = true
 brick-studio = { workspace = true, optional = true }
 serde.workspace = true

@@ -15,8 +15,9 @@ use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_extract::ends::{cylinder_ends, read_end, Reading};
 use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
-    parse_metas, ConnectorExtractor, DrawnReceptor, IncludeRefusal, InferredFeatures, Meta,
-    Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+    faces_path, parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal,
+    InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};
@@ -581,6 +582,7 @@ fn sections_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
+            copies: &[],
         })
         .snaps(&path);
     let snaps = upstream
@@ -780,6 +782,7 @@ fn caps_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
+            copies: &[],
         })
         .snaps(&path)
         .connectors;
@@ -1438,6 +1441,7 @@ fn position_round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
+            copies: &[],
         })
         .snaps(&path)
         .connectors;
@@ -1579,6 +1583,7 @@ fn gender_round_trip(
         .patched(ShadowPatches {
             files: &generated,
             verified,
+            copies: &[],
         })
         .snaps(&path)
         .connectors;
@@ -1701,6 +1706,7 @@ fn drawn_round_trip(
         ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
             files: &generated,
             verified,
+            copies: &[],
         }),
         PrimitiveConnectors::new(library, inputs.table.clone()),
         InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
@@ -1741,6 +1747,7 @@ fn survey_shard(
         ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
             files: &patches,
             verified,
+            copies: &[],
         }),
         PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
         InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
@@ -1821,6 +1828,7 @@ fn round_trip(
         .patched(ShadowPatches {
             files: patches,
             verified,
+            copies: &[],
         })
         .snaps(&path);
     let status = if entry.status == VERIFIED {
@@ -1918,6 +1926,7 @@ fn coverage(
     let mut snaps = ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
         files: &generated,
         verified,
+        copies: &[],
     });
     let mut rows = Vec::new();
     for path in reached {
@@ -2229,8 +2238,15 @@ fn run() -> Result<bool, String> {
                     .iter()
                     .map(drawn_receptor_json)
                     .collect::<Result<Vec<_>, _>>()?;
+                let measured_copy = GeometryCopy::measured(&library, &entry.part)
+                    .ok_or(format!("{} draws no geometry", entry.part))?;
+                texts.insert(
+                    faces_path(&entry.part),
+                    format!("{}\n", measured_copy.faces),
+                );
+                let geometry = measured_copy.json();
                 measured_rows.push((
-                    json!({ "title": patch.title, "receptors": receptors }),
+                    json!({ "title": patch.title, "receptors": receptors, "geometry": geometry }),
                     None,
                 ));
                 drawn_checks.push((entry, patch));

@@ -14,6 +14,7 @@ import {
 } from "@brr/client";
 import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
+import { consoleSwitchPointer, usePointedSwitch } from "./pointed-switch.ts";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { TrainRename } from "./train-rename.tsx";
 import { trainName } from "./train-tags.tsx";
@@ -112,6 +113,25 @@ function switchState(view: PlaySwitchView): string {
   return view.diverging ? "Branching" : "Straight";
 }
 
+const LEVER_GLYPH_TILT_DEGREES = 30;
+
+function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
+  return (
+    <svg
+      className="play-switch-lever"
+      viewBox="-8 -14 16 18"
+      aria-hidden="true"
+      data-lever={diverging ? "branching" : "straight"}
+    >
+      <g transform={`rotate(${diverging ? LEVER_GLYPH_TILT_DEGREES : -LEVER_GLYPH_TILT_DEGREES})`}>
+        <line y2={-9} />
+        <circle cy={-9} r={2.5} />
+      </g>
+      <circle r={3} />
+    </svg>
+  );
+}
+
 function switchTitle(view: PlaySwitchView): string {
   const set = view.diverging ? "branching" : "straight";
   return view.lockedBy === null
@@ -149,9 +169,9 @@ function ConsoleNotice({
 
 export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
   const snapshot = usePlaySnapshot(play);
+  const pointed = usePointedSwitch();
   if (snapshot.status !== "running") return null;
   const derailed = snapshot.derailSpeedLduPerS > 0;
-  const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
   const max = snapshot.maxSpeedLduPerS;
   const target = snapshot.targetLduPerS;
   const driven = snapshot.trains[snapshot.driven];
@@ -179,7 +199,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           <button
             type="button"
             className="play-stop"
-            disabled={derailed || !moving}
+            disabled={derailed || target === 0}
             onClick={() => play.drive(0)}
           >
             Stop ({shortcutText("stop-train")})
@@ -238,11 +258,14 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 className="play-switch"
                 data-switch={view.index}
                 data-locked={view.lockedBy !== null}
+                data-paired={pointed === view.index}
                 aria-pressed={view.diverging}
                 title={switchTitle(view)}
                 onClick={() => play.throwSwitch(view.index)}
+                {...consoleSwitchPointer(view.index)}
               >
-                <span className="play-switch-number">{view.index + 1}</span> {switchState(view)}
+                <span className="play-switch-number">{view.index + 1}</span>
+                <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}
               </button>
             </li>
           ))}

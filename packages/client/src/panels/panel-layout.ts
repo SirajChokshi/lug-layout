@@ -4,7 +4,7 @@ import { inject, injectable } from "inversify";
 import { PANEL_LAYOUT_STORAGE_KEY } from "../startup-shell.ts";
 import { PANEL_LAYOUT_STORE } from "../tokens.ts";
 
-export type PanelId = "library" | "stats" | "side";
+export type PanelId = "library" | "stats" | "side" | "minimap";
 
 export const DEFAULT_PANEL_LAYOUT: PanelLayout = {
   version: PANEL_LAYOUT_VERSION,

@@ -1,8 +1,8 @@
 use std::io::Read;
 use std::process::ExitCode;
 
-use brick_compile_wasm::bluebrick::read_bbm;
-use brick_compile_wasm::bluebrick::relay::{relay, RelayQuery};
+use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::{relay, RelayQuery};
 
 fn reply(query_text: &str) -> Result<String, String> {
     let mut args = std::env::args().skip(1);

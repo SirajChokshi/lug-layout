@@ -1,4 +1,5 @@
 pub mod bake;
+pub mod bluebrick;
 pub mod closed_sides;
 pub mod colour_json;
 pub mod compile;

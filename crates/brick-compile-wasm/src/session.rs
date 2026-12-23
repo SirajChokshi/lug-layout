@@ -3,11 +3,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::bluebrick::read_bbm;
-use crate::bluebrick::relay::relay;
 use brick_compile::bake::{
     known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
 };
+use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::relay;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::file_reasons::{model_reason, seating_reason};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
@@ -1112,12 +1112,10 @@ fn bake_drawn(
     };
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => {
-            match baker.reported_vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
-                Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
-                Err(error) => (None, Some(error.to_string())),
-            }
-        }
+        Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
+            Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
+            Err(error) => (None, Some(error.to_string())),
+        },
     };
     phases.vehicles_ms = detecting.elapsed_ms();
     let reply = Reply::Baked {

@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::bluebrick::relay::Relay;
-use crate::bluebrick::{BlueBrickError, BlueBrickMap};
+use brick_compile::bluebrick::relay::Relay;
+use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::colour_json::{hex_rgb, material_json};
 use brick_compile::inline::InlineComparison;
 use brick_compile::vehicle::Vehicle;

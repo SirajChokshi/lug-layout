@@ -291,7 +291,7 @@ export async function verifyCatalogSources(
   return problems;
 }
 
-async function hashProblems(
+export async function hashProblems(
   files: Readonly<Record<string, string>>,
   directory: string,
 ): Promise<string[]> {

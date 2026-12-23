@@ -1110,10 +1110,6 @@ fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
     a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
 }
 
-fn stands_over(upper: &Bounds, lower: &Bounds) -> bool {
-    plan_overlap_area(upper, lower) > 0.0 && lower[0][UP] < upper[0][UP]
-}
-
 fn rests_on(part: &Bounds, under: &Bounds) -> bool {
     part[0][UP] == under[1][UP]
         && PLAN_AXES
@@ -1194,12 +1190,12 @@ impl PartBoxes<'_> {
     }
 }
 
-fn contact_graph(boxes: &PartBoxes, faces: &[&[PartFace]]) -> Vec<Vec<usize>> {
-    let bounds = boxes.model;
-    let mut neighbours = vec![Vec::new(); bounds.len()];
-    for i in 0..bounds.len() {
-        for j in (i + 1)..bounds.len() {
-            if parts_join(&boxes.instances[i], faces[i], &boxes.instances[j], faces[j]) {
+fn contact_graph(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<Vec<usize>> {
+    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    let mut neighbours = vec![Vec::new(); instances.len()];
+    for i in 0..instances.len() {
+        for j in (i + 1)..instances.len() {
+            if parts_join(&instances[i], face(i), &instances[j], face(j)) {
                 neighbours[i].push(j);
                 neighbours[j].push(i);
             }
@@ -2168,7 +2164,7 @@ fn running<L: Library>(
         model: &bounds,
         inverses: &inverses,
     };
-    let mut neighbours = contact_graph(&boxes, faces);
+    let mut neighbours = contact_graph(instances, faces);
     uncouple(
         &mut neighbours,
         &coupler_instances(instances, faces),
@@ -2380,15 +2376,7 @@ fn lost_parts(
     carried: &[bool],
 ) -> Vec<String> {
     let face = |i: usize| faces.get(i).copied().unwrap_or_default();
-    let mut neighbours = vec![Vec::new(); instances.len()];
-    for i in 0..instances.len() {
-        for j in (i + 1)..instances.len() {
-            if parts_join(&instances[i], face(i), &instances[j], face(j)) {
-                neighbours[i].push(j);
-                neighbours[j].push(i);
-            }
-        }
-    }
+    let neighbours = contact_graph(instances, faces);
     let cars: Vec<(Bounds, Option<f64>)> = running
         .vehicles
         .iter()
@@ -2409,7 +2397,9 @@ fn lost_parts(
         let group = component(seed, &neighbours, |_| true, &mut seen);
         let group_box = enclosing(&group, &running.bounds);
         if !cars.iter().any(|(car, rails)| {
-            boxes_meet(&group_box, car) && rails.is_none_or(|rails| group_box[0][UP] > rails)
+            (0..3).all(|axis| {
+                group_box[0][axis] <= car[1][axis] && car[0][axis] <= group_box[1][axis]
+            }) && rails.is_none_or(|rails| group_box[0][UP] > rails)
         }) {
             continue;
         }
@@ -2445,10 +2435,6 @@ fn lost_parts(
         }));
     }
     issues
-}
-
-fn boxes_meet(a: &Bounds, b: &Bounds) -> bool {
-    (0..3).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 
 struct Truck {
@@ -2566,7 +2552,9 @@ fn near_miss(
         turns_or_rolls(i)
             && members.iter().any(|&w| {
                 !running.lines[w].is_empty()
-                    && (w == i || stands_over(&running.bounds[i], &running.bounds[w]))
+                    && (w == i
+                        || (plan_overlap_area(&running.bounds[i], &running.bounds[w]) > 0.0
+                            && running.bounds[w][0][UP] < running.bounds[i][0][UP]))
             })
     };
     let mut best: Option<((u8, f64, f64), NearMiss)> = None;
