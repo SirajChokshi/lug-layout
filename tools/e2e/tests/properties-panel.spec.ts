@@ -33,7 +33,7 @@ test("the properties panel moves an imported model by its position in studs and 
   expect(imported.status, imported.text).toBe("placeable");
   const shed = imported.item;
   await editor.zoom(400);
-  const panel = page.getByRole("region", { name: "Selection" });
+  const panel = page.getByRole("group", { name: "Selection", exact: true });
   const xField = panel.getByLabel("X studs");
   const zField = panel.getByLabel("Z studs");
   const states: Array<ReadonlyArray<Pose>> = [];

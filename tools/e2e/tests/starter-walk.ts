@@ -129,6 +129,16 @@ export async function walkEveryStarter(page: Page): Promise<void> {
   const offered = await welcome
     .locator("[data-starter]")
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-starter")));
+  const pictures = await welcome.locator("[data-starter]").evaluateAll(async (buttons) =>
+    Promise.all(
+      buttons.map(async (button) => {
+        const picture = button.querySelector<HTMLImageElement>("img.starter-picture");
+        if (picture === null) return null;
+        await picture.decode().catch(() => undefined);
+        return { width: picture.naturalWidth, height: picture.naturalHeight };
+      }),
+    ),
+  );
   const opened: StarterContents[] = [];
   const framing: { readonly starter: string; readonly framedAsFitAll: boolean }[] = [];
   const play: PlayOffer[] = [];
@@ -160,6 +170,7 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     card.y + card.height <= STARTER_VIEWPORT.height;
   expect(cardOnScreen, `the welcome card's box ${JSON.stringify(card)}`).toBe(true);
   expect(offered).toEqual(shipped.map((starter) => starter.id));
+  expect(pictures).toEqual(shipped.map(() => ({ width: 640, height: 400 })));
   expect(opened).toEqual(
     shipped.map(({ name, placements, track, trainsOnRails }) => ({
       name,
