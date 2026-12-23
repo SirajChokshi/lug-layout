@@ -20,7 +20,7 @@ const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
     "import-world",
     "open-plan",
   ],
-  ["export-world", "save-plan", "save-picture", "save-picture-2x"],
+  ["export-world", "save-plan", "print-sheets", "save-picture", "save-picture-2x"],
 ];
 
 function offered(id: RunnableCommandId, snapshot: EditorSnapshot): boolean {
