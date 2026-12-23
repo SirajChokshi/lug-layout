@@ -315,6 +315,8 @@ import {
 } from "@brr/domain";
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
+import { memberSheetsHtml } from "../bom/member-sheet.ts";
+import { UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type {
   ConnectedPlaceable,
@@ -5035,7 +5037,7 @@ async function modelsIn(editor: IEditor): Promise<void> {
 describe("a reopened world whose own models are still importing", () => {
   const OPENING_TABLE = { minX: -1600, minZ: 320, maxX: 1600, maxZ: 2240 };
 
-  async function authoredWorld(factory: IDBFactory) {
+  async function authoredWorld(factory: IDBFactory, cottageBuilder?: string) {
     const authoring = await storingEditor(factory);
     const cottage = await importUserFile(
       authoring.editor,
@@ -5045,6 +5047,12 @@ describe("a reopened world whose own models are still importing", () => {
     const place = placer(authoring.editor, authoring.backend);
     await place(BASEPLATE, 0, 1280);
     await place(cottage, -200, 1280);
+    if (cottageBuilder !== undefined) {
+      const owner = authoring.container.get(CONTRIBUTOR_ROSTER).add(cottageBuilder);
+      if (!owner.ok) throw new Error(`${cottageBuilder} wasn't added`);
+      selectAt(authoring.editor, authoring.backend, -200, 1280);
+      authoring.editor.labelSelection({ owner: owner.value }, 0);
+    }
     authoring.editor.chooseItem(null);
     const { planId } = authoring.container.get(PLAN_SERVICE).drawTable(OPENING_TABLE);
     await vi.waitFor(() =>
@@ -5058,7 +5066,7 @@ describe("a reopened world whose own models are still importing", () => {
 
   it("is ready at once, carries their placements as not loaded so the plan blocks on them and the parts list leaves them uncounted, then adds them as they land without saving the world in part", async () => {
     const factory = new IDBFactory();
-    const { planId, authored } = await authoredWorld(factory);
+    const { planId, authored } = await authoredWorld(factory, "Noor");
     const imports = Promise.withResolvers<void>();
     const { editor, container } = await heldEditor(factory, imports.promise);
     const plans = container.get(PLAN_SERVICE);
@@ -5085,6 +5093,14 @@ describe("a reopened world whose own models are still importing", () => {
       warned: warned(),
       ...(await counted()),
     };
+    const noor = container.get(CONTRIBUTOR_ROSTER).contributors()[0];
+    if (!noor) throw new Error("Noor wasn't kept");
+    const noorsBom = await boms.billOfMaterials(editor, { kind: "builder", builder: noor.id });
+    const noorsSheet = memberSheetsHtml(
+      [{ member: noor.name, color: noor.color, bom: noorsBom }],
+      noorsBom.layout,
+    );
+    const unloadedLabel = noorsBom.unloaded[0]?.label ?? "";
     imports.resolve();
     await modelsIn(editor);
     const opened = {
@@ -5105,6 +5121,12 @@ describe("a reopened world whose own models are still importing", () => {
       blocking: ["error"],
       uncounted: [1],
     });
+    const brought = noorsSheet.split("<h2>What you bring</h2>")[1]?.split("<h2>")[0] ?? "";
+    expect(noorsBom.unloaded.map((line) => line.quantity)).toEqual([1]);
+    expect(noorsBom.placements).toBe(0);
+    expect(brought).toContain(unloadedLabel);
+    expect(brought).toContain(UNCOUNTED_WHY_TEXT.notLoaded);
+    expect(noorsSheet).not.toContain("Nothing in this layout is yours yet.");
     expect(opened).toEqual({ readOnly: false, shown: authored, warned: 0 });
     expect(countedOnceIn).toEqual({ notLoaded: 0, blocking: [], uncounted: [] });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
@@ -9603,6 +9625,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       names: NO_PART_NAMES,
     }),
     bomRevision: () => 0,
+    bomWorld: () => 0,
   };
 
   const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
@@ -14758,7 +14781,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   });
 }, 120_000);
 
-it("frames the active plan's room with the placements on Fit all in Plan mode, and the placements alone in Build", async () => {
+it("frames the active plan's room with only the placements inside it on Fit all in Plan mode, an overhanging one included, and the placements alone in Build", async () => {
   const { editor, backend, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
@@ -14829,16 +14852,46 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   };
   const buildAgain = fittedInBuild();
 
+  const sideRoomX = 60 * CHUNK_LDU;
+  const side = plans.createPlan({
+    name: "Side hall",
+    roomWidthMm: 3200,
+    roomDepthMm: 2240,
+    originChunkX: 60,
+    originChunkZ: 0,
+  });
+  const sideRoom = {
+    minX: sideRoomX,
+    minZ: 0,
+    maxX: sideRoomX + lduFromMm(3200),
+    maxZ: lduFromMm(2240),
+  };
+  await placer(editor, backend)(BASEPLATE, sideRoom.maxX, 320);
+  editor.chooseItem(null);
+  plans.activatePlan(side);
+  fitAll("plan", true);
+  const sideHall = {
+    target: camera.target(),
+    otherPlanInView: baseplateCorners.some(inView),
+    overhangInView: inView([sideRoom.maxX + 320, 320]),
+  };
+
   expect({
     build,
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    sideHall: {
+      target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
+      otherPlanInView: false,
+      overhangInView: true,
+    },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
@@ -43044,6 +43097,76 @@ async function placedCottages() {
 }
 
 describe("names and owners", () => {
+  it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const boms = container.get(BOM_SERVICE);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    for (const [x, z] of [
+      [0, 0],
+      [200, 0],
+      [400, 0],
+      [0, 200],
+    ] as const)
+      await place(cottage, x, z);
+    const maria = roster.add("Maria");
+    const tomas = roster.add("Tomas");
+    if (!maria.ok || !tomas.ok) throw new Error("the builders weren't added");
+    const label = (x: number, z: number, patch: Parameters<typeof editor.labelSelection>[0]) => {
+      selectAt(editor, backend, x, z);
+      editor.labelSelection(patch, 0);
+    };
+    label(0, 0, { name: "Maria's <cottage>", owner: maria.value });
+    label(400, 0, { owner: maria.value });
+    boxSelect(editor, backend, [100, -80], [600, 100]);
+    editor.groupSelection(0);
+    editor.labelSelection({ owner: tomas.value }, 0);
+
+    const sheet = async (builder: number | null) => {
+      const bom = await boms.billOfMaterials(editor, { kind: "builder", builder });
+      return {
+        name: bom.name,
+        placements: bom.placements,
+        parts: bom.parts,
+        brought: bom.brought,
+        wanted: [...bom.files.brickLinkXml.matchAll(/<MINQTY>(\d+)<\/MINQTY>/gu)].map(
+          ([, quantity]) => Number(quantity),
+        ),
+        html: memberSheetsHtml(
+          [{ member: roster.contributor(builder ?? -1)?.name ?? "No owner", color: null, bom }],
+          bom.layout,
+        ),
+      };
+    };
+    const marias = await sheet(maria.value);
+    const tomases = await sheet(tomas.value);
+    const unowned = await sheet(null);
+    const world = await boms.billOfMaterials(editor, { kind: "world" });
+    const revisionBefore = editor.bomRevision();
+    editor.undo(0);
+    const regrouped = await sheet(null);
+
+    expect([marias.placements, tomases.placements, unowned.placements]).toEqual([2, 1, 1]);
+    expect(marias.parts + tomases.parts + unowned.parts).toBe(world.parts);
+    expect({
+      maria: [marias.name.split(".").at(-1), marias.wanted],
+      tomas: [tomases.name.split(".").at(-1), tomases.wanted],
+    }).toEqual({ maria: ["maria", [2]], tomas: ["tomas", [1]] });
+    expect(marias.brought.map(({ name, quantity }) => [name, quantity])).toEqual([
+      ["Maria's <cottage>", 1],
+    ]);
+    expect(marias.brought[0]?.model).toContain("my-cottage.mpd");
+    expect(marias.html).toContain("Maria's &lt;cottage&gt;");
+    expect(marias.html).toContain(world.disclaimer);
+    expect(editor.bomRevision()).toBeGreaterThan(revisionBefore);
+    expect(regrouped.placements).toBe(2);
+  });
+
   it("names a user's imported model and gives it an owner from the roster, keeps both when it moves, undoes each as one step, names and owns a group, and saves all of it", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);

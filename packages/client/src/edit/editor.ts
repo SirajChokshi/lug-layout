@@ -29,6 +29,9 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  SLOT_LIVE,
+  ownerAt,
+  groupAt,
   PlacedCounts,
   EditHistory,
   GroupTable,
@@ -258,6 +261,7 @@ import { inject, injectable } from "inversify";
 import {
   lsynthInputs,
   notDrawnItems,
+  type BroughtModel,
   type LeftOutLine,
   type UnloadedLine,
   type BomInput,
@@ -265,6 +269,7 @@ import {
   type IBomSource,
   type PartNames,
 } from "../bom/bom-service.ts";
+import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
@@ -1510,7 +1515,10 @@ interface ScopedBom {
   readonly name: string;
   readonly placements: number;
   readonly tables: TableNeeds | null;
+  readonly brought?: ReadonlyArray<BroughtModel>;
 }
+
+const UNOWNED_STEM = "no-owner";
 
 interface PlacementCheck {
   aim: RailAim | null;
@@ -3616,6 +3624,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private worldsForgotten = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -5406,6 +5415,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private forgetLayout(): void {
     this.partsRevision++;
+    this.worldsForgotten++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
@@ -10860,6 +10870,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.apply(delta);
     }
     if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    if (edit.groups !== null && documentOnly) this.partsRevision++;
     if (!documentOnly) {
       if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();
       this.layoutChanged();
@@ -11946,6 +11957,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.partsRevision;
   }
 
+  bomWorld(): number {
+    return this.worldsForgotten;
+  }
+
   bomInput(scope: BomScope): BomInput {
     const colors = this.bundleColors;
     if (!colors) throw new Error("the editor has not loaded");
@@ -11977,13 +11992,15 @@ export class Editor implements IEditor, IEditedWorld {
         track.countPiece(counter, placement);
       },
     };
-    const { name, placements, tables } = this.scopedBom(scope, counter, contents);
+    const { name, placements, tables, brought } = this.scopedBom(scope, counter, contents);
     this.addCountedParts(counter, placeables, placedCounts, "the world holds");
     this.addCountedParts(counter, placeables, stockCounts, "a train holds");
     let vehicles = 0;
     for (const count of stockCounts.values()) vehicles += count;
     return {
       name,
+      layout: this.worldName(),
+      ...(brought === undefined ? {} : { brought }),
       lod: "standard",
       placements,
       vehicles,
@@ -12028,6 +12045,11 @@ export class Editor implements IEditor, IEditedWorld {
     const lines = new Map<string, UnloadedLine>();
     for (const record of this.unresolved) {
       if (!this.scopeHolds(scope, record.x, record.z)) continue;
+      if (
+        scope.kind === "builder" &&
+        builderOf(record.owner, record.group, this.groupTable) !== scope.builder
+      )
+        continue;
       const key = `${record.ref} ${record.color}`;
       const known = lines.get(key);
       lines.set(key, {
@@ -12052,6 +12074,8 @@ export class Editor implements IEditor, IEditedWorld {
         return false;
       case "plan":
         return pointInRoom(this.plans.regionView(scope.planId).room, x, z);
+      case "builder":
+        return true;
       default: {
         const unhandled: never = scope;
         throw new Error(`unhandled scope ${String(unhandled)}`);
@@ -12083,6 +12107,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
+    if (scope.kind === "builder" && scope.builder !== null) return [];
     return this.leftOut
       .filter(({ x, z }) => this.scopeHolds(scope, x, z))
       .map(({ layout, name, reason }) => ({ layout, name, reason }));
@@ -12112,6 +12137,8 @@ export class Editor implements IEditor, IEditedWorld {
         return this.selectionBom(counter, contents);
       case "plan":
         return this.planBom(scope.planId, counter, contents);
+      case "builder":
+        return this.builderBom(scope.builder, counter, contents);
       default: {
         const unhandled: never = scope;
         throw new Error(`unhandled scope ${String(unhandled)}`);
@@ -12175,6 +12202,51 @@ export class Editor implements IEditor, IEditedWorld {
       ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
       : [];
     return { name: exportFileStem(this.worldName(), ...scope), placements, tables: null };
+  }
+
+  private builderBom(
+    builder: number | null,
+    counter: BomCounter,
+    contents: BomContents,
+  ): ScopedBom {
+    const brought = new Map<string, BroughtModel>();
+    let placements = 0;
+    for (const chunk of this.world.chunks()) {
+      const nameAt = this.world.nameIn(chunk);
+      for (let slot = 0; slot < chunk.count; slot++) {
+        if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+        if (builderOf(ownerAt(chunk, slot), groupAt(chunk, slot), this.groupTable) !== builder)
+          continue;
+        const refId = chunk.refId[slot] ?? 0;
+        contents.addTo(counter, refId, chunk.colorId[slot] ?? 0);
+        placements++;
+        const name = nameAt(slot);
+        if (name === null) continue;
+        const model = this.placeableAt(refId).label;
+        const key = `${name}\u0000${model}`;
+        const sofar = brought.get(key)?.quantity ?? 0;
+        brought.set(key, { name, model, quantity: sofar + 1 });
+      }
+    }
+    if (builder === null) {
+      for (const piece of this.trackWorld.drawing()?.piecesIn(null) ?? []) {
+        contents.addPiece(piece);
+        placements++;
+      }
+      for (const handle of this.consists.consists()) {
+        placements += this.countTrain(handle, counter, contents);
+      }
+    }
+    const stem =
+      builder === null ? UNOWNED_STEM : (this.roster.contributor(builder)?.name ?? String(builder));
+    return {
+      name: exportFileStem(this.worldName(), stem),
+      placements,
+      tables: null,
+      brought: [...brought.values()].toSorted((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      ),
+    };
   }
 
   private planBom(planId: string, counter: BomCounter, contents: BomContents): ScopedBom {
