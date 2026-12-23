@@ -93,6 +93,7 @@ import {
 } from "@brr/domain";
 import {
   decodeCatalogPack,
+  decodePlanGlyph,
   encodeCatalogPack,
   isCustomPartId,
   LevelCrossingFacts,
@@ -120,6 +121,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
@@ -183,6 +185,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 import { sizeText } from "./size-labels.ts";
+import { inheritedColorOf, type FileColored } from "../scene/file-colors.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -10688,7 +10691,7 @@ async function startTrainEditor(
 
 const LOCOMOTIVE_AND_MY_WAGONS = `${LOCOMOTIVE_NAME} + 1`;
 
-it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, and refuses to delete a track piece a train stands on", async () => {
+it("selects a train rather than the track it stands on wherever its parts are drawn, a builder's own wagons coupled behind included, refuses to delete a track piece a train stands on, and says a copy of everything left the train out", async () => {
   const { editor, backend, catalog, wagons } = await startTrainEditor([LOCOMOTIVE]);
   const place = placer(editor, backend);
   await place(LOCOMOTIVE, 0, 0);
@@ -10710,6 +10713,27 @@ it("selects a train rather than the track it stands on wherever its parts are dr
   expect(missed).toEqual([]);
   expect(refusal).toContain("stands on this track piece");
   expect(editor.snapshot().track?.pieces).toBe(laid);
+
+  const partial = editor.snapshot().selection?.members.map((member) => member.kind);
+  editor.copySelection();
+  expect({
+    partial,
+    note: editor.snapshot().selectionNote,
+  }).toEqual({
+    partial: ["track"],
+    note: "Copied 1: trains on the rails aren't copied yet",
+  });
+
+  editor.selectAll();
+  const selected = editor.snapshot().selection?.members.length ?? 0;
+  editor.copySelection();
+  expect({
+    clipboard: editor.snapshot().clipboard,
+    note: editor.snapshot().selectionNote,
+  }).toEqual({
+    clipboard: selected,
+    note: `Copied ${selected}: trains on the rails aren't copied yet`,
+  });
 }, 120_000);
 
 it("a press and drag with a builder's own wagons held follows the rails and sets them where it's released, as a click there does, and never starts an area fill", async () => {
@@ -13558,6 +13582,85 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   expect(roadJoin.length).toBeGreaterThan(0);
   expect(roadJoin.every((issue) => issue.severity === "error")).toBe(true);
 }, 120_000);
+
+const PALETTE_IDENTITY_FIELDS: ReadonlySet<string> = new Set([
+  "id",
+  "label",
+  "group",
+  "groupLabel",
+  "kind",
+  "credit",
+  "worldColor",
+  "inheritedColor",
+]);
+
+function comparable(value: unknown): unknown {
+  if (typeof value === "number") return value === 0 ? 0 : value;
+  if (value === null || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value))
+    return Array.from(value as unknown as ArrayLike<number>, comparable);
+  if (Array.isArray(value)) return value.map(comparable);
+  if (value instanceof Map)
+    return [...value].map(([key, entry]) => [comparable(key), comparable(entry)]);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .map(([key, entry]) => [key, comparable(entry)]),
+  );
+}
+
+function placeableField(placeable: Placeable & FileColored, field: string): unknown {
+  if (field === "partTransforms") {
+    const { submodels, ...transforms } = placeable.partTransforms;
+    return comparable(submodels && submodels.count > 0 ? placeable.partTransforms : transforms);
+  }
+  if (field === "glyph") {
+    if (placeable.glyph === null) return null;
+    const drawn = decodePlanGlyph(placeable.glyph);
+    if (!drawn.ok) return placeable.glyph;
+    const { colors, colorIndex, ...shape } = drawn.value;
+    const tint = inheritedColorOf(placeable);
+    const pixelColors = Array.from(colorIndex, (index) => {
+      const code = colors[index];
+      return code === INHERIT_COLOR ? tint : code;
+    });
+    return comparable({ ...shape, pixelColors });
+  }
+  return comparable((placeable as unknown as Record<string, unknown>)[field]);
+}
+
+it("builds every palette baseplate and road plate, in each colour it offers, exactly as the same part builds from a user's one-line file: every placeable field but its name, shelf, credit and colour id matches, and its plan glyph draws the same samples, outline and per-pixel colours", async () => {
+  const { editor, container } = await startSeatingEditor(new MemoryRepository());
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const placeableOf = (item: string): (Placeable & FileColored) | null => {
+    const refId = catalog.itemRefId(item);
+    return refId === null ? null : (catalog.placeables()[refId] ?? null);
+  };
+  let compared = 0;
+  const differences: Array<{ readonly part: string; readonly fields: ReadonlyArray<string> }> = [];
+  for (const item of editor.snapshot().catalog) {
+    if (item.kind !== "baseplate" && item.kind !== "road-plate") continue;
+    const palette = placeableOf(item.id);
+    if (!palette) throw new Error(`${item.id} has no placeable`);
+    compared++;
+    const part = palette.group.replace("ldraw:", "");
+    const file = `my-${part}-${palette.worldColor}.ldr`;
+    const line = `1 ${palette.worldColor} 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat`;
+    const mine = placeableOf(await importUserFile(editor, file, userRoadFile(file, [line])));
+    if (!mine) throw new Error(`${file} has no placeable`);
+    const fields = new Set([...Object.keys(palette), ...Object.keys(mine)]);
+    const differing = [...fields]
+      .filter((field) => !PALETTE_IDENTITY_FIELDS.has(field))
+      .filter(
+        (field) => !isDeepStrictEqual(placeableField(palette, field), placeableField(mine, field)),
+      );
+    if (differing.length > 0)
+      differences.push({ part: `${part} in ${palette.worldColor}`, fields: differing });
+  }
+
+  expect(compared).toBeGreaterThan(0);
+  expect(differences).toEqual([]);
+}, 600_000);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
@@ -23298,6 +23401,80 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   ]);
   expect(start).toEqual({ placements: 0, tables: [], issues: [], plans: 0 });
   expect({ ...state(), redo: editor.snapshot().history.redo }).toEqual({ ...removed, redo: null });
+}, 120_000);
+
+it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const board = { widthMm: 1280, depthMm: 640, heightMm: 750, color: "#c8a165", owned: 2 };
+  const add = (name: string) => {
+    const added = plans.addTableType({ ...board, name });
+    if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+    return added.value;
+  };
+  const club = add("Club board");
+  const twin = add("Club board");
+  const square = add("Square board");
+  plans.updateTableType(square, { depthMm: 1280 });
+  let cursor = 0;
+  const move = () => {
+    cursor += 800;
+    backend.aim(cursor, cursor);
+    editor.pointerMove(0, 0);
+  };
+  const armed = () => editor.snapshot().armedTable;
+
+  editor.armTableType(club);
+  move();
+  const first = armed();
+  const movesKept: boolean[] = [];
+  for (let step = 0; step < 3; step++) {
+    move();
+    movesKept.push(armed() === first);
+  }
+
+  const edits: ReadonlyArray<readonly [string, () => void]> = [
+    ["turn", () => editor.rotate(0)],
+    ["rename", () => plans.updateTableType(club, { name: "Hall board" })],
+    ["widen", () => plans.updateTableType(club, { widthMm: 1600 })],
+    ["deepen", () => plans.updateTableType(club, { depthMm: 800 })],
+    ["unshown", () => plans.updateTableType(club, { color: "#3d6b9e", heightMm: 800, owned: 5 })],
+    ["turn back", () => editor.rotate(0)],
+    [
+      "same-looking type",
+      () => {
+        plans.updateTableType(twin, { name: "Hall board", widthMm: 1600, depthMm: 800 });
+        editor.armTableType(twin);
+      },
+    ],
+    ["square", () => editor.armTableType(square)],
+    ["turn square", () => editor.rotate(0)],
+  ];
+  const afterEdits = edits.map(([edit, apply]) => {
+    const before = armed();
+    apply();
+    move();
+    const after = armed();
+    move();
+    const nextMoveKept = armed() === after;
+    const view = after && [after.typeId, after.turn, after.name, after.widthMm, after.depthMm];
+    return [edit, after === before ? "kept" : "renewed", nextMoveKept ? "kept" : "renewed", view];
+  });
+  editor.armTableType(null);
+
+  expect(movesKept).toEqual([true, true, true]);
+  expect(afterEdits).toEqual([
+    ["turn", "renewed", "kept", [club, 1, "Club board", 640, 1280]],
+    ["rename", "renewed", "kept", [club, 1, "Hall board", 640, 1280]],
+    ["widen", "renewed", "kept", [club, 1, "Hall board", 640, 1600]],
+    ["deepen", "renewed", "kept", [club, 1, "Hall board", 800, 1600]],
+    ["unshown", "kept", "kept", [club, 1, "Hall board", 800, 1600]],
+    ["turn back", "renewed", "kept", [club, 0, "Hall board", 1600, 800]],
+    ["same-looking type", "renewed", "kept", [twin, 0, "Hall board", 1600, 800]],
+    ["square", "renewed", "kept", [square, 0, "Square board", 1280, 1280]],
+    ["turn square", "renewed", "kept", [square, 1, "Square board", 1280, 1280]],
+  ]);
+  expect(armed()).toBeNull();
 }, 120_000);
 
 it("places library tables a quarter turn at a time with their corner on the 8-stud grid, numbered and counted against those owned, checks a user's model across their seam, and resizes and removes them with their type, each one undo step", async () => {
@@ -41622,8 +41799,9 @@ describe("BlueBrick maps", () => {
     expect(layerNames()).not.toContain("Platform zone");
   }, 240_000);
 
-  it("refuse a map that draws nothing, or a file that isn't a map, without making a world", async () => {
-    const { editor } = await startImportingEditor();
+  it("refuse a map that draws nothing, or a file that isn't a map, without making a world, and say so where the builder sees it", async () => {
+    const { editor, container } = await startImportingEditor();
+    const notices = container.get(NOTICES);
     const world = editor.snapshot().world?.id;
     const worlds = editor.snapshot().worlds.length;
     const empty = new TextEncoder().encode(
@@ -41642,6 +41820,14 @@ describe("BlueBrick maps", () => {
     expect(editor.snapshot().modelImport?.status).toBe("refused");
     expect(editor.snapshot().world?.id).toBe(world);
     expect(editor.snapshot().worlds).toHaveLength(worlds);
+    expect(notices.notices().map((notice) => [notice.tone, notice.text])).toEqual([
+      ["warn", expect.stringMatching(/^Import notes\.bbm as a world: ./u)],
+    ]);
+
+    await editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    expect(notices.notices().map((notice) => notice.text)).toContain(
+      '"club-square.bbm" opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).',
+    );
   }, 240_000);
 
   it("attach a ruler end drawn on a part to that part, so it follows the part once the map is open", async () => {

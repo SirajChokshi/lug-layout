@@ -708,7 +708,12 @@ import type {
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
-import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
+import {
+  BLUEBRICK_MAP_FILE,
+  chosenFileKind,
+  type ChosenFile,
+  type ImportedFiles,
+} from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -2455,7 +2460,8 @@ class MemberHit {
   }
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
-const BLUEBRICK_EXTENSION = /\.bbm$/iu;
+const FOLDER_DROPPED =
+  "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
 
 interface ImportBatch {
   cancelled: boolean;
@@ -2502,6 +2508,7 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
+const TRAINS_NOT_COPIED = "trains on the rails aren't copied yet";
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -3070,6 +3077,10 @@ function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBega
     stored.plans.regions.length;
   if (held === 0) return "new";
   return worldsLoaded === 1 ? "load" : "open";
+}
+
+function blueBrickAction(file: string): OutcomeAction {
+  return { name: `Import ${file} as a world`, done: `"${file}" opened as a world`, object: "" };
 }
 
 function layoutAction(file: string): OutcomeAction {
@@ -6012,6 +6023,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
+    if (file.folder === true) {
+      const result = {
+        kind: "refused",
+        file: file.name,
+        reason: FOLDER_DROPPED,
+        retry: false,
+        skips: NO_SKIPS,
+      } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
@@ -6238,18 +6259,34 @@ export class Editor implements IEditor, IEditedWorld {
     } as const;
     this.update({ modelImport: { ...shown, status: "importing", reason: null } });
     const opened = await this.openedBlueBrick(file).catch(errorText);
+    const action = blueBrickAction(file.name);
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
+      reportRefused(this.outcomes, action, explained(opened), "document");
       return false;
     }
     this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
+    this.outcomes.report(
+      action,
+      settleOutcome(
+        [
+          {
+            kind: "added",
+            subject: { kind: SUBJECT.world, id: this.state.world?.id ?? file.name },
+          },
+        ],
+        opened.reason === null ? [] : [explained(opened.reason)],
+        "refused",
+      ),
+      "document",
+    );
     return true;
   }
 
   private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
-    const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
+    const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     if (!(await this.newWorld(name))) {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
@@ -11242,7 +11279,20 @@ export class Editor implements IEditor, IEditedWorld {
     const armed = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     if (!armed) return null;
     const type = this.plans.tableTypes().find((t) => t.id === armed.typeId);
-    return type ? { ...armed, name: type.name, ...tableTypeSize(type, armed.turn) } : null;
+    if (!type) return null;
+    const { widthMm, depthMm } = tableTypeSize(type, armed.turn);
+    const shown = this.state.armedTable;
+    if (
+      shown !== null &&
+      shown.typeId === armed.typeId &&
+      shown.turn === armed.turn &&
+      shown.name === type.name &&
+      shown.widthMm === widthMm &&
+      shown.depthMm === depthMm
+    ) {
+      return shown;
+    }
+    return { typeId: armed.typeId, turn: armed.turn, name: type.name, widthMm, depthMm };
   }
 
   clearRulers(): void {
@@ -12718,20 +12768,51 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
     };
-    const copied = this.selection.members.length;
-    this.update({ clipboard: copied, selectionRefusal: null, selectionNote: `Copied ${copied}` });
-    this.reportCopied();
+    const copied = this.copied.models.length + this.copied.pieces.length;
+    const trainsLeft = this.trainsLeftOutOfCopy();
+    this.update({
+      clipboard: copied,
+      selectionRefusal: null,
+      selectionNote:
+        trainsLeft === 0 ? `Copied ${copied}` : `Copied ${copied}: ${TRAINS_NOT_COPIED}`,
+    });
+    this.reportCopied(trainsLeft);
   }
 
-  private reportCopied(): void {
-    const subjects = this.selection.members.map((member, index) => ({
-      kind: SUBJECT.selection,
-      id: String(index),
-      ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
-    }));
+  private trainsLeftOutOfCopy(): number {
+    const chosen = this.selection.trains;
+    const models = this.selection.models;
+    const pieces = this.pieceMembers(this.selection.pieces);
+    const laid = this.trackWorld.pieceCount;
+    const carries = (placement: number): boolean =>
+      movingPieceMember(pieces, placement) !== null ||
+      this.carrierMember(models, laid, placement) !== null;
+    return this.railYard.trains().filter(({ handle }) => {
+      if (chosen.includes(handle)) return true;
+      const seat = this.railYard.seatOf(handle);
+      return seat !== null && [...seat.pieces].some(carries);
+    }).length;
+  }
+
+  private reportCopied(trainsLeft: number): void {
+    const subjects = this.selection.members.flatMap((member, index) =>
+      member.kind === "train"
+        ? []
+        : [
+            {
+              kind: SUBJECT.selection,
+              id: String(index),
+              ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
+            },
+          ],
+    );
     this.outcomes.report(
       { name: "Copy", done: "Copied" },
-      settleOutcome([{ kind: "extension", code: CHANGE.copied, subjects }], [], "no-change"),
+      settleOutcome(
+        [{ kind: "extension", code: CHANGE.copied, subjects }],
+        trainsLeft === 0 ? [] : [explained(TRAINS_NOT_COPIED)],
+        "no-change",
+      ),
     );
   }
 
