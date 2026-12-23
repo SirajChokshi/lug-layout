@@ -26,7 +26,7 @@ import {
   type ISceneBackend,
   type WorldBox,
 } from "@brr/render";
-import type { BundleIndex, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
+import type { BundleIndex, PieceKind, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
 import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -193,6 +193,7 @@ export interface ITrackWorld extends PlanTrackSource {
   support(): TrackSupport | null;
   drawing(): TrackDrawing | null;
   pieceCatalog(): TrackCatalog["pieces"];
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [PieceKind, number]>;
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
@@ -287,6 +288,28 @@ const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
 const WITHDRAWN_CAPACITY = 64;
 const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+interface TrackKindIndex {
+  readonly catalog: TrackCatalog;
+  readonly partCount: number;
+  readonly kindOf: ReadonlyMap<string, PieceKind>;
+  readonly carried: ReadonlyMap<string, ReadonlyArray<PieceKind>>;
+}
+
+function carriedKinds(
+  placed: ReadonlyArray<Pick<PlacedTrackSubPart, "partId" | "catalogPart">>,
+  kindOf: ReadonlyMap<string, PieceKind>,
+): ReadonlyMap<string, ReadonlyArray<PieceKind>> {
+  const carried = new Map<string, PieceKind[]>();
+  for (const { partId, catalogPart } of placed) {
+    const kind = kindOf.get(catalogPart);
+    if (kind === undefined || kindOf.has(partId)) continue;
+    const kinds = carried.get(partId);
+    if (kinds) kinds.push(kind);
+    else carried.set(partId, [kind]);
+  }
+  return carried;
+}
+
 const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
@@ -300,6 +323,7 @@ export class TrackWorld implements ITrackWorld {
   private track: TrackDrawing | null = null;
   private pendingRestored: TrackDrawing | null = null;
   private readonly modelTracks = new WeakMap<Placeable, ModelTrackEnds>();
+  private kindIndex: TrackKindIndex | null = null;
   private derived: ReadonlyArray<TrackPiece> = [];
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
@@ -445,6 +469,51 @@ export class TrackWorld implements ITrackWorld {
 
   pieceCatalog(): TrackCatalog["pieces"] {
     return this.trackCatalog?.pieces ?? [];
+  }
+
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [PieceKind, number]> {
+    const bundle = this.trackCatalog;
+    if (!bundle) return [];
+    const imported = this.catalog.importedTrack(placeable);
+    if (imported) this.adoptDerived(imported.pieces);
+    const catalog = this.withDerived(bundle);
+    const parts = this.catalog.parts();
+    if (
+      this.kindIndex === null ||
+      this.kindIndex.catalog !== catalog ||
+      this.kindIndex.partCount !== parts.length
+    ) {
+      const kindOf = new Map<string, PieceKind>();
+      for (const piece of catalog.pieces) kindOf.set(piece.part, piece.kind);
+      for (const part of parts) {
+        const kind = kindOf.get(part.id);
+        if (kind === undefined) continue;
+        for (const old of part.movedFrom ?? []) if (!kindOf.has(old)) kindOf.set(old, kind);
+      }
+      this.kindIndex = {
+        catalog,
+        partCount: parts.length,
+        kindOf,
+        carried: carriedKinds(this.libraryPlaced, kindOf),
+      };
+    }
+    const { kindOf } = this.kindIndex;
+    const carried = imported
+      ? carriedKinds([...this.libraryPlaced, ...imported.placed], kindOf)
+      : this.kindIndex.carried;
+    const counts = new Map<PieceKind, number>();
+    const add = (kind: PieceKind): void => {
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    };
+    const instances = placeable.partTransforms;
+    for (let i = 0; i < instances.count; i++) {
+      const id = parts[instances.partIndex[i] ?? -1]?.id;
+      if (id === undefined) continue;
+      const kind = kindOf.get(id);
+      if (kind !== undefined) add(kind);
+      else for (const inner of carried.get(id) ?? []) add(inner);
+    }
+    return [...counts];
   }
 
   requestPieceMeshes(): void {
