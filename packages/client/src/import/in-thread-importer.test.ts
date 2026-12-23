@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
+import { ConnectorTable, ModelConnectors } from "@brr/domain";
 import {
   LibraryConnectorStore,
   NO_BYTE_CACHE,
@@ -13,6 +14,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { SNAP_MATING, SNAP_SHAPES } from "../tokens.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
   declareOutsideParts,
@@ -347,80 +349,97 @@ it.each(PINNED_TRAINS_WITH_ERRATA)(
   IMPORT_TIMEOUT_MS,
 );
 
-const TRANSFORM_FLOATS = 12;
-const SIXTEENTHS_PER_LDU = 16;
 const MALE = 0;
 const VERTICAL_AXES = new Set([2, 3]);
-const REPRESENTATION_LDU = 1e-6;
 
-type Vec3 = readonly [number, number, number];
-
-function placed(
-  transforms: Float64Array,
-  instance: number,
-  origin: Int32Array,
-  face: number,
-): Vec3 {
-  const m = instance * TRANSFORM_FLOATS;
-  const o = face * 3;
-  const x = (origin[o] ?? 0) / SIXTEENTHS_PER_LDU;
-  const y = (origin[o + 1] ?? 0) / SIXTEENTHS_PER_LDU;
-  const z = (origin[o + 2] ?? 0) / SIXTEENTHS_PER_LDU;
-  const at = (k: number) => transforms[m + k] ?? 0;
-  return [
-    at(0) * x + at(1) * y + at(2) * z + at(3),
-    at(4) * x + at(5) * y + at(6) * z + at(7),
-    at(8) * x + at(9) * y + at(10) * z + at(11),
-  ];
+function internalMates(result: ImportResult): ModelConnectors {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const shapes = container.get(SNAP_SHAPES);
+  const tables = result.connectors.map((record, index) =>
+    record === null
+      ? null
+      : ConnectorTable.fromColumns(record, shapes, result.partIds[index] ?? ""),
+  );
+  return ModelConnectors.fromParts(
+    tables,
+    {
+      count: result.instanceCount,
+      partIndex: result.partIndex,
+      matrices: result.partTransforms,
+      submodels: result.submodels,
+    },
+    container.get(SNAP_MATING),
+  );
 }
 
-function couplingSeats(result: ImportResult): ReadonlyArray<boolean> {
-  const instancesOf = (id: string) =>
-    Array.from({ length: result.instanceCount }, (_, i) => i).filter(
-      (i) => result.partIds[result.partIndex[i] ?? 0] === id,
-    );
+function couplingsMatedInBeams(result: ImportResult): ReadonlyArray<boolean> {
+  const partOf = (instance: number) => result.partIds[result.partIndex[instance] ?? 0];
   const coupling = result.connectors[result.partIds.indexOf("ldraw:2920")];
   const beam = result.connectors[result.partIds.indexOf("ldraw:4022")];
   if (!coupling || !beam) throw new Error("the train has no coupling or buffer beam connectors");
-  const pin = Array.from({ length: coupling.count }, (_, f) => f).find(
-    (f) => coupling.gender[f] === MALE && VERTICAL_AXES.has(coupling.axis[f] ?? -1),
+  const pins = new Set(
+    Array.from({ length: coupling.count }, (_, f) => f).filter(
+      (f) => coupling.gender[f] === MALE && VERTICAL_AXES.has(coupling.axis[f] ?? -1),
+    ),
   );
-  const hole = Array.from({ length: beam.count }, (_, f) => f).filter(
-    (f) => beam.slide[f] === 1 && VERTICAL_AXES.has(beam.axis[f] ?? -1),
+  const holes = new Set(
+    Array.from({ length: beam.count }, (_, f) => f).filter(
+      (f) => beam.slide[f] === 1 && VERTICAL_AXES.has(beam.axis[f] ?? -1),
+    ),
   );
-  if (pin === undefined || hole.length !== 2) throw new Error("coupling pin or beam hole missing");
-  const beams = instancesOf("ldraw:4022");
-  return instancesOf("ldraw:2920").map((instance) => {
-    const at = placed(result.partTransforms, instance, coupling.origin, pin);
-    const nearest = beams
-      .filter((b) => result.submodels.ofPart[b] === result.submodels.ofPart[instance])
-      .map((b) => hole.map((f) => placed(result.partTransforms, b, beam.origin, f)) as [Vec3, Vec3])
-      .toSorted(
-        ([a], [b]) =>
-          Math.hypot(a[0] - at[0], a[2] - at[2]) - Math.hypot(b[0] - at[0], b[2] - at[2]),
-      )[0];
-    if (nearest === undefined) return false;
-    const [one, other] = nearest;
-    const low = Math.min(one[1], other[1]);
-    const high = Math.max(one[1], other[1]);
-    return (
-      Math.abs(at[0] - one[0]) <= REPRESENTATION_LDU &&
-      Math.abs(at[2] - one[2]) <= REPRESENTATION_LDU &&
-      at[1] >= low - REPRESENTATION_LDU &&
-      at[1] <= high + REPRESENTATION_LDU
-    );
-  });
+  const { mates } = internalMates(result);
+  const mated = new Set<number>();
+  for (let k = 0; k < mates.count; k++) {
+    const male = mates.maleInstance[k] ?? -1;
+    const female = mates.femaleInstance[k] ?? -1;
+    if (
+      partOf(male) === "ldraw:2920" &&
+      partOf(female) === "ldraw:4022" &&
+      pins.has(mates.maleConnector[k] ?? -1) &&
+      holes.has(mates.femaleConnector[k] ?? -1)
+    ) {
+      mated.add(male);
+    }
+  }
+  return Array.from({ length: result.instanceCount }, (_, i) => i)
+    .filter((i) => partOf(i) === "ldraw:2920")
+    .map((i) => mated.has(i));
 }
 
 it.each(["10001-1", "4558-1"])(
-  "seats every coupling of the pinned %s file in its buffer beam's hole",
+  "mates every coupling pin of the pinned %s file with its buffer beam's hole",
   async (name) => {
     const file = `${name}.mpd`;
     const text = await pinnedOmr(name);
     const result = await (await libraryImporterFor(file, text)).importText(file, text);
-    const seats = couplingSeats(result);
-    expect(seats).toHaveLength(5);
-    expect(seats).toEqual(seats.map(() => true));
+    const seated = couplingsMatedInBeams(result);
+    expect(seated).toHaveLength(5);
+    expect(seated).toEqual(seated.map(() => true));
+  },
+  IMPORT_TIMEOUT_MS,
+);
+
+function beamAndCoupling(couplingX: number): string {
+  return [
+    "0 A buffer beam and its coupling",
+    "1 0 0 0 0 1 0 0 0 1 0 0 0 1 4022.dat",
+    `1 0 ${couplingX} 16 -30 1 0 0 0 1 0 0 0 1 2920.dat`,
+    "",
+  ].join("\n");
+}
+
+it.each([
+  ["seated", 0, true],
+  ["1 LDU off", 1, false],
+])(
+  "reads a coupling %s against a buffer beam built from official parts as mated: %s",
+  async (_name, couplingX, mated) => {
+    const file = "my-beam-and-coupling.ldr";
+    const text = beamAndCoupling(couplingX);
+    const result = await (await libraryImporterFor(file, text)).importText(file, text);
+    expect(result.report.omrErrata).toBeUndefined();
+    expect(couplingsMatedInBeams(result)).toEqual([mated]);
   },
   IMPORT_TIMEOUT_MS,
 );

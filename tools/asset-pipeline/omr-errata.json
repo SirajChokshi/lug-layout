@@ -2295,6 +2295,146 @@
       }
     },
     {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 616,
+      "from": "1 0 -480.571014 -78 -1 0 0 -1 0 1 0 1 0 0 70358.DAT",
+      "to": "1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 616,
+          "text": "1 0 -480.571014 -78 -1 0 0 -1 0 1 0 1 0 0 70358.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 617,
+      "from": "1 0 -480.571014 -70 29 0 0 -1 0 1 0 1 0 0 2871A.DAT",
+      "to": "1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 617,
+          "text": "1 0 -480.571014 -70 29 0 0 -1 0 1 0 1 0 0 2871A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 618,
+      "from": "1 0 -480.571991 -70 -31 0 0 1 0 1 0 -1 0 0 2871A.DAT",
+      "to": "1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871A.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 618,
+          "text": "1 0 -480.571991 -70 -31 0 0 1 0 1 0 -1 0 0 2871A.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 619,
+      "from": "1 0 -560.570984 -70 -1 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "to": "1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 619,
+          "text": "1 0 -560.570984 -70 -1 0 0 1 0 1 0 -1 0 0 4022.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 620,
+      "from": "1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
+      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959C01.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 620,
+          "text": "1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 621,
+      "from": "1 0 -590.570984 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "to": "1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 621,
+          "text": "1 0 -590.570984 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "10001-1",
+      "file": "10001-1.mpd",
+      "sha256": "684a8032488dc2c5cb72a9ef32befb1399914eb32423e5b0cd91b6acfd3ab0e3",
+      "line": 622,
+      "from": "1 0 -400.571014 -78 -1 1 0 0 0 1 0 0 0 1 5306.DAT",
+      "to": "1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 622,
+          "text": "1 0 -400.571014 -78 -1 1 0 0 0 1 0 0 0 1 5306.DAT"
+        },
+        "seat": {
+          "line": 624,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093C.DAT"
+        },
+        "summary": "Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
       "model": "4558-1",
       "file": "4558-1.mpd",
       "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
@@ -2992,6 +3132,146 @@
           "text": "1 0 60 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat "
         },
         "summary": "Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 604,
+      "from": "1 0 -480.571 -78 -1 0 0 -1 0 1 0 1 0 0 70358.dat ",
+      "to": "1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 604,
+          "text": "1 0 -480.571 -78 -1 0 0 -1 0 1 0 1 0 0 70358.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 605,
+      "from": "1 0 -480.571 -70 29 0 0 -1 0 1 0 1 0 0 2871a.dat ",
+      "to": "1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 605,
+          "text": "1 0 -480.571 -70 29 0 0 -1 0 1 0 1 0 0 2871a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 606,
+      "from": "1 0 -480.572 -70 -31 0 0 1 0 1 0 -1 0 0 2871a.dat ",
+      "to": "1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871a.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 606,
+          "text": "1 0 -480.572 -70 -31 0 0 1 0 1 0 -1 0 0 2871a.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 607,
+      "from": "1 0 -560.571 -70 -1 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "to": "1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 607,
+          "text": "1 0 -560.571 -70 -1 0 0 1 0 1 0 -1 0 0 4022.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 608,
+      "from": "1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
+      "to": "1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959c01.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 608,
+          "text": "1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 609,
+      "from": "1 0 -590.571 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "to": "1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 609,
+          "text": "1 0 -590.571 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
+      }
+    },
+    {
+      "model": "4558-1",
+      "file": "4558-1.mpd",
+      "sha256": "2b463c7195333ea993d230a778d43d7f029e97487b064b88f2f7d00afdf8e2f8",
+      "line": 610,
+      "from": "1 0 -400.571 -78 -1 1 0 0 0 1 0 0 0 1 5306.dat ",
+      "to": "1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.dat ",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 610,
+          "text": "1 0 -400.571 -78 -1 1 0 0 0 1 0 0 0 1 5306.dat "
+        },
+        "seat": {
+          "line": 612,
+          "text": "1 7 -300 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat "
+        },
+        "summary": "Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole."
       }
     },
     {
