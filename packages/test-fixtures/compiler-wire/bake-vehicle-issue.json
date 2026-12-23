@@ -32,7 +32,7 @@
     "recordedParts": 0,
     "resumedParts": 0,
     "status": "baked",
-    "vehicleIssue": "a body in it stands on 1 wheelset or bogie pivot, but a body needs two apart along it to stay on the rails"
+    "vehicleIssue": "a body in it stands on 1 wheelset or bogie pivot, but a body needs two apart along it to stay on the rails: 4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat, so the two don't join"
   },
   "request": {
     "library": {

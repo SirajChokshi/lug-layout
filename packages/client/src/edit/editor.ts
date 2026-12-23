@@ -6139,7 +6139,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (chosen !== null) this.chooseItem(chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
-      const result = { kind: "already", file: file.name, item: added.item } as const;
+      const refId = this.catalog.itemRefId(added.item);
+      const imported = refId === null ? null : this.catalog.placeables()[refId];
+      const vehicleIssue = imported ? this.catalog.vehicleIssue(imported) : null;
+      const result = {
+        kind: "already",
+        file: file.name,
+        item: added.item,
+        ...(vehicleIssue === null ? {} : { vehicleIssue }),
+      } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
     const numbered = this.state.catalog.find((item) => item.id === added.item)?.numbered;
@@ -6147,12 +6155,17 @@ export class Editor implements IEditor, IEditedWorld {
     const ours = view?.item === added.item ? view : undefined;
     const noReplace = ours?.noReplace;
     const realSetUnread = ours?.realSetUnread;
+    const refId = this.catalog.itemRefId(added.item);
+    const imported = refId === null ? null : this.catalog.placeables()[refId];
+    const vehicleIssue =
+      ours?.report?.vehicleIssue ?? (imported ? this.catalog.vehicleIssue(imported) : null);
     const listed = {
       kind: "added",
       file: file.name,
       item: added.item,
       ...(noReplace === undefined ? {} : { noReplace }),
       ...(realSetUnread === undefined ? {} : { realSetUnread }),
+      ...(vehicleIssue === null ? {} : { vehicleIssue }),
     } as const;
     const listedName = numbered === undefined ? null : numberedText(numbered);
     return {

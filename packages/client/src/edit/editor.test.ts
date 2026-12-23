@@ -19579,6 +19579,44 @@ it("says why a user's own wagon on three bogies won't run, from the reason its i
   });
 }, 120_000);
 
+it.each([
+  ["my-flatbed-wagon.ldr", "my-unseated-flatbed-wagon.ldr"],
+  ["my-log-train.ldr", "my-unseated-log-train.ldr"],
+  ["my-container-and-tank-wagons.ldr", "my-unseated-container-and-tank-wagons.ldr"],
+])(
+  "names the unattached wheel holder of %s, which won't run, on import and when the saved world reopens",
+  async (name, fixture) => {
+    const { editor, backend, frame } = await startConnectingEditor();
+    if (name === MY_WAGONS_FILE) declareOutsideParts(name, [MY_WAGONS_ROOF]);
+    const bytes = await readFile(new URL(`../../../import/test-data/${fixture}`, import.meta.url));
+    const wagon = await importUserFile(editor, name, bytes);
+    const view = editor.snapshot().modelImport;
+    const reported = view?.report?.vehicleIssue ?? "";
+    expect(reported).toContain(
+      "4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat",
+    );
+    expect(view && modelImportWarns(view)).toBe(true);
+    expect(view && modelImportText(view)).toContain(`won't run on the rails: ${reported}`);
+    await chosen(editor, wagon);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    editor.click(0, 0, 0);
+    await chosen(editor, null);
+    const { bytes: saved } = await editor.exportWorld();
+    const reopened = await startConnectingEditor();
+    expect(await reopened.editor.importWorld(saved)).toBe(true);
+    await vi.waitFor(
+      () =>
+        expect(reopened.editor.snapshot().notRunning.map((model) => model.reason)).toEqual([
+          reported,
+        ]),
+      { timeout: 5_000 },
+    );
+  },
+  120_000,
+);
+
 it("has an import's connector tables before it is announced placeable, and keeps the same tables, never unloaded, through the studs-landed swap", async () => {
   const { editor, importer, importedPlaceable, tables } = await checkingImport();
   const seen: Array<boolean> = [];

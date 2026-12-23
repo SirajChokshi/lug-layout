@@ -5,12 +5,23 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::VehiclesError;
-use brick_compile::vehicle::{face_reach, parts_join, Bogie, PartFace, Vehicle, VehicleError};
+use brick_compile::vehicle::{
+    face_reach, parts_join, Bogie, NearMiss, PartFace, Vehicle, VehicleError,
+};
 use brick_ldraw::model::{bake_model, BakedModel};
 use running_gear::Pipeline;
 
 const MY_WAGONS: &str =
     include_str!("../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
+
+const MAIN_FLATBED_WAGON: &str =
+    include_str!("../../../packages/import/test-data/my-unseated-flatbed-wagon.ldr");
+
+const MAIN_LOG_TRAIN: &str =
+    include_str!("../../../packages/import/test-data/my-unseated-log-train.ldr");
+
+const MAIN_CONTAINER_AND_TANK_WAGONS: &str =
+    include_str!("../../../packages/import/test-data/my-unseated-container-and-tank-wagons.ldr");
 
 const MY_WAGON_IN_A_CRANE_YARD: &str =
     include_str!("../../../packages/import/test-data/my-wagon-in-a-crane-yard.ldr");
@@ -50,14 +61,17 @@ const PART_HEADER: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
 0 BFC CERTIFY CCW
 ";
 
-const AXLE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+const AXLE: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [slide=true] [pos=-44 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
 ";
 
-const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+const FLANGED_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 ";
 
-const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
+const PLAIN_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
+1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
 const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
@@ -82,10 +96,14 @@ const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jump
 1 4 0 -87 0 1 0 0 0 1 0 0 0 1 3794b.dat
 ";
 
-const COUPLERS_AT_240: &str = "1 0 240 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 272 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
-1 0 -240 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -272 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+const COUPLERS_AT_240: &str = "1 0 180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 200 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
+1 0 230 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 262 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 -200 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
+1 0 -230 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -262 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
 ";
 
 const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
@@ -94,9 +112,9 @@ const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
 1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -210 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -100 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -100 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -110 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
 const FIXED_AXLE_UNDER_THE_MIDDLE: &str = "1 0 0 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
@@ -410,7 +428,7 @@ fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_ge
 
     assert_eq!(
         refusal,
-        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length"
+        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length: 2878c01.dat sits 0 LDU across and 16 LDU along its joint from 4093b.dat, so the two don't join"
     );
 }
 
@@ -432,6 +450,31 @@ fn a_wagon_without_couplers_ends_where_its_own_parts_end() {
             .collect::<Vec<_>>(),
         vec![(true, [train_base[1][0], train_base[0][0]])]
     );
+}
+
+#[test]
+fn my_wagons_whose_wheelsets_miss_their_holders_are_refused_naming_the_holder() {
+    for (name, text) in [
+        ("my-flatbed-wagon.ldr", MAIN_FLATBED_WAGON),
+        ("my-log-train.ldr", MAIN_LOG_TRAIN),
+        (
+            "my-container-and-tank-wagons.ldr",
+            MAIN_CONTAINER_AND_TANK_WAGONS,
+        ),
+    ] {
+        match refusal(text) {
+            VehicleError::Misjoined { miss, .. } => {
+                let mut named = [miss.part.as_str(), miss.other.as_str()];
+                named.sort_unstable();
+                assert_eq!(
+                    (named, miss.across, miss.along),
+                    (["2878c01.dat", "4092a.dat"], 10.0, 0.0),
+                    "{name}"
+                );
+            }
+            other => panic!("{name} should name the unattached wheelset, but reads as {other:?}"),
+        }
+    }
 }
 
 #[test]
@@ -461,10 +504,14 @@ fn my_wagon_seated_into_its_rails_under_a_crane_stand_rolls_alone_and_leaves_the
 }
 
 #[test]
-fn a_wagon_with_a_brick_hanging_down_into_its_track_holds_the_track_and_does_not_roll() {
+fn a_wagon_with_a_brick_hanging_down_into_its_track_rolls_with_only_its_joined_parts() {
     let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}{BRICK_HANGING_INTO_THE_TRACK}");
+    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
 
-    assert_eq!(Pipeline::new().vehicles(&text), Ok(Vec::new()));
+    assert_eq!(
+        vehicles.iter().map(instances_of).collect::<Vec<_>>(),
+        vec![[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17].to_vec()]
+    );
 }
 
 #[test]
@@ -760,13 +807,26 @@ fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
 
     assert_eq!(
         refusal(&one_wheelset),
-        VehicleError::TooFewGuides { guides: 1 }
+        VehicleError::Misjoined {
+            reason: Box::new(VehicleError::TooFewGuides { guides: 1 }),
+            miss: NearMiss {
+                part: "2878c01.dat".into(),
+                other: "3020.dat".into(),
+                across: 0.0,
+                along: 8.0,
+            },
+        }
     );
     match refusal(&long_and_rigid) {
-        VehicleError::OffTheRails(clearance) => {
-            assert_eq!(clearance.along, 0.0);
-            assert!(clearance.offset > clearance.reach);
-        }
+        VehicleError::Misjoined { reason, .. } => match *reason {
+            VehicleError::OffTheRails(clearance) => {
+                assert_eq!(clearance.along, 0.0);
+                assert!(clearance.offset > clearance.reach);
+            }
+            other => {
+                panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
+            }
+        },
         other => {
             panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
         }

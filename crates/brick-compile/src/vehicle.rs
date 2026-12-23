@@ -26,7 +26,6 @@ use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_solid::cover::PartSolid;
 
-pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
 const OBSOLETE_TITLE_MARK: &str = "(Obsolete)";
 const MAX_RAIL_DECIMAL_PLACES: u32 = 9;
@@ -1219,22 +1218,11 @@ fn heading_bounds(heading: [Vec3; 2], matrix: &Affine, local: Bounds) -> Bounds 
     enclose(corners(matrix, local).map(|p| [dot(p, heading[0]), p[UP], dot(p, heading[1])]))
 }
 
-fn in_contact(a: &Bounds, b: &Bounds) -> bool {
-    (0..3).all(|axis| a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis]) > CONTACT_OVERLAP_LDU)
-}
-
 const PLAN_AXES: [usize; 2] = [0, 2];
 const UP: usize = 1;
 
 fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
     a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
-}
-
-fn rests_on(part: &Bounds, under: &Bounds) -> bool {
-    part[0][UP] == under[1][UP]
-        && PLAN_AXES
-            .iter()
-            .all(|&axis| overlap_along(part, under, axis) > CONTACT_OVERLAP_LDU)
 }
 
 #[derive(Clone, Copy)]
@@ -1255,7 +1243,7 @@ impl MissRank {
                 MissRank::TruckJoint {
                     partner_plan_area: other_area,
                 },
-            ) => (-area, distance) < (-other_area, other_distance),
+            ) => (distance, -area) < (other_distance, -other_area),
             (MissRank::Other { pivot }, MissRank::Other { pivot: other_pivot }) => {
                 (!pivot, distance) < (!other_pivot, other_distance)
             }
@@ -1271,66 +1259,11 @@ fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
     (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
 }
 
-fn enclosing(members: &[usize], bounds: &[Bounds]) -> Bounds {
-    members.iter().fold(
-        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
-        |[min, max], &i| {
-            [
-                [0, 1, 2].map(|axis| min[axis].min(bounds[i][0][axis])),
-                [0, 1, 2].map(|axis| max[axis].max(bounds[i][1][axis])),
-            ]
-        },
-    )
-}
-
 fn plan_overlap_area(a: &Bounds, b: &Bounds) -> f64 {
     PLAN_AXES
         .iter()
         .map(|&axis| overlap_along(a, b, axis).max(0.0))
         .product()
-}
-
-fn carried_by(loose: &[usize], members: &[usize], bounds: &[Bounds]) -> Option<f64> {
-    let vehicle = enclosing(members, bounds);
-    let group = enclosing(loose, bounds);
-    let carried = lies_within(&group, &vehicle)
-        || loose
-            .iter()
-            .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])));
-    carried.then(|| plan_overlap_area(&group, &vehicle))
-}
-
-fn carrier_of(loose: &[usize], vehicles: &[Vec<usize>], bounds: &[Bounds]) -> Option<usize> {
-    let mut best: Option<(usize, f64)> = None;
-    for (v, members) in vehicles.iter().enumerate() {
-        let Some(area) = carried_by(loose, members, bounds) else {
-            continue;
-        };
-        if best.is_none_or(|(_, most)| area > most) {
-            best = Some((v, area));
-        }
-    }
-    best.map(|(v, _)| v)
-}
-
-fn take_carried(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds: &[Bounds]) {
-    loop {
-        let carriers: Vec<Option<usize>> = loose
-            .iter()
-            .map(|group| carrier_of(group, vehicles, bounds))
-            .collect();
-        if carriers.iter().all(Option::is_none) {
-            return;
-        }
-        let mut still_loose = Vec::new();
-        for (group, carrier) in loose.drain(..).zip(carriers) {
-            match carrier {
-                Some(v) => vehicles[v].extend(group),
-                None => still_loose.push(group),
-            }
-        }
-        *loose = still_loose;
-    }
 }
 
 fn wholly_below(height: Option<f64>, part: &Bounds) -> bool {
@@ -1745,16 +1678,25 @@ impl Framed {
         instances: &[ModelInstance],
         local: &[Bounds],
         heading: [Vec3; 2],
+        joins: &Joins,
     ) -> Framed {
         let bounds: Vec<Bounds> = members
             .iter()
             .zip(local)
             .map(|(&i, &own)| heading_bounds(heading, &instances[i].matrix, own))
             .collect();
-        let neighbours = (0..members.len())
-            .map(|a| {
-                (0..members.len())
-                    .filter(|&b| b != a && in_contact(&bounds[a], &bounds[b]))
+        let position: HashMap<usize, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(at, &member)| (member, at))
+            .collect();
+        let neighbours = members
+            .iter()
+            .map(|&a| {
+                joins
+                    .engaged(a)
+                    .iter()
+                    .filter_map(|b| position.get(b).copied())
                     .collect()
             })
             .collect();
@@ -2380,36 +2322,23 @@ fn running<L: Library>(
     );
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
-    let mut loose = Vec::new();
     for seed in 0..instances.len() {
         if seen[seed] {
             continue;
         }
         let members = component(seed, &neighbours, |_| true, &mut seen);
         match (rolls(&members, &surfaces, &bounds), standing_groups) {
-            (None, _) => loose.push(members),
+            (None, _) | (Some(false), StandingGroups::ListMembers) => {}
             (Some(true), _) => vehicles.push(members),
-            (Some(false), StandingGroups::ListMembers) => loose.push(members),
             (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
                 for group in touching_groups(parts, instances, &bounds, &neighbours, &members) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
                         vehicles.push(group);
-                    } else {
-                        loose.push(group);
                     }
                 }
             }
         }
     }
-    take_carried(&mut vehicles, &mut loose, &bounds);
-    vehicles.retain(|members| {
-        let lowest = members.iter().filter_map(|&i| surfaces[i]).reduce(f64::min);
-        !members.iter().filter(|&&m| lines[m].is_empty()).any(|&m| {
-            bounds.iter().enumerate().any(|(g, ground)| {
-                !members.contains(&g) && stands_on(lowest, ground) && in_contact(&bounds[m], ground)
-            })
-        })
-    });
     for members in &mut vehicles {
         members.sort_unstable();
     }
@@ -2530,13 +2459,7 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
             (from - offset).max(offset - to).max(0.0)
         })
         .reduce(f64::min)?;
-    let bore = female
-        .sections
-        .iter()
-        .map(|section| section.size)
-        .reduce(f64::max)?;
-    let reach: f64 = male.sections.iter().map(|section| section.length).sum();
-    (across < bore && along < reach && across + along > 0.0).then_some((across, along))
+    (across + along > 0.0).then_some((across, along))
 }
 
 fn near_miss(
@@ -2553,7 +2476,7 @@ fn near_miss(
             (i, placed_faces(&instances[i], own))
         })
         .collect();
-    let joins = Joins::new(instances, members, &placed, &running.bounds);
+    let joins = Joins::new(instances, members, &placed);
     let turns_or_rolls = |i: usize| {
         !running.lines[i].is_empty()
             || joins.turning.contains_key(&i)
@@ -2573,9 +2496,7 @@ fn near_miss(
     let mut best: Option<(MissRank, f64, NearMiss)> = None;
     for (k, &a) in members.iter().enumerate() {
         for &b in &members[k + 1..] {
-            if !in_contact(&running.bounds[a], &running.bounds[b])
-                || !vehicle.iter().any(|&m| m == a || m == b)
-            {
+            if !vehicle.iter().any(|&m| m == a || m == b) {
                 continue;
             }
             let Some(pose) = joins.poses.seen_from(a, b) else {
@@ -2654,7 +2575,6 @@ impl<'f> Joins<'f> {
         instances: &'f [ModelInstance],
         members: &'f [usize],
         placed: &HashMap<usize, Vec<PlacedFace<'f>>>,
-        bounds: &[Bounds],
     ) -> Joins<'f> {
         let poses = Poses::new(instances);
         let lines: HashMap<usize, Vec<FaceLine>> = members
@@ -2680,7 +2600,6 @@ impl<'f> Joins<'f> {
                 (i, own)
             })
             .collect();
-        let touching = |a: usize, b: usize| a != b && in_contact(&bounds[a], &bounds[b]);
         let mut rigid: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut engaged: HashMap<usize, Vec<usize>> = HashMap::new();
         for (k, &a) in members.iter().enumerate() {
@@ -2713,9 +2632,7 @@ impl<'f> Joins<'f> {
                 let receivers = members
                     .iter()
                     .copied()
-                    .filter(|&other| {
-                        touching(i, other) && rigidly_joined(&poses, &top, &held[&other])
-                    })
+                    .filter(|&other| other != i && rigidly_joined(&poses, &top, &held[&other]))
                     .collect();
                 (i, Joint { receivers, ..joint })
             })
@@ -2789,7 +2706,7 @@ fn trucks<L: Library>(
         };
         let mut truck = joins.spread(i, &joins.rigid, |_| true);
         if let Some(heading) = plan_axes(&instances[i].matrix) {
-            let under: Vec<usize> = Framed::new(members, instances, local, heading)
+            let under: Vec<usize> = Framed::new(members, instances, local, heading, joins)
                 .below(position, joint.cut)
                 .into_iter()
                 .map(|at| members[at])
@@ -2801,7 +2718,7 @@ fn trucks<L: Library>(
                     .filter(|part| truck.binary_search(part).is_err())
                     .filter(|&part| {
                         let in_truck = |link: &usize| truck.binary_search(link).is_ok();
-                        joins.engaged(part).iter().all(in_truck)
+                        !joins.engaged(part).is_empty() && joins.engaged(part).iter().all(in_truck)
                     })
                     .collect();
                 if loose.is_empty() {
@@ -2815,8 +2732,13 @@ fn trucks<L: Library>(
             .receivers
             .iter()
             .any(|receiver| truck.binary_search(receiver).is_ok());
+        let held_from_above = joins.rigid.get(&i).into_iter().flatten().any(|&other| {
+            geometry.bounds(&instances[other].part).is_ok_and(|own| {
+                world_bounds(&instances[other].matrix, own)[0][UP] >= joint.pivot[UP]
+            })
+        });
         let carried = carried_by_group(&truck, axles);
-        if fixed || carried == 0 || carried == axles.len() {
+        if fixed || held_from_above || carried == 0 || carried == axles.len() {
             continue;
         }
         candidates.push((joint, truck));
@@ -2851,12 +2773,7 @@ fn trucks<L: Library>(
     Ok(trucks)
 }
 
-fn split_bodies(
-    running: &Running,
-    trucks: &[Truck],
-    axles: &[Axle],
-    joins: &Joins,
-) -> Vec<Vec<usize>> {
+fn split_bodies(trucks: &mut [Truck], axles: &[Axle], joins: &Joins) -> Vec<Vec<usize>> {
     let members = joins.members;
     let in_truck = |part: usize| trucks.iter().any(|truck| truck.members.contains(&part));
     let mut seen: Vec<usize> = Vec::new();
@@ -2887,25 +2804,38 @@ fn split_bodies(
         return vec![loads.concat()];
     }
     for load in loads {
-        let carrier = carrier_of(&load, &bodies, &running.bounds).unwrap_or_else(|| {
-            let shape = enclosing(&load, &running.bounds);
-            let mut best = 0;
-            let mut most = f64::NEG_INFINITY;
-            for (b, body) in bodies.iter().enumerate() {
-                let area = plan_overlap_area(&shape, &enclosing(body, &running.bounds));
-                if area > most {
-                    best = b;
-                    most = area;
-                }
-            }
-            best
+        let joined_truck = trucks.iter_mut().find(|truck| {
+            load.iter().any(|&part| {
+                joins
+                    .engaged(part)
+                    .iter()
+                    .any(|joined| truck.members.contains(joined))
+            })
         });
-        bodies[carrier].extend(load);
+        match joined_truck {
+            Some(truck) => {
+                truck.members.extend(load);
+                truck.members.sort_unstable();
+            }
+            None => bodies[0].extend(load),
+        }
     }
     for body in &mut bodies {
         body.sort_unstable();
     }
     bodies
+}
+
+fn enclosing(members: &[usize], bounds: &[Bounds]) -> Bounds {
+    members.iter().fold(
+        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+        |[min, max], &i| {
+            [
+                [0, 1, 2].map(|axis| min[axis].min(bounds[i][0][axis])),
+                [0, 1, 2].map(|axis| max[axis].max(bounds[i][1][axis])),
+            ]
+        },
+    )
 }
 
 fn plan_extent(members: &[usize], bounds: &[Bounds]) -> f64 {
@@ -3217,9 +3147,9 @@ fn analyse<L: Library>(
         .map(|&i| geometry.bounds(&instances[i].part))
         .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
-    let joins = Joins::new(instances, members, &placed, &running.bounds);
-    let trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
-    let bodies = split_bodies(running, &trucks, &axles, &joins);
+    let joins = Joins::new(instances, members, &placed);
+    let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
+    let bodies = split_bodies(&mut trucks, &axles, &joins);
     let (bodies, trucks) = ride_trucks(bodies, trucks, &axles, &running.bounds);
     let layout = lay_out(bodies, trucks)?;
     let truck_axles: Vec<Vec<usize>> = layout
@@ -3486,32 +3416,6 @@ mod tests {
                 }],
             })
         );
-    }
-
-    #[test]
-    fn a_vehicle_carries_what_rests_on_it_or_lies_within_it_but_not_what_stands_beside_it() {
-        let floor: Bounds = [[0.0, 0.0, 0.0], [200.0, 8.0, 60.0]];
-        let wall: Bounds = [[0.0, 8.0, 0.0], [200.0, 80.0, 8.0]];
-        let roof_brick: Bounds = [[0.0, 80.0, 0.0], [200.0, 104.0, 60.0]];
-        let roof_tile: Bounds = [[20.0, 104.0, 20.0], [180.0, 112.0, 40.0]];
-        let side_sticker: Bounds = [[50.0, 20.0, 8.1], [70.0, 40.0, 8.35]];
-        let figure_beside: Bounds = [[50.0, -10.0, 90.0], [70.0, 60.0, 110.0]];
-        let slab_beside: Bounds = [[0.0, 80.0, 61.0], [200.0, 104.0, 120.0]];
-        let bounds = [
-            floor,
-            wall,
-            roof_brick,
-            roof_tile,
-            side_sticker,
-            figure_beside,
-            slab_beside,
-        ];
-        let mut vehicles = vec![vec![0, 1]];
-        let mut loose = vec![vec![2], vec![3], vec![4], vec![5], vec![6]];
-        take_carried(&mut vehicles, &mut loose, &bounds);
-        vehicles[0].sort_unstable();
-        assert_eq!(vehicles, vec![vec![0, 1, 2, 3, 4]]);
-        assert_eq!(loose, vec![vec![5], vec![6]]);
     }
 
     fn band(from: i32, to: i32, radii: [i32; 2]) -> RollingSurface {

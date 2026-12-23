@@ -561,6 +561,7 @@ Bores found from round inward runs miss axle holes (polygons) and many pin-hole 
 | 15 Rebrickable crosswalk coverage | INCONCLUSIVE | Needs an API key |
 | 21 Table overhang and reach norms | UNVERIFIABLE | No source found |
 | 22 Rebrickable collection CSV export columns | INCONCLUSIVE | Rebrickable's help pages are behind a Cloudflare challenge |
+| 10170-1 connector-seat erratum | NOT APPLIED | `omr-errata.json` is applied only to palette OMR models, and 10170-1 is only in the OMR library index, so a seating erratum for it would be refused by `verify-ldraw`. The magnet casing at line 138 stays as authored. The vehicle test `an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share` records that the authored file reads with no couplers, and that seating that casing onto its holder clip's measured seat reads both outer couplers. |
 
 ## Manual reads
 

@@ -124,6 +124,7 @@ impl Pipeline {
 
     pub fn with_part(mut self, path: &str, text: &str) -> Pipeline {
         self.library.0.insert(path.to_string(), text.to_string());
+        self.shadow.0.insert(path.to_string(), text.to_string());
         self
     }
 
