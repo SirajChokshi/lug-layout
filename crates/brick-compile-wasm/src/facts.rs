@@ -231,6 +231,10 @@ pub fn measure(
         .iter()
         .any(|path| library.holds(path))
         {
+            refused.push(serde_json::json!({
+                "part": part.id,
+                "error": format!("{} is not among the files this import holds", part.reference),
+            }));
             continue;
         }
         match resolve_reference(library, Lod::Standard, &part.reference) {

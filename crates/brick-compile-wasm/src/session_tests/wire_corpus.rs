@@ -1889,6 +1889,7 @@ fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {
         "parts/my-brick.dat",
         &part("my-brick.dat", "", &shape_lines(brick)),
     );
+    compiler.hold_parts(&["parts/my-brick.dat", "parts/3001.dat", "parts/3068a.dat"]);
     let bundled = compiler.served(
         &request(
             json!([

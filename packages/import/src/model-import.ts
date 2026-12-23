@@ -1016,8 +1016,6 @@ export class ModelImportEngine {
       (course) => !bundled.has(course.part),
     ).length;
     if (candidates.size === 0 && learnedKnown < 2) return NO_PIER_COURSES;
-    const inference = await this.connectorInference(job, spent);
-    if (inference.kind !== "inferred") return NO_PIER_COURSES;
     const screens = new Map<string, PierScreen>();
     shape.partIds.forEach((partId, index) => {
       const load = loads[index];
@@ -1025,6 +1023,13 @@ export class ModelImportEngine {
         screens.set(partId, pierScreen(load.connectors));
       }
     });
+    const unscreened = [...candidates.values()].filter((candidate) => !screens.has(candidate.id));
+    const inference =
+      unscreened.length === 0 ? NOT_INFERRED : await this.connectorInference(job, spent);
+    if (inference.kind !== "inferred") {
+      for (const candidate of unscreened) candidates.delete(candidate.id);
+      if (candidates.size === 0 && learnedKnown < 2) return NO_PIER_COURSES;
+    }
     const query = {
       op: "pier-courses" as const,
       parts: [...candidates.values()].map(({ id, reference }) => {
@@ -1038,7 +1043,10 @@ export class ModelImportEngine {
         primitives: job.primitives,
         sectionVocabulary: job.sectionVocabulary,
         cavityProbe: job.cavityProbe,
-        infer: [...candidates.values()].map((candidate) => candidate.reference),
+        infer:
+          inference.kind === "inferred"
+            ? unscreened.map((candidate) => candidate.reference)
+            : [...NOTHING_INFERRED],
         shadowPatchManifest: inference.kind === "inferred" ? inference.manifest : null,
       },
     };

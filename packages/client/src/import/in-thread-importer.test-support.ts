@@ -29,7 +29,6 @@ import {
   type StudioSource,
 } from "@brr/import";
 import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
-import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
 import { ImportCancelled } from "./import-cancelled.ts";
@@ -254,7 +253,7 @@ const shadowFiles: FetchFunction = async (url) =>
   );
 
 function servedShadow(context: ImportContext): ShadowMirror | null {
-  return context.shadowLibrary === null || !existsSync(shadowRoot)
+  return context.shadowLibrary === null
     ? null
     : new ShadowMirror(SHADOW_URL, context.shadowLibrary, shadowFiles, NO_BYTE_CACHE);
 }
@@ -510,6 +509,7 @@ export class InThreadModelImporter implements IModelImporter {
   cancelImports(): void {
     for (const cancel of this.cancels) cancel(new ImportCancelled());
     this.cancels.clear();
+    this.queued = Promise.resolve();
   }
 
   private cancellable<T>(work: Promise<T>): Promise<T> {

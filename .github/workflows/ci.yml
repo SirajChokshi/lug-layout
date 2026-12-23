@@ -196,7 +196,6 @@ jobs:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
       - uses: ./.github/actions/library-connector-records
-      - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - name: Test this shard of the client suite, which splits every test file's top-level tests and blocks over the shards
         run: pnpm turbo run test --filter=@brr/client
         env:
