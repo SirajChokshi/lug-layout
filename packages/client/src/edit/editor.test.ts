@@ -28416,10 +28416,10 @@ it.each(["kept", "cancelled", "undone", "redone", "another item", "another plan"
         !path.includes("/connectivity-3857."),
     );
     const { editor, backend, container } = await startEditor([], gate);
-    holding = true;
     const plans = container.get(PLAN_SERVICE);
     plans.drawTable({ minX: 0, minZ: 0, maxX: 64 * STUD_LDU, maxZ: 32 * STUD_LDU });
     await chosen(editor, BASEPLATE);
+    holding = true;
     await vi.waitFor(() => expect(gate.held).toBeGreaterThan(0));
     if (after === "undone") await placer(editor, backend)(BASEPLATE, -640, 0);
     expect(editor.snapshot().placements).toBe(after === "undone" ? 1 : 0);
