@@ -3492,6 +3492,19 @@ describe("notes", () => {
     const archive = await repository.readArchive(exported);
     const archived = archive.ok ? archive.value.stations : undefined;
     expect(archived && "stations" in archived ? archived.stations : null).toEqual([remarked]);
+    if (!archive.ok || !archived || !("nextId" in archived)) throw new Error("no stations file");
+    const { nextId: _savedNextId, ...olderStations } = archived;
+    expect(
+      await editor.importWorld(
+        repository.packArchive({ ...archive.value, stations: olderStations }),
+      ),
+    ).toBe(true);
+    const fromOlder = editor.stations();
+    const olderNext = editor.nextStationId();
+    expect(await editor.newWorld("Again")).toBe(true);
+    expect(await editor.openWorld(id)).toBe(true);
+    expect(fromOlder).toEqual([remarked]);
+    expect(olderNext).toBe(remarked.id + 1);
     expect(archive.ok && archive.value.notes).toEqual([]);
 
     await play.start();
@@ -3556,10 +3569,17 @@ describe("notes", () => {
     expect(await editor.openWorld(id)).toBe(true);
     const reopened = editor.snapshot();
     const storedAgain = await repository.read(id);
+    const toldAgain = container
+      .get(OUTCOMES)
+      .recent()
+      .filter((reported) => reported.text.detail === NEWER_STATIONS).length;
 
     expect(imported).toBe(true);
     expect({
       readOnly: opened.readOnly,
+      label: opened.world?.newerStations,
+      reopenedLabel: reopened.world?.newerStations,
+      toldAgain,
       told: opened.fileError,
       warnings: opened.storageWarnings,
       edited,
@@ -3572,6 +3592,9 @@ describe("notes", () => {
       storedAgain: storedAgain.ok ? storedAgain.value.stations : storedAgain.issues,
     }).toEqual({
       readOnly: true,
+      label: true,
+      reopenedLabel: true,
+      toldAgain: 0,
       told: NEWER_STATIONS,
       warnings: [NEWER_STATIONS],
       edited: false,

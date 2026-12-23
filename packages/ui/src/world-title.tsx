@@ -125,7 +125,9 @@ export function WorldTitle({
       {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
       {readOnly && opening === null && (
         <span className="world-flag" data-read-only="1">
-          Read-only: open in another tab
+          {world.newerStations
+            ? "Read-only: newer stations.json"
+            : "Read-only: open in another tab"}
         </span>
       )}
       {storageError !== null && (

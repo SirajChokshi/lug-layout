@@ -40,7 +40,7 @@ export const StationsFileV1 = v.pipe(
     {
       format: v.literal(STATIONS_FORMAT, `must be "${STATIONS_FORMAT}"`),
       schemaVersion: v.literal(STATIONS_SCHEMA_VERSION, `must be ${STATIONS_SCHEMA_VERSION}`),
-      nextId: Count,
+      nextId: v.exactOptional(Count),
       stations: v.array(StationRecordV1),
       routes: v.exactOptional(v.array(StationRouteV1)),
     },
@@ -53,7 +53,9 @@ export const StationsFileV1 = v.pipe(
   v.forward(
     v.partialCheck(
       [["nextId"], ["stations"]],
-      (file) => file.stations.every((station) => station.id < file.nextId),
+      (file) =>
+        file.nextId === undefined ||
+        file.stations.every((station) => station.id < (file.nextId ?? 0)),
       "must be past every station id",
     ),
     ["nextId"],

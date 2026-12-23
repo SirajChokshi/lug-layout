@@ -286,6 +286,7 @@ describe("file commands", () => {
       save: "saved",
       pinnedBundleVersion: "",
       openMs: 0,
+      newerStations: false,
     },
   };
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>

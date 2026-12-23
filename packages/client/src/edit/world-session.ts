@@ -166,6 +166,10 @@ const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
 const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next change.";
 
+function nextStationIdOf(stations: ReadonlyArray<StationRecordV1>): number {
+  return stations.reduce((next, station) => Math.max(next, station.id + 1), 0);
+}
+
 function newerStationsText({ schemaVersion }: NewerStationsFile): string {
   return `This world's stations file (stations.json) was saved by a newer version of the app (version ${schemaVersion}, newer than version ${STATIONS_SCHEMA_VERSION}, the newest this app reads), so the world is read-only here and that file is kept as it is. Open the world in a newer version of the app to change it.`;
 }
@@ -262,6 +266,7 @@ export interface WorldFileView {
   readonly save: SaveState;
   readonly pinnedBundleVersion: string;
   readonly openMs: number;
+  readonly newerStations: boolean;
 }
 
 export interface ExportedWorld {
@@ -848,7 +853,7 @@ function storedContents(
       notes: worldNotes(notes),
       stations: kept?.stations ?? [],
       stationRoutes: kept?.routes ?? [],
-      stationNextId: kept?.nextId ?? 0,
+      stationNextId: kept === null ? 0 : (kept.nextId ?? nextStationIdOf(kept.stations)),
       newerStations: newer,
       document: worldDocument(manifest),
       plans: plans.value,
@@ -1460,6 +1465,7 @@ export class WorldSession implements IWorldSession {
 
   private scheduleSave(): void {
     this.syncUnsaved();
+    if (this.current?.newerStations) return;
     if (this.saveScheduled) return;
     this.saveScheduled = true;
     setTimeout(() => {
@@ -1925,6 +1931,7 @@ export class WorldSession implements IWorldSession {
         save: previous?.save ?? "saved",
         pinnedBundleVersion: current.pinnedBundleVersion,
         openMs: current.openMs,
+        newerStations: current.newerStations !== null,
         ...patch,
       },
     });
@@ -2122,12 +2129,6 @@ export class WorldSession implements IWorldSession {
       const refusal = newerStationsText(current.newerStations);
       this.update({ readOnly: true, fileError: refusal });
       this.warnWhileOpen(refusal);
-      reportRefused(
-        this.outcomes,
-        SAVE,
-        { code: REASON.explained, subjects: [], detail: refusal },
-        "document",
-      );
     }
     this.syncUnsaved();
     this.watchStoredCopy();

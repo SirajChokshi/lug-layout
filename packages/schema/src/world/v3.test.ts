@@ -131,6 +131,11 @@ describe("world schema v3", () => {
     expect(newerRead.stations).toEqual({ keptStations: newerText, schemaVersion: 2 });
     expect(written(newerRead).get("stations.json")).toBe(newerText);
 
+    const { nextId: _nextId, ...older } = stations;
+    const beforeNextId = new Map(RICH_V3);
+    beforeNextId.set("stations.json", JSON.stringify(older));
+    expect(readOk(beforeNextId).stations).toEqual(older);
+
     const reused = new Map(RICH_V3);
     reused.set("stations.json", JSON.stringify({ ...stations, nextId: 7 }));
     expect(readWorldFiles(reused).ok).toBe(false);
