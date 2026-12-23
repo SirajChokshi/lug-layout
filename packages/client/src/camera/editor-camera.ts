@@ -165,6 +165,17 @@ function withRoom(placed: Float64Array, plan: PlanRegion): Float64Array {
   return boxes;
 }
 
+function withTables(placed: Float64Array, plans: IPlanService): Float64Array {
+  const tables = plans.plans().flatMap((plan) => plans.regionView(plan.id).tables);
+  if (tables.length === 0) return placed;
+  const boxes = new Float64Array(placed.length + tables.length * BOX_FLOATS);
+  boxes.set(placed);
+  tables.forEach((table, index) => {
+    boxes.set(boxFloats(flatBox(table.surface)), placed.length + index * BOX_FLOATS);
+  });
+  return boxes;
+}
+
 export function fitAllBox(plans: IPlanService, emptyWorld: WorldBox): WorldBox {
   return (
     placementsBox(plans.placements()) ??
@@ -478,7 +489,7 @@ export class EditorCamera implements IEditorCamera {
           placementBoxes(plans.placements(), (row) => plans.contains(active.id, row)),
           active,
         )
-      : placementBoxes(plans.placements());
+      : withTables(placementBoxes(plans.placements()), plans);
     this.view.fitAll(boxes.length > 0 ? boxes : boxFloats(this.fitAllBox()));
   }
 
@@ -491,7 +502,7 @@ export class EditorCamera implements IEditorCamera {
   private layoutBoxes(): Float64Array {
     const placed = placementBoxes(this.plans.placements());
     const active = this.activePlanToFit();
-    return active ? withRoom(placed, active) : placed;
+    return active ? withRoom(placed, active) : withTables(placed, this.plans);
   }
 
   private fitAllBox(): WorldBox {

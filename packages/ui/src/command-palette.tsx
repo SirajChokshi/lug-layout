@@ -21,6 +21,7 @@ import {
 } from "@brr/client";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
+import { commandLabel } from "./command-menus.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
 import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
@@ -202,7 +203,7 @@ function CommandRow({
         <Icon name={GROUP_ICONS[spec.group]} />
       </span>
       <span className="cmdk-result-text">
-        <span className="cmdk-result-title">{spec.title}</span>
+        <span className="cmdk-result-title">{commandLabel(spec.id, snapshot.history)}</span>
         <span className="cmdk-result-meta">
           {spec.group}
           {on ? " · on" : ""}

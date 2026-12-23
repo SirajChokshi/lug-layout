@@ -230,6 +230,8 @@ export interface TrackEndMarker {
   readonly widthLdu: number | null;
 }
 
+export type TrackJoinMarker = Omit<TrackEndMarker, "kind">;
+
 export const RAY_FLOATS = 6;
 export const RAY_NDC_X = 0;
 export const RAY_NDC_Y = 1;
@@ -377,7 +379,10 @@ export interface ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins?: ReadonlyArray<TrackJoinMarker>,
+  ): void;
   setGround(ground: GroundSettings | null): void;
   setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
