@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -219,4 +220,49 @@ test("the library's tab, search and colour come back after a reload", async ({ p
   await expect(baseplates).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue(baseplateSearch);
   await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
+});
+
+const MY_TERRAIN_MODULE = fileURLToPath(
+  new URL("../../../packages/import/test-data/terrain-module.ldr", import.meta.url),
+);
+
+test("searching a shelf's name lists the sets filed on it first, a locomotive and wagon on Trains and the modular buildings, and the builder's own imported file on Your models", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const mine = await editor.importModel(MY_TERRAIN_MODULE);
+  expect(mine.status, mine.text).toBe("placeable");
+  await editor.escape();
+  const search = page.locator(".palette-search");
+  const results = page.locator(".palette-results");
+  const firstResult = async (query: string): Promise<string> => {
+    await search.fill(query);
+    await expect(page.locator(".palette-ranked")).toHaveAttribute("data-library-status", "ready");
+    await expect(page.locator(".palette-ranked")).toHaveAttribute("data-omr-status", "ready");
+    return (await results.locator("> li").first().getAttribute("data-group")) ?? "";
+  };
+  const listedAt = async (group: string): Promise<number> =>
+    results
+      .locator("> li")
+      .evaluateAll(
+        (rows, key) => rows.findIndex((row) => row.getAttribute("data-group") === key),
+        group,
+      );
+
+  expect(await firstResult("train")).toMatch(/^omr:/u);
+  const locomotive = await listedAt("omr:10205-1");
+  const wagon = await listedAt("omr:10013-1");
+  const track = await listedAt(TRACK_ITEM);
+  expect(locomotive).toBeGreaterThanOrEqual(0);
+  expect(wagon).toBeGreaterThanOrEqual(0);
+  expect(track === -1 || track > Math.max(locomotive, wagon)).toBe(true);
+  const locomotiveRow = results.locator('[data-group="omr:10205-1"] .palette-result-main');
+  await locomotiveRow.click();
+  await expect(locomotiveRow).toHaveAttribute("aria-pressed", "true");
+  await editor.escape();
+
+  expect(await firstResult("modular")).toBe("omr:10264-1");
+  expect(await listedAt("omr:10185-1")).toBeGreaterThan(0);
+  expect(await firstResult("yours")).toBe(mine.item);
 });
