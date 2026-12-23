@@ -462,8 +462,13 @@ export class PaletteSearch implements IPaletteSearch {
     }
     const listsOwn = ranked.some((row) => ownRow(tab, row));
     const ownKeys = new Set(ranked.map((row) => row.key));
+    const ownSettled =
+      results.status !== "searching" && !(tab === "parts" && libraryView.status === "loading");
     const elsewhereRows: ReadonlyArray<ElsewhereMatches> =
-      searching && tab !== "all" && ranked.filter((row) => ownRow(tab, row)).length <= FEW_MATCHES
+      searching &&
+      ownSettled &&
+      tab !== "all" &&
+      ranked.filter((row) => ownRow(tab, row)).length <= FEW_MATCHES
         ? OTHER_TABS.filter((option) => option !== tab)
             .map((option) => ({
               tab: option,
