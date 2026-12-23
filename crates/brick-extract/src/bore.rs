@@ -82,6 +82,8 @@ fn radial(p: Vec3, axis: &BoreAxis) -> f64 {
     dot(off, off).sqrt()
 }
 
+const BARYCENTRIC_GUARD: f64 = 1e-9;
+
 fn hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> Option<f64> {
     let [a, b, c] = triangle.points;
     let e1 = sub(b, a);
@@ -96,7 +98,11 @@ fn hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> Option<f64> {
     let q = cross(s, e1);
     let v = dot(ray, q) / det;
     let t = dot(e2, q) / det;
-    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0).then_some(t)
+    (u >= -BARYCENTRIC_GUARD
+        && v >= -BARYCENTRIC_GUARD
+        && u + v <= 1.0 + BARYCENTRIC_GUARD
+        && t > 0.0)
+        .then_some(t)
 }
 
 fn column(matrix: &Affine, index: usize) -> Vec3 {
@@ -795,7 +801,7 @@ impl Tessellation {
         let (e1, e2) = across(axis.direction);
         let bearing = |d: Vec3| atan2(dot(d, e2), dot(d, e1));
         let n = self.directions.len();
-        (0..n)
+        let gaps: Vec<f64> = (0..n)
             .filter(|&k| self.drawn[k])
             .map(|k| {
                 let gap = bearing(self.directions[(k + 1) % n]) - bearing(self.directions[k]);
@@ -805,6 +811,15 @@ impl Tessellation {
                     gap
                 }
             })
+            .collect();
+        let narrowest = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+        if !narrowest.is_finite() {
+            return 0.0;
+        }
+        let sides = (2.0 * PI / narrowest).round().max(1.0);
+        let step = 2.0 * PI / sides;
+        gaps.iter()
+            .map(|&gap| (gap / step).round() * step)
             .fold(0.0, f64::max)
     }
 }
