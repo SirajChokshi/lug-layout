@@ -225,7 +225,7 @@ export class DisplayGround {
     floorMaterial.colorNode = this.fogged(
       mix(
         gridded(FLOOR_COLOR, this.floorGridShown),
-        linearRgb(DISPLAY_OUTSIDE_ROOM_SRGB),
+        gridded(DISPLAY_OUTSIDE_ROOM_SRGB, this.floorGridShown),
         this.roomShown,
       ).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
@@ -252,7 +252,7 @@ export class DisplayGround {
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
     return mix(
       color,
-      linearRgb(HORIZON_COLOR),
+      mix(linearRgb(HORIZON_COLOR), linearRgb(DISPLAY_ROOM_BACKDROP_SRGB), this.roomShown),
       smoothstep(this.fogRange.x, this.fogRange.y, distance),
     );
   }
