@@ -127,6 +127,7 @@ export interface PlanPlacement extends PlacedRealElements {
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
+  readonly runScope?: number;
   readonly carried?: CarriedTrack | null;
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
@@ -219,16 +220,12 @@ function issue(
   return { rule, severity: "error", placements, message, ...offTable };
 }
 
-function isWholeMm(value: number): boolean {
-  return Number.isInteger(value);
-}
-
 function reachLimitValid(region: PlanRegion): boolean {
-  return isWholeMm(region.maxReachMm) && region.maxReachMm >= 0;
+  return Number.isInteger(region.maxReachMm) && region.maxReachMm >= 0;
 }
 
 function rectProblem(rect: MmRect): string | null {
-  if (![rect.x, rect.z, rect.width, rect.depth].every(isWholeMm)) {
+  if (![rect.x, rect.z, rect.width, rect.depth].every(Number.isInteger)) {
     return "is not in whole millimetres";
   }
   if (rect.width <= 0 || rect.depth <= 0) return "has no area";
@@ -245,14 +242,14 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
   if (
-    !isWholeMm(footprint.roomWidthMm) ||
-    !isWholeMm(footprint.roomDepthMm) ||
+    !Number.isInteger(footprint.roomWidthMm) ||
+    !Number.isInteger(footprint.roomDepthMm) ||
     footprint.roomWidthMm <= 0 ||
     footprint.roomDepthMm <= 0
   ) {
     issues.push(issue("footprint", [], "The room needs a positive width and depth in whole mm."));
   }
-  if (!isWholeMm(region.maxOverhangMm) || region.maxOverhangMm < 0) {
+  if (!Number.isInteger(region.maxOverhangMm) || region.maxOverhangMm < 0) {
     issues.push(issue("footprint", [], "The overhang limit must be zero or more whole mm."));
   }
   if (!reachLimitValid(region)) {
@@ -269,7 +266,7 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
     const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
     if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
-    if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
+    if (!Number.isInteger(table.heightMm) || table.heightMm <= 0) {
       issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
@@ -1383,6 +1380,7 @@ interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
+  readonly scope?: string;
 }
 
 function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
@@ -1650,6 +1648,8 @@ function studsText(studs: number): string {
   return `${studs} ${studs === 1 ? "stud" : "studs"}`;
 }
 
+const RUN_SCOPES = ["only this run ", "the selected track "] as const;
+
 interface SeamMove {
   readonly studs: number;
   readonly table: string;
@@ -1669,9 +1669,10 @@ function noMoveText(lines: number, offTables: boolean, disconnects: boolean): st
 function movesText(
   [nearest, other]: ReadonlyArray<SeamMove>,
   { lines, offTables, disconnects }: AxisMoves,
+  scope: string,
 ): string {
   if (nearest === undefined) return noMoveText(lines, offTables, disconnects);
-  const first = `move ${studsText(nearest.studs)} toward "${nearest.table}"`;
+  const first = `move ${scope}${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
   return `${first} or ${studs} toward "${other.table}"`;
@@ -1737,6 +1738,7 @@ function seamMoveClause(
       .filter((move) => Number.isFinite(move.studs))
       .toSorted((a, b) => a.studs - b.studs),
     moves,
+    body.scope ?? "",
   );
 }
 
@@ -1839,10 +1841,6 @@ function outlineOffTableIssue(
   );
 }
 
-function carriedTrackSubject(label: string): string {
-  return `Track carried by ${label}`;
-}
-
 function bodyRect(bodyBox: Float64Array): LduRect {
   return {
     minX: bodyBox[BOX_MIN_X] ?? Number.NaN,
@@ -1933,6 +1931,7 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
+    scope: RUN_SCOPES[placement.runScope ?? 0] ?? "",
   });
 }
 
@@ -2001,7 +2000,7 @@ export function placementIssues(
       const track =
         carried === null
           ? null
-          : outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines);
+          : outlineOffTableIssue(ctx, key, `Track carried by ${label}`, carried.outlines);
       if (track) out.push(track);
     }
   }
@@ -2020,7 +2019,7 @@ export function placementIssues(
       if (crossing) out.push(crossing);
     }
     if (carried !== null) {
-      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
+      const crossing = outlineSeamIssue(ctx, key, `Track carried by ${label}`, carried.outlines, {
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,

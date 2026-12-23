@@ -12,6 +12,9 @@ export const WRITE_UPDATE = 1;
 
 const INITIAL_ENTRIES = 16;
 
+export const RUN_ALONE = 0;
+export const RUN_SELECTED = 1;
+
 function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> {
   if (array.length >= length) return array;
   const grown = new Uint8Array(Math.max(length, array.length * 2));
@@ -64,6 +67,7 @@ export class PlanDelta {
   trackRunsWritten = false;
   trackRunCount = 0;
   trackRuns = new Int32Array(INITIAL_ENTRIES);
+  trackRunScopes = new Uint8Array(INITIAL_ENTRIES);
 
   reset(): void {
     this.cleared = false;
@@ -75,6 +79,8 @@ export class PlanDelta {
 
   writeTrackRuns(pieces: number): Int32Array {
     this.trackRuns = roomInt32(this.trackRuns, pieces);
+    this.trackRunScopes = roomUint8(this.trackRunScopes, pieces);
+    this.trackRunScopes.fill(0, 0, pieces);
     this.trackRunCount = pieces;
     this.trackRunsWritten = true;
     return this.trackRuns;

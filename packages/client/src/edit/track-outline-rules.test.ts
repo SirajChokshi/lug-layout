@@ -4,7 +4,14 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_MEETINGS, PlanDelta, emptyFacts, type PlanIssue, type TrackOutline } from "@brr/domain";
+import {
+  NO_MEETINGS,
+  PlanDelta,
+  RUN_SELECTED,
+  emptyFacts,
+  type PlanIssue,
+  type TrackOutline,
+} from "@brr/domain";
 import { chunkKey, mmFromLdu, pose16, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -155,7 +162,7 @@ const WEST_TABLE: LduTable = { name: "A", minX: 0, minZ: 0, maxX: SEAM_LDU, maxZ
 const EAST_TABLE: LduTable = { name: "B", minX: SEAM_LDU, minZ: 0, maxX: 4000, maxZ: 2000 };
 const ABUTTING = [WEST_TABLE, EAST_TABLE];
 const ACROSS_THE_SEAM = 'between tables "A" and "B"; a seam must fall between placements.';
-const EIGHT_EITHER_WAY = 'Move 8 studs toward "A" or 8 toward "B".';
+const EIGHT_EITHER_WAY = 'Move only this run 8 studs toward "A" or 8 toward "B".';
 const NO_END_FACES_ACROSS =
   "No move puts a joint on the seam: none of its ends faces straight across it.";
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
@@ -187,7 +194,7 @@ describe("track across the seam between two abutting tables, from each piece's o
     expect(onSeam.drawing.footprintAt(0).box.minX).toBeLessThan(SEAM_LDU);
     expect([outlineRows(onSeam), outlineRows(short)]).toEqual([
       [],
-      [across("Train Track 9V Curved #1", 'Move 1 stud toward "B".')],
+      [across("Train Track 9V Curved #1", 'Move only this run 1 stud toward "B".')],
     ]);
   });
 
@@ -226,7 +233,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
       straightsFrom(SEAM_STUDS - 32n),
       straightsFrom(SEAM_STUDS - 16n),
     ]).toEqual([
-      [across("Train Track 9V Straight #2", 'Move 3 studs toward "A" or 13 toward "B".')],
+      [
+        across(
+          "Train Track 9V Straight #2",
+          'Move only this run 3 studs toward "A" or 13 toward "B".',
+        ),
+      ],
       [],
       [],
     ]);
@@ -244,7 +256,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
       turn([CURVE, CURVE, CURVE, CURVE, ...straights]),
       turn([CURVE, CURVE, STRAIGHT, CURVE, CURVE, ...straights]),
     ]).toEqual([
-      [across("Train Track 9V Straight #6", 'Move 6 studs toward "B" or 10 toward "A".')],
+      [
+        across(
+          "Train Track 9V Straight #6",
+          'Move only this run 6 studs toward "B" or 10 toward "A".',
+        ),
+      ],
       [
         across(
           "Train Track 9V Straight #6",
@@ -276,12 +293,12 @@ describe("how far track across a seam must move to put a joint on it, from its e
         acrossTables(
           "Train Track 9V Straight #1",
           '"A" and "B"',
-          'Move 3 studs toward "B" or 13 toward "A".',
+          'Move only this run 3 studs toward "B" or 13 toward "A".',
         ),
         acrossTables(
           "Train Track 9V Straight #11",
           '"B" and "C"',
-          'Move 3 studs toward "C" or 13 toward "B".',
+          'Move only this run 3 studs toward "C" or 13 toward "B".',
         ),
       ],
       [],
@@ -307,7 +324,38 @@ describe("how far track across a seam must move to put a joint on it, from its e
     plan.plans.apply(joined);
     expect([apart, outlineRows(plan)]).toEqual([
       [across("Train Track 9V Straight #1", EIGHT_EITHER_WAY)],
-      [across("Train Track 9V Straight #1", 'Move 8 studs toward "A".')],
+      [across("Train Track 9V Straight #1", 'Move only this run 8 studs toward "A".')],
+    ]);
+  });
+
+  it("two runs side by side across one seam: each row's move is for its own run until both are selected, then one move is for the selected track", () => {
+    const plan = piecesLaidIn(ABUTTING, [
+      [STRAIGHT, studPose(SEAM_STUDS - 8n, 30n, EAST)],
+      [STRAIGHT, studPose(SEAM_STUDS - 3n, 70n, EAST)],
+    ]);
+    const apart = outlineRows(plan);
+    const selected = new PlanDelta();
+    selected.writeTrackRuns(2).set([0, 0]);
+    selected.trackRunScopes.set([RUN_SELECTED, RUN_SELECTED]);
+    plan.plans.apply(selected);
+    expect([apart, outlineRows(plan)]).toEqual([
+      [
+        across("Train Track 9V Straight #1", EIGHT_EITHER_WAY),
+        across(
+          "Train Track 9V Straight #2",
+          'Move only this run 3 studs toward "B" or 13 toward "A".',
+        ),
+      ],
+      [
+        across(
+          "Train Track 9V Straight #1",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+        across(
+          "Train Track 9V Straight #2",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+      ],
     ]);
   });
 
@@ -325,7 +373,7 @@ describe("how far track across a seam must move to put a joint on it, from its e
         ),
       );
     expect([narrow(0), narrow(SEAM_LDU - 600)]).toEqual([
-      [across("Train Track 9V Straight #2", 'Move 3 studs toward "A".')],
+      [across("Train Track 9V Straight #2", 'Move only this run 3 studs toward "A".')],
       [across("Train Track 9V Straight #2", "No move keeps track on the tables.")],
     ]);
   });
@@ -513,7 +561,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       start: studPose(SEAM_STUDS - 24n, 50n, EAST),
       track: [STRAIGHT, STRAIGHT],
     });
-    expect(outlineRows(plan)).toEqual([carriedAcross(EIGHT_EITHER_WAY)]);
+    expect(outlineRows(plan)).toEqual([carriedAcross('Move 8 studs toward "A" or 8 toward "B".')]);
   });
 
   it("the model moves as a whole: with a second run's joints in step it can move 8 either way, and with them 4 studs out of step only far enough to take one run wholly off the seam", () => {
@@ -524,7 +572,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
         carriedIn(ABUTTING, { ...model, beside: { start: studPose(x, 70n, EAST), track } }),
       );
     expect([besideFrom(SEAM_STUDS - 24n), besideFrom(SEAM_STUDS - 28n)]).toEqual([
-      [carriedAcross(EIGHT_EITHER_WAY)],
+      [carriedAcross('Move 8 studs toward "A" or 8 toward "B".')],
       [carriedAcross('Move 24 studs toward "A" or 28 toward "B".')],
     ]);
   });
