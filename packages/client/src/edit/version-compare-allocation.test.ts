@@ -147,7 +147,7 @@ it(
       comparing.showGuides();
     };
     refresh();
-    const compared = editor.snapshot().comparison;
+    const compared = editor.comparison;
     expect(compared?.added ?? 0).toBeGreaterThan(ROWS * TRAIN_XS.length);
 
     let undone = false;
@@ -159,7 +159,7 @@ it(
     };
     edit();
     edit();
-    expect(editor.snapshot().comparison).toEqual(compared);
+    expect(editor.comparison).toEqual(compared);
     const compare = (): void => {
       comparing.refreshVersionMarks();
     };

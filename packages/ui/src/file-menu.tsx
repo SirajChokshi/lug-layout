@@ -395,7 +395,7 @@ function VersionsDialog({
   const nameField = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   useDialogFocus(dialog, nameField);
-  const { versions, comparison } = snapshot;
+  const { versions, comparison } = editor;
   const stored =
     snapshot.status === "ready" && snapshot.world !== null && snapshot.storageError === null;
   const writable = stored && !snapshot.readOnly;

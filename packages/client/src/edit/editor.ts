@@ -233,7 +233,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, NoteRecordV2, WorldVersionEntry } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -1069,7 +1069,6 @@ export interface TrainClearanceView {
 export interface EditorSnapshot
   extends WorldSessionView, FrameLoopView, GroundView, TrackEditView, NoteEditView {
   readonly status: EditorStatus;
-  readonly comparison: VersionComparison | null;
   readonly engine: EngineView;
   readonly trainClearance: TrainClearanceView;
   readonly error: string | null;
@@ -1230,6 +1229,7 @@ export interface EditorOptions {
 }
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
+  readonly comparison: VersionComparison | null;
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
@@ -3637,8 +3637,6 @@ export class Editor implements IEditor, IEditedWorld {
     world: null,
     worlds: [],
     kits: [],
-    versions: [],
-    comparison: null,
     fileError: null,
     fileNote: null,
     storageError: null,
@@ -4199,6 +4197,8 @@ export class Editor implements IEditor, IEditedWorld {
     readonly columns: FootprintColumns;
   } | null = null;
   private readonly versionChanges = new KernelChanges();
+  private shownComparison: VersionComparison | null = null;
+  private shownVersions: ReadonlyArray<WorldVersionEntry> | null = null;
   private versionGuidesHidden = false;
   private versionStale = false;
   private readonly frameSnap: FrameSnap;
@@ -4445,7 +4445,15 @@ export class Editor implements IEditor, IEditedWorld {
   private sessionChanged(): void {
     const view = this.session.view();
     const refusedBefore = this.refusedWhy();
+    const versions = this.session.versions;
+    const versionsChanged = versions !== this.shownVersions;
+    this.shownVersions = versions;
+    const before = this.state;
     this.update({ ...view, readOnly: worldReadOnly(view) });
+    if (versionsChanged && this.state === before) {
+      this.state = { ...this.state };
+      for (const listener of this.listeners) listener();
+    }
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
@@ -6714,7 +6722,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.versionChanges.segmentCount = 0;
       this.sendVersionGuides();
       this.versionStale = false;
-      this.update({ comparison: null });
+      this.showComparison(null);
       this.showGuides();
       return;
     }
@@ -6877,7 +6885,7 @@ export class Editor implements IEditor, IEditedWorld {
     const changes = this.versionChanges;
     kernel.compareFootprints(columns, this.guideY, changes);
     this.sendVersionGuides();
-    const shown = this.state.comparison;
+    const shown = this.shownComparison;
     if (
       shown !== null &&
       shown.version === compared.version &&
@@ -6887,15 +6895,20 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return;
     }
-    this.update({
-      comparison: {
-        version: compared.version,
-        name: compared.name,
-        added: changes.added,
-        removed: changes.removed,
-        moved: changes.moved,
-      },
+    this.showComparison({
+      version: compared.version,
+      name: compared.name,
+      added: changes.added,
+      removed: changes.removed,
+      moved: changes.moved,
     });
+  }
+
+  private showComparison(comparison: VersionComparison | null): void {
+    if (this.shownComparison === comparison) return;
+    this.shownComparison = comparison;
+    this.state = { ...this.state };
+    for (const listener of this.listeners) listener();
   }
 
   private sendVersionGuides(): void {
@@ -17425,6 +17438,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   get versionsLimit(): number {
     return this.session.versionsLimit;
+  }
+
+  get versions(): ReadonlyArray<WorldVersionEntry> {
+    return this.session.versions;
+  }
+
+  get comparison(): VersionComparison | null {
+    return this.shownComparison;
   }
 
   worldNameIssue(name: string): string | null {

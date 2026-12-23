@@ -35,7 +35,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
-  readonly editor: Pick<IEditor, "compareWithVersion">;
+  readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
@@ -332,7 +332,14 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
   );
 }
 
-export function HotbarDock({ editor, snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
+export function HotbarDock({
+  editor,
+  snapshot,
+  hotbar,
+  outcomes,
+  shellMode,
+  driving,
+}: HotbarDockProps) {
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
@@ -340,8 +347,8 @@ export function HotbarDock({ editor, snapshot, hotbar, outcomes, shellMode, driv
   );
   return (
     <section aria-label="Tool">
-      {snapshot.comparison !== null && shellMode !== "play" && (
-        <VersionLegend editor={editor} comparison={snapshot.comparison} />
+      {editor.comparison !== null && shellMode !== "play" && (
+        <VersionLegend editor={editor} comparison={editor.comparison} />
       )}
       <OutcomeLine outcomes={outcomes} />
       <div className="hotbar-dock" hidden={shellMode === "play" ? !driving : slots.length === 0}>

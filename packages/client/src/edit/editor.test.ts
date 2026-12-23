@@ -11780,7 +11780,7 @@ it("marks a train changed while comparing versions when a wagon is uncoupled fro
     },
   });
   const changes = () => {
-    const shown = editor.snapshot().comparison;
+    const shown = editor.comparison;
     return shown && [shown.added, shown.removed, shown.moved];
   };
   await nextMicrotask();

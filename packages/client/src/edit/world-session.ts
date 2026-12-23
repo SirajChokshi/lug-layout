@@ -360,7 +360,6 @@ export interface WorldSessionView {
   readonly opening: WorldOpeningView | null;
   readonly worlds: ReadonlyArray<WorldIndexEntry>;
   readonly kits: ReadonlyArray<KitIndexEntry>;
-  readonly versions: ReadonlyArray<WorldVersionEntry>;
   readonly fileError: string | null;
   readonly fileNote: string | null;
   readonly storageError: string | null;
@@ -504,6 +503,7 @@ export interface IEditedWorld extends IPlanSheetSource {
 export interface IWorldFiles {
   readonly worldNameMaxLength: number;
   readonly versionsLimit: number;
+  readonly versions: ReadonlyArray<WorldVersionEntry>;
   worldNameIssue(name: string): string | null;
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
@@ -1114,13 +1114,17 @@ class ViewRecord implements SavedViewV1 {
 export class WorldSession implements IWorldSession {
   readonly worldNameMaxLength = WORLD_NAME_MAX_LENGTH;
   readonly versionsLimit = MOST_VERSIONS;
+  private savedVersions: ReadonlyArray<WorldVersionEntry> = [];
+
+  get versions(): ReadonlyArray<WorldVersionEntry> {
+    return this.savedVersions;
+  }
   private readonly listeners = new Set<() => void>();
   private state: WorldSessionView = {
     world: null,
     opening: null,
     worlds: [],
     kits: [],
-    versions: [],
     fileError: null,
     fileNote: null,
     storageError: null,
@@ -1970,11 +1974,10 @@ export class WorldSession implements IWorldSession {
   private async refreshWorlds(): Promise<void> {
     if (this.state.storageError !== null) return;
     const id = this.current?.id ?? null;
-    this.update({
-      worlds: await this.repository.list(),
-      kits: await this.repository.kits(),
-      versions: id === null ? [] : await this.repository.versions(id),
-    });
+    const worlds = await this.repository.list();
+    const kits = await this.repository.kits();
+    this.savedVersions = id === null ? [] : await this.repository.versions(id);
+    this.update({ worlds, kits });
   }
 
   private async openFirstWorld(): Promise<void> {
@@ -2192,7 +2195,8 @@ export class WorldSession implements IWorldSession {
     this.copyLost = false;
     this.openingModels = null;
     this.openedWhenIn = null;
-    this.update({ fileError: null, opening: null, storageWarnings: [], versions: [] });
+    this.savedVersions = [];
+    this.update({ fileError: null, opening: null, storageWarnings: [] });
     this.comparedVersion = null;
     void this.editedWorld().compareWith(null);
     if (current.id !== null) void this.listVersions(current.id);
@@ -2945,7 +2949,9 @@ export class WorldSession implements IWorldSession {
   private async listVersions(id: string): Promise<void> {
     if (this.state.storageError !== null) return;
     const versions = await this.repository.versions(id);
-    if (this.current?.id === id) this.update({ versions });
+    if (this.current?.id !== id) return;
+    this.savedVersions = versions;
+    this.update({});
   }
 
   saveVersion(name: string): Promise<boolean> {
@@ -2960,8 +2966,8 @@ export class WorldSession implements IWorldSession {
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
       const trimmed = name.trim();
-      const taken = new Set(this.state.versions.map((saved) => saved.name));
-      let number = this.state.versions.length + 1;
+      const taken = new Set(this.savedVersions.map((saved) => saved.name));
+      let number = this.savedVersions.length + 1;
       while (taken.has(`Version ${number}`)) number++;
       await this.repository.saveVersion(id, trimmed === "" ? `Version ${number}` : trimmed);
       await this.listVersions(id);
@@ -2999,7 +3005,7 @@ export class WorldSession implements IWorldSession {
           return;
         }
         const id = this.current?.id ?? null;
-        const entry = this.state.versions.find((saved) => saved.version === version);
+        const entry = this.savedVersions.find((saved) => saved.version === version);
         if (id === null || !entry) throw new Error(`version ${version} isn't saved`);
         const read = await this.repository.readVersion(id, entry.version);
         if (!read.ok) throw new Error(issueText(read.issues));
