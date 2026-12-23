@@ -9,6 +9,7 @@ export type {
   GhostGlyphs,
   GhostSideMarks,
   GhostSprite,
+  GhostStreetSide,
   GhostVerdict,
   GraphicsApi,
   GroundRect,
@@ -34,9 +35,11 @@ export type {
   StudInstances,
   TrackEndKind,
   TrackEndMarker,
+  TrackJoinMarker,
   WorldBox,
 } from "./scene-backend.ts";
 export {
+  STUD_OF_UNOWNED_PART,
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
@@ -46,6 +49,8 @@ export {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   GUIDE_GRID_STUDS,
+  crossingRampPreviewChunk,
+  isCrossingRampPreviewChunk,
   INSTANCE_MATRIX_FLOATS,
   LOOK_FEATURES,
   PROJECTED_IN_VIEW,

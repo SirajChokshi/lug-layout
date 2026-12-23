@@ -127,6 +127,7 @@ const BRANCHING_RIGHT = "ldraw:75541-f1";
 const CROSSING_PART = "ldraw:32087";
 const BRANCHING_LEFT = "ldraw:75542-f1";
 const CURVE_STROKE_STUDS = 14;
+const CURVE_APPROACH_STUDS = 44;
 const MIDWAY_STUDS = 48;
 const SEAM_BEFORE_MIDWAY_STUDS = 46;
 const SLOW_STEP_STUDS = 0.5;
@@ -561,6 +562,18 @@ async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Pr
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
   return laidFrom(layout, await usersYardInstances()).length;
+}
+
+async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackDrawing> {
+  const layout = drawing(smart);
+  if (kind === "corner") {
+    layout.setDrawingPlates(await usersMilsCornerLaid(layout));
+    return layout;
+  }
+  const arrangement = layout.blueprint("oval", OVAL_SIZE, 0);
+  if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
+  layout.applyTrack(layout.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+  return layout;
 }
 
 async function usersMilsCornerLaid(layout: TrackDrawing): Promise<number> {
@@ -1940,15 +1953,11 @@ it(
 );
 
 it(
-  "a stroke across track where it curves lays nothing, saying switches and crossings fit only on straight track, rather than a crossing in a straight near the curve, on a generated oval and on a user's own MILS corner module",
+  "a stroke across track where it curves lays the run up to the curve and stops short there, saying switches and crossings fit only on straight track, rather than a crossing in a straight near the curve, on a generated oval and on a user's own MILS corner module",
   async () => {
-    const oval = drawing(true);
-    const arrangement = oval.blueprint("oval", OVAL_SIZE, 0);
-    if (!arrangement) throw new Error("the 9V oval blueprint is not offered");
-    oval.applyTrack(oval.arrangementChange(arrangement, studPose(0, 0, 0), 0));
-    const corner = drawing(true);
-    corner.setDrawingPlates(await usersMilsCornerLaid(corner));
-    for (const layout of [oval, corner]) {
+    for (const kind of ["oval", "corner"] as const) {
+      const layout = await layoutOf(true, kind);
+      const plain = await layoutOf(false, kind);
       const views = allPieces(layout).map((placement) => layout.laidPieceView(placement));
       const landmarks = [...views.filter((other) => other.piece !== CURVE), ...layout.openEnds()];
       const awayFromLandmarks = (view: (typeof views)[number]): number =>
@@ -1961,8 +1970,13 @@ it(
       if (!curve) throw new Error("the layout has no curve");
       const along = zeta16Direction(curve.heading);
       const [x, z] = [curve.xLdu / STUD_LDU, curve.zLdu / STUD_LDU];
+      const drawn = polyline([
+        [x + along.z * CURVE_APPROACH_STUDS, z - along.x * CURVE_APPROACH_STUDS],
+        [x + 0.3, z],
+        [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
+      ]);
       const before = layout.records();
-      const across = stroke(
+      const short = stroke(
         layout,
         polyline([
           [x + along.z * CURVE_STROKE_STUDS, z - along.x * CURVE_STROKE_STUDS],
@@ -1970,10 +1984,19 @@ it(
           [x - along.z * CURVE_STROKE_STUDS, z + along.x * CURVE_STROKE_STUDS],
         ]),
       );
-
-      expect(across.view).toMatchObject({ noFit: "curved", closure: "blocked", pieces: 0 });
-      expect(across.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(short.view).toMatchObject({ noFit: "curved", replaces: 0, pieces: 0 });
       expect(layout.records()).toEqual(before);
+
+      const across = stroke(layout, drawn);
+      stroke(plain, drawn);
+
+      expect(across.view).toMatchObject({ noFit: "curved", closure: null, replaces: 0 });
+      expect(across.view?.blocked).toBeTruthy();
+      expect(across.outcome.change.lift).toEqual([]);
+      expect(across.laid.filter((id) => isCrossing(id) || isTurnout(id))).toEqual([]);
+      expect(across.laid.length).toBeGreaterThan(0);
+      expect(layout.records()).toEqual(plain.records());
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     }
   },
   TIMEOUT_MS,
@@ -2488,7 +2511,7 @@ function seededRandom(seed: number): () => number {
 }
 
 it(
-  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as the recorded closure answers did",
+  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as recorded",
   async () => {
     const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
     const recordedAnswers = JSON.parse(recorded) as {
