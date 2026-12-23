@@ -331,7 +331,11 @@ import type {
   FrameTimes,
   IEditorFrameLoop,
 } from "./editor-frame-loop.ts";
-import type { IConnectorTables, PartWithoutConnectorRecord } from "../connect/connector-tables.ts";
+import type {
+  IConnectorTables,
+  PartWithoutConnectorRecord,
+  PlaceableConnectorTables,
+} from "../connect/connector-tables.ts";
 import {
   type CatalogItemView,
   type CheckedStuds,
@@ -4169,6 +4173,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly groupPins = new WeakSet<PlacementRef>();
   private awaitedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTables: ReadonlyArray<ModelMember> | null = null;
+  private failedTablesReason = "";
   private pinDrop: (() => void) | null = null;
   private readonly replayDeferredGroup = (): void => {
     if (this.queuedGroup === null) {
@@ -7552,7 +7557,9 @@ export class Editor implements IEditor, IEditedWorld {
         const placement = this.query.group;
         if (moving && placement) {
           const cursor = this.cursorShift(moving);
-          this.showHeld(moving, this.matedFallback(moving, placement, cursor), cursor);
+          const shown =
+            this.failedTablesGroup(moving, cursor) ?? this.matedFallback(moving, placement, cursor);
+          this.showHeld(moving, shown, cursor);
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -9475,6 +9482,20 @@ export class Editor implements IEditor, IEditedWorld {
     this.holePins.carry(kept.anchor, kept.members);
   }
 
+  private failedTablesGroup(
+    held: HeldGroup,
+    cursor: { readonly dx: number; readonly dz: number },
+  ): GroupPlacement | null {
+    if (this.failedTables !== held.models) return null;
+    const targets = this.shiftedTargets(held, cursor);
+    const index = held.frameModel ?? 0;
+    const member = held.models[index];
+    const pose = targets.modelPoses[index];
+    if (!member || !pose) return null;
+    const refusal = refusedAt(member.placeable.id, pose, this.failedTablesReason);
+    return { ...targets, refusal, waits: false };
+  }
+
   private heldTablesLoaded(held: GroupEdit): boolean {
     for (const member of held.models) {
       if (!this.connectorTables.loaded(member.placeable)) return false;
@@ -9507,27 +9528,48 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private async refusedHeldTables(
+    missing: ReadonlyArray<Placeable>,
+    loaded: ReadonlyArray<PlaceableConnectorTables>,
+  ): Promise<string | null> {
+    const refusals = await Promise.all(
+      missing.map((placeable, index) =>
+        (loaded[index]?.withoutRecords.length ?? 0) === 0
+          ? null
+          : this.catalog.refusedConnectorRead(placeable),
+      ),
+    );
+    return refusals.find((refusal) => refusal !== null) ?? null;
+  }
+
   private awaitHeldTables(held: GroupEdit): void {
     if (this.awaitedTables === held.models) return;
     this.awaitedTables = held.models;
     const missing = held.models
       .map((member) => member.placeable)
       .filter((placeable) => !this.connectorTables.loaded(placeable));
-    Promise.all(missing.map((placeable) => this.connectorTables.load(placeable))).then(
-      () => {
-        this.awaitedTables = null;
-        this.search.bridgesChanged();
-        this.replayShapesWaits();
-        this.replayOrRehover();
-      },
-      (error: unknown) => {
-        this.awaitedTables = null;
-        this.failedTables = held.models;
-        this.update({ catalogError: errorText(error) });
-        this.replayShapesWaits();
-        this.replayOrRehover();
-      },
-    );
+    Promise.all(missing.map((placeable) => this.connectorTables.load(placeable)))
+      .then((loaded) => this.refusedHeldTables(missing, loaded))
+      .then(
+        (refused) => {
+          this.awaitedTables = null;
+          if (refused !== null) {
+            this.failedTables = held.models;
+            this.failedTablesReason = refused;
+            this.update({ catalogError: refused });
+          } else this.search.bridgesChanged();
+          this.replayShapesWaits();
+          this.replayOrRehover();
+        },
+        (error: unknown) => {
+          this.awaitedTables = null;
+          this.failedTables = held.models;
+          this.failedTablesReason = errorText(error);
+          this.update({ catalogError: this.failedTablesReason });
+          this.replayShapesWaits();
+          this.replayOrRehover();
+        },
+      );
   }
 
   private groupPinOffers(
@@ -13501,7 +13543,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.queried === null) return aimed;
     this.query.commit();
     const settled = this.query.group ?? aimed;
-    return settled && this.matedFallback(held, settled, this.cursorShift(held));
+    if (!settled) return settled;
+    const cursor = this.cursorShift(held);
+    return this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor);
   }
 
   private endGesture(): void {
@@ -13679,6 +13723,12 @@ export class Editor implements IEditor, IEditedWorld {
   private proposeHeld(held: HeldGroup): GroupPlacement {
     this.forgetMatedGroup();
     const cursor = { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
+    const failed = this.failedTablesGroup(held, cursor);
+    if (failed) {
+      this.leaveGroupQuery();
+      this.showHeld(held, failed, cursor);
+      return failed;
+    }
     const joined = this.placementMode() === "assist" ? this.trackJoined(held, cursor) : null;
     if (joined) this.leaveGroupQuery();
     const subject = joined ? null : this.queriedGroupOf(held);

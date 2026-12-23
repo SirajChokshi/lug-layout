@@ -21327,10 +21327,16 @@ function pinsIn(poses: ReadonlyArray<string>, module: string, grip: string): num
 class HeldConnectors extends ModelSubsetLoader {
   private holding = false;
   private failure: Error | null = null;
+  private refusal: { readonly partId: string; readonly reason: string } | null = null;
   private waiting: Array<() => void> = [];
+  private unlisted: string | null = null;
 
   hold(): void {
     this.holding = true;
+  }
+
+  unlist(partId: string): void {
+    this.unlisted = partId;
   }
 
   release(): void {
@@ -21343,9 +21349,16 @@ class HeldConnectors extends ModelSubsetLoader {
     this.release();
   }
 
+  refuse(partId: string, reason: string): void {
+    this.refusal = { partId, reason };
+    this.release();
+  }
+
   override async readPartConnectors(lod: BundleLod, partId: string): Promise<ConnectorLoad> {
     if (this.holding) await new Promise<void>((resume) => this.waiting.push(resume));
     if (this.failure) throw this.failure;
+    if (this.unlisted === partId) return { kind: "unlisted" };
+    if (this.refusal?.partId === partId) return { kind: "refused", reason: this.refusal.reason };
     return super.readPartConnectors(lod, partId);
   }
 }
@@ -21860,102 +21873,122 @@ it.each(["lands", "fails"] as const)(
   120_000,
 );
 
+async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
+  const holder: { held: HeldConnectors | null; imports: HeldConnectors | null } = {
+    held: null,
+    imports: null,
+  };
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const open = new ModelSubsetLoader(bound.get(PART_BUNDLE_LOADER), []);
+      holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), []);
+      holder.imports = new HeldConnectors(open, []);
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(holder.held);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(holder.imports, servedConnectors(holder.imports)),
+        );
+      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+    },
+  );
+  const held = holder.held;
+  const imports = holder.imports;
+  if (!held || !imports) throw new Error("the editor has no bundle loader");
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT.replaceAll("3701.dat", "3702.dat")),
+  );
+  const layout = [
+    "0 FILE my-layout.ldr",
+    "0 A user's layout",
+    "0 Author: Brick Railroad tests",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 set-module.ldr",
+    "1 16 0 0 600 1 0 0 0 1 0 0 0 1 set-grip.ldr",
+    "0 FILE set-grip.ldr",
+    "1 2 0 0 -600 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 0 310 -24 -840 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 310 -24 -360 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 -310 -24 -840 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 -310 -24 -360 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "0 FILE set-module.ldr",
+    "1 4 0 -24 600 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\n");
+  const set = await importUserFile(
+    editor,
+    "my-module-and-grip.ldr",
+    new TextEncoder().encode(
+      layout
+        .replace("0 FILE my-layout.ldr", "0 FILE my-module-and-grip.ldr")
+        .replace("1 4 0 -24 0", "1 4 0 0 0")
+        .replaceAll("3701.dat", "3702.dat"),
+    ),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  editor.chooseItem(null);
+  if (outcome !== "lands") imports.unlist("ldraw:3701");
+  const parts = await container.get(MODEL_IMPORTER).layoutParts("my-layout.ldr", layout);
+  const modulePart = parts.find((part) => part.name === "set-module.ldr");
+  const gripPart = parts.find((part) => part.name === "set-grip.ldr");
+  if (!modulePart || !gripPart) throw new Error("the layout has no module and grip");
+  await importUserFile(editor, modulePart.name, new TextEncoder().encode(modulePart.text));
+  editor.chooseItem(null);
+  held.hold();
+  await editor.pickSetPiece(set, "set-grip.ldr");
+  editor.chooseItem(null);
+  const gripBytes = new TextEncoder().encode(gripPart.text);
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const adopting = editor.addImportedModel(
+    {
+      sha256: await contentSha256(gripBytes),
+      name: gripPart.name,
+      bytes: gripBytes,
+      number: 1,
+    },
+    "quiet",
+  );
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const tables = container.get(CONNECTOR_TABLES);
+  const grip = await vi.waitFor(
+    async () => {
+      await frame();
+      const found = catalog
+        .placeables()
+        .find((placeable) => placeable?.label.startsWith("set-grip.ldr"));
+      if (!found) throw new Error("the layout's grip is not in the library");
+      return found;
+    },
+    { timeout: 30_000 },
+  );
+  await editor.importLayoutFile({
+    name: "my-layout.ldr",
+    bytes: new TextEncoder().encode(layout),
+  });
+  return {
+    editor,
+    backend,
+    frame,
+    container,
+    held,
+    imports,
+    module,
+    catalog,
+    tables,
+    grip,
+    adopting,
+  };
+}
+
 it.each(["lands", "fails"] as const)(
   "a group whose member's connectors are unread at drag start keeps finding pins (%s), and the drop adds the pins only when those reads load",
   async (outcome) => {
-    const holder: { held: HeldConnectors | null; imports: HeldConnectors | null } = {
-      held: null,
-      imports: null,
-    };
-    const { editor, backend, frame, container } = await startEditor(
-      [],
-      new BundleDirectoryFetcher(),
-      [],
-      (bound) => {
-        const open = new ModelSubsetLoader(bound.get(PART_BUNDLE_LOADER), []);
-        holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), []);
-        holder.imports = new HeldConnectors(open, []);
-        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(holder.held);
-        bound
-          .rebind(MODEL_IMPORTER)
-          .toConstantValue(
-            new InThreadModelImporter(holder.imports, servedConnectors(holder.imports)),
-          );
-        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
-      },
-    );
-    const held = holder.held;
-    const imports = holder.imports;
-    if (!held || !imports) throw new Error("the editor has no bundle loader");
-    const module = await importUserFile(
-      editor,
-      PIN_HOLE_MODULE,
-      new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
-    );
-    const layout = [
-      "0 FILE my-layout.ldr",
-      "0 A user's layout",
-      "0 Author: Brick Railroad tests",
-      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 set-module.ldr",
-      "1 16 0 0 600 1 0 0 0 1 0 0 0 1 set-grip.ldr",
-      "0 FILE set-grip.ldr",
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "0 FILE set-module.ldr",
-      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-      "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
-      "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
-      "1 0 -310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
-      "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
-      "",
-    ].join("\n");
-    const set = await importUserFile(
-      editor,
-      "my-module-and-grip.ldr",
-      new TextEncoder().encode(
-        layout
-          .replace("0 FILE my-layout.ldr", "0 FILE my-module-and-grip.ldr")
-          .replace("1 4 0 -24 0", "1 4 0 0 0"),
-      ),
-    );
-    await placer(editor, backend)(module, 0, 0);
-    editor.chooseItem(null);
-    const parts = await container.get(MODEL_IMPORTER).layoutParts("my-layout.ldr", layout);
-    const modulePart = parts.find((part) => part.name === "set-module.ldr");
-    const gripPart = parts.find((part) => part.name === "set-grip.ldr");
-    if (!modulePart || !gripPart) throw new Error("the layout has no module and grip");
-    await importUserFile(editor, modulePart.name, new TextEncoder().encode(modulePart.text));
-    editor.chooseItem(null);
-    held.hold();
-    await editor.pickSetPiece(set, "set-grip.ldr");
-    editor.chooseItem(null);
-    const gripBytes = new TextEncoder().encode(gripPart.text);
-    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-    const adopting = editor.addImportedModel(
-      {
-        sha256: await contentSha256(gripBytes),
-        name: gripPart.name,
-        bytes: gripBytes,
-        number: 1,
-      },
-      "quiet",
-    );
-    const catalog = container.get(PLACEABLE_CATALOG);
-    const tables = container.get(CONNECTOR_TABLES);
-    const grip = await vi.waitFor(
-      async () => {
-        await frame();
-        const found = catalog
-          .placeables()
-          .find((placeable) => placeable?.label.startsWith("set-grip.ldr"));
-        if (!found) throw new Error("the layout's grip is not in the library");
-        return found;
-      },
-      { timeout: 30_000 },
-    );
-    await editor.importLayoutFile({
-      name: "my-layout.ldr",
-      bytes: new TextEncoder().encode(layout),
-    });
+    const { editor, backend, frame, held, module, catalog, tables, grip, adopting } =
+      await pasteWithUnreadGrip(outcome);
     expect(tables.loaded(grip)).toBeNull();
     expect(editor.snapshot().gesture?.kind).toBe("paste");
     const depth = editor.snapshot().history.undoDepth;
@@ -21975,33 +22008,26 @@ it.each(["lands", "fails"] as const)(
     );
     expect(tables.loaded(grip)).toBeNull();
     if (outcome === "lands") held.release();
-    else {
-      imports.fail("the bundle's connectors didn't load");
-      held.fail("the bundle's connectors didn't load");
-    }
+    else held.refuse("ldraw:3701", "the bundle's connectors didn't load");
     await adopting;
     const settled = await vi.waitFor(
       async () => {
         const shown = await aim();
-        expect(tables.loaded(grip)).not.toBeNull();
+        expect(outcome === "fails" || tables.loaded(grip) !== null).toBe(true);
         expect(shown).not.toContain("Finding pins");
-        expect(shown).toContain(PIN_HOLE_MODULE);
+        expect(outcome === "fails" || shown.includes(PIN_HOLE_MODULE)).toBe(true);
         return shown;
       },
       { timeout: 30_000 },
     );
-    const reported = container
-      .get(OUTCOMES)
-      .shown()
-      .filter((shown) => shown.text.tone === "refused")
-      .map((shown) => shown.text.detail);
+    const catalogNotice = editor.snapshot().catalogError;
     backend.aim(660, -140);
     editor.click(0, 0, 0);
     await vi.waitFor(
       async () => {
         await frame();
-        expect(editor.snapshot().gesture).toBeNull();
-        expect(editor.snapshot().history.undoDepth).toBe(depth + 1);
+        expect(editor.snapshot().gesture === null).toBe(outcome === "lands");
+        expect(editor.snapshot().history.undoDepth).toBe(depth + (outcome === "lands" ? 1 : 0));
       },
       { timeout: 30_000 },
     );
@@ -22019,17 +22045,46 @@ it.each(["lands", "fails"] as const)(
           !line.startsWith(`${layoutModule?.id} `),
       ).length,
       grip: dropped.some((line) => line.startsWith(`${grip.id} `)),
-      reported: [...new Set(reported)],
+      catalogNotice,
     }).toEqual({
       whileHeld: false,
       settled: outcome === "lands",
       pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
-      grip: true,
-      reported: outcome === "lands" ? [] : ["the bundle's connectors didn't load"],
+      grip: outcome === "lands",
+      catalogNotice: outcome === "lands" ? null : "the bundle's connectors didn't load",
     });
   },
   120_000,
 );
+
+it("a held group whose member's connector reads throw in both the import and the bundle is refused with the one catalog notice that reports it, and aiming it throws nothing", async () => {
+  const rejections: string[] = [];
+  const caught = (reason: unknown) => rejections.push(String(reason));
+  process.on("unhandledRejection", caught);
+  try {
+    const { editor, backend, frame, container, held, imports, adopting } =
+      await pasteWithUnreadGrip("throws");
+    const notices = container.get(NOTICES);
+    const failure = "the bundle's connectors didn't load";
+    imports.fail(failure);
+    held.fail(failure);
+    await adopting.catch(() => undefined);
+    for (let step = 0; step < 4; step++) {
+      backend.aim(660 - step * STUD_LDU, -140);
+      editor.pointerMove(0, 0);
+      await frame();
+    }
+    const gesture = editor.snapshot().gesture;
+    expect({
+      rejections,
+      refusal: gesture?.kind === "paste" ? gesture.refusal : null,
+      catalogError: editor.snapshot().catalogError,
+      notices: notices.notices().filter((notice) => notice.text === failure).length,
+    }).toEqual({ rejections: [], refusal: failure, catalogError: failure, notices: 1 });
+  } finally {
+    process.off("unhandledRejection", caught);
+  }
+}, 120_000);
 
 it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
   const { editor, backend, frame, container } = await startPinEditor();

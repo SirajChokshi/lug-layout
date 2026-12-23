@@ -323,6 +323,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   modelSource(placeable: Placeable): ModelSource | null;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
   partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord>;
+  refusedConnectorRead(placeable: Placeable): Promise<string | null>;
   partSolids(): IPartSolids;
   loadPartSolids(partIndices: ReadonlySet<number>): Promise<void>;
 }
@@ -1677,6 +1678,24 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (!this.broughtRecords.has(partId)) this.broughtRecords.set(partId, connectors);
     });
     this.importRecords.set(importRef(file.sha256), own);
+  }
+
+  async refusedConnectorRead(placeable: Placeable): Promise<string | null> {
+    const own = this.importRecords.get(placeable.id);
+    const parts = this.parts();
+    const { partIndex: partIndices, count } = placeable.partTransforms;
+    const used = new Set<number>();
+    for (let i = 0; i < count; i++) used.add(partIndices[i] ?? 0);
+    for (const partIndex of used) {
+      const part = parts[partIndex];
+      if (!part || this.broughtRecords.has(part.id)) continue;
+      const record = own?.get(part.id);
+      if (record?.kind === "record") continue;
+      if (record && record.reason !== NOT_IN_IMPORT_RECORDS) return record.reason;
+      const loaded = await this.loader.readPartConnectors(this.lod, part.id);
+      if (loaded.kind === "refused") return loaded.reason;
+    }
+    return null;
   }
 
   async partConnectorRecord(placeableId: string, partIndex: number): Promise<PartConnectorRecord> {
