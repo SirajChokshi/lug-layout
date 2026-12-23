@@ -80,22 +80,60 @@ fn pinned(folder: &str) -> MemoryLibrary {
     MemoryLibrary(files)
 }
 
-fn pinned_mirror() -> PathBuf {
+fn extracted_archive(archive: &str, folder: &str) -> PathBuf {
     let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache");
-    let named = cache.join("ldraw-library");
-    if named.is_dir() {
-        return named;
+    let root = std::env::temp_dir().join(format!("brick-compile-{folder}-{}", std::process::id()));
+    let top = || {
+        fs::read_dir(&root)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .map(|path| {
+                if path.join("ldraw/parts").is_dir() {
+                    path.join("ldraw")
+                } else {
+                    path
+                }
+            })
+            .find(|path| path.join("parts").is_dir())
+    };
+    if let Some(found) = top() {
+        return found;
     }
-    fs::read_dir(&cache)
-        .expect("pinned inputs are restored")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("ldraw-library-"))
+    let staging = root.with_extension("staging");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).expect("scratch archive folder");
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(cache.join("catalog").join(archive))
+        .arg("-C")
+        .arg(&staging)
+        .status()
+        .expect("tar runs");
+    assert!(status.success(), "{archive} extracts");
+    if fs::rename(&staging, &root).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    top().expect("the pinned archive holds parts")
+}
+
+fn pinned_mirror() -> PathBuf {
+    static MIRROR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    MIRROR
+        .get_or_init(|| extracted_archive("ldraw-library/ldraw-parts.tar.gz", "ldraw-library"))
+        .clone()
+}
+
+fn pinned_shadow_library() -> PathBuf {
+    static SHADOW: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SHADOW
+        .get_or_init(|| {
+            extracted_archive(
+                "ldcad-shadow-library/ldcad-shadow-library.tar.gz",
+                "ldcad-shadow-library",
+            )
         })
-        .expect("the LDraw library mirror is restored")
+        .clone()
 }
 
 fn pinned_file(path: &str) -> String {
@@ -2442,16 +2480,7 @@ fn mirror_library() -> MemoryLibrary {
 }
 
 fn full_shadow(parts: &[&str]) -> MemoryLibrary {
-    let shadow_root = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache"))
-        .expect("pinned inputs are restored")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("ldcad-shadow-library-"))
-        })
-        .expect("the LDCad shadow library is restored");
+    let shadow_root = pinned_shadow_library();
     let mut shadow_files = pinned("ldcad-shadow-bundle").0;
     for part in parts {
         let text = fs::read_to_string(shadow_root.join(part)).expect("shadow snap");
