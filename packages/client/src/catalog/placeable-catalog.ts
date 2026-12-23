@@ -115,7 +115,12 @@ import { MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
-import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
+import {
+  YOUR_MODELS,
+  bundleShelving,
+  type LibraryShelf,
+  type ShelvedModel,
+} from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import {
@@ -716,6 +721,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private realSetInputs: Promise<RealSetInputs | null> | null = null;
   private movedRefs: ReadonlyMap<string, string> = new Map();
   private trackPieceParts: ReadonlyMap<string, ItemPart> = new Map();
+  private trackPartIds: ReadonlySet<string> = new Set();
+  private shelfOf: (model: ShelvedModel) => LibraryShelf = bundleShelving([]);
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private studMeshes: ReadonlyArray<PartMesh> = [];
   private trainRefIds: ReadonlyArray<number> = [];
@@ -772,6 +779,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
     this.trackPieceParts = trackPieceParts(index);
+    this.trackPartIds = new Set(index.trackCatalog.pieces.map((piece) => piece.part));
+    this.shelfOf = bundleShelving(index.models);
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
     this.studMeshes = studPrimitiveMeshes(studPrimitives);
     this.meshes = new PartMeshStream(this.loader, this.backend, palette, index.lod, (progress) => {
@@ -845,7 +854,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     });
     const skipped: SkippedModel[] = [];
     const trains: number[] = [];
-    const shelfOf = bundleShelving(index.models);
+    const shelfOf = this.shelfOf;
     for (const entry of index.models) {
       if (entry.lattice === null) {
         skipped.push({
@@ -1453,7 +1462,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     authored: PlacementModel,
     parts: ImportedParts,
     set: PartBundle,
-    { label, shortName, officialSet, set: officialSetNumber }: ImportNaming,
+    { label, shortName, officialSet, set: officialSetNumber, theme }: ImportNaming,
     realSets: RealSetLoad,
   ): AddedPlaceable {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
@@ -1472,6 +1481,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       shortName,
       officialSet,
       set: officialSetNumber,
+      ...(theme === undefined ? {} : { theme }),
     });
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
@@ -1502,7 +1512,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
-      shelf: listing.listing === undefined ? YOUR_MODELS : null,
+      shelf: this.importedShelf(listing, model, parts),
       ...(listing.shortLabel === null ? {} : { shortLabel: listing.shortLabel }),
       ...(listing.color === null ? {} : { color: listing.color }),
       ...(listing.listing === undefined ? {} : { listing: listing.listing }),
@@ -1525,6 +1535,25 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const slot = { ...plain, view, realSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot, realSetUnread };
+  }
+
+  private importedShelf(
+    listing: ResolvedListing,
+    model: PlacementModel,
+    parts: ImportedParts,
+  ): LibraryShelf | null {
+    if (listing.listing !== undefined) return null;
+    if (!listing.officialSet) return YOUR_MODELS;
+    let trackPieces = 0;
+    for (let at = 0; at < model.instanceCount; at++) {
+      const part = parts.partIds[model.partIndex[at] ?? -1];
+      if (part !== undefined && this.trackPartIds.has(part)) trackPieces++;
+    }
+    return this.shelfOf({
+      set: { theme: listing.theme },
+      vehicles: model.vehicles.length,
+      trackPieces,
+    });
   }
 
   private listingOf(
