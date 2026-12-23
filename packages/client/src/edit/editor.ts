@@ -4344,7 +4344,7 @@ export class Editor implements IEditor, IEditedWorld {
       carriedParts: (placeable) => this.trackWorld.carriedParts(placeable),
     });
     frames.setFrameWork(this.frameWork);
-    frames.holdRender(() => this.query.unanswered);
+    frames.holdRender(() => this.query.unanswered && !this.ghostMoved);
     frames.setBeforeRender(this.flushLayoutEdits);
     layoutLink.onAnswers(this.layoutAnswered);
     layoutLink.onFailure(this.layoutFailed);
@@ -7489,6 +7489,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.pick.z,
           this.pick.rot,
         );
+        this.ghostMoved = true;
       }
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
@@ -7793,6 +7794,8 @@ export class Editor implements IEditor, IEditedWorld {
     });
   };
 
+  private ghostMoved = false;
+
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
     if (this.layoutLink.waiting) return;
@@ -7814,6 +7817,7 @@ export class Editor implements IEditor, IEditedWorld {
     } else if (this.state.hover?.waiting != null && !this.query.unanswered) {
       this.unlessLayoutWaits(this.showSettledHover);
     }
+    if (!this.query.unanswered) this.ghostMoved = false;
     this.noteLayoutWaiting();
   };
 
