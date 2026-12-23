@@ -197,6 +197,25 @@ impl State {
         0
     }
 
+    pub fn roads_street_sides(&mut self, surface: u64) -> i32 {
+        let Some(surface) = self.roads.surfaces.get(&surface) else {
+            return UNKNOWN_ROAD_SURFACE;
+        };
+        let out = &mut self.out;
+        out.clear();
+        for street in surface.street_sides() {
+            out.extend_from_slice(&[
+                side_code(street.side),
+                street.line as i32 as u32,
+                street.from as i32 as u32,
+                street.to as i32 as u32,
+                street.top as i32 as u32,
+                street.cells,
+            ]);
+        }
+        out.len() as i32
+    }
+
     pub fn roads_body(&mut self, handle: u32, body: u64, boxes: usize, road: bool) -> i32 {
         let Some(staged) = boxes
             .checked_mul(TOP_BOX_FLOATS)
@@ -774,6 +793,13 @@ pub extern "C" fn brr_layout_roads_surface(
 pub extern "C" fn brr_layout_roads_surface_unload(key_low: u32, key_high: u32) -> i32 {
     let key = road_key(key_low, key_high);
     STATE.with_borrow_mut(|state| state.roads_surface_unload(key))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_street_sides(key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_street_sides(key))
 }
 
 #[allow(unsafe_code)]

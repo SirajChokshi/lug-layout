@@ -19,7 +19,7 @@ const EAST = 0;
 const WEST = HEADINGS / 2;
 const THROTTLE_PRESSES = 3;
 
-test("Play starts with a user's own train standing and its HUD titled Playing and offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train", async ({
+test("Play starts with a user's own train standing and its HUD titled Playing and offering the Play keys, and the Play cab throws a switch dropped into a hand-drawn oval from its lever on the layout, by click or key, and Space on the lever throws it without stopping the train; the driving console over the layout steps the throttle, turns the train back, throws that switch and stops it", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -75,11 +75,14 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   await expect(panel).toHaveAttribute("data-switches", "s");
   states.push(await thrown());
 
+  const driving = page.locator(".play-console");
+  await expect(driving).toBeVisible();
+  await expect(panel.locator(".play-throttle, .play-drive")).toHaveCount(0);
   for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
   await expect
-    .poll(async () => Number(await panel.locator(".play-speed").textContent()))
+    .poll(async () => Number(await driving.locator(".play-speed").textContent()))
     .toBeGreaterThan(0);
-  const throttle = panel.locator('input[type="range"]');
+  const throttle = driving.locator('input[type="range"]');
   const target = await throttle.inputValue();
   await lever.focus();
   await page.keyboard.press(" ");
@@ -94,4 +97,31 @@ test("Play starts with a user's own train standing and its HUD titled Playing an
   ]);
   expect(Number(target)).toBeGreaterThan(0);
   expect(await throttle.inputValue()).toBe(target);
+  await expect(driving.locator('[data-action="drive-forward"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await driving.locator('[data-action="throttle-up"]').click();
+  await expect
+    .poll(async () => Number(await throttle.inputValue()))
+    .toBeGreaterThan(Number(target));
+  await driving.locator('[data-action="drive-back"]').click();
+  await expect(panel).toHaveAttribute("data-direction", "-1");
+  await expect(driving.locator(".play-motion")).toContainText("backward");
+  await expect(driving.locator('[data-action="drive-back"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await driving.locator(".play-stop").click();
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  const switchButton = driving.locator(".play-switch");
+  const before = await lever.getAttribute("aria-pressed");
+  const flipped = before === "true" ? "false" : "true";
+  await expect(switchButton).toHaveAttribute("aria-pressed", before ?? "");
+  await expect(lever).toHaveAttribute("data-locked", "false");
+  await switchButton.click();
+  await expect(lever).toHaveAttribute("aria-pressed", flipped);
+  await expect(switchButton).toHaveAttribute("aria-pressed", flipped);
+  await expect(panel).toHaveAttribute("data-switches", flipped === "true" ? "d" : "s");
 });

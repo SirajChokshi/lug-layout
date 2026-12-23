@@ -887,6 +887,39 @@ export class EditorPage {
     return (await this.root.getAttribute("data-selection")) ?? "";
   }
 
+  async selectReady(target: LatticePoint, item: string): Promise<string> {
+    await this.escape();
+    await expect(this.root).toHaveAttribute("data-meshes", "settled", {
+      timeout: READY_TIMEOUT_MS,
+    });
+    await expect(this.root).toHaveAttribute("data-gesture", "");
+    const point = await this.screenOf(target);
+    await expect
+      .poll(
+        async () => {
+          await this.page.mouse.move(point.sx + 1, point.sy);
+          await this.page.mouse.move(point.sx, point.sy);
+          return (await this.root.getAttribute("data-hover-pick")) ?? "";
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(item);
+    await this.page.mouse.click(point.sx, point.sy);
+    let selected = "";
+    await expect
+      .poll(
+        async () => {
+          selected = (await this.root.getAttribute("data-selection")) ?? "";
+          await this.settle();
+          const again = (await this.root.getAttribute("data-selection")) ?? "";
+          return selected !== "" && selected === again;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(true);
+    return selected;
+  }
+
   async undo(): Promise<void> {
     await this.press("Control+z");
   }
@@ -988,7 +1021,7 @@ export class EditorPage {
   }
 
   async throwSelectedSwitch(): Promise<void> {
-    await this.page.locator('section.selection-panel [data-action="throw-switch"]').click();
+    await this.page.locator('.selection-panel [data-action="throw-switch"]').click();
     await this.settle();
   }
 

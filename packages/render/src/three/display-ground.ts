@@ -37,6 +37,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
 import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
@@ -52,7 +53,8 @@ const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
-const PLAN_TABLE_TINT = 0.45;
+const CARRIED_STAGE_GRID = 0.45;
+const PLAN_TABLE_SHADOW_SHARE = 0.31;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -191,7 +193,8 @@ export class DisplayGround {
   private readonly table: Mesh;
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
-  private readonly floorGridShown = uniform(0);
+  private readonly planView = uniform(0);
+  private readonly carriesPlanTables = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
@@ -212,7 +215,7 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      linearRgb(FLOOR_COLOR).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -264,8 +267,12 @@ export class DisplayGround {
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
-    const side = vec4(cloth.mul(faceShade()), shown);
-    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
+    const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
+    const stageGrid = this.gridShown.mul(this.gridFade());
+    const top = vec4(
+      mix(gridded(TABLE_TOP_COLOR, stageGrid), gridded(PLAN_GROUND_SRGB, stageGrid), this.planView),
+      1,
+    );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -276,9 +283,22 @@ export class DisplayGround {
     return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
   }
 
+  private gridFade(): Node<"float"> {
+    return mix(float(1), float(CARRIED_STAGE_GRID), this.carriesPlanTables);
+  }
+
   planTableTop(tableSrgb: number): Node<"vec3"> {
-    const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
-    return gridded(onStage.getHex(), this.gridShown);
+    return gridded(tableSrgb, this.gridShown);
+  }
+
+  planTableShadow(): Node<"vec3"> {
+    return mix(linearRgb(TABLE_TOP_COLOR), linearRgb(PLAN_GROUND_SRGB), this.planView).mul(
+      PLAN_TABLE_SHADOW_SHARE,
+    );
+  }
+
+  carryPlanTables(carries: boolean): void {
+    this.carriesPlanTables.value = carries ? 1 : 0;
   }
 
   configure(settings: GroundSettings | null): void {
@@ -348,7 +368,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
     fogRange.y = fogEnd;
-    this.floorGridShown.value = 0;
+    this.planView.value = 0;
     aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
     this.placeFloor();
   }
@@ -360,7 +380,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
     fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
-    this.floorGridShown.value = this.gridShown.value;
+    this.planView.value = 1;
     aim[GROUND_REACH] =
       Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
       ORTHOGRAPHIC_REACH_MARGIN;

@@ -12,7 +12,7 @@ import {
   type Point,
   type TextStyle,
 } from "./draw-list.ts";
-import { scaleText } from "./drawing-scale.ts";
+import { scaleText, studGridText } from "./drawing-scale.ts";
 import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -65,6 +65,7 @@ export interface TitleContent {
   readonly lines: ReadonlyArray<TitleLine>;
   readonly denominator: number;
   readonly pixelsPerMm?: number;
+  readonly studGrid?: boolean;
 }
 
 export function verdictText({ verdict }: PlanSheet): string {
@@ -169,6 +170,7 @@ const LEFT_OFF_WORDS: Readonly<Record<LeftOffNote["kind"], string>> = {
   zone: "Zone name",
   text: "Label",
   ruler: "Ruler length",
+  legend: "Legend",
 };
 const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOffReason, string>>>> =
   {
@@ -183,6 +185,10 @@ const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOff
     ruler: {
       "too-big": "too big to print at this sheet's scale",
       "no-clear-spot": "no clear spot by its ruler",
+    },
+    legend: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot where it's placed",
     },
   };
 
@@ -232,24 +238,31 @@ export class SheetBlocks {
       }
     }
     y += type.mm(BLOCK_PADDING_MM);
-    const bar = this.checkBar(content.denominator, widthMm, content.pixelsPerMm);
+    const bar = this.checkBar(
+      content.denominator,
+      widthMm,
+      content.pixelsPerMm,
+      content.studGrid === true,
+    );
     items.push(placed("check", bar, [0, y]));
     y += bar.height + type.mm(BLOCK_PADDING_MM);
     items.push(rule([0, y], [widthMm, y]));
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  checkBar(denominator: number, widthMm: number, pixelsPerMm?: number): Block {
+  checkBar(denominator: number, widthMm: number, pixelsPerMm?: number, studGrid = false): Block {
     const { type } = this;
     const tick = type.mm(TICK_MM);
     const barY = tick;
     const length = lengthText(CHECK_BAR_STUDS * denominator * STUD_LDU);
     const scale = denominator === 1 ? "" : ` at ${scaleText(denominator)}`;
+    const gridText = studGrid ? studGridText(denominator) : null;
+    const grid = gridText === null ? "" : `; ${gridText}`;
     const gap = type.mm(CHECK_LABEL_GAP_MM);
     const lines = this.typeface.wrapped(
       pixelsPerMm === undefined
-        ? `this bar measures ${CHECK_BAR_MM} mm at 100%: ${length}${scale}`
-        : `this bar is ${CHECK_BAR_MM * pixelsPerMm} px at ${pixelsPerMm} px per mm: ${length}`,
+        ? `this bar measures ${CHECK_BAR_MM} mm at 100%: ${length}${scale}${grid}`
+        : `this bar is ${CHECK_BAR_MM * pixelsPerMm} px at ${pixelsPerMm} px per mm: ${length}${grid}`,
       type.smallMm,
       widthMm - CHECK_BAR_MM - gap,
     );
