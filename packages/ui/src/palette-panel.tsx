@@ -303,7 +303,7 @@ function ColorPicker({
 
 function blueprintMeta(item: CatalogItemView): string {
   const depth = tableDepthText(item.size);
-  return depth === "" ? "blueprint" : `${sizeText(item.size, "compact")} · ${depth}`;
+  return depth === "" ? "blueprint" : `${sizeText(item.size, "short")} · ${depth}`;
 }
 
 function itemMeta(item: CatalogItemView): string {
