@@ -7,7 +7,7 @@ import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
-import { consistVehicles, standingVehicle, type ConsistVehicle } from "../sim/consist.ts";
+import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -212,7 +212,6 @@ interface RunningTrain {
   targetLduPerS: number;
   resumeLduPerS: number;
   blockedBy: number;
-  readonly held: boolean;
 }
 
 const IDLE: PlaySnapshot = {
@@ -369,23 +368,15 @@ export class TrainPlay implements ITrainPlay {
       const vehicleModels: PlayModel[] = [];
       const halfWidths: number[] = [];
       const heights: number[] = [];
-      let held = false;
       for (const { model, reversed } of train.members) {
         const gear = this.runningGear.effectiveVehicles(model.name);
-        held ||= gear.length === 0;
-        const standing =
-          gear.length === 0
-            ? standingVehicle(
-                model.model,
-                model.name,
-                reversed,
-                rails.railPart,
-                model.gear.instanceBoxes,
-              )
-            : null;
-        const memberVehicles = standing
-          ? [standing]
-          : consistVehicles(model.model, model.name, reversed, rails.railPart, gear);
+        const memberVehicles = consistVehicles(
+          model.model,
+          model.name,
+          reversed,
+          rails.railPart,
+          gear,
+        );
         const boxes = vehicleBoxes(model, memberVehicles);
         memberVehicles.forEach((vehicle, v) => {
           vehicles.push(vehicle);
@@ -394,7 +385,7 @@ export class TrainPlay implements ITrainPlay {
           heights.push(heightOf(boxes, v));
         });
       }
-      return { train, vehicles, vehicleModels, halfWidths, heights, held };
+      return { train, vehicles, vehicleModels, halfWidths, heights };
     });
     const loads: SimTrainLoad[] = consists.map(({ train, vehicles }) => ({
       spec: {
@@ -439,7 +430,7 @@ export class TrainPlay implements ITrainPlay {
     this.clearTrains();
     this.yard.park(true);
     let firstVehicle = 0;
-    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights, held }) => {
+    this.running = consists.map(({ train, vehicles, vehicleModels, halfWidths, heights }) => {
       const first = firstVehicle;
       firstVehicle += vehicles.length;
       return {
@@ -459,7 +450,6 @@ export class TrainPlay implements ITrainPlay {
         targetLduPerS: 0,
         resumeLduPerS: MAX_SPEED_LDU_PER_S / 2,
         blockedBy: NOT_BLOCKED,
-        held,
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
@@ -468,10 +458,7 @@ export class TrainPlay implements ITrainPlay {
     this.setByTrain = new Uint8Array(rails.switchStates.length);
     this.refusedSwitch = NO_SWITCH;
     this.update({
-      driven: Math.max(
-        0,
-        this.running.findIndex((train) => !train.held),
-      ),
+      driven: 0,
       switches: this.switchViews(rails.switchStates, null),
       openEnds: rails.graph.openEnds.length,
     });
@@ -535,13 +522,7 @@ export class TrainPlay implements ITrainPlay {
 
   drive(signedSpeedLduPerS: number): void {
     const train = this.running[this.state.driven];
-    if (
-      this.state.status !== "running" ||
-      !train ||
-      train.held ||
-      this.state.derailSpeedLduPerS > 0
-    )
-      return;
+    if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
     const max = this.state.maxSpeedLduPerS;
     const target = Math.min(Math.max(signedSpeedLduPerS, -max), max);
     train.targetLduPerS = target;
@@ -598,7 +579,7 @@ export class TrainPlay implements ITrainPlay {
 
   rerail(): void {
     const train = this.running[this.state.driven];
-    if (this.state.status !== "running" || !train || train.held) return;
+    if (this.state.status !== "running" || !train) return;
     train.targetLduPerS = 0;
     this.update({ targetLduPerS: 0, notice: null });
     void this.sim.command({ kind: "rerail", train: this.state.driven });

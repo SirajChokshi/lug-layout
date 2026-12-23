@@ -2364,9 +2364,89 @@ pub fn detect_vehicles<L: Library>(
         }
         return Ok((vehicles, None));
     }
+    hold_seated_parts(
+        &mut vehicles,
+        instances,
+        faces,
+        surfaces,
+        &running,
+        &mut carried,
+    );
     issues.extend(lost_parts(instances, faces, &running, &carried));
     let issue = (!issues.is_empty()).then(|| issues.join("; "));
     Ok((vehicles, issue))
+}
+
+fn hold_seated_parts(
+    vehicles: &mut [Vehicle],
+    instances: &[ModelInstance],
+    faces: &[&[PartFace]],
+    surfaces: &[&PartSurface],
+    running: &Running,
+    carried: &mut [bool],
+) {
+    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    let bounds = &running.bounds;
+    let meets = |a: usize, b: usize| {
+        let within = shared_box(&bounds[a], &bounds[b]);
+        (0..3).all(|axis| within[0][axis] <= within[1][axis])
+            && surfaces[a].within(&instances[a].matrix, within)
+            && surfaces[b].within(&instances[b].matrix, within)
+    };
+    let neighbours = contact_graph(instances, faces);
+    let mut seen = carried.to_vec();
+    let mut loose = Vec::new();
+    for seed in 0..instances.len() {
+        if seen[seed] {
+            continue;
+        }
+        let group = component(seed, &neighbours, |_| true, &mut seen);
+        let blocked = group.iter().any(|&i| {
+            let own = placed_faces(&instances[i], face(i));
+            couples(&instances[i], &own) || !running.lines[i].is_empty()
+        });
+        if !blocked {
+            loose.push(group);
+        }
+    }
+    loop {
+        let before = loose.len();
+        loose.retain(|group| {
+            let carrier = vehicles.iter().position(|vehicle| {
+                let rails = vehicle
+                    .body
+                    .iter()
+                    .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
+                    .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
+                    .reduce(f64::min);
+                let above = group
+                    .iter()
+                    .all(|&part| rails.is_none_or(|rails| bounds[part][0][UP] > rails));
+                above
+                    && group.iter().any(|&part| {
+                        vehicle
+                            .body
+                            .iter()
+                            .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
+                            .any(|&m| meets(part, m))
+                    })
+            });
+            match carrier {
+                Some(v) => {
+                    for &part in group {
+                        vehicles[v].body.push(part);
+                        carried[part] = true;
+                    }
+                    vehicles[v].body.sort_unstable();
+                    false
+                }
+                None => true,
+            }
+        });
+        if loose.len() == before {
+            return;
+        }
+    }
 }
 
 fn lost_parts(

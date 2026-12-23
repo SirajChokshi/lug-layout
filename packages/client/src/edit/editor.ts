@@ -3340,6 +3340,19 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
+function quarterTurn(yaw: number): number {
+  return ((Math.round(yaw / (Math.PI / 2)) % 4) + 4) % 4;
+}
+
+interface RefusedPlacement {
+  readonly refId: number;
+  readonly colorId: number;
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}
+
 interface RestoredConsists {
   readonly poses: ReadonlyArray<ConsistPose>;
   readonly unresolved: ReadonlyArray<ConsistRecordV1>;
@@ -16798,11 +16811,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     this.syncModelTrack();
     this.railsChanged();
-    for (const consist of restored.value.consists) {
-      const handle = this.consists.add(consist);
-      this.consistRefs.set(handle, this.history.adoptConsist(handle));
-      this.parkConsist(handle);
-    }
+    this.restoreConsists(restored.value.consists);
     this.refreshTrains();
     this.facts.flush(this.factUpdates);
     const fullRebuild = new PlanDelta();
@@ -16889,6 +16898,93 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { poses, unresolved: unresolvedConsists } };
   }
 
+  private restoreConsists(consists: ReadonlyArray<ConsistPose>): void {
+    for (const consist of consists) {
+      const split = this.splitRefused(consist);
+      for (const pose of split.poses) {
+        const handle = this.consists.add(pose);
+        this.consistRefs.set(handle, this.history.adoptConsist(handle));
+        this.parkConsist(handle);
+      }
+      const handles = split.refused.map((model) =>
+        this.world.add(
+          model.refId,
+          model.colorId,
+          model.x,
+          model.z,
+          model.yPlates,
+          model.rot,
+          0,
+          null,
+        ),
+      );
+      this.placed.addAll(
+        handles.flatMap((handle) => {
+          const placeable = this.catalog.placeables()[handle.refId];
+          return placeable ? [{ placement: this.history.adopt(handle), handle, placeable }] : [];
+        }),
+      );
+      for (const handle of handles) {
+        const placeable = this.catalog.placeables()[handle.refId];
+        if (!placeable) continue;
+        this.requestMeshes(placeable);
+        this.requestFarModel(placeable);
+      }
+    }
+  }
+
+  private splitRefused(pose: ConsistPose): {
+    readonly poses: ConsistPose[];
+    readonly refused: RefusedPlacement[];
+  } {
+    const members = consistMembers(pose);
+    const placeableOf = (refId: number) => this.catalog.placeables()[refId] ?? null;
+    const runs = members.map(({ refId }) => {
+      const placeable = placeableOf(refId);
+      return placeable === null || this.catalog.playModel(placeable) !== null;
+    });
+    if (runs.every(Boolean)) return { poses: [pose], refused: [] };
+    const train = { pose };
+    const trainMembers = members.flatMap(({ refId, reversed }) => {
+      const placeable = placeableOf(refId);
+      if (!placeable) return [];
+      const model = this.catalog.playModel(placeable) ?? this.catalog.standingModel(placeable);
+      return model ? [{ model, reversed, train }] : [];
+    });
+    const saved =
+      trainMembers.length === members.length
+        ? this.railYard.savedMembers(pose, trainMembers)
+        : null;
+    const poses: ConsistPose[] = [];
+    const refused: RefusedPlacement[] = [];
+    let from = 0;
+    while (from < members.length) {
+      const running = runs[from] === true;
+      let to = from + 1;
+      while (to < members.length && (runs[to] === true) === running) to++;
+      if (running) {
+        const anchor = from === 0 ? pose.anchor : (saved?.[from]?.front ?? pose.anchor);
+        poses.push(consistOf(members.slice(from, to), anchor, from === 0 ? pose.name : undefined));
+      } else {
+        for (let member = from; member < to; member++) {
+          const memberRef = members[member];
+          const at = saved?.[member];
+          if (!memberRef || !at) continue;
+          refused.push({
+            refId: memberRef.refId,
+            colorId: memberRef.colorId,
+            x: Math.round(at.x),
+            z: Math.round(at.z),
+            yPlates: at.yPlates,
+            rot: quarterTurn(at.modelYaw),
+          });
+        }
+      }
+      from = to;
+    }
+    return { poses, refused };
+  }
+
   async addArrived(
     worldName: string,
     notes: Pick<StoredContents, "notes" | "document"> | null,
@@ -16939,11 +17035,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
     this.railsChanged();
-    for (const pose of trains.value.poses) {
-      const handle = this.consists.add(pose);
-      this.consistRefs.set(handle, this.history.adoptConsist(handle));
-      this.parkConsist(handle);
-    }
+    this.restoreConsists(trains.value.poses);
     this.refreshTrains();
     if (carriedTrackChanged) this.facts.noteTrackChanged();
     const delta = this.planDelta;

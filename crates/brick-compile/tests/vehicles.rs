@@ -1289,3 +1289,30 @@ fn the_well_car_carries_the_containers_resting_in_its_wells_once_its_magnet_is_s
         vec![[false, true], [true, false]]
     );
 }
+
+#[test]
+fn every_pinned_official_train_keeps_its_parts_on_their_cars() {
+    let palette: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/asset-pipeline/palette.json"),
+        )
+        .expect("the palette reads"),
+    )
+    .expect("the palette parses");
+    let pipeline = Pipeline::new();
+    let mut trains = 0;
+    let mut left_off = Vec::new();
+    for model in palette["models"].as_array().expect("palette models") {
+        let file = model["file"].as_str().expect("a palette model file");
+        let (vehicles, issue) = pipeline.reported(&corrected_omr(file));
+        if vehicles.is_empty() {
+            continue;
+        }
+        trains += 1;
+        if let Some(issue) = issue.filter(|issue| issue.contains("left off the car")) {
+            left_off.push(format!("{file}: {issue}"));
+        }
+    }
+    assert!(trains >= 10, "{trains} pinned official trains");
+    assert_eq!(left_off, Vec::<String>::new());
+}

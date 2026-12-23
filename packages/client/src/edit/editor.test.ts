@@ -2401,18 +2401,31 @@ it("opens a world saved with a coupled car that no longer runs, naming that car 
       ]),
     { timeout: 60_000 },
   );
-  expect(reopened.editor.snapshot().trains.map((train) => train.label)).toEqual([
-    `${LOCOMOTIVE_NAME} + 1`,
-  ]);
+  expect(reopened.editor.snapshot().trains.map((train) => train.label)).toEqual([LOCOMOTIVE_NAME]);
+  const wagonsAt = async () => {
+    const again = await reopened.container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await reopened.editor.exportWorld()).bytes);
+    if (!again.ok) throw new Error(issueText(again.issues));
+    return again.value.shards.flatMap((shard) =>
+      shard.placements.filter((placement) => placement.ref === `import:${unseatedSha}`),
+    );
+  };
+  const wagonsStood = await wagonsAt();
+  expect(wagonsStood).toHaveLength(1);
   const play = reopened.container.get(TRAIN_PLAY);
   await play.start();
-  const stood = play.snapshot().trains.map((train) => [train.label, train.xLdu, train.zLdu]);
+  play.chooseDriven(0);
+  const locomotiveAt = play.snapshot().trains[0];
   play.drive(TRAIN_SPEED_LDU_PER_S);
   sim.advance(200);
-  const driven = play.snapshot().trains.map((train) => [train.label, train.xLdu, train.zLdu]);
+  play.chooseDriven(0);
+  const locomotiveDriven = play.snapshot().trains[0];
   play.stop();
-  expect(stood.map(([label]) => label)).toEqual([`${LOCOMOTIVE_NAME} + 1`]);
-  expect(driven).toEqual(stood);
+  expect(
+    locomotiveDriven?.xLdu !== locomotiveAt?.xLdu || locomotiveDriven?.zLdu !== locomotiveAt?.zLdu,
+  ).toBe(true);
+  expect(await wagonsAt()).toEqual(wagonsStood);
 }, 240_000);
 
 it("seats the More sets well car's magnet when its pinned file is imported", async () => {
@@ -20309,6 +20322,7 @@ it.each([
 );
 
 it("warns that a user's own coach with one magnet off its holder has lost a coupler, while the coach still runs", async () => {
+  declareOutsideParts("my-coach-magnet-off.ldr", ["ldraw:2878", "ldraw:70720c01"]);
   const { editor } = await startConnectingEditor();
   const bytes = await readFile(
     new URL("../../../import/test-data/my-coach-magnet-off.ldr", import.meta.url),
@@ -20319,7 +20333,7 @@ it("warns that a user's own coach with one magnet off its holder has lost a coup
   expect({
     reported: view?.report?.vehicleIssue,
     warns: view && modelImportWarns(view),
-    text: view && modelImportText(view).includes(`On the rails, ${lost}`),
+    text: view && modelImportText(view).includes(`on the rails: ${lost}`),
   }).toEqual({ reported: lost, warns: true, text: true });
 }, 120_000);
 

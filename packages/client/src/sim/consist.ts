@@ -296,56 +296,6 @@ function railTopFor(vehicle: PartVehicle, railPart: string): number {
   return contact.railTopY;
 }
 
-export function standingVehicle(
-  model: Omit<PartModel, "studCover">,
-  name: string,
-  reversed: boolean,
-  railPart: string,
-  instanceBoxes: Float64Array,
-): ConsistVehicle | null {
-  if (model.instanceCount === 0) return null;
-  const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
-  const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
-  for (let i = 0; i < model.instanceCount; i++) {
-    const b = i * BOX_FLOATS;
-    const boxMinX = instanceBoxes[b] ?? Number.POSITIVE_INFINITY;
-    const boxMaxX = instanceBoxes[b + 3] ?? Number.NEGATIVE_INFINITY;
-    if (!(boxMaxX >= boxMinX)) continue;
-    for (let axis = 0; axis < 3; axis++) {
-      min[axis] = Math.min(min[axis] ?? 0, instanceBoxes[b + axis] ?? 0);
-      max[axis] = Math.max(max[axis] ?? 0, instanceBoxes[b + 3 + axis] ?? 0);
-    }
-  }
-  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return null;
-  const [minX = 0, minY = 0, minZ = 0] = min;
-  const [maxX = 0, , maxZ = 0] = max;
-  const alongX = maxX - minX >= maxZ - minZ;
-  const yaw = alongX ? 0 : -Math.PI / 2;
-  const origin: [number, number] = [(minX + maxX) / 2, (minZ + maxZ) / 2];
-  const half = Math.max(maxX - minX, maxZ - minZ) / 2;
-  const front = half;
-  const rear = -half;
-  const guide = (x: number): ModelGuide => ({
-    at: [x, minY, 0],
-    bogie: null,
-    articulated: false,
-  });
-  const vehicle: PartVehicle = {
-    origin,
-    yaw,
-    guides: [guide(front), guide(rear)],
-    body: Uint32Array.from({ length: model.instanceCount }, (_, i) => i),
-    bogies: [],
-    fixedAxles: [],
-    wheelsets: [],
-    frontCoupler: null,
-    rearCoupler: null,
-    railContacts: [{ railPart, railTopY: minY, spreadLdu: 0 }],
-    ends: [front, rear],
-  };
-  return consistVehicles(model, name, reversed, railPart, [vehicle])[0] ?? null;
-}
-
 export function consistVehicles(
   model: Omit<PartModel, "studCover">,
   name: string,
