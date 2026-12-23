@@ -56,29 +56,13 @@ async function addressedTree(
   return files;
 }
 
-const SHADOW_GEOMETRY = "shadow-geometry.json";
-
-async function publishedManifest(patchesRoot: string): Promise<Uint8Array> {
-  const manifest: unknown = JSON.parse(await readFile(join(patchesRoot, PATCH_MANIFEST), "utf8"));
-  const geometry: unknown = JSON.parse(await readFile(join(patchesRoot, SHADOW_GEOMETRY), "utf8"));
-  if (
-    typeof manifest !== "object" ||
-    manifest === null ||
-    typeof geometry !== "object" ||
-    geometry === null
-  ) {
-    throw new Error(`${patchesRoot} needs a patch manifest and a shadow geometry index`);
-  }
-  return new TextEncoder().encode(`${JSON.stringify({ ...manifest, shadowGeometry: geometry })}\n`);
-}
-
 export async function assembleShadowLibrary(
   inputs: ShadowLibraryInputs,
 ): Promise<ShadowLibraryPin> {
   const { shadowRoot, patchesRoot, out, archive } = inputs;
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  const manifest = await publishedManifest(patchesRoot);
+  const manifest = await readFile(join(patchesRoot, PATCH_MANIFEST));
   const index: ShadowLibraryIndex = {
     format: SHADOW_LIBRARY_FORMAT,
     source: archive.source,

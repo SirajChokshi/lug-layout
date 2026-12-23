@@ -1,13 +1,13 @@
 {
   "index": {
     "file": "shadow-library.json",
-    "sha256": "4c033713be2ce78678c70088fe8ff6c438c8cd5b575e303738b220721894e7a9"
+    "sha256": "76c8564cc108f8897260675e96d17e1dd69290c224a9d835a3a7990dd41e59bd"
   },
   "archive": {
     "file": "ldcad-shadow-library.tar.gz",
     "sha256": "a91dbdb5487a5796bdb76de64966e11e9c25ee1de56121000d7d943d3cfa1b3a"
   },
-  "patchManifest": "01351c23fb55b5556d7efaf5080f7516807726936174d1afcfe519bb2385624c",
+  "patchManifest": "8e8b38746d405567b399ad51f564be74bec1e04b6c88f7fd791ad4f815e9decb",
   "files": {
     "shadow": 4285,
     "patches": 27

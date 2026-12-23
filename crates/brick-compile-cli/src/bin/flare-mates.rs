@@ -10,7 +10,7 @@ use brick_connect::{
 };
 use brick_extract::{
     parse_metas, ConnectorExtractor, InferredFeatures, Meta, PrimitiveConnectors, PrimitiveTable,
-    ShadowPatches, ShadowSnaps, NO_COPIES,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::{bake_model, official_reference};
@@ -241,7 +241,7 @@ fn run() -> Result<bool, String> {
         Some(files) => snaps.patched(ShadowPatches {
             files,
             verified: &unverified,
-            copies: &NO_COPIES,
+            copies: &[],
         }),
         None => snaps,
     };

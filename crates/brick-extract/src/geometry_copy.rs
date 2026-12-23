@@ -1,4 +1,6 @@
-use brick_ldraw::flatten::Flattener;
+use std::collections::HashMap;
+
+use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenths;
@@ -6,8 +8,7 @@ use serde_json::{json, Value};
 
 use crate::shadow::patch_path;
 
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-const FNV_OFFSETS: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x8422_2325_cbf2_9ce4];
+const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const PERMUTATIONS: [[usize; 3]; 6] = [
     [0, 1, 2],
     [0, 2, 1],
@@ -24,17 +25,15 @@ type Face = [Point; 3];
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeometryCopy {
     pub part: String,
-    pub digest: String,
+    pub faces: String,
     pub shape: String,
-    pub triangles: usize,
     pub frames: Vec<Affine>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Canonical {
-    pub digest: String,
+    pub faces: String,
     pub shape: String,
-    pub triangles: usize,
     pub frames: Vec<Affine>,
 }
 
@@ -59,15 +58,25 @@ fn signed_permutations() -> Vec<[[f64; 3]; 3]> {
     out
 }
 
-fn frame(rotation: &[[f64; 3]; 3], center: Vec3) -> Affine {
+fn frame(rotation: &[[f64; 3]; 3], triangles: &[Triangle]) -> Affine {
     let mut m = [0.0; 12];
     for row in 0..3 {
-        let mut shift = 0.0;
         for col in 0..3 {
             m[row * 4 + col] = rotation[row][col];
-            shift -= rotation[row][col] * center[col];
         }
-        m[row * 4 + 3] = shift + 0.0;
+    }
+    let turned = Affine { m };
+    let mut low = [f64::INFINITY; 3];
+    for triangle in triangles {
+        for point in triangle.points {
+            let at = turned.apply(point);
+            for axis in 0..3 {
+                low[axis] = low[axis].min(at[axis]);
+            }
+        }
+    }
+    for row in 0..3 {
+        m[row * 4 + 3] = -low[row] + 0.0;
     }
     Affine { m }
 }
@@ -83,21 +92,31 @@ fn face(points: [Vec3; 3], at: &Affine) -> Face {
         .expect("six orders")
 }
 
-fn digest(faces: &[Face]) -> String {
-    let mut hashes = FNV_OFFSETS;
+fn point_text(point: &Point) -> String {
+    point
+        .iter()
+        .map(|&(kind, value)| match kind {
+            0 => value.to_string(),
+            _ => format!("{kind}:{value:x}"),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn faces_text(faces: &[Face]) -> String {
+    let mut index: HashMap<Point, usize> = HashMap::new();
+    let mut points = Vec::new();
+    let mut corners = Vec::with_capacity(faces.len() * 3);
     for face in faces {
         for point in face {
-            for &(kind, value) in point {
-                for byte in std::iter::once(kind).chain(value.to_le_bytes()) {
-                    for hash in &mut hashes {
-                        *hash ^= u64::from(byte);
-                        *hash = hash.wrapping_mul(FNV_PRIME);
-                    }
-                }
-            }
+            let at = *index.entry(*point).or_insert_with(|| {
+                points.push(point_text(point));
+                points.len() - 1
+            });
+            corners.push(format!("{at:x}"));
         }
     }
-    format!("{:016x}{:016x}", hashes[0], hashes[1])
+    format!("{}|{}", points.join(";"), corners.join("."))
 }
 
 pub fn canonical<L: Library + ?Sized>(library: &L, path: &str) -> Option<Canonical> {
@@ -106,11 +125,10 @@ pub fn canonical<L: Library + ?Sized>(library: &L, path: &str) -> Option<Canonic
 
 pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     let triangles = &outline.triangles;
-    let center = outline.center;
     let mut best: Option<Vec<Face>> = None;
     let mut frames = Vec::new();
     for rotation in signed_permutations() {
-        let at = frame(&rotation, center);
+        let at = frame(&rotation, triangles);
         let mut faces: Vec<Face> = triangles.iter().map(|t| face(t.points, &at)).collect();
         faces.sort_unstable();
         match &best {
@@ -124,16 +142,14 @@ pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     }
     let faces = best?;
     Some(Canonical {
-        digest: digest(&faces),
+        faces: faces_text(&faces),
         shape: outline.shape.clone(),
-        triangles: faces.len(),
         frames,
     })
 }
 
 pub struct Outline {
-    triangles: Vec<brick_ldraw::flatten::Triangle>,
-    center: Vec3,
+    triangles: Vec<Triangle>,
     pub shape: String,
 }
 
@@ -166,7 +182,6 @@ impl Outline {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            center: [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0),
             triangles,
         })
     }
@@ -200,36 +215,28 @@ impl GeometryCopy {
         let found = canonical(library, &patch_path(part))?;
         Some(GeometryCopy {
             part: part.to_string(),
-            digest: found.digest,
+            faces: found.faces,
             shape: found.shape,
-            triangles: found.triangles,
             frames: found.frames,
         })
     }
 
     pub fn json(&self) -> Value {
         json!({
-            "digest": self.digest,
+            "faces": self.faces,
             "shape": self.shape,
-            "triangles": self.triangles,
             "frames": self.frames.iter().map(|f| f.m.to_vec()).collect::<Vec<_>>(),
         })
     }
 
     pub fn of_manifest(manifest: &Value) -> Vec<GeometryCopy> {
-        let mut seen = std::collections::HashSet::new();
         manifest["patches"]
             .as_array()
             .into_iter()
             .flatten()
-            .chain(
-                manifest["shadowGeometry"]["shadow"]
-                    .as_array()
-                    .into_iter()
-                    .flatten(),
-            )
+            .filter(|entry| entry["feature"] == DRAWN_RECEPTORS)
             .filter_map(|entry| {
-                let geometry = &entry["geometry"];
+                let geometry = &entry["measured"]["geometry"];
                 let frames = geometry["frames"]
                     .as_array()?
                     .iter()
@@ -244,15 +251,10 @@ impl GeometryCopy {
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let part = entry["part"].as_str()?.to_string();
-                if !seen.insert(part.clone()) {
-                    return None;
-                }
                 Some(GeometryCopy {
-                    part,
-                    digest: geometry["digest"].as_str()?.to_string(),
+                    part: entry["part"].as_str()?.to_string(),
+                    faces: geometry["faces"].as_str()?.to_string(),
                     shape: geometry["shape"].as_str()?.to_string(),
-                    triangles: usize::try_from(geometry["triangles"].as_u64()?).ok()?,
                     frames,
                 })
             })
@@ -260,7 +262,7 @@ impl GeometryCopy {
     }
 
     pub fn placements_into(&self, copy: &Canonical) -> Vec<Affine> {
-        if copy.digest != self.digest || copy.triangles != self.triangles {
+        if copy.faces != self.faces {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -273,35 +275,5 @@ impl GeometryCopy {
             }
         }
         out
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct GeometryCopies {
-    pub copies: Vec<GeometryCopy>,
-    library: std::collections::BTreeSet<String>,
-}
-
-pub static NO_COPIES: GeometryCopies = GeometryCopies {
-    copies: Vec::new(),
-    library: std::collections::BTreeSet::new(),
-};
-
-impl GeometryCopies {
-    pub fn of_manifest(manifest: &Value) -> GeometryCopies {
-        GeometryCopies {
-            copies: GeometryCopy::of_manifest(manifest),
-            library: manifest["shadowGeometry"]["library"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect(),
-        }
-    }
-
-    pub fn embedded(&self, path: &str) -> bool {
-        !self.copies.is_empty() && !self.library.contains(path)
     }
 }

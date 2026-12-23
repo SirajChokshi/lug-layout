@@ -148,7 +148,7 @@ impl Pipeline {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
-                copies: &brick_extract::NO_COPIES,
+                copies: &[],
             }),
             PrimitiveConnectors::new(
                 &self.library,

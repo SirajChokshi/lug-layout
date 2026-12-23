@@ -6,7 +6,7 @@ use brick_compile::vehicle::PartFace;
 use brick_connect::{constants, Gender};
 use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, NO_COPIES,
+    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry, UndrawnSections};
@@ -351,7 +351,7 @@ impl ModelFaces {
             ShadowSnaps::new(&inputs.library, &shadow).patched(ShadowPatches {
                 files: &patches,
                 verified: &verified,
-                copies: &NO_COPIES,
+                copies: &[],
             }),
             PrimitiveConnectors::new(
                 &inputs.library,

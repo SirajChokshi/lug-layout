@@ -2,18 +2,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile_cli::{
-    read_patch_manifest, read_section_vocabulary, verified_patch_paths, LazyLibrary,
-};
+use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
     is_connectivity, published_faces, record_json, source_code, ConnectorExtractor, Extraction,
-    GeometryCopies, InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable,
+    GeometryCopy, InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::ldraw::parse;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
+const PATCH_MANIFEST: &str = "manifest.json";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
 const PART_ID_PREFIX: &str = "ldraw:";
@@ -127,9 +126,9 @@ fn run(args: &Args) -> Result<usize, String> {
     let library = LazyLibrary::new(args.ldraw.clone());
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let patch_manifest = read_patch_manifest(&args.patches)?;
+    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
     let verified = verified_patch_paths(&patch_manifest);
-    let copies = GeometryCopies::of_manifest(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let inferred = read_json(&args.inferred)?;
     let probe_part = inferred["cavityProbe"].as_str().ok_or(format!(
         "{}: cavityProbe must be a part path",

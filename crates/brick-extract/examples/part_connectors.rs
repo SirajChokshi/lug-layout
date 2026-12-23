@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use brick_connect::Source;
 use brick_extract::{
-    verified_patch_paths, ConnectorExtractor, GeometryCopies, InferredFeatures,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+    verified_patch_paths, ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::Library;
 use serde_json::Value;
@@ -55,10 +55,9 @@ fn run(args: &[String]) -> Result<(), String> {
     let library = Directory::new(ldraw);
     let shadow = Directory::new(shadow);
     let patch_files = Directory::new(patches);
-    let mut patch_manifest = read_json(&Path::new(patches).join(PATCH_MANIFEST))?;
-    patch_manifest["shadowGeometry"] = read_json(&Path::new(patches).join("shadow-geometry.json"))?;
+    let patch_manifest = read_json(&Path::new(patches).join(PATCH_MANIFEST))?;
     let verified = verified_patch_paths(&patch_manifest);
-    let copies = GeometryCopies::of_manifest(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,

@@ -25,7 +25,7 @@ use brick_compile_cli::{
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
-    published_faces, record_json, ConnectorExtractor, Extraction, GeometryCopies, InferredFeatures,
+    published_faces, record_json, ConnectorExtractor, Extraction, GeometryCopy, InferredFeatures,
     PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
@@ -50,6 +50,7 @@ const COMPILER_FILE: &str = "brick-compile.wasm";
 const CONNECTOR_INDEX_FILE: &str = "connector-index.json";
 const CONNECTIVITY_INDEX_FILE: &str = "connectivity-index.json";
 const ROLLING_DIAGNOSTICS_FILE: &str = "rolling-diagnostics.json";
+const PATCH_MANIFEST: &str = "manifest.json";
 const SHADOW_AUTHORS: &str = "Roland Melkert and the LDCad Shadow Library contributors";
 const PATCH_ATTRIBUTION: &str =
     "Brick Railroad shadow patches (tools/asset-pipeline/shadow-patches), CC BY-SA 4.0";
@@ -748,9 +749,14 @@ fn run(args: &Args) -> Result<(), String> {
 
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let patch_manifest = brick_compile_cli::read_patch_manifest(&args.patches)?;
+    let patch_manifest_path = args.patches.join(PATCH_MANIFEST);
+    let patch_manifest: Value = serde_json::from_slice(
+        &fs::read(&patch_manifest_path)
+            .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?;
     let verified = verified_patch_paths(&patch_manifest);
-    let copies = GeometryCopies::of_manifest(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,

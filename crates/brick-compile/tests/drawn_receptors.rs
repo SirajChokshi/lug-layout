@@ -8,7 +8,7 @@ use brick_connect::{
     mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
 };
 use brick_extract::{
-    ConnectorExtractor, GeometryCopies, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
@@ -43,18 +43,14 @@ struct Inputs {
     shadow: MemoryLibrary,
     patches: MemoryLibrary,
     verified: HashSet<String>,
-    copies: GeometryCopies,
+    copies: Vec<GeometryCopy>,
 }
 
 impl Inputs {
     fn committed() -> Inputs {
         Inputs {
             patches: library_at(&repo("tools/asset-pipeline/shadow-patches")),
-            copies: {
-                let mut manifest = pipeline_json("shadow-patches/manifest.json");
-                manifest["shadowGeometry"] = pipeline_json("shadow-patches/shadow-geometry.json");
-                GeometryCopies::of_manifest(&manifest)
-            },
+            copies: GeometryCopy::of_manifest(&pipeline_json("shadow-patches/manifest.json")),
             ..Inputs::upstream()
         }
     }
@@ -65,7 +61,7 @@ impl Inputs {
             shadow: restored_library("ldcad-shadow-bundle"),
             patches: MemoryLibrary(HashMap::new()),
             verified: HashSet::new(),
-            copies: GeometryCopies::default(),
+            copies: Vec::new(),
         }
     }
 
@@ -429,12 +425,13 @@ fn a_changed_embedded_rock_takes_no_patch() {
         .all(|(_, _, source)| *source != Source::Patch));
 }
 
-fn renamed_copy(inputs: &mut Inputs, path: &str, copies: &mut HashMap<String, String>) -> String {
+const FLOWER: &str = "parts/6017.dat";
+
+fn embedded_copy(inputs: &mut Inputs, path: &str, copies: &mut HashMap<String, String>) -> String {
     if let Some(copy) = copies.get(path) {
         return copy.clone();
     }
-    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let copy = format!("{folder}/my-copy-{}.dat", copies.len());
+    let copy = format!("parts/my-copy-{}.dat", copies.len());
     copies.insert(path.to_string(), copy.clone());
     let text = inputs.library.0[path].clone();
     let mut lines = Vec::new();
@@ -442,19 +439,13 @@ fn renamed_copy(inputs: &mut Inputs, path: &str, copies: &mut HashMap<String, St
         let tokens: Vec<&str> = line.split_whitespace().collect();
         if tokens.first() == Some(&"1") && tokens.len() > 14 {
             let reference = tokens[14..].join(" ");
-            let child = resolve_reference(&inputs.library, Lod::Standard, &reference);
-            match child {
-                Some(child) if child.starts_with("parts/") => {
-                    let renamed = renamed_copy(inputs, &child, copies);
-                    let name = renamed.strip_prefix("parts/").unwrap_or(&renamed);
-                    lines.push(format!(
-                        "{} {}",
-                        tokens[..14].join(" "),
-                        name.replace('/', "\\")
-                    ));
-                    continue;
-                }
-                _ => {}
+            if let Some(child) = resolve_reference(&inputs.library, Lod::Standard, &reference)
+                .filter(|child| child.starts_with("parts/"))
+            {
+                let renamed = embedded_copy(inputs, &child, copies);
+                let name = renamed.strip_prefix("parts/").unwrap_or(&renamed);
+                lines.push(format!("{} {name}", tokens[..14].join(" ")));
+                continue;
             }
         }
         lines.push(line.to_string());
@@ -466,87 +457,59 @@ fn renamed_copy(inputs: &mut Inputs, path: &str, copies: &mut HashMap<String, St
     copy
 }
 
-fn face_keys(faces: Vec<MatingFace>) -> Vec<String> {
-    let mut keys: Vec<String> = faces
+fn patched_faces(faces: Vec<MatingFace>) -> Vec<([f64; 3], f64, Status)> {
+    let mut found: Vec<([f64; 3], f64, Status)> = faces
         .into_iter()
+        .filter(|face| face.source == Source::Patch)
         .map(|face| {
-            format!(
-                "{:?} {:?} {:?} {:?} {:?} {:?}",
-                face.gender,
-                face.source,
-                face.origin.map(|v| (v * 16.0).round() as i64),
-                face.axis.map(|v| v.round() as i64),
-                face.sections
-                    .iter()
-                    .map(|s| (
-                        (s.size * 16.0).round() as i64,
-                        (s.length * 16.0).round() as i64
-                    ))
-                    .collect::<Vec<_>>(),
-                face.caps
+            (
+                face.origin.map(|v| v + 0.0),
+                face.sections.iter().map(|s| s.length).sum(),
+                face.status,
             )
         })
         .collect();
-    keys.sort();
-    keys
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite origins"));
+    found
 }
 
 #[test]
-fn an_embedded_copy_of_any_patched_part_takes_that_parts_connectors_by_geometry() {
-    let manifest = pipeline_json("shadow-patches/manifest.json");
-    let shadow = pipeline_json("shadow-patches/shadow-geometry.json");
+fn a_copy_takes_its_patch_unverified_even_when_the_library_patch_is_verified() {
     let mut inputs = Inputs::committed();
-    let mut checked = 0;
-    let mut seen = 0;
-    let entries: Vec<&Value> = manifest["patches"]
-        .as_array()
-        .expect("patch entries")
+    inputs.verified.insert(ROCK.to_string());
+    let library = patched_faces(inputs.faces(ROCK));
+    assert!(!library.is_empty());
+    assert!(library
         .iter()
-        .chain(shadow["shadow"].as_array().expect("shadow geometry"))
-        .collect();
-    for entry in &entries {
-        let part = entry["part"].as_str().expect("a shadowed part");
-        let path = brick_extract::patch_path(part);
-        let patched = manifest["patches"]
-            .as_array()
-            .expect("patch entries")
-            .iter()
-            .any(|patch| patch["part"] == entry["part"]);
-        if !inputs.library.0.contains_key(&path) {
-            continue;
-        }
-        seen += 1;
-        if !(patched || seen % SHADOW_SAMPLE == 0) {
-            continue;
-        }
-        let library = face_keys(inputs.faces(&path));
-        let copy = renamed_copy(&mut inputs, &path, &mut HashMap::new());
-        let copied = face_keys(inputs.faces(&copy));
-        let mut rest = copied.iter().peekable();
-        assert!(
-            library.iter().all(|face| rest.any(|c| c == face)),
-            "{path}: {copied:?} lacks {library:?}"
-        );
-        let twins: Vec<String> = entries
-            .iter()
-            .filter(|other| other["geometry"]["digest"] == entry["geometry"]["digest"])
-            .map(|other| brick_extract::patch_path(other["part"].as_str().expect("a part")))
-            .filter(|twin| inputs.library.0.contains_key(twin))
-            .collect();
-        let mut known = library.clone();
-        for twin in twins {
-            known.extend(face_keys(inputs.faces(&twin)));
-        }
-        assert!(
-            copied.iter().all(|face| known.contains(face)),
-            "{path}: {copied:?} adds faces no twin draws"
-        );
-        checked += 1;
-    }
-    assert!(checked >= 30, "{checked} shadowed parts checked");
+        .all(|(_, _, status)| *status == Status::Verified));
+    let path = embedded_rock(&mut inputs, "0 0 0 1 0 0 0 1 0 0 0 1");
+    let copied = patched_faces(inputs.faces(&path));
+    assert_eq!(copied.len(), library.len());
+    assert!(copied
+        .iter()
+        .all(|(_, _, status)| *status == Status::Unverified));
 }
 
-const SHADOW_SAMPLE: usize = 12;
+#[test]
+fn an_embedded_copy_of_another_patched_part_takes_its_patch_by_geometry() {
+    let mut inputs = Inputs::committed();
+    let library = patched_faces(inputs.faces(FLOWER));
+    assert!(!library.is_empty());
+    let copy = embedded_copy(&mut inputs, FLOWER, &mut HashMap::new());
+    assert_eq!(patched_faces(inputs.faces(&copy)), library);
+}
+
+#[test]
+fn a_changed_embedded_copy_of_another_patched_part_takes_no_patch() {
+    let mut inputs = Inputs::committed();
+    let copy = embedded_copy(&mut inputs, FLOWER, &mut HashMap::new());
+    let body = inputs.library.0[&copy].clone();
+    inputs.library.0.insert(
+        copy.clone(),
+        format!("{body}4 16 -10 -20 -10 -10 -20 10 10 -20 10 10 -20 -10\n"),
+    );
+    assert!(patched_faces(inputs.faces(&copy)).is_empty());
+}
 
 #[test]
 fn a_full_stud_wall_drawn_by_circle_primitives_that_no_tier_holds_is_reported_too() {
