@@ -1,5 +1,6 @@
 import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
 import { useRef } from "react";
+import { askToConfirm } from "./confirm-dialog.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
@@ -60,13 +61,13 @@ export function WelcomeCard({
   const onDiscardAndOpen = (): void => {
     if (blocked === null) return;
     const starter = view.starters.find((s) => s.id === blocked.starter)?.name ?? blocked.starter;
-    if (
-      window.confirm(
-        `Discard the edits made since "${blocked.world}" was last saved, and open "${starter}"?`,
-      )
-    ) {
-      void starters.discardUnsavedAndOpen();
-    }
+    void askToConfirm({
+      title: `Discard the edits made since "${blocked.world}" was last saved, and open "${starter}"?`,
+      detail: `"${blocked.world}" goes back to its last save.`,
+      action: "Discard and open",
+    }).then((confirmed) => {
+      if (confirmed) void starters.discardUnsavedAndOpen();
+    });
   };
   return (
     <div

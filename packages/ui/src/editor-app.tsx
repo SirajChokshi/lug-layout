@@ -59,6 +59,7 @@ import {
 } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { ConfirmHost, useConfirming } from "./confirm-dialog.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
@@ -485,7 +486,8 @@ function EditorShell({
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
+  const confirming = useConfirming();
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen || confirming;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -823,6 +825,7 @@ function EditorShell({
           )}
         </LiveSnapshot>
       )}
+      <ConfirmHost />
     </div>
   );
 }

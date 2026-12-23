@@ -17,6 +17,10 @@ function tabStops(root: HTMLElement): ReadonlyArray<HTMLElement> {
   );
 }
 
+function topmostDialog(): Element | undefined {
+  return [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+}
+
 function returnFocus(opener: Element | null): void {
   if (
     opener instanceof HTMLElement &&
@@ -40,7 +44,7 @@ export function useDialogFocus(
     if (!root) return;
     if (!root.contains(document.activeElement)) (initial?.current ?? root).focus();
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Tab" || event.defaultPrevented) return;
+      if (event.key !== "Tab" || event.defaultPrevented || topmostDialog() !== root) return;
       const stops = tabStops(root);
       const first = stops[0];
       const last = stops.at(-1);

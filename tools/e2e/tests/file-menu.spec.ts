@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
+import { EditorPage, chooseFromFileMenu, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const PHONE = { width: 393, height: 852 } as const;
@@ -99,4 +99,49 @@ test.describe("on a phone", () => {
     expect((await download).suggestedFilename()).toMatch(/\.brr\.zip$/u);
     await expect(note).toBeHidden();
   });
+});
+
+test("deleting a saved world asks in the editor's own confirmation, keeps it on Cancel or Esc, and deletes it on Delete", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.saved();
+  const first = await page.locator(".world-title-name").innerText();
+  await newWorldFromFileMenu(page, "Harbor");
+  await page.getByRole("button", { name: "Start with an empty table" }).click();
+  await expect(page.locator(".welcome")).toHaveCount(0);
+  await chooseFromFileMenu(page, "open-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  const row = worlds.locator(".world-row", { hasText: first });
+  const confirmation = page.getByRole("alertdialog", { name: `Delete "${first}"?` });
+  const browserDialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    browserDialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Delete" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toHaveCount(0);
+  await expect(worlds).toBeVisible();
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await confirmation.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(worlds).toBeVisible();
+  expect(browserDialogs).toEqual([]);
 });

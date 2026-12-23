@@ -11,6 +11,7 @@ import {
   type WorldFileOpeningView,
 } from "@brr/client";
 import { useState } from "react";
+import { askToConfirm } from "./confirm-dialog.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
@@ -86,9 +87,13 @@ function UnloadedList({
 }) {
   if (unloaded.length === 0) return null;
   const onDelete = (item: UnloadedView): void => {
-    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
-      editor.removeUnloaded(item.id);
-    }
+    void askToConfirm({
+      title: `Delete ${item.label} from this world?`,
+      detail: "This can't be undone.",
+      action: "Delete",
+    }).then((confirmed) => {
+      if (confirmed) editor.removeUnloaded(item.id);
+    });
   };
   return (
     <details className="world-unloaded">
@@ -216,9 +221,13 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   if (!reports) return null;
 
   const onDiscard = (): void => {
-    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
-      void editor.discardUnsavedEdits();
-    }
+    void askToConfirm({
+      title: `Discard the edits made since "${world?.name ?? ""}" was last saved?`,
+      detail: "The world goes back to its last save.",
+      action: "Discard",
+    }).then((confirmed) => {
+      if (confirmed) void editor.discardUnsavedEdits();
+    });
   };
 
   return (
