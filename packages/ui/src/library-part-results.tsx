@@ -136,7 +136,7 @@ export function LibraryPartRow({
           <span>
             {pendingHere
               ? "loading…"
-              : `${shown ? `${colorDisplayName(shown.name)} · ` : ""}${hit.colors.length} ${hit.colors.length === 1 ? "colour" : "colours"}`}
+              : `${shown ? `${colorDisplayName(shown.name)} · ` : ""}${part.colors.length} ${part.colors.length === 1 ? "colour" : "colours"}`}
           </span>
         </span>
       </button>
