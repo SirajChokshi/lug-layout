@@ -218,7 +218,6 @@ import {
   trackGateReports,
   writeReports,
 } from "./verify/facts.ts";
-import { extractLibrary, pinnedArchive } from "./library/ldraw-library.ts";
 import { runTrackGate } from "./track/track-gate.ts";
 import { DerivedTablePlane } from "./verify/geometry-report.ts";
 import { ldrawPartOf, type TrackCatalogReport } from "./track/track-catalog.ts";
@@ -864,6 +863,7 @@ async function deriveTablePlane(catalog: TrackCatalogReport): Promise<DerivedTab
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 
 async function rideLibraryRoot(lock: InputLock): Promise<string> {
+  const { extractLibrary, pinnedArchive } = await import("./library/ldraw-library.ts");
   const archive = pinnedArchive(lock);
   const directory = catalogSourceDirectory(catalogRoot, archive.name);
   await restoreFiles(archive.location, { [archive.file]: archive.sha256 }, directory);
