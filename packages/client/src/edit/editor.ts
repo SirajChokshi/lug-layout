@@ -3801,6 +3801,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftTrack: number[] = [];
   private readonly liftPieces: number[] = [];
   private readonly liftPiecePlates: PlacedModel[] = [];
+  private keptGroupPlacement: {
+    readonly source: PlacementHover;
+    readonly view: PlacementHover;
+  } | null = null;
   private readonly cursorLift = new LiftUnderScratch();
   private readonly stepLift = new LiftUnderScratch();
   private readonly liftStrandIds = new LiftedModels();
@@ -14653,10 +14657,32 @@ export class Editor implements IEditor, IEditedWorld {
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
-      placement: shown && { ...shown, trackEnds, trackJoins },
+      placement: shown && this.groupPlacementView(shown, trackEnds, trackJoins),
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private groupPlacementView(
+    shown: PlacementHover,
+    trackEnds: number,
+    trackJoins: number,
+  ): PlacementHover {
+    const kept = this.keptGroupPlacement;
+    if (
+      kept !== null &&
+      kept.source === shown &&
+      kept.view.trackEnds === trackEnds &&
+      kept.view.trackJoins === trackJoins
+    ) {
+      return kept.view;
+    }
+    const view =
+      shown.trackEnds === trackEnds && shown.trackJoins === trackJoins
+        ? shown
+        : { ...shown, trackEnds, trackJoins };
+    this.keptGroupPlacement = { source: shown, view };
+    return view;
   }
 
   private groupPlanHints(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<HeldPlanHint> {

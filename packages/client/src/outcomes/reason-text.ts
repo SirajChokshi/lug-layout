@@ -308,14 +308,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceStrands]: ({ subjects }) => {
     const [stranded, plate] = subjects;
-    const held = nameOf(stranded);
     const track = stranded?.kind === SUBJECT.trackPiece;
     const under = plate === undefined ? "the plates under it" : `the ${nameOf(plate)} under it`;
-    const piece = track ? `the ${held} laid there` : held;
-    const remedy = track
-      ? "move that track off the plate, or lift that track before lifting the plate"
-      : "move it off the plate, or lift it before lifting the plate";
-    return `can't replace ${under}: it holds up ${piece}. To place this, ${remedy}`;
+    const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
+    return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
   },
   [REASON.belowTable]: "would go below the table",
   [REASON.tipsOff]: ({ subjects }) =>
