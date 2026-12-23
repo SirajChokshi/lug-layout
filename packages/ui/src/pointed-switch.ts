@@ -121,12 +121,10 @@ export function followSwitchHover(): () => void {
   const consoleNode = editor?.querySelector(".play-console");
   if (consoleNode) resized.observe(consoleNode);
   watchLabels();
-  document.addEventListener("scroll", resampleCover, { capture: true, passive: true });
   return () => {
     overlays.disconnect();
     resized.disconnect();
     labels.disconnect();
-    document.removeEventListener("scroll", resampleCover, { capture: true });
     forgetPointedSwitch();
   };
 }
