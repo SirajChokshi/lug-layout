@@ -98,6 +98,8 @@ export interface PlanSceneSource {
   paletteColor(index: number): LdrawColor;
   linearColors(): Float32Array;
   studBases(): StudBasisTable;
+  ownerWaits(owner: number, parts: Uint32Array, from: number, to: number): boolean;
+  laidWaits(key: number, page: InstancePage, n: number): boolean;
   changed(): void;
 }
 
@@ -118,6 +120,8 @@ const DOT_RING_INNER = 0.7;
 const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
+const STAND_IN_FLAT_LDU = 8;
+const STAND_IN_CLEARANCE_LDU = 4;
 const DOT_RENDER_ORDER = 1;
 const OUTLINE_COLOR = 0x262626;
 const DECK_HALO_COLOR = 0xffffff;
@@ -374,9 +378,16 @@ function midY(lines: PlanPartLines): number {
 
 class PlanBatch {
   readonly group = new Group();
+  readonly standIn = new Group();
   readonly placements = new Map<number, PlanInstances>();
   readonly parts = new Map<number, InstancePage>();
   dirty = false;
+  standInStale = true;
+  standInWaits = false;
+  standInShown = 0;
+  readonly standInLayers: StandInLayer[] = [];
+  indexedOwners: ReadonlyArray<number> = [];
+  indexedParts: ReadonlyArray<number> = [];
 
   constructor(
     readonly key: number,
@@ -384,6 +395,7 @@ class PlanBatch {
     readonly originZ: number,
   ) {
     this.group.matrixAutoUpdate = false;
+    this.standIn.matrixAutoUpdate = false;
   }
 
   get empty(): boolean {
@@ -403,6 +415,28 @@ function strokeMesh(
   return mesh;
 }
 
+const NO_BATCHES: ReadonlySet<PlanBatch> = new Set();
+
+interface StandInLayer {
+  readonly mesh: Mesh;
+  readonly box: BufferAttribute;
+  readonly full: Float32Array;
+  readonly count: number;
+  readonly waits: (slot: number) => boolean;
+}
+
+function standInLayer(
+  mesh: Mesh,
+  name: string,
+  full: Float32Array,
+  count: number,
+  waits: (slot: number) => boolean,
+): StandInLayer {
+  const box = mesh.geometry.getAttribute(name);
+  if (!(box instanceof BufferAttribute)) throw new Error(`stand-in layer has no ${name}`);
+  return { mesh, box, full: full.slice(), count, waits };
+}
+
 function disposeChildren(group: Group): void {
   for (const child of group.children) {
     if (child instanceof Mesh || child instanceof LineSegments) child.geometry.dispose();
@@ -413,6 +447,7 @@ function disposeChildren(group: Group): void {
 
 export class PlanSceneBackend implements IPlanSceneBackend {
   readonly root = new Group();
+  readonly standIns = new Group();
   private readonly atlas = new GlyphAtlas();
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
@@ -450,6 +485,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private readonly waitingBatches: PlanBatch[] = [];
+  private readonly ownerStandIns = new Map<number, PlanBatch>();
+  private readonly partStandIns = new Map<number, Set<PlanBatch>>();
+  private filling: Group | null = null;
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
@@ -485,6 +524,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   constructor(private readonly source: PlanSceneSource) {
     this.root.matrixAutoUpdate = false;
     this.root.visible = false;
+    this.standIns.matrixAutoUpdate = false;
+    this.standIns.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
@@ -652,8 +693,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   place(renderOriginX: number, renderOriginZ: number): void {
     this.renderOriginX = renderOriginX;
     this.renderOriginZ = renderOriginZ;
-    for (const batch of this.batches.values())
+    for (const batch of this.batches.values()) {
       this.placeGroup(batch.group, batch.originX, batch.originZ);
+      this.placeGroup(batch.standIn, batch.originX, batch.originZ);
+    }
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
     this.held.rebase(renderOriginX, renderOriginZ);
   }
@@ -806,7 +849,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       batch = new PlanBatch(key, batchX * BATCH_LDU, batchZ * BATCH_LDU);
       this.batches.set(key, batch);
       this.root.add(batch.group);
+      this.standIns.add(batch.standIn);
       this.placeGroup(batch.group, batch.originX, batch.originZ);
+      this.placeGroup(batch.standIn, batch.originX, batch.originZ);
     }
     return batch;
   }
@@ -819,9 +864,165 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private markDirty(batch: PlanBatch): void {
     this.source.changed();
+    batch.standInStale = true;
     if (batch.dirty) return;
     batch.dirty = true;
     this.dirty.push(batch);
+  }
+
+  partChanged(part: number): void {
+    for (const batch of this.partStandIns.get(part) ?? NO_BATCHES) this.waitChanged(batch);
+  }
+
+  ownerChanged(owner: number): void {
+    const batch = this.ownerStandIns.get(owner);
+    if (batch) this.waitChanged(batch);
+  }
+
+  chunkStandInsChanged(key: number): void {
+    const batch = this.partBatch.get(key);
+    if (batch) this.waitChanged(batch);
+  }
+
+  private waitChanged(batch: PlanBatch): void {
+    if (batch.standInStale || batch.standInWaits) return;
+    batch.standInWaits = true;
+    this.waitingBatches.push(batch);
+  }
+
+  private unindexStandIns(batch: PlanBatch): void {
+    for (const owner of batch.indexedOwners) {
+      if (this.ownerStandIns.get(owner) === batch) this.ownerStandIns.delete(owner);
+    }
+    for (const part of batch.indexedParts) {
+      const batches = this.partStandIns.get(part);
+      batches?.delete(batch);
+      if (batches?.size === 0) this.partStandIns.delete(part);
+    }
+    batch.indexedOwners = [];
+    batch.indexedParts = [];
+  }
+
+  private indexStandIns(batch: PlanBatch): void {
+    this.unindexStandIns(batch);
+    const owners = new Set<number>();
+    const parts = new Set<number>();
+    for (const instances of batch.placements.values()) {
+      for (let i = 0; i < instances.count; i++) {
+        const owner = instances.owner[i] ?? 0;
+        if (owner !== 0) {
+          this.ownerStandIns.set(owner, batch);
+          owners.add(owner);
+        }
+        const end = instances.partStarts[i + 1] ?? 0;
+        for (let k = instances.partStarts[i] ?? 0; k < end; k++) parts.add(instances.parts[k] ?? 0);
+      }
+    }
+    for (const page of batch.parts.values()) {
+      for (let n = 0; n < page.partCount; n++) {
+        const part = page.shape[n] ?? 0;
+        if (this.partSprites[part]) parts.add(part);
+      }
+    }
+    for (const part of parts) this.addPartStandIn(part, batch);
+    batch.indexedOwners = [...owners];
+    batch.indexedParts = [...parts];
+  }
+
+  private addPartStandIn(part: number, batch: PlanBatch): void {
+    let batches = this.partStandIns.get(part);
+    if (!batches) {
+      batches = new Set();
+      this.partStandIns.set(part, batches);
+    }
+    batches.add(batch);
+  }
+
+  prepareStandIns(): boolean {
+    if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
+    for (const batch of this.batches.values()) {
+      if (!batch.standInStale) continue;
+      batch.standInStale = false;
+      batch.standInWaits = false;
+      this.rebuildStandIn(batch);
+    }
+    for (const batch of this.waitingBatches) {
+      if (!batch.standInWaits) continue;
+      batch.standInWaits = false;
+      this.maskStandIns(batch);
+    }
+    this.waitingBatches.length = 0;
+    for (const batch of this.batches.values()) {
+      if (batch.standInShown > 0) return true;
+    }
+    return false;
+  }
+
+  private rebuildStandIn(batch: PlanBatch): void {
+    disposeChildren(batch.standIn);
+    batch.standInLayers.length = 0;
+    batch.standInShown = 0;
+    if (batch.empty) {
+      this.unindexStandIns(batch);
+      this.standIns.remove(batch.standIn);
+      return;
+    }
+    this.indexStandIns(batch);
+    if (batch.standIn.parent !== this.standIns) this.standIns.add(batch.standIn);
+    this.filling = batch.standIn;
+    this.addSprites(batch);
+    this.addPartGlyphs(batch);
+    this.filling = null;
+    batch.standIn.updateMatrixWorld(true);
+    this.maskStandIns(batch);
+  }
+
+  private maskStandIns(batch: PlanBatch): void {
+    let shown = 0;
+    for (const layer of batch.standInLayers) {
+      const box = layer.box.array;
+      let layerShown = 0;
+      for (let slot = 0; slot < layer.count; slot++) {
+        const waits = layer.waits(slot);
+        const o = slot * VEC4;
+        for (let f = 0; f < VEC4; f++) box[o + f] = waits ? (layer.full[o + f] ?? 0) : 0;
+        if (waits) layerShown++;
+      }
+      layer.box.needsUpdate = true;
+      layer.mesh.visible = layerShown > 0;
+      shown += layerShown;
+    }
+    batch.standInShown = shown;
+  }
+
+  private laidLayer(
+    batch: PlanBatch,
+    mesh: Mesh,
+    atlasPage: number,
+    box: Float32Array,
+    count: number,
+  ): StandInLayer {
+    const keys = new Uint32Array(count);
+    const pages: InstancePage[] = [];
+    const index = new Uint32Array(count);
+    let slot = 0;
+    for (const [key, page] of batch.parts) {
+      for (let n = 0; n < page.partCount; n++) {
+        const at = this.laidStandInSlot(page, n);
+        if (!at || at.page !== atlasPage) continue;
+        keys[slot] = key;
+        pages.push(page);
+        index[slot] = n;
+        slot++;
+      }
+    }
+    return standInLayer(mesh, "partBox", box, count, (at) => {
+      const key = keys[at] ?? 0;
+      const page = batch.parts.get(key);
+      return (
+        page !== undefined && page === pages[at] && this.source.laidWaits(key, page, index[at] ?? 0)
+      );
+    });
   }
 
   private rebuild(batch: PlanBatch): void {
@@ -829,6 +1030,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     disposeChildren(batch.group);
     if (batch.empty) {
       this.root.remove(batch.group);
+      disposeChildren(batch.standIn);
+      batch.standInLayers.length = 0;
+      batch.standInShown = 0;
+      this.unindexStandIns(batch);
+      this.standIns.remove(batch.standIn);
       this.batches.delete(batch.key);
       return;
     }
@@ -837,6 +1043,24 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.addDots(batch);
     this.addLines(batch);
     batch.group.updateMatrixWorld(true);
+  }
+
+  private placementWaits(instances: PlanInstances, i: number): boolean {
+    return this.source.ownerWaits(
+      instances.owner[i] ?? 0,
+      instances.parts,
+      instances.partStarts[i] ?? 0,
+      instances.partStarts[i + 1] ?? 0,
+    );
+  }
+
+  private spriteY(instances: PlanInstances, i: number): number {
+    const top = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
+    if (!this.filling) return top;
+    const rest = instances.rest[i] ?? 0;
+    return (
+      (top - rest <= STAND_IN_FLAT_LDU ? top : rest + STAND_IN_FLAT_LDU) + STAND_IN_CLEARANCE_LDU
+    );
   }
 
   private slotOf(sprite: number): AtlasSlot | null {
@@ -862,7 +1086,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         if (!slot) continue;
         sourceOf[drawn] = s;
         instanceOf[drawn] = i;
-        heights[drawn] = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
+        heights[drawn] = this.spriteY(instances, i);
         perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
         drawn++;
       }
@@ -888,7 +1112,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const p = i * PLAN_POSE_FLOATS;
         const x = instances.originX - batch.originX + (instances.pose[p + PLAN_POSE_X] ?? 0);
         const z = instances.originZ - batch.originZ + (instances.pose[p + PLAN_POSE_Z] ?? 0);
-        const y = instances.pose[p + PLAN_POSE_Y] ?? 0;
+        const y = this.spriteY(instances, i);
         const rot = instances.pose[p + PLAN_POSE_ROT] ?? 0;
         const o = at * VEC4;
         box[o] = slot.minX;
@@ -911,7 +1135,30 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       }
       const geometry = instancedQuad(count, { spriteBox: box, spritePose: pose, spriteRect: rect });
       bounds.sphereOf(geometry);
-      this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+      const mesh = this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+      if (this.filling) {
+        const slotSource = new Uint32Array(count);
+        const slotInstance = new Uint32Array(count);
+        let slot = 0;
+        for (let n = 0; n < drawn; n++) {
+          const k = order[n] ?? 0;
+          const instances = sources[sourceOf[k] ?? 0];
+          const i = instanceOf[k] ?? 0;
+          const spot = instances && this.slotOf(instances.sprite[i] ?? 0);
+          if (!instances || !spot || spot.page !== page) continue;
+          slotSource[slot] = sourceOf[k] ?? 0;
+          slotInstance[slot] = i;
+          slot++;
+        }
+        batch.standInLayers.push(
+          standInLayer(mesh, "spriteBox", box, count, (entry) => {
+            const instances = sources[slotSource[entry] ?? 0];
+            return (
+              instances !== undefined && this.placementWaits(instances, slotInstance[entry] ?? 0)
+            );
+          }),
+        );
+      }
     }
   }
 
@@ -919,7 +1166,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const perPage: number[] = [];
     for (const page of batch.parts.values()) {
       for (let n = 0; n < page.partCount; n++) {
-        const slot = this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
+        const slot = this.laidStandInSlot(page, n);
         if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
       }
     }
@@ -940,10 +1187,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const e = page.matrices;
         for (let n = 0; n < page.partCount; n++) {
           const part = page.shape[n] ?? 0;
-          const slot = this.laidGlyphSlot(part, page.colorIndex[n] ?? 0);
+          const slot = this.laidStandInSlot(page, n);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
-          const top = this.partLines[part]?.topY ?? 0;
+          const top =
+            (this.partLines[part]?.topY ?? 0) + (this.filling ? STAND_IN_CLEARANCE_LDU : 0);
           const xx = e[m] ?? 0;
           const xz = e[m + 2] ?? 0;
           const zx = e[m + 8] ?? 0;
@@ -981,13 +1229,19 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         partRect: rect,
       });
       bounds.sphereOf(geometry);
-      this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+      const mesh = this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+      if (this.filling)
+        batch.standInLayers.push(this.laidLayer(batch, mesh, atlasPage, box, count));
     }
   }
 
   setPaintColors(colorIndices: ReadonlyArray<number>): void {
     this.paintColors = new Set(colorIndices);
     for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
+  private laidStandInSlot(page: InstancePage, n: number): AtlasSlot | null {
+    return this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
   }
 
   private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
@@ -1059,12 +1313,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     geometry: BufferGeometry,
     material: MeshBasicNodeMaterial,
     renderOrder: number,
-  ): void {
+  ): Mesh {
     const mesh = new Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;
     mesh.renderOrder = renderOrder;
-    mesh.visible = this.shows(material);
-    batch.group.add(mesh);
+    mesh.visible = this.filling ? true : this.shows(material);
+    (this.filling ?? batch.group).add(mesh);
+    return mesh;
   }
 
   private addLines(batch: PlanBatch): void {

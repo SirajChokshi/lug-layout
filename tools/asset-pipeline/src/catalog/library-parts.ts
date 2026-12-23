@@ -3,10 +3,12 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import {
   LIBRARY_PARTS_FORMAT,
+  LibrarySeats,
   type CrosswalkFile,
   type CrosswalkSourcePin,
   type LibraryPartsFile,
 } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { parseCsv } from "./csv.ts";
 import { LDRAW_NAMESPACE, type LdrawPartFacts } from "./crosswalk.ts";
 import { listedCategory, type LdrawCategories } from "./part-categories.ts";
@@ -24,6 +26,7 @@ export interface LibraryPartsInputs {
   readonly inventoryColors: InventoryColorCounts;
   readonly ldrawColors: ReadonlySet<number>;
   readonly partGroups: ReadonlyMap<string, string>;
+  readonly unseated: ReadonlySet<string>;
 }
 
 interface LibraryPartsReport {
@@ -39,6 +42,14 @@ interface LibraryPartsReport {
 export interface DerivedLibraryParts {
   readonly file: LibraryPartsFile;
   readonly report: LibraryPartsReport;
+}
+
+export async function readLibrarySeats(path: string): Promise<ReadonlySet<string>> {
+  const seats = decodedOrThrow(
+    decode(LibrarySeats, JSON.parse(await readFile(path, "utf8"))),
+    path,
+  );
+  return new Set(seats.unplaceable);
 }
 
 interface ListedPart {
@@ -190,6 +201,7 @@ export function deriveLibraryParts(
         colors: listed.flatMap((part) => part.colors),
         inventoryCount: listed.map((part) => part.inventoryCount),
       },
+      unplaceable: listed.flatMap((part) => (inputs.unseated.has(part.id) ? [part.id] : [])),
     },
     report: {
       scanned: inputs.ldrawParts.size,
