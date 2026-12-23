@@ -7,8 +7,10 @@ import {
   normalizedSearchText,
   scoredQuality,
   searchWords,
+  stem,
   weaker,
   withSpellings,
+  withSpellingsAndStems,
   withStems,
   type MatchQuality,
 } from "./search-text.ts";
@@ -61,6 +63,9 @@ interface IndexedEntry {
   readonly phrases: ReadonlyArray<ReadonlyArray<string>>;
   readonly colorWords: ReadonlyArray<ReadonlyArray<string>>;
   readonly kindWords: ReadonlyArray<string>;
+  readonly shelf: ReadonlyArray<string>;
+  readonly titleWords: ReadonlyArray<string>;
+  readonly shelfWords: ReadonlyArray<string>;
   readonly leadWord: string | undefined;
 }
 
@@ -72,6 +77,8 @@ interface TokenMatch {
 const EXACT_NUMBER = 120;
 const EXACT_WORD = 100;
 const LEAD_WORD_BONUS = 10;
+const SHELF_WORD = EXACT_WORD + LEAD_WORD_BONUS + 1;
+const NAMED_ON_SHELF = 1;
 const PREFIX = 80;
 const SUBSTRING = 50;
 const SUBSEQUENCE = 30;
@@ -267,6 +274,31 @@ function exactOrPrefixScore(token: string, words: ReadonlyArray<string>): number
   return best;
 }
 
+function shelfScore(indexed: IndexedEntry, token: string): number {
+  const shelf = bestScore(token, indexed.shelfWords, SHELF_WORD);
+  if (shelf !== SHELF_WORD) return shelf;
+  return indexed.titleWords.includes(token) ? shelf + NAMED_ON_SHELF : shelf;
+}
+
+function filedUnder(indexed: IndexedEntry, term: QueryTerm): boolean {
+  switch (term.kind) {
+    case "word":
+      return indexed.shelfWords.includes(term.word);
+    case "phrase":
+      return indexed.shelf.some(
+        (_, start) =>
+          start + term.words.length <= indexed.shelf.length &&
+          term.words.every((word, i) => stem(indexed.shelf[start + i] ?? "") === stem(word)),
+      );
+    case "number":
+      return false;
+    default: {
+      const unhandled: never = term;
+      throw new Error(`unhandled query term ${String(unhandled)}`);
+    }
+  }
+}
+
 function kindWordScore(token: string, words: ReadonlyArray<string>): number {
   if (words.includes(token)) return PREFIX;
   return words.some((word) => word.startsWith(token)) ? SUBSTRING : 0;
@@ -352,20 +384,23 @@ export class PaletteIndex {
       items: entry.items.toSorted((a, b) => rankOf(a) - rankOf(b)),
     }));
     this.indexed = sorted.map((entry, order) => {
-      const phrases = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
+      const first = entry.items[0];
+      const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
+      const named = [entry.title, CATEGORY_LABEL[entry.category], ...(extra.get(entry.key) ?? [])]
         .map(searchWords)
         .map(withSpellings);
-      const first = entry.items[0];
-      const words = [...withStems(phrases.flat()), ...(first ? sizeWords(first) : [])];
+      const ownWords = [...withStems(named.flat()), ...(first ? sizeWords(first) : [])];
+      const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
+      const phrases = [...named, ...filed];
       return {
         entry,
         order,
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...(first?.aliases ?? []).map(normalizedSearchText),
-          ...words.filter((word) => /^\d/u.test(word) && !isLatticeSize(word)),
+          ...ownWords.filter((word) => /^\d/u.test(word) && !isLatticeSize(word)),
         ],
-        words,
+        words: [...ownWords, ...withStems(filed.flat())],
         phrases,
         leadWord: searchWords(entry.title).find(
           (word) => entry.partNumber === null || word !== normalizedSearchText(entry.partNumber),
@@ -374,6 +409,9 @@ export class PaletteIndex {
           item.color ? [...withSpellings(searchWords(item.color.name)), ...item.elements] : [],
         ),
         kindWords: searchWords(KIND_WORDS[entry.category]),
+        shelf,
+        titleWords: withSpellingsAndStems(searchWords(entry.title)),
+        shelfWords: withSpellingsAndStems(shelf),
       };
     });
     this.colorVocabulary = [
@@ -478,7 +516,7 @@ export class PaletteIndex {
   private match(indexed: IndexedEntry, terms: ReadonlyArray<QueryTerm>): PaletteHit | null {
     const { entry } = indexed;
     let score = 0;
-    let quality: MatchQuality = "exact";
+    let quality: MatchQuality = "filed";
     let kept = entry.items.map((_, i) => i);
     const colorTokens: string[] = [];
     for (const term of terms) {
@@ -492,7 +530,9 @@ export class PaletteIndex {
         score += matched.score;
         quality = weaker(
           quality,
-          scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX),
+          filedUnder(indexed, term)
+            ? "filed"
+            : scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX),
         );
         const colors = matched.colors;
         if (colors) {
@@ -509,7 +549,12 @@ export class PaletteIndex {
         ).length;
       kept = kept.toSorted((a, b) => unnamed(a) - unnamed(b));
     }
-    return { entry, items: kept.flatMap((i) => entry.items[i] ?? []), score, quality };
+    return {
+      entry,
+      items: kept.flatMap((i) => entry.items[i] ?? []),
+      score,
+      quality: quality === "filed" && score === 0 ? "exact" : quality,
+    };
   }
 
   private matchTerm(indexed: IndexedEntry, term: QueryTerm): TokenMatch | null {
@@ -541,6 +586,7 @@ export class PaletteIndex {
               indexed,
               Math.max(
                 bestScore(term.word, indexed.numbers, EXACT_NUMBER),
+                shelfScore(indexed, term.word),
                 bestScore(term.word, indexed.words, EXACT_WORD) +
                   (indexed.leadWord === term.word ? LEAD_WORD_BONUS : 0),
                 kindWordScore(term.word, indexed.kindWords),

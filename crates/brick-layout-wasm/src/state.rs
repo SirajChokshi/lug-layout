@@ -11,12 +11,12 @@ use brick_layout::solid_contact::{
 };
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
-    LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
-    Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
+    LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
+    Probes, Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 32;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -55,6 +55,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) solvers: crate::solver::Solvers,
+    pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
     #[cfg(feature = "rolling")]
@@ -71,6 +72,7 @@ pub struct State {
     pub(crate) world: World,
     pub(crate) proposals: Proposals,
     pub(crate) probes: Probes,
+    tip_faces: Vec<PlacedFace>,
     pub(crate) checker: brick_layout::check::Checker,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
     pub(crate) walkers: crate::walk::Walkers,
@@ -197,6 +199,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             solvers: crate::solver::Solvers::default(),
+            seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),
             #[cfg(feature = "rolling")]
@@ -213,6 +216,7 @@ impl State {
             world: World::default(),
             proposals: Proposals::default(),
             probes: Probes::default(),
+            tip_faces: Vec::new(),
             checker: brick_layout::check::Checker::default(),
             check_mates: Vec::new(),
             walkers: crate::walk::Walkers::default(),
@@ -445,6 +449,17 @@ impl State {
             .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
         {
             Ok(()) => self.write_proposals(),
+            Err(error) => Self::world_refusal(error),
+        }
+    }
+
+    pub fn tip_held(&mut self, part: PartKey, onto: u32, near: Region) -> i32 {
+        match self
+            .world
+            .tip_held(part, PlacementId(onto), near, &mut self.tip_faces)
+        {
+            Ok(None) => 0,
+            Ok(Some(tip)) => i32::from(tip.orientation.index()) + 1,
             Err(error) => Self::world_refusal(error),
         }
     }

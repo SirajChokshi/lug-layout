@@ -35,8 +35,10 @@ import {
   rot90Cos,
   rot90Sin,
 } from "@brr/math";
+import { studPartsOf } from "../scene/stud-stream.ts";
 import {
   INSTANCE_MATRIX_FLOATS,
+  STUD_OF_UNOWNED_PART,
   type ChunkInstances,
   type FarModelPlacement,
   type IPlanSceneBackend,
@@ -1390,6 +1392,8 @@ class ChunkScratch implements ChunkInstances {
   colorIndex = new Uint16Array(0);
   matrices = new Float32Array(0);
   voxelized = new Uint8Array(0);
+  owners = new Uint32Array(0);
+  studOwners = new Uint32Array(0);
   readonly studs = new StudScratch();
   selectedParts = new Uint32Array(0);
   selectedStuds = new Uint32Array(0);
@@ -1401,6 +1405,7 @@ class ChunkScratch implements ChunkInstances {
       this.colorIndex = new Uint16Array(capacity);
       this.matrices = new Float32Array(capacity * INSTANCE_MATRIX_FLOATS);
       this.voxelized = new Uint8Array(capacity);
+      this.owners = new Uint32Array(capacity);
       this.selectedParts = new Uint32Array(capacity);
     }
     if (studs > this.studs.primitiveIndex.length) {
@@ -1408,6 +1413,7 @@ class ChunkScratch implements ChunkInstances {
       this.studs.primitiveIndex = new Uint8Array(capacity);
       this.studs.colorIndex = new Uint16Array(capacity);
       this.studs.matrices = new Float32Array(capacity * INSTANCE_MATRIX_FLOATS);
+      this.studOwners = new Uint32Array(capacity);
       this.selectedStuds = new Uint32Array(capacity);
     }
   }
@@ -1941,7 +1947,8 @@ export class PlacedChunks {
     }
     const chunk = this.scratch;
     chunk.reserve(partCount, studsBefore);
-    const { partIndex, colorIndex, matrices, voxelized, selectedParts, selectedStuds } = chunk;
+    const { partIndex, colorIndex, matrices, voxelized, owners, studOwners } = chunk;
+    const { selectedParts, selectedStuds } = chunk;
     const studs = chunk.studs;
     let partSlot = 0;
     let studSlot = 0;
@@ -1953,11 +1960,13 @@ export class PlacedChunks {
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
       const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
         partIndex[slot] = parts.partIndex[i] ?? 0;
         colorIndex[slot] = parts.colorIndex[i] ?? 0;
         voxelized[slot] = voxel;
+        owners[slot] = owner;
       }
       const firstStud = studSlot;
       studSlot = entry.writeDrawnStuds(
@@ -1974,6 +1983,13 @@ export class PlacedChunks {
         const i = selectedStuds[slot] ?? 0;
         studs.primitiveIndex[slot] = placedStuds.primitiveIndex[i] ?? 0;
         studs.colorIndex[slot] = placedStuds.colorIndex[i] ?? 0;
+        const studPart = studPartsOf(placedStuds)?.[i];
+        studOwners[slot] =
+          owner !== 0
+            ? owner
+            : studPart === undefined
+              ? 0
+              : (STUD_OF_UNOWNED_PART | studPart) >>> 0;
       }
     }
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;

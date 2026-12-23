@@ -70,9 +70,8 @@ impl Exchange<'_> {
             .map_or(0, |&end| end_plates(laid, end) - low);
         let fits = matched
             .iter()
-            .enumerate()
             .skip(RAMP_HIGH_END + 1)
-            .all(|(_, &end)| end_plates(laid, end) == low);
+            .all(|&end| end_plates(laid, end) == low);
         if !fits {
             return None;
         }

@@ -371,6 +371,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  layersChanged(): void;
   resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
@@ -795,6 +796,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
   ) {
     this.smartOn = smartStore.load();
+    this.endMarkers.setLayers(layers.table());
   }
 
   setSmart(on: boolean): void {
@@ -1800,6 +1802,16 @@ export class TrackEditSession implements ITrackEditSession {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
   }
 
+  layersChanged(): void {
+    const track = this.trackWorld.drawing();
+    if (!track) return;
+    if (!this.endMarkers.layersChanged(track, this.layers.table())) {
+      this.showTrackEnds(NO_ENDS, NO_ENDS);
+      return;
+    }
+    this.backend.setTrackEnds(this.endMarkers.shownEnds(), this.endMarkers.shownJoins());
+  }
+
   resetWorld(): void {
     this.clearLayOutcome();
     this.layMismatches = new WeakMap();
@@ -2033,7 +2045,10 @@ export class TrackEditSession implements ITrackEditSession {
   ): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
-    this.backend.setTrackEnds(this.endMarkers.show(track, targets, misses, joinables));
+    this.backend.setTrackEnds(
+      this.endMarkers.show(track, targets, misses, joinables),
+      this.endMarkers.shownJoins(),
+    );
   }
 
   private targetTrackEnds(
