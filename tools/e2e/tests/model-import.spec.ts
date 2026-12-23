@@ -9,6 +9,7 @@ import {
   openWorldSection,
   type LatticePoint,
 } from "./editor-page.ts";
+import { fetchOrAbort } from "./served-bake.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -413,7 +414,7 @@ test("a custom model imports with the compiler built into the app, and no wasm c
     else await route.continue();
   });
   await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchOrAbort(route);
     const manifest: { readonly compiler: object } = await response.json();
     await route.fulfill({
       response,

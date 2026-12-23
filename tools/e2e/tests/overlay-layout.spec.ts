@@ -646,6 +646,14 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
       page,
     }) => {
+      await page.addInitScript(
+        (stored) => localStorage.setItem("brr.hotbar", stored),
+        JSON.stringify({
+          version: 1,
+          clock: 1,
+          slots: [{ item: GREEN_BASEPLATE, pick: GREEN_BASEPLATE, lastUsed: 1, pinned: false }],
+        }),
+      );
       await openEditor(page, "station-street");
       await enterMode(page, "place");
       await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();

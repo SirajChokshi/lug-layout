@@ -31,6 +31,7 @@ const SHELL: InputShell = {
   savePicture: () => {},
   overlayOpen: () => false,
   closeOverlay: () => {},
+  focusLayout: () => {},
 };
 
 function Editor() {

@@ -63,6 +63,7 @@ function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
     savePicture: () => {},
     overlayOpen: () => false,
     closeOverlay: () => {},
+    focusLayout: () => {},
   };
 }
 

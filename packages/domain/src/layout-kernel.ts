@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 28;
+export const LAYOUT_PROTOCOL = 30;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -175,6 +175,7 @@ export const ROAD_PLATE_WORDS = 2;
 export const ROAD_REFILL_TILE_WORDS = 4;
 export const ROAD_REPORT_HEADER_WORDS = 7;
 export const ROAD_SEGMENT_WORDS = 8;
+export const ROAD_STREET_SIDE_WORDS = 6;
 export const ROAD_FIT_WORDS = 6;
 export const ROAD_MEETING_WORDS = 8;
 export const ROAD_SNAP_WORDS = 6;
@@ -408,6 +409,7 @@ export interface LayoutExports {
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
+  readonly brr_layout_tip_held: Call;
   readonly brr_layout_clearance_new: Call;
   readonly brr_layout_clearance_drop: Call;
   readonly brr_layout_clearance_count: Call;
@@ -511,6 +513,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_drop: Call;
   readonly brr_layout_roads_surface: Call;
   readonly brr_layout_roads_surface_unload: Call;
+  readonly brr_layout_roads_street_sides: Call;
   readonly brr_layout_roads_body: Call;
   readonly brr_layout_roads_body_unload: Call;
   readonly brr_layout_roads_cells: Call;
@@ -560,6 +563,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose",
   "brr_layout_propose_held",
   "brr_layout_count_held",
+  "brr_layout_tip_held",
   "brr_layout_clearance_new",
   "brr_layout_clearance_drop",
   "brr_layout_clearance_count",
@@ -663,6 +667,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_drop",
   "brr_layout_roads_surface",
   "brr_layout_roads_surface_unload",
+  "brr_layout_roads_street_sides",
   "brr_layout_roads_body",
   "brr_layout_roads_body_unload",
   "brr_layout_roads_cells",
@@ -736,6 +741,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_tip_held: take("brr_layout_tip_held"),
     brr_layout_clearance_new: take("brr_layout_clearance_new"),
     brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
     brr_layout_clearance_count: take("brr_layout_clearance_count"),
@@ -839,6 +845,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_drop: take("brr_layout_roads_drop"),
     brr_layout_roads_surface: take("brr_layout_roads_surface"),
     brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload"),
+    brr_layout_roads_street_sides: take("brr_layout_roads_street_sides"),
     brr_layout_roads_body: take("brr_layout_roads_body"),
     brr_layout_roads_body_unload: take("brr_layout_roads_body_unload"),
     brr_layout_roads_cells: take("brr_layout_roads_cells"),
@@ -1503,6 +1510,23 @@ export class LayoutKernel {
     if (completions === UNKNOWN_PART) return "unknown-part";
     if (completions < 0) throw this.failure(completions);
     return this.proposals(completions);
+  }
+
+  tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
+    const found = this.exports.brr_layout_tip_held(
+      lowHalf(part),
+      highHalf(part),
+      onto,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
+    );
+    if (found === UNKNOWN_PART) return "unknown-part";
+    if (found < 0) throw this.failure(found);
+    return found === 0 ? null : found - 1;
   }
 
   countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {
@@ -3166,6 +3190,10 @@ export class LayoutKernel {
 
   roadsSurfaceUnload(key: number): void {
     this.roads(this.exports.brr_layout_roads_surface_unload(lowHalf(key), highHalf(key)));
+  }
+
+  roadsStreetSides(key: number): number {
+    return this.roads(this.exports.brr_layout_roads_street_sides(lowHalf(key), highHalf(key)));
   }
 
   roadsBody(

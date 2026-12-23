@@ -42,6 +42,7 @@ export type EditorActionId =
   | "zone-tool"
   | "label-tool"
   | "ruler-tool"
+  | "legend-tool"
   | "clear-rulers"
   | "close-zone"
   | "cycle-fill-grid"
@@ -264,6 +265,18 @@ const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
 const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
   CURSOR_MOVES.map((move) => [move.id, move]),
 );
+const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
+  ...CURSOR_MOVES.map(({ id }) => id),
+  "rotate",
+  "rotate-back",
+  "pick-slot",
+  "draw-track",
+]);
+
+export function drivesHeldPart(id: CommandId): boolean {
+  return HELD_PART_KEYS.has(id);
+}
+
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
@@ -398,6 +411,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Tools",
     keys: [{ key: "u", shift: true }],
     keywords: "dimension distance measure saved attach note snap",
+  },
+  {
+    id: "legend-tool",
+    title: "Legend",
+    group: "Tools",
+    keys: [{ key: "n", shift: true }],
+    keywords: "key colours colors zones swatch note explain",
   },
   {
     id: "cycle-fill-grid",
@@ -1100,6 +1120,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "zone-tool") return snapshot.mode === "zone";
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
+  if (id === "legend-tool") return snapshot.mode === "legend";
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
@@ -1141,6 +1162,7 @@ const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zone-tool",
   "label-tool",
   "ruler-tool",
+  "legend-tool",
 ]);
 
 export function runsDuringPlay(id: CommandId): boolean {
@@ -1379,6 +1401,7 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   const cancellable =
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
+    (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
     snapshot.fillDraft !== null ||
     snapshot.armedTable !== null ||
@@ -1413,6 +1436,10 @@ function trackChoiceBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.track?.extend != null || snapshot.track?.held?.resizable === true
     ? null
     : refused(REASON.noTrackChoice);
+}
+
+export function holdsPart(snapshot: EditorSnapshot): boolean {
+  return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
 }
 
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
@@ -1586,6 +1613,7 @@ export function commandBlocker(
     case "zone-tool":
     case "label-tool":
     case "ruler-tool":
+    case "legend-tool":
     case "toggle-joins":
     case "toggle-grid":
     case "toggle-shadows":
@@ -1676,6 +1704,10 @@ function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): v
   follow(camera, cell.x, cell.z);
 }
 
+export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void {
+  if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
+}
+
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
   const box = editor.snapshot().selection?.box;
   if (box) follow(camera, (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
@@ -1695,9 +1727,13 @@ export function runEditorAction(
 ): void {
   editor.dismissSelectionNotes();
   switch (id) {
-    case "cancel":
-      if (!editor.cancelImport()) editor.cancelGesture();
+    case "cancel": {
+      const snapshot = editor.snapshot();
+      const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
+      if (stroking) editor.dropTrackEnd();
+      else if (!editor.cancelImport()) editor.cancelGesture();
       return;
+    }
     case "select-tool": {
       if (editor.dropTrackEnd()) return;
       const snapshot = editor.snapshot();
@@ -1899,6 +1935,9 @@ export function runEditorAction(
       return;
     case "ruler-tool":
       editor.setNoteTool(editor.snapshot().mode === "ruler" ? null : "ruler");
+      return;
+    case "legend-tool":
+      editor.setNoteTool(editor.snapshot().mode === "legend" ? null : "legend");
       return;
     case "close-zone":
       editor.finishNote();

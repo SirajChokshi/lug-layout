@@ -222,11 +222,13 @@ export {
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,
+  NOTE_COVER_FLOATS,
   TEXT_ALONG_OFFSET,
   TEXT_PROJECTION_FLOATS,
   TEXT_UP_OFFSET,
   type INoteEditSession,
   type NoteEditView,
+  type NoteLegendView,
   type NoteTextView,
   type NoteToolView,
   type RulerEndView,
@@ -239,6 +241,16 @@ export {
   type NoteToolKind,
 } from "./notes/note-tool.ts";
 export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
+export {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
+  legendBox,
+  type LegendEntry,
+} from "./notes/legend-frame.ts";
+
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
@@ -740,7 +752,7 @@ export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
 export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
 export type { CatalogRow } from "./catalog/catalog-results.ts";
-export { libraryPartItem } from "./catalog/library-part-placer.ts";
+export { libraryPartItem, UNSEATED_REASON } from "./catalog/library-part-placer.ts";
 export type {
   LibraryPartHit,
   LibraryPartShelf,

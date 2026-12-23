@@ -247,11 +247,16 @@ export function EditorCanvas({
       readView(canvas, view);
       const x = ndcX(view, event.clientX);
       const y = ndcY(view, event.clientY);
-      void editor.importModelFiles(dropped.map(({ chosen }) => chosen)).then(({ held }) => {
-        if (!onTable || held === null || dropped.length !== 1) return;
-        input.hover(x, y);
-        editor.click(x, y, performance.now());
-      });
+      void editor
+        .importModelFiles(
+          dropped.map(({ chosen }) => chosen),
+          false,
+        )
+        .then(({ held }) => {
+          if (!onTable || held === null || dropped.length !== 1) return;
+          input.hover(x, y);
+          editor.click(x, y, performance.now());
+        });
     };
     const onDragOver = (event: DragEvent): void => {
       if (!carriesPaletteItem(event)) return;
