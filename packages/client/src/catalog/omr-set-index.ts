@@ -133,11 +133,11 @@ export function omrModelLabel({ set, model }: PinnedOmrModel): string {
 
 export class OmrSetIndex {
   private readonly sets: ReadonlyArray<OmrSetView>;
-  private readonly numberText: ReadonlyArray<string>;
-  private readonly nameText: ReadonlyArray<string>;
-  private readonly tagText: ReadonlyArray<string>;
-  private readonly nameStems: ReadonlyArray<string>;
-  private readonly tagStems: ReadonlyArray<string>;
+  private readonly numberText: string[] = [];
+  private readonly nameText: string[] = [];
+  private readonly tagText: string[] = [];
+  private readonly nameStems: string[] = [];
+  private readonly tagStems: string[] = [];
   private readonly nameWords: Uint16Array;
   readonly modelled: number;
 
@@ -147,36 +147,33 @@ export class OmrSetIndex {
     file.models.file.forEach((_, index) => {
       models[file.models.set[index] ?? 0]?.push(modelView(file, index));
     });
-    const sets: OmrSetView[] = [];
-    const numberText: string[] = [];
-    const nameText: string[] = [];
-    const tagText: string[] = [];
-    const nameStems: string[] = [];
-    const tagStems: string[] = [];
+    this.sets = models.map((own, i) => setView(file, i, own));
     this.nameWords = new Uint16Array(count);
-    for (let i = 0; i < count; i++) {
-      const set = setView(file, i, models[i] ?? []);
+    this.modelled = models.filter((own) => own.length > 0).length;
+  }
+
+  get searchable(): boolean {
+    return this.numberText.length === this.sets.length;
+  }
+
+  indexForSearch(count: number): void {
+    const end = Math.min(this.sets.length, this.numberText.length + count);
+    for (let i = this.numberText.length; i < end; i++) {
+      const set = this.sets[i];
+      if (set === undefined) break;
       const ownName = searchWords(set.name);
-      sets.push(set);
-      numberText.push(spaced(searchWords(set.number)));
       const tags = [
         String(set.year),
         ...set.theme.flatMap(searchWords),
         ...set.models.flatMap((model) => searchWords(model.variant ?? "")),
       ];
-      nameText.push(spaced(ownName));
-      tagText.push(spaced(tags));
-      nameStems.push(spaced(withStems(ownName)));
-      tagStems.push(spaced(withStems(tags)));
+      this.numberText.push(spaced(searchWords(set.number)));
+      this.nameText.push(spaced(ownName));
+      this.tagText.push(spaced(tags));
+      this.nameStems.push(spaced(withStems(ownName)));
+      this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
     }
-    this.sets = sets;
-    this.numberText = numberText;
-    this.nameText = nameText;
-    this.tagText = tagText;
-    this.nameStems = nameStems;
-    this.tagStems = tagStems;
-    this.modelled = models.filter((own) => own.length > 0).length;
   }
 
   get size(): number {
@@ -232,6 +229,7 @@ export class OmrSetIndex {
     filter: OmrSetFilter = ANY_OMR_SET,
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
+    this.indexForSearch(this.sets.length);
     const ranked: Ranked[] = [];
     let withoutModel = 0;
     for (let i = 0; i < this.sets.length; i++) {

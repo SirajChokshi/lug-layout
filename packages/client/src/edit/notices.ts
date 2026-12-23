@@ -5,6 +5,7 @@ import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import { BLUEBRICK_MAP_FILE } from "./chosen-files.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
@@ -79,7 +80,9 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
-      return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
+      return BLUEBRICK_MAP_FILE.test(view.file)
+        ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
+        : `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     case "opened":
