@@ -1381,7 +1381,7 @@ export class WorldSession implements IWorldSession {
     return {
       name: current.name,
       bundleVersion: this.bundleVersion,
-      view: this.camera.savedView(),
+      view: this.camera.storedView(),
       disclaimer: this.disclaimer,
       ...(consists.length > 0 ? { consists: [...consists] } : {}),
       ...(models.length > 0 ? { models } : {}),
