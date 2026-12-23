@@ -3,6 +3,8 @@ import {
   commandEnabled,
   isShellCommand,
   sizeText,
+  TRACK_BLUEPRINT_GROUP,
+  tableDepthText,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
@@ -118,7 +120,12 @@ function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kin
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {[kindLabel(item, kind), sizeText(item.size, "short"), parts]
+      {[
+        kindLabel(item, kind),
+        sizeText(item.size, "short"),
+        item.group === TRACK_BLUEPRINT_GROUP ? tableDepthText(item.size) : "",
+        parts,
+      ]
         .filter((text) => text !== "")
         .join(" · ")}
     </span>
