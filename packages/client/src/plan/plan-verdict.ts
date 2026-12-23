@@ -14,6 +14,9 @@ export interface UncheckedPlanRule {
   readonly scope: (contents: PlanContents) => CoverageScope;
 }
 
+export const SKIPPED_ROAD_PARTS =
+  "A road part set at an angle its model doesn't keep square to the studs adds no road cells yet, so its road joins aren't checked.";
+
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -41,14 +44,14 @@ function tableScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.tables, "table", "tables");
 }
 
+const SKIPPED_ROAD_PARTS_RULE: UncheckedPlanRule = {
+  id: "skippedRoadParts",
+  label: "Road on parts off the studs' angles",
+  detail: SKIPPED_ROAD_PARTS,
+  scope: (contents) => scopeOf(contents.roadPartSkippedModels, "model", "models"),
+};
+
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
-  {
-    id: "roadSurfaces",
-    label: "Road that continues across models other than road plates",
-    detail:
-      "Lanes and curbs are checked between road plates only, not on road inside other models.",
-    scope: modelScope,
-  },
   {
     id: "aisleWidth",
     label: "Aisle width",
@@ -57,6 +60,13 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     scope: tableScope,
   },
 ];
+
+export function uncheckedPlanRules(
+  contents: PlanContents | null,
+): ReadonlyArray<UncheckedPlanRule> {
+  if (contents === null || contents.roadPartSkippedModels === 0) return UNCHECKED_PLAN_RULES;
+  return [...UNCHECKED_PLAN_RULES, SKIPPED_ROAD_PARTS_RULE];
+}
 
 export interface IssueTally {
   readonly errors: number;
@@ -99,7 +109,7 @@ export function blockingIssueCount(plans: Pick<IPlanService, "issues">, planId: 
 
 export function buildableAsPlanned(plans: IPlanService, planId: string): boolean {
   return (
-    UNCHECKED_PLAN_RULES.length === 0 &&
+    uncheckedPlanRules(plans.contents(planId)).length === 0 &&
     blockingIssueCount(plans, planId) === 0 &&
     plans.unmeasuredCount(planId) === 0
   );
@@ -122,7 +132,7 @@ export function planVerdict(plans: IPlanService, planId: string): PlanVerdict {
   if (buildableAsPlanned(plans, planId)) return { kind: "buildable" };
   const tally = planTally(plans, planId);
   const unmeasured = plans.unmeasuredCount(planId);
-  const notMade = UNCHECKED_PLAN_RULES.length;
+  const notMade = uncheckedPlanRules(plans.contents(planId)).length;
   if (blockingIssueCount(plans, planId) > 0 || unmeasured > 0) {
     return { kind: "toFix", tally, unmeasured, notMade };
   }

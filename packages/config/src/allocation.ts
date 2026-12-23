@@ -336,7 +336,9 @@ function measuredReading(window: Window, calls: number, overhead: Generations): 
 }
 
 function describeReading(reading: WindowReading): string {
-  return reading.compiled ? `${describe(reading)} (code compiled)` : describe(reading);
+  return reading.compiled
+    ? `${describe(reading)} (code compiled ${reading.codeBytes})`
+    : describe(reading);
 }
 
 function sameQuietWindow(a: HeapAllocation, b: HeapAllocation): boolean {
@@ -367,6 +369,52 @@ function readWindow(
   return reading;
 }
 
+const READING_PATTERN =
+  /^(-?\d+) young \+ (-?\d+) old(?: \((\d+) collections\))?(?: \(code compiled (-?\d+)\))?$/u;
+
+function refuseSettlingSpikes(calls: number, readings: ReadonlyArray<string>): void {
+  let steadyYoung = Number.NaN;
+  let steadyOld = Number.NaN;
+  let lastYoung = Number.NaN;
+  let lastOld = Number.NaN;
+  let lastQuiet = false;
+  let spiked = false;
+  for (const text of readings) {
+    const match = READING_PATTERN.exec(text);
+    if (!match) continue;
+    const young = Number(match[1]);
+    const old = Number(match[2]);
+    const quiet = match[3] === undefined;
+    const compiled = match[4] !== undefined;
+    const codeBytes = compiled ? Number(match[4]) : 0;
+    const onSteady = quiet && young === steadyYoung && old === steadyOld;
+    if (onSteady) {
+      if (spiked) throw allocationBetweenNothingError(calls, readings);
+    } else if (steadyYoung === 0 && steadyOld === 0) {
+      if (
+        quiet &&
+        young >= 0 &&
+        old >= 0 &&
+        !(compiled && young + old <= HEAP_BYTES_PER_COMPILED_BYTE * codeBytes)
+      ) {
+        spiked = true;
+      }
+      if (quiet && lastQuiet && young === lastYoung && old === lastOld) {
+        steadyYoung = young;
+        steadyOld = old;
+        spiked = false;
+      }
+    } else if (quiet && lastQuiet && young === lastYoung && old === lastOld) {
+      steadyYoung = young;
+      steadyOld = old;
+      spiked = false;
+    }
+    lastYoung = young;
+    lastOld = old;
+    lastQuiet = quiet;
+  }
+}
+
 function settledReading(
   window: Window,
   calls: number,
@@ -381,6 +429,7 @@ function settledReading(
     if (repeats >= SETTLED_REPEATS) return reading;
     previous = reading;
   }
+  refuseSettlingSpikes(calls, readings);
   throw new Error(
     `no ${SETTLED_REPEATS + 1} windows of ${calls} calls in a row read the same within ${SETTLING_WINDOWS} windows; ${windowBytes(readings)}`,
   );
@@ -435,10 +484,14 @@ function settleAndConfirm(
       throw allocationBetweenNothingError(calls, readings);
     }
     const differing = firstDiffering(window, calls, overhead, settled, confirmWindows, readings);
-    if (!differing) return;
+    if (!differing) {
+      refuseSettlingSpikes(calls, readings);
+      return;
+    }
     broken = settled;
     spike = differing;
   }
+  refuseSettlingSpikes(calls, readings);
   throw new Error(
     `no settled reading of ${calls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) in ${CONFIRMATION_ROUNDS} rounds; ${windowBytes(readings)}`,
   );
@@ -496,7 +549,10 @@ export function measureSteady(
     if (steady) {
       if (sameQuietWindow(reading, steady)) {
         confirmed++;
-        if (confirmed >= confirmWindows) return perCall(steady, windowCalls);
+        if (confirmed >= confirmWindows) {
+          refuseSettlingSpikes(windowCalls, readings);
+          return perCall(steady, windowCalls);
+        }
         continue;
       }
       broken = steady;
@@ -515,12 +571,16 @@ export function measureSteady(
       settled = reading;
       continue;
     }
-    if (confirmWindows === 0) return perCall(reading, windowCalls);
+    if (confirmWindows === 0) {
+      refuseSettlingSpikes(windowCalls, readings);
+      return perCall(reading, windowCalls);
+    }
     if (broken && spike && allocationBetweenNothing(broken, spike, reading)) {
       throw allocationBetweenNothingError(windowCalls, readings);
     }
     steady = reading;
   }
+  refuseSettlingSpikes(windowCalls, readings);
   throw new Error(
     `no settled reading of ${windowCalls} calls held for ${confirmCalls} more calls (${confirmWindows} windows) within ${maxWindows} windows; ${windowBytes(readings)}`,
   );

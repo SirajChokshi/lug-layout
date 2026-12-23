@@ -5,6 +5,7 @@ import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import { BLUEBRICK_MAP_FILE } from "./chosen-files.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
@@ -12,7 +13,7 @@ import type {
   ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
-  ReplaceOfferView,
+  ModuleUpdateView,
 } from "./editor.ts";
 import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
@@ -30,6 +31,7 @@ const FAILURES: ReadonlySet<string> = new Set([
 ]);
 export interface NoticeAction {
   readonly label: string;
+  readonly name?: string;
   run(eventTimeMs: number): void;
 }
 
@@ -40,7 +42,14 @@ export interface Notice {
   readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame" | "smart-track";
+type NoticeSource =
+  | "module-update"
+  | "model-import"
+  | "world-open"
+  | "outcome"
+  | "catalog"
+  | "frame"
+  | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -69,7 +78,9 @@ function realSetUnreadText({ realSetUnread }: ModelImportView): string {
 function statusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
-      return `Importing ${view.file}…`;
+      return view.progress === undefined
+        ? `Importing ${view.file}…`
+        : `Importing ${view.file}… ${view.progress.resolved} of ${view.progress.total} files`;
     case "checking":
       return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
     case "placeable":
@@ -77,7 +88,9 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
-      return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
+      return BLUEBRICK_MAP_FILE.test(view.file)
+        ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
+        : `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     case "opened":
@@ -91,24 +104,19 @@ function statusText(view: ModelImportView): string {
 
 const TRY_AGAIN = "Try again";
 
-type OutcomeOffer =
-  | { readonly kind: "replace"; readonly item: string; readonly replaces: ReplaceOfferView }
-  | { readonly kind: "retry-import" }
-  | { readonly kind: "retry-world" };
+type OutcomeOffer = { readonly kind: "retry-import" } | { readonly kind: "retry-world" };
 
 function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
   const { modelImport, importRetry, worldRetry } = snapshot;
   if (worldRetry !== null && worldRetry.outcome === serial) return { kind: "retry-world" };
   if (modelImport?.outcome?.serial !== serial) return null;
   if (importRetry !== null) return { kind: "retry-import" };
-  const { item, replaces } = modelImport;
-  return replaces && item !== null ? { kind: "replace", item, replaces } : null;
+  return null;
 }
 
 function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
   if (a === null || b === null) return a === b;
-  if (a.kind !== b.kind) return false;
-  return a.kind !== "replace" || (b.kind === "replace" && a.replaces === b.replaces);
+  return a.kind === b.kind;
 }
 
 function openingText({ file, model }: WorldFileOpeningView): string {
@@ -117,6 +125,19 @@ function openingText({ file, model }: WorldFileOpeningView): string {
 
 function settled(view: ModelImportView): boolean {
   return view.status !== "importing" && view.status !== "checking";
+}
+
+function onlyCountMoved(
+  before: ModelImportView | null,
+  after: ModelImportView | null,
+): after is ModelImportView {
+  if (before === null || after === null || before.progress === after.progress) return false;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    const field = key as keyof ModelImportView;
+    if (field !== "progress" && before[field] !== after[field]) return false;
+  }
+  return true;
 }
 
 function importText(view: ModelImportView): string {
@@ -142,14 +163,51 @@ function placedCopies(count: number): string {
   return `${count} placed ${count === 1 ? "copy" : "copies"}`;
 }
 
-export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferView): string {
-  return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
-}
-
 function updatedFileText(numbered: NumberedName | undefined): string {
   return numbered === undefined
     ? "the updated file"
     : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function updatedModuleText(update: ModuleUpdateView): string {
+  const { file, earlierName, earlierAuthor, match } = update;
+  const by = earlierAuthor === "" ? earlierName : `${earlierName} by ${earlierAuthor}`;
+  switch (match) {
+    case "same-file":
+      return `${file} is a new version of ${earlierName}.`;
+    case "renamed":
+      return `${file} is a renamed new version of ${earlierName}.`;
+    case "same-name":
+      return `${file} is a new version of ${by}.`;
+    case "other-author":
+      return `${file} is a renamed new version of ${by}.`;
+    case "same-title":
+      return `${file} has the same title as ${by} on the layout.`;
+    case "same-build":
+      return `${file} is built like ${earlierName} on the layout.`;
+    default: {
+      const unhandled: never = match;
+      throw new Error(`unhandled module match ${String(unhandled)}`);
+    }
+  }
+}
+
+export function moduleUpdateText(update: ModuleUpdateView): string {
+  const { copies, replaced } = update;
+  if (replaced === null) return updatedModuleText(update);
+  const done = `Updated ${placedCopies(replaced.replaced)} of ${update.earlierName}.`;
+  if (replaced.kept.length === 0) return done;
+  const left = replaced.kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const again = copies === 0 ? "" : " Clear the way and update again.";
+  return `${done} Left as ${replaced.kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.${again}`;
+}
+
+export function moduleUpdateAction(update: ModuleUpdateView): string {
+  return `Update ${placedCopies(update.copies)}`;
+}
+
+export function moduleUpdateShown(update: ModuleUpdateView | null): update is ModuleUpdateView {
+  return update !== null && !update.dismissed && update.copies > 0;
 }
 
 function replacedText(
@@ -160,7 +218,7 @@ function replacedText(
   if (kept.length === 0) return done;
   const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
   const them = kept.length === 1 ? "it" : "them";
-  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. Replace stays offered for ${them}.`;
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. The update stays offered for ${them}.`;
 }
 
 export function modelImportWarns(view: ModelImportView): boolean {
@@ -216,6 +274,8 @@ export class NoticeService implements INotices {
   private shown: ReadonlyArray<SourcedNotice> = [];
   private serial = 0;
   private modelImport: ModelImportView | null = null;
+  private moduleUpdate: ModuleUpdateView | null = null;
+  private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
@@ -249,6 +309,7 @@ export class NoticeService implements INotices {
     const dismissed = this.shown.find((notice) => notice.id === id);
     if (dismissed === undefined) return;
     if (dismissed.source === "outcome") this.errorBeforeImport = false;
+    if (dismissed.source === "module-update") this.editor.dismissModuleUpdate();
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -280,13 +341,6 @@ export class NoticeService implements INotices {
     if (offer === null) return {};
     const { editor } = this;
     switch (offer.kind) {
-      case "replace":
-        return {
-          action: {
-            label: replaceOfferText(offer.replaces),
-            run: (eventTimeMs) => editor.replacePlacedCopies(offer.item, eventTimeMs),
-          },
-        };
       case "retry-import":
         return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
       case "retry-world":
@@ -330,6 +384,7 @@ export class NoticeService implements INotices {
       );
     }
     if (modelImport !== this.modelImport) {
+      const shownBefore = this.modelImport;
       const started =
         modelImport?.status === "importing" &&
         (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
@@ -340,16 +395,20 @@ export class NoticeService implements INotices {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
-      this.show(
-        "model-import",
-        progress
-          ? {
-              tone: "progress",
-              text: modelImportText(modelImport),
-              ...(cancellable ? { action: this.cancelImport } : {}),
-            }
-          : null,
-      );
+      if (onlyCountMoved(shownBefore, modelImport)) {
+        this.retext("model-import", modelImportText(modelImport));
+      } else {
+        this.show(
+          "model-import",
+          progress
+            ? {
+                tone: "progress",
+                text: modelImportText(modelImport),
+                ...(cancellable ? { action: this.cancelImport } : {}),
+              }
+            : null,
+        );
+      }
     }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
@@ -360,7 +419,29 @@ export class NoticeService implements INotices {
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     this.refreshOffer(snapshot);
+    this.refreshModuleUpdate(snapshot.moduleUpdate, snapshot.readOnly);
     if (this.shown !== before) this.changed();
+  }
+
+  private refreshModuleUpdate(update: ModuleUpdateView | null, readOnly: boolean): void {
+    if (update === this.moduleUpdate && readOnly === this.readOnly) return;
+    this.moduleUpdate = update;
+    this.readOnly = readOnly;
+    const { editor } = this;
+    this.show(
+      "module-update",
+      moduleUpdateShown(update) && !readOnly
+        ? {
+            tone: update.replaced !== null && update.replaced.kept.length > 0 ? "warn" : "note",
+            text: moduleUpdateText(update),
+            action: {
+              label: moduleUpdateAction(update),
+              name: "update-placed-copies",
+              run: (eventTimeMs) => editor.replacePlacedCopies(update.item, eventTimeMs),
+            },
+          }
+        : null,
+    );
   }
 
   private show(source: NoticeSource, notice: Omit<Notice, "id"> | null): void {
@@ -371,6 +452,12 @@ export class NoticeService implements INotices {
     }
     this.serial += 1;
     this.shown = [...others, { ...notice, id: this.serial, source }];
+  }
+
+  private retext(source: NoticeSource, text: string): void {
+    const shown = this.shown.find((notice) => notice.source === source);
+    if (shown === undefined || shown.text === text) return;
+    this.shown = this.shown.map((notice) => (notice === shown ? { ...notice, text } : notice));
   }
 
   private changed(): void {

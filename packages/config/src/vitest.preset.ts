@@ -43,12 +43,20 @@ const testShard = testShardFrom(process.env[TEST_SHARD_VARIABLE]);
 const testShardSetupFiles = testShard === null ? [] : [TEST_SHARD_SETUP];
 const testShardProvide = testShard === null ? {} : { testShard };
 
+export const GENERATED_INPUTS_CHECK = fileURLToPath(
+  new URL("../../../tools/asset-pipeline/src/generated-inputs.ts", import.meta.url),
+);
+
 export const nodePreset = defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
     restoreMocks: true,
   },
+});
+
+export const checkedNodePreset = defineConfig({
+  test: { ...nodePreset.test, globalSetup: [GENERATED_INPUTS_CHECK] },
 });
 
 export const domPreset = defineConfig({
@@ -87,6 +95,7 @@ export function nodeProjectsWithAllocation(
             fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
+            globalSetup: globalSetup.filter((setup) => setup === GENERATED_INPUTS_CHECK),
             setupFiles: [...testShardSetupFiles, ...setupFiles],
             provide: testShardProvide,
           },

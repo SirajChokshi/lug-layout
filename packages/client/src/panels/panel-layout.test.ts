@@ -60,6 +60,10 @@ it("reads a saved layout and falls back to the default from anything it can't tr
     ...saved,
     side: false,
   });
+  expect(readPanelLayout(JSON.stringify({ ...saved, minimap: true }))).toEqual({
+    ...saved,
+    minimap: true,
+  });
   expect(readPanelLayout(null)).toEqual(DEFAULT_PANEL_LAYOUT);
   expect(readPanelLayout("{not json")).toEqual(DEFAULT_PANEL_LAYOUT);
   expect(readPanelLayout(JSON.stringify({ ...saved, version: 2 }))).toEqual(DEFAULT_PANEL_LAYOUT);

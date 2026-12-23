@@ -27,6 +27,7 @@ pub mod stud_plane;
 pub mod support;
 pub mod technic_fit;
 pub mod tiling;
+pub mod tip;
 pub mod turn;
 pub mod units;
 pub mod volume;
@@ -35,8 +36,8 @@ pub mod world;
 
 pub use axis::Axis;
 pub use bridge::{
-    Bridge, Collide, Completion, HeldView, PartFrame, Proposals, Support, UnmetJoin, Verdict,
-    WorldView,
+    group_member, is_carried, is_grouped, Bridge, CarriedView, Collide, Completion, HeldView,
+    PartFrame, Proposals, Support, UnmetJoin, Verdict, WorldView, GROUP_FRAME, GROUP_HELD,
 };
 pub use connector::{Connector, ConnectorKind, Turns};
 pub use exact_pose::Pose;
@@ -53,5 +54,6 @@ pub use rest::{Block, FlatTop, Rest, RestError, RestFaces};
 pub use shapes::{ShapeId, ShapeSet};
 pub use snap::{Candidate, PlaceError, SnapQuery, CANDIDATES};
 pub use solid_contact::{PartSolid, SolidTable, StudSolid};
+pub use tip::Tip;
 pub use turn::QuarterTurn;
 pub use world::{Held, HeldPart, World, WorldError};
