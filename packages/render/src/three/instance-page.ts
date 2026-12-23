@@ -61,6 +61,7 @@ export interface InstancePage {
   readonly studTranslations: Float32Array;
   readonly studBasisAndColorIndex: Uint32Array;
   readonly studMirrored: Uint8Array;
+  readonly owners: Uint32Array;
   readonly partRuns: InstanceRuns;
   readonly studRuns: InstanceRuns;
 }
@@ -83,12 +84,14 @@ interface PartSource extends RunKeys {
   readonly matrices: Float32Array;
   readonly colorIndex: ArrayLike<number>;
   readonly voxelized: ArrayLike<number>;
+  readonly owners: ArrayLike<number> | null;
 }
 
 interface StudSource extends RunKeys {
   readonly translations: Float32Array;
   readonly basisAndColorIndex: Uint32Array;
   readonly mirrored: Uint8Array;
+  readonly owners: ArrayLike<number> | null;
 }
 
 export function isNotUpright(instanceClass: number): boolean {
@@ -475,6 +478,7 @@ function copyParts(
     page.colorIndex[n] = color;
     page.shape[n] = parts.shape[i] ?? 0;
     page.voxelized[n] = parts.voxelized[i] ?? 0;
+    page.owners[n] = parts.owners?.[i] ?? 0;
     if (marksOut) marksOut[n] = partMarks?.[i] ?? GHOST_PART_PLAIN;
   }
 }
@@ -495,6 +499,7 @@ function copyStuds(
     }
     page.studBasisAndColorIndex[n] = studs.basisAndColorIndex[i] ?? 0;
     page.studMirrored[n] = studs.mirrored[i] ?? 0;
+    page.owners[page.partCount + n] = studs.owners?.[i] ?? 0;
     page.shape[page.partCount + n] = studs.shape[i] ?? 0;
     if (marksOut) {
       marksOut[page.partCount + n] = studMarks?.[studMarksFrom + i] ?? GHOST_PART_PLAIN;
@@ -544,6 +549,7 @@ function build(
     studTranslations: new Float32Array(studs.count * TRANSLATION_FLOATS),
     studBasisAndColorIndex: new Uint32Array(studs.count),
     studMirrored: new Uint8Array(studs.count),
+    owners: new Uint32Array(parts.count + studs.count),
     partRuns,
     studRuns,
   };
@@ -588,6 +594,7 @@ function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): Stu
     translations,
     basisAndColorIndex,
     mirrored,
+    owners: instances.studOwners ?? null,
   };
 }
 
@@ -618,6 +625,7 @@ export function pageOf(
       shape: instances.partIndex,
       colorIndex: instances.colorIndex,
       voxelized: instances.voxelized ?? new Uint8Array(instances.count),
+      owners: instances.owners ?? null,
     },
     studSourceOf(instances, studBases),
     linearColors,
@@ -794,6 +802,7 @@ class PooledPartSource implements PartSource {
   shape: ArrayLike<number> = NO_RUNS.shape;
   colorIndex: ArrayLike<number> = NO_RUNS.shape;
   voxelized: ArrayLike<number> = NO_RUNS.lookSlot;
+  owners: ArrayLike<number> | null = null;
 }
 
 class PooledStudSource implements StudSource {
@@ -802,6 +811,7 @@ class PooledStudSource implements StudSource {
   translations = new Float32Array(0);
   basisAndColorIndex = new Uint32Array(0);
   mirrored = new Uint8Array(0);
+  owners: ArrayLike<number> | null = null;
 }
 
 class PooledPage implements InstancePage {
@@ -817,6 +827,7 @@ class PooledPage implements InstancePage {
   studTranslations = new Float32Array(0);
   studBasisAndColorIndex = new Uint32Array(0);
   studMirrored = new Uint8Array(0);
+  owners = new Uint32Array(0);
   partRuns = NO_RUNS;
   studRuns = NO_RUNS;
 }
@@ -857,6 +868,7 @@ export class PooledInstancePage {
   private readonly studTranslations: GrownArray<Float32Array<ArrayBuffer>>;
   private readonly studBasisAndColorIndex: GrownArray<Uint32Array<ArrayBuffer>>;
   private readonly studMirrored: GrownArray<Uint8Array<ArrayBuffer>>;
+  private readonly owners: GrownArray<Uint32Array<ArrayBuffer>>;
   private readonly partRuns: GrownRuns;
   private readonly studRuns: GrownRuns;
 
@@ -872,6 +884,7 @@ export class PooledInstancePage {
     this.studTranslations = grownFloat32(keep);
     this.studBasisAndColorIndex = grownUint32(keep);
     this.studMirrored = grownUint8(keep);
+    this.owners = grownUint32(keep);
     this.partRuns = new GrownRuns(keep);
     this.studRuns = new GrownRuns(keep);
   }
@@ -913,6 +926,7 @@ export class PooledInstancePage {
     page.studTranslations = this.studTranslations.exactly(studs.count * TRANSLATION_FLOATS);
     page.studBasisAndColorIndex = this.studBasisAndColorIndex.exactly(studs.count);
     page.studMirrored = this.studMirrored.exactly(studs.count);
+    page.owners = this.owners.exactly(parts.count + studs.count);
     page.partRuns = this.partRuns.exactly(runCountOf(parts, partOrder, partSlots, partClasses));
     page.studRuns = this.studRuns.exactly(runCountOf(studs, studOrder, studSlots, studClasses));
     writeRuns(parts, partOrder, partSlots, partClasses, 0, page.partRuns);
@@ -948,6 +962,7 @@ function readParts(instances: ChunkInstances, scratch: PageWriteScratch): PartSo
   parts.shape = instances.partIndex;
   parts.colorIndex = instances.colorIndex;
   parts.voxelized = instances.voxelized ?? noVoxels(count, scratch);
+  parts.owners = instances.owners ?? null;
   return parts;
 }
 
@@ -973,6 +988,7 @@ function readStuds(
   studs.translations = translations;
   studs.basisAndColorIndex = basisAndColorIndex;
   studs.mirrored = mirrored;
+  studs.owners = instances.studOwners ?? null;
   return studs;
 }
 
@@ -1040,6 +1056,7 @@ export function regroupedPage(
       shape: page.shape,
       colorIndex: page.colorIndex,
       voxelized: page.voxelized,
+      owners: page.owners,
     },
     {
       count: page.instanceCount - parts,
@@ -1047,6 +1064,7 @@ export function regroupedPage(
       translations: page.studTranslations,
       basisAndColorIndex: page.studBasisAndColorIndex,
       mirrored: page.studMirrored,
+      owners: page.owners.subarray(parts),
     },
     linearColors,
     colorLookSlot,

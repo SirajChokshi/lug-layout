@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use lug_engine::roads::{
     CellStatus, CellVolumes, Footprint, Heights, LiftVerdict, PlacedPose, Pose, RoadSurface,
-    RoadWorld, Side, SurfaceCells, TopBox, WorldError,
+    RoadWorld, Side, StagedParts, SurfaceCells, TopBox, WorldError,
 };
 use std::collections::BTreeMap;
 
@@ -25,6 +25,7 @@ const CELL_VOLUME_WORDS: usize = 4;
 const PLACED_BOX_FLOATS: usize = 4;
 const FOOTPRINT_WORDS: usize = 5;
 const STEP_WORDS: usize = 2;
+const PLATE_WORDS: usize = 2;
 const FIXED_HEIGHT: u32 = 1;
 
 #[derive(Default)]
@@ -33,6 +34,7 @@ pub struct Roads {
     surfaces: BTreeMap<u64, Rc<RoadSurface>>,
     next_surface: u32,
     footprints: Vec<Footprint>,
+    plates: Vec<u64>,
     steps: Vec<(i64, i64)>,
     verdicts: Vec<LiftVerdict>,
     exempt: Vec<i32>,
@@ -190,9 +192,56 @@ impl State {
         0
     }
 
+    pub fn roads_parts(&mut self, floats: usize, words: usize) -> i32 {
+        let (Some(staged_floats), Some(staged_words)) =
+            (self.floats.get(..floats), self.words.get(..words))
+        else {
+            return BAD_ROAD_STAGING;
+        };
+        let Some(staged) = StagedParts::read(staged_floats, staged_words) else {
+            return BAD_ROAD_STAGING;
+        };
+        let Some(built) = staged.surface() else {
+            return BAD_ROAD_STAGING;
+        };
+        let out = &mut self.out;
+        out.clear();
+        out.push(built.skipped_parts.min(u32::MAX as usize) as u32);
+        let Some(cells) = built.cells else {
+            return out.len() as i32;
+        };
+        for cell in 0..cells.top.len() {
+            out.extend_from_slice(&[
+                cells.top[cell] as u32,
+                cells.stud[cell] as u32,
+                u32::from(cells.road[cell]) | u32::from(cells.occupied[cell]) << OCCUPIED_SHIFT,
+            ]);
+        }
+        out.len().min(i32::MAX as usize) as i32
+    }
+
     pub fn roads_surface_unload(&mut self, surface: u64) -> i32 {
         self.roads.surfaces.remove(&surface);
         0
+    }
+
+    pub fn roads_street_sides(&mut self, surface: u64) -> i32 {
+        let Some(surface) = self.roads.surfaces.get(&surface) else {
+            return UNKNOWN_ROAD_SURFACE;
+        };
+        let out = &mut self.out;
+        out.clear();
+        for street in surface.street_sides() {
+            out.extend_from_slice(&[
+                side_code(street.side),
+                street.line as i32 as u32,
+                street.from as i32 as u32,
+                street.to as i32 as u32,
+                street.top as i32 as u32,
+                street.cells,
+            ]);
+        }
+        out.len() as i32
     }
 
     pub fn roads_body(&mut self, handle: u32, body: u64, boxes: usize, road: bool) -> i32 {
@@ -619,26 +668,16 @@ impl State {
         }
     }
 
-    pub fn roads_lift(
-        &mut self,
-        handle: u32,
-        held: u64,
-        at: [i32; 2],
-        rot: u32,
-        sizes: [usize; 2],
-    ) -> i32 {
-        let [footprints, steps] = sizes;
-        let Some(footprint_words) = footprints.checked_mul(FOOTPRINT_WORDS) else {
-            return BAD_ROAD_STAGING;
-        };
-        let Some(staged) = steps
-            .checked_mul(STEP_WORDS)
-            .and_then(|step_words| step_words.checked_add(footprint_words))
-            .and_then(|words| self.words.get(..words))
-        else {
-            return BAD_ROAD_STAGING;
-        };
-        let (placed, offsets) = staged.split_at(footprint_words);
+    fn stage_lift(&mut self, footprints: usize, plates: usize, steps: usize) -> Option<()> {
+        let footprint_words = footprints.checked_mul(FOOTPRINT_WORDS)?;
+        let plate_words = plates.checked_mul(PLATE_WORDS)?;
+        let words = steps
+            .checked_mul(STEP_WORDS)?
+            .checked_add(footprint_words)?
+            .checked_add(plate_words)?;
+        let staged = self.words.get(..words)?;
+        let (placed, rest) = staged.split_at(footprint_words);
+        let (plate_keys, offsets) = rest.split_at(plate_words);
         let roads = &mut self.roads;
         roads.footprints.clear();
         for &[low, high, x, z, rot] in placed.as_chunks::<FOOTPRINT_WORDS>().0 {
@@ -649,12 +688,32 @@ impl State {
                 rot,
             });
         }
+        roads.plates.clear();
+        for &[low, high] in plate_keys.as_chunks::<PLATE_WORDS>().0 {
+            roads.plates.push(key(low, high));
+        }
         roads.steps.clear();
         for &[dx, dz] in offsets.as_chunks::<STEP_WORDS>().0 {
             roads
                 .steps
                 .push((i64::from(dx as i32), i64::from(dz as i32)));
         }
+        Some(())
+    }
+
+    pub fn roads_lift(
+        &mut self,
+        handle: u32,
+        held: u64,
+        at: [i32; 2],
+        rot: u32,
+        sizes: [usize; 2],
+    ) -> i32 {
+        let [footprints, steps] = sizes;
+        if self.stage_lift(footprints, 0, steps).is_none() {
+            return BAD_ROAD_STAGING;
+        }
+        let roads = &mut self.roads;
         let Some(world) = roads
             .worlds
             .get_mut(handle as usize)
@@ -677,6 +736,51 @@ impl State {
         self.out
             .extend(roads.verdicts.iter().map(|&verdict| verdict_code(verdict)));
         self.out.len() as i32
+    }
+
+    pub fn roads_refill(
+        &mut self,
+        handle: u32,
+        held: u64,
+        at: [i32; 2],
+        rot: u32,
+        sizes: [usize; 3],
+    ) -> i32 {
+        let [lifted, plates, steps] = sizes;
+        if self.stage_lift(lifted, plates, steps).is_none() {
+            return BAD_ROAD_STAGING;
+        }
+        let roads = &mut self.roads;
+        let Some(world) = roads
+            .worlds
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_ROADS;
+        };
+        let held = Footprint {
+            cells: held,
+            x: at[0],
+            z: at[1],
+            rot,
+        };
+        self.out.clear();
+        match world.lift_refill(&held, &roads.footprints, &roads.plates, &roads.steps) {
+            Err(error) => code(error),
+            Ok(None) => 0,
+            Ok(Some((step, tiles))) => {
+                self.out.push(step as u32);
+                for tile in tiles {
+                    self.out.extend([
+                        tile.plate as u32,
+                        tile.x.cast_unsigned(),
+                        tile.z.cast_unsigned(),
+                        tile.rot,
+                    ]);
+                }
+                self.out.len() as i32
+            }
+        }
     }
 }
 
@@ -714,9 +818,22 @@ pub extern "C" fn brr_layout_roads_surface(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_roads_parts(floats: u32, words: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_parts(floats as usize, words as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_roads_surface_unload(key_low: u32, key_high: u32) -> i32 {
     let key = road_key(key_low, key_high);
     STATE.with_borrow_mut(|state| state.roads_surface_unload(key))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_street_sides(key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_street_sides(key))
 }
 
 #[allow(unsafe_code)]
@@ -1005,6 +1122,31 @@ pub extern "C" fn brr_layout_roads_lift(
             [x, z],
             rot,
             [footprints as usize, steps as usize],
+        )
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_refill(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    rot: u32,
+    lifted: u32,
+    plates: u32,
+    steps: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| {
+        state.roads_refill(
+            handle,
+            key,
+            [x, z],
+            rot,
+            [lifted as usize, plates as usize, steps as usize],
         )
     })
 }

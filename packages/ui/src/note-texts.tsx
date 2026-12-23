@@ -1,4 +1,9 @@
 import {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
   PROJECTED_IN_VIEW,
   PROJECTED_NDC_X,
   PROJECTED_NDC_Y,
@@ -6,8 +11,10 @@ import {
   TEXT_LINE_HEIGHT_EM,
   TEXT_PROJECTION_FLOATS,
   TEXT_UP_OFFSET,
+  legendBox,
   type INoteEditSession,
 } from "@brr/client";
+import type { LegendNoteV2 } from "@brr/schema/world";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
 const FONT_UNITS = 100;
@@ -29,6 +36,7 @@ function placeTexts(
   matrix: DOMMatrix,
 ): void {
   notes.projectTexts(points);
+  notes.projectLegends(points, notes.texts().length * TEXT_PROJECTION_FLOATS);
   const width = layer.clientWidth;
   const height = layer.clientHeight;
   for (let i = 0; i < count; i++) {
@@ -54,26 +62,72 @@ function placeTexts(
   }
 }
 
+function LegendBody({ note }: { readonly note: LegendNoteV2 }) {
+  const box = legendBox(note);
+  const pad = LEGEND_PAD_EM * FONT_UNITS;
+  const row = LEGEND_ROW_EM * FONT_UNITS;
+  const swatchWidth = LEGEND_SWATCH_WIDTH_EM * FONT_UNITS;
+  const swatchHeight = LEGEND_SWATCH_HEIGHT_EM * FONT_UNITS;
+  const labelX = pad + swatchWidth + LEGEND_GAP_EM * FONT_UNITS;
+  return (
+    <>
+      <rect
+        className="note-legend-card"
+        x={0}
+        y={0}
+        width={box.widthEm * FONT_UNITS}
+        height={box.heightEm * FONT_UNITS}
+        rx={pad / 2}
+      />
+      {note.title !== undefined && (
+        <text className="note-legend-title" x={pad} y={pad + row / 2} dominantBaseline="central">
+          {note.title}
+        </text>
+      )}
+      {note.entries.map((entry, i) => {
+        const middle = pad + (box.titleRows + i + 0.5) * row;
+        return (
+          <g key={i}>
+            <rect
+              className="note-legend-swatch"
+              x={pad}
+              y={middle - swatchHeight / 2}
+              width={swatchWidth}
+              height={swatchHeight}
+              fill={entry.color}
+            />
+            <text className="note-legend-label" x={labelX} y={middle} dominantBaseline="central">
+              {entry.label}
+            </text>
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 export function NoteTexts({ notes }: { readonly notes: INoteEditSession }) {
   useSyncExternalStore(
     (listener) => notes.subscribe(listener),
     () => notes.version(),
   );
   const views = notes.texts();
+  const legends = notes.legends();
+  const count = views.length + legends.length;
   const layerRef = useRef<SVGSVGElement>(null);
   useEffect(() => {
     const layer = layerRef.current;
-    if (!layer || views.length === 0) return;
-    const points = new Float64Array(views.length * TEXT_PROJECTION_FLOATS);
+    if (!layer || count === 0) return;
+    const points = new Float64Array(count * TEXT_PROJECTION_FLOATS);
     const matrix = layer.createSVGMatrix();
     let frame = 0;
     const tick = (): void => {
-      placeTexts(notes, layer, views.length, points, matrix);
+      placeTexts(notes, layer, count, points, matrix);
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [notes, views]);
+  }, [notes, count]);
   return (
     <svg className="note-texts" ref={layerRef} aria-hidden="true">
       {views.map(({ id, note }) => {
@@ -97,6 +151,18 @@ export function NoteTexts({ notes }: { readonly notes: INoteEditSession }) {
           </g>
         );
       })}
+      {legends.map(({ id, note }) => (
+        <g
+          key={id}
+          className="note-legend"
+          data-note={id}
+          fontSize={FONT_UNITS}
+          transform="matrix(1 0 0 1 0 0)"
+          visibility="hidden"
+        >
+          <LegendBody note={note} />
+        </g>
+      ))}
     </svg>
   );
 }

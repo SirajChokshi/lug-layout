@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 
 use crate::surface::Stamp;
 
@@ -25,6 +26,7 @@ struct CellBlock {
     next_overflow: usize,
     free_records: Vec<i32>,
     levels: Vec<(i64, u32)>,
+    claimed_rows: [u32; BLOCK_SIZE as usize],
 }
 
 impl CellBlock {
@@ -40,6 +42,7 @@ impl CellBlock {
             next_overflow: BLOCK_SLOTS,
             free_records: Vec::new(),
             levels: Vec::new(),
+            claimed_rows: [0; BLOCK_SIZE as usize],
         }
     }
 
@@ -80,6 +83,7 @@ impl CellBlock {
         self.stud[record] = stud;
         self.road[record] = road;
         self.claimed += 1;
+        self.claimed_rows[slot >> BLOCK_SHIFT] |= 1 << (slot & BLOCK_MASK as usize);
         match self.levels.iter_mut().find(|(level, _)| *level == top) {
             Some((_, claims)) => *claims += 1,
             None => self.levels.push((top, 1)),
@@ -104,6 +108,9 @@ impl CellBlock {
             self.free_record(record as usize);
         }
         self.claimed -= 1;
+        if self.owner[slot] == NO_OWNER {
+            self.claimed_rows[slot >> BLOCK_SHIFT] &= !(1 << (slot & BLOCK_MASK as usize));
+        }
         if let Some(at) = self.levels.iter().position(|&(level, _)| level == top) {
             self.levels[at].1 -= 1;
             if self.levels[at].1 == 0 {
@@ -120,6 +127,7 @@ impl CellBlock {
         self.free_records.clear();
         self.claimed = 0;
         self.levels.clear();
+        self.claimed_rows = [0; BLOCK_SIZE as usize];
     }
 
     fn unlink_head(&mut self, slot: usize) {
@@ -167,11 +175,24 @@ impl CellBlock {
     }
 }
 
-#[derive(Default)]
+const NO_BLOCK: i32 = i32::MIN;
+
 pub(crate) struct CellGrid {
     blocks: Vec<CellBlock>,
     at: FxHashMap<(i32, i32), u32>,
     free: Vec<u32>,
+    last: Cell<((i32, i32), u32)>,
+}
+
+impl Default for CellGrid {
+    fn default() -> CellGrid {
+        CellGrid {
+            blocks: Vec::new(),
+            at: FxHashMap::default(),
+            free: Vec::new(),
+            last: Cell::new(((NO_BLOCK, NO_BLOCK), 0)),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -241,7 +262,13 @@ pub(crate) struct Beside {
 
 impl CellGrid {
     fn block_index(&self, block_x: i32, block_z: i32) -> Option<u32> {
-        self.at.get(&(block_x, block_z)).copied()
+        let (key, index) = self.last.get();
+        if key == (block_x, block_z) {
+            return Some(index);
+        }
+        let index = self.at.get(&(block_x, block_z)).copied()?;
+        self.last.set(((block_x, block_z), index));
+        Some(index)
     }
 
     fn block(&self, block_x: i32, block_z: i32) -> Option<&CellBlock> {
@@ -272,6 +299,7 @@ impl CellGrid {
                     }
                 };
                 self.at.insert(key, index);
+                self.last.set(((NO_BLOCK, NO_BLOCK), 0));
                 index
             }
         };
@@ -290,6 +318,7 @@ impl CellGrid {
         if block.claimed == 0 {
             block.clear();
             self.at.remove(&key);
+            self.last.set(((NO_BLOCK, NO_BLOCK), 0));
             self.free.push(index);
         }
         true
@@ -303,6 +332,7 @@ impl CellGrid {
             }
             self.free.push(index);
         }
+        self.last.set(((NO_BLOCK, NO_BLOCK), 0));
     }
 
     pub fn flag_owners_in(&self, min_x: i32, min_z: i32, max_x: i32, max_z: i32, flags: &mut [u8]) {
@@ -355,15 +385,22 @@ impl CellGrid {
                 let to_x = max_x.min((block_x << BLOCK_SHIFT) | BLOCK_MASK);
                 let from_z = offset_z.max(block_z << BLOCK_SHIFT);
                 let to_z = max_z.min((block_z << BLOCK_SHIFT) | BLOCK_MASK);
+                let first_slot = (from_x & BLOCK_MASK) as u32;
+                let last_slot = (to_x & BLOCK_MASK) as u32;
+                let span =
+                    u32::MAX.checked_shr(31 - last_slot).unwrap_or(0) & (u32::MAX << first_slot);
                 for z in from_z..=to_z {
                     let row_slot = ((z & BLOCK_MASK) << BLOCK_SHIFT) as usize;
                     let row_cell = i64::from(z - offset_z) * i64::from(width);
-                    for x in from_x..=to_x {
-                        let mut r = block.first(row_slot | (x & BLOCK_MASK) as usize);
+                    let start_cell = (row_cell + i64::from(from_x - offset_x)) as usize;
+                    let present = stamp.present_run(start_cell).wrapping_shl(first_slot);
+                    let mut met = block.claimed_rows[row_slot >> BLOCK_SHIFT] & present & span;
+                    while met != 0 {
+                        let slot = met.trailing_zeros() as usize;
+                        met &= met - 1;
+                        let x = (block_x << BLOCK_SHIFT) + slot as i32;
+                        let mut r = block.first(row_slot | slot);
                         let cell = (row_cell + i64::from(x - offset_x)) as usize;
-                        if r == NO_RECORD || !stamp.present[cell] {
-                            continue;
-                        }
                         let top = stamp.top[cell] + y_sixteenths;
                         r = block.matching(r, top, phase);
                         if r == NO_RECORD {
@@ -465,6 +502,94 @@ impl CellGrid {
 #[cfg(test)]
 mod tests {
     use super::{CellGrid, Cursor, BLOCK_SIZE};
+    use crate::surface::{RoadSurface, Stamp, SurfaceCells, NO_STUD, NO_TOP};
+
+    fn holed_stamp(width: usize, depth: usize) -> RoadSurface {
+        let count = width * depth;
+        let mut top = vec![0; count];
+        for row in 0..depth {
+            for column in 0..width {
+                if (row + column) % 3 == 0 {
+                    top[row * width + column] = NO_TOP;
+                }
+            }
+        }
+        RoadSurface::new(
+            1,
+            0,
+            0,
+            width,
+            depth,
+            SurfaceCells {
+                top,
+                stud: vec![NO_STUD; count],
+                road: vec![1; count],
+                occupied: vec![1; count],
+            },
+        )
+        .expect("a surface of its own cell count")
+    }
+
+    fn occupied_by_cells(grid: &CellGrid, stamp: &Stamp, offset_x: i32, offset_z: i32) -> u32 {
+        let mut occupied = 0;
+        for row in 0..stamp.depth as i32 {
+            for column in 0..stamp.width as i32 {
+                let cell = (row as i64 * stamp.width + i64::from(column)) as usize;
+                if !stamp.present[cell] {
+                    continue;
+                }
+                let mut cursor = Cursor::default();
+                if cursor.seek(grid, offset_x + column, offset_z + row, stamp.top[cell], 0) {
+                    occupied += 1;
+                }
+            }
+        }
+        occupied
+    }
+
+    #[test]
+    fn counts_overlap_with_a_holed_surface_at_every_offset_across_block_edges_after_claims_come_and_go(
+    ) {
+        let surface = holed_stamp(70, 45);
+        let stamp = surface.stamp(0);
+        let mut grid = CellGrid::default();
+        for z in -40i32..60 {
+            for x in -40i32..60 {
+                if (x * 7 + z * 3).rem_euclid(5) < 3 {
+                    grid.claim(x, z, 0, 0, 0, 0, 1);
+                }
+                if (x + z).rem_euclid(11) == 0 {
+                    grid.claim(x, z, 1, 8, 0, 0, 1);
+                }
+            }
+        }
+        for round in 0..2 {
+            for offset_z in [-45, -33, -1, 0, 7, 32] {
+                for offset_x in [-70, -37, -32, -5, 0, 1, 31, 33] {
+                    let counted = grid.occupied_cells(stamp, offset_x, offset_z, 0, 0, false);
+                    assert_eq!(
+                        counted,
+                        occupied_by_cells(&grid, stamp, offset_x, offset_z),
+                        "round {round} at {offset_x}, {offset_z}"
+                    );
+                    assert_eq!(
+                        grid.occupied_cells(stamp, offset_x, offset_z, 0, 0, true) > 0,
+                        counted > 0
+                    );
+                }
+            }
+            for z in -40i32..60 {
+                for x in -40i32..60 {
+                    if (x + 2 * z).rem_euclid(4) == 0 {
+                        grid.unclaim(x, z, 0);
+                        grid.unclaim(x, z, 1);
+                    }
+                }
+            }
+            grid.claim(100, 100, 2, 0, 0, 0, 1);
+            grid.unclaim(100, 100, 2);
+        }
+    }
 
     const TOP: i64 = 128;
     const PHASE: u16 = 0;
