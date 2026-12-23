@@ -751,3 +751,19 @@ fn the_large_steering_arms_pin_holds_no_hole_without_its_shadow_file() {
     assert_eq!(holes.len(), 2, "{holes:?}");
     assert!(holes.iter().all(|hole| hole.0[0] == 0.0), "{holes:?}");
 }
+
+#[test]
+fn a_raw_bore_cut_by_a_notch_keeps_its_pin_holes_without_its_shadow_file() {
+    let library = restored_library("ldraw-library");
+    let pairs = primitives(&library).unresolved_pairs("parts/2607.dat");
+    let measured = inferred(&library).hole_inner_ends("parts/2607.dat", pairs);
+    let holes = pin_holes(&measured.connectors);
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(
+        holes.iter().all(|hole| hole
+            .4
+            .iter()
+            .all(|section| section.shape == SectionShape::Round)),
+        "{holes:?}"
+    );
+}

@@ -991,14 +991,12 @@ impl<'m> InteriorMesh<'m> {
                 return false;
             }
             let radii = triangle.points.map(|p| radial(p, &self.axis));
-            radii
-                .iter()
-                .all(|&r| r < mouth.counterbore_radius - IDENTIFY_LDU)
-                && radii.iter().any(|&r| !inside_bore(r, mouth.bore_radius))
-                && ![mouth.bore_radius, mouth.counterbore_radius]
-                    .into_iter()
-                    .chain(radii.iter().filter_map(|&r| sixteenth(r)))
-                    .any(|r| self.lattice.circle(r).holds(triangle, &self.axis))
+            radii.iter().all(|&r| {
+                !inside_bore(r, mouth.bore_radius) && r < mouth.counterbore_radius - IDENTIFY_LDU
+            }) && ![mouth.bore_radius, mouth.counterbore_radius]
+                .into_iter()
+                .chain(radii.iter().filter_map(|&r| sixteenth(r)))
+                .any(|r| self.lattice.circle(r).holds(triangle, &self.axis))
         })
     }
 
