@@ -42,6 +42,7 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
         <button
           type="button"
           className="toast-action"
+          data-action={action.name}
           onClick={(event) => action.run(event.timeStamp)}
         >
           {action.label}

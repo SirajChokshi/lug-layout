@@ -28,12 +28,17 @@ export function pieceKey(record: TrackRecordV2): string {
   return `track ${record.ref} ${record.heading} ${JSON.stringify(record.position)} ${record.yPlates} ${record.rise ?? 0}`;
 }
 
+function unnamedTrain(record: ConsistRecordV1): string {
+  const { name: _, ...standing } = record;
+  return JSON.stringify(standing);
+}
+
 export function trainKey(record: ConsistRecordV1): string {
-  return `train ${JSON.stringify(record)}`;
+  return `train ${unnamedTrain(record)}`;
 }
 
 export function vehicleKey(record: ConsistRecordV1, member: number): string {
-  return `vehicle ${member} ${JSON.stringify(record)}`;
+  return `vehicle ${member} ${unnamedTrain(record)}`;
 }
 
 export function withActivePlan(plans: PlanState, activePlanId: string | null): PlanState {

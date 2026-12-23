@@ -1,3 +1,4 @@
+import type { ImportProgressWatcher } from "../catalog/import-progress-relay.ts";
 import {
   DirtyShards,
   SavedNoteShards,
@@ -475,6 +476,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     file: LibraryImport,
     notice: ModelImportNotice,
     forPlacement?: boolean,
+    onFiles?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
@@ -530,7 +532,11 @@ export interface IWorldSession extends IWorldFiles {
   plansEdited(plans: PlanState): void;
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
-  addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  addModelFile(
+    file: ModelFileInput,
+    notice: ModelImportNotice,
+    filesCountedIn?: ImportProgressWatcher,
+  ): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(
@@ -3752,7 +3758,11 @@ export class WorldSession implements IWorldSession {
     return null;
   }
 
-  async addModelFile(input: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome> {
+  async addModelFile(
+    input: ModelFileInput,
+    notice: ModelImportNotice,
+    filesCountedIn?: ImportProgressWatcher,
+  ): Promise<ModelFileOutcome> {
     let outcome: ModelFileOutcome | null = null;
     let retryable: ModelFileOutcome | null = null;
     const failureKey = modelImportFailureKey(input.name);
@@ -3760,7 +3770,7 @@ export class WorldSession implements IWorldSession {
       "model import",
       async () => {
         try {
-          outcome = await this.addModelBytes(input, notice);
+          outcome = await this.addModelBytes(input, notice, filesCountedIn);
         } catch (error) {
           const refused = {
             kind: "refused" as const,
@@ -3792,6 +3802,7 @@ export class WorldSession implements IWorldSession {
   private async addModelBytes(
     input: ModelFileInput,
     notice: ModelImportNotice,
+    filesCountedIn: ImportProgressWatcher | undefined,
   ): Promise<ModelFileOutcome> {
     const sha256 = await contentSha256(input.bytes);
     const known = this.importedFiles.get(sha256);
@@ -3802,7 +3813,7 @@ export class WorldSession implements IWorldSession {
     const candidate = stored ?? { sha256, name: input.name, bytes: input.bytes.slice() };
     const file = known ?? this.numberedImport(candidate, await this.storedNumbers([candidate]));
     const chosen = known === undefined ? file : { ...known, name: input.name };
-    const placed = await this.editedWorld().addImportedModel(chosen, notice);
+    const placed = await this.editedWorld().addImportedModel(chosen, notice, true, filesCountedIn);
     if (placed.kind === "added" && notice !== "offer") this.keepModel(sha256);
     if (placed.kind === "added" && !known) {
       this.importedFiles.set(sha256, file);

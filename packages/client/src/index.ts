@@ -76,15 +76,14 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
-  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ModuleUpdateView,
   ReplacedCopiesView,
-  ReplaceOfferView,
   RoadSnapState,
   RoadSnapView,
   UnloadedPlace,
@@ -216,11 +215,13 @@ export {
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,
+  NOTE_COVER_FLOATS,
   TEXT_ALONG_OFFSET,
   TEXT_PROJECTION_FLOATS,
   TEXT_UP_OFFSET,
   type INoteEditSession,
   type NoteEditView,
+  type NoteLegendView,
   type NoteTextView,
   type NoteToolView,
   type RulerEndView,
@@ -233,6 +234,16 @@ export {
   type NoteToolKind,
 } from "./notes/note-tool.ts";
 export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
+export {
+  LEGEND_GAP_EM,
+  LEGEND_PAD_EM,
+  LEGEND_ROW_EM,
+  LEGEND_SWATCH_HEIGHT_EM,
+  LEGEND_SWATCH_WIDTH_EM,
+  legendBox,
+  type LegendEntry,
+} from "./notes/legend-frame.ts";
+
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
@@ -538,7 +549,7 @@ export {
 export {
   modelImportText,
   modelImportWarns,
-  replaceOfferText,
+  moduleUpdateText,
   type INotices,
   type Notice,
   type NoticeAction,
@@ -655,7 +666,14 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export {
+  MM_PER_CM,
+  cmText,
+  heightText,
+  sizeText,
+  studsText,
+  tableDepthText,
+} from "./edit/size-labels.ts";
 export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
