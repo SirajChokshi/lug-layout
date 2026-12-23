@@ -8,7 +8,7 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import { blueBrickFile, carriesFiles, importModelFiles, openBlueBrickFile } from "./model-files.ts";
+import { blueBrickFile, carriesFiles, droppedFiles, openBlueBrickFile } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -204,42 +204,48 @@ export function EditorCanvas({
     };
     const onContextMenu = (event: Event): void => event.preventDefault();
     const onLeave = (): void => input.pointerLeave();
-    const onDragOver = (event: DragEvent): void => {
-      if (carriesFiles(event)) {
-        event.preventDefault();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-        setFileDrag(true);
+    const onFileDragOver = (event: DragEvent): void => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      setFileDrag(true);
+    };
+    const onFileDragLeave = (event: DragEvent): void => {
+      if (event.relatedTarget === null) setFileDrag(false);
+    };
+    const onFileDrop = (event: DragEvent): void => {
+      if (!carriesFiles(event) || event.dataTransfer === null) return;
+      event.preventDefault();
+      setFileDrag(false);
+      showcase.setOn(false);
+      const dropped = droppedFiles(event.dataTransfer);
+      const map = blueBrickFile(
+        dropped.filter(({ chosen }) => chosen.folder !== true).map(({ file }) => file),
+      );
+      if (map) {
+        void openBlueBrickFile(editor, map);
         return;
       }
+      const onTable = event.target === canvas;
+      readView(canvas, view);
+      const x = ndcX(view, event.clientX);
+      const y = ndcY(view, event.clientY);
+      void editor.importModelFiles(dropped.map(({ chosen }) => chosen)).then(({ held }) => {
+        if (!onTable || held === null || dropped.length !== 1) return;
+        input.hover(x, y);
+        editor.click(x, y, performance.now());
+      });
+    };
+    const onDragOver = (event: DragEvent): void => {
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       input.hover(ndcX(view, event.clientX), ndcY(view, event.clientY));
     };
     const onDragLeave = (): void => {
-      setFileDrag(false);
       editor.pointerLeave();
     };
     const onDrop = (event: DragEvent): void => {
-      setFileDrag(false);
-      if (carriesFiles(event)) {
-        event.preventDefault();
-        showcase.setOn(false);
-        const files = [...(event.dataTransfer?.files ?? [])];
-        const map = blueBrickFile(files);
-        if (map) {
-          void openBlueBrickFile(editor, map);
-          return;
-        }
-        const x = ndcX(view, event.clientX);
-        const y = ndcY(view, event.clientY);
-        void importModelFiles(editor, files).then(({ held }) => {
-          if (held === null || files.length !== 1) return;
-          input.hover(x, y);
-          editor.click(x, y, performance.now());
-        });
-        return;
-      }
       if (!carriesPaletteItem(event)) return;
       event.preventDefault();
       showcase.setOn(false);
@@ -258,7 +264,13 @@ export function EditorCanvas({
     canvas.addEventListener("dragover", onDragOver);
     canvas.addEventListener("dragleave", onDragLeave);
     canvas.addEventListener("drop", onDrop);
+    window.addEventListener("dragover", onFileDragOver);
+    window.addEventListener("dragleave", onFileDragLeave);
+    window.addEventListener("drop", onFileDrop);
     return () => {
+      window.removeEventListener("dragover", onFileDragOver);
+      window.removeEventListener("dragleave", onFileDragLeave);
+      window.removeEventListener("drop", onFileDrop);
       resized.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -290,7 +302,7 @@ export function EditorCanvas({
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
-          Drop to import LDraw (.ldr, .mpd) or Studio (.io) files
+          Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files
         </p>
       )}
       {children}

@@ -97,7 +97,7 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot, useShellSnapshot } from "./use-editor.ts";
+import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -313,6 +313,16 @@ function LiveSnapshot({
   return children(useEditorSnapshot(editor));
 }
 
+function ChromeSnapshot({
+  editor,
+  children,
+}: {
+  readonly editor: IEditor;
+  readonly children: (snapshot: EditorSnapshot) => ReactNode;
+}) {
+  return children(useChromeSnapshot(editor));
+}
+
 function usePointerAttributes(editor: IEditor, root: HTMLDivElement | null): void {
   useEffect(() => {
     if (!root) return;
@@ -334,6 +344,13 @@ function revealFocused(event: FocusEvent<HTMLElement>): void {
 }
 
 export function EditorApp(props: EditorAppProps) {
+  const shownEditor = useRef(props.editor);
+  useEffect(() => {
+    const previous = shownEditor.current;
+    if (previous === props.editor) return;
+    shownEditor.current = props.editor;
+    previous.dispose();
+  }, [props.editor]);
   const [printRequests, setPrintRequests] = useState(0);
   const requestPrint = useCallback(() => setPrintRequests((count) => count + 1), []);
   const printRequest = useMemo(
@@ -568,7 +585,17 @@ function EditorShell({
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
-      <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
+      <HotbarDock
+        snapshot={snapshot}
+        hotbar={hotbar}
+        outcomes={outcomes}
+        shellMode={mode}
+        driving={
+          deferred.status === "loaded" && playSnapshot.status === "running" ? (
+            <deferred.panels.PlayConsole play={play} />
+          ) : null
+        }
+      />
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>
@@ -598,7 +625,7 @@ function EditorShell({
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
           )}
-          <LiveSnapshot editor={editor}>
+          <ChromeSnapshot editor={editor}>
             {(live) => (
               <PlacementToolbar
                 editor={editor}
@@ -609,7 +636,7 @@ function EditorShell({
                 onShellCommand={runShellCommand}
               />
             )}
-          </LiveSnapshot>
+          </ChromeSnapshot>
           <ViewControls
             editor={editor}
             camera={camera}
@@ -650,7 +677,7 @@ function EditorShell({
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}
-          <LiveSnapshot editor={editor}>
+          <ChromeSnapshot editor={editor}>
             {(live) => (
               <SelectionPanel
                 editor={editor}
@@ -660,7 +687,7 @@ function EditorShell({
                 onEditorAction={runAction}
               />
             )}
-          </LiveSnapshot>
+          </ChromeSnapshot>
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
@@ -741,6 +768,7 @@ function EditorShell({
               service={bomService}
               ownedParts={ownedParts}
               source={editor}
+              roster={roster}
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}

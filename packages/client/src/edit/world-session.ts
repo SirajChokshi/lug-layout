@@ -78,6 +78,7 @@ import {
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
+  WORLD_DELETIONS,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
@@ -88,6 +89,7 @@ import {
   type IPersistenceRequests,
   type IImportCompactor,
   type ImportCompaction,
+  type IWorldDeletions,
   type IWorldLocks,
   type PersistentStorage,
   type IWorldRepository,
@@ -473,6 +475,7 @@ export interface IWorldSession extends IWorldFiles {
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
+  dispose(): void;
   placementsEdited(edit: AppliedEdit): void;
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
@@ -1100,6 +1103,7 @@ export class WorldSession implements IWorldSession {
   private taking: Promise<boolean> | null = null;
   private tookOver = false;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
+  private readonly stopHearingDeletes: () => void;
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
@@ -1134,6 +1138,7 @@ export class WorldSession implements IWorldSession {
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
     @inject(WORLD_LOCKS) private readonly locks: IWorldLocks,
     @inject(WORLD_SAVES) private readonly saves: IWorldSaves,
+    @inject(WORLD_DELETIONS) private readonly deletions: IWorldDeletions,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(CREDITS) private readonly credits: ICredits,
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
@@ -1159,6 +1164,21 @@ export class WorldSession implements IWorldSession {
     >,
   ) {
     roster.onEdit(() => this.documentEdited());
+    this.stopHearingDeletes = deletions.listen((id) => this.deletedElsewhere(id));
+  }
+
+  dispose(): void {
+    this.stopHearingDeletes();
+    this.releaseLease();
+    this.stopFollowingSaves();
+    this.stopFollowingSaves = NOT_FOLLOWING;
+    this.deletions.close?.();
+    this.saves.close?.();
+  }
+
+  private deletedElsewhere(id: string): void {
+    if (this.current?.id === id || !this.state.worlds.some((world) => world.id === id)) return;
+    this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
   }
 
   private reportDone(
@@ -2951,11 +2971,14 @@ export class WorldSession implements IWorldSession {
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
             throw error;
           }
+          this.deletions.announce(id);
           this.copyLost = false;
           this.releaseLease();
           this.syncUnsaved();
           await this.openLatestOrNew();
-        } else if (!(await this.removeUnopened(id))) {
+        } else if (await this.removeUnopened(id)) {
+          this.deletions.announce(id);
+        } else {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
         await this.refreshWorlds();

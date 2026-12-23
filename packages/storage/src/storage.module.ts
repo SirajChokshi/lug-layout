@@ -9,10 +9,12 @@ import {
   OWNED_PARTS_REPOSITORY,
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
+  WORLD_DELETIONS,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
 } from "./tokens.ts";
+import { BroadcastWorldDeletions } from "./world-deletions.ts";
 import { WebWorldLocks } from "./world-locks.ts";
 import { IndexedDbWorldRepository } from "./world-repository.ts";
 import { BroadcastWorldSaves } from "./world-saves.ts";
@@ -27,6 +29,7 @@ export const storageModule = new ContainerModule(({ bind }) => {
   bind(WORLD_REPOSITORY).to(IndexedDbWorldRepository).inSingletonScope();
   bind(WORLD_LOCKS).to(WebWorldLocks).inSingletonScope();
   bind(WORLD_SAVES).to(BroadcastWorldSaves).inSingletonScope();
+  bind(WORLD_DELETIONS).to(BroadcastWorldDeletions).inSingletonScope();
   bind(OWNED_PARTS_REPOSITORY).to(IndexedDbOwnedPartsRepository).inSingletonScope();
   bind(IMPORT_COMPACTOR).to(IndexedDbImportCompactor).inSingletonScope();
 });

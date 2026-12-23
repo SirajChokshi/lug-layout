@@ -319,6 +319,10 @@ class BaseplateWorld implements IEditedWorld {
     return 0;
   }
 
+  bomWorld(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
@@ -543,6 +547,18 @@ class ViewRecordingRepository extends FailingSaveRepository {
   }
 }
 
+const startedSessions: Pick<IWorldSession, "dispose">[] = [];
+
+function startedSession(container: Container): IWorldSession {
+  const session = container.get(WORLD_SESSION);
+  startedSessions.push(session);
+  return session;
+}
+
+afterEach(() => {
+  for (const session of startedSessions.splice(0)) session.dispose();
+});
+
 async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -550,7 +566,7 @@ async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plai
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   const repository = new FailingSaveRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   expect(session.view().world?.save).toBe("saved");
@@ -598,7 +614,7 @@ async function sessionWithFullStorage(
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   container.rebind(ASSET_CACHE).toConstantValue(assets);
   container.rebind(BAKE_CACHE).toConstantValue(bakes);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   repository.storageFullSaves = refusals;
@@ -924,6 +940,46 @@ describe("unsaved edits after a failed save", () => {
     });
   });
 
+  it.each([
+    ["the deleting tab's open world", true],
+    ["a world the deleting tab hasn't open", false],
+  ])(
+    "drops %s from the Worlds list of every other open tab once it's deleted, without listing again",
+    async (_world, openInDeletingTab) => {
+      const origin = new IDBFactory();
+      const deleting = await sessionOnIndexedDb({ origin });
+      deleting.session.placementsEdited(deleting.edited.place(0));
+      await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+      const doomed = deleting.session.view().world?.id ?? "";
+      expect(await deleting.session.newWorld("Second")).toBe(true);
+      const kept = deleting.session.view().world?.id ?? "";
+      const others = [await sessionOnIndexedDb({ origin }), await sessionOnIndexedDb({ origin })];
+      for (const other of others) expect(await other.session.openWorld(kept)).toBe(true);
+      const onDoomed = openInDeletingTab ? await deleting.session.openWorld(doomed) : true;
+      const before = others.map(listedWorldNames);
+
+      expect(await deleting.session.deleteWorld(doomed)).toBe(true);
+      await vi.waitFor(() => {
+        for (const other of others) expect(listedWorldNames(other)).toEqual(["Second"]);
+      });
+
+      expect({
+        onDoomed,
+        before,
+        after: others.map(listedWorldNames),
+        deleting: listedWorldNames(deleting),
+      }).toEqual({
+        onDoomed: true,
+        before: [
+          ["Second", "World 1"],
+          ["Second", "World 1"],
+        ],
+        after: [["Second"], ["Second"]],
+        deleting: ["Second"],
+      });
+    },
+  );
+
   it("refuses to discard, saying this tab deleted the world, when the tab's own delete left it on that world because the next world failed to open, and keeps its edits without storing the world again", async () => {
     const origin = new IDBFactory();
     const { session, repository, edited } = await sessionOnIndexedDb({ origin });
@@ -1074,7 +1130,7 @@ async function sessionWithHeldSheetSets() {
   container.rebind(WORLD_SAVES).toConstantValue(saves);
   const assets = new CountingAssetCache();
   container.rebind(ASSET_CACHE).toConstantValue(assets);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   expect(session.view().unsavedEdits).toBe(false);
@@ -2885,6 +2941,13 @@ describe("the watch on the open world's stored copy", () => {
 const WORLD_1_STORED_AGAIN =
   "This browser cleared the saved copy of World 1. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.";
 
+function listedWorldNames(tab: { readonly session: IWorldSession }): string[] {
+  return tab.session
+    .view()
+    .worlds.map((world) => world.name)
+    .toSorted();
+}
+
 const DELETED_WORLD_TOLD =
   "World 1 was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
 
@@ -2939,7 +3002,7 @@ describe("camera saving", () => {
     container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
     const repository = new ViewRecordingRepository();
     container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-    const session = container.get(WORLD_SESSION);
+    const session = startedSession(container);
     const camera = container.get(EDITOR_CAMERA);
     await session.start(new BaseplateWorld(), "test");
     const saves = (): number => repository.savedViews.length;
@@ -3002,7 +3065,7 @@ describe("camera saving", () => {
     container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
     const repository = new ViewRecordingRepository();
     container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-    const session = container.get(WORLD_SESSION);
+    const session = startedSession(container);
     const camera = container.get(EDITOR_CAMERA);
     await session.start(new BaseplateWorld(), "test");
     const saves = (): number => repository.savedViews.length;
@@ -3078,7 +3141,7 @@ it("compacts the user's model files stored as whole archives in idle time after 
   const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
   await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
 
   await session.start(new BaseplateWorld(), "test");
   const whenOpened = session.view().importCompaction.status;
@@ -3126,7 +3189,7 @@ function sessionAsking(storage: PersistentStorage) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  return { session: container.get(WORLD_SESSION), repository: container.get(WORLD_REPOSITORY) };
+  return { session: startedSession(container), repository: container.get(WORLD_REPOSITORY) };
 }
 
 it.each([
@@ -3217,7 +3280,7 @@ async function sessionOnIndexedDb({
     const faulty = storage(container.get(WORLD_REPOSITORY));
     container.rebind(WORLD_REPOSITORY).toConstantValue(faulty);
   }
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
   await session.start(edited, "test");
@@ -3607,6 +3670,7 @@ describe("schema v2 document data", () => {
   it("saves an event edit as one undo step, saves the details each undo and redo restores, and brings them back when the world reopens", async () => {
     const { session, repository, container } = await sessionOnIndexedDb();
     const editor = container.get(EDITOR);
+    startedSessions.push(editor);
     const events = container.get(EVENT_DETAILS);
     expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
     const id = session.view().world?.id ?? "";

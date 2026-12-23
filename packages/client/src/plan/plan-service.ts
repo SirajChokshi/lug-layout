@@ -165,6 +165,11 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface TablePlacement {
+  readonly id: string;
+  readonly rect: LduRect;
+}
+
 export interface MarkedEndView extends MarkedEnd {
   readonly stale: boolean;
 }
@@ -241,6 +246,7 @@ export interface IPlanService {
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(planId: string, tableId: string, rect: LduRect): void;
+  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
   updateVenueItem<L extends VenueList>(
@@ -1335,7 +1341,19 @@ export class PlanService implements IPlanService {
   }
 
   placeTable(planId: string, tableId: string, rect: LduRect): void {
-    this.editRegion(planId, (plan) => withPlacedTable(plan, tableId, rect, this.types), true);
+    this.placeTables(planId, [{ id: tableId, rect }]);
+  }
+
+  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void {
+    this.editRegion(
+      planId,
+      (plan) =>
+        placements.reduce(
+          (placed, { id, rect }) => withPlacedTable(placed, id, rect, this.types),
+          plan,
+        ),
+      true,
+    );
   }
 
   turnTable(planId: string, tableId: string): void {

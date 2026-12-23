@@ -8,10 +8,9 @@ use wasmparser::{CompositeInnerType, ExternalKind, FuncType, Parser, Payload, Ty
 
 use super::harness::repository_file;
 
-pub const COMPILER_TARGETS: [&str; 2] = ["wasm32-unknown-unknown", "wasm32-wasip1"];
+pub const COMPILER_TARGETS: [&str; 1] = ["wasm32-unknown-unknown"];
 const COMPILER_MODULE: &str = "brick_compile_wasm.wasm";
-const BUILD: &str =
-    "cargo build --release -p brick-compile-wasm --target wasm32-unknown-unknown --target wasm32-wasip1";
+const BUILD: &str = "tools/cargo-reproducible.sh build --release -p brick-compile-wasm --target wasm32-unknown-unknown";
 const SIDES: [&str; 2] = ["imports", "exports"];
 
 #[derive(Default)]
@@ -181,9 +180,9 @@ fn entries(pin: &Value, target: &str, side: &str) -> BTreeSet<String> {
 }
 
 pub fn changes(pinned: &Value, built: &Value) -> Vec<String> {
-    let targets: BTreeSet<&String> = [pinned, built]
+    let targets: BTreeSet<&String> = built["modules"]
+        .as_object()
         .into_iter()
-        .filter_map(|pin| pin["modules"].as_object())
         .flat_map(Map::keys)
         .collect();
     let mut changes = Vec::new();
@@ -200,4 +199,42 @@ pub fn changes(pinned: &Value, built: &Value) -> Vec<String> {
         }
     }
     changes
+}
+
+#[test]
+fn only_built_targets_changes_need_a_new_protocol() {
+    let host = |modules: &[(&str, &[&str])]| {
+        let modules: Map<String, Value> = modules
+            .iter()
+            .map(|(target, exports)| {
+                let exports: Vec<Value> =
+                    exports.iter().map(|name| json!({ "name": name })).collect();
+                (
+                    (*target).to_string(),
+                    json!({ "imports": [], "exports": exports }),
+                )
+            })
+            .collect();
+        json!({ "protocol": 1, "modules": modules })
+    };
+    let pinned = host(&[
+        ("wasm32-unknown-unknown", &["brr_call"]),
+        ("wasm32-wasip1", &["brr_call"]),
+    ]);
+    let dropped = host(&[("wasm32-unknown-unknown", &["brr_call"])]);
+    let changed = host(&[("wasm32-unknown-unknown", &["brr_call", "brr_extra"])]);
+    let added = host(&[
+        ("wasm32-unknown-unknown", &["brr_call"]),
+        ("wasm32-wasip2", &["brr_call"]),
+    ]);
+
+    assert_eq!(changes(&pinned, &dropped), Vec::<String>::new());
+    assert_eq!(
+        changes(&pinned, &changed),
+        vec![r#"wasm32-unknown-unknown exports added {"name":"brr_extra"}"#.to_string()]
+    );
+    assert_eq!(
+        changes(&pinned, &added),
+        vec![r#"wasm32-wasip2 exports added {"name":"brr_call"}"#.to_string()]
+    );
 }

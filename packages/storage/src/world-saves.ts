@@ -7,6 +7,7 @@ export interface IWorldSaves {
   listen(id: string, saved: () => void): () => void;
   tell(id: string, notice: WorldNotice, tab: string): void;
   hear(id: string, heard: (notice: WorldNotice, tab: string) => void): () => void;
+  close?(): void;
 }
 
 interface WorldMessage {
@@ -64,6 +65,13 @@ export class BroadcastWorldSaves implements IWorldSaves {
       this.sender = { id, channel: openChannel(`${WORLD_SAVED_CHANNEL_PREFIX}${id}`) };
     }
     this.sender.channel?.postMessage(null, NO_TRANSFER);
+  }
+
+  close(): void {
+    this.sender?.channel?.close();
+    this.teller?.channel?.close();
+    this.sender = null;
+    this.teller = null;
   }
 
   listen(id: string, saved: () => void): () => void {
