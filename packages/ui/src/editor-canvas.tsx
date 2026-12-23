@@ -232,7 +232,7 @@ export function EditorCanvas({
           return;
         }
         void openDroppedFolder(club, folder);
-        if (folder.loose.length > 0) void importModelFiles(editor, folder.loose);
+        if (folder.loose.length > 0) void importModelFiles(editor, folder.loose, false);
         return;
       }
       const dropped = droppedFiles(event.dataTransfer);

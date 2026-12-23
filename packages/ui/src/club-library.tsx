@@ -40,15 +40,17 @@ function ClubRow({
   const catalogued =
     item.kind === "model" ? snapshot.catalog.find((known) => known.id === id) : undefined;
   const hold = async (): Promise<void> => {
+    const fromKeyboard = editor.keyboardPickNow();
     const picked = await club.pick(item.path).catch(() => null);
     if (picked === null) return;
     const placed =
       picked.kind === "kit"
         ? await editor.addToWorld({ name: picked.name, bytes: picked.bytes })
         : (
-            await editor.importModelFiles([
-              { name: picked.name, read: () => Promise.resolve(picked.bytes) },
-            ])
+            await editor.importModelFiles(
+              [{ name: picked.name, read: () => Promise.resolve(picked.bytes) }],
+              fromKeyboard,
+            )
           ).offered > 0;
     if (placed && item.updated) await club.seen(item.path, picked.sha256).catch(() => undefined);
   };
