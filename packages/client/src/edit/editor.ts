@@ -2176,29 +2176,160 @@ class FillTileMemo {
   earlier = 0;
   earlierSpan = 0;
   earlierKey = 0;
+  earlierTiles = 0;
+  earlierX = new Int32Array(4);
+  earlierZ = new Int32Array(4);
+  earlierY = new Int32Array(4);
+  earlierState = new Uint8Array(4);
+  earlierSpanX = new Int32Array(4);
+  earlierSpanZ = new Int32Array(4);
+  earlierLiftedOwners = new Int32Array(4);
   reason: string | null = null;
   cause: Reason | null = null;
   readonly lifted = new LiftedModels();
   readonly refills: PlacementRequest[] = [];
   span: FillLiftSpan | null = null;
+  replayed: FillLiftSpan | null = null;
+
+  rememberEarlier(
+    tiles: number,
+    x: Int32Array,
+    z: Int32Array,
+    y: Int32Array,
+    state: Uint8Array,
+    spans: number,
+    spanX: Int32Array,
+    spanZ: Int32Array,
+    lifted: LiftedModels,
+  ): void {
+    if (this.earlierX.length < tiles) {
+      this.earlierX = new Int32Array(x.length);
+      this.earlierZ = new Int32Array(x.length);
+      this.earlierY = new Int32Array(x.length);
+      this.earlierState = new Uint8Array(x.length);
+    }
+    if (this.earlierSpanX.length < spans) {
+      this.earlierSpanX = new Int32Array(spanX.length);
+      this.earlierSpanZ = new Int32Array(spanX.length);
+    }
+    if (this.earlierLiftedOwners.length < this.earlier) {
+      this.earlierLiftedOwners = new Int32Array(Math.max(4, this.earlier * 2));
+    }
+    this.earlierTiles = tiles;
+    for (let i = 0; i < tiles; i++) {
+      this.earlierX[i] = x[i] ?? 0;
+      this.earlierZ[i] = z[i] ?? 0;
+      this.earlierY[i] = y[i] ?? 0;
+      this.earlierState[i] = state[i] ?? 0;
+    }
+    for (let s = 0; s < spans; s++) {
+      this.earlierSpanX[s] = spanX[s] ?? 0;
+      this.earlierSpanZ[s] = spanZ[s] ?? 0;
+    }
+    for (let i = 0; i < this.earlier; i++) this.earlierLiftedOwners[i] = lifted.ownerAt(i);
+  }
+
+  sameEarlier(
+    tiles: number,
+    x: Int32Array,
+    z: Int32Array,
+    y: Int32Array,
+    state: Uint8Array,
+    spans: number,
+    spanX: Int32Array,
+    spanZ: Int32Array,
+    lifted: LiftedModels,
+  ): boolean {
+    if (this.earlierTiles !== tiles) return false;
+    for (let i = 0; i < tiles; i++) {
+      if (
+        this.earlierX[i] !== x[i] ||
+        this.earlierZ[i] !== z[i] ||
+        this.earlierY[i] !== y[i] ||
+        this.earlierState[i] !== state[i]
+      ) {
+        return false;
+      }
+    }
+    for (let s = 0; s < spans; s++) {
+      if (this.earlierSpanX[s] !== spanX[s] || this.earlierSpanZ[s] !== spanZ[s]) return false;
+    }
+    for (let i = 0; i < this.earlier; i++) {
+      if (this.earlierLiftedOwners[i] !== lifted.ownerAt(i)) return false;
+    }
+    return true;
+  }
 }
 
-function fillChunkKey(x: number, z: number): string {
-  return `${x},${z}`;
+class FillMemoBuckets {
+  private readonly byX = new Map<number, Map<number, FillTileMemo>>();
+  size = 0;
+
+  get(x: number, z: number): FillTileMemo | undefined {
+    return this.byX.get(x)?.get(z);
+  }
+
+  set(x: number, z: number, memo: FillTileMemo): void {
+    let column = this.byX.get(x);
+    if (!column) {
+      column = new Map();
+      this.byX.set(x, column);
+    }
+    if (!column.has(z)) this.size++;
+    column.set(z, memo);
+  }
+
+  clear(): void {
+    this.byX.clear();
+    this.size = 0;
+  }
 }
 
-function fillMemoKey(x: number, z: number): string {
-  return `${x},${z}`;
+class FillSpanChunks {
+  private readonly byX = new Map<number, Map<number, FillLiftSpan[]>>();
+  private readonly buckets: FillLiftSpan[][] = [];
+
+  get(x: number, z: number): FillLiftSpan[] | undefined {
+    return this.byX.get(x)?.get(z);
+  }
+
+  add(x: number, z: number, span: FillLiftSpan): void {
+    let column = this.byX.get(x);
+    if (!column) {
+      column = new Map();
+      this.byX.set(x, column);
+    }
+    let spans = column.get(z);
+    if (!spans) {
+      spans = [];
+      column.set(z, spans);
+      this.buckets.push(spans);
+    }
+    spans.push(span);
+  }
+
+  clear(): void {
+    for (let i = 0; i < this.buckets.length; i++) {
+      const spans = this.buckets[i];
+      if (spans) spans.length = 0;
+    }
+  }
 }
 
 interface FillLiftSpan {
-  readonly tile: number;
-  readonly liftedFrom: number;
-  readonly liftedTo: number;
-  readonly refillFrom: number;
-  readonly refillTo: number;
-  readonly held: HeldSupport;
-  readonly heldRot: number;
+  tile: number;
+  liftedFrom: number;
+  liftedTo: number;
+  refillFrom: number;
+  refillTo: number;
+  held: HeldSupport;
+  heldRot: number;
+}
+
+function grownInt32(from: Int32Array<ArrayBuffer>, length: number): Int32Array<ArrayBuffer> {
+  const grown = new Int32Array(length);
+  grown.set(from);
+  return grown;
 }
 const NO_ROAD_SNAP = -1;
 const TABLE_ROAD_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
@@ -3875,11 +4006,18 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly fillSpans: FillLiftSpan[] = [];
   private readonly fillStaged: number[] = [];
   private readonly fillSpanTiles = new Set<number>();
-  private readonly fillTileMemo = new Map<string, FillTileMemo>();
+  private readonly fillTileMemo = new FillMemoBuckets();
   private fillEarlierKey = 0;
   private fillEarlierKeyBefore = 0;
+  private fillEarlierTiles = 0;
+  private fillEarlierX = new Int32Array(32);
+  private fillEarlierZ = new Int32Array(32);
+  private fillEarlierY = new Int32Array(32);
+  private fillEarlierState = new Uint8Array(32);
+  private fillEarlierSpanX = new Int32Array(32);
+  private fillEarlierSpanZ = new Int32Array(32);
   private readonly fillSeenSpans = new Set<number>();
-  private readonly fillSpanChunks = new Map<string, FillLiftSpan[]>();
+  private readonly fillSpanChunks = new FillSpanChunks();
   private readonly fillRebuiltLifts = new LiftedModels();
   private readonly fillRebuiltRefills: PlacementRequest[] = [];
   private fillFreeHeld: HeldSupport | null = null;
@@ -12264,6 +12402,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.fillSpans.length = 0;
     this.fillSpanTiles.clear();
     this.fillEarlierKey = 0;
+    this.fillEarlierTiles = 0;
     this.clearFillSpanChunks();
     fill.replacing(0);
     for (let tile = 0; tile < fill.laid; tile++) {
@@ -12271,6 +12410,7 @@ export class Editor implements IEditor, IEditedWorld {
       const z = fill.zAt(tile);
       if (copyYPlates !== null && this.laidCopyAt(placeable, x, z, rot, copyYPlates)) {
         fill.settle(tile, copyYPlates, "already-there");
+        this.noteFillEarlier(fill, tile);
         continue;
       }
       this.fillEarlierKeyBefore = this.fillEarlierKey;
@@ -12281,6 +12421,7 @@ export class Editor implements IEditor, IEditedWorld {
           cause = memo.cause;
           reason = memo.reason;
         }
+        this.noteFillEarlier(fill, tile);
         continue;
       }
       const liftedBefore = this.fillLifted.size;
@@ -12322,6 +12463,7 @@ export class Editor implements IEditor, IEditedWorld {
           refused && !there ? cause : null,
         );
       }
+      this.noteFillEarlier(fill, tile);
     }
     if (this.fillReplaces) this.dropOverlappingFillRefills(fill, placeable);
     fill.replacing(this.fillLifted.size);
@@ -12340,7 +12482,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.fillSpanTiles.delete(span.tile);
       fill.settle(span.tile, fill.yAt(span.tile), "refused");
-      const memo = this.fillTileMemo.get(fillMemoKey(fill.xAt(span.tile), fill.zAt(span.tile)));
+      const memo = this.fillTileMemo.get(fill.xAt(span.tile), fill.zAt(span.tile));
       if (memo) {
         memo.state = "refused";
         memo.span = null;
@@ -12351,6 +12493,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (kept === this.fillSpans.length) return;
     this.fillSpans.length = kept;
     this.rebuildFillLifts();
+    this.fillEarlierTiles = 0;
+    for (let tile = 0; tile < fill.laid; tile++) this.noteFillEarlier(fill, tile);
   }
 
   private rebuildFillLifts(): void {
@@ -12385,7 +12529,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.clearFillSpanChunks();
     for (let s = 0; s < this.fillSpans.length; s++) {
       const span = this.fillSpans[s];
-      if (span) this.indexFillSpan(span);
+      if (!span) continue;
+      if (s >= this.fillEarlierSpanX.length) {
+        const grown = this.fillEarlierSpanX.length * 2;
+        this.fillEarlierSpanX = grownInt32(this.fillEarlierSpanX, grown);
+        this.fillEarlierSpanZ = grownInt32(this.fillEarlierSpanZ, grown);
+      }
+      this.fillEarlierSpanX[s] = span.held.pose.x;
+      this.fillEarlierSpanZ[s] = span.held.pose.z;
+      this.indexFillSpan(span);
     }
     this.fillRefills.length = 0;
     for (let r = 0; r < refills.length; r++) {
@@ -12401,7 +12553,7 @@ export class Editor implements IEditor, IEditedWorld {
     z: number,
     rot: number,
   ): FillTileMemo | null {
-    const memo = this.fillTileMemo.get(fillMemoKey(x, z));
+    const memo = this.fillTileMemo.get(x, z);
     if (
       !memo ||
       memo.placeable !== placeable ||
@@ -12413,12 +12565,52 @@ export class Editor implements IEditor, IEditedWorld {
         (this.trackWorld.drawing()?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION) ||
       memo.earlier !== this.fillLifted.size ||
       memo.earlierSpan !== this.fillSpans.length ||
-      memo.earlierKey !== this.fillEarlierKey
+      memo.earlierKey !== this.fillEarlierKey ||
+      !memo.sameEarlier(
+        this.fillEarlierTiles,
+        this.fillEarlierX,
+        this.fillEarlierZ,
+        this.fillEarlierY,
+        this.fillEarlierState,
+        this.fillSpans.length,
+        this.fillEarlierSpanX,
+        this.fillEarlierSpanZ,
+        this.fillLifted,
+      )
     ) {
       return null;
     }
     memo.tile = tile;
     return memo;
+  }
+
+  private noteFillEarlier(fill: FillTool, tile: number): void {
+    const at = this.fillEarlierTiles;
+    if (at === this.fillEarlierX.length) {
+      const grown = at * 2;
+      this.fillEarlierX = grownInt32(this.fillEarlierX, grown);
+      this.fillEarlierZ = grownInt32(this.fillEarlierZ, grown);
+      this.fillEarlierY = grownInt32(this.fillEarlierY, grown);
+      const state = new Uint8Array(grown);
+      state.set(this.fillEarlierState);
+      this.fillEarlierState = state;
+    }
+    this.fillEarlierX[at] = fill.xAt(tile);
+    this.fillEarlierZ[at] = fill.zAt(tile);
+    this.fillEarlierY[at] = fill.yAt(tile);
+    this.fillEarlierState[at] = fill.stateCodeAt(tile);
+    this.fillEarlierTiles = at + 1;
+  }
+
+  private noteFillEarlierSpan(span: FillLiftSpan): void {
+    const at = this.fillSpans.length - 1;
+    if (at >= this.fillEarlierSpanX.length) {
+      const grown = this.fillEarlierSpanX.length * 2;
+      this.fillEarlierSpanX = grownInt32(this.fillEarlierSpanX, grown);
+      this.fillEarlierSpanZ = grownInt32(this.fillEarlierSpanZ, grown);
+    }
+    this.fillEarlierSpanX[at] = span.held.pose.x;
+    this.fillEarlierSpanZ[at] = span.held.pose.z;
   }
 
   private rememberFillTile(
@@ -12435,12 +12627,11 @@ export class Editor implements IEditor, IEditedWorld {
     reason: string | null,
     cause: Reason | null,
   ): void {
-    const key = fillMemoKey(x, z);
-    let memo = this.fillTileMemo.get(key);
+    let memo = this.fillTileMemo.get(x, z);
     if (!memo) {
       if (this.fillTileMemo.size >= MAX_FILL_TILES * 2) this.fillTileMemo.clear();
       memo = new FillTileMemo();
-      this.fillTileMemo.set(key, memo);
+      this.fillTileMemo.set(x, z, memo);
     }
     memo.placeable = placeable;
     memo.tile = tile;
@@ -12454,6 +12645,17 @@ export class Editor implements IEditor, IEditedWorld {
     memo.earlier = liftedFrom;
     memo.earlierSpan = spansFrom;
     memo.earlierKey = this.fillEarlierKeyBefore;
+    memo.rememberEarlier(
+      this.fillEarlierTiles,
+      this.fillEarlierX,
+      this.fillEarlierZ,
+      this.fillEarlierY,
+      this.fillEarlierState,
+      spansFrom,
+      this.fillEarlierSpanX,
+      this.fillEarlierSpanZ,
+      this.fillLifted,
+    );
     memo.reason = reason;
     memo.cause = cause;
     memo.lifted.clear();
@@ -12485,7 +12687,7 @@ export class Editor implements IEditor, IEditedWorld {
       const held = (this.fillHeld[this.fillSpans.length] ??= new HeldSupport(
         span.held.placeable,
       )).at(span.held.placeable, memo.x, memo.z, memo.yPlates * PLATE_LDU, memo.rot);
-      const replayed: FillLiftSpan = {
+      const replayed = (memo.replayed ??= {
         tile: memo.tile,
         liftedFrom,
         liftedTo: this.fillLifted.size,
@@ -12493,10 +12695,18 @@ export class Editor implements IEditor, IEditedWorld {
         refillTo: this.fillRefills.length,
         held,
         heldRot: memo.rot,
-      };
+      });
+      replayed.tile = memo.tile;
+      replayed.liftedFrom = liftedFrom;
+      replayed.liftedTo = this.fillLifted.size;
+      replayed.refillFrom = refillFrom;
+      replayed.refillTo = this.fillRefills.length;
+      replayed.held = held;
+      replayed.heldRot = memo.rot;
       this.fillSpans.push(replayed);
       this.fillSpanTiles.add(memo.tile);
       this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + memo.x + memo.z + 1) | 0;
+      this.noteFillEarlierSpan(replayed);
       this.indexFillSpan(replayed);
     }
     fill.settle(memo.tile, memo.yPlates, memo.state);
@@ -12578,6 +12788,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.fillSpans.push(span);
     this.fillSpanTiles.add(tile);
     this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + x + z + 1) | 0;
+    this.noteFillEarlierSpan(span);
     this.indexFillSpan(span);
     this.fillTool?.replacing(this.fillLifted.size);
     return true;
@@ -12602,7 +12813,7 @@ export class Editor implements IEditor, IEditedWorld {
     const z1 = Math.floor((box.maxZ + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
-        const spans = this.fillSpanChunks.get(fillChunkKey(cx, cz));
+        const spans = this.fillSpanChunks.get(cx, cz);
         if (!spans) continue;
         for (let s = 0; s < spans.length; s++) {
           const span = spans[s];
@@ -12622,19 +12833,13 @@ export class Editor implements IEditor, IEditedWorld {
     const z1 = Math.floor(box.maxZ / CHUNK_LDU);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
-        const key = fillChunkKey(cx, cz);
-        let spans = this.fillSpanChunks.get(key);
-        if (!spans) {
-          spans = [];
-          this.fillSpanChunks.set(key, spans);
-        }
-        spans.push(span);
+        this.fillSpanChunks.add(cx, cz, span);
       }
     }
   }
 
   private clearFillSpanChunks(): void {
-    for (const spans of this.fillSpanChunks.values()) spans.length = 0;
+    this.fillSpanChunks.clear();
   }
 
   private fillRefillsFit(fill: FillTool, span: FillLiftSpan, placeable: Placeable): boolean {
@@ -12652,7 +12857,7 @@ export class Editor implements IEditor, IEditedWorld {
       const z1 = Math.floor((box.maxZ + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
       for (let cx = x0; cx <= x1; cx++) {
         for (let cz = z0; cz <= z1; cz++) {
-          const spans = this.fillSpanChunks.get(fillChunkKey(cx, cz));
+          const spans = this.fillSpanChunks.get(cx, cz);
           if (!spans) continue;
           for (let s = 0; s < spans.length; s++) {
             const other = spans[s];

@@ -218,6 +218,10 @@ export class FillTool {
     return (this.stateAt[tile] ?? FREE_TILE) === FREE_TILE;
   }
 
+  stateCodeAt(tile: number): number {
+    return this.stateAt[tile] ?? FREE_TILE;
+  }
+
   begin(
     footprint: FillFootprint,
     rot: number,

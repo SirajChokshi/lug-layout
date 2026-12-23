@@ -29447,6 +29447,60 @@ it.each([
   240_000,
 );
 
+it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const x of [0, 640]) await place(BASEPLATE, x, 640);
+  await place(BASEPLATE, 10240, -11520);
+  const brick = await importUserFile(
+    editor,
+    "my-seam-brick.ldr",
+    userRoadFile("my-seam-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+  );
+  await place(brick, 320, 800);
+  const road = await importUserFile(
+    editor,
+    "my-road-row.ldr",
+    userRoadFile("my-road-row.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await chosen(editor, road);
+  editor.rotate(0);
+  for (let z = -11520; z <= 640; z += 640) {
+    for (let x = 640; x <= 10880; x += 640) {
+      if ((x === 640 && z === 640) || (x === 10240 && z === -11520)) continue;
+      await place(road, x, z);
+    }
+  }
+  await chosen(editor, road);
+  const preview = (from: readonly [number, number], to: readonly [number, number]) => {
+    backend.aim(from[0], from[1]);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(to[0], to[1]);
+    editor.pointerMove(0, 0);
+    editor.dragMove(0, 0);
+    return editor.snapshot().fillDraft;
+  };
+  const far = preview([10880, -11520], [640, 640]);
+  const near = preview([0, 640], [640, 640]);
+  editor.dragEnd(0, 0, 0);
+  const last = editor.snapshot().lastFill;
+
+  expect({
+    far: far?.refused,
+    near: near?.refused,
+    placed: last?.placed,
+    refused: last?.refused,
+    reason: last?.reason,
+  }).toEqual({
+    far: 0,
+    near: 1,
+    placed: 1,
+    refused: 1,
+    reason: expect.stringContaining("my-seam-brick would be left without support"),
+  });
+}, 240_000);
+
 type FillRiderTable = {
   readonly editor: IEditor;
   readonly backend: AimedBackend;
