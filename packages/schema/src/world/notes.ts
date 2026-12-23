@@ -148,7 +148,7 @@ export const LegendNoteV2 = v.strictObject(
   },
   strictMessage,
 );
-type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
+export type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
 
 export const NoteRecordV2 = v.variant(
   "kind",

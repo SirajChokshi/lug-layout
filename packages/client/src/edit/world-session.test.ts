@@ -3110,6 +3110,58 @@ describe("camera saving", () => {
     });
   });
 
+  it("saves a world opened and moved in the 2D plan with the 3D angle and height it was stored with", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    let now = 0;
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 10; i++) {
+        now += 100;
+        camera.frame(now);
+        session.pollCamera();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+    };
+    camera.setMode("plan");
+    await settle();
+    const stored = { targetX: 640, targetY: 96, targetZ: 640, distance: 2600, yaw: 1, pitch: 0.75 };
+    const other = repository.seed({
+      name: "Other",
+      bundleVersion: "test",
+      view: stored,
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    });
+    expect(await session.openWorld(other.id)).toBe(true);
+    await settle();
+    const before = repository.savedViews.length;
+    camera.zoomBy(1.5);
+    await settle();
+    const saved = repository.savedViews.at(-1);
+
+    expect({
+      mode: camera.snapshot().mode,
+      saved: repository.savedViews.length > before,
+      yaw: saved?.yaw,
+      pitch: saved?.pitch,
+      targetY: saved?.targetY,
+    }).toEqual({
+      mode: "plan",
+      saved: true,
+      yaw: stored.yaw,
+      pitch: stored.pitch,
+      targetY: stored.targetY,
+    });
+  });
+
   it("never saves a camera the pointer still holds, though a frame takes longer than the 500 ms save delay, and saves it 500 ms after it's let go", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const container = new Container();

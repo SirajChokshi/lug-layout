@@ -2082,7 +2082,7 @@ export function PlanPanel({
       ) : (
         <>
           <p className="plan-stage-note">
-            The slate under the layout is a display stage, not a planned table. Table under layout
+            The ground under the layout is a display stage, not a planned table. Table under layout
             or Draw a table plans real ones, and they stand on the stage.
           </p>
           <PlanEdits readOnly={readOnly}>
