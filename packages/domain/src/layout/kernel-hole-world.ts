@@ -266,6 +266,33 @@ export class KernelHoleWorld implements IHoleWorld {
     return this.pinsHeld;
   }
 
+  tip(model: FaceColumns, onto: number, at: Float64Array): number | null {
+    const box = this.boxOf(model);
+    if (!this.active || this.withheld.size > 0 || !this.placed.has(onto) || box === null) {
+      return null;
+    }
+    const reach =
+      Math.max(
+        Math.abs(box.min[0]),
+        Math.abs(box.min[1]),
+        Math.abs(box.min[2]),
+        Math.abs(box.max[0]),
+        Math.abs(box.max[1]),
+        Math.abs(box.max[2]),
+      ) + COMPILER_WIRE.units.nearMarginSixteenths;
+    const near = this.near;
+    for (let k = 0; k < 3; k++) {
+      const centre = Math.round((at[k] ?? 0) * SIXTEENTHS_PER_LDU);
+      near.min[k] = centre - reach;
+      near.max[k] = centre + reach;
+    }
+    this.flush(near);
+    const part = this.keyOf(model);
+    if (part === null) return null;
+    const tip = this.kernel.tipHeld(part, onto, near);
+    return tip === "unknown-part" || tip === null ? null : tip;
+  }
+
   proposals(model: FaceColumns, pose: LatticePose): KernelProposals | null {
     const box = this.boxOf(model);
     if (!this.active || box === null) return null;

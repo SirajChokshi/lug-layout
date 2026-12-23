@@ -26,8 +26,16 @@ export {
   type RoadTurns,
   type RoadWorld,
   liftVerdictOf,
+  type StreetSide,
 } from "./kernel-roads.ts";
-export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
+export {
+  SLOT_LIVE,
+  World,
+  groupAt,
+  ownerAt,
+  type PlacementHandle,
+  type PlacementLabels,
+} from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
@@ -274,13 +282,15 @@ export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-end
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
-  freeTableName,
   lowestFreePlanName,
   lowestFreeTableNumber,
+  numberedByName,
   placedTableCounts,
   retypedRegion,
   tableName,
   tableNeeds,
+  rememberTableEdit,
+  survivingTables,
   tableTypeRect,
   tableTypeSize,
   turnedTable,
@@ -698,6 +708,7 @@ export {
   SOLVER_FAMILIES,
   TRACK_FAMILY,
   type SolverFamily,
+  KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,

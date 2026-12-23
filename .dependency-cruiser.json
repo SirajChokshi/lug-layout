@@ -348,6 +348,17 @@
       }
     },
     {
+      "name": "strip-only-uses-only-node-built-ins",
+      "severity": "error",
+      "from": {
+        "path": "^tools/strip-only/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": "^tools/strip-only/"
+      }
+    },
+    {
       "name": "oxlint-plugin-uses-only-node-and-oxlint",
       "severity": "error",
       "from": {

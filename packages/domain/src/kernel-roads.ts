@@ -8,6 +8,7 @@ import {
   ROAD_REPORT_HEADER_WORDS,
   ROAD_SEGMENT_WORDS,
   ROAD_SNAP_WORDS,
+  ROAD_STREET_SIDE_WORDS,
   type KernelPose,
   type LayoutKernel,
   type RoadCellVolumes,
@@ -23,6 +24,17 @@ import type {
 
 export { LIVE_ROAD_VIEW };
 export type { RoadCellVolumes };
+
+export interface StreetSide {
+  readonly side: RoadSide;
+  readonly outwardX: number;
+  readonly outwardZ: number;
+  readonly line: number;
+  readonly from: number;
+  readonly to: number;
+  readonly topLdu: number;
+  readonly cells: number;
+}
 
 export interface RoadFitCounts {
   metCells: number;
@@ -107,6 +119,10 @@ export interface RoadTurns {
 export type LiftVerdict = "apart" | "covered" | "exposed";
 
 const SIDES: ReadonlyArray<RoadSide> = ["minX", "maxX", "minZ", "maxZ"];
+const SIDE_OUTWARD_X: ReadonlyArray<number> = [-1, 1, 0, 0];
+const SIDE_OUTWARD_Z: ReadonlyArray<number> = [0, 0, -1, 1];
+const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
+const streetSidesOf = new WeakMap<RoadSurface, ReadonlyArray<StreetSide>>();
 const STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const VERDICTS: ReadonlyArray<LiftVerdict> = ["apart", "covered", "exposed"];
 const FIRST_KEY = 1;
@@ -254,6 +270,31 @@ export class KernelRoadWorld implements RoadWorld {
     roads.surfaces.set(surface, key);
     roads.surfaceDrops.register(surface, key);
     return key;
+  }
+
+  streetSides(surface: RoadSurface): ReadonlyArray<StreetSide> {
+    const known = streetSidesOf.get(surface);
+    if (known !== undefined) return known;
+    const count = this.kernel.roadsStreetSides(this.surfaceKey(surface));
+    const words = this.kernel.outSignedWords();
+    const start = this.kernel.outAt();
+    const sides: StreetSide[] = [];
+    for (let at = start; at < start + count; at += ROAD_STREET_SIDE_WORDS) {
+      const code = words[at] ?? 0;
+      sides.push({
+        side: SIDES[code] ?? "minX",
+        outwardX: SIDE_OUTWARD_X[code] ?? 0,
+        outwardZ: SIDE_OUTWARD_Z[code] ?? 0,
+        line: words[at + 1] ?? 0,
+        from: words[at + 2] ?? 0,
+        to: words[at + 3] ?? 0,
+        topLdu: (words[at + 4] ?? 0) / SIXTEENTHS_PER_LDU,
+        cells: words[at + 5] ?? 0,
+      });
+    }
+    const found = sides.length > 0 ? sides : NO_STREET_SIDES;
+    streetSidesOf.set(surface, found);
+    return found;
   }
 
   cellsKey(volumes: RoadCellVolumes): number {

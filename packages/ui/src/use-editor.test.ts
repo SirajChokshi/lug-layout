@@ -2,6 +2,7 @@ import {
   EDITOR,
   mainThreadModules,
   type EditorSnapshot,
+  type GestureView,
   type HoverView,
   type IEditor,
   type RoadSnapView,
@@ -10,7 +11,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
-import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
+import { useChromeSnapshot, useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 
 afterEach(cleanup);
 
@@ -26,6 +27,8 @@ const HOVER: HoverView = {
   placement: null,
   plan: [],
   pastStage: false,
+  streetFacing: null,
+  turnOnR: false,
 };
 
 const SNAP: RoadSnapView = {
@@ -37,6 +40,10 @@ const SNAP: RoadSnapView = {
   overlappingCells: 0,
   partners: [],
 };
+
+function boxOf(models: number): GestureView {
+  return { kind: "box", rule: "inside", models, pieces: 0, trains: 0 };
+}
 
 class SnapshotFeed implements Pick<IEditor, "subscribe" | "snapshot"> {
   private readonly listeners = new Set<() => void>();
@@ -94,4 +101,51 @@ it("keeps the shell on its snapshot while only the pointer moves, and takes ever
 
   act(() => feed.publish({ ...pointed, placements: first.placements + 1 }));
   expect(shown.at(-1)?.placements).toBe(first.placements + 1);
+});
+
+it("keeps the shell on its snapshot while a drag goes on, and takes the drag's start and end", () => {
+  const first = startingSnapshot();
+  const feed = new SnapshotFeed(first);
+  const shown: ShellSnapshot[] = [];
+  function Shell() {
+    shown.push(useShellSnapshot(feed));
+    return null;
+  }
+  render(createElement(Shell));
+
+  const started = { ...first, gesture: boxOf(0) };
+  act(() => feed.publish(started));
+  expect(shown.at(-1)?.gesture?.kind).toBe("box");
+
+  act(() => feed.publish({ ...started, gesture: boxOf(3) }));
+  act(() => feed.publish({ ...started, gesture: boxOf(5) }));
+  expect(shown.at(-1)).toBe(started);
+
+  act(() => feed.publish({ ...started, gesture: null }));
+  expect(shown.at(-1)?.gesture).toBeNull();
+});
+
+it("keeps the toolbar and selection panel on their snapshot while only the pointer moves, and takes a table coming under or leaving the pointer", () => {
+  const first = startingSnapshot();
+  const feed = new SnapshotFeed(first);
+  const shown: EditorSnapshot[] = [];
+  function Chrome() {
+    shown.push(useChromeSnapshot(feed));
+    return null;
+  }
+  render(createElement(Chrome));
+
+  act(() => feed.publish({ ...first, hover: HOVER, hoverPick: "a model" }));
+  act(() => feed.publish({ ...first, hover: { ...HOVER, x: 60 }, snap: SNAP }));
+  expect(shown.at(-1)).toBe(first);
+
+  const overTable = { ...first, hover: HOVER, hoveredTable: "a table" };
+  act(() => feed.publish(overTable));
+  expect(shown.at(-1)?.hoveredTable).toBe("a table");
+
+  act(() => feed.publish({ ...overTable, hoveredTable: "another table" }));
+  expect(shown.at(-1)).toBe(overTable);
+
+  act(() => feed.publish({ ...overTable, hoveredTable: null }));
+  expect(shown.at(-1)?.hoveredTable).toBeNull();
 });

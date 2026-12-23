@@ -7,6 +7,7 @@
     "e2e:library-bake": "playwright test --config playwright.library-bake.config.ts",
     "measure-startup": "node src/measure-startup.ts",
     "measure-layout": "node src/measure-layout.ts",
+    "measure-library-pick": "node src/measure-library-pick.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "library-bake-parity": "node --experimental-transform-types --no-warnings src/library-bake-parity.ts",

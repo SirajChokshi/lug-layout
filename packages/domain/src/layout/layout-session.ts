@@ -823,6 +823,14 @@ export class LayoutSession {
         this.proposals(this.holes.proposals(model, cursor.pose(this.at)));
         return;
       }
+      case LAYOUT_ASK.holeTip: {
+        const model = this.model(cursor.next());
+        const onto = cursor.next();
+        const at = Float64Array.of(cursor.next(), cursor.next(), cursor.next());
+        const tip = this.holes.tip(model, onto, at);
+        words.push(tip ?? -1);
+        return;
+      }
       case LAYOUT_ASK.trackEndCount: {
         const model = this.model(cursor.next());
         words.push(search.trackCountAt(model, cursor.pose(this.at)));

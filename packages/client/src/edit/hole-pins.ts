@@ -71,12 +71,18 @@ export type PinRef =
   | { readonly kind: "pending" }
   | { readonly kind: "refused" };
 
+const ORIENTATIONS = 24;
+const UPRIGHT = Array.from(
+  { length: ORIENTATIONS },
+  (_, index) => orientationOfIndex(index).yImage === 2,
+);
 const PENDING: PinRef = { kind: "pending" };
 const REFUSED: PinRef = { kind: "refused" };
 const NO_PAIRS: ReadonlyArray<HolePair> = [];
 
 export interface IHolePins {
   start(): Promise<boolean>;
+  tip(model: ModelConnectors, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
@@ -219,6 +225,19 @@ export class HolePins implements IHolePins {
 
   startingFor(technic: TechnicSet): boolean {
     return (this.loadingModule || this.measuringPool) && hasTechnicHole(technic);
+  }
+
+  tip(model: ModelConnectors, onto: number, at: Float64Array): number | null {
+    if (!this.open) return null;
+    const words = this.link.request();
+    words.push(this.link.modelId(model));
+    words.push(onto);
+    words.push(at[0] ?? 0);
+    words.push(at[1] ?? 0);
+    words.push(at[2] ?? 0);
+    const tip = this.link.ask(LAYOUT_ASK.holeTip).next();
+    if (tip < 0) return null;
+    return UPRIGHT[tip] === true ? null : tip;
   }
 
   pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair> {
