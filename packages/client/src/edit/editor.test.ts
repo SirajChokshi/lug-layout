@@ -22916,6 +22916,91 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   });
 }, 120_000);
 
+async function pastedBesideHoles(grouped: boolean) {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  if (grouped) editor.groupSelection(0);
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(660, 600);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(
+    async () => {
+      await frame();
+      editor.pointerMove(0, 0);
+      expect(shownHint(editor.snapshot()).detail ?? "").toMatch(/Adds \d+ × .+ to join /u);
+    },
+    { timeout: 30_000 },
+  );
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const { refs, placements } = editor.dump();
+  const placed = placements.refId.map((ref, i) => ({
+    item: refs[ref] ?? "",
+    x: placements.x[i] ?? 0,
+    z: placements.z[i] ?? 0,
+    group: placements.group[i] ?? null,
+  }));
+  const pins = placed.filter(({ item }) => item !== module && item !== grip);
+  const pasted = placed.filter(
+    ({ item, x, z }) =>
+      (item === module || item === grip) && !PLACED_BEFORE_THE_PASTE.has(`${x},${z}`),
+  );
+  const source = placed.find(({ item, x }) => item === module && x === 2000);
+  const pastedGrip = pasted.find(({ item }) => item === grip);
+  if (pastedGrip) selectAt(editor, backend, pastedGrip.x, pastedGrip.z);
+  return {
+    pins: pins.length,
+    pinGroups: [...new Set(pins.map(({ group }) => group))],
+    pastedGroups: [...new Set(pasted.map(({ group }) => group))],
+    sourceGroup: source?.group ?? null,
+    selectedWithThePastedGrip: selectedItems(editor).length,
+  };
+}
+
+const PLACED_BEFORE_THE_PASTE = new Set(["0,0", "2000,0", "2000,600"]);
+
+it("pastes a copy of my own grouped module and grip beside a placed module whose empty Technic holes line up, puts the pins it seats in the pasted copy of the group so selecting the paste takes them, and leaves a loose copy's pins loose", async () => {
+  const grouped = await pastedBesideHoles(true);
+  const loose = await pastedBesideHoles(false);
+  const [pastedGroup] = grouped.pastedGroups;
+
+  expect({ grouped, loose }).toEqual({
+    grouped: {
+      pins: grouped.pins,
+      pinGroups: [pastedGroup],
+      pastedGroups: [expect.any(Number)],
+      sourceGroup: expect.any(Number),
+      selectedWithThePastedGrip: 2 + grouped.pins,
+    },
+    loose: {
+      pins: grouped.pins,
+      pinGroups: [null],
+      pastedGroups: [null],
+      sourceGroup: null,
+      selectedWithThePastedGrip: 1,
+    },
+  });
+  expect(grouped.sourceGroup).not.toBe(pastedGroup);
+  expect(grouped.pins).toBeGreaterThan(0);
+}, 240_000);
+
 async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
   const library = await container.get(LIBRARY_PART_CATALOG).load();
   if (!library) throw new Error("the bundle ships no library parts file");

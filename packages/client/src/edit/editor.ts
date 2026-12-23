@@ -16667,7 +16667,9 @@ export class Editor implements IEditor, IEditedWorld {
       to: {
         ...pin,
         layer: edit.models[0]?.pose.layer ?? this.layers.activeLayer(),
-        group: grouping.groupOf(edit.models[0]?.pose.group ?? null),
+        group: grouping.groupOf(
+          pinFrame === null ? null : (edit.models[pinFrame]?.pose.group ?? null),
+        ),
       },
     }));
     const requests = [...lifts, ...moves, ...pinned, ...(placement.refill ?? NO_REFILL_REQUESTS)];
