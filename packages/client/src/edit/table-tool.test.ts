@@ -1,4 +1,4 @@
-import { mmRectInWorld, type LduRect } from "@brr/domain";
+import { mmRectInWorld, tableTypeRect, type LduRect } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
@@ -233,7 +233,7 @@ it("draws aisles while armed: one behind the tables flush to their back edge, a 
   });
 });
 
-it("at the corner two tables share, picks the table the pointer is inside and names it, stops either table's corner drag flush at the other instead of growing over it, and stops a table drawn across them flush at their edge", () => {
+it("at the corner two tables share, moves both tables' edges there together from either side so they stay flush, and stops a table drawn across them flush at their edge", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const plans = container.get(PLAN_SERVICE);
@@ -262,7 +262,7 @@ it("at the corner two tables share, picks the table the pointer is inside and na
     onTheSharedCorner: pressAt(WIDE, DEEP),
   };
   const upperCorner = drag([WIDE - 1, DEEP - 1], [WIDE + GROW, DEEP + GROW]);
-  const lowerCorner = drag([WIDE - 1, DEEP + 1], [WIDE + GROW, DEEP - GROW]);
+  const lowerCorner = drag([WIDE + GROW - 1, DEEP + GROW + 1], [WIDE + GROW - 1, DEEP + 1]);
   const drawnAcross = drag([-2 * GROW, DEEP / 2], [WIDE / 2, DEEP]);
 
   expect({ presses, upperCorner, lowerCorner, drawnAcross }).toEqual({
@@ -272,11 +272,14 @@ it("at the corner two tables share, picks the table the pointer is inside and na
       onTheSharedCorner: ["resize-xz", 1],
     },
     upperCorner: {
-      stoppedAt: 2,
-      tables: [{ minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP }, table(0, DEEP)],
+      stoppedAt: null,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP + GROW },
+        { minX: 0, minZ: DEEP + GROW, maxX: WIDE + GROW, maxZ: 2 * DEEP },
+      ],
     },
     lowerCorner: {
-      stoppedAt: 1,
+      stoppedAt: null,
       tables: [
         { minX: 0, minZ: 0, maxX: WIDE + GROW, maxZ: DEEP },
         { minX: 0, minZ: DEEP, maxX: WIDE + GROW, maxZ: 2 * DEEP },
@@ -359,6 +362,200 @@ it("holds a corner drag's edge that would push deeper into a table it already ov
   }).toEqual({
     stoppedAt: 2,
     first: { minX: 0, minZ: 0, maxX: SIDE, maxZ: SIDE / 2 },
+  });
+});
+
+function layoutOf(rects: ReadonlyArray<LduRect>) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  for (const rect of rects) plans.drawTable(rect);
+  const tool = new TableTool(plans, 0);
+  return (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    const tables = plans
+      .regionView(plans.activePlanId() ?? "")
+      .tables.map(({ surface }) => surface);
+    return { stoppedAt, tables };
+  };
+}
+
+it("moves the seams of a block of tables together from any corner they share, also where a corner ends on a long table's edge, along the whole row or column that seam runs, stops a seam one guide step short of a table's far edge, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const plans = container.get(PLAN_SERVICE);
+  const surfaces = () =>
+    plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);
+  const tool = new TableTool(plans, 0);
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, CLEAR);
+    tool.begin(...from, CLEAR);
+    tool.move(...to);
+    const stoppedAt = tool.stoppedAt;
+    tool.end();
+    return { stoppedAt, tables: surfaces() };
+  };
+  const STEP = 8 * STUD_LDU;
+  for (let row = 0; row < 2; row++) {
+    for (let column = 0; column < 3; column++) plans.drawTable(table(column * WIDE, row * DEEP));
+  }
+  const edits: number[] = [];
+  plans.onEdit(() => edits.push(edits.length));
+
+  const inside = drag([WIDE - 1, DEEP - 1], [WIDE + STEP - 1, DEEP + STEP - 1]);
+  const editsAfterInside = edits.length;
+  const seamZ = DEEP + STEP;
+  const block = [
+    { minX: 0, minZ: 0, maxX: WIDE + STEP, maxZ: seamZ },
+    { minX: WIDE + STEP, minZ: 0, maxX: 2 * WIDE, maxZ: seamZ },
+    { minX: 2 * WIDE, minZ: 0, maxX: 3 * WIDE, maxZ: seamZ },
+    { minX: 0, minZ: seamZ, maxX: WIDE + STEP, maxZ: 2 * DEEP },
+    { minX: WIDE + STEP, minZ: seamZ, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+    { minX: 2 * WIDE, minZ: seamZ, maxX: 3 * WIDE, maxZ: 2 * DEEP },
+  ];
+
+  const outsider = {
+    minX: 3 * WIDE + STEP / 2,
+    minZ: seamZ + STEP,
+    maxX: 4 * WIDE,
+    maxZ: 2 * DEEP,
+  };
+  plans.drawTable(outsider);
+  const outerCorner = drag([3 * WIDE - 1, seamZ - 1], [3 * WIDE + 2 * STEP - 1, seamZ - 1]);
+
+  const added = plans.addTableType(CLUB_TABLE);
+  if (!added.ok) throw new Error("the club table type was refused");
+  plans.drawTable(tableTypeRect({ ...CLUB_TABLE, id: added.value }, 0, 0, 2 * DEEP), added.value);
+  const withLibrary = surfaces();
+  const atLibrary = drag([1, 2 * DEEP - 1], [1, 2 * DEEP + STEP - 1]);
+
+  const pastFarEdge = layoutOf([table(0, 0), table(WIDE, 0), table(0, DEEP), table(WIDE, DEEP)])(
+    [WIDE - 1, DEEP - 1],
+    [3 * WIDE - 1, DEEP - 1],
+  );
+  const junction = layoutOf([
+    { minX: 0, minZ: 0, maxX: WIDE, maxZ: 2 * DEEP },
+    table(WIDE, 0),
+    table(WIDE, DEEP),
+  ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1 + STEP]);
+
+  const OFF = 2 * STUD_LDU;
+  const snappedBeside = layoutOf([
+    { minX: 0, minZ: 0, maxX: WIDE + STEP + OFF, maxZ: DEEP },
+    table(0, DEEP),
+    { minX: WIDE, minZ: DEEP, maxX: WIDE + 3 * STEP, maxZ: 2 * DEEP },
+  ])([WIDE - 1, DEEP + 1], [WIDE - 1 + STEP, DEEP + 1]);
+  const released = layoutOf([
+    table(0, 0),
+    table(WIDE, 0),
+    { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+    {
+      minX: WIDE + STUD_LDU,
+      minZ: DEEP + 3 * STUD_LDU,
+      maxX: 2 * WIDE,
+      maxZ: DEEP + 6 * STUD_LDU,
+    },
+    { minX: WIDE / 4, minZ: DEEP + STUD_LDU, maxX: WIDE / 2, maxZ: DEEP + 4 * STUD_LDU },
+  ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1 + STEP]);
+
+  const NARROW = 5 * STUD_LDU;
+  const narrowPair = [
+    table(0, 0),
+    { minX: WIDE, minZ: 0, maxX: WIDE + NARROW, maxZ: DEEP },
+    table(0, DEEP),
+    { minX: WIDE, minZ: DEEP, maxX: WIDE + NARROW, maxZ: 2 * DEEP },
+  ];
+  const narrowAlong = layoutOf(narrowPair)([WIDE - 1, DEEP - 1], [WIDE - 1, DEEP - 1 + STEP]);
+  const farBeside = layoutOf([
+    table(0, 0),
+    table(WIDE, 0),
+    { minX: 0, minZ: DEEP, maxX: 2 * WIDE, maxZ: 4 * DEEP },
+    {
+      minX: WIDE + STEP + OFF,
+      minZ: 3 * DEEP,
+      maxX: 2 * WIDE,
+      maxZ: 4 * DEEP,
+    },
+  ])([WIDE - 1, DEEP - 1], [WIDE - 1 + STEP, DEEP - 1]);
+  const overlapping = [
+    table(0, 0),
+    table(WIDE, 0),
+    { minX: WIDE, minZ: 16 * STUD_LDU, maxX: 80 * STUD_LDU, maxZ: 40 * STUD_LDU },
+  ];
+  const heldOverlap = layoutOf(overlapping)([WIDE - 1, DEEP - 1], [WIDE - 1 - STEP, DEEP - 1]);
+  const besideOwnCorner = { minX: WIDE / 2, minZ: DEEP, maxX: WIDE - OFF, maxZ: 2 * DEEP };
+  const ownCorner = layoutOf([table(0, 0), besideOwnCorner])(
+    [WIDE - 1, DEEP - 1],
+    [WIDE - 1 + STEP, DEEP - 1],
+  );
+
+  expect({
+    inside,
+    editsAfterInside,
+    outerCorner,
+    atLibrary,
+    pastFarEdge,
+    junction,
+    snappedBeside,
+    released: {
+      x: released.tables[0]?.maxX,
+      z: released.tables[0]?.maxZ,
+    },
+    narrowAlong: {
+      x: narrowAlong.tables[0]?.maxX,
+      z: narrowAlong.tables[0]?.maxZ,
+    },
+    farBeside: farBeside.tables[0]?.maxX,
+    heldOverlap,
+    ownCorner,
+  }).toEqual({
+    inside: { stoppedAt: null, tables: block },
+    editsAfterInside: 1,
+    outerCorner: {
+      stoppedAt: 7,
+      tables: [
+        ...block.map((rect, index) => (index % 3 === 2 ? { ...rect, maxX: outsider.minX } : rect)),
+        outsider,
+      ],
+    },
+    atLibrary: { stoppedAt: 8, tables: withLibrary },
+    pastFarEdge: {
+      stoppedAt: 2,
+      tables: [
+        { minX: 0, minZ: 0, maxX: 2 * WIDE - STEP, maxZ: DEEP },
+        { minX: 2 * WIDE - STEP, minZ: 0, maxX: 2 * WIDE, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: 2 * WIDE - STEP, maxZ: 2 * DEEP },
+        { minX: 2 * WIDE - STEP, minZ: DEEP, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+      ],
+    },
+    junction: {
+      stoppedAt: null,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + STEP, maxZ: 2 * DEEP },
+        { minX: WIDE + STEP, minZ: 0, maxX: 2 * WIDE, maxZ: DEEP + STEP },
+        { minX: WIDE + STEP, minZ: DEEP + STEP, maxX: 2 * WIDE, maxZ: 2 * DEEP },
+      ],
+    },
+    snappedBeside: {
+      stoppedAt: null,
+      tables: [
+        { minX: 0, minZ: 0, maxX: WIDE + STEP + OFF, maxZ: DEEP },
+        { minX: 0, minZ: DEEP, maxX: WIDE + STEP + OFF, maxZ: 2 * DEEP },
+        { minX: WIDE + STEP + OFF, minZ: DEEP, maxX: WIDE + 3 * STEP, maxZ: 2 * DEEP },
+      ],
+    },
+    released: { x: WIDE + STEP, z: DEEP + STUD_LDU },
+    narrowAlong: { x: WIDE, z: DEEP + STEP },
+    farBeside: WIDE + STEP,
+    heldOverlap: { stoppedAt: 3, tables: overlapping },
+    ownCorner: {
+      stoppedAt: null,
+      tables: [{ ...table(0, 0), maxX: WIDE + STEP }, besideOwnCorner],
+    },
   });
 });
 

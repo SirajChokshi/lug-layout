@@ -21,6 +21,24 @@ export const StarterShelfV1 = v.strictObject({
 });
 export type StarterShelfV1 = v.InferOutput<typeof StarterShelfV1>;
 
+export const STARTER_PICTURES_DIRECTORY = "pictures";
+export const STARTER_PICTURES_FILE = `${STARTER_PICTURES_DIRECTORY}/pictures.json`;
+
+export const StarterPictureV1 = v.strictObject({
+  source: v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u, "must be a SHA-256 in hex")),
+});
+export type StarterPictureV1 = v.InferOutput<typeof StarterPictureV1>;
+
+export const StarterPicturesV1 = v.record(
+  v.pipe(v.string(), v.regex(WORLD_DIRECTORY, "must be a kebab-case directory name")),
+  StarterPictureV1,
+);
+export type StarterPicturesV1 = v.InferOutput<typeof StarterPicturesV1>;
+
 export function starterFilePath(world: string, file: string): string {
   return `${world}/${file}`;
+}
+
+export function starterPicturePath(world: string): string {
+  return `${STARTER_PICTURES_DIRECTORY}/${world}.webp`;
 }

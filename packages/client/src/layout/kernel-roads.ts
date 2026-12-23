@@ -1,16 +1,23 @@
+import type { PartShapeAsset } from "@brr/catalog";
 import {
   KernelRoadWorld,
   LIVE_ROAD_VIEW,
   type LayoutKernel,
+  type PartInstances,
   type LiftVerdict,
   type RoadFitCounts,
   type RoadHeight,
   type RoadMeetingRows,
   type RoadCellVolumes,
   type RoadPlacement,
+  type RefillTiles,
   type RoadSnaps,
   type RoadSurface,
+  type StreetSide,
 } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
+import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import type { TurnDirection } from "../edit/turn.ts";
@@ -190,7 +197,33 @@ export class LiftVerdicts {
   verdict(footprint: number, step: number): LiftVerdict {
     return KernelRoadWorld.verdictOf(this.codes[step * this.footprintCount + footprint] ?? 0);
   }
+
+  refill(
+    held: RoadCellVolumes,
+    x: number,
+    z: number,
+    rot: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    into: RefillTiles,
+  ): number {
+    const pose = this.pose;
+    pose.x = x;
+    pose.z = z;
+    pose.rot = rot;
+    return this.worldOf().refill(
+      held,
+      pose,
+      this.footprints,
+      this.footprintCount,
+      plates,
+      this.steps,
+      this.stepCount,
+      into,
+    );
+  }
 }
+
+const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
 
 export class KernelRoads implements TopsListener {
   private world: KernelRoadWorld | null = null;
@@ -209,6 +242,10 @@ export class KernelRoads implements TopsListener {
     this.bodies = new WeakMap();
     this.cleared();
     for (const model of placed) this.placed(model);
+  }
+
+  streetSides(road: RoadSurface | null): ReadonlyArray<StreetSide> {
+    return road === null ? NO_STREET_SIDES : this.worldOf().streetSides(road);
   }
 
   modelOf(id: number): PlacedModel | undefined {
@@ -246,6 +283,124 @@ export class KernelRoads implements TopsListener {
     this.bodies.set(placeable, key);
     return key;
   }
+}
+
+export interface SurfaceGrid {
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly width: number;
+  readonly depth: number;
+}
+
+const GRID_FLOATS = 4;
+const INSTANCE_FLOATS = INSTANCE_MATRIX_FLOATS + 5;
+const HEADER_WORDS = 2;
+const PART_WORDS = 7;
+const BOX_MAX_Y = 4;
+const BOX_Y = 1;
+const CELL_NONE = 0;
+const CELL_FLAT = 1;
+const CELL_POCKET = 2;
+
+const PART_BOX_FLOATS = 5;
+
+export type RoadSurfaces = Pick<LayoutKernel, "roadsParts">;
+
+function cellCode(code: string | undefined): number {
+  if (code === "f") return CELL_FLAT;
+  if (code === "p") return CELL_POCKET;
+  return CELL_NONE;
+}
+
+export function roadSurfaceOf(
+  roads: RoadSurfaces,
+  instances: PartInstances,
+  partBoxes: Float32Array,
+  grid: SurfaceGrid,
+  parts: ReadonlyArray<PartShapeAsset>,
+): ReturnType<LayoutKernel["roadsParts"]> {
+  const count = instances.count;
+  const staged = new Map<number, number>();
+  const used: Array<PartShapeAsset | undefined> = [];
+  const indices = new Uint32Array(count);
+  for (let i = 0; i < count; i++) {
+    const index = instances.partIndex[i] ?? 0;
+    let at = staged.get(index);
+    if (at === undefined) {
+      at = used.length;
+      used.push(parts[index]);
+      staged.set(index, at);
+    }
+    indices[i] = at;
+  }
+  let floatCount = GRID_FLOATS + count * INSTANCE_FLOATS;
+  let wordCount = HEADER_WORDS + count + used.length * PART_WORDS;
+  for (const part of used) {
+    floatCount += PART_BOX_FLOATS;
+    if (!part) continue;
+    floatCount += (part.studMatrices.length / INSTANCE_MATRIX_FLOATS) * INSTANCE_MATRIX_FLOATS;
+    const surface = part.topSurface;
+    if (surface) wordCount += surface.size[0] * surface.size[1];
+  }
+  const minX = grid.cellX0 * STUD_LDU;
+  const minZ = grid.cellZ0 * STUD_LDU;
+  const floats = new Float64Array(floatCount);
+  const words = new Uint32Array(wordCount);
+  floats.set([minX, minZ, grid.width, grid.depth]);
+  words[0] = count;
+  words[1] = used.length;
+  words.set(indices, HEADER_WORDS);
+  for (let i = 0; i < count; i++) {
+    const f = GRID_FLOATS + i * INSTANCE_FLOATS;
+    for (let k = 0; k < INSTANCE_MATRIX_FLOATS; k++)
+      floats[f + k] = instances.matrices[i * INSTANCE_MATRIX_FLOATS + k] ?? 0;
+    const b = i * BOX_FLOATS;
+    const box = f + INSTANCE_MATRIX_FLOATS;
+    floats[box] = partBoxes[b] ?? 0;
+    floats[box + 1] = partBoxes[b + 2] ?? 0;
+    floats[box + 2] = partBoxes[b + 3] ?? 0;
+    floats[box + 3] = partBoxes[b + 5] ?? 0;
+    floats[box + 4] = partBoxes[BOX_MAX_Y + b] ?? 0;
+  }
+  let f = GRID_FLOATS + count * INSTANCE_FLOATS;
+  let code = HEADER_WORDS + count + used.length * PART_WORDS;
+  for (let p = 0; p < used.length; p++) {
+    const part = used[p];
+    const w = HEADER_WORDS + count + p * PART_WORDS;
+    if (!part) {
+      f += PART_BOX_FLOATS;
+      continue;
+    }
+    const surface = part.topSurface;
+    if (surface) {
+      const [columns, rows] = surface.size;
+      words[w] = 1;
+      words[w + 1] = surface.top;
+      words[w + 2] = surface.origin[0];
+      words[w + 3] = surface.origin[1];
+      words[w + 4] = columns;
+      words[w + 5] = rows;
+      for (let row = 0; row < rows; row++) {
+        const line = surface.cells[row];
+        for (let column = 0; column < columns; column++) words[code++] = cellCode(line?.[column]);
+      }
+    }
+    const studs = part.studMatrices;
+    words[w + 6] = studs.length / INSTANCE_MATRIX_FLOATS;
+    for (let k = 0; k < studs.length; k++) floats[f + k] = studs[k] ?? 0;
+    f += studs.length;
+    const [min, max] = [part.boundsMin, part.boundsMax];
+    floats.set([min[0], min[2], max[0], max[2], max[BOX_Y]], f);
+    f += PART_BOX_FLOATS;
+  }
+  return roads.roadsParts({
+    minX,
+    minZ,
+    columns: grid.width,
+    rows: grid.depth,
+    floats,
+    words,
+  });
 }
 
 export interface TopsListener {

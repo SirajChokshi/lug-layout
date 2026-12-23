@@ -147,7 +147,10 @@ const GROUPED: ReadonlyArray<Part> = [
   },
 ];
 
-function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
+function index(
+  parts: ReadonlyArray<Part> = PARTS,
+  unplaceable: ReadonlyArray<string> = [],
+): LibraryPartIndex {
   const categories = [...new Set(parts.map((part) => part.category))].toSorted();
   const groups = [...new Set(parts.flatMap((part) => part.group ?? []))].toSorted();
   return new LibraryPartIndex({
@@ -157,6 +160,7 @@ function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
       sources: {},
       categories,
       groups,
+      unplaceable: [...unplaceable],
       parts: {
         id: parts.map((part) => part.id),
         title: parts.map((part) => part.title),
@@ -201,6 +205,29 @@ function colorsOf(query: string): ReadonlyArray<number> {
 }
 
 describe("library part search", () => {
+  it("keeps every placeable match within a limit smaller than the matches when unplaceable parts outnumber and outscore them, and counts every match", () => {
+    const parts: ReadonlyArray<Part> = [
+      { id: "1", title: "Door", category: "Door", colors: [4] },
+      { id: "2", title: "Door", category: "Door", colors: [4] },
+      { id: "3", title: "Door", category: "Door", colors: [4] },
+      { id: "4", title: "Door Frame 1 x 4 x 6", category: "Door", colors: [4] },
+      { id: "5", title: "Door Frame 1 x 2 x 2", category: "Door", colors: [4] },
+    ];
+    const limit = 3;
+    const { hits, total } = index(parts, ["1", "2", "3"]).search(
+      LibraryQuery.parse("door"),
+      limit,
+      NOTHING,
+    );
+
+    expect(hits.length).toBeLessThanOrEqual(limit);
+    expect(hits.filter((hit) => hit.part.unplaceable !== true).map((hit) => hit.part.id)).toEqual([
+      "4",
+      "5",
+    ]);
+    expect(total).toBe(parts.length);
+  });
+
   it.each([
     ["brick 2 x 4", ["3001", "3001p11"]],
     ["2x4 brick", ["3001", "3001p11"]],
