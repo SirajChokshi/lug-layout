@@ -749,6 +749,7 @@ fn plan_region(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanRe
     let seams = words.word()?;
     let free = words.word()?;
     let reaches = words.word()? != 0;
+    let walls = words.word()?;
     let room = floats.rect()?;
     let overhang_ldu = floats.float()?;
     let limit_ldu = floats.float()?;
@@ -758,6 +759,7 @@ fn plan_region(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanRe
         tables: repeated(tables, || floats.rect())?,
         obstacles: repeated(obstacles, || floats.rect())?,
         seams: repeated(seams, || floats.edge())?,
+        walls: repeated(walls, || floats.rect())?,
         overhang_ldu,
         reach: reaches.then_some(PlanReach {
             limit_ldu,
