@@ -43,6 +43,7 @@ it("counts the parts list only after the next frame has been shown", async () =>
       selectionLabel: null,
       plans: container.get(PLAN_SERVICE),
       thumbnails: null,
+      roster: container.get(CONTRIBUTOR_ROSTER),
     }),
   );
   const beforeFrame = counted.mock.calls.length;
