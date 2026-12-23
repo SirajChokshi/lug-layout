@@ -164,8 +164,23 @@ export function EditorCanvas({
         canvas.setPointerCapture(event.pointerId);
       }
     };
-    const moveEvent = "onpointerrawupdate" in canvas ? "pointerrawupdate" : "pointermove";
+    const rawMoves = "onpointerrawupdate" in canvas;
+    const rawMoveEvent: string = "pointerrawupdate";
+    let rawPointer = -1;
+    let rawX = Number.NaN;
+    let rawY = Number.NaN;
+    const onRawMove = (event: Event): void => {
+      if (!(event instanceof PointerEvent)) return;
+      rawPointer = event.pointerId;
+      rawX = event.clientX;
+      rawY = event.clientY;
+      input.pointerMove(readPointer(pointer, event));
+    };
     const onPointerMove = (event: PointerEvent): void => {
+      if (rawPointer === event.pointerId && rawX === event.clientX && rawY === event.clientY) {
+        rawPointer = -1;
+        return;
+      }
       input.pointerMove(readPointer(pointer, event));
     };
     const onPointerUp = (event: PointerEvent): void => {
@@ -249,8 +264,8 @@ export function EditorCanvas({
       paletteDrag.drop(ndcX(view, event.clientX), ndcY(view, event.clientY), event.timeStamp);
     };
     canvas.addEventListener("pointerdown", onPointerDown);
-    if (moveEvent === "pointerrawupdate") canvas.addEventListener("pointerrawupdate", onPointerMove);
-    else canvas.addEventListener("pointermove", onPointerMove);
+    if (rawMoves) canvas.addEventListener(rawMoveEvent, onRawMove);
+    canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("pointerleave", onLeave);
@@ -271,9 +286,8 @@ export function EditorCanvas({
       window.removeEventListener("drop", onFileDrop);
       resized.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
-      if (moveEvent === "pointerrawupdate")
-      canvas.removeEventListener("pointerrawupdate", onPointerMove);
-    else canvas.removeEventListener("pointermove", onPointerMove);
+      if (rawMoves) canvas.removeEventListener(rawMoveEvent, onRawMove);
+      canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("pointerleave", onLeave);
