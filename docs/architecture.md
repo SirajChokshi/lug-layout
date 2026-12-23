@@ -93,7 +93,7 @@ The browser import worker and the OMR ingest share the same code.
 4. Build the **instance list**: part id, color id and a 4×3 matrix in LDU. Keep the **submodel tree**, because bogies and vehicles need it.
 5. Build the **BOM**, normalized through aliases and `part_relationships`.
 6. **Remove covered studs inside the model**: a stud with an anti-stud or solid underside directly above it is dropped.
-7. Derive the **base footprint**: the set of bottom-facing anti-stud cells on the lattice, plus flat-bottom regions. Layout placement uses this for support checks.
+7. Derive the **base footprint**: the set of bottom-facing anti-stud cells on the lattice, plus flat-bottom regions. Layout placement uses this for support checks. It comes from every face of the parts, clear colours included, so a translucent baseplate rests like an opaque one; only step 6's covered-stud culling skips clear faces.
 8. Compute the 2.5D occupancy (a voxel column per stud cell) and the AABB.
 9. Build **merged LOD meshes** per material class: mid LOD from LOD1 parts merged; far LOD as a voxel greedy mesh at 1 stud × 1 stud × 1 plate resolution.
 10. Detect vehicles from the parts' own geometry and connectors, never from a list of parts, and propose a vehicle sidecar.
