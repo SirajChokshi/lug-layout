@@ -1296,11 +1296,21 @@ function studsToward(step: Step, seam: Seam): number | null {
   const alongX = seam.toward[0] !== 0;
   const moved = alongX ? hover.pose.x - cursor.x : hover.pose.z - cursor.z;
   const studs = moved / (alongX ? seam.toward[0] : seam.toward[2]);
+  const along = studsAlong(step, seam);
   return Number.isInteger(studs) &&
     studs > 0 &&
-    samePose(hover.pose, offset(cursor, seam.toward, studs))
+    Number.isInteger(along) &&
+    samePose(hover.pose, offset(offset(cursor, seam.toward, studs), seam.along, along))
     ? studs
     : null;
+}
+
+function studsAlong(step: Step, seam: Seam): number {
+  const { hover, cursor } = step;
+  if (!hover || !cursor) return 0;
+  const alongX = seam.along[0] !== 0;
+  const moved = alongX ? hover.pose.x - cursor.x : hover.pose.z - cursor.z;
+  return moved / (alongX ? seam.along[0] : seam.along[2]);
 }
 
 function unmatedOnTheLattice(step: Step): boolean {
@@ -1327,12 +1337,13 @@ export async function turnedAwayCheck(
   const log = new StepLog(path, heldItem, poses);
   const step = await log.at("assist", ONE_STUD_SHORT, false, QUARTER_TURNS_AWAY);
   const studs = unmatedOnTheLattice(step) ? studsToward(step, poses) : null;
+  const along = studs === null ? 0 : studsAlong(step, poses);
   const past =
     studs === null
       ? null
       : await log.at(
           "precise",
-          { along: ONE_STUD_SHORT.along, across: ONE_STUD_SHORT.across + studs + 1 },
+          { along: ONE_STUD_SHORT.along + along, across: ONE_STUD_SHORT.across + studs + 1 },
           false,
           QUARTER_TURNS_AWAY,
         );
