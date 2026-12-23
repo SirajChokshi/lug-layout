@@ -450,7 +450,12 @@ export function Minimap({ editor, camera, plans, panels, mode, snapshot }: Minim
         if (opened !== open) panels.setOpen("minimap", opened);
       }}
     >
-      <summary>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          panels.setOpen("minimap", !open);
+        }}
+      >
         <h2>Minimap</h2>
         <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
