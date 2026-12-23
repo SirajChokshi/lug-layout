@@ -26693,7 +26693,7 @@ describe("selection groups", () => {
       );
       const { editor, backend, catalog, frame } = started;
       await loadCatalogItem(catalog, HELD_BRICK);
-      await loadCatalogItem(catalog, CABOOSE);
+      const caboose = await loadCatalogItem(catalog, CABOOSE);
       editor.setPlacementMode("precise");
       const place = placer(editor, backend);
       for (const [x, z] of [[0, 0], [200, 0], [0, 400], [0, 0], secondAt] as const) {
@@ -26703,6 +26703,7 @@ describe("selection groups", () => {
       dragTrack(editor, backend, [-400, 1200], [400, 1200]);
       editor.chooseItem(null);
       await place(CABOOSE, 0, 1200);
+      await catalog.loadPartSolids(new Set(Array.from(caboose.partTransforms.partIndex)));
       for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
       return {
         ...started,
