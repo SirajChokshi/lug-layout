@@ -374,6 +374,8 @@ import {
   buildableAsPlanned,
   issueTallyText,
   planTally,
+  planVerdict as coverageVerdict,
+  planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -14134,6 +14136,150 @@ it("builds every palette baseplate and road plate, in each colour it offers, exa
   expect(differences).toEqual([]);
 }, 600_000);
 
+const USERS_STREET = [
+  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 15 0 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
+];
+
+const MIRRORED_USERS_STREET = [
+  "1 72 0 0 0 -1 0 0 0 1 0 0 0 1 44336p04.dat",
+  ...USERS_STREET.slice(1),
+];
+
+async function skippedModelsIn(name: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  await placer(editor, backend)(ROAD_STRAIGHT, 320, 320);
+  await placer(editor, backend)(
+    await importUserFile(editor, name, userRoadFile(name, parts)),
+    320,
+    960,
+  );
+  const read = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
+      notMade: planCoverage(plans, planId).notMade.length,
+    };
+  };
+  const placed = await read();
+  selectAt(editor, backend, 320, 960);
+  editor.deleteSelection(0);
+  const removed = await read();
+  editor.undo(0);
+  const undone = await read();
+  editor.redo(0);
+  const redone = await read();
+  return { placed, removed, undone, redone };
+}
+
+async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 320, 320);
+  await place(await importUserFile(editor, file, userRoadFile(file, parts)), 320, 960);
+  const roadsJoin = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "roadJoin");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const matching = { roads: editor.snapshot().roads, coverage: roadsJoin()?.coverage.kind };
+
+  await place(DUAL_CARRIAGEWAY, 320, 1600);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const wider = roadsJoin();
+  const { notMade } = planCoverage(plans, planId);
+  return {
+    joinedMatching: matching.roads.joinedCells > 0 && matching.roads.mismatchedCells === 0,
+    coverageMatching: matching.coverage,
+    mismatchedWider: editor.snapshot().roads.mismatchedCells,
+    coverageWider: wider?.coverage.kind,
+    namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
+    notMade: notMade.length,
+    roadChecksNotMade: notMade
+      .filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
+      .map((row) => `${row.label} · ${row.scope?.text ?? ""}`),
+    verdict: planVerdictText(coverageVerdict(plans, planId)),
+  };
+}
+
+it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a street whose road plate is mirrored lists a road check not made yet", async () => {
+  const file = "my-street-with-a-car.ldr";
+  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
+
+  expect(await streetChecksOf(file, USERS_STREET)).toEqual({
+    joinedMatching: true,
+    coverageMatching: "ok",
+    mismatchedWider: 4,
+    coverageWider: "failing",
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    notMade: 2,
+    roadChecksNotMade: [],
+    verdict: expect.stringContaining("2 checks not made yet"),
+  });
+
+  const H = Math.SQRT1_2;
+  const TILTED = `${H} 0 ${H} 0 1 0 ${-H} 0 ${H}`;
+  expect({
+    tiltedTile: await skippedModelsIn("my-tilted-tile.ldr", [`1 15 0 0 0 ${TILTED} 87079.dat`]),
+    tiltedStuddedPlate: await skippedModelsIn("my-tilted-studded-plate.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      `1 16 0 -8 0 ${TILTED} 3022.dat`,
+    ]),
+    sidewaysStuddedPlates: await skippedModelsIn("my-sideways-plates.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "1 16 -50 -24 0 0 -1 0 1 0 0 0 0 1 3022.dat",
+      "1 4 50 -24 0 0 1 0 -1 0 0 0 0 1 3022.dat",
+    ]),
+    snotWall: await skippedModelsIn("my-snot-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 0 0 -20 1 0 0 0 0 -1 0 1 0 87079.dat",
+    ]),
+  }).toEqual({
+    snotWall: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedTile: {
+      placed: { skippedModels: 1, notMade: 3 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 1, notMade: 3 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedStuddedPlate: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    sidewaysStuddedPlates: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+  });
+
+  const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
+  expect({
+    ...mirrored,
+    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
+  }).toEqual({
+    joinedMatching: false,
+    coverageMatching: "notChecked",
+    mismatchedWider: 0,
+    coverageWider: "notChecked",
+    namedWider: [],
+    notMade: 3,
+    roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
+    verdict: true,
+  });
+}, 300_000);
+
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
   "nudge-right",
@@ -22862,6 +23008,8 @@ it("constructs no typed array once warm while my own module with empty Technic h
   };
   const besideTheCopy = await sweep(560, -2 * STUD_LDU);
   const beyondItsHoles = 1_600;
+  await sweep(beyondItsHoles, 0);
+  await pinImportsSettled(editor);
   await sweep(beyondItsHoles, 0);
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);

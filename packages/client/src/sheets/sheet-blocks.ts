@@ -348,7 +348,21 @@ export class SheetBlocks {
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+  leastNotesWidth(titleWords: ReadonlyArray<string>, notes: ReadonlyArray<string>): number {
+    const { type } = this;
+    const indentMm = this.typeface.widthMm(`· `, type.smallMm);
+    const widest = (words: ReadonlyArray<string>, sizeMm: number) =>
+      Math.max(0, ...words.map((word) => this.typeface.widthMm(word, sizeMm)));
+    return Math.max(
+      widest(titleWords, type.textMm),
+      widest(
+        notes.flatMap((note) => note.split(" ")),
+        type.smallMm,
+      ) + indentMm,
+    );
+  }
+
+  private problemLines(verdict: SheetVerdict): string[] {
     const ordered = [
       ...verdict.problems.filter((problem) => problem.severity === "error"),
       ...verdict.problems.filter((problem) => problem.severity === "warning"),
@@ -359,31 +373,44 @@ export class SheetBlocks {
         (problem) => `${problem.severity === "error" ? "Error" : "Warning"}: ${problem.message}`,
       );
     const hidden = ordered.length - shown.length;
-    return this.notes(
-      title,
-      hidden > 0
-        ? [
-            ...shown,
-            `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`,
-          ]
-        : shown,
-      widthMm,
-    );
+    return hidden > 0
+      ? [...shown, `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`]
+      : shown;
+  }
+
+  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+    return this.notes(title, this.problemLines(verdict), widthMm);
+  }
+
+  problemNotesLeastWidth(verdict: SheetVerdict, title: string): number {
+    return this.leastNotesWidth([title], this.problemLines(verdict));
   }
 
   uncheckedNotes(verdict: SheetVerdict, widthMm: number): Block | null {
     return this.notes("Not checked yet", verdict.notChecked, widthMm);
   }
 
+  uncheckedNotesLeastWidth(verdict: SheetVerdict): number {
+    return this.leastNotesWidth(["Not checked yet"], verdict.notChecked);
+  }
+
+  private leftOffLines(leftOff: ReadonlyArray<LeftOffNote>): string[] {
+    return leftOff.map(
+      (note) =>
+        `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
+    );
+  }
+
   leftOffNotes(leftOff: ReadonlyArray<LeftOffNote>, widthMm: number): Block | null {
     return this.titledNotes(
       this.typeface.wrapped(LEFT_OFF_TITLE, this.type.textMm, widthMm),
-      leftOff.map(
-        (note) =>
-          `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
-      ),
+      this.leftOffLines(leftOff),
       widthMm,
     );
+  }
+
+  leftOffNotesLeastWidth(leftOff: ReadonlyArray<LeftOffNote>): number {
+    return this.leastNotesWidth(LEFT_OFF_TITLE.split(" "), this.leftOffLines(leftOff));
   }
 
   footerLines(lines: ReadonlyArray<string>, widthMm: number, style: TextStyle = this.small): Block {
