@@ -22,7 +22,6 @@ const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
-const STICKER_ELEMENT = /^(\d+)[a-z]+$/u;
 const HISTORY_SEPARATOR = /[\s,;:()]+/u;
 
 export interface ApiPart {
@@ -61,7 +60,6 @@ export interface CrosswalkInputs {
   readonly rebrickableParts: ReadonlySet<string>;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly stickers: ReadonlySet<string>;
-  readonly stickerSheetElements: ReadonlyMap<string, string>;
   readonly inventoryColors: ReadonlyMap<string, ReadonlyMap<number, number>>;
   readonly ldrawColors: ReadonlyArray<{ readonly code: number; readonly name: string }>;
 }
@@ -306,7 +304,6 @@ class PartResolver {
 
   resolve(id: string, seen: ReadonlySet<string> = new Set([id])): CrosswalkPart {
     const direct = this.resolveDirect(id);
-    if (direct.notSoldAlone === true) return this.fromElementSheet(id, direct);
     if (!isUnresolved(direct)) return direct;
     const facts = this.inputs.ldrawParts.get(id);
     const target = movedTarget(facts);
@@ -377,22 +374,6 @@ class PartResolver {
         .split(HISTORY_SEPARATOR)
         .some((word) => word.replace(/\.+$/u, "").replace(/\.dat$/u, "") === id),
     );
-  }
-
-  private fromElementSheet(id: string, direct: CrosswalkPart): CrosswalkPart {
-    if (direct.notSoldAlone !== true) return direct;
-    const element = STICKER_ELEMENT.exec(id)?.[1];
-    const sheet = element === undefined ? undefined : this.inputs.stickerSheetElements.get(element);
-    if (element === undefined || sheet === undefined) return direct;
-    const bricklink = sortedUnique(this.bricklinkByRebrickable.get(sheet) ?? []);
-    const via = `element:${element}`;
-    return {
-      rebrickable: sheet,
-      bricklink: bricklink.length === 1 ? (bricklink[0] ?? null) : null,
-      via: { rebrickable: via, bricklink: bricklink.length === 1 ? via : null },
-      ...(bricklink.length > 1 ? { bricklinkAlternatives: bricklink } : {}),
-      stickerSheet: true,
-    };
   }
 
   private fromReplacement(id: string): CrosswalkPart | null {

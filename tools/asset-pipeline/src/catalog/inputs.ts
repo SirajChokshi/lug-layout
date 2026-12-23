@@ -319,34 +319,6 @@ export async function extractTopLevelParts(
   return directory;
 }
 
-const REBRICKABLE_STICKER_SHEET_CATEGORY = "58";
-
-function stickerSheetElements(
-  elements: ReadonlyArray<CsvRecord>,
-  parts: ReadonlyArray<CsvRecord>,
-): Map<string, string> {
-  const sheets = new Set(
-    parts
-      .filter((part) => part["part_cat_id"] === REBRICKABLE_STICKER_SHEET_CATEGORY)
-      .map((part) => part["part_num"] ?? ""),
-  );
-  const named = new Map<string, Set<string>>();
-  for (const element of elements) {
-    const id = element["element_id"] ?? "";
-    const part = element["part_num"] ?? "";
-    if (id === "" || part === "") continue;
-    named.set(id, (named.get(id) ?? new Set<string>()).add(part));
-  }
-  return new Map(
-    [...named].flatMap(([id, namedParts]) => {
-      const [part] = namedParts;
-      return namedParts.size === 1 && part !== undefined && sheets.has(part)
-        ? [[id, part] as const]
-        : [];
-    }),
-  );
-}
-
 export async function readCrosswalkInputs(
   lock: CatalogLock,
   catalogRoot: string,
@@ -364,9 +336,6 @@ export async function readCrosswalkInputs(
   ).results;
   const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   const ldrawParts = await ldrawPartFacts(archivePath, pin);
-  const elements = await readGzipCsv(
-    sourceFile(lock, catalogRoot, INVENTORY_SOURCE, ELEMENTS_FILE),
-  );
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
   );
@@ -380,7 +349,6 @@ export async function readCrosswalkInputs(
         .filter(([, facts]) => ldrawCategoryOf(facts, categories) === LDRAW_STICKER_CATEGORY)
         .map(([id]) => id),
     ),
-    stickerSheetElements: stickerSheetElements(elements, parts),
     inventoryColors: await readInventoryColorCounts(inventoryPartsPath(lock, catalogRoot)),
     ldrawColors: ldconfigColors(await readFile(join(ldrawDirectory, LDCONFIG), "utf8")),
   };

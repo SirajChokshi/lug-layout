@@ -173,16 +173,16 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
     offBy,
   }).toEqual({
     totals: {
-      toGet: "9: the 10 placed and 1 fewer for the 3 stickers on 2 sheets, each sheet counted once",
+      toGet: "9: the 10 placed and 1 fewer for the 2 stickers on 1 sheet, each sheet counted once",
       rebrickable:
-        "5 parts in 4 lots · 2 parts have no Rebrickable id, 1 is custom and 1 is third-party, so the file leaves 4 out",
+        "4 parts in 3 lots · 3 parts have no Rebrickable id, 1 is custom and 1 is third-party, so the file leaves 5 out",
       bricklink:
         "5 parts in 4 lots · 1 part has no BrickLink id, 1 is custom and 1 is third-party, so the file leaves 3 out · it counts 4 stickers as 2 sheets, 1 fewer than Parts to get · 2 with an id from an LDraw keyword only",
     },
     summary: "Own 1 of 8 · buy 7",
-    note: "Of the 7 to buy, the Rebrickable to-buy file has 4 (it leaves out 2 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the spreadsheet lists them all, with the 3 stickers on 2 sheets one by one, so it counts 8.",
+    note: "Of the 7 to buy, the Rebrickable to-buy file has 3 (it leaves out 3 with no Rebrickable id and 1 third-party part) and the BrickLink one has 4 (it leaves out 1 with no BrickLink id and 1 third-party part) and counts 4 stickers as 2 sheets, 1 fewer; the spreadsheet lists them all, with the 2 stickers on 1 sheet one by one, so it counts 8.",
     files: {
-      rebrickable: ["004283,9999,1", "2431,15,1", "3001,4,1", "45443,9999,1"],
+      rebrickable: ["004283,9999,1", "2431,15,1", "3001,4,1"],
       bricklink: [
         "2431 in colour 1 × 1",
         "3001 in colour 5 × 1",

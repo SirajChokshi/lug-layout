@@ -32,7 +32,6 @@ const inputs: CrosswalkInputs = {
     { r: "3815", b: ["970"], l: ["3815b"] },
     { r: "2454a", b: ["2454"], l: ["2454a"] },
     { r: "2454b", b: ["2454"], l: ["2454b"] },
-    { r: "62333", b: ["10184stk01"], l: [] },
   ],
   apiColors: [
     {
@@ -145,7 +144,6 @@ const inputs: CrosswalkInputs = {
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
   stickers: new Set(["4174735a", "4125165i", "4188571a", "4521703u"]),
-  stickerSheetElements: new Map([["4521703", "62333"]]),
   inventoryColors: new Map([
     [
       "43822",
@@ -155,7 +153,6 @@ const inputs: CrosswalkInputs = {
       ]),
     ],
     ["3001", new Map([[4, 9]])],
-    ["62333", new Map([[9999, 2]])],
   ]),
   ldrawColors: [],
 };
@@ -185,17 +182,17 @@ describe("crosswalk derivation", () => {
     const sheets = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(sheets).toEqual([
-      ["ldraw:4174735a", "43822", "10020stk01"],
-      ["ldraw:4521703u", "62333", "10184stk01"],
-    ]);
+    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
   });
 
   it("marks a sticker that neither catalog has an id for as not sold alone, and no other part", () => {
     const unsold = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.notSoldAlone === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(unsold).toEqual([["ldraw:4188571a", null, null]]);
+    expect(unsold).toEqual([
+      ["ldraw:4188571a", null, null],
+      ["ldraw:4521703u", null, null],
+    ]);
     expect(crosswalk.parts["ldraw:4188571z"]).toBeUndefined();
   });
 
@@ -205,7 +202,7 @@ describe("crosswalk derivation", () => {
 
   it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
     expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
-      "2 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
     );
   });
 
@@ -303,12 +300,11 @@ describe("crosswalk derivation", () => {
     ]);
   });
 
-  it("gives a sticker with no id of its own the sticker sheet its element number names in Rebrickable's elements", () => {
-    expect(crosswalk.parts["ldraw:4521703u"]).toEqual({
-      rebrickable: "62333",
-      bricklink: "10184stk01",
-      via: { rebrickable: "element:4521703", bricklink: "element:4521703" },
-      stickerSheet: true,
+  it("leaves a sticker with no id of its own not sold alone, whatever sheet its element number names", () => {
+    expect(crosswalk.parts["ldraw:4521703u"]).toMatchObject({
+      rebrickable: null,
+      bricklink: null,
+      notSoldAlone: true,
     });
   });
 
