@@ -50,6 +50,8 @@ export interface IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
   glideSettled(): boolean;
+  navigations(): number;
+  swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
@@ -80,6 +82,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
+  storedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -253,6 +256,14 @@ export class EditorCamera implements IEditorCamera {
 
   glideSettled(): boolean {
     return this.view.glideSettled();
+  }
+
+  navigations(): number {
+    return this.view.navigations();
+  }
+
+  swapsOnly(): boolean {
+    return this.view.swapsOnly();
   }
 
   onGlideStart(listener: (() => void) | null): void {
@@ -509,6 +520,10 @@ export class EditorCamera implements IEditorCamera {
     return this.view.savedView();
   }
 
+  storedView(): SavedViewV1 {
+    return this.view.storedView();
+  }
+
   matchesView(view: SavedViewV1): boolean {
     return this.view.matchesView(view);
   }
@@ -519,7 +534,6 @@ export class EditorCamera implements IEditorCamera {
 
   restoreView(view: SavedViewV1 | null): void {
     this.view.restore(view);
-    if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
   }
 
