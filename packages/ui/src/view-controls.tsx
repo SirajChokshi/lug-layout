@@ -3,6 +3,7 @@ import {
   type CameraSnapshot,
   type IEditor,
   type IEditorCamera,
+  type ITrainPlay,
   type ScrollChoice,
   type ShowcaseCommandId,
 } from "@brr/client";
@@ -11,6 +12,7 @@ import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } f
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 
 function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
@@ -98,6 +100,7 @@ function zoomItem(
 interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
+  readonly play: ITrainPlay;
   readonly snapshot: ShellSnapshot;
   readonly compact: boolean;
   readonly showcaseOn: boolean;
@@ -107,6 +110,7 @@ interface ViewControlsProps {
 export function ViewControls({
   editor,
   camera,
+  play,
   snapshot,
   compact,
   showcaseOn,
@@ -160,6 +164,7 @@ export function ViewControls({
         <Icon name="shadows" />
         <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
+      <SoundToggle editor={editor} play={play} compact={compact} />
       <button
         type="button"
         data-action="toggle-showcase"

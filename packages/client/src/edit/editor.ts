@@ -749,6 +749,40 @@ export type {
 } from "./selection.ts";
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
+
+const JOINING_EDITS: ReadonlySet<EditKind> = new Set<EditKind>([
+  "place",
+  "fill",
+  "replace",
+  "rotate",
+  "move",
+  "lay-track",
+]);
+
+interface JoinsBefore {
+  readonly model: boolean;
+  readonly track: number;
+  readonly road: number;
+}
+
+function consistSeats(edit: AppliedEdit): boolean {
+  let before = 0;
+  let after = 0;
+  let trainsBefore = 0;
+  let trainsAfter = 0;
+  for (const change of edit.consists) {
+    if (change.ridesAlong) continue;
+    if (change.from) {
+      before += consistMembers(change.from).length;
+      trainsBefore += 1;
+    }
+    if (change.to) {
+      after += consistMembers(change.to).length;
+      trainsAfter += 1;
+    }
+  }
+  return after > before || (after === before && trainsAfter > 0 && trainsAfter < trainsBefore);
+}
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
 export interface LatencySample {
@@ -1067,6 +1101,7 @@ export interface EditorSnapshot
   readonly placements: number;
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
+  readonly joinSerial: number;
   readonly lastUse: ItemUse | null;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
@@ -3537,6 +3572,7 @@ export class Editor implements IEditor, IEditedWorld {
       began: "new",
     },
     lastLatency: null,
+    joinSerial: 0,
     lastUse: null,
     latencies: [],
     studs: null,
@@ -3829,6 +3865,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
   private shownVerdict: GhostVerdict | null = null;
   private dropping = false;
+  private groupJoins = false;
   private readonly verdictShownFor: {
     mode: EditorMode | null;
     hovered: boolean;
@@ -10787,6 +10824,7 @@ export class Editor implements IEditor, IEditedWorld {
     extra: EditExtra | null = null,
   ): ViewUpdate {
     this.dropQueuedGroup();
+    const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
     this.tracks.edited(edit.step === "redo" ? edit.track : null);
     this.hoverStale = true;
     if (edit.plan) this.plans.restore(edit.plan.after);
@@ -10874,7 +10912,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutChanged();
     }
     this.reportEdit(edit, closedLoop ? withLoopClosed(extra) : extra);
+    const joined = joins !== null && this.joinedSince(joins);
     this.update({
+      joinSerial: joined ? this.state.joinSerial + 1 : this.state.joinSerial,
       ...NO_SELECTION_NOTES,
       placements: this.world.size,
       hover: this.hoverView(),
@@ -10889,6 +10929,34 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.groups && documentOnly)
       this.select(this.selection.members, this.selection.rememberedPivot);
     return view;
+  }
+
+  private joinsBefore(edit: AppliedEdit): JoinsBefore | null {
+    const groupJoins = this.groupJoins;
+    this.groupJoins = false;
+    if (!JOINING_EDITS.has(edit.kind)) return null;
+    return {
+      model: groupJoins || this.heldJoins(edit) || consistSeats(edit),
+      track: this.trackWorld.drawing()?.joinedPairs() ?? 0,
+      road: this.liveRoads.report.joinedCells,
+    };
+  }
+
+  private joinedSince(before: JoinsBefore): boolean {
+    return (
+      before.model ||
+      (this.trackWorld.drawing()?.joinedPairs() ?? 0) > before.track ||
+      this.liveRoads.report.joinedCells > before.road
+    );
+  }
+
+  private heldJoins(edit: AppliedEdit): boolean {
+    const shown = this.query.placement;
+    if (!shown?.accepted || shown.joints + shown.trackJoins === 0) return false;
+    if (this.query.group !== null) return false;
+    return edit.changes.some(
+      (change) => change.to !== null && sameLatticePose(change.to, shown.pose),
+    );
   }
 
   private regroupShown(change: AppliedGroupChange): void {
@@ -15147,6 +15215,12 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.pieceLayers ?? null,
     );
     const consists = this.ridingRequests(edit, placement);
+    this.groupJoins =
+      this.matedJoints(
+        edit,
+        edit.models.map((_, index) => index),
+        modelPoses,
+      ) > 0;
     const view = this.show(
       this.history.commit(
         kind,

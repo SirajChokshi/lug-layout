@@ -633,6 +633,7 @@ function EditorShell({
           <ViewControls
             editor={editor}
             camera={camera}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}
