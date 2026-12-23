@@ -31,13 +31,11 @@ use brick_solid::coaxial::{
     across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, Piece,
     RollingSurface, Spindle,
 };
-use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
 };
 use brick_solid::surface::{
-    component, enclosing, lies_within, overlap_along, shared_box, stands_on, take_resting,
-    PLAN_AXES, UP,
+    component, enclosing, lies_within, plan_overlap_area, shared_box, stands_on, take_resting, UP,
 };
 
 const PIN_CLEARANCE_LDU: f64 = 20.0;
