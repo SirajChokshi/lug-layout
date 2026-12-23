@@ -15554,7 +15554,10 @@ export class Editor implements IEditor, IEditedWorld {
     return {
       stamp: this.historyStamp(),
       history,
-      titles: [...this.stepTitles],
+      titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
+        const title = this.stepTitles.get(serial);
+        return title === undefined ? [] : [[serial, title] as const];
+      }),
     };
   }
 

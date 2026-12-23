@@ -444,6 +444,16 @@ export interface StoredHistory {
 }
 
 const HISTORY_VERSION = 1;
+export const KEPT_HISTORY_STEPS = 200;
+
+function newestSteps<T>(
+  done: ReadonlyArray<T>,
+  undone: ReadonlyArray<T>,
+): { readonly done: ReadonlyArray<T>; readonly undone: ReadonlyArray<T> } {
+  const keptUndone = undone.slice(Math.max(0, undone.length - KEPT_HISTORY_STEPS));
+  const room = KEPT_HISTORY_STEPS - keptUndone.length;
+  return { done: done.slice(Math.max(0, done.length - room)), undone: keptUndone };
+}
 
 function poseKey(pose: unknown): string {
   return JSON.stringify(pose, (_key, value: unknown) =>
@@ -810,8 +820,9 @@ export class EditHistory {
         },
         leftOut: edit.leftOut ?? null,
       });
-      const done = this.done.map(encode);
-      const undone = this.undone.map(encode);
+      const kept = newestSteps(this.done, this.undone);
+      const done = kept.done.map(encode);
+      const undone = kept.undone.map(encode);
       for (const [ref, index] of refs) {
         if (ref.handle?.live && placements[index] === null) return null;
       }
@@ -910,8 +921,9 @@ export class EditHistory {
         serials.set(edit, kept.serial);
         return edit;
       };
-      const done = stored.done.map(decode);
-      const undone = stored.undone.map(decode);
+      const kept = newestSteps(stored.done, stored.undone);
+      const done = kept.done.map(decode);
+      const undone = kept.undone.map(decode);
       for (const [edit, serial] of serials) this.serials.set(edit, serial);
       this.recorded = stored.recorded;
       this.done.push(...done);

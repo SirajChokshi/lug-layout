@@ -29,6 +29,7 @@ export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels }
 export {
   EditHistory,
   NO_TRACK_CHANGE,
+  KEPT_HISTORY_STEPS,
   isStoredHistory,
   labelsOf,
   layOnLayer,
