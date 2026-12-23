@@ -66,6 +66,7 @@ import type { IVehicleIds } from "./vehicle-ids.ts";
 export interface TrainMember {
   readonly model: PlayModel;
   readonly reversed: boolean;
+  readonly train?: Pick<ConsistHandle, "pose">;
 }
 
 export type CoupledEnd = "front" | "rear";
@@ -213,6 +214,8 @@ export interface IRailYard {
   standingOn(placement: number): ConsistHandle | null;
   trains(): ReadonlyArray<RailTrain>;
   trainsVersion(): number;
+  namesVersion(): number;
+  renamed(): void;
   park(hidden: boolean): void;
 }
 
@@ -227,6 +230,10 @@ interface Prepared {
   readonly tops: Float64Array;
   readonly solids: VehicleSolids;
   readonly remainders: ReadonlyArray<StandingRemainder>;
+}
+
+interface Unprepared {
+  readonly refusal: string;
 }
 
 interface VehicleSolids {
@@ -252,7 +259,14 @@ const RAY_FLOATS = 6;
 const NO_PARKED: ReadonlySet<Parked> = new Set();
 
 function turnedMembers(members: ReadonlyArray<TrainMember>): ReadonlyArray<TrainMember> {
-  return members.toReversed().map(({ model, reversed }) => ({ model, reversed: !reversed }));
+  return members.toReversed().map((member) => ({ ...member, reversed: !member.reversed }));
+}
+
+export function membersOfTrain(
+  members: ReadonlyArray<TrainMember>,
+  train: Pick<ConsistHandle, "pose">,
+): ReadonlyArray<TrainMember> {
+  return members.map((member) => ({ ...member, train }));
 }
 
 function stretchOf(
@@ -344,8 +358,16 @@ function rayInPartFrame(
   return true;
 }
 
+function trainOf(members: ReadonlyArray<TrainMember>): Pick<ConsistHandle, "pose"> | undefined {
+  return members.find((member) => member.train !== undefined)?.train;
+}
+
+export function trainNamed(members: ReadonlyArray<TrainMember>): boolean {
+  return trainOf(members)?.pose.name !== undefined;
+}
+
 export function trainLabel(members: ReadonlyArray<TrainMember>): string {
-  return consistLabel(members.map((member) => member.model.label));
+  return trainOf(members)?.pose.name ?? consistLabel(members.map((member) => member.model.label));
 }
 
 function joinedBoxes(parts: ReadonlyArray<Float64Array>): Float64Array {
@@ -447,11 +469,12 @@ export class RailYard implements IRailYard {
   private hitPart = 0;
   private readonly trainClash = clashOut();
   private readonly endPoints = new Float64Array(6);
-  private readonly prepared = new Map<string, Prepared | string>();
+  private readonly prepared = new Map<string, Prepared | Unprepared>();
   private readonly modelKeys = new WeakMap<PlayModel, number>();
   private nextModelKey = 0;
   private readonly parked: Parked[] = [];
   private changes = 0;
+  private names = 0;
   private hidden = false;
   private gearModels = "";
   private watched: ObstacleModels | null = null;
@@ -595,8 +618,14 @@ export class RailYard implements IRailYard {
     const oriented = reversed ? turnedMembers(held) : held;
     const uncoupled = this.uncoupledJoint(oriented, heldLabel, holder, end, rails);
     if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
-    const members =
-      end === "rear" ? [...holder.members, ...oriented] : [...oriented, ...holder.members];
+    const keeper =
+      holder.handle.pose.name === undefined && dragged?.handle.pose.name !== undefined
+        ? dragged.handle
+        : holder.handle;
+    const members = membersOfTrain(
+      end === "rear" ? [...holder.members, ...oriented] : [...oriented, ...holder.members],
+      keeper,
+    );
     const coupledLabel = trainLabel(members);
     const prepared = this.prepare(members, rails);
     if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: stood };
@@ -719,7 +748,8 @@ export class RailYard implements IRailYard {
     );
   }
 
-  add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void {
+  add(handle: ConsistHandle, train: ReadonlyArray<TrainMember>): void {
+    const members = membersOfTrain(train, handle);
     const parked: Parked = { handle, members, seat: null, bodies: null, remainders: [] };
     this.parked.push(parked);
     this.changes++;
@@ -1104,6 +1134,14 @@ export class RailYard implements IRailYard {
     return this.changes;
   }
 
+  namesVersion(): number {
+    return this.names;
+  }
+
+  renamed(): void {
+    this.names++;
+  }
+
   park(hidden: boolean): void {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
@@ -1165,9 +1203,10 @@ export class RailYard implements IRailYard {
   private prepare(members: ReadonlyArray<TrainMember>, rails: RailTrack): Prepared | string {
     const key = this.membersKey(members);
     const known = this.prepared.get(key);
-    if (known !== undefined) return known;
-    let prepared: Prepared | string;
-    const label = trainLabel(members);
+    if (known !== undefined) {
+      return "refusal" in known ? `${trainLabel(members)} ${known.refusal}` : known;
+    }
+    let prepared: Prepared | Unprepared;
     try {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
@@ -1204,7 +1243,7 @@ export class RailYard implements IRailYard {
       });
       prepared =
         problems.length > 0
-          ? `${label} can't run: ${problems.join("; ")}`
+          ? { refusal: `can't run: ${problems.join("; ")}` }
           : {
               vehicles,
               vehicleModels,
@@ -1218,10 +1257,10 @@ export class RailYard implements IRailYard {
               remainders,
             };
     } catch (error) {
-      prepared = `${label} can't go on the rails: ${errorText(error)}`;
+      prepared = { refusal: `can't go on the rails: ${errorText(error)}` };
     }
     this.prepared.set(key, prepared);
-    return prepared;
+    return "refusal" in prepared ? `${trainLabel(members)} ${prepared.refusal}` : prepared;
   }
 
   private stand(
