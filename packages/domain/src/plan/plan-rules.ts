@@ -50,6 +50,7 @@ import {
   EDGE_TO,
   SEAM_FLOATS,
   SEAM_PAIR,
+  rectsCrossSeam,
   freeTableEdges,
   type OpenFloor,
   tableSeams,
@@ -220,12 +221,16 @@ function issue(
   return { rule, severity: "error", placements, message, ...offTable };
 }
 
+function isWholeMm(value: number): boolean {
+  return Number.isInteger(value);
+}
+
 function reachLimitValid(region: PlanRegion): boolean {
-  return Number.isInteger(region.maxReachMm) && region.maxReachMm >= 0;
+  return isWholeMm(region.maxReachMm) && region.maxReachMm >= 0;
 }
 
 function rectProblem(rect: MmRect): string | null {
-  if (![rect.x, rect.z, rect.width, rect.depth].every(Number.isInteger)) {
+  if (![rect.x, rect.z, rect.width, rect.depth].every(isWholeMm)) {
     return "is not in whole millimetres";
   }
   if (rect.width <= 0 || rect.depth <= 0) return "has no area";
@@ -242,14 +247,14 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
   const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
   if (
-    !Number.isInteger(footprint.roomWidthMm) ||
-    !Number.isInteger(footprint.roomDepthMm) ||
+    !isWholeMm(footprint.roomWidthMm) ||
+    !isWholeMm(footprint.roomDepthMm) ||
     footprint.roomWidthMm <= 0 ||
     footprint.roomDepthMm <= 0
   ) {
     issues.push(issue("footprint", [], "The room needs a positive width and depth in whole mm."));
   }
-  if (!Number.isInteger(region.maxOverhangMm) || region.maxOverhangMm < 0) {
+  if (!isWholeMm(region.maxOverhangMm) || region.maxOverhangMm < 0) {
     issues.push(issue("footprint", [], "The overhang limit must be zero or more whole mm."));
   }
   if (!reachLimitValid(region)) {
@@ -266,7 +271,7 @@ function footprintIssues(region: PlanRegion): PlanIssue[] {
     const ofTable = { list: "tables", id: table.id } as const;
     const problem = rectProblem(table.rect);
     if (problem) issues.push(itemIssue(ofTable, `Table "${table.name}" ${problem}.`));
-    if (!Number.isInteger(table.heightMm) || table.heightMm <= 0) {
+    if (!isWholeMm(table.heightMm) || table.heightMm <= 0) {
       issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
@@ -785,24 +790,7 @@ function crossesSeam(
   rects: Float64Array,
   count: number,
 ): boolean {
-  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-  const from = seams[seam + EDGE_FROM] ?? Number.NaN;
-  const to = seams[seam + EDGE_TO] ?? Number.NaN;
-  let below = false;
-  let above = false;
-  for (let r = 0; r < count; r++) {
-    const at = r * RECT_FLOATS;
-    const alongMin = (alongX ? rects[at] : rects[at + 1]) ?? Number.NaN;
-    const alongMax = (alongX ? rects[at + 2] : rects[at + 3]) ?? Number.NaN;
-    const acrossMin = (alongX ? rects[at + 1] : rects[at]) ?? Number.NaN;
-    const acrossMax = (alongX ? rects[at + 3] : rects[at + 2]) ?? Number.NaN;
-    if (!(alongMin < alongMax && acrossMin < acrossMax)) continue;
-    if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-    if (acrossMin < line) below = true;
-    if (acrossMax > line) above = true;
-  }
-  return below && above;
+  return rectsCrossSeam(seams, seam, rects, count);
 }
 
 const outlineBox = new Float64Array(BOX_STRIDE);
@@ -1841,6 +1829,10 @@ function outlineOffTableIssue(
   );
 }
 
+function carriedTrackSubject(label: string): string {
+  return `Track carried by ${label}`;
+}
+
 function bodyRect(bodyBox: Float64Array): LduRect {
   return {
     minX: bodyBox[BOX_MIN_X] ?? Number.NaN,
@@ -2000,7 +1992,7 @@ export function placementIssues(
       const track =
         carried === null
           ? null
-          : outlineOffTableIssue(ctx, key, `Track carried by ${label}`, carried.outlines);
+          : outlineOffTableIssue(ctx, key, carriedTrackSubject(label), carried.outlines);
       if (track) out.push(track);
     }
   }
@@ -2019,7 +2011,7 @@ export function placementIssues(
       if (crossing) out.push(crossing);
     }
     if (carried !== null) {
-      const crossing = outlineSeamIssue(ctx, key, `Track carried by ${label}`, carried.outlines, {
+      const crossing = outlineSeamIssue(ctx, key, carriedTrackSubject(label), carried.outlines, {
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,

@@ -358,7 +358,7 @@ export {
   type PlateHeights,
 } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
-export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
+export { ALONG_X, ALONG_Z, useSeamEngine } from "./plan/plan-table-edges.ts";
 export {
   MEETING_AXIS,
   MEETING_FLOATS,

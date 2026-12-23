@@ -1,6 +1,7 @@
 import { isRot90, type Pose16 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { RoadSurface } from "./road-joins.ts";
+import { useSeamEngine } from "./plan/plan-table-edges.ts";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
@@ -1439,6 +1440,7 @@ export class LayoutKernel {
       );
     }
     this.plugins = this.listPlugins();
+    useSeamEngine((seam, seamAt, rects, count) => this.rectsCrossSeam(seam, seamAt, rects, count));
   }
 
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
@@ -3469,6 +3471,17 @@ export class LayoutKernel {
         fixedYLdu ?? tablePlates,
       ),
     );
+  }
+
+  rectsCrossSeam(seam: Float64Array, seamAt: number, rects: Float64Array, count: number): boolean {
+    const floats = 5 + count * 4;
+    const at = this.exports.brr_layout_floats(floats) >>> 0;
+    const staged = new Float64Array(this.exports.memory.buffer, at, floats);
+    staged.set(seam.subarray(seamAt, seamAt + 5), 0);
+    staged.set(rects.subarray(0, count * 4), 5);
+    const status = this.exports.brr_layout_check(3, count);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
   }
 
   check(op: CheckOp, query: KernelCheckQuery): Int32Array {
