@@ -23,6 +23,7 @@ import {
   type TechnicSet,
 } from "@brr/domain";
 import {
+  PLATE_LDU,
   PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
@@ -42,6 +43,12 @@ import { inventoryCounts, producedColors } from "./produced-colors.ts";
 import { StalePlacements } from "./stale-placements.ts";
 import type { IWorldSession, ModelFileInput } from "./world-session.ts";
 
+const POS_Y = 2;
+const ORIENTATIONS = 24;
+const UPRIGHT = Array.from(
+  { length: ORIENTATIONS },
+  (_, index) => orientationOfIndex(index).yImage === POS_Y,
+);
 const PIN_PARTS_LOD: BundleLod = "standard";
 const PINS_PLUGIN = "pins";
 const LDRAW_PART_PREFIX = "ldraw:";
@@ -115,6 +122,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
+  tip(model: FaceColumns, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
@@ -311,6 +319,13 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
 @injectable()
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
+  private placedVersion = 0;
+  private tipKernel: LayoutKernel | null = null;
+  private tipModel: FaceColumns | null = null;
+  private tipOnto = -1;
+  private tipVersion = -1;
+  private tipAnswer: number | null = null;
+  private readonly tipCell = [0, 0, 0];
   private opening: Promise<boolean> | null = null;
   private loadingModule = false;
   private measuringPool = false;
@@ -440,12 +455,14 @@ export class HolePins implements IHolePins {
       );
     }
     this.placed.set(placement, { model, pose });
+    this.placedVersion++;
     this.markStale(placement);
   }
 
   remove(placement: number): void {
     this.markStale(placement);
     this.placed.delete(placement);
+    this.placedVersion++;
   }
 
   clear(): void {
@@ -454,6 +471,7 @@ export class HolePins implements IHolePins {
     this.carrying = false;
     for (const placement of this.placed.keys()) this.markStale(placement);
     this.placed.clear();
+    this.placedVersion++;
   }
 
   withhold(placements: ReadonlySet<number>): void {
@@ -561,6 +579,65 @@ export class HolePins implements IHolePins {
     held.part = part;
     held.pose = pose;
     return held;
+  }
+
+  tip(model: FaceColumns, onto: number, at: Float64Array): number | null {
+    const kernel = this.kernel;
+    if (!kernel || this.withheld.size > 0) return null;
+    const cellX = Math.floor((at[0] ?? 0) / STUD_LDU);
+    const cellY = Math.floor((at[1] ?? 0) / PLATE_LDU);
+    const cellZ = Math.floor((at[2] ?? 0) / STUD_LDU);
+    if (
+      kernel === this.tipKernel &&
+      model === this.tipModel &&
+      onto === this.tipOnto &&
+      this.placedVersion === this.tipVersion &&
+      cellX === this.tipCell[0] &&
+      cellY === this.tipCell[1] &&
+      cellZ === this.tipCell[2]
+    ) {
+      return this.tipAnswer;
+    }
+    this.tipKernel = kernel;
+    this.tipModel = model;
+    this.tipOnto = onto;
+    this.tipVersion = this.placedVersion;
+    this.tipCell[0] = cellX;
+    this.tipCell[1] = cellY;
+    this.tipCell[2] = cellZ;
+    this.tipAnswer = this.askTip(kernel, model, onto, at);
+    return this.tipAnswer;
+  }
+
+  private askTip(
+    kernel: LayoutKernel,
+    model: FaceColumns,
+    onto: number,
+    at: Float64Array,
+  ): number | null {
+    const box = this.boxOf(model);
+    if (!this.placed.has(onto) || !box) return null;
+    const reach =
+      Math.max(
+        Math.abs(box.min[0]),
+        Math.abs(box.min[1]),
+        Math.abs(box.min[2]),
+        Math.abs(box.max[0]),
+        Math.abs(box.max[1]),
+        Math.abs(box.max[2]),
+      ) + COMPILER_WIRE.units.nearMarginSixteenths;
+    const near = this.near;
+    for (let k = 0; k < 3; k++) {
+      const centre = Math.round((at[k] ?? 0) * SIXTEENTHS_PER_LDU);
+      near.min[k] = centre - reach;
+      near.max[k] = centre + reach;
+    }
+    this.flush(kernel, near);
+    const part = this.keyOf(kernel, model);
+    if (part === null) return null;
+    const tip = kernel.tipHeld(part, onto, near);
+    if (tip === "unknown-part" || tip === null) return null;
+    return UPRIGHT[tip] === true ? null : tip;
   }
 
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair> {
