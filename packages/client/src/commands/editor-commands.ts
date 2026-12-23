@@ -1388,6 +1388,7 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   const cancellable =
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
+    (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
     snapshot.fillDraft !== null ||
     snapshot.armedTable !== null ||
@@ -1704,9 +1705,13 @@ export function runEditorAction(
 ): void {
   editor.dismissSelectionNotes();
   switch (id) {
-    case "cancel":
-      if (!editor.cancelImport()) editor.cancelGesture();
+    case "cancel": {
+      const snapshot = editor.snapshot();
+      const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
+      if (stroking) editor.dropTrackEnd();
+      else if (!editor.cancelImport()) editor.cancelGesture();
       return;
+    }
     case "select-tool": {
       if (editor.dropTrackEnd()) return;
       const snapshot = editor.snapshot();

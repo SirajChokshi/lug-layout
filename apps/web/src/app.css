@@ -3625,10 +3625,22 @@ footer a {
   stroke-linejoin: round;
 }
 
-.train-tag[data-driven="true"] .train-tag-text {
+.train-tag[data-driven="true"] .train-tag-hit {
   fill: var(--accent);
+  stroke: var(--route-halo);
+  stroke-width: 2;
+}
+
+.train-tag-pointer {
+  fill: var(--accent);
+}
+
+.train-tag[data-driven="true"] .train-tag-text,
+.train-tag[data-driven="true"]:hover .train-tag-text {
+  fill: var(--text-on-accent);
   font-size: var(--text-heading);
   font-weight: var(--weight-strong);
+  stroke: none;
 }
 
 .train-tag:hover .train-tag-text {
@@ -3883,4 +3895,39 @@ footer a {
 .selection-import-file {
   margin: 0 0 var(--space-1);
   color: var(--text-secondary);
+}
+
+.play-train-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.play-train-list .play-train-row > button:first-child {
+  flex: 1 1 0;
+  width: auto;
+}
+
+.train-rename,
+.play-train-list .train-rename,
+.play-train-list .train-rename-form button {
+  flex: none;
+  width: auto;
+}
+
+.train-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.train-rename-form input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.train-rename-form button {
+  width: auto;
 }
