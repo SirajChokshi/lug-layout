@@ -91,7 +91,16 @@ interface SheetRuler {
   readonly textElsewhere?: true;
 }
 
-export type SheetNote = SheetZone | SheetLabel | SheetRuler;
+interface SheetLegend {
+  readonly kind: "legend";
+  readonly title: string | undefined;
+  readonly x: number;
+  readonly z: number;
+  readonly entries: ReadonlyArray<{ readonly color: string; readonly label: string }>;
+  readonly textElsewhere?: true;
+}
+
+export type SheetNote = SheetZone | SheetLabel | SheetRuler | SheetLegend;
 
 export interface PlanSheet {
   readonly name: string;

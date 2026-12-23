@@ -120,6 +120,7 @@ jobs:
       - name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
       - run: pnpm lint:boundaries
+      - run: pnpm check:strip-only
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}

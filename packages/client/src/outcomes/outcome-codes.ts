@@ -77,7 +77,6 @@ export const REASON = {
   notDerailed: "lug:not-derailed",
   noTrack: "lug:no-track",
   noTrain: "lug:no-train",
-  trainStopped: "lug:train-stopped",
   topSpeed: "lug:top-speed",
   nothingSelected: "lug:nothing-selected",
   mixedSelection: "lug:mixed-selection",
