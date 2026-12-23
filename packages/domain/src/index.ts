@@ -115,6 +115,7 @@ export {
   ConsistLayout,
   consistMembers,
   consistOf,
+  namedConsist,
   consistPoseProblem,
   memberTurned,
   membersSwapped,

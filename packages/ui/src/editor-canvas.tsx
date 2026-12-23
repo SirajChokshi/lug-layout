@@ -164,6 +164,7 @@ export function EditorCanvas({
         canvas.setPointerCapture(event.pointerId);
       }
     };
+    const moveEvent = "onpointerrawupdate" in canvas ? "pointerrawupdate" : "pointermove";
     const onPointerMove = (event: PointerEvent): void => {
       input.pointerMove(readPointer(pointer, event));
     };
@@ -248,7 +249,8 @@ export function EditorCanvas({
       paletteDrag.drop(ndcX(view, event.clientX), ndcY(view, event.clientY), event.timeStamp);
     };
     canvas.addEventListener("pointerdown", onPointerDown);
-    canvas.addEventListener("pointermove", onPointerMove);
+    if (moveEvent === "pointerrawupdate") canvas.addEventListener("pointerrawupdate", onPointerMove);
+    else canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("pointerleave", onLeave);
@@ -269,7 +271,9 @@ export function EditorCanvas({
       window.removeEventListener("drop", onFileDrop);
       resized.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
-      canvas.removeEventListener("pointermove", onPointerMove);
+      if (moveEvent === "pointerrawupdate")
+      canvas.removeEventListener("pointerrawupdate", onPointerMove);
+    else canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("pointerleave", onLeave);

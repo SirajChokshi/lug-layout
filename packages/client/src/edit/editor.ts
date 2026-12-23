@@ -74,6 +74,7 @@ import {
   type ConsistRequest,
   consistMembers,
   consistOf,
+  namedConsist,
   memberTurned,
   membersSwapped,
   turnedRound,
@@ -814,8 +815,11 @@ export interface ItemUse {
 }
 
 export interface RailTrainView {
+  readonly slot: number;
+  readonly renamable: boolean;
   readonly item: string;
   readonly label: string;
+  readonly named: boolean;
   readonly onRails: boolean;
   readonly models: number;
 }
@@ -1280,6 +1284,11 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   uncoupleSelectedVehicle(side: VehicleEnd, eventTimeMs: number): void;
   throwSelectedSwitches(eventTimeMs: number): void;
   removeTrain(index: number, eventTimeMs: number): void;
+  renameTrain(index: number, name: string, eventTimeMs: number): void;
+  renameRailTrain(handle: ConsistHandle, name: string, eventTimeMs: number): void;
+  trainSlot(handle: ConsistHandle): number;
+  trainRenamable(handle: ConsistHandle): boolean;
+  renameSelectedTrain(name: string, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
@@ -3154,6 +3163,9 @@ const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
 const DRAW_TRACK: OutcomeAction = { name: "Draw track", done: "Drew track" };
 const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
 const DELETE: OutcomeAction = { name: "Delete", done: "Deleted" };
+const RENAME: OutcomeAction = { name: "Rename", done: "Renamed" };
+const CARRIED_TRAIN_KEEPS_NAME =
+  "This train is part of a model, so it can't be given a name of its own.";
 const TAKE_OUT: OutcomeAction = { name: "Take out", done: "Took out" };
 const MOVE_TO: OutcomeAction = { name: "Move to", done: "Moved" };
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
@@ -3299,7 +3311,7 @@ function editLabel(edit: EditSummary | null): string | null {
     case "event":
       return "event details";
     case "label":
-      return "name and owner";
+      return edit.trainRename ? "rename train" : "name and owner";
     case "open-plan":
       return `open plan (${counted(edit.placements, "placement", "placements")}, ${counted(edit.pieces, "track piece", "track pieces")})`;
     case "layer":
@@ -3787,6 +3799,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
+  private readonly trainSlots = new WeakMap<ConsistRef, number>();
+  private readonly looseTrainSlots = new WeakMap<ConsistHandle, number>();
+  private trainSlotSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
     placement: (refId) => this.placeableAt(refId).label,
     train: (pose) => this.trainLabelOf(pose),
@@ -4307,6 +4322,7 @@ export class Editor implements IEditor, IEditedWorld {
     rails: () => this.railYard.rails(),
     trains: () => this.railYard.trains(),
     trainsVersion: () => this.railYard.trainsVersion(),
+    namesVersion: () => this.railYard.namesVersion(),
     solids: () => this.catalog.partSolids(),
   });
   private readonly clearanceIds = new IdTable(CLEARANCE_RECORD_SLOTS);
@@ -4329,6 +4345,8 @@ export class Editor implements IEditor, IEditedWorld {
   private gapTrains = -1;
   private gapReason: string | null = null;
   private verdictRevision = -1;
+  private verdictNames = -1;
+  private verdictEpoch = 0;
   private shownEnvelope = -1;
   private envelopeDrawn = false;
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
@@ -5684,8 +5702,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private clearanceFrame(startMs: number): void {
     const revision = this.clearance.revision();
-    if (revision !== this.verdictRevision) {
+    const names = this.clearance.namesRevision();
+    if (revision !== this.verdictRevision || names !== this.verdictNames) {
       this.verdictRevision = revision;
+      this.verdictNames = names;
+      this.verdictEpoch++;
       this.clearanceModel = null;
       this.clearanceDirty = true;
     }
@@ -5777,7 +5798,7 @@ export class Editor implements IEditor, IEditedWorld {
     record.z = pose.z;
     record.yPlates = pose.yPlates;
     record.rot = pose.rot;
-    record.revision = this.verdictRevision;
+    record.revision = this.verdictEpoch;
     record.seen = this.clearanceGeneration;
     if (record.verdict !== verdict) {
       record.verdict = verdict;
@@ -5786,7 +5807,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private settledAt(record: ClearanceRecord, handle: PlacementHandle): boolean {
-    return record.revision === this.verdictRevision && record.standsAt(handle);
+    return record.revision === this.verdictEpoch && record.standsAt(handle);
   }
 
   private clearanceBusy(): boolean {
@@ -12024,7 +12045,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private applyConsists(edit: AppliedEdit): void {
+    let renamed = false;
     for (const change of edit.consists) {
+      if (change.removed === null && change.added === null && change.from && change.to) {
+        renamed = true;
+      }
       if (change.removed) {
         this.railYard.remove(change.removed);
         this.consistRefs.delete(change.removed);
@@ -12032,6 +12057,16 @@ export class Editor implements IEditor, IEditedWorld {
       if (change.added) {
         this.consistRefs.set(change.added, change.consist);
         this.parkConsist(change.added);
+      }
+    }
+    if (renamed) {
+      this.railYard.renamed();
+      if (
+        this.selection.members.some(
+          (member) => member.kind === "train" || member.kind === "vehicle",
+        )
+      ) {
+        this.showSelection();
       }
     }
   }
@@ -12053,6 +12088,7 @@ export class Editor implements IEditor, IEditedWorld {
           }
         : {
             ...held,
+            ...(standing.name === undefined ? {} : { name: standing.name }),
             leadReversed: aim.reversed,
             anchor: aim.seat.anchor,
             coupled: [
@@ -12068,17 +12104,19 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trainLabelOf(pose: ConsistPose): string {
+    if (pose.name !== undefined) return pose.name;
     return consistLabel(vehicleRefs(pose).map((ref) => this.placeableAt(ref).label));
   }
 
   private trainMembers(pose: ConsistPose): ReadonlyArray<TrainMember> | null {
     const members: TrainMember[] = [];
+    const train = { pose };
     for (const { refId, reversed } of consistMembers(pose)) {
       const placeable = this.placeableAt(refId);
       const model = this.catalog.playModel(placeable);
       if (!model) return null;
       this.requestMeshes(placeable);
-      members.push({ model, reversed });
+      members.push({ model, reversed, train });
     }
     return members;
   }
@@ -12206,8 +12244,11 @@ export class Editor implements IEditor, IEditedWorld {
     const onRails = new Set(this.railYard.trains().map((train) => train.handle));
     this.update({
       trains: this.consists.consists().map((handle) => ({
+        slot: this.trainSlot(handle),
+        renamable: this.trainRenamable(handle),
         item: this.placeableAt(handle.pose.refId).id,
         label: this.trainLabelOf(handle.pose),
+        named: handle.pose.name !== undefined,
         onRails: onRails.has(handle),
         models: vehicleRefs(handle.pose).length,
       })),
@@ -13520,8 +13561,11 @@ export class Editor implements IEditor, IEditedWorld {
     const lead = this.placeableAt(handle.pose.refId);
     return {
       kind: "train",
+      slot: this.trainSlot(handle),
+      renamable: this.trainRenamable(handle),
       item: lead.id,
-      label: lead.label,
+      label: this.trainLabelOf(handle.pose),
+      named: handle.pose.name !== undefined,
       vehicles: train.consist.vehicles.length,
       lengthLdu: train.consist.vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
       box,
@@ -13622,7 +13666,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: `Can't turn ${label} round: its rear end isn't on track.` });
       return;
     }
-    const pose = consistOf(turnedRound(consistMembers(handle.pose)), anchor);
+    const pose = consistOf(turnedRound(consistMembers(handle.pose)), anchor, handle.pose.name);
     const edit = this.rearrange(
       "rotate",
       [{ consist: ref, to: pose }],
@@ -13638,7 +13682,7 @@ export class Editor implements IEditor, IEditedWorld {
     const ref = this.consistRefs.get(handle);
     if (!ref) return;
     const members = memberTurned(consistMembers(handle.pose), member);
-    const pose = consistOf(members, handle.pose.anchor);
+    const pose = consistOf(members, handle.pose.anchor, handle.pose.name);
     const edit = this.rearrange(
       "rotate",
       [{ consist: ref, to: pose }],
@@ -13659,7 +13703,11 @@ export class Editor implements IEditor, IEditedWorld {
       const members = consistMembers(handle.pose);
       const other = toward === "front" ? member - 1 : member + 1;
       if (!ref || other < 0 || other >= members.length) return;
-      const pose = consistOf(membersSwapped(members, member, other), handle.pose.anchor);
+      const pose = consistOf(
+        membersSwapped(members, member, other),
+        handle.pose.anchor,
+        handle.pose.name,
+      );
       const edit = this.rearrange(
         "move",
         [{ consist: ref, to: pose }],
@@ -13678,7 +13726,15 @@ export class Editor implements IEditor, IEditedWorld {
       { from: 0, to: member },
       { from: member + 1, to: count },
     ].filter(({ from, to }) => to > from);
-    const edit = this.splitTrain(handle, parts, "remove", "vacated", TAKE_OUT_REFUSED, eventTimeMs);
+    const edit = this.splitTrain(
+      handle,
+      parts,
+      member === 0 ? 1 : 0,
+      "remove",
+      "vacated",
+      TAKE_OUT_REFUSED,
+      eventTimeMs,
+    );
     const kept = edit?.consists.flatMap(({ added }) => (added ? [added] : []));
     if (kept) this.select(kept.slice(0, 1).map((train) => ({ kind: "train", train })));
   }
@@ -13695,7 +13751,15 @@ export class Editor implements IEditor, IEditedWorld {
         { from: 0, to: joint },
         { from: joint, to: count },
       ];
-      const edit = this.splitTrain(handle, parts, "move", "joint", UNCOUPLE_REFUSED, eventTimeMs);
+      const edit = this.splitTrain(
+        handle,
+        parts,
+        member,
+        "move",
+        "joint",
+        UNCOUPLE_REFUSED,
+        eventTimeMs,
+      );
       const own = edit?.consists[side === "front" ? 1 : 0]?.added;
       if (own) this.select([{ kind: "train", train: own }]);
     });
@@ -13704,6 +13768,7 @@ export class Editor implements IEditor, IEditedWorld {
   private splitTrain(
     handle: ConsistHandle,
     parts: ReadonlyArray<MemberRange>,
+    keeper: number,
     kind: EditKind,
     joints: BehindHead,
     refused: string,
@@ -13720,8 +13785,15 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ selectionRefusal: `${refused} ${anchor}` });
         return null;
       }
-      const consist = requests.length === 0 ? ref : null;
-      requests.push({ consist, to: consistOf(members.slice(from, to), anchor) });
+      const consist = from <= keeper && keeper < to ? ref : null;
+      requests.push({
+        consist,
+        to: consistOf(
+          members.slice(from, to),
+          anchor,
+          consist === ref ? handle.pose.name : undefined,
+        ),
+      });
     }
     if (requests.length === 0) requests.push({ consist: ref, to: null });
     return this.rearrange(kind, requests, handle, refused, eventTimeMs);
@@ -13733,7 +13805,9 @@ export class Editor implements IEditor, IEditedWorld {
     joint: number,
     head: BehindHead,
   ): ConsistAnchor | string {
-    const label = this.trainLabelOf(consistOf(members.slice(0, joint), handle.pose.anchor));
+    const label = this.trainLabelOf(
+      consistOf(members.slice(0, joint), handle.pose.anchor, handle.pose.name),
+    );
     const arc = this.railYard.memberOffsets(handle)?.[joint];
     if (arc === undefined) return `${label} isn't standing on the rails.`;
     return this.railYard.anchorBehind(handle, arc, head) ?? `${label}'s rear isn't on track.`;
@@ -13851,6 +13925,57 @@ export class Editor implements IEditor, IEditedWorld {
       const turns = quarterTurned(rot, -only.model.handle.rot);
       if (turns !== 0) this.turnSelection(pivot, turns, eventTimeMs);
     });
+  }
+
+  renameTrain(index: number, name: string, eventTimeMs: number): void {
+    const handle = this.consists.consists()[index];
+    if (handle) this.renameConsist(handle, name, eventTimeMs);
+  }
+
+  renameSelectedTrain(name: string, eventTimeMs: number): void {
+    const handle = this.selection.vehicle?.train ?? this.selection.trains[0];
+    if (handle) this.renameConsist(handle, name, eventTimeMs);
+  }
+
+  renameRailTrain(handle: ConsistHandle, name: string, eventTimeMs: number): void {
+    this.renameConsist(handle, name, eventTimeMs);
+  }
+
+  trainRenamable(handle: ConsistHandle): boolean {
+    return this.consistRefs.has(handle);
+  }
+
+  trainSlot(handle: ConsistHandle): number {
+    const ref = this.consistRefs.get(handle);
+    const known = ref ? this.trainSlots.get(ref) : this.looseTrainSlots.get(handle);
+    if (known !== undefined) return known;
+    this.trainSlotSerial += 1;
+    if (ref) this.trainSlots.set(ref, this.trainSlotSerial);
+    else this.looseTrainSlots.set(handle, this.trainSlotSerial);
+    return this.trainSlotSerial;
+  }
+
+  private renameConsist(handle: ConsistHandle, name: string, eventTimeMs: number): void {
+    if (this.state.readOnly || !handle) return;
+    const ref = this.consistRefs.get(handle);
+    if (!ref) {
+      this.refuse(
+        refusedAt(
+          this.placeableAt(handle.pose.refId).id,
+          { x: 0, z: 0, rot: 0 },
+          CARRIED_TRAIN_KEEPS_NAME,
+        ),
+        CARRIED_TRAIN_KEEPS_NAME,
+        RENAME,
+      );
+      return;
+    }
+    const to = namedConsist(handle.pose, name);
+    if (to.name === handle.pose.name) return;
+    this.show(
+      this.history.commit("label", [], NO_TRACK_CHANGE, null, null, null, [{ consist: ref, to }]),
+      eventTimeMs,
+    );
   }
 
   removeTrain(index: number, eventTimeMs: number): void {
@@ -14435,7 +14560,10 @@ export class Editor implements IEditor, IEditedWorld {
     const members = aim.end === "rear" ? [...standing, ...oriented] : [...oriented, ...standing];
     const edit = this.history.commit("move", [], NO_TRACK_CHANGE, null, null, null, [
       { consist: draggedRef, to: null },
-      { consist: holderRef, to: consistOf(members, aim.seat.anchor) },
+      {
+        consist: holderRef,
+        to: consistOf(members, aim.seat.anchor, aim.holder.pose.name ?? dragged.pose.name),
+      },
     ]);
     this.show(edit, eventTimeMs);
     const coupled = edit.consists.find(({ added }) => added)?.added;
@@ -16774,8 +16902,10 @@ export class Editor implements IEditor, IEditedWorld {
     const items = new Map(this.catalogItems.map((item) => [item.group, item.label]));
     const files = new Map(imports.map((file) => [importRef(file.sha256), file.name]));
     const label = (ref: string): string => items.get(ref) ?? files.get(ref) ?? ref;
-    return consists.map((consist) =>
-      consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
+    return consists.map(
+      (consist) =>
+        consist.name ??
+        consistLabel([consist, ...(consist.coupled ?? [])].map((vehicle) => label(vehicle.ref))),
     );
   }
 
@@ -17000,6 +17130,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.consists.consists().map(({ pose }) => ({
       ref: this.catalog.refs()[pose.refId] ?? "",
       color: pose.colorId,
+      ...(pose.name === undefined ? {} : { name: pose.name }),
       ...(pose.leadReversed ? { leadReversed: true } : {}),
       track: this.pieceRecord(pose.anchor.track),
       route: pose.anchor.route,
@@ -17510,6 +17641,7 @@ export class Editor implements IEditor, IEditedWorld {
         refId: target.refId,
         colorId: target.colorId,
         leadReversed: record.leadReversed === true,
+        ...(record.name === undefined ? {} : { name: record.name }),
         anchor: {
           track: piece,
           route: record.route,

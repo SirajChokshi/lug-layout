@@ -32,6 +32,7 @@ export interface ClearanceSources {
   rails(): RailTrack | null;
   trains(): ReadonlyArray<RailTrain>;
   trainsVersion(): number;
+  namesVersion(): number;
   solids(): IPartSolids;
 }
 
@@ -168,16 +169,22 @@ function sameTrains(a: ReadonlyArray<RailTrain>, b: ReadonlyArray<RailTrain>): b
   return true;
 }
 
+interface SectionName {
+  readonly train: number;
+  readonly vehicle: string | null;
+}
+
 interface Built {
   readonly kernel: EnvelopeKernel;
   readonly rails: RailTrack;
   readonly trains: ReadonlyArray<RailTrain>;
   guideway: number | null;
   envelope: number | null;
+  readonly sections: ReadonlyArray<SectionName>;
+  readonly unmeasured: ReadonlyArray<number>;
   readonly labels: ReadonlyArray<string>;
   readonly unsure: TrainClearance;
   readonly named: ReadonlyArray<string>;
-  readonly unmeasured: ReadonlyArray<string>;
   state: EnvelopeState | null;
 }
 
@@ -193,7 +200,9 @@ function settledState(built: Built): EnvelopeState | null {
   const refusedPieces = new Set(
     result.refused.map((route) => rails.graph.edgePlacement[route * 2] ?? -1),
   ).size;
-  const unmeasured = made.made ? built.unmeasured : [...built.unmeasured, ...named];
+  const unmeasured = made.made
+    ? built.unmeasured.map((train) => named[train] ?? "")
+    : [...built.unmeasured.map((train) => named[train] ?? ""), ...named];
   return { kind: "ready", trains: named, unmeasured, refusedPieces };
 }
 
@@ -211,6 +220,55 @@ function freed(built: Built): void {
   built.guideway = null;
 }
 
+function namedSection(section: SectionName, named: ReadonlyArray<string>): string {
+  const label = named[section.train] ?? "";
+  return section.vehicle === null ? label : `the ${section.vehicle} of ${label}`;
+}
+
+function namedTrains(built: Built): ReadonlyArray<string> {
+  return built.trains.map((train) => trainLabel(train.members));
+}
+
+function relabeled(built: Built, named: ReadonlyArray<string>): Built {
+  const labels = built.sections.map((section) => namedSection(section, named));
+  const unsure: TrainClearance = { kind: "unsure", trains: named };
+  const state = built.state;
+  if (state === null) return { ...built, labels, named, unsure };
+  switch (state.kind) {
+    case "ready":
+      return {
+        ...built,
+        labels,
+        named,
+        unsure,
+        state: {
+          ...state,
+          trains: named,
+          unmeasured: built.unmeasured.map((train) => named[train] ?? ""),
+        },
+      };
+    case "failed":
+      return {
+        ...built,
+        labels,
+        named,
+        unsure,
+        state: { ...state, trains: named },
+      };
+    case "noEngine":
+    case "noTrains":
+      return built;
+    default: {
+      const unhandled: never = state;
+      throw new Error(`unhandled envelope ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+function sameNames(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+  return a.length === b.length && a.every((name, i) => name === b[i]);
+}
+
 function trainsNamed(labels: ReadonlyArray<string>, sections: ReadonlyArray<number>): string {
   const named: string[] = [];
   for (const section of sections) {
@@ -226,15 +284,37 @@ export class ClearanceEnvelopes {
   private built: Built | null = null;
   private checking: Built | null = null;
   private version = 0;
+  private labelsVersion = 0;
   private seenKernel: EnvelopeKernel | null = null;
   private seenRails: RailTrack | null = null;
   private seenTrains = -1;
+  private seenNames = -1;
 
   constructor(private readonly sources: ClearanceSources) {}
 
   revision(): number {
     this.current();
     return this.version;
+  }
+
+  namesRevision(): number {
+    this.current();
+    return this.labelsVersion;
+  }
+
+  private followNames(): void {
+    const names = this.sources.namesVersion();
+    if (names === this.seenNames) return;
+    this.seenNames = names;
+    const built = this.built;
+    if (!built) return;
+    const kind = built.state?.kind;
+    if (kind !== undefined && kind !== "ready" && kind !== "failed") return;
+    const named = namedTrains(built);
+    if (sameNames(named, built.named)) return;
+    this.built = relabeled(built, named);
+    if (this.checking === built) this.checking = this.built;
+    this.labelsVersion++;
   }
 
   state(): EnvelopeState {
@@ -245,6 +325,7 @@ export class ClearanceEnvelopes {
   }
 
   peek(): EnvelopeState | null {
+    this.followNames();
     const kernel = this.sources.kernel();
     if (!kernel) return NO_ENGINE;
     const rails = this.sources.rails();
@@ -348,6 +429,7 @@ export class ClearanceEnvelopes {
   }
 
   private current(): Built | null {
+    this.followNames();
     const kernel = this.sources.kernel();
     const rails = this.sources.rails();
     if (this.unchangedSince(kernel, rails)) return this.built;
@@ -389,10 +471,11 @@ export class ClearanceEnvelopes {
         trains: [...trains],
         guideway: null,
         envelope: null,
+        sections: [],
+        unmeasured: [],
         labels: [],
         unsure: { kind: "unsure", trains: named },
         named,
-        unmeasured: [],
         state: {
           kind: "failed",
           trains: named,
@@ -411,20 +494,22 @@ export class ClearanceEnvelopes {
   ): Built {
     const solids = this.sources.solids();
     const sections: KernelTrainSection[] = [];
-    const labels: string[] = [];
-    const unmeasured: string[] = [];
+    const sectionNames: SectionName[] = [];
+    const unmeasuredTrains: number[] = [];
     trains.forEach((train, t) => {
-      const label = named[t] ?? "";
       const { vehicles, vehicleModels } = train.consist;
       vehicles.forEach((vehicle, v) => {
         const model = vehicleModels[v];
         const section = model ? sectionOf(vehicle, model, solids, train.head.edge) : null;
         if (!section || !model) {
-          unmeasured.push(label);
+          unmeasuredTrains.push(t);
           return;
         }
         sections.push(section);
-        labels.push(vehicles.length === 1 ? label : `the ${withoutYear(model.label)} of ${label}`);
+        sectionNames.push({
+          train: t,
+          vehicle: vehicles.length === 1 ? null : withoutYear(model.label),
+        });
       });
     });
     const envelope = sections.length > 0 ? kernel.envelopeNew(guideway, sections) : null;
@@ -434,10 +519,11 @@ export class ClearanceEnvelopes {
       trains: [...trains],
       guideway,
       envelope,
-      labels,
+      sections: sectionNames,
+      unmeasured: unmeasuredTrains,
+      labels: sectionNames.map((section) => namedSection(section, named)),
       unsure: { kind: "unsure", trains: named },
       named,
-      unmeasured,
       state: null,
     };
   }
