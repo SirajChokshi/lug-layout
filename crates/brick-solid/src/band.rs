@@ -210,6 +210,22 @@ pub struct RadicalSum {
 }
 
 const TRIAL_LIMIT: u32 = 1 << 12;
+const FIRST_BRACKET_BITS: u32 = 64;
+
+fn root_bracket(radicand: &ExactRational, bits: u32) -> (ExactRational, ExactRational) {
+    let scaled = (radicand.numerator() * radicand.denominator()) << (2 * bits as usize);
+    let root = scaled.sqrt();
+    let denominator = radicand.denominator() << bits as usize;
+    let exact = &root * &root == scaled;
+    let below =
+        ExactRational::new(root.clone(), denominator.clone()).expect("a positive denominator");
+    let above = if exact {
+        below.clone()
+    } else {
+        ExactRational::new(root + 1u32, denominator).expect("a positive denominator")
+    };
+    (below, above)
+}
 
 fn square_free(radicand: &ExactRational) -> (ExactRational, ExactRational) {
     let whole = radicand.numerator() * radicand.denominator();
@@ -325,27 +341,36 @@ impl RadicalSum {
     }
 
     pub fn sign(&self) -> Ordering {
-        match self.terms.len() {
-            0 => Ordering::Equal,
-            1 => self.terms[0].0.sign(),
-            _ => {
-                let first = RadicalSum {
-                    terms: vec![self.terms[0].clone()],
-                };
-                let rest = RadicalSum {
-                    terms: self.terms[1..].to_vec(),
-                };
-                let (a, b) = (first.sign(), rest.sign());
-                if a == b {
-                    return a;
-                }
-                match first.mul(&first).sub(&rest.mul(&rest)).sign() {
-                    Ordering::Equal => Ordering::Equal,
-                    Ordering::Greater => a,
-                    Ordering::Less => b,
-                }
-            }
+        if self.terms.is_empty() {
+            return Ordering::Equal;
         }
+        let mut bits = FIRST_BRACKET_BITS;
+        loop {
+            let (low, high) = self.bracket(bits);
+            if low.sign() == Ordering::Greater {
+                return Ordering::Greater;
+            }
+            if high.sign() == Ordering::Less {
+                return Ordering::Less;
+            }
+            bits *= 2;
+        }
+    }
+
+    fn bracket(&self, bits: u32) -> (ExactRational, ExactRational) {
+        let mut low = ExactRational::integer(0);
+        let mut high = ExactRational::integer(0);
+        for (coefficient, radicand) in &self.terms {
+            let (below, above) = root_bracket(radicand, bits);
+            let (least, most) = if coefficient.sign() == Ordering::Less {
+                (coefficient.mul(&above), coefficient.mul(&below))
+            } else {
+                (coefficient.mul(&below), coefficient.mul(&above))
+            };
+            low = low.add(&least);
+            high = high.add(&most);
+        }
+        (low, high)
     }
 
     pub fn compare(&self, other: &RadicalSum) -> Ordering {
