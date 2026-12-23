@@ -24982,6 +24982,83 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
   });
 }, 120_000);
 
+it("says after an arrow-key nudge or an R which model a user's own tower unjoined from, and while a held tower is turned, as a held move does, and says nothing when it stays joined", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  editor.setPlacementMode("precise");
+  const place = placer(editor, backend);
+  const module = await importUserFile(
+    editor,
+    "my-brick-plate.ldr",
+    userRoadFile("my-brick-plate.ldr", ["1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const tower = await importUserFile(
+    editor,
+    "my-tower.ldr",
+    userRoadFile("my-tower.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(module, 320, 320);
+  const unjoins = "unjoins from my-brick-plate.ldr";
+  const shown = () => toolHints(editor.snapshot()).detail;
+  const selectTower = (at: Ground) => {
+    expect(selectAt(editor, backend, ...at)?.item).toBe(tower);
+  };
+  const edits = (at: Ground) => {
+    selectTower(at);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { hint: shown(), poses: posesOf(editor) };
+    editor.dismissSelectionNotes();
+    const nextCommand = shown();
+    editor.undo(0);
+    const undone = shown();
+    selectTower(at);
+    editor.rotate(0, 1);
+    const turned = shown();
+    editor.undo(0);
+    return { nudged, nextCommand, undone, turned };
+  };
+
+  const middle: Ground = [320, 600];
+  const edge: Ground = [660, 600];
+  await place(tower, ...middle);
+  const staysJoined = edits(middle);
+  selectTower(middle);
+  editor.deleteSelection(0);
+
+  await place(tower, ...edge);
+  const laid = posesOf(editor);
+  const leaves = edits(edge);
+  selectTower(edge);
+  backend.aim(...edge);
+  editor.selectDragStart(0, 0, false);
+  editor.rotate(0, 1);
+  const held = await settledGesture(editor, frame);
+  const heldTurn = shown();
+  editor.cancelGesture();
+
+  expect(staysJoined).toMatchObject({
+    nudged: { hint: "0°" },
+    turned: "90°",
+  });
+  expect(leaves).toMatchObject({
+    nudged: {
+      hint: `0° · ${unjoins}`,
+      poses: laid.map((pose) =>
+        pose.replace(` ${edge[0]},${edge[1]} `, ` ${edge[0] + STUD},${edge[1]} `),
+      ),
+    },
+    nextCommand: "0°",
+    undone: "0°",
+    turned: `90° · ${unjoins}`,
+  });
+  expect({
+    heldTurn,
+    leaves: held?.kind === "move" ? held.leaves.map(({ placed }) => placed.item) : null,
+  }).toEqual({ heldTurn: `by 0, 0 studs · ${unjoins}`, leaves: [module] });
+}, 120_000);
+
 const OFF_THE_MODULE_X = [2560, 2580, 2600];
 const MESH_FILE = ".glb";
 const SLOW_CLOCK_STEP_MS = 1;
@@ -29412,6 +29489,37 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       refusedClicks: 0,
     });
   }, 240_000);
+
+  it("says which model a nudge of a user's own arch siding unjoined from once the nudge lands after waiting for the laid straight's shape", async () => {
+    const { editor, backend, frame, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const partner = await importUserFile(
+      editor,
+      "my-west-run.ldr",
+      userRoadFile("my-west-run.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+    );
+    await placer(editor, backend)(file, 0, FAR_Z);
+    await placer(editor, backend)(partner, -480, FAR_Z);
+    expect(selectAt(editor, backend, 0, FAR_Z)?.item).toBe(file);
+    const laid = groupOutcome(editor);
+    const shown = () => toolHints(editor.snapshot()).detail;
+
+    editor.moveSelectionBy(0, -FAR_Z, 0);
+    const meanwhile = { hint: shown(), poses: groupOutcome(editor).poses };
+    gate.open();
+    await vi.waitFor(() => expect(groupOutcome(editor).undoDepth).toBe(laid.undoDepth + 1), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+    await frame();
+
+    expect(meanwhile).toEqual({ hint: SIDING_WAITING_FOR_STRAIGHT, poses: laid.poses });
+    expect({ hint: shown(), poses: groupOutcome(editor).poses }).toEqual({
+      hint: "0° · unjoins from my-west-run.ldr",
+      poses: [`${partner} -480 ${FAR_Z} 0 0`, sidingAtJoin(file)].toSorted(),
+    });
+  }, 120_000);
 
   it("keeps a paste waiting at its join for that shape on a user's baseplates, where another run's open end in reach offers a join clear of the first run, and lands it joined at the pose it was clicked at once the shape arrives", async () => {
     const runWestOfTheSiding: readonly [PlanPoint, PlanPoint] = [
