@@ -37,6 +37,7 @@
   --ref-cue-amber-400: #ffb000;
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
+  --ref-plan-table-rim: #f3e6cc;
   --ref-sky: #d9e6f2;
 
   --surface-canvas: var(--ref-sky);
@@ -117,6 +118,7 @@
   --cue-fits: var(--status-ok);
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
+  --plan-table-rim: var(--ref-plan-table-rim);
   --display-skirt-slate: #3e485a;
   --display-skirt-black: #1c1c1e;
   --display-skirt-navy: #1f3a68;
@@ -166,6 +168,7 @@
   --menubar-height: 28px;
   --toolstrip-height: 32px;
   --statusbar-height: 28px;
+  --inspector-head-height: 28px;
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;

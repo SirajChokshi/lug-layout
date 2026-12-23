@@ -57,7 +57,8 @@ const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
-const PLAN_TABLE_TINT = 0.45;
+const CARRIED_STAGE_GRID = 0.45;
+const PLAN_TABLE_SHADOW_SHARE = 0.31;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -201,6 +202,7 @@ export class DisplayGround {
   private readonly table: Mesh;
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
+  private readonly carriesPlanTables = uniform(0);
   private readonly floorGridShown = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
@@ -224,8 +226,8 @@ export class DisplayGround {
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
       mix(
-        gridded(FLOOR_COLOR, this.floorGridShown),
-        gridded(DISPLAY_OUTSIDE_ROOM_SRGB, this.floorGridShown),
+        gridded(FLOOR_COLOR, this.floorGridShown.mul(this.gridFade())),
+        gridded(DISPLAY_OUTSIDE_ROOM_SRGB, this.floorGridShown.mul(this.gridFade())),
         this.roomShown,
       ).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
@@ -279,8 +281,9 @@ export class DisplayGround {
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
-    const side = vec4(cloth.mul(faceShade()), shown);
-    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
+    const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
+    const stageGrid = this.gridShown.mul(this.gridFade());
+    const top = vec4(gridded(TABLE_TOP_COLOR, stageGrid), 1);
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -291,9 +294,20 @@ export class DisplayGround {
     return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
   }
 
+  private gridFade(): Node<"float"> {
+    return mix(float(1), float(CARRIED_STAGE_GRID), this.carriesPlanTables);
+  }
+
   planTableTop(tableSrgb: number): Node<"vec3"> {
-    const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
-    return gridded(onStage.getHex(), this.gridShown);
+    return gridded(tableSrgb, this.gridShown);
+  }
+
+  planTableShadow(): Node<"vec3"> {
+    return linearRgb(TABLE_TOP_COLOR).mul(PLAN_TABLE_SHADOW_SHARE);
+  }
+
+  carryPlanTables(carries: boolean): void {
+    this.carriesPlanTables.value = carries ? 1 : 0;
   }
 
   configure(settings: GroundSettings | null): void {

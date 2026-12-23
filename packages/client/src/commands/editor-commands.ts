@@ -42,6 +42,7 @@ export type EditorActionId =
   | "zone-tool"
   | "label-tool"
   | "ruler-tool"
+  | "legend-tool"
   | "clear-rulers"
   | "close-zone"
   | "cycle-fill-grid"
@@ -391,6 +392,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Tools",
     keys: [{ key: "u", shift: true }],
     keywords: "dimension distance measure saved attach note snap",
+  },
+  {
+    id: "legend-tool",
+    title: "Legend",
+    group: "Tools",
+    keys: [{ key: "n", shift: true }],
+    keywords: "key colours colors zones swatch note explain",
   },
   {
     id: "cycle-fill-grid",
@@ -1091,6 +1099,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "zone-tool") return snapshot.mode === "zone";
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
+  if (id === "legend-tool") return snapshot.mode === "legend";
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
@@ -1132,6 +1141,7 @@ const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zone-tool",
   "label-tool",
   "ruler-tool",
+  "legend-tool",
 ]);
 
 export function runsDuringPlay(id: CommandId): boolean {
@@ -1370,6 +1380,7 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   const cancellable =
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
+    (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
     snapshot.fillDraft !== null ||
     snapshot.armedTable !== null ||
@@ -1577,6 +1588,7 @@ export function commandBlocker(
     case "zone-tool":
     case "label-tool":
     case "ruler-tool":
+    case "legend-tool":
     case "toggle-joins":
     case "toggle-grid":
     case "toggle-shadows":
@@ -1686,9 +1698,13 @@ export function runEditorAction(
 ): void {
   editor.dismissSelectionNotes();
   switch (id) {
-    case "cancel":
-      if (!editor.cancelImport()) editor.cancelGesture();
+    case "cancel": {
+      const snapshot = editor.snapshot();
+      const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
+      if (stroking) editor.dropTrackEnd();
+      else if (!editor.cancelImport()) editor.cancelGesture();
       return;
+    }
     case "select-tool": {
       if (editor.dropTrackEnd()) return;
       const snapshot = editor.snapshot();
@@ -1890,6 +1906,9 @@ export function runEditorAction(
       return;
     case "ruler-tool":
       editor.setNoteTool(editor.snapshot().mode === "ruler" ? null : "ruler");
+      return;
+    case "legend-tool":
+      editor.setNoteTool(editor.snapshot().mode === "legend" ? null : "legend");
       return;
     case "close-zone":
       editor.finishNote();
