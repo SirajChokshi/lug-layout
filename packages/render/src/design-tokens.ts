@@ -25,3 +25,6 @@ export const DISPLAY_SKIRT_CREAM_SRGB = 0xd8ccb0;
 export const DISPLAY_OUTSIDE_ROOM_SRGB = 0x8f8a80;
 export const DISPLAY_ROOM_BACKDROP_SRGB = 0xece7dd;
 export const PLAN_GROUND_SRGB = 0xe6e9ee;
+export const VERSION_ADDED_SRGB = 0x00a8cc;
+export const VERSION_REMOVED_SRGB = 0xd93025;
+export const VERSION_MOVED_SRGB = 0xe37400;

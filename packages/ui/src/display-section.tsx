@@ -48,7 +48,7 @@ export function DisplaySection({
       className="display-section"
       title="Display"
       glance={display.showStage ? `${skirtName(display.skirtSrgb)} skirt` : "Table hidden"}
-      defaultOpen={false}
+      open={false}
     >
       <label className="display-toggle">
         <input

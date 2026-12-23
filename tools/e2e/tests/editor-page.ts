@@ -1,9 +1,17 @@
 import type { HoverMateCount, PlacementHover, PlacementMode, ShellMode } from "@brr/client";
 import type { FetchFunction } from "@brr/import";
 import type { GraphicsApi } from "@brr/render";
-import { expect, type Locator, type Page } from "@playwright/test";
-import { access, readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import {
+  expect,
+  type BrowserContext,
+  type FileChooser,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
@@ -32,6 +40,8 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW: ReadonlyArray<URL> = [
   new URL("../../../.cache/ldraw/", import.meta.url),
   new URL("../../../.cache/ldraw-audit/", import.meta.url),
+  new URL("../../../.cache/ldraw-library/", import.meta.url),
+  new URL("../../../.cache/ldraw-starters/", import.meta.url),
 ];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
@@ -46,12 +56,38 @@ function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
 }
 
+const CATALOG = fileURLToPath(new URL("../../../.cache/catalog/ldraw-library/", import.meta.url));
+const FULL_LIBRARY = join(CATALOG, "..", "..", "e2e-ldraw-library");
+let fullLibrary: Promise<URL> | undefined;
+
+async function extractFullLibrary(): Promise<URL> {
+  const present = await access(join(FULL_LIBRARY, "parts")).then(
+    () => true,
+    () => false,
+  );
+  if (!present) {
+    await mkdir(join(FULL_LIBRARY, ".."), { recursive: true });
+    const scratch = await mkdtemp(`${FULL_LIBRARY}-`);
+    const unpacked = spawnSync(
+      "tar",
+      ["-xzf", join(CATALOG, "ldraw-parts.tar.gz"), "-C", scratch, "--strip-components=2"],
+      { encoding: "utf8" },
+    );
+    if (unpacked.status !== 0)
+      throw new Error(`the pinned LDraw library didn't unpack: ${unpacked.stderr}`);
+    await rename(scratch, FULL_LIBRARY).catch(() => rm(scratch, { recursive: true, force: true }));
+  }
+  return pathToFileURL(`${FULL_LIBRARY}/`);
+}
+
 async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
   for (const root of PINNED_LDRAW) {
     const bytes = await readFile(new URL(path, root)).catch(() => null);
     if (bytes !== null) return bytes;
   }
-  return null;
+  fullLibrary ??= extractFullLibrary();
+  const root = await fullLibrary.catch(() => null);
+  return root === null ? null : readFile(new URL(path, root)).catch(() => null);
 }
 
 interface EditStateElement extends HTMLElement {
@@ -331,6 +367,21 @@ export async function startEmpty(page: Page): Promise<void> {
   await expect(welcome).toHaveCount(0);
 }
 
+async function fileChooserInterceptionStarted(page: Page): Promise<void> {
+  await page.evaluate(() => undefined);
+}
+
+export async function fileChooserOpenedBy(
+  page: Page,
+  open: () => Promise<unknown>,
+): Promise<FileChooser> {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    fileChooserInterceptionStarted(page).then(open),
+  ]);
+  return chooser;
+}
+
 export async function chooseFromFileMenu(page: Page, action: string): Promise<void> {
   await page.locator(".menubar .menu-button", { hasText: "File" }).click();
   await page.locator(`.menu-list [data-action="${action}"]`).click();
@@ -410,6 +461,31 @@ async function unpinnedReference(path: string): Promise<string | null> {
   return held.includes(true) ? null : reference;
 }
 
+export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLibrary> {
+  let served = 0;
+  const usersOwnParts = UsersOwnParts.of(context);
+  const reported = new Set<string>();
+  await context.route(GITHUB_RAW, async (route) => {
+    const url = route.request().url();
+    const path = pinnedLdrawPath(url);
+    const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
+    if (text !== undefined) {
+      served += 1;
+      await route.fulfill({ status: 200, body: text });
+      return;
+    }
+    const missing = path === undefined ? url : await unpinnedReference(path);
+    if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
+      reported.add(missing);
+      expect
+        .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
+        .toBe(true);
+    }
+    await route.fulfill({ status: HTTP_NOT_FOUND });
+  });
+  return { served: () => served };
+}
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
@@ -439,6 +515,7 @@ export class EditorPage {
     starter: string,
     api: GraphicsApi = "webgl2",
   ): Promise<EditorPage> {
+    await serveLdrawLibrary(page.context());
     const editor = await EditorPage.load(page, "", api);
     const welcome = page.locator(".welcome");
     await welcome.locator(`[data-starter="${starter}"]`).click();
@@ -1175,29 +1252,8 @@ export class EditorPage {
     return read();
   }
 
-  async serveLdrawLibrary(): Promise<RawLibrary> {
-    let served = 0;
-    const usersOwnParts = UsersOwnParts.of(this.page.context());
-    const reported = new Set<string>();
-    await this.page.context().route(GITHUB_RAW, async (route) => {
-      const url = route.request().url();
-      const path = pinnedLdrawPath(url);
-      const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
-      if (text !== undefined) {
-        served += 1;
-        await route.fulfill({ status: 200, body: text });
-        return;
-      }
-      const missing = path === undefined ? url : await unpinnedReference(path);
-      if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
-        reported.add(missing);
-        expect
-          .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
-          .toBe(true);
-      }
-      await route.fulfill({ status: HTTP_NOT_FOUND });
-    });
-    return { served: () => served };
+  serveLdrawLibrary(): Promise<RawLibrary> {
+    return serveLdrawLibrary(this.page.context());
   }
 
   blockLibraryBake(): () => void {

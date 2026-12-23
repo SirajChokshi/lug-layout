@@ -1,16 +1,9 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { ZETA16_EXACT_NUMBER_BOUND, ZETA16_ZERO, pose16, zeta16, type Zeta16 } from "@brr/math";
-import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
-import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { STRAIGHT, startTrackWorld } from "./started-track-world.test-support.ts";
 
-const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 2;
-const NO_PLACED = { models: () => [], version: 0 };
 const INT32_LIMIT = 2n ** 31n;
 const RUN_SPACING_STUDS = 100n;
 const WIDE_PELL_NUMERATOR = 4_478_554_083n;
@@ -29,24 +22,7 @@ const ORIGINS: ReadonlyArray<Zeta16> = [
 ];
 
 async function farTrackWorld() {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
-  await installTestLayoutKernel(container);
-  await container.get(PLACEABLE_CATALOG).start(bundle);
-  const network = container.get(TRACK_NETWORK);
-  const world = container.get(TRACK_WORLD);
-  world.start(bundle, NO_PLACED);
-  const drawing = world.drawing();
-  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.part === STRAIGHT);
-  if (!drawing || straight < 0) throw new Error("the track world has no 9V straight to lay");
+  const { bundle, network, world, drawing, straight } = await startTrackWorld();
   for (const position of ORIGINS) {
     const run = chainedPoses(
       { parts: [], trackCatalog: bundle.trackCatalog },

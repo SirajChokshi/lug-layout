@@ -8,14 +8,14 @@ import type {
   SimRequest,
 } from "@brr/sim";
 import { inject, injectable } from "inversify";
-import { SIM_WORKER_PORT } from "../tokens.ts";
+import { ENGINE_MODULES, SIM_WORKER_PORT } from "../tokens.ts";
+import type { IEngineModules } from "../engine/engine-modules.ts";
 
 export interface ISimClient {
   load(load: SimLoad): Promise<SimLoaded>;
   run(running: boolean): void;
   command(command: SimCommand): Promise<boolean>;
   latestFrame(): SimFrameMessage | null;
-  nextFrame(): Promise<SimFrameMessage>;
 }
 
 function unexpected(reply: SimReply, wanted: SimReply["kind"]): Error {
@@ -27,15 +27,16 @@ function unexpected(reply: SimReply, wanted: SimReply["kind"]): Error {
 export class SimWorkerProxy implements ISimClient {
   private readonly endpoint: RpcEndpoint<SimRequest, SimReply>;
   private latest: SimFrameMessage | null = null;
-  private readonly frameWaiters: Array<(frame: SimFrameMessage) => void> = [];
 
-  constructor(@inject(SIM_WORKER_PORT) port: RpcPort) {
+  constructor(
+    @inject(SIM_WORKER_PORT) port: RpcPort,
+    @inject(ENGINE_MODULES) private readonly engine: IEngineModules,
+  ) {
     this.endpoint = new RpcEndpoint(port, SIM_PROTOCOL);
     this.endpoint.listen((reply) => {
       if (reply.kind !== "frame") return;
       const previous = this.latest;
       this.latest = reply.frame;
-      for (const resolve of this.frameWaiters.splice(0)) resolve(reply.frame);
       if (previous) {
         this.endpoint.post({ kind: "recycle", buffer: previous.data }, [previous.data.buffer]);
       }
@@ -44,7 +45,8 @@ export class SimWorkerProxy implements ISimClient {
 
   async load(load: SimLoad): Promise<SimLoaded> {
     this.latest = null;
-    const reply = await this.endpoint.request({ kind: "load", load });
+    const engine = await this.engine.module("sim");
+    const reply = await this.endpoint.request({ kind: "load", load, engine });
     if (reply.kind !== "loaded") throw unexpected(reply, "loaded");
     return reply.loaded;
   }
@@ -61,9 +63,5 @@ export class SimWorkerProxy implements ISimClient {
 
   latestFrame(): SimFrameMessage | null {
     return this.latest;
-  }
-
-  nextFrame(): Promise<SimFrameMessage> {
-    return new Promise((resolve) => this.frameWaiters.push(resolve));
   }
 }

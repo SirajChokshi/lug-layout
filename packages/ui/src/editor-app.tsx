@@ -37,6 +37,7 @@ import {
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IBuilderColours,
   type IPlanTrackHeights,
   type IShowcase,
   type IStarterWorlds,
@@ -58,7 +59,6 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
@@ -99,7 +99,12 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
+import {
+  useEditorSnapshot,
+  useShellSnapshot,
+  useChromeSnapshot,
+  useRefusedClicks,
+} from "./use-editor.ts";
 import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -112,6 +117,7 @@ import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
+const PARTS_LIST_HEADINGS: ReadonlyArray<string> = ["Parts list"];
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
 const CHECKS_HEADINGS: ReadonlyArray<string> = ["Checks"];
@@ -132,6 +138,7 @@ interface EditorAppProps {
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
   readonly trackHeights: IPlanTrackHeights;
+  readonly builderColours: IBuilderColours;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -366,6 +373,7 @@ function EditorShell({
   camera,
   scaleBar,
   trackHeights,
+  builderColours,
   plans,
   annotations,
   notes,
@@ -395,6 +403,7 @@ function EditorShell({
   devReadouts,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
+  const refusedClicks = useRefusedClicks(editor);
   const playSnapshot = usePlaySnapshot(play);
   const showcaseOn = useShowcaseSnapshot(showcase).on;
   const welcome = useWelcome(starters);
@@ -449,7 +458,7 @@ function EditorShell({
   );
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
-  const [deferred, retryDeferred] = useDeferredPanels();
+  const [deferred, retryDeferred] = useDeferredPanels(snapshot.status === "loading");
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -552,7 +561,7 @@ function EditorShell({
       data-selection-count={snapshot.selection?.members.length ?? 0}
       data-gesture={snapshot.gesture?.kind ?? ""}
       data-ghost-rot={snapshot.ghostRot}
-      data-refused={snapshot.refusedClicks}
+      data-refused={refusedClicks}
       data-road-joined={snapshot.roads.joinedCells}
       data-road-open={snapshot.roads.openCells}
       data-road-flush={snapshot.roads.flushCells}
@@ -590,6 +599,7 @@ function EditorShell({
       <TrainTags play={play} />
       <SwitchLevers play={play} />
       <HotbarDock
+        editor={editor}
         snapshot={snapshot}
         hotbar={hotbar}
         outcomes={outcomes}
@@ -603,7 +613,12 @@ function EditorShell({
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>
-            <CanvasKey snapshot={live} shellMode={mode} trackHeights={trackHeights} />
+            <CanvasKey
+              snapshot={live}
+              shellMode={mode}
+              trackHeights={trackHeights}
+              builderColours={builderColours}
+            />
             <PlacementChip snapshot={live} />
           </>
         )}
@@ -675,7 +690,7 @@ function EditorShell({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
+          <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (
@@ -760,6 +775,7 @@ function EditorShell({
                 held={heldItem(snapshot)}
                 fillGridStuds={snapshot.fillGridStuds}
                 plans={plans}
+                roster={roster}
                 sheets={sheets}
                 sheetSets={sheetSets}
                 underlay={underlay}
@@ -778,18 +794,25 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
-          {snapshot.status === "ready" && (
-            <BomPanel
-              service={bomService}
-              ownedParts={ownedParts}
-              source={editor}
-              roster={roster}
-              selectionLabel={selectionLabel(snapshot.selection)}
-              plans={plans}
-              thumbnails={palette.thumbnails}
-              defaultOpen={mode === "plan"}
-            />
-          )}
+          {snapshot.status === "ready" &&
+            (deferred.status === "loaded" ? (
+              <deferred.panels.BomPanel
+                service={bomService}
+                ownedParts={ownedParts}
+                source={editor}
+                roster={roster}
+                selectionLabel={selectionLabel(snapshot.selection)}
+                plans={plans}
+                thumbnails={palette.thumbnails}
+                defaultOpen={mode === "plan"}
+              />
+            ) : (
+              <DeferredPanelsFallback
+                headings={PARTS_LIST_HEADINGS}
+                status={deferred.status}
+                onRetry={retryDeferred}
+              />
+            ))}
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>

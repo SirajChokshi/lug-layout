@@ -28,6 +28,9 @@ import {
   DISPLAY_SKIRT_CREAM_SRGB,
   DISPLAY_OUTSIDE_ROOM_SRGB,
   DISPLAY_ROOM_BACKDROP_SRGB,
+  VERSION_ADDED_SRGB,
+  VERSION_MOVED_SRGB,
+  VERSION_REMOVED_SRGB,
 } from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
@@ -51,6 +54,9 @@ const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
   ["--cue-selection-halo", CUE_SELECTION_HALO_SRGB],
   ["--cue-hover", CUE_HOVER_SRGB],
   ["--cue-ink", CUE_INK_SRGB],
+  ["--version-added", VERSION_ADDED_SRGB],
+  ["--version-removed", VERSION_REMOVED_SRGB],
+  ["--version-moved", VERSION_MOVED_SRGB],
   ["--cue-fits", CUE_FITS_SRGB],
   ["--cue-refused", CUE_REFUSED_SRGB],
   ["--cue-warns", CUE_WARNS_SRGB],

@@ -9,7 +9,12 @@ import {
   oppositeAxis,
   type ConnectorTable,
 } from "./connector-table.ts";
-import { SIXTEENTHS_PER_LDU, ZETA16_COEFFICIENT_COUNT, type Pose16 } from "@brr/math";
+import {
+  PLATE_SIXTEENTHS,
+  SIXTEENTHS_PER_LDU,
+  ZETA16_COEFFICIENT_COUNT,
+  type Pose16,
+} from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import {
   MATE_PASS_MODEL,
@@ -19,7 +24,7 @@ import {
   type MatePass,
 } from "./mate-pairs.ts";
 import type { LatticePose } from "./candidate-poses.ts";
-import { PLATE_SIXTEENTHS, turnCos, turnSin } from "./lattice-frame.ts";
+import { turnCos, turnSin } from "./lattice-frame.ts";
 import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, type SnapMating } from "./mating.ts";
 import { CAP_FAR, CAP_ROOT, type SnapShapes } from "./snap-shapes.ts";
 import {
@@ -62,18 +67,17 @@ export const REGION_MAX_X = 3;
 export const REGION_MAX_Y = 4;
 export const REGION_MAX_Z = 5;
 export const REGION_FLOATS = 6;
-const SPAN_BOX_FLOATS = 6;
 let reachingScratch = new Uint32Array(0);
 const NO_CONNECTORS = new Uint32Array(0);
-const reachingSpan = new Float64Array(SPAN_BOX_FLOATS);
+const reachingSpan = new Float64Array(REGION_FLOATS);
 const X = 0;
 const Y = 1;
 const Z = 2;
 const NO_MATE_PAIRS = new MatePairs(
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
-  new Uint32Array(0),
+  NO_CONNECTORS,
+  NO_CONNECTORS,
+  NO_CONNECTORS,
+  NO_CONNECTORS,
   new Uint8Array(0),
   new Int8Array(0),
   new Int32Array(0),
@@ -108,6 +112,16 @@ function allocateFrames(count: number): Frames {
     connector: new Uint32Array(count),
     piece: new Uint16Array(count),
   };
+}
+
+const apartBox = new Float64Array(REGION_FLOATS);
+
+function apart(b: Float64Array): boolean {
+  const r = apartBox;
+  for (let k = 0; k < VECTOR_FLOATS; k++)
+    if ((b[k + VECTOR_FLOATS] ?? 0) < (r[k] ?? 0) || (b[k] ?? 0) > (r[k + VECTOR_FLOATS] ?? 0))
+      return true;
+  return false;
 }
 
 function axisVector(part: ConnectorTable, connector: number, out: Float64Array): void {
@@ -145,7 +159,11 @@ function identifyConnector(
   part: ConnectorTable,
   connector: number,
   point: IdentifiedPoint,
+  shapes: SnapShapes,
 ): number {
+  const given = shapes.directionlessAxis(part.shape[connector] ?? 0, part.gender[connector] ?? X);
+  if (given !== AXIS_FREE)
+    return identifyOrigin(transform, part, connector, point) ? given : AXIS_FREE;
   axisVector(part, connector, direction);
   const axis = identifyDirection(
     transform,
@@ -276,10 +294,6 @@ class MateRecorder {
   private offset = new Int32Array(INITIAL_MATES);
   private size = 0;
 
-  get count(): number {
-    return this.size;
-  }
-
   append(male: number, female: number, pass: MatePass, offset: number): void {
     if (this.size === this.male.length) {
       this.male = doubled(this.male, (length) => new Uint32Array(length));
@@ -394,7 +408,7 @@ class InternalMates {
   constructor(
     private readonly frames: Frames,
     capacity: number,
-    private readonly mating: SnapMating,
+    readonly mating: SnapMating,
     private readonly submodelFrames: SubmodelFrames,
   ) {
     this.matedInside = new Uint8Array(capacity);
@@ -580,7 +594,7 @@ function mateInSubmodelFrames(
       if (!part || !submodelFrames.relate(i, n, transform)) continue;
       const first = firstConnector[i] ?? 0;
       for (let c = 0; c < part.count; c++) {
-        const axis = identifyConnector(transform, part, c, point);
+        const axis = identifyConnector(transform, part, c, point, search.mating.shapes);
         if (axis !== AXIS_FREE) search.add(first + c, axis, point.sixteenths);
       }
     }
@@ -613,7 +627,7 @@ function mateInPartFrames(
     if (!leavesModelFrame(part, first, modelFrameAxis)) continue;
     search.clear();
     for (let c = 0; c < part.count; c++) {
-      const axis = identifyConnector(PART_FRAME, part, c, point);
+      const axis = identifyConnector(PART_FRAME, part, c, point, search.mating.shapes);
       if (axis !== AXIS_FREE) search.add(first + c, axis, point.sixteenths);
     }
     search.consume(MATE_PASS_PART);
@@ -633,7 +647,6 @@ export class ModelConnectors {
     readonly connector: Uint32Array,
     readonly mates: MatePairs,
     readonly offLattice: number,
-    readonly instancesWithoutConnectors: number,
     readonly trackEndCount: number,
     readonly trackHeading: Uint8Array,
     readonly trackPosition: Int32Array,
@@ -666,31 +679,19 @@ export class ModelConnectors {
     const highY = (region[REGION_MAX_Y] ?? 0) - pose.yPlates * PLATE_SIXTEENTHS;
     const span = reachingSpan;
     const bounds = this.spanBounds ?? this.measureSpans(shapes);
-    if (
-      (bounds[X + VECTOR_FLOATS] ?? 0) < lowX ||
-      (bounds[X] ?? 0) > highX ||
-      (bounds[Y + VECTOR_FLOATS] ?? 0) < lowY ||
-      (bounds[Y] ?? 0) > highY ||
-      (bounds[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
-      (bounds[Z] ?? 0) > highZ
-    ) {
-      return (this.reachingNone ??= this.subset(NO_CONNECTORS));
-    }
+    apartBox[REGION_MIN_X] = lowX;
+    apartBox[REGION_MIN_Y] = lowY;
+    apartBox[REGION_MIN_Z] = lowZ;
+    apartBox[REGION_MAX_X] = highX;
+    apartBox[REGION_MAX_Y] = highY;
+    apartBox[REGION_MAX_Z] = highZ;
+    if (apart(bounds)) return (this.reachingNone ??= this.subset(NO_CONNECTORS));
     if (reachingScratch.length < this.count) reachingScratch = new Uint32Array(this.count);
     const keep = reachingScratch;
     let kept = 0;
     for (let i = 0; i < this.count; i++) {
       this.spanOf(shapes, i, span);
-      if (
-        (span[X + VECTOR_FLOATS] ?? 0) < lowX ||
-        (span[X] ?? 0) > highX ||
-        (span[Y + VECTOR_FLOATS] ?? 0) < lowY ||
-        (span[Y] ?? 0) > highY ||
-        (span[Z + VECTOR_FLOATS] ?? 0) < lowZ ||
-        (span[Z] ?? 0) > highZ
-      ) {
-        continue;
-      }
+      if (apart(span)) continue;
       keep[kept++] = i;
     }
     return kept === this.count ? this : this.subset(keep.subarray(0, kept));
@@ -775,7 +776,6 @@ export class ModelConnectors {
       pick(this.connector, (length) => new Uint32Array(length)),
       NO_MATE_PAIRS,
       0,
-      0,
       this.trackEndCount,
       this.trackHeading,
       this.trackPosition,
@@ -795,7 +795,6 @@ export class ModelConnectors {
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
     let total = 0;
-    let withoutConnectors = 0;
     for (let i = 0; i < instances.count; i++) {
       const part = parts[instances.partIndex[i] ?? -1];
       if (part === undefined) {
@@ -803,8 +802,7 @@ export class ModelConnectors {
           `instance ${i} names part ${instances.partIndex[i]}, outside the table`,
         );
       }
-      if (part === null) withoutConnectors++;
-      else total += part.count;
+      total += part?.count ?? 0;
     }
     const submodelFrames = new SubmodelFrames(instances);
     const submodels = instances.submodels;
@@ -828,7 +826,7 @@ export class ModelConnectors {
         frames.instance[g] = i;
         frames.connector[g] = c;
         frames.piece[g] = part.piece[c] ?? 0;
-        const axis = identifyConnector(transform, part, c, point);
+        const axis = identifyConnector(transform, part, c, point, mating.shapes);
         frames.axis[g] = axis;
         if (axis === AXIS_FREE) continue;
         frames.origin.set(point.sixteenths, g * VECTOR_FLOATS);
@@ -915,7 +913,6 @@ export class ModelConnectors {
       exposed.connector,
       search.records.pairs(frames, parts, instances),
       offLattice,
-      withoutConnectors,
       trackEnds.length,
       track.heading,
       track.position,
