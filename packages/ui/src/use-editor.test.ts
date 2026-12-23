@@ -27,6 +27,8 @@ const HOVER: HoverView = {
   placement: null,
   plan: [],
   pastStage: false,
+  streetFacing: null,
+  turnOnR: false,
 };
 
 const SNAP: RoadSnapView = {
