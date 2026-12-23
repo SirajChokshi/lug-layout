@@ -790,6 +790,7 @@ function tabName(tab: PaletteTab): string {
   return CATEGORY_LABEL[tab];
 }
 
+const ELSEWHERE_ROWS_SHOWN = 3;
 const SEARCH_PLACEHOLDER = "Search parts and sets";
 const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
 
@@ -1005,6 +1006,7 @@ export const PalettePanel = memo(function PalettePanel({
     library,
     omrSets,
     ranked,
+    elsewhereRows,
     setFilter,
     browsingSets,
     hiddenThirdParty,
@@ -1031,11 +1033,37 @@ export const PalettePanel = memo(function PalettePanel({
       : snapshot.catalog.find((item) => item.id === snapshot.activeItem);
   const held = heldView === undefined ? null : catalogItemOf(heldView);
   const ranking = searching || browsingSets;
-  const listedRows = ranking ? ranked.slice(0, shown) : [];
+  const ownListed = elsewhereRows.length > 0 ? ranked.filter((row) => row.kind !== "set") : ranked;
+  const laterSets = elsewhereRows.length > 0 ? ranked.filter((row) => row.kind === "set") : [];
+  const elsewhereGroups = elsewhereRows.map((group) => ({
+    tab: group.tab,
+    rows: group.rows.slice(0, ELSEWHERE_ROWS_SHOWN),
+  }));
+  const listedElsewhere = elsewhereGroups.reduce<
+    Array<{ tab: PaletteTab; offset: number; rows: ReadonlyArray<CatalogRow> }>
+  >((groups, group, at) => {
+    const offset =
+      ownListed.length +
+      elsewhereGroups.slice(0, at).reduce((sum, earlier) => sum + earlier.rows.length, 0);
+    groups.push({
+      tab: group.tab,
+      offset,
+      rows: group.rows.slice(0, Math.max(shown - offset, 0)),
+    });
+    return groups;
+  }, []);
+  const elsewhereListed = elsewhereGroups.reduce((sum, group) => sum + group.rows.length, 0);
+  const searchTotal = ranked.length + elsewhereListed;
   const stillSearching =
     ranking && (library?.status === "loading" || omrSets?.status === "loading");
   const nothingFound = ranking && ranked.length === 0 && !stillSearching;
-  const highlightable = ranking ? listedRows.length : hits.length;
+  const navigableRows = ranking
+    ? [...ownListed, ...elsewhereGroups.flatMap((group) => group.rows), ...laterSets].slice(
+        0,
+        shown,
+      )
+    : [];
+  const highlightable = ranking ? navigableRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
   const offersParts = ranked.some((row) => row.kind === "part");
   useEffect(() => {
@@ -1076,6 +1104,66 @@ export const PalettePanel = memo(function PalettePanel({
     }
   };
 
+  const catalogRow = (row: CatalogRow, i: number, showsCategory: boolean) => {
+    const highlighted = i === shownHighlight;
+    switch (row.kind) {
+      case "item":
+        return (
+          <ResultRow
+            key={row.key}
+            {...props}
+            row={row.row}
+            color={color}
+            showsCategory={showsCategory}
+            highlighted={highlighted}
+          />
+        );
+      case "unplaceable":
+        return <UnplaceableItem key={row.key} model={row.model} />;
+      case "part":
+        return (
+          <LibraryPartRow
+            key={row.key}
+            hit={row.hit}
+            placer={libraryPlacer}
+            placement={partPlacement}
+            preferredColor={color}
+            held={held}
+            readOnly={snapshot.readOnly}
+            highlighted={highlighted}
+          />
+        );
+      case "assembly":
+        return (
+          <AssemblyRow
+            key={row.key}
+            assembly={row.assembly}
+            placer={palette.assemblyPlacer}
+            placement={assemblyPlacement}
+            held={held === row.assembly.item}
+            readOnly={snapshot.readOnly}
+            highlighted={highlighted}
+          />
+        );
+      case "set":
+        return (
+          <OmrSetRow
+            key={row.key}
+            set={row.set}
+            placer={palette.omrSetPlacer}
+            placement={setPlacement}
+            editor={editor}
+            readOnly={snapshot.readOnly}
+            highlighted={highlighted}
+          />
+        );
+      default: {
+        const unhandled: never = row;
+        throw new Error(`unhandled catalog row ${String(unhandled)}`);
+      }
+    }
+  };
+
   const showFromTop = (): void => {
     setHighlight(0);
     setShown(RANKED_ROWS_SHOWN);
@@ -1100,7 +1188,7 @@ export const PalettePanel = memo(function PalettePanel({
         break;
       case "Enter": {
         const ran = ranking
-          ? runRow(listedRows[shownHighlight])
+          ? runRow(navigableRows[shownHighlight])
           : runRow(rowOfHit(hits[shownHighlight]));
         if (!ran) return;
         event.currentTarget.blur();
@@ -1249,75 +1337,49 @@ export const PalettePanel = memo(function PalettePanel({
                   aria-label="Search results"
                   data-results={ranked.length}
                 >
-                  {listedRows.map((row, i) => {
-                    const highlighted = i === shownHighlight;
-                    switch (row.kind) {
-                      case "item":
-                        return (
-                          <ResultRow
-                            key={row.key}
-                            {...props}
-                            row={row.row}
-                            color={color}
-                            showsCategory={tab === "all" || tab === "favorites"}
-                            highlighted={highlighted}
-                          />
-                        );
-                      case "unplaceable":
-                        return <UnplaceableItem key={row.key} model={row.model} />;
-                      case "part":
-                        return (
-                          <LibraryPartRow
-                            key={row.key}
-                            hit={row.hit}
-                            placer={libraryPlacer}
-                            placement={partPlacement}
-                            preferredColor={color}
-                            held={held}
-                            readOnly={snapshot.readOnly}
-                            highlighted={highlighted}
-                          />
-                        );
-                      case "assembly":
-                        return (
-                          <AssemblyRow
-                            key={row.key}
-                            assembly={row.assembly}
-                            placer={palette.assemblyPlacer}
-                            placement={assemblyPlacement}
-                            held={held === row.assembly.item}
-                            readOnly={snapshot.readOnly}
-                            highlighted={highlighted}
-                          />
-                        );
-                      case "set":
-                        return (
-                          <OmrSetRow
-                            key={row.key}
-                            set={row.set}
-                            placer={palette.omrSetPlacer}
-                            placement={setPlacement}
-                            editor={editor}
-                            readOnly={snapshot.readOnly}
-                            highlighted={highlighted}
-                          />
-                        );
-                      default: {
-                        const unhandled: never = row;
-                        throw new Error(`unhandled catalog row ${String(unhandled)}`);
-                      }
-                    }
-                  })}
+                  {ownListed
+                    .slice(0, shown)
+                    .map((row, i) => catalogRow(row, i, tab === "all" || tab === "favorites"))}
                 </ul>
-                {ranked.length > shown && (
+                {elsewhereRows.length > 0 && (
+                  <div className="palette-elsewhere-results" data-elsewhere-results="">
+                    {listedElsewhere.map((group) =>
+                      group.rows.length === 0 ? null : (
+                        <section key={group.tab} data-elsewhere-tab={group.tab}>
+                          <h3 className="palette-elsewhere-tab">
+                            On the {tabName(group.tab)} tab
+                            <TabCount count={counts.get(group.tab)} />
+                          </h3>
+                          <ul
+                            className="palette-results"
+                            role="listbox"
+                            aria-label={`Matches on the ${tabName(group.tab)} tab`}
+                          >
+                            {group.rows.map((row, i) => catalogRow(row, group.offset + i, false))}
+                          </ul>
+                        </section>
+                      ),
+                    )}
+                  </div>
+                )}
+                {laterSets.length > 0 && (
+                  <ul className="palette-results" role="listbox" aria-label="More sets">
+                    {laterSets
+                      .slice(0, Math.max(shown - ownListed.length - elsewhereListed, 0))
+                      .map((row, i) =>
+                        catalogRow(row, ownListed.length + elsewhereListed + i, false),
+                      )}
+                  </ul>
+                )}
+                {searchTotal > shown && (
                   <button
                     type="button"
                     className="palette-more-parts"
-                    data-more-results={ranked.length - shown}
+                    data-more-results={searchTotal - shown}
                     onClick={() => setShown(shown + RANKED_ROWS_SHOWN)}
                   >
-                    Show {Math.min(RANKED_ROWS_SHOWN, ranked.length - shown)} more of{" "}
-                    {integer.format(ranked.length - shown)}
+                    Show {Math.min(RANKED_ROWS_SHOWN, searchTotal - shown)} more of{" "}
+                    {integer.format(searchTotal - shown)}
                   </button>
                 )}
                 {stillSearching && (

@@ -158,7 +158,8 @@ test("a search the open tab lists nothing for says so at the top of the list and
   const moreSets = palette.locator(".palette-ranked");
   await expect(moreSets).toHaveAttribute("data-omr-status", "ready");
   await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
-  await expect(results).toHaveCount(0);
+  await expect(moreSets.locator("> .palette-results [data-group]")).toHaveCount(0);
+  await expect(palette.locator('[data-elsewhere-tab="road"] [data-group]').first()).toBeVisible();
   const moreSetsMatched = (await moreSets.getAttribute("data-omr-total")) ?? "";
   expect(Number(moreSetsMatched)).toBeGreaterThan(0);
   await expect(tab("sets").locator(".palette-tab-count")).toHaveAttribute(
