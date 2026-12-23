@@ -421,6 +421,7 @@ export interface LayoutExports {
   readonly brr_layout_track_end_miss: Call;
   readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_track_ladder: Call;
+  readonly brr_layout_track_insertions: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -575,6 +576,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_track_end_miss",
   "brr_layout_track_fit_miss",
   "brr_layout_track_ladder",
+  "brr_layout_track_insertions",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -753,6 +755,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
     brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_track_ladder: take("brr_layout_track_ladder"),
+    brr_layout_track_insertions: take("brr_layout_track_insertions"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1808,6 +1811,21 @@ export class LayoutKernel {
     const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  trackInsertions(
+    mode: number,
+    through: number,
+    liftable: number,
+    words: Uint32Array,
+  ): { readonly count: number; readonly words: Int32Array } {
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_insertions(mode, through, liftable, words.length);
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const ints = this.memoryInts();
+    const length = (ints[out] ?? 1) >>> 0;
+    return { count, words: ints.subarray(out + 1, out + length) };
   }
 
   trackLadder({ pieces, turnout, moves, sidings }: KernelLadder): ReadonlyArray<KernelLaidPiece> {

@@ -2898,7 +2898,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSmart(on: boolean): void {
     if (on) {
       prepareTurnSequences(this.active.kit);
-      if (!this.smartOn) prepareInsertions(this.graph, this.combined);
+      if (!this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined);
     }
     this.smartOn = on;
   }
@@ -3212,6 +3212,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (carried.length === 0) continue;
       const arrangement = this.arrangementOfPiece(catalogIndex);
       const insertions = trackInsertions(
+        this.kernel(),
         this.graph,
         this.combined,
         this.layout.count,
@@ -6219,6 +6220,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const known = this.scoredThrough.get(through);
     if (known) return known;
     const scored = trackInsertions(
+      this.kernel(),
       this.graph,
       this.combined,
       this.layout.count,
@@ -6886,7 +6888,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
     this.graph = this.graphOf(ends);
-    if (this.smartOn) prepareInsertions(this.graph, this.combined);
+    if (this.smartOn) prepareInsertions(this.kernel(), this.graph, this.combined);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
     for (let p = 0; p < ends.length; p++) {

@@ -2,6 +2,7 @@
 
 pub mod clear_closure;
 pub mod clearance;
+pub mod insertion;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
@@ -17,6 +18,9 @@ mod layout;
 
 pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use insertion::{
+    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, TrackInsertion,
+};
 pub use kit::{Frame, KitFrames, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};

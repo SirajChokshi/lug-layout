@@ -1,9 +1,9 @@
 use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
-    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure, Clearance,
-    ClosureEnds, EndAt, EndMiss, Frame, KitFrames, Outcome, PieceMove, Placed, Step, Turnout,
-    HEADINGS,
+    end_miss, fit_miss, rests_on_studded_top, yard_ladder, Algebraic, ArrangedPiece, Arrangement,
+    ClearClosure, Clearance, ClosureEnds, EndAt, EndMiss, Frame, InsertionEnd, InsertionPlacement,
+    Insertions, KitFrames, Outcome, PieceMove, Placed, Step, Turnout, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -66,7 +66,12 @@ pub struct Tracks {
     clearances: Vec<Option<Clearance>>,
     kits: Vec<Option<KitFrames>>,
     jobs: Vec<Option<Job>>,
+    insertions: Option<Insertions>,
 }
+
+pub const INSERTIONS_PREPARE: u32 = 0;
+pub const INSERTIONS_QUERY: u32 = 1;
+const NO_OFF_JOINT: u32 = u32::MAX;
 
 fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
     match slots.iter().position(Option::is_none) {
@@ -222,7 +227,121 @@ fn ladder_input(words: &[u32]) -> Option<(Vec<Vec<Pose16>>, Turnout, Vec<PieceMo
     Some((pieces, turnout, moves))
 }
 
+fn insertion_layout(staged: &mut Staged<'_>) -> Option<Insertions> {
+    let count = staged.word()?;
+    let mut placements = Vec::new();
+    for _ in 0..count {
+        let piece = staged.word()? as u32;
+        let y_plates = staged.word()? as u32 as i32;
+        let rise = staged.word()? as u32 as i32;
+        let pose = staged.pose()?;
+        let ends = (0..staged.word()?)
+            .map(|_| {
+                let pose = staged.pose()?;
+                let partner = staged.word()? as u32 as i32;
+                Some(InsertionEnd {
+                    pose,
+                    partner: i64::from(partner),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        placements.push(InsertionPlacement {
+            piece,
+            y_plates,
+            rise,
+            pose,
+            ends,
+        });
+    }
+    Some(Insertions::new(placements))
+}
+
+fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
+    let ends = (0..staged.word()?)
+        .map(|_| staged.pose())
+        .collect::<Option<Vec<_>>>()?;
+    let pieces = (0..staged.word()?)
+        .map(|_| {
+            Some(ArrangedPiece {
+                piece: staged.word()? as u32,
+                pose: staged.pose()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Arrangement { ends, pieces })
+}
+
+fn push_pose(out: &mut Vec<u32>, pose: &Pose16) {
+    for coefficient in pose.position {
+        out.push(coefficient as u32);
+        out.push((coefficient >> 32) as u32);
+    }
+    out.push(pose.heading as u32);
+}
+
 impl State {
+    pub fn track_insertions(
+        &mut self,
+        mode: u32,
+        through: u32,
+        liftable: u32,
+        words: usize,
+    ) -> i32 {
+        let Some(staged_words) = self.words.get(..words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let mut staged = Staged {
+            words: staged_words,
+            at: 0,
+        };
+        if mode == INSERTIONS_PREPARE {
+            let Some(insertions) = insertion_layout(&mut staged) else {
+                return BAD_TRACK_STAGING;
+            };
+            self.tracks.insertions = Some(insertions);
+            return 0;
+        }
+        if mode != INSERTIONS_PREPARE && mode != INSERTIONS_QUERY {
+            return BAD_TRACK_STAGING;
+        }
+        let Some(arrangement) = insertion_arrangement(&mut staged) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(insertions) = self.tracks.insertions.as_ref() else {
+            return BAD_TRACK_STAGING;
+        };
+        let found = insertions.insertions(liftable as usize, through as usize, &arrangement);
+        self.out.clear();
+        self.out.push(0);
+        for insertion in &found {
+            push_pose(&mut self.out, &insertion.placement);
+            self.out.push(insertion.y_plates as u32);
+            self.out.push(insertion.joins);
+            self.out.push(insertion.ends[0]);
+            self.out.push(insertion.ends[1]);
+            self.out.push(insertion.other_runs);
+            match insertion.off_joint_studs {
+                Some(studs) => {
+                    let bits = studs.to_bits();
+                    self.out.push(1);
+                    self.out.push(bits as u32);
+                    self.out.push((bits >> 32) as u32);
+                }
+                None => {
+                    self.out.push(0);
+                    self.out.push(NO_OFF_JOINT);
+                    self.out.push(NO_OFF_JOINT);
+                }
+            }
+            push_pose(&mut self.out, &insertion.line);
+            self.out.push(insertion.bypass as i32 as u32);
+            self.out.push(insertion.replaces.len() as u32);
+            self.out.extend(insertion.replaces.iter().copied());
+        }
+        self.out[0] = self.out.len() as u32;
+        found.len() as i32
+    }
+
     pub fn track_ladder(&mut self, sidings: u32, words: usize) -> i32 {
         let Some((pieces, turnout, moves)) = self.words.get(..words).and_then(ladder_input) else {
             return BAD_TRACK_STAGING;
@@ -495,6 +614,7 @@ impl State {
             clearances,
             kits,
             jobs,
+            ..
         } = &mut self.tracks;
         let Some(job) = jobs.get_mut(handle as usize).and_then(Option::as_mut) else {
             return UNKNOWN_CLOSURE;
@@ -536,6 +656,17 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_insertions(
+    mode: u32,
+    through: u32,
+    liftable: u32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_insertions(mode, through, liftable, words))
 }
 
 #[allow(unsafe_code)]

@@ -99,7 +99,7 @@ function laid(arrangement: TrackArrangement, frame: Pose16, layout = new TrackLa
 function insertedInRun(arrangement: TrackArrangement) {
   const run = straightRun(RUN);
   const graph = TrackGraph.of(run, kernel);
-  const [insertion] = trackInsertions(graph, run, run.count, RUN / 2, arrangement);
+  const [insertion] = trackInsertions(kernel, graph, run, run.count, RUN / 2, arrangement);
   if (!insertion) return null;
   const after = new TrackLayout(specs);
   for (let p = 0; p < run.count; p++) {
@@ -195,6 +195,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
 
     const layout = doubleTrack(apart);
     const insertion = trackInsertions(
+      kernel,
       TrackGraph.of(layout, kernel),
       layout,
       layout.count,
@@ -218,6 +219,7 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
     const closer = doubleTrack(apart - kit.straightStuds * BigInt(Math.sign(Number(apart))));
     expect(
       trackInsertions(
+        kernel,
         TrackGraph.of(closer, kernel),
         closer,
         closer.count,
@@ -369,9 +371,14 @@ function crossoversBetweenLoops(layout: TrackLayout, innerPieces: number) {
   return [RIGHT, LEFT].map((hand) => {
     const crossover = arranged(crossoverBlueprint(kit, hand), indexOf);
     for (let through = 0; through < innerPieces; through++) {
-      const insertion = trackInsertions(graph, layout, layout.count, through, crossover).find(
-        (found) => [...found.replaces].some((placement) => placement >= innerPieces),
-      );
+      const insertion = trackInsertions(
+        kernel,
+        graph,
+        layout,
+        layout.count,
+        through,
+        crossover,
+      ).find((found) => [...found.replaces].some((placement) => placement >= innerPieces));
       if (!insertion) continue;
       const after = new TrackLayout(specs);
       for (let p = 0; p < layout.count; p++) {

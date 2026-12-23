@@ -1,10 +1,9 @@
 import {
   HALF_TURN_16,
-  attachPose16,
-  composePose16,
   conjugateZeta16,
   normalizeHeading16,
   pose16,
+  zeta16,
   rotateZeta16,
   subtractZeta16,
   zeta16ImaginarySign,
@@ -13,6 +12,7 @@ import {
   type Pose16,
   type Zeta16,
 } from "@brr/math";
+import { NETWORK_POSE_WORDS, writeNetworkPose, type LayoutKernel } from "../layout-kernel.ts";
 import type { TrackArrangement } from "./track-arrangement.ts";
 import { NO_END, type TrackGraph } from "./track-graph.ts";
 import type { TrackLayout } from "./track-layout.ts";
@@ -27,6 +27,8 @@ export interface TrackInsertion {
   readonly ends: InsertionEnds;
   readonly otherRuns: number;
   readonly offJointStuds: number | null;
+  readonly line: Pose16;
+  readonly bypass: -1 | 0 | 1;
 }
 
 interface RunLink {
@@ -37,8 +39,10 @@ interface RunLink {
 
 const RUN_REACH = 16;
 const RUN_PIECE_ENDS = 2;
-const NOTHING: ReadonlyArray<number> = [];
-
+const PREPARE = 0;
+const QUERY = 1;
+const COEFFICIENT_WORDS = 2;
+const ZETA_COEFFICIENTS = 8;
 interface ExactIndex {
   readonly poses: ReadonlyArray<Pose16>;
   readonly endsAt: ReadonlyMap<string, ReadonlyArray<number>>;
@@ -46,6 +50,7 @@ interface ExactIndex {
 }
 
 const exactIndexes = new WeakMap<TrackGraph, ExactIndex>();
+const prepared = new WeakMap<LayoutKernel, TrackGraph>();
 
 function poseKey({ position, heading }: Pose16): string {
   return `${normalizeHeading16(heading)}:${position.join(",")}`;
@@ -68,12 +73,12 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   if (known) return known;
   const poses: Pose16[] = [];
   const endsAt = new Map<string, number[]>();
+  const piecesAlong = new Map<string, number[]>();
   for (let end = 0; end < graph.endPlacement.length; end++) {
     const pose = layout.connectorPose(graph.endPlacement[end] ?? 0, graph.endConnector[end] ?? 0);
     poses.push(pose);
     listed(endsAt, poseKey(pose), end);
   }
-  const piecesAlong = new Map<string, number[]>();
   for (let placement = 0; placement < graph.placementCount; placement++) {
     const start = graph.endStart[placement] ?? 0;
     const near = poses[start];
@@ -86,165 +91,128 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   return index;
 }
 
-export function prepareInsertions(graph: TrackGraph, layout: TrackLayout): void {
+function stagedLayout(graph: TrackGraph, layout: TrackLayout): Uint32Array {
+  let ends = 0;
+  for (let p = 0; p < layout.count; p++) {
+    ends += (graph.endStart[p + 1] ?? 0) - (graph.endStart[p] ?? 0);
+  }
+  const words = new Uint32Array(
+    1 + layout.count * (4 + NETWORK_POSE_WORDS) + ends * (NETWORK_POSE_WORDS + 1),
+  );
+  let at = 0;
+  words[at++] = layout.count;
+  for (let p = 0; p < layout.count; p++) {
+    words[at++] = layout.piece(p);
+    words[at++] = layout.yPlates(p) >>> 0;
+    words[at++] = layout.rise(p) >>> 0;
+    writeNetworkPose(words, at, layout.pose(p));
+    at += NETWORK_POSE_WORDS;
+    const start = graph.endStart[p] ?? 0;
+    const end = graph.endStart[p + 1] ?? start;
+    words[at++] = end - start;
+    for (let e = start; e < end; e++) {
+      writeNetworkPose(words, at, layout.connectorPose(p, graph.endConnector[e] ?? 0));
+      at += NETWORK_POSE_WORDS;
+      words[at++] = (graph.endPartner[e] ?? NO_END) >>> 0;
+    }
+  }
+  return words;
+}
+
+function stagedArrangement(arrangement: TrackArrangement): Uint32Array {
+  const words = new Uint32Array(
+    2 +
+      arrangement.ends.length * NETWORK_POSE_WORDS +
+      arrangement.pieces.length * (1 + NETWORK_POSE_WORDS),
+  );
+  let at = 0;
+  words[at++] = arrangement.ends.length;
+  for (const end of arrangement.ends) {
+    writeNetworkPose(words, at, end);
+    at += NETWORK_POSE_WORDS;
+  }
+  words[at++] = arrangement.pieces.length;
+  for (const piece of arrangement.pieces) {
+    words[at++] = piece.piece;
+    writeNetworkPose(words, at, piece.placement);
+    at += NETWORK_POSE_WORDS;
+  }
+  return words;
+}
+
+function readPose(words: Int32Array, at: number): Pose16 {
+  const position = Array.from({ length: ZETA_COEFFICIENTS }, (_, k) => {
+    const low = BigInt(words[at + COEFFICIENT_WORDS * k] ?? 0) & 0xffffffffn;
+    const high = BigInt(words[at + COEFFICIENT_WORDS * k + 1] ?? 0);
+    return BigInt.asIntN(64, (high << 32n) | low);
+  });
+  return pose16(zeta16(position), words[at + NETWORK_POSE_WORDS - 1] ?? 0);
+}
+
+function readFloat(words: Int32Array, at: number): number {
+  const bits = new DataView(new ArrayBuffer(8));
+  bits.setInt32(0, words[at] ?? 0, true);
+  bits.setInt32(4, words[at + 1] ?? 0, true);
+  return bits.getFloat64(0, true);
+}
+
+export function prepareInsertions(
+  kernel: LayoutKernel,
+  graph: TrackGraph,
+  layout: TrackLayout,
+): void {
   exactIndex(graph, layout);
+  kernel.trackInsertions(PREPARE, 0, 0, stagedLayout(graph, layout));
+  prepared.set(kernel, graph);
 }
 
 export function trackInsertions(
+  kernel: LayoutKernel,
   graph: TrackGraph,
   layout: TrackLayout,
   liftable: number,
   through: number,
   arrangement: TrackArrangement,
 ): ReadonlyArray<TrackInsertion> {
-  const links = runThrough(graph, layout, liftable, through);
-  const at = links.findIndex((link) => link.placement === through);
-  if (at < 0) return [];
-  const connectors = arrangement.ends;
-  const index = exactIndex(graph, layout);
-  const [only, second] = arrangement.pieces;
-  const yPlates = layout.yPlates(through);
+  if (prepared.get(kernel) !== graph) prepareInsertions(kernel, graph, layout);
+  const { count, words } = kernel.trackInsertions(
+    QUERY,
+    through,
+    liftable,
+    stagedArrangement(arrangement),
+  );
   const found: TrackInsertion[] = [];
-  const exitsAt = new Map<string, number[]>();
-  for (let last = at; last < links.length; last++) {
-    const target = index.poses[links[last]?.exit ?? NO_END];
-    if (target) listed(exitsAt, poseKey(target), last);
-  }
-  for (let first = 0; first <= at; first++) {
-    const entry = links[first]?.entry ?? NO_END;
-    const outward = index.poses[entry];
-    if (!outward) continue;
-    const mate = pose16(outward.position, outward.heading + HALF_TURN_16);
-    for (let held = 0; held < connectors.length; held++) {
-      const local = connectors[held];
-      if (!local) continue;
-      const placement = attachPose16(local, mate);
-      const placedEnds = connectors.map((far) => composePose16(placement, far));
-      for (const { last, other } of exitsMatched(exitsAt, placedEnds, held)) {
-        const exit = links[last]?.exit ?? NO_END;
-        const along = replacedBy(links, first, last);
-        if (along.size === 1 && !second && layout.piece(through) === only?.piece) continue;
-        const others = otherRunsReplaced(graph, layout, liftable, placement, connectors, [
-          held,
-          other,
-        ]);
-        if (others === null) continue;
-        if ([...others.replaces].some((placementIndex) => along.has(placementIndex))) continue;
-        found.push({
-          placement,
-          yPlates,
-          replaces: new Set([...along, ...others.replaces].toSorted((a, b) => a - b)),
-          joins: joined(graph, entry) + joined(graph, exit) + others.joins,
-          ends: [held, other],
-          otherRuns: others.runs,
-          offJointStuds:
-            others.replaces.size > 0
-              ? null
-              : offJointStuds(graph, layout, liftable, yPlates, placement, connectors, [
-                  held,
-                  other,
-                ]),
-        });
-      }
-    }
+  let at = 0;
+  for (let k = 0; k < count; k++) {
+    const placement = readPose(words, at);
+    at += NETWORK_POSE_WORDS;
+    const yPlates = words[at++] ?? 0;
+    const joins = words[at++] ?? 0;
+    const entry = words[at++] ?? 0;
+    const exit = words[at++] ?? 0;
+    const otherRuns = words[at++] ?? 0;
+    const hasOff = words[at++] ?? 0;
+    const off = readFloat(words, at);
+    at += 2;
+    const line = readPose(words, at);
+    at += NETWORK_POSE_WORDS;
+    const bypass = (words[at++] ?? 0) as -1 | 0 | 1;
+    const replaced = words[at++] ?? 0;
+    const replaces = new Set<number>();
+    for (let r = 0; r < replaced; r++) replaces.add(words[at++] ?? 0);
+    found.push({
+      placement,
+      yPlates,
+      replaces,
+      joins,
+      ends: [entry, exit],
+      otherRuns,
+      offJointStuds: hasOff === 1 ? off : null,
+      line,
+      bypass,
+    });
   }
   return found;
-}
-
-interface ExitMatch {
-  readonly last: number;
-  readonly other: number;
-}
-
-function exitsMatched(
-  exitsAt: ReadonlyMap<string, ReadonlyArray<number>>,
-  placedEnds: ReadonlyArray<Pose16>,
-  held: number,
-): ReadonlyArray<ExitMatch> {
-  const matches: ExitMatch[] = [];
-  placedEnds.forEach((placedFar, other) => {
-    if (other === held) return;
-    for (const last of exitsAt.get(poseKey(placedFar)) ?? NOTHING) matches.push({ last, other });
-  });
-  return matches.toSorted((a, b) => a.last - b.last || a.other - b.other);
-}
-
-interface OtherRuns {
-  readonly replaces: ReadonlySet<number>;
-  readonly joins: number;
-  readonly runs: number;
-}
-
-const NO_OTHER_RUNS: OtherRuns = { replaces: new Set(), joins: 0, runs: 0 };
-
-function otherRunsReplaced(
-  graph: TrackGraph,
-  layout: TrackLayout,
-  liftable: number,
-  placement: Pose16,
-  connectors: ReadonlyArray<Pose16>,
-  matched: ReadonlyArray<number>,
-): OtherRuns | null {
-  const unmatched: number[] = [];
-  for (let c = 0; c < connectors.length; c++) {
-    if (matched.includes(c)) continue;
-    const local = connectors[c];
-    if (!local) return null;
-    const end = laidEndAt(graph, layout, liftable, composePose16(placement, local));
-    if (end !== NO_END) unmatched.push(end);
-  }
-  if (unmatched.length === 0) return NO_OTHER_RUNS;
-  const replaces = new Set<number>();
-  let joins = 0;
-  let runs = 0;
-  while (unmatched.length > 0) {
-    const start = unmatched.shift() ?? NO_END;
-    const stretch = stretchFrom(graph, layout, liftable, start, unmatched);
-    if (stretch === null) return null;
-    unmatched.splice(unmatched.indexOf(stretch.end), 1);
-    for (const piece of stretch.pieces) replaces.add(piece);
-    joins += joined(graph, start) + joined(graph, stretch.end);
-    runs++;
-  }
-  return { replaces, joins, runs };
-}
-
-function offJointStuds(
-  graph: TrackGraph,
-  layout: TrackLayout,
-  liftable: number,
-  yPlates: number,
-  placement: Pose16,
-  connectors: ReadonlyArray<Pose16>,
-  matched: ReadonlyArray<number>,
-): number | null {
-  let nearest: number | null = null;
-  for (let c = 0; c < connectors.length; c++) {
-    const local = connectors[c];
-    if (!local || matched.includes(c)) continue;
-    const off = offJointOf(graph, layout, liftable, yPlates, composePose16(placement, local));
-    if (off !== null && (nearest === null || off < nearest)) nearest = off;
-  }
-  return nearest;
-}
-
-function offJointOf(
-  graph: TrackGraph,
-  layout: TrackLayout,
-  liftable: number,
-  yPlates: number,
-  pose: Pose16,
-): number | null {
-  const { poses, piecesAlong } = exactIndex(graph, layout);
-  for (const placement of piecesAlong.get(lineKey(pose.heading, pose.position)) ?? NOTHING) {
-    if (!inRun(graph, layout, liftable, placement, yPlates)) continue;
-    const start = graph.endStart[placement] ?? 0;
-    const near = poses[start];
-    const far = poses[start + 1];
-    const off = near && far ? studsFromNearerEnd(near, far, pose) : null;
-    if (off !== null) return off;
-  }
-  return null;
 }
 
 export type StraightThrough =
@@ -302,44 +270,6 @@ function straightLineOf(poses: ReadonlyArray<Pose16>, link: RunLink | undefined)
   const span = rotateZeta16(subtractZeta16(exit.position, entry.position), -exit.heading);
   if (zeta16ImaginarySign(span) !== 0 || zeta16RealSign(span) <= 0) return null;
   return lineKey(exit.heading, entry.position);
-}
-
-function studsFromNearerEnd(near: Pose16, far: Pose16, pose: Pose16): number | null {
-  if (normalizeHeading16(far.heading - near.heading) !== HALF_TURN_16) return null;
-  if (normalizeHeading16(pose.heading - far.heading) % HALF_TURN_16 !== 0) return null;
-  const span = rotateZeta16(subtractZeta16(far.position, near.position), -far.heading);
-  const at = rotateZeta16(subtractZeta16(pose.position, near.position), -far.heading);
-  if (zeta16ImaginarySign(span) !== 0 || zeta16ImaginarySign(at) !== 0) return null;
-  if (zeta16RealSign(at) <= 0 || zeta16RealSign(subtractZeta16(span, at)) <= 0) return null;
-  const studs = zeta16ToStuds(at).x;
-  return Math.min(studs, zeta16ToStuds(span).x - studs);
-}
-
-function laidEndAt(graph: TrackGraph, layout: TrackLayout, liftable: number, pose: Pose16): number {
-  for (const end of exactIndex(graph, layout).endsAt.get(poseKey(pose)) ?? NOTHING) {
-    if ((graph.endPlacement[end] ?? 0) < liftable) return end;
-  }
-  return NO_END;
-}
-
-function stretchFrom(
-  graph: TrackGraph,
-  layout: TrackLayout,
-  liftable: number,
-  start: number,
-  candidates: ReadonlyArray<number>,
-): { readonly end: number; readonly pieces: ReadonlyArray<number> } | null {
-  const links = runThrough(graph, layout, liftable, graph.endPlacement[start] ?? 0);
-  const from = links.findIndex((link) => link.entry === start || link.exit === start);
-  if (from < 0) return null;
-  const forward = links[from]?.entry === start;
-  for (const end of candidates) {
-    const to = links.findIndex((link) => (forward ? link.exit : link.entry) === end);
-    if (to < 0 || (forward ? to < from : to > from)) continue;
-    const [low, high] = forward ? [from, to] : [to, from];
-    return { end, pieces: links.slice(low, high + 1).map((link) => link.placement) };
-  }
-  return null;
 }
 
 function runThrough(
@@ -400,22 +330,5 @@ function inRun(
     ends === RUN_PIECE_ENDS &&
     layout.rise(placement) === 0 &&
     layout.yPlates(placement) === yPlates
-  );
-}
-
-function joined(graph: TrackGraph, end: number): number {
-  return (graph.endPartner[end] ?? NO_END) === NO_END ? 0 : 1;
-}
-
-function replacedBy(
-  links: ReadonlyArray<RunLink>,
-  first: number,
-  last: number,
-): ReadonlySet<number> {
-  return new Set(
-    links
-      .slice(first, last + 1)
-      .map((link) => link.placement)
-      .toSorted((a, b) => a - b),
   );
 }

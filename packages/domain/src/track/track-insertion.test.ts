@@ -76,7 +76,14 @@ it("drops a 9V switch into a run of straights, either way along it, in place of 
   const before = TrackGraph.of(straights, kernel);
 
   for (let through = 0; through < RUN; through++) {
-    const found = trackInsertions(before, straights, straights.count, through, single(SWITCH));
+    const found = trackInsertions(
+      kernel,
+      before,
+      straights,
+      straights.count,
+      through,
+      single(SWITCH),
+    );
     const headings = new Set(found.map((insertion) => insertion.placement.heading));
 
     expect(headings.size).toBe(2);
@@ -97,7 +104,14 @@ it("drops a crossing in place of one straight, joining both neighbours, and offe
   const before = TrackGraph.of(straights, kernel);
   const middle = (RUN - 1) / 2;
 
-  const crossings = trackInsertions(before, straights, straights.count, middle, single(CROSSING));
+  const crossings = trackInsertions(
+    kernel,
+    before,
+    straights,
+    straights.count,
+    middle,
+    single(CROSSING),
+  );
 
   expect(crossings.length).toBeGreaterThan(0);
   for (const insertion of crossings) {
@@ -107,7 +121,9 @@ it("drops a crossing in place of one straight, joining both neighbours, and offe
     expect(joinsOfLast(after)).toBe(2);
     expect(after.joinCount).toBe(before.joinCount);
   }
-  expect(trackInsertions(before, straights, straights.count, middle, single(STRAIGHT))).toEqual([]);
+  expect(
+    trackInsertions(kernel, before, straights, straights.count, middle, single(STRAIGHT)),
+  ).toEqual([]);
 });
 
 it("lifts nothing across a circle of curves, a model's own track, or a ramp in the run", () => {
@@ -131,12 +147,13 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   ramped.attach(STRAIGHT, ENTRY, { placement: ramp, connector: EXIT });
 
   expect(
-    trackInsertions(TrackGraph.of(circle, kernel), circle, circle.count, 0, single(SWITCH)),
+    trackInsertions(kernel, TrackGraph.of(circle, kernel), circle, circle.count, 0, single(SWITCH)),
   ).toEqual([]);
-  expect(trackInsertions(graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH))).toEqual(
-    [],
-  );
+  expect(
+    trackInsertions(kernel, graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH)),
+  ).toEqual([]);
   for (const insertion of trackInsertions(
+    kernel,
     graph,
     straights,
     LAID_BEFORE_THE_MODEL,
@@ -146,6 +163,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
     expect([...insertion.replaces].every((p) => p < LAID_BEFORE_THE_MODEL)).toBe(true);
   }
   for (const insertion of trackInsertions(
+    kernel,
     TrackGraph.of(ramped, kernel),
     ramped,
     ramped.count,
