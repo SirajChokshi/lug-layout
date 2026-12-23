@@ -56,7 +56,7 @@ export abstract class TwinProfiles {
   }
 
   directionlessAxis(shape: number, gender: number): number {
-    return (((this.axesOf[shape] ?? 0) >> (gender === 0 ? 0 : 3)) & 7) - 1;
+    return (((this.axesOf[shape] ?? 0) >> (gender === 0 ? 0 : 4)) & 15) - 1;
   }
 
   mateGroup(shape: number): number {

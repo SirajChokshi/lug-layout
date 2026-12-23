@@ -905,7 +905,7 @@ function readTwinProfiles(shapes: KernelShapes, first: number, rows: Int32Array)
     const head = rows[at] ?? 0;
     const directionless = (head & 1) === 1;
     const role = (head & 2) !== 0 ? (head >>> 8) & 0xff : -1;
-    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 3) : 0;
+    const axes = directionless ? (((head >>> 16) & 7) + 1) | ((((head >>> 20) & 7) + 1) << 4) : 0;
     const family = directionless ? `${rows[at + 6] ?? 0}:${rows[at + 5] ?? 0}` : "";
     shapes.twin(first + k, axes, role, twinDouble(rows, at + 1), twinDouble(rows, at + 3), family);
   }

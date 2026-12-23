@@ -108,6 +108,11 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
 
   expect(ballsAt(SEATED)).toEqual({ balls: 1, accepted: true });
   expect(ballsAt(BESIDE)).toEqual({ balls: 0, accepted: true });
+  expect([
+    Array.from(hitch.model.axis).filter((axis) => axis >= 6),
+    Array.from(trailer.model.axis).filter((axis) => axis >= 6),
+  ]).toEqual([[6], [7]]);
+  expect(ballsAt({ x: 60, z: -20, yPlates: 0, rot: 1 })).toEqual({ balls: 1, accepted: true });
 });
 
 it("seats a trailer tongue on a ball joint whose plate is turned off the lattice", async () => {
