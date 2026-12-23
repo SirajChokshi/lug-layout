@@ -1006,6 +1006,30 @@ impl State {
         self.out.len() as i32
     }
 
+    pub fn curve_outline_crosses_seam(&mut self, words: usize, floats: usize) -> i32 {
+        let (Some(staged), Some(planes)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(staged, planes) else {
+            return BAD_TRACK_STAGING;
+        };
+        let [region] = input.regions.as_slice() else {
+            return BAD_TRACK_STAGING;
+        };
+        if region.seams.len() != 1 {
+            return BAD_TRACK_STAGING;
+        }
+        match lug_engine::track::plan_track::curve_outline_crosses_seam(
+            &input.regions,
+            &input.outlines,
+            &input.pieces,
+        ) {
+            Some(crosses) => i32::from(crosses),
+            None => BAD_TRACK_STAGING,
+        }
+    }
+
     pub fn track_beside(&mut self, start: u32, words: usize) -> i32 {
         let Some((pieces, candidates)) = self.words.get(..words).and_then(beside_input) else {
             return BAD_TRACK_STAGING;

@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 75;
+export const LAYOUT_PROTOCOL = 76;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1808,6 +1808,7 @@ const UNWARM_UNSEATABLE_OP = 5;
 const COPY_UNSEATABLE_OP = 6;
 const UNCOPY_UNSEATABLE_OP = 7;
 const TABLE_SEAM_OP = 8;
+const BOUNDS_MEET_SEAM_OP = 9;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -2416,8 +2417,10 @@ export class LayoutKernel {
     }
     this.plugins = this.listPlugins();
     installTrackDrag(this);
-    useSeamEngine((seam, seamAt, rects, count, slackLdu) =>
-      this.rectsCrossSeam(seam, seamAt, rects, count, slackLdu),
+    useSeamEngine(
+      (seam, seamAt, rects, count, slackLdu) =>
+        this.rectsCrossSeam(seam, seamAt, rects, count, slackLdu),
+      (seams, bounds, offset) => this.boundsMeetSeam(seams, bounds, offset),
     );
   }
 
@@ -3276,6 +3279,14 @@ export class LayoutKernel {
     const ints = this.memoryInts();
     for (let k = 0; k < count; k++) this.planFound[k] = ints[out + k] ?? 0;
     return this.planFound;
+  }
+
+  curveOutlineCrossesSeam(): boolean {
+    const words = this.planCursor[2] ?? 0;
+    const floats = this.planCursor[3] ?? 0;
+    const status = this.exports.brr_layout_curve_outline_crosses_seam(words, floats);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
   }
 
   trackStraightRun(runs: KernelLaidRuns, placement: number): ReadonlyArray<number> {
@@ -6205,6 +6216,21 @@ export class LayoutKernel {
     staged[at + 5] = slackLdu;
     for (let k = 0; k < count * 4; k++) staged[at + 6 + k] = rects[k] ?? Number.NaN;
     const status = this.exports.brr_layout_check(TABLE_SEAM_OP, count);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
+  }
+
+  boundsMeetSeam(seams: Float64Array, bounds: Float64Array, offset: number): boolean {
+    const count = seams.length / 5;
+    const at =
+      (this.exports.brr_layout_floats(4 + seams.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    staged[at] = bounds[offset] ?? Number.NaN;
+    staged[at + 1] = bounds[offset + 2] ?? Number.NaN;
+    staged[at + 2] = bounds[offset + 3] ?? Number.NaN;
+    staged[at + 3] = bounds[offset + 5] ?? Number.NaN;
+    for (let k = 0; k < seams.length; k++) staged[at + 4 + k] = seams[k] ?? Number.NaN;
+    const status = this.exports.brr_layout_check(BOUNDS_MEET_SEAM_OP, count);
     if (status < 0) throw this.failure(status);
     return status === 1;
   }

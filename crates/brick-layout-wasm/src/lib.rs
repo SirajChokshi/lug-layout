@@ -972,6 +972,12 @@ pub extern "C" fn brr_layout_solver_propose_from(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_curve_outline_crosses_seam(words: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.curve_outline_crosses_seam(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_check(op: u32, mates: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.check(op, mates as usize))
 }

@@ -95,6 +95,45 @@ export function outlineSeamFindings(
   return runOutline(trackPlanEngine(coverage), outline, asked, PLAN_ASK_SEAMS);
 }
 
+const curveOutlines: KernelPlanOutline[] = [];
+const oneSeam = new Float64Array(5);
+
+export function curveOutlineCrossesSeam(
+  coverage: PlanCoverage,
+  seams: Float64Array,
+  seam: number,
+  row: ReadonlyArray<TrackOutline>,
+): boolean {
+  for (let k = 0; k < 5; k++) oneSeam[k] = seams[seam + k] ?? Number.NaN;
+  curveOutlines.length = row.length;
+  for (let i = 0; i < row.length; i++) {
+    const outline = row[i];
+    if (outline === undefined) continue;
+    curveOutlines[i] = outline.kernelOutline();
+  }
+  const kernel = trackPlanEngine(coverage);
+  kernel.trackPlanOpen(
+    curveOutlines,
+    row.length,
+    row.length,
+    regionOf(coverage, oneSeam, null),
+    PLAN_ASK_SEAMS,
+  );
+  for (let i = 0; i < row.length; i++) {
+    const outline = row[i];
+    if (outline === undefined) continue;
+    const wordAt = kernel.trackPlanPieceWord + i * PLAN_PIECE_WORDS;
+    outline.writeKernelPiece(
+      kernel.trackPlanWords,
+      wordAt,
+      kernel.trackPlanFloats,
+      kernel.trackPlanPieceFloat + i * PLAN_PIECE_FLOATS,
+    );
+    kernel.trackPlanWords[wordAt] = i;
+  }
+  return kernel.curveOutlineCrossesSeam();
+}
+
 export function outlineOutOfReach(
   coverage: PlanCoverage,
   reach: NonNullable<KernelPlanRegion["reach"]>,

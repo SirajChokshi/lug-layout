@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 75;
+pub const PROTOCOL: u32 = 76;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -584,6 +584,11 @@ impl State {
         let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
         self.floats = answer;
         count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
     }
 
     #[cfg(not(feature = "track"))]
