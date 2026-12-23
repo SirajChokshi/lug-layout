@@ -18,7 +18,7 @@ pub use cells::{
     CELL_FLAT, CELL_NONE, CELL_POCKET,
 };
 pub use fit::RoadFit;
-pub use lift::{LiftCover, LiftVerdict};
+pub use lift::{LiftCover, LiftVerdict, RefillTile};
 pub use meeting::{RoadMeeting, Surroundings, NAMED_PARTNERS, UNNAMED_PARTNER};
 pub use network::{CellStatus, RoadNetwork, RoadReport, Segment, Side};
 pub use placed::{CellExtent, RoadPlacement};

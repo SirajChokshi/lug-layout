@@ -10,6 +10,7 @@ import {
   type RoadMeetingRows,
   type RoadCellVolumes,
   type RoadPlacement,
+  type RefillTiles,
   type RoadSnaps,
   type RoadSurface,
 } from "@brr/domain";
@@ -194,6 +195,30 @@ export class LiftVerdicts {
 
   verdict(footprint: number, step: number): LiftVerdict {
     return KernelRoadWorld.verdictOf(this.codes[step * this.footprintCount + footprint] ?? 0);
+  }
+
+  refill(
+    held: RoadCellVolumes,
+    x: number,
+    z: number,
+    rot: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    into: RefillTiles,
+  ): number {
+    const pose = this.pose;
+    pose.x = x;
+    pose.z = z;
+    pose.rot = rot;
+    return this.worldOf().refill(
+      held,
+      pose,
+      this.footprints,
+      this.footprintCount,
+      plates,
+      this.steps,
+      this.stepCount,
+      into,
+    );
   }
 }
 
