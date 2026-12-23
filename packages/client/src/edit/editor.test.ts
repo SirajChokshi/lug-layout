@@ -42499,8 +42499,16 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
   editor.chooseItem(null);
   const crossing = () => {
     const [view] = editor.snapshot().track?.crossings ?? [];
-    return { suggested: view?.suggested, placed: view?.placed, outlined: rampOutlines(backend) };
+    return {
+      suggested: view?.suggested,
+      placed: view?.placed,
+      drawn: editor.dump().rampPreviewParts,
+    };
   };
+  await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
+  expect(
+    editor.snapshot().catalog.filter((entry) => entry.label.startsWith("4515 Slope Brick")),
+  ).toEqual([]);
   const before = { placements: editor.snapshot().placements, ...crossing() };
   const placed = await editor.placeCrossingRamps(0, 0);
   const after = { placements: editor.snapshot().placements, ...crossing() };
@@ -42514,19 +42522,15 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
 
   expect(before.suggested).toBeGreaterThan(0);
   expect({ before, placed, after, ramps, undone }).toEqual({
-    before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
+    before: { placements: 2, suggested: before.suggested, placed: 0, drawn: placed },
     placed: before.suggested,
-    after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
+    after: { placements: 2 + placed, suggested: 0, placed, drawn: 0 },
     ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
 
-function rampOutlines(backend: HeadlessBackend): number {
-  return backend.markers.filter((marker) => marker.kind === "ramp").length;
-}
-
-it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and outlined that road's ramps", async () => {
+it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and drew that road's ramps", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
   await placer(editor, backend)(BASEPLATE_32, 0, 0);
@@ -42539,13 +42543,12 @@ it("opens a world of track over a baseplate without drawing ramps for a crossing
   await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
   expect(editor.dump().roadPlacements).toHaveLength(1);
   trackDrawer(editor, backend)([-480, 0], [480, 0]);
-  const outlinedOverTheRoad = rampOutlines(backend);
+  await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
   expect(await editor.openWorld(trackOnly)).toBe(true);
   expect({
-    outlinedOverTheRoad: outlinedOverTheRoad > 0,
     crossings: editor.dump().crossings,
-    outlined: rampOutlines(backend),
-  }).toEqual({ outlinedOverTheRoad: true, crossings: [], outlined: 0 });
+    drawn: editor.dump().rampPreviewParts,
+  }).toEqual({ crossings: [], drawn: 0 });
 }, 240_000);
 
 const SUPPORT_SESSION_STEPS = 40;
