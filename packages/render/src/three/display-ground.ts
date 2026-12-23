@@ -1,5 +1,6 @@
 import { BRICK_LDU, CHUNK_LDU, CHUNK_STUDS, PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
+  BackSide,
   BoxGeometry,
   BufferGeometry,
   Color,
@@ -37,21 +38,34 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
+import {
+  DEFAULT_SKIRT_SRGB,
+  GUIDE_GRID_STUDS,
+  type GroundRect,
+  type GroundSettings,
+} from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
   GROUND_RENDER_ORDER,
+  ROOM_WALL_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 
 const TABLE_TOP_COLOR = 0x2e3b52;
 const TABLE_EDGE_COLOR = 0x8a96a8;
-const SKIRT_COLOR = 0x3e485a;
+const SKIRT_COLOR = DEFAULT_SKIRT_SRGB;
 const TABLE_UNDERSIDE_COLOR = 0x10141c;
 const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
+const OUTSIDE_ROOM_COLOR = 0x8f8a80;
+const ROOM_WALL_COLOR = 0xe4ddd0;
+const ROOM_WALL_TOP_COLOR = 0xf4f1ea;
+const ROOM_EDGE_COLOR = 0x4a443c;
+const ROOM_WALL_HEIGHT_LDU = 7_500;
+const ROOM_SLOTS = 8;
+const NO_ROOM_HALF = -1;
 const PLAN_TABLE_TINT = 0.45;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
@@ -181,11 +195,71 @@ function unitSquareOutline(): BufferGeometry {
   return geometry;
 }
 
+interface RoomEdge {
+  readonly ax: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly bz: number;
+}
+
+function boundsOf(rooms: ReadonlyArray<GroundRect>): GroundRect {
+  return {
+    minX: Math.min(...rooms.map((room) => room.minX)),
+    minZ: Math.min(...rooms.map((room) => room.minZ)),
+    maxX: Math.max(...rooms.map((room) => room.maxX)),
+    maxZ: Math.max(...rooms.map((room) => room.maxZ)),
+  };
+}
+
+function insideRooms(rooms: ReadonlyArray<GroundRect>, x: number, z: number): boolean {
+  return rooms.some((room) => x > room.minX && x < room.maxX && z > room.minZ && z < room.maxZ);
+}
+
+function outerEdges(rooms: ReadonlyArray<GroundRect>): RoomEdge[] {
+  const xs = [...new Set(rooms.flatMap((room) => [room.minX, room.maxX]))].toSorted(
+    (a, b) => a - b,
+  );
+  const zs = [...new Set(rooms.flatMap((room) => [room.minZ, room.maxZ]))].toSorted(
+    (a, b) => a - b,
+  );
+  const edges: RoomEdge[] = [];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const x0 = xs[i] ?? 0;
+    const x1 = xs[i + 1] ?? 0;
+    const mx = (x0 + x1) / 2;
+    for (let j = 0; j < zs.length; j++) {
+      const z = zs[j] ?? 0;
+      const below = j > 0 && insideRooms(rooms, mx, ((zs[j - 1] ?? 0) + z) / 2);
+      const above = j + 1 < zs.length && insideRooms(rooms, mx, (z + (zs[j + 1] ?? 0)) / 2);
+      if (below && !above) edges.push({ ax: x0, az: z, bx: x1, bz: z });
+      if (above && !below) edges.push({ ax: x1, az: z, bx: x0, bz: z });
+    }
+  }
+  for (let j = 0; j + 1 < zs.length; j++) {
+    const z0 = zs[j] ?? 0;
+    const z1 = zs[j + 1] ?? 0;
+    const mz = (z0 + z1) / 2;
+    for (let i = 0; i < xs.length; i++) {
+      const x = xs[i] ?? 0;
+      const left = i > 0 && insideRooms(rooms, ((xs[i - 1] ?? 0) + x) / 2, mz);
+      const right = i + 1 < xs.length && insideRooms(rooms, (x + (xs[i + 1] ?? 0)) / 2, mz);
+      if (left && !right) edges.push({ ax: x, az: z1, bx: x, bz: z0 });
+      if (right && !left) edges.push({ ax: x, az: z0, bx: x, bz: z1 });
+    }
+  }
+  return edges;
+}
+
 export class DisplayGround {
+  private readonly backdropRoom = uniform(0);
   readonly backdrop: Node<"vec3"> = mix(
-    linearRgb(HORIZON_COLOR),
-    linearRgb(ZENITH_COLOR),
-    smoothstep(0, BACKDROP_BLEND_END, positionWorldDirection.y),
+    mix(
+      linearRgb(HORIZON_COLOR),
+      linearRgb(ZENITH_COLOR),
+      smoothstep(0, BACKDROP_BLEND_END, positionWorldDirection.y),
+    ),
+    linearRgb(ROOM_WALL_TOP_COLOR),
+    this.backdropRoom,
   );
   private readonly floor: Mesh;
   private readonly table: Mesh;
@@ -199,6 +273,15 @@ export class DisplayGround {
   private readonly tableShown = uniform(0);
   private readonly tableCentre = uniform(new Vector2());
   private readonly tableHalf = uniform(new Vector2());
+  private readonly skirt = uniform(new Color(SKIRT_COLOR));
+  private readonly roomShown = uniform(0);
+  private readonly roomCentres = Array.from({ length: ROOM_SLOTS }, () => uniform(new Vector2()));
+  private readonly roomHalves = Array.from({ length: ROOM_SLOTS }, () =>
+    uniform(new Vector2(NO_ROOM_HALF, NO_ROOM_HALF)),
+  );
+  private readonly walls: Mesh;
+  private readonly roomEdges: LineSegments;
+  private perspective = true;
   private settings: GroundSettings | null = null;
   private holding = false;
   private anchoredX = Number.NaN;
@@ -212,10 +295,35 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      this.roomFloor(gridded(FLOOR_COLOR, this.floorGridShown)).mul(
+        this.floorShade(positionWorld.xz),
+      ),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
+    const wallMaterial = backgroundMaterial();
+    wallMaterial.side = BackSide;
+    wallMaterial.colorNode = this.fogged(
+      mix(
+        linearRgb(ROOM_WALL_COLOR),
+        linearRgb(ROOM_WALL_TOP_COLOR),
+        smoothstep(0, ROOM_WALL_HEIGHT_LDU, positionWorld.y.sub(this.floorY)),
+      ).mul(faceShade()),
+      positionWorld.distance(cameraPosition),
+    );
+    this.walls = hidden(
+      parent,
+      new Mesh(new BufferGeometry(), wallMaterial),
+      ROOM_WALL_RENDER_ORDER,
+    );
+    this.roomEdges = hidden(
+      parent,
+      new LineSegments(
+        new BufferGeometry(),
+        new LineBasicNodeMaterial({ color: ROOM_EDGE_COLOR, depthWrite: false }),
+      ),
+      GROUND_RENDER_ORDER,
+    );
     const tableMaterial = backgroundMaterial();
     tableMaterial.blending = CustomBlending;
     tableMaterial.colorNode = this.tableColor();
@@ -242,6 +350,20 @@ export class DisplayGround {
     );
   }
 
+  private roomFloor(hall: Node<"vec3">): Node<"vec3"> {
+    const at = positionWorld.xz;
+    let inside: Node<"float"> = float(0);
+    for (let slot = 0; slot < ROOM_SLOTS; slot++) {
+      const centre = this.roomCentres[slot];
+      const half = this.roomHalves[slot];
+      if (!centre || !half) continue;
+      const beyond = abs(at.sub(centre)).sub(half);
+      inside = max(inside, float(1).sub(step(0, max(beyond.x, beyond.y))));
+    }
+    const outside = this.roomShown.mul(float(1).sub(inside));
+    return mix(hall, linearRgb(OUTSIDE_ROOM_COLOR), outside);
+  }
+
   private floorShade(at: Node<"vec2">): Node<"float"> {
     const beyond = abs(at.sub(this.tableCentre)).sub(this.tableHalf);
     const reach = length(max(beyond, vec2(0, 0)));
@@ -260,7 +382,7 @@ export class DisplayGround {
       .add(1 - SKIRT_PLEAT_DEPTH);
     const belowTop = this.topY.sub(positionWorld.y);
     const inLip = float(1).sub(step(TABLE_TOP_THICKNESS_LDU, belowTop));
-    const cloth = mix(linearRgb(SKIRT_COLOR).mul(pleat), linearRgb(TABLE_EDGE_COLOR), inLip);
+    const cloth = mix(this.skirt.mul(pleat), linearRgb(TABLE_EDGE_COLOR), inLip);
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
@@ -288,6 +410,13 @@ export class DisplayGround {
     this.tableShown.value = this.table.visible ? 1 : 0;
     this.extent.visible = this.table.visible && this.holding;
     this.anchoredX = Number.NaN;
+    const rooms = settings?.rooms ?? [];
+    const roomed = settings !== null && rooms.length > 0;
+    this.roomShown.value = roomed ? 1 : 0;
+    this.backdropRoom.value = roomed ? 1 : 0;
+    this.walls.visible = roomed && this.perspective;
+    this.roomEdges.visible = roomed;
+    this.skirt.value.setHex(settings?.skirtSrgb ?? SKIRT_COLOR);
     if (!settings) return;
     this.topY.value = settings.topYLdu;
     this.floorY.value = settings.floorYLdu;
@@ -303,9 +432,76 @@ export class DisplayGround {
     if (originX === this.anchoredX && originZ === this.anchoredZ) return;
     this.anchoredX = originX;
     this.anchoredZ = originZ;
-    const table = this.settings?.table;
-    if (!this.settings || !table) return;
-    this.placeTable(table, this.settings, originX, originZ);
+    const settings = this.settings;
+    if (!settings) return;
+    this.placeRooms(settings.rooms ?? [], settings, originX, originZ);
+    const table = settings.table;
+    if (!table) return;
+    this.placeTable(table, settings, originX, originZ);
+  }
+
+  private placeRooms(
+    rooms: ReadonlyArray<GroundRect>,
+    settings: GroundSettings,
+    originX: number,
+    originZ: number,
+  ): void {
+    const used = rooms.length > ROOM_SLOTS ? [boundsOf(rooms)] : rooms;
+    for (let slot = 0; slot < ROOM_SLOTS; slot++) {
+      const room = used[slot];
+      const centre = this.roomCentres[slot];
+      const half = this.roomHalves[slot];
+      if (!centre || !half) continue;
+      if (!room) {
+        half.value.set(NO_ROOM_HALF, NO_ROOM_HALF);
+        continue;
+      }
+      centre.value.set(
+        (room.minX + room.maxX) / 2 - originX,
+        (room.minZ + room.maxZ) / 2 - originZ,
+      );
+      half.value.set((room.maxX - room.minX) / 2, (room.maxZ - room.minZ) / 2);
+    }
+    const floorY = settings.floorYLdu;
+    const topY = floorY + ROOM_WALL_HEIGHT_LDU;
+    const wall: number[] = [];
+    const edge: number[] = [];
+    for (const segment of outerEdges(used)) {
+      const ax = segment.ax - originX;
+      const az = segment.az - originZ;
+      const bx = segment.bx - originX;
+      const bz = segment.bz - originZ;
+      edge.push(ax, floorY + STAGE_EXTENT_LIFT_LDU, az, bx, floorY + STAGE_EXTENT_LIFT_LDU, bz);
+      wall.push(
+        ax,
+        floorY,
+        az,
+        bx,
+        floorY,
+        bz,
+        bx,
+        topY,
+        bz,
+        ax,
+        floorY,
+        az,
+        bx,
+        topY,
+        bz,
+        ax,
+        topY,
+        az,
+      );
+    }
+    this.walls.geometry.dispose();
+    const wallGeometry = new BufferGeometry();
+    wallGeometry.setAttribute("position", new Float32BufferAttribute(wall, 3));
+    wallGeometry.computeVertexNormals();
+    this.walls.geometry = wallGeometry;
+    this.roomEdges.geometry.dispose();
+    const edgeGeometry = new BufferGeometry();
+    edgeGeometry.setAttribute("position", new Float32BufferAttribute(edge, 3));
+    this.roomEdges.geometry = edgeGeometry;
   }
 
   private placeTable(
@@ -337,6 +533,8 @@ export class DisplayGround {
   }
 
   followPerspective(): void {
+    this.perspective = true;
+    this.walls.visible = this.roomEdges.visible;
     const aim = this.aim;
     const eyeDistanceLdu = aim[GROUND_EYE_DISTANCE] ?? 0;
     const settings = this.settings;
@@ -354,6 +552,8 @@ export class DisplayGround {
   }
 
   followOrthographic(): void {
+    this.perspective = false;
+    this.walls.visible = false;
     const aim = this.aim;
     const halfWidthLdu = aim[GROUND_HALF_WIDTH] ?? 0;
     const halfHeightLdu = aim[GROUND_HALF_HEIGHT] ?? 0;

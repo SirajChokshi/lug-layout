@@ -16,7 +16,9 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
+export { DEFAULT_SKIRT_SRGB } from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
