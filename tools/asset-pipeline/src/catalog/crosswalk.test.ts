@@ -82,6 +82,27 @@ const inputs: CrosswalkInputs = {
     ["142", facts("~Moved to 3816")],
     ["2446", facts("~Minifig Helmet Standard (Obsolete)")],
     ["30124b", facts("Minifig Helmet Standard", "BrickLink 2446")],
+    ["975", facts("~Minifig Arm Right (Obsolete)")],
+    [
+      "3818",
+      {
+        ...facts("Minifig Arm Right", "BrickLink 982"),
+        history: ["2009-05-28 [Eldar] Moved from 982"],
+      },
+    ],
+    ["11187", { ...facts("~Minifig Snowshoe (Obsolete)"), aliasOf: "30284" }],
+    ["30284", facts("Minifig Snowshoe", "BrickLink 30284")],
+    ["2446p50", facts("~Minifig Helmet Standard with Blue and Silver Spyrius Pattern (Obsolete)")],
+    [
+      "30124bp50",
+      {
+        ...facts(
+          "Minifig Helmet Standard with Blue and Silver Spyrius Pattern",
+          "Bricklink 2446pb07",
+        ),
+        history: ["2024-07-26 [MagFors] Original pattern made as 2446p50 by Damien Roux"],
+      },
+    ],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -260,6 +281,26 @@ describe("crosswalk derivation", () => {
       bricklink: "2446",
       via: { rebrickable: null, bricklink: "obsolete:30124b" },
     });
+  });
+
+  it("leaves an obsolete file unmapped when the one current file with its title is of another number and nothing links them", () => {
+    expect(crosswalk.parts["ldraw:3818"]?.bricklink).toBe("982");
+    expect(crosswalk.parts["ldraw:975"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file the ids of the current file with its title when it is an alias of that file or that file's history names it", () => {
+    expect([crosswalk.parts["ldraw:11187"], crosswalk.parts["ldraw:2446p50"]]).toEqual([
+      {
+        rebrickable: null,
+        bricklink: "30284",
+        via: { rebrickable: null, bricklink: "obsolete:30284" },
+      },
+      {
+        rebrickable: null,
+        bricklink: "2446pb07",
+        via: { rebrickable: null, bricklink: "obsolete:30124bp50" },
+      },
+    ]);
   });
 
   it("gives a sticker with no id of its own the sticker sheet its element number names in Rebrickable's elements", () => {

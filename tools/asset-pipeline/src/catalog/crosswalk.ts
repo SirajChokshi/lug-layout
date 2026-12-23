@@ -23,6 +23,7 @@ const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
 const STICKER_ELEMENT = /^(\d+)[a-z]+$/u;
+const HISTORY_SEPARATOR = /[\s,;:()]+/u;
 
 export interface ApiPart {
   readonly r: string;
@@ -50,6 +51,8 @@ export interface LdrawPartFacts {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly components: ReadonlyArray<LdrawComponent>;
+  readonly history?: ReadonlyArray<string>;
+  readonly aliasOf?: string;
 }
 
 export interface CrosswalkInputs {
@@ -350,11 +353,29 @@ class PartResolver {
     const candidates = this.canonicalByTitle.get(replacementTitle(facts.title).toLowerCase()) ?? [];
     const [replacement] = candidates;
     if (candidates.length !== 1 || replacement === undefined || seen.has(replacement)) return null;
+    if (!this.linksTo(id, facts, replacement)) return null;
     return this.inherited(
       id,
       replacement,
       `obsolete:${replacement}`,
       new Set([...seen, replacement]),
+    );
+  }
+
+  private linksTo(id: string, facts: LdrawPartFacts, replacement: string): boolean {
+    if (facts.aliasOf === replacement) return true;
+    const target = this.inputs.ldrawParts.get(replacement);
+    if (
+      keywordIds(target, BRICKLINK_KEYWORD).includes(id) ||
+      keywordIds(target, REBRICKABLE_KEYWORD).includes(id)
+    ) {
+      return true;
+    }
+    return (target?.history ?? []).some((line) =>
+      line
+        .toLowerCase()
+        .split(HISTORY_SEPARATOR)
+        .some((word) => word.replace(/\.+$/u, "").replace(/\.dat$/u, "") === id),
     );
   }
 
