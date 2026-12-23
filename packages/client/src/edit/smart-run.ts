@@ -477,11 +477,27 @@ export class SmartRun {
         );
         const { crossed } = stepped;
         if (!crossed) {
-          if (stepped.missed) {
-            return this.refused(runStart, segment.blocker, base, stepped.missed, NO_FIT_MISS);
+          const noFit = stepped.missed ?? this.noFitAt(kind, through, branched ? leaving : null);
+          const miss = stepped.missed ? NO_FIT_MISS : stepped.miss;
+          if (moves.length === 0 && kind !== "leave" && goal === null) {
+            const stopped = this.stoppedShort(
+              runStart,
+              segment,
+              base,
+              noFit,
+              miss,
+              stepped.missed ? null : stepped.ghost,
+            );
+            if (stopped) return stopped;
           }
-          const noFit = this.noFitAt(kind, through, branched ? leaving : null);
-          return this.refused(runStart, segment.blocker, base, noFit, stepped.miss, stepped.ghost);
+          return this.refused(
+            runStart,
+            segment.blocker,
+            base,
+            noFit,
+            miss,
+            stepped.missed ? null : stepped.ghost,
+          );
         }
         if (!fixed) runStart = crossed.start;
         if (kind === "leave") branched = true;
@@ -563,6 +579,30 @@ export class SmartRun {
       return "spacing";
     }
     return "no-exact";
+  }
+
+  private stoppedShort(
+    start: Pose16,
+    segment: FollowedRun,
+    base: number,
+    noFit: NoFit,
+    fitMiss: ReadonlyArray<Reason>,
+    fitGhost: SmartFit | null,
+  ): SmartRoute | null {
+    if (segment.moves.length === 0 || segment.joined) return null;
+    return {
+      start,
+      moves: segment.moves,
+      blockedMove: segment.blocked,
+      blocker: this.mapped(segment.blocker, base),
+      closure: null,
+      withheld: null,
+      replaces: NO_REPLACEMENTS,
+      noFit,
+      fitMiss,
+      fitGhost,
+      goal: null,
+    };
   }
 
   private refused(

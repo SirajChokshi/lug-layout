@@ -77,6 +77,16 @@ export interface TrackMissed {
   readonly trackFit: LatticePose | null;
 }
 
+export interface SeamShortfall {
+  readonly partner: PlacedModelView | null;
+  readonly pinsMet: number;
+  readonly pinPlaces: number;
+  readonly endsMissed: number;
+  readonly missAlongLdu: number;
+  readonly missAsideLdu: number;
+  readonly missPlates: number;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -91,6 +101,7 @@ export interface PlacementHover {
   readonly turnBlocksSnap: boolean;
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
+  readonly turnRot: number;
   readonly mode: PlacementMode;
   readonly magnetised: boolean;
   readonly magnet: MagnetOffset;
@@ -101,6 +112,7 @@ export interface PlacementHover {
   readonly trackJoins: number;
   readonly trackMiss?: ReadonlyArray<Reason>;
   readonly trackFit?: LatticePose | null;
+  readonly seam?: ReadonlyArray<SeamShortfall>;
 }
 
 export interface LeftJoinView {

@@ -20,11 +20,11 @@ pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING
 pub use kit::{Frame, KitFrames, HEADINGS};
 pub use ladder::{yard_ladder, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
-pub use miss::{end_fit, fit_miss, EndAt, EndFit, FitMiss, ModelAt};
+pub use miss::{end_fit, end_gap, fit_miss, EndAt, EndFit, EndGap, FitMiss, ModelAt};
 #[cfg(feature = "layout")]
 pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+    SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
 pub use studded_top::rests_on_studded_top;
 pub use wide::{Position, WidePose};

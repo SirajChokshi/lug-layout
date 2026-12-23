@@ -101,6 +101,20 @@ pub struct EndAt {
     pub plates: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EndGap {
+    pub along: i64,
+    pub aside: i64,
+    pub plates: i64,
+}
+
+impl EndGap {
+    pub fn nearer_than(self, other: EndGap) -> bool {
+        let plan = |gap: EndGap| i128::from(gap.along).pow(2) + i128::from(gap.aside).pow(2);
+        (plan(self), self.plates.abs()) < (plan(other), other.plates.abs())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitMiss {
     pub aside: i64,
@@ -115,6 +129,25 @@ fn signed_turn(steps: i64) -> i64 {
     } else {
         turn
     }
+}
+
+pub fn end_gap(end: &EndAt, open: &EndAt) -> Option<EndGap> {
+    if normalize_heading(open.heading - end.heading - HALF_TURN) != 0 {
+        return None;
+    }
+    let offset = rotate(&subtract(&open.position, &end.position), -end.heading);
+    if offset
+        .iter()
+        .enumerate()
+        .any(|(power, &coefficient)| power != ALONG && power != ASIDE && coefficient != 0)
+    {
+        return None;
+    }
+    Some(EndGap {
+        along: i64::try_from(offset[ALONG]).ok()?,
+        aside: i64::try_from(offset[ASIDE]).ok()?,
+        plates: open.plates - end.plates,
+    })
 }
 
 pub fn fit_miss(

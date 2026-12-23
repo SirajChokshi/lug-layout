@@ -314,6 +314,10 @@ class BaseplateWorld implements IEditedWorld {
     return 0;
   }
 
+  bomWorld(): number {
+    return 0;
+  }
+
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
   }
@@ -2202,7 +2206,7 @@ describe("a world the user deleted", () => {
     });
   });
 
-  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, and the world doesn't come back after either tab's reload", async () => {
+  it("R7: lets the deleting tab leave the deleted world, with edits it couldn't save, when its next world fails to open, says that happened and drops the world from the list, and the world doesn't come back after either tab's reload", async () => {
     vi.stubGlobal("navigator", {});
     const origin = new IDBFactory();
     const deleting = await sessionOnIndexedDb({ origin });
@@ -2215,11 +2219,20 @@ describe("a world the user deleted", () => {
       .mockRejectedValue(new Error("the disk is full"));
     deleting.session.placementsEdited(deleting.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    vi.spyOn(deleting.repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+    const show = await deleting.repository.create(SHOW, [], []);
+    const read = vi
+      .spyOn(deleting.repository, "read")
+      .mockRejectedValue(new Error("the disk failed"));
 
     await deleting.session.deleteWorld(id);
+    read.mockRestore();
     const stillOnTheDeletedWorld = deleting.session.view().world?.id === id;
     const unsavedAfterDelete = deleting.session.view().unsavedEdits;
+    const told = deleting.session.view().fileError;
+    const listedInTab = deleting.session.view().worlds.map((world) => world.id);
+    await deleting.session.deleteWorld(id);
+    const leftAfterDeletingAgain = deleting.session.view().world?.id !== id;
+    const toldOnDeletingAgain = deleting.session.view().fileError;
     save.mockRestore();
     const left = await deleting.session.newWorld("Elsewhere");
     const afterTheDeletingTabsReload = (
@@ -2239,6 +2252,10 @@ describe("a world the user deleted", () => {
     expect({
       stillOnTheDeletedWorld,
       unsavedAfterDelete,
+      told,
+      listedInTab,
+      leftAfterDeletingAgain,
+      toldOnDeletingAgain,
       left,
       on: deleting.session.view().world?.name,
       afterTheDeletingTabsReload,
@@ -2246,10 +2263,67 @@ describe("a world the user deleted", () => {
     }).toEqual({
       stillOnTheDeletedWorld: true,
       unsavedAfterDelete: false,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listedInTab: [show.id],
+      leftAfterDeletingAgain: true,
+      toldOnDeletingAgain: null,
       left: true,
       on: "Elsewhere",
       afterTheDeletingTabsReload: false,
       afterTheHoldingTabsReload: false,
+    });
+  });
+
+  it("tells a tab that was following a world another tab deleted that it was deleted but the next world couldn't open, and drops it from that tab's list", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    const readOnlyBefore = follower.session.view().readOnly;
+    vi.spyOn(follower.repository, "read").mockRejectedValue(new Error("the disk failed"));
+    vi.spyOn(follower.repository, "create").mockRejectedValue(new Error("the disk failed"));
+
+    await holder.session.deleteWorld(id);
+    await vi.waitFor(() => expect(follower.session.view().fileError).not.toBeNull());
+    const view = follower.session.view();
+
+    expect({
+      readOnlyBefore,
+      told: view.fileError,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      readOnlyBefore: true,
+      told: "World 1 was deleted, but the next world couldn't open (the disk failed). Open another world, or export a .brr.zip to keep what's here.",
+      listed: false,
+    });
+  });
+
+  it("says a world that's still stored is open in another tab when a following tab tries to delete it, even if a leftover tombstone names it", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const holder = await sessionOnIndexedDb({ origin });
+    holder.session.placementsEdited(holder.edited.place(0));
+    await vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+    const id = holder.session.view().world?.id ?? "";
+    const follower = await sessionOnIndexedDb({ origin });
+    await holder.repository.tombstone(id);
+
+    const deleted = await follower.session.deleteWorld(id);
+    const view = follower.session.view();
+
+    expect({
+      deleted,
+      told: view.fileError,
+      readOnly: view.readOnly,
+      listed: view.worlds.some((world) => world.id === id),
+    }).toEqual({
+      deleted: false,
+      told: "delete failed: this world is open in another tab",
+      listed: true,
+      readOnly: true,
     });
   });
 
@@ -2422,20 +2496,66 @@ describe("a world the user deleted", () => {
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
 
     const deleted = await deleting.session.deleteWorld(id);
+    const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
     await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
     await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    const fresh = await sessionOnIndexedDb({ origin });
 
     expect({
       deleted,
+      freshTabOpens: fresh.session.view().world?.id !== id,
+      freshTabLists: fresh.session.view().worlds.some((world) => world.id === id),
+      deletingTabAtDelete: {
+        told: deletingTabAtDelete.fileError,
+        listed: deletingTabAtDelete.worlds.some((world) => world.id === id),
+      },
       deletingTabTold: deleting.session.view().fileError,
       holdingTabTold: holding.session.view().fileError,
+      holdingTabLists: holding.session.view().worlds.some((world) => world.id === id),
     }).toEqual({
       deleted: false,
+      freshTabOpens: true,
+      freshTabLists: false,
+      deletingTabAtDelete: {
+        told: "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+        listed: false,
+      },
       deletingTabTold:
         "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
       holdingTabTold: DELETED_WORLD_TOLD,
+      holdingTabLists: false,
+    });
+  });
+
+  it("drops a world that isn't open from the list and says it was deleted when its delete removed the world's database but not its list entry", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin, storage: listEntryRemovalFails(origin) });
+    const open = tab.session.view().world?.id ?? "";
+    await tab.session.newWorld(SHOW.name);
+    const other = { id: tab.session.view().world?.id ?? "" };
+    await tab.session.openWorld(open);
+
+    const deleted = await tab.session.deleteWorld(other.id);
+    const view = tab.session.view();
+    const opened = await tab.session.openWorld(other.id);
+
+    expect({
+      deleted,
+      told: view.fileError,
+      listed: view.worlds.map((world) => world.id),
+      opened,
+      toldOnOpen: tab.session.view().fileError,
+      open: tab.session.view().world?.id,
+    }).toEqual({
+      deleted: false,
+      told: "Show was deleted.",
+      listed: [open],
+      opened: false,
+      toldOnOpen:
+        "That world is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).",
+      open,
     });
   });
 
@@ -2980,6 +3100,58 @@ describe("camera saving", () => {
       settled: afterStart + 1,
       settledView: cameraWhenSettled,
       afterRestoredView: afterOpen,
+    });
+  });
+
+  it("saves a world opened and moved in the 2D plan with the 3D angle and height it was stored with", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new ViewRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    await session.start(new BaseplateWorld(), "test");
+    let now = 0;
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 10; i++) {
+        now += 100;
+        camera.frame(now);
+        session.pollCamera();
+        await vi.advanceTimersByTimeAsync(100);
+      }
+    };
+    camera.setMode("plan");
+    await settle();
+    const stored = { targetX: 640, targetY: 96, targetZ: 640, distance: 2600, yaw: 1, pitch: 0.75 };
+    const other = repository.seed({
+      name: "Other",
+      bundleVersion: "test",
+      view: stored,
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    });
+    expect(await session.openWorld(other.id)).toBe(true);
+    await settle();
+    const before = repository.savedViews.length;
+    camera.zoomBy(1.5);
+    await settle();
+    const saved = repository.savedViews.at(-1);
+
+    expect({
+      mode: camera.snapshot().mode,
+      saved: repository.savedViews.length > before,
+      yaw: saved?.yaw,
+      pitch: saved?.pitch,
+      targetY: saved?.targetY,
+    }).toEqual({
+      mode: "plan",
+      saved: true,
+      yaw: stored.yaw,
+      pitch: stored.pitch,
+      targetY: stored.targetY,
     });
   });
 
