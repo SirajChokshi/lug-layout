@@ -378,6 +378,7 @@ it("holds a corner drag's edge that would push deeper into a table it already ov
 function layoutOf(rects: ReadonlyArray<LduRect>) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   for (const rect of rects) plans.drawTable(rect);
   const tool = new TableTool(plans, 0);
@@ -397,6 +398,7 @@ function layoutOf(rects: ReadonlyArray<LduRect>) {
 it("moves the seams of a block of tables together from any corner they share, also where a corner ends on a long table's edge, along the whole row or column that seam runs, stops a seam one guide step short of a table's far edge, keeps a table from growing into an outsider, and leaves a library table's seam where it is", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const surfaces = () =>
     plans.regionView(plans.activePlanId() ?? "").tables.map(({ surface }) => surface);

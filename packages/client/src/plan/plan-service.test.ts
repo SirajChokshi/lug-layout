@@ -593,6 +593,7 @@ it("a plan file reopened after a table was removed numbers each table by the num
 it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId } = plans.drawTable(tableRectAt(0));
@@ -610,6 +611,7 @@ it("a table renamed to another number keeps an id of its own when another table 
 it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId: first } = plans.drawTable(tableRectAt(0));
