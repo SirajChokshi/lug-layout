@@ -65,7 +65,7 @@ export interface IEditorFrameLoop {
 export type FrameWork = (startMs: number) => void;
 
 const STATS_INTERVAL_MS = 500;
-const RENDER_HOLD_MS = 40;
+const RENDER_HOLD_MS = 120;
 const MEASURE_WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
