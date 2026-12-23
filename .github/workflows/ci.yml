@@ -155,7 +155,7 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false' }}
-        run: pnpm --filter @brr/asset-pipeline shadow-library --check
+        run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false' }}
