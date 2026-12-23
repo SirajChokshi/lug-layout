@@ -3678,6 +3678,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private selectionRevision = 0;
   private worldsForgotten = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
@@ -12490,8 +12491,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  bomRevision(): number {
-    return this.partsRevision;
+  bomRevision(kind: BomScope["kind"]): string {
+    return kind === "selection"
+      ? `${this.partsRevision} ${this.selectionRevision}`
+      : `${this.partsRevision}`;
   }
 
   bomWorld(): number {
@@ -12863,7 +12866,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showSelection(): void {
-    this.partsRevision++;
+    this.selectionRevision++;
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
