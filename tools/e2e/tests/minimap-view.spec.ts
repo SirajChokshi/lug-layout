@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, openMinimap } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const MINIMAP_POINT = { across: 0.3, down: 0.6 } as const;
@@ -66,7 +66,7 @@ test("clicking the minimap while a model imports keeps the view on a finite grou
   await editor.serveLdrawLibrary();
   await editor.placeAt(GREEN_BASEPLATE, { x: 320, z: 320 });
   await editor.escape();
-  await expect(page.locator(".minimap")).toHaveAttribute("open", "");
+  await openMinimap(page);
   const file = test.info().outputPath("minimap-shed.ldr");
   await writeFile(file, customShed());
 
@@ -89,4 +89,27 @@ test("clicking the minimap while a model imports keeps the view on a finite grou
   });
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready");
   await editor.saved();
+});
+
+test("Build opens with the minimap folded, one click on its heading opens it, and the next visit keeps the builder's choice", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await editor.escape();
+  const minimap = page.locator(".minimap");
+  const heading = minimap.locator(":scope > summary");
+  await expect(minimap).toBeVisible();
+  await expect(minimap).not.toHaveAttribute("open", "");
+  await expect(minimap.locator("canvas")).toBeHidden();
+
+  await heading.click();
+  await expect(minimap.locator("canvas")).toBeVisible();
+  await editor.reload();
+  await expect(minimap).toHaveAttribute("open", "");
+
+  await heading.click();
+  await expect(minimap).not.toHaveAttribute("open", "");
+  await editor.reload();
+  await expect(minimap).not.toHaveAttribute("open", "");
 });

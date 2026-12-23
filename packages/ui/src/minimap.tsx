@@ -5,13 +5,16 @@ import {
   type CatalogItemView,
   type IEditor,
   type IEditorCamera,
+  type IPanelLayout,
   type IPlanService,
+  type ShellMode,
   type LduRect,
   type OverviewView,
   type PlanPlacementsView,
   type TrackRouteView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
+import { usePanelLayout } from "./use-panel-layout.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
@@ -252,12 +255,29 @@ interface MinimapProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly plans: IPlanService;
+  readonly panels: IPanelLayout;
+  readonly mode: ShellMode;
   readonly snapshot: ShellSnapshot;
 }
 
-export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
+function minimapOpenByDefault(mode: ShellMode, playOpens: boolean): boolean {
+  switch (mode) {
+    case "build":
+    case "plan":
+      return false;
+    case "play":
+      return playOpens;
+    default: {
+      const unhandled: never = mode;
+      throw new Error(`unhandled mode ${String(unhandled)}`);
+    }
+  }
+}
+
+export function Minimap({ editor, camera, plans, panels, mode, snapshot }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [open, setOpen] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
+  const [playOpens] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
+  const open = usePanelLayout(panels).minimap ?? minimapOpenByDefault(mode, playOpens);
   const { overview, placed, routes } = usePlanMap(editor, plans);
   const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
 
@@ -408,7 +428,10 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       className="minimap"
       aria-label="Minimap"
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        if (opened !== open) panels.setOpen("minimap", opened);
+      }}
     >
       <summary>
         <h2>Minimap</h2>
