@@ -1,6 +1,7 @@
 import {
   colorDisplayName,
   libraryPartItem,
+  UNSEATED_REASON,
   type ILibraryPartPlacer,
   type LibraryPartHit,
   type LibraryPartShelf,
@@ -105,6 +106,7 @@ export function LibraryPartRow({
       ref={rowRef}
       className="palette-result library-part"
       data-library-part={part.id}
+      data-unplaceable={part.unplaceable === true ? part.id : undefined}
       data-highlighted={highlighted}
       aria-selected={highlighted}
       role="option"
@@ -159,13 +161,19 @@ export function LibraryPartRow({
           </button>
         )}
       </div>
-      {refused && (
+      {refused ? (
         <p
           className="palette-hint library-refused"
           data-library-refused={`${refused.part}@${refused.color}`}
         >
           {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
         </p>
+      ) : (
+        part.unplaceable === true && (
+          <p className="palette-hint library-refused" data-library-unplaceable={part.id}>
+            Not placeable: {UNSEATED_REASON}
+          </p>
+        )
       )}
     </li>
   );

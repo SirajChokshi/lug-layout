@@ -223,6 +223,7 @@ function userModel(
     model,
     carrier: {
       model,
+      layer: 0,
       held: held.length,
       unverified: track.unverified,
       unidentified: track.unidentified,

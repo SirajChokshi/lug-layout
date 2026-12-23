@@ -44,6 +44,8 @@ export const PAINTS = {
   room: outline(rgb("#444444"), 0.5),
   table: filled(rgb("#ead9bd"), rgb("#8a6d3b"), 0.5),
   hatch: outline(rgb("#999999"), 0.6),
+  studGrid: outline(rgb("#6d7480"), 0.12),
+  studGridMajor: outline(rgb("#3f4652"), 0.28),
   roadway: filled(rgb("#9aa3a8")),
   model: outline(rgb("#1b4f72"), 0.5),
   modelFlagged: outline(ISSUE, 0.8, ISSUE_DASH_MM),

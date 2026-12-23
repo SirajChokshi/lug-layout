@@ -243,7 +243,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",
   [REASON.mixedSelection]: "the selection mixes different items: copy and paste instead",
@@ -265,7 +264,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.atTableHeight]: "the track is already at table height",
   [REASON.heightWhileDrawing]:
     "PageUp and PageDown set the height of track you're drawing (press T); placed track and models keep their height for now",
-  [REASON.emptyClipboard]: "nothing is copied yet: select something and press Ctrl+C",
+  [REASON.emptyClipboard]:
+    "nothing is copied yet: select something and use Copy the selection first",
   [REASON.nothingToUndo]: "there's nothing to undo",
   [REASON.nothingToRedo]: "there's nothing to redo",
   [REASON.nothingToCancel]: "there's nothing to cancel",
