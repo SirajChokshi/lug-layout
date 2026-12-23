@@ -24,6 +24,7 @@ const UNKNOWN_EVENT_TIME_MS = 0;
 const SETTLED_MS = 5_000;
 const FRAME_MS = 16;
 const ONE_ZOOM_STEP = Math.exp(-0.35);
+const RAISED_TARGET_LDU = 240;
 
 function editorCamera() {
   const container = new Container();
@@ -208,5 +209,60 @@ it("puts a box in context: three times its plan span, centred on it, at its own 
     maxX: 1380,
     maxY: 24,
     maxZ: 840,
+  });
+});
+
+it("brings a low 3D view back to the opening pitch on Fit all, keeping its heading, and leaves a readable pitch and Frame selection's angle alone", () => {
+  const camera = editorCamera();
+  let nowMs = 0;
+  const settled = () => {
+    camera.frame(nowMs);
+    nowMs += SETTLED_MS;
+    camera.frame(nowMs);
+    return camera.savedView();
+  };
+  const opening = settled().pitch;
+  camera.orbit(300, -400);
+  const low = settled();
+  camera.fitAll();
+  const fitted = settled();
+  camera.orbit(0, 120);
+  const high = settled();
+  camera.fitAll();
+  const keptHigh = settled();
+  camera.orbit(0, -400);
+  const lowAgain = settled();
+  camera.focus({ minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 0, maxZ: 640 });
+  const focused = settled();
+  camera.placeView({ ...lowAgain, targetY: RAISED_TARGET_LDU });
+  camera.setMode("plan");
+  const plan = settled();
+  const rememberedAbove = camera.captureView().orbitTargetY;
+  camera.fitAll();
+  const fittedPlan = settled();
+  const remembered = camera.captureView().orbitTargetY;
+  camera.setMode("orbit");
+  const backIn3d = settled();
+
+  expect({
+    lowIsBelowReadable: low.pitch < 0.5,
+    fitted: fitted.pitch,
+    headingKept: fitted.yaw === low.yaw,
+    keptHigh: keptHigh.pitch === high.pitch,
+    focusKeptLow: focused.pitch === lowAgain.pitch,
+    rememberedAbove,
+    planStaysFlat: fittedPlan.pitch === plan.pitch,
+    remembered,
+    backIn3d: backIn3d.pitch,
+  }).toEqual({
+    lowIsBelowReadable: true,
+    fitted: opening,
+    headingKept: true,
+    keptHigh: true,
+    focusKeptLow: true,
+    rememberedAbove: RAISED_TARGET_LDU,
+    planStaysFlat: true,
+    remembered: 0,
+    backIn3d: opening,
   });
 });

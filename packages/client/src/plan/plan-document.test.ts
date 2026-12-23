@@ -242,6 +242,36 @@ describe("plan document", () => {
     });
   });
 
+  it("reopens a world whose stored table numbers disagree with its table names with each table numbered by its name", () => {
+    const mismatched = {
+      ...SHOW_FLOOR,
+      footprint: {
+        ...SHOW_FLOOR.footprint,
+        tables: [
+          { ...table("a", 1, 0), name: "Table 3" },
+          { ...table("b", 2, 768), name: "Yard" },
+          { ...table("c", 3, 1536), name: "Table 1" },
+        ],
+        joinedTables: [[1, 2]] as const,
+      },
+    };
+    const world = withPlanState({ layers: [BASE_LAYER] }, { ...NO_PLANS, regions: [mismatched] });
+    const reopened = planStateOf(world);
+    const footprint = reopened.ok ? reopened.value.regions[0]?.footprint : undefined;
+
+    expect({
+      tables: footprint?.tables.map(({ number, name }) => [number, name]),
+      joined: footprint?.joinedTables,
+    }).toEqual({
+      tables: [
+        [3, "Table 3"],
+        [2, "Yard"],
+        [1, "Table 1"],
+      ],
+      joined: [[2, 3]],
+    });
+  });
+
   it("refuses plans that lie on more than one plan layer, which the editor would merge on its next save", () => {
     const document = goldenDocument();
     const [plan] = document.plans ?? [];
