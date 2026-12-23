@@ -92,6 +92,8 @@ test("the Worlds list shows each saved world's picture, what it holds and when i
     .poll(async () => (await editor.catalog()).some((entry) => entry.id === cottage.item))
     .toBe(true);
   await editor.reload();
+  await expect(page.locator(".world-title-name")).toHaveText("Night freight");
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await chooseFromFileMenu(page, "open-world");
   await expect(row(page, "Night freight").locator('[data-world-picture="drawn"]')).toBeVisible({
     timeout: 60_000,

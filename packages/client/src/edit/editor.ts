@@ -15623,7 +15623,13 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     await this.ensureStoredPlaceables(stored);
-    const restored = this.restore(stored);
+    let restored = this.restore(stored);
+    while (restored.ok) {
+      const unloaded = this.unloadedTables(restored.value.handles);
+      if (unloaded.length === 0) break;
+      await Promise.all(unloaded.map((placeable) => this.connectorTables.load(placeable)));
+      restored = this.restore(stored);
+    }
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
@@ -15774,6 +15780,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const arrived = { shards: worldShards(placements, []), consists };
     await this.ensureStoredPlaceables(arrived);
+    const late = placements.flatMap(({ ref, color }) => {
+      const target = resolve(ref, color);
+      const placeable = target ? this.catalog.placeables()[target.refId] : undefined;
+      return placeable && !this.connectorTables.loaded(placeable) ? [placeable] : [];
+    });
+    await Promise.all(late.map((placeable) => this.connectorTables.load(placeable)));
     const trains = this.restoredConsists(consists);
     if (!trains.ok) return trains.issues;
     const handles = addShards(this.world, arrived.shards, resolve);
@@ -16011,6 +16023,15 @@ export class Editor implements IEditor, IEditedWorld {
       issues.push({ path, message: `${placeable.label} has no running gear to stand on rails` });
     }
     return target;
+  }
+
+  private unloadedTables(handles: ReadonlyArray<PlacementHandle>): ReadonlyArray<Placeable> {
+    const placeables = new Set<Placeable>();
+    for (const handle of handles) {
+      const placeable = this.catalog.placeables()[handle.refId];
+      if (placeable && !this.connectorTables.loaded(placeable)) placeables.add(placeable);
+    }
+    return [...placeables];
   }
 
   private replaceWorld({ world, handles }: RestoredWorld): void {
