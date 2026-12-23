@@ -113,6 +113,70 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
   expect(turnedHud).toContain("held by 1 of 2 round pegs");
 });
 
+const SHORT_FIGURES = [
+  { legs: "41879a.dat", legsLift: -24, torso: "973.dat" },
+  { legs: "41879b.dat", legsLift: -24, torso: "76382.dat" },
+] as const;
+
+test("a user's own torso seats on both hip pegs of the user's own short legs, bare or with arms", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(OVERVIEW_ZOOM);
+  await tiltTowardTopDown(page);
+  await editor.placeAt(BASEPLATE, LEGS_AT);
+  await editor.escape();
+  const seats: Array<{
+    accepted: boolean | undefined;
+    joints: number | undefined;
+    restsOn: boolean[] | undefined;
+  }> = [];
+  for (const [index, figure] of SHORT_FIGURES.entries()) {
+    const legsFile = test.info().outputPath(`my-short-legs-${index}.ldr`);
+    const torsoFile = test.info().outputPath(`my-short-torso-${index}.ldr`);
+    await writeFile(
+      legsFile,
+      usersFile(
+        `my-short-legs-${index}.ldr`,
+        `1 2 0 ${figure.legsLift} 0 1 0 0 0 1 0 0 0 1 ${figure.legs}`,
+      ),
+    );
+    await writeFile(
+      torsoFile,
+      usersFile(`my-short-torso-${index}.ldr`, `1 1 0 -72 0 1 0 0 0 1 0 0 0 1 ${figure.torso}`),
+    );
+    const legs = await editor.importModel(legsFile);
+    expect(legs.status, legs.text).toBe("placeable");
+    const at = { x: (index === 0 ? -3 : 3) * STUD, z: 0 };
+    await editor.placeAt(legs.item, at);
+    await editor.escape();
+    await frameTheFigure(editor, at);
+    const box = (await editor.footprints()).find((f) => f.ref === legs.item)?.box;
+    if (!box) throw new Error(`${figure.legs} has no footprint`);
+    const torso = await editor.importModel(torsoFile);
+    expect(torso.status, torso.text).toBe("placeable");
+    await editor.choose(torso.item);
+    const point = await editor.screenOfPoint(
+      (box.minX + box.maxX) / 2,
+      box.maxY,
+      (box.minZ + box.maxZ) / 2,
+    );
+    await page.mouse.move(point.sx, point.sy);
+    const { placement } = await editor.hoverIn("assist");
+    seats.push({
+      accepted: placement?.accepted,
+      joints: placement?.joints,
+      restsOn: placement?.restsOn.map((placed) => placed.item === legs.item),
+    });
+    await page.mouse.click(point.sx, point.sy);
+    await editor.escape();
+  }
+  expect(seats).toEqual(
+    SHORT_FIGURES.map(() => ({ accepted: true, joints: HIP_PEGS, restsOn: [true] })),
+  );
+});
+
 test("a user's own figure files built from the library's printed hips and legs and its torso with arms seat on both hip pegs", async ({
   page,
 }) => {

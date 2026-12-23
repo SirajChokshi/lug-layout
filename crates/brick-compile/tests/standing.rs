@@ -371,6 +371,7 @@ impl Bench {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
+                copies: &[],
             }),
             PrimitiveConnectors::new(
                 &self.library,
