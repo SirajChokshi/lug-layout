@@ -154,6 +154,10 @@ interface CrossingRampView {
   readonly part: string;
   readonly title: string;
   readonly count: number;
+  readonly placed: number;
+  readonly lowEdgeLdu: number;
+  readonly highEdgeLdu: number;
+  readonly runLdu: number;
 }
 
 export interface CrossingView {
@@ -162,6 +166,8 @@ export interface CrossingView {
   readonly ramps: ReadonlyArray<CrossingRampView>;
   readonly suggested: number;
   readonly placed: number;
+  readonly studMates: number;
+  readonly railTopLdu: number | null;
   readonly frame: WorldBox;
 }
 
@@ -962,18 +968,30 @@ export class TrackWorld implements ITrackWorld {
 
   private crossingView({ crossing, ramps, placed }: SuggestedCrossing): CrossingView {
     const parts = this.catalog.parts();
-    const counts = new Map<string, number>();
-    for (const ramp of ramps) counts.set(ramp.part, (counts.get(ramp.part) ?? 0) + 1);
+    const facts = this.bundle?.levelCrossing.ramps ?? [];
+    const ids = [...new Set([...ramps, ...placed].map((ramp) => ramp.part))];
+    const [first] = ramps;
+    const top = first ?? placed[0];
+    const high = top && facts.find((fact) => fact.part === top.part)?.highEdgeLdu;
     return {
       tracks: crossing.tracks.length,
       roadwayCells: crossing.roadwayCells,
-      ramps: [...counts].map(([part, count]) => ({
-        part: part.replace("ldraw:", ""),
-        title: parts.find((asset) => asset.id === part)?.title ?? part,
-        count,
-      })),
+      ramps: ids.map((part) => {
+        const fact = facts.find((candidate) => candidate.part === part);
+        return {
+          part: part.replace("ldraw:", ""),
+          title: parts.find((asset) => asset.id === part)?.title ?? part,
+          count: ramps.filter((ramp) => ramp.part === part).length,
+          placed: placed.filter((ramp) => ramp.part === part).length,
+          lowEdgeLdu: fact?.lowEdgeLdu ?? 0,
+          highEdgeLdu: fact?.highEdgeLdu ?? 0,
+          runLdu: fact?.runLdu ?? 0,
+        };
+      }),
       suggested: ramps.length,
       placed: placed.length,
+      studMates: ramps.reduce((sum, ramp) => sum + ramp.studMates, 0),
+      railTopLdu: high ?? null,
       frame: crossingFrame(crossing, this.crossingInputs?.pieces ?? []),
     };
   }
