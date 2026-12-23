@@ -4725,6 +4725,45 @@ describe("two tabs taking turns editing one world", () => {
     vi.unstubAllGlobals();
   });
 
+  it("closes every broadcast channel the editing and the following tab opened once both sessions are disposed", async () => {
+    const opened = new Set<BroadcastChannel>();
+    class CountingChannel extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        opened.add(this);
+      }
+
+      override close(): void {
+        opened.delete(this);
+        super.close();
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", CountingChannel);
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    const taken = await second.session.takeEditing();
+    const openBeforeDispose = opened.size;
+
+    first.session.dispose();
+    second.session.dispose();
+
+    expect({
+      taken,
+      readOnly: [first.session.view().readOnly, second.session.view().readOnly],
+      openBeforeDispose: openBeforeDispose > 0,
+      stillOpen: [...opened].map((channel) => channel.name),
+    }).toEqual({
+      taken: true,
+      readOnly: [true, false],
+      openBeforeDispose: true,
+      stillOpen: [],
+    });
+  }, 30_000);
+
   it("moves editing to the following tab with the editing tab's last edit saved, and hands it back when that tab asks", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
