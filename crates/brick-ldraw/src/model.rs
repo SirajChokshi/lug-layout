@@ -947,10 +947,14 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
             .skip(from)
             .filter_map(|(index, line)| match line {
                 Line::Subfile {
-                    reference, matrix, ..
+                    color,
+                    reference,
+                    matrix,
+                    ..
                 } => Some(PathReference {
                     index,
                     reference: reference.as_str(),
+                    color: *color,
                     matrix: *matrix,
                 }),
                 _ => None,
@@ -1569,6 +1573,41 @@ fn path_paint(model: &Walk, section: usize, path: &PathRebuild, placement: Paint
         })
 }
 
+fn place_caps(
+    model: &Walk,
+    path: &PathRebuild,
+    matrix: &Affine,
+    inherited: Paint,
+    holder: Option<usize>,
+    out: &mut WalkOutput,
+) {
+    for cap in &path.caps {
+        let paint = out.paint(model, cap.color, inherited);
+        let reference = ldraw::normalize_reference(&cap.reference);
+        let (part, inline) = match model.index.get(reference.as_str()) {
+            Some(&child) => {
+                let official = official_reference(&model.names[child]);
+                out.inline_parts
+                    .insert(model.names[child].clone(), official.clone());
+                (official, Some(model.names[child].clone()))
+            }
+            None => (reference, None),
+        };
+        out.place(
+            model,
+            paint,
+            ModelInstance {
+                part,
+                inline,
+                color: paint.code,
+                matrix: matrix.then(&cap.matrix),
+                submodel: holder,
+            },
+        );
+        out.lsynth.skip();
+    }
+}
+
 fn walk(
     model: &Walk,
     section: usize,
@@ -1605,6 +1644,7 @@ fn walk(
             path.unverified,
             &path.provenance,
         );
+        place_caps(model, path, matrix, inherited, holder, out);
         return Ok(());
     }
     if current.has_geometry() {
@@ -1663,6 +1703,7 @@ fn walk(
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
                 let official = official_reference(&model.names[child]);
+                let placement = paint;
                 let paint = match &model.sections[child].path {
                     Some(path) => path_paint(model, child, path, paint),
                     None => paint,
@@ -1690,6 +1731,7 @@ fn walk(
                         path.unverified,
                         &path.provenance,
                     );
+                    place_caps(model, path, &child_matrix, placement, holder, out);
                 } else {
                     let lsynth_part = model.sections[child].lsynth.keyword;
                     synth.classify(&mut out.lsynth, &part_instance(lsynth_part));
@@ -1849,6 +1891,24 @@ fn walk_uses(
                 walk_uses(model, child, child_color, open, out)?;
             }
             None => out.add(reference, child_color, file_line, inherited),
+        }
+    }
+    if let Some(path) = &current.path {
+        for cap in &path.caps {
+            let inherited = cap.color == INHERIT_COLOR;
+            let child_color = if inherited { color } else { cap.color };
+            let reference = ldraw::normalize_reference(&cap.reference);
+            let file_line = current.first_line + 1;
+            match model.index.get(reference.as_str()) {
+                Some(&child) if model.sections[child].is_part() => out.add(
+                    &official_reference(&model.names[child]),
+                    child_color,
+                    file_line,
+                    inherited,
+                ),
+                Some(&child) => walk_uses(model, child, child_color, open, out)?,
+                None => out.add(&reference, child_color, file_line, inherited),
+            }
         }
     }
     open.pop();

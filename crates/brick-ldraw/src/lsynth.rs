@@ -117,7 +117,7 @@ impl LsynthWalk {
         }
     }
 
-    fn skip(&mut self) {
+    pub(crate) fn skip(&mut self) {
         self.instance_element.push(NO_ELEMENT);
     }
 

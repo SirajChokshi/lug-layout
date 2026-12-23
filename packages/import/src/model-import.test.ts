@@ -68,6 +68,7 @@ const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
 const hoseYardFile = new URL("../test-data/my-hose-yard.mpd", import.meta.url);
+const cableYardFile = new URL("../test-data/my-cable-yard.mpd", import.meta.url);
 const myWagonInACraneYardFile = new URL(
   "../test-data/my-wagon-in-a-crane-yard.ldr",
   import.meta.url,
@@ -2435,6 +2436,23 @@ it(
       true,
     ]);
     expect(imported.report.looseGeometry).toEqual([]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "lists a path's end cap once as its own part beside one hose element",
+  async () => {
+    const text = await readFile(cableYardFile, "utf8");
+    const imported = await importWith(pinnedMirror, "my-cable-yard.mpd", text);
+    const caps = Array.from(imported.partIndex).filter(
+      (part) => imported.partIds[part] === "ldraw:3005",
+    );
+
+    expect(caps).toHaveLength(1);
+    expect(imported.lsynth.map((line) => [line.label, line.count])).toEqual([
+      ["Twisted yard cable", 1],
+    ]);
   },
   BAKE_TIMEOUT_MS,
 );

@@ -741,6 +741,47 @@ function libraryKey(source: MirrorSource): string {
   return `${source.repo}@${source.commit}/${source.root}`;
 }
 
+const LDCAD_META = /^\s*0\s+!LDCAD\s/iu;
+const PATH_PART_ATTRIBUTE = /\[(donPart|part)=([^\]]+)\]/gu;
+const PATH_PART_LINE = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 ";
+
+function withPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      if (!LDCAD_META.test(line)) return [line];
+      const parts: string[] = [];
+      const emptied = line.replace(PATH_PART_ATTRIBUTE, (_whole, key: string, name: string) => {
+        parts.push(`${PATH_PART_LINE}${name.trim()}`);
+        return `[${key}=]`;
+      });
+      return [emptied, ...parts];
+    })
+    .join("\n");
+}
+
+function withoutPathPartLines(text: string): string {
+  if (!text.includes("!LDCAD")) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] ?? "";
+    if (!LDCAD_META.test(line)) {
+      out.push(line);
+      continue;
+    }
+    out.push(
+      line.replace(/\[(donPart|part)=\]/gu, (_whole, key: string) => {
+        const next = lines[at + 1] ?? "";
+        at += 1;
+        return `[${key}=${next.trim().split(/\s+/u).slice(14).join(" ")}]`;
+      }),
+    );
+  }
+  return out.join("\n");
+}
+
 export class ModelImportEngine {
   private pool: { readonly key: string; readonly wheelsets: ReadonlyArray<PoolWheelset> } | null =
     null;
@@ -1066,13 +1107,27 @@ export class ModelImportEngine {
         rounds: 0,
       };
     }
-    const sources = new Map([...mpdSections(job.text), ...studioFiles]);
+    const sources = new Map(
+      [...mpdSections(job.text), ...studioFiles].map(([name, text]) => [
+        name,
+        withPathPartLines(text),
+      ]),
+    );
     const closures = await Promise.all(
       parts.map((part, index) => {
         const origin = origins[index] ?? null;
         return origin === null ? null : customClosure(part.reference, sources);
       }),
     );
+    for (const [index, closure] of closures.entries()) {
+      if (closure === null || closure.kind === "cycle") continue;
+      closures[index] = {
+        ...closure,
+        files: new Map(
+          [...closure.files].map(([path, text]) => [path, withoutPathPartLines(text)]),
+        ),
+      };
+    }
     const resolved = [...parts];
     const candidates: CustomCandidate[] = [];
     for (const [index, closure] of closures.entries()) {
@@ -1152,7 +1207,7 @@ export class ModelImportEngine {
       parts: resolved,
       compiled,
       paths,
-      bakeSource: renameReferences(job.text, renames),
+      bakeSource: withoutPathPartLines(renameReferences(withPathPartLines(job.text), renames)),
       renames,
       unofficialAllowlist,
       rounds: outcomes.rounds,

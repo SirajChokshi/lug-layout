@@ -308,6 +308,7 @@ pub struct PathPiece {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathRebuild {
     pub pieces: Vec<PathPiece>,
+    pub caps: Vec<PathPiece>,
     pub dropped_lines: Vec<usize>,
     pub authored_mesh: bool,
     pub unverified: bool,
@@ -891,7 +892,12 @@ fn resolve_skin<'a>(
 pub struct PathReference<'a> {
     pub index: usize,
     pub reference: &'a str,
+    pub color: u32,
     pub matrix: Affine,
+}
+
+fn ordinary_cap(reference: &str, donors: &FlexibleDonors) -> bool {
+    !donors.is_private_donor(reference) && !donors.is_fallback_primitive(reference)
 }
 
 pub struct PathContent<'a> {
@@ -966,11 +972,13 @@ impl LdcadPath {
         let authored_mesh =
             content.loose || content.references.iter().any(|r| mesh_section(r.reference));
         if authored_mesh {
-            return Some(PathRebuild {
+            let mut rebuild = PathRebuild {
                 authored_mesh: true,
                 provenance: vec![AUTHORED_MESH_PROVENANCE.to_owned()],
                 ..PathRebuild::default()
-            });
+            };
+            self.lift_caps(content, donors, embedded, &mut rebuild);
+            return Some(rebuild);
         }
         let mut line = centreline(self)?;
         if !self.looped {
@@ -1132,43 +1140,81 @@ impl LdcadPath {
                 }
             }
         }
+        self.lift_caps(content, donors, embedded, &mut rebuild);
+        (!rebuild.pieces.is_empty() || !rebuild.caps.is_empty()).then_some(rebuild)
+    }
+
+    fn lift_caps(
+        &self,
+        content: &PathContent,
+        donors: &FlexibleDonors,
+        embedded: &dyn Fn(&str) -> Option<(f64, f64)>,
+        rebuild: &mut PathRebuild,
+    ) {
         for cap in &self.caps {
             let found = resolve_donor(&cap.part, donors, embedded);
-            let kept_here = content.references.iter().any(|r| {
-                !rebuild.dropped_lines.contains(&r.index)
-                    && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
-                    && (donors.is_fallback_primitive(r.reference)
-                        || donor_key(r.reference) == donor_key(&cap.part)
-                        || found
-                            .as_ref()
-                            .is_some_and(|found| stands_for(r.reference, &cap.part, found)))
-            });
-            if kept_here {
+            let kept: Vec<&PathReference> = content
+                .references
+                .iter()
+                .filter(|r| {
+                    !rebuild.dropped_lines.contains(&r.index)
+                        && length(sub(origin(&r.matrix), origin(&cap.pose))) <= CAP_MATCH
+                        && (donors.is_fallback_primitive(r.reference)
+                            || donor_key(r.reference) == donor_key(&cap.part)
+                            || found
+                                .as_ref()
+                                .is_some_and(|found| stands_for(r.reference, &cap.part, found)))
+                })
+                .collect();
+            let own = embedded(&cap.part).is_some() || ordinary_cap(&cap.part, donors);
+            if own {
+                let lifted = kept.first().map_or_else(
+                    || PathPiece {
+                        reference: cap.part.clone(),
+                        color: cap.color,
+                        matrix: cap.pose,
+                        inverted: false,
+                    },
+                    |r| PathPiece {
+                        reference: if ordinary_cap(r.reference, donors)
+                            || embedded(r.reference).is_some()
+                        {
+                            r.reference.to_string()
+                        } else {
+                            cap.part.clone()
+                        },
+                        color: r.color,
+                        matrix: r.matrix,
+                        inverted: false,
+                    },
+                );
+                for r in &kept {
+                    rebuild.dropped_lines.push(r.index);
+                }
+                rebuild.caps.push(lifted);
                 continue;
             }
-            match found {
-                Some(found) => {
-                    rebuild.unverified |= found.unverified;
-                    rebuild.note(found.provenance.as_deref());
-                    for piece in &found.pieces {
-                        rebuild.pieces.push(PathPiece {
-                            reference: piece.part.clone(),
-                            color: cap.color,
-                            matrix: cap.pose.then(&piece.placement),
-                            inverted: piece.inverted,
-                        });
+            if !kept.is_empty() {
+                continue;
+            }
+            if let Some(found) = found {
+                rebuild.unverified |= found.unverified;
+                rebuild.note(found.provenance.as_deref());
+                for piece in &found.pieces {
+                    let placed = PathPiece {
+                        reference: piece.part.clone(),
+                        color: cap.color,
+                        matrix: cap.pose.then(&piece.placement),
+                        inverted: piece.inverted,
+                    };
+                    if ordinary_cap(&piece.part, donors) && !piece.inverted {
+                        rebuild.caps.push(placed);
+                    } else {
+                        rebuild.pieces.push(placed);
                     }
                 }
-                None if !donors.is_private_donor(&cap.part) => rebuild.pieces.push(PathPiece {
-                    reference: cap.part.clone(),
-                    color: cap.color,
-                    matrix: cap.pose,
-                    inverted: false,
-                }),
-                None => {}
             }
         }
-        (!rebuild.pieces.is_empty()).then_some(rebuild)
     }
 }
 

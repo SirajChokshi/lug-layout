@@ -233,6 +233,22 @@ fn a_circle_hands_its_path_to_a_point_along_its_travel() {
 }
 
 #[test]
+fn my_cable_yard_lists_its_cap_once_beside_one_hose_element() {
+    let text = include_str!("../../../packages/import/test-data/my-cable-yard.mpd");
+    let model = bake(text, &donors());
+    let caps: Vec<_> = model
+        .instances
+        .iter()
+        .zip(&model.lsynth.instance_element)
+        .filter(|(i, _)| i.part == "3005.dat")
+        .collect();
+    assert_eq!(caps.len(), 1);
+    assert_eq!(caps[0].0.color, 14);
+    assert_eq!(*caps[0].1, -1);
+    assert_eq!(model.lsynth.labels, ["Twisted yard cable"]);
+}
+
+#[test]
 fn caps_are_drawn_once_whether_or_not_the_path_is_marked_generated() {
     let cap = "0 !LDCAD PATH_CAP [part=u9053.dat] [color=16] [posOri=0 0 0 1 0 0 0 1 0 0 0 1] [group=start]\n";
     let placed = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 u9053.dat\n";
@@ -242,12 +258,23 @@ fn caps_are_drawn_once_whether_or_not_the_path_is_marked_generated() {
         format!("{cap}{placed}"),
         format!("{cap}0 !LDCAD GENERATED [generator=LDCad 1.6c]\n{placed}"),
     ] {
-        let sources = path_sources(&path_model(STRAIGHT, &extra), &donors());
-        let caps = pieces(&sources["my-path.ldr"])
+        let text = path_model(STRAIGHT, &extra);
+        let sources = path_sources(&text, &donors());
+        let inside = pieces(&sources["my-path.ldr"])
             .iter()
             .filter(|p| p.part == "u9053.dat")
             .count();
-        assert_eq!(caps, 1, "{extra}");
+        let model = bake(&text, &donors());
+        let placed: Vec<_> = model
+            .instances
+            .iter()
+            .zip(&model.lsynth.instance_element)
+            .filter(|(i, _)| i.part == "u9053.dat")
+            .collect();
+        assert_eq!(inside, 0, "{extra}");
+        assert_eq!(placed.len(), 1, "{extra}");
+        assert_eq!(*placed[0].1, -1, "{extra}");
+        assert_eq!(model.lsynth.labels.len(), 1, "{extra}");
     }
 }
 
