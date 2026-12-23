@@ -119,7 +119,6 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
 });
 
 const OTHER_BASEPLATE = "ldraw:4186@2";
-const CLEAR_OF_FIRST_PLATE_PRESSES = 6;
 
 async function expectCursorAimed(page: Page): Promise<void> {
   await expect(page.locator("#layout")).toBeFocused();
@@ -138,6 +137,9 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   const editor = await EditorPage.open(page);
   await page.locator("#layout").focus();
   const baseplate = page.locator(`#library button[data-item="${BASEPLATE}"]`);
+  const first = await editor.itemStuds(BASEPLATE);
+  const other = await editor.itemStuds(OTHER_BASEPLATE);
+  const clearOfFirstPlate = Math.ceil((first.wide + other.wide) / 2 / FAR_STUDS);
 
   await baseplate.focus();
   await page.keyboard.press("ArrowDown");
@@ -158,7 +160,7 @@ test("every keyboard way of picking a part aims the keyboard cursor on it, re-pi
   await page.keyboard.press("Enter");
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", OTHER_BASEPLATE);
   await expectCursorAimed(page);
-  for (let step = 0; step < CLEAR_OF_FIRST_PLATE_PRESSES; step++)
+  for (let step = 0; step < clearOfFirstPlate; step++)
     await page.keyboard.press("Shift+ArrowRight");
   const placed = await placeWithEnter(editor, page);
   expect(placed.map((pose) => pose.item)).toContain(OTHER_BASEPLATE);
