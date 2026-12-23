@@ -141,7 +141,9 @@ export class LayoutSound {
   private ready(): AudioContext | null {
     if (!this.state.on || typeof AudioContext === "undefined") return null;
     this.context ??= new AudioContext();
-    if (this.context.state === "suspended") void this.context.resume();
+    if (this.context.state !== "running" && this.context.state !== "closed") {
+      void this.context.resume();
+    }
     return this.context;
   }
 

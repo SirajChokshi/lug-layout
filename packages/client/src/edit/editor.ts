@@ -375,6 +375,7 @@ import { StudSolids } from "../connect/stud-solids.ts";
 import {
   NO_BRIDGES,
   type HoverBridgeCount,
+  fittedBridges,
   type HoverRefusalHit,
   type LeftJoinView,
   type PlacedModelView,
@@ -10950,9 +10951,21 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private fillJoins(edit: AppliedEdit): boolean {
+    return edit.changes.some((change) => {
+      const to = change.to;
+      if (!to) return false;
+      const placeable = this.placeableAt(to.refId);
+      if (!this.connectorTables.loaded(placeable)) return false;
+      this.search.evaluate(this.connectedOf(placeable).model, to, this.snapMates);
+      return this.snapMates.jointCount > 0;
+    });
+  }
+
   private heldJoins(edit: AppliedEdit): boolean {
     const shown = this.query.placement;
-    if (!shown?.accepted || shown.joints + shown.trackJoins === 0) return false;
+    if (!shown?.accepted || edit.kind === "fill") return false;
+    if (shown.joints + shown.trackJoins + fittedBridges(shown.bridges) === 0) return false;
     if (this.query.group !== null) return false;
     return edit.changes.some(
       (change) => change.to !== null && sameLatticePose(change.to, shown.pose),
@@ -11566,6 +11579,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.dropping = true;
     try {
       const edit = this.history.commit("fill", requests);
+      this.groupJoins = this.fillJoins(edit);
       this.show(edit, eventTimeMs, undefined, undefined, extra);
     } finally {
       this.dropping = false;
