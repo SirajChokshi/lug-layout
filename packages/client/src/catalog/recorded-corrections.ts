@@ -37,13 +37,75 @@ export function withOmrSource(bytes: Uint8Array, sha256: string): Uint8Array {
   return new TextEncoder().encode(lines.join("\n"));
 }
 
-export function omrErrataOf(
+const FRAME_WRAPPER = /^0 FILE brr-frame-(?<tag>[0-9a-f]{16})-\S+\.ldr$/u;
+const FRAME_HEAD_LINES = 5;
+const FRAME_INNER_FILE = /^0 FILE brr-frame-[0-9a-f]{16}\.ldr$/u;
+const BOM = "\uFEFF";
+
+function unframed(text: string): { readonly tag: string; readonly inner: string } | null {
+  const lines = text.split("\n");
+  const tag = FRAME_WRAPPER.exec(lines[0] ?? "")?.groups?.["tag"];
+  if (tag === undefined || lines[3] !== FRAME_ORIGIN_LINE) return null;
+  const start = FRAME_INNER_FILE.test(lines[FRAME_HEAD_LINES] ?? "")
+    ? FRAME_HEAD_LINES + 1
+    : FRAME_HEAD_LINES;
+  return { tag, inner: lines.slice(start).join("\n") };
+}
+
+function uncorrected(text: string, errata: ReadonlyArray<ModelErratum>): string | null {
+  const lines = text.split("\n");
+  for (const { line, from, to } of errata) {
+    const at = line - 1;
+    const current = lines[at];
+    const ending = current?.endsWith("\r") ? "\r" : "";
+    if (current === undefined || current.slice(0, current.length - ending.length) !== to) {
+      return null;
+    }
+    lines[at] = from + ending;
+  }
+  return lines.join("\n");
+}
+
+function sourceSpellings(inner: string): ReadonlyArray<string> {
+  const bare = inner.endsWith("\n") ? inner.slice(0, -1) : inner;
+  return [bare, `${bare}\n`, `${bare}\r\n`].flatMap((text) => [text, BOM + text]);
+}
+
+async function sha256Of(text: string): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+  );
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function framedOmrSource(
+  text: string,
+  pinned: Readonly<Record<string, ReadonlyArray<ModelErratum>>>,
+): Promise<string | null> {
+  const framed = unframed(text);
+  if (framed === null) return null;
+  const spellings = sourceSpellings(framed.inner);
+  for (const [sha256, errata] of Object.entries(pinned)) {
+    if (!sha256.startsWith(framed.tag)) continue;
+    for (const spelling of spellings) {
+      const bom = spelling.startsWith(BOM) ? BOM : "";
+      const original = uncorrected(spelling.slice(bom.length), errata);
+      if (original !== null && (await sha256Of(bom + original)) === sha256) return sha256;
+    }
+  }
+  const marked = recordedOmrSource(new TextEncoder().encode(framed.inner));
+  if (marked !== null && pinned[marked] !== undefined) return marked;
+  return framedOmrSource(framed.inner, pinned);
+}
+
+export async function omrErrataOf(
   file: ImportedFile,
   pinned: Readonly<Record<string, ReadonlyArray<ModelErratum>>>,
-): ReadonlyArray<ModelErratum> {
+): Promise<ReadonlyArray<ModelErratum>> {
   const own = pinned[file.sha256];
   if (own !== undefined) return own;
-  const source = omrSourceOf(file, pinned);
+  const source =
+    omrSourceOf(file, pinned) ?? (await framedOmrSource(ldrawText(file.bytes), pinned));
   if (source === null) return [];
   const present = new Set(
     ldrawText(file.bytes)
@@ -98,9 +160,17 @@ export function framedCopyText(recorded: RecordedCorrections, framed: FramedPinn
   const { pinned, offsetSixteenths } = framed;
   const corrected = withRecordedErrata(new TextDecoder().decode(pinned.bytes), recorded);
   const variant = frameVariantFile(pinned, { text: corrected, customFiles: [] }, offsetSixteenths);
-  const bytes =
-    recorded.errata.length === 0 ? variant.bytes : withOmrSource(variant.bytes, pinned.sha256);
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(variant.bytes);
+}
+
+export function markedFramedCopyText(
+  recorded: RecordedCorrections,
+  framed: FramedPinnedFile,
+): string {
+  const text = framedCopyText(recorded, framed);
+  return recorded.errata.length === 0
+    ? text
+    : new TextDecoder().decode(withOmrSource(new TextEncoder().encode(text), framed.pinned.sha256));
 }
 
 export function correctedCopyText(text: string, recorded: RecordedCorrections): string {

@@ -154,7 +154,7 @@ import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
-import { omrErrataOf, omrSourceOf, withOmrSource } from "../catalog/recorded-corrections.ts";
+import { omrErrataOf } from "../catalog/recorded-corrections.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
@@ -2802,7 +2802,7 @@ export class WorldSession implements IWorldSession {
       if (!current) throw new Error("no world is open");
       const edited = this.editedWorld();
       const loadedCredits = await this.loadCredits();
-      const imported = this.importedModelCredits(edited.importedCredits(), loadedCredits);
+      const imported = await this.importedModelCredits(edited.importedCredits(), loadedCredits);
       const credits = this.credits.exportText(
         creditsForExport(loadedCredits, edited.placedCredits(), imported),
       );
@@ -2863,19 +2863,24 @@ export class WorldSession implements IWorldSession {
   private importedModelCredits(
     models: ReadonlyArray<WorldImportCredit>,
     credits: Pick<CreditsView, "pinnedOmrErrata">,
-  ): ReadonlyArray<ImportedModelCredit> {
+  ): Promise<ReadonlyArray<ImportedModelCredit>> {
     const unique = new Map(bySha256(models).map((model) => [model.sha256, model]));
-    return [...unique.values()].map((model) => ({
-      name: this.loadedImport(model.sha256).name,
-      sha256: model.sha256,
-      authors: [...new Set(model.credit.sections.map((section) => section.author))],
-      licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
-      errata: omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
-      parts:
-        model.parts === null
-          ? null
-          : { custom: byReference(model.parts.custom), library: byReference(model.parts.library) },
-    }));
+    return Promise.all(
+      [...unique.values()].map(async (model) => ({
+        name: this.loadedImport(model.sha256).name,
+        sha256: model.sha256,
+        authors: [...new Set(model.credit.sections.map((section) => section.author))],
+        licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
+        errata: await omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
+        parts:
+          model.parts === null
+            ? null
+            : {
+                custom: byReference(model.parts.custom),
+                library: byReference(model.parts.library),
+              },
+      })),
+    );
   }
 
   async importWorld(bytes: Uint8Array, fileName: string = WORLD_FILE): Promise<boolean> {
@@ -2997,7 +3002,7 @@ export class WorldSession implements IWorldSession {
     ]);
     const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
-    const credited = this.importedModelCredits([...imported, ...trainImports], loadedCredits);
+    const credited = await this.importedModelCredits([...imported, ...trainImports], loadedCredits);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
     const shards = worldShardsV1(placements, track);
     const event = this.events.event();
@@ -3220,7 +3225,7 @@ export class WorldSession implements IWorldSession {
           creditsForExport(
             loadedCredits,
             placed,
-            this.importedModelCredits(imported, loadedCredits),
+            await this.importedModelCredits(imported, loadedCredits),
           ),
         );
         const imports = this.loadedImports(shards, []);
@@ -3640,13 +3645,7 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }
-    const variant = frameVariantFile(source, frame, offsetSixteenths);
-    const pinned = (await this.loadCredits()).pinnedOmrErrata;
-    const omr = omrSourceOf(source, pinned);
-    return this.addModelFile(
-      omr === null ? variant : { ...variant, bytes: withOmrSource(variant.bytes, omr) },
-      "quiet",
-    );
+    return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {
