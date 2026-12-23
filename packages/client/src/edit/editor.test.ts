@@ -27984,7 +27984,7 @@ describe("selection groups", () => {
       );
       const { editor, backend, catalog, frame } = started;
       await loadCatalogItem(catalog, HELD_BRICK);
-      await loadCatalogItem(catalog, CABOOSE);
+      const caboose = await loadCatalogItem(catalog, CABOOSE);
       editor.setPlacementMode("precise");
       const place = placer(editor, backend);
       for (const [x, z] of [[0, 0], [200, 0], [0, 400], [0, 0], secondAt] as const) {
@@ -27994,6 +27994,7 @@ describe("selection groups", () => {
       dragTrack(editor, backend, [-400, 1200], [400, 1200]);
       editor.chooseItem(null);
       await place(CABOOSE, 0, 1200);
+      await catalog.loadPartSolids(new Set(Array.from(caboose.partTransforms.partIndex)));
       for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
       return {
         ...started,
@@ -37158,6 +37159,54 @@ describe("worlds the round-2 critic hand-edited", () => {
       marked: ["Not loaded: track piece 2859c01x"],
       kept: unknownTrackIn(opened.source.shards),
       indices: Array.from({ length: 32 }, (_, i) => i),
+    });
+  }, 240_000);
+
+  it("refuses a world whose train has no running gear and leaves the open world's track as it was, so a pasted piece joins none of the refused world's track", async () => {
+    const { editor, backend, container } = await trainLoopEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const network = container.get(TRACK_NETWORK);
+    editor.setPlacementMode("precise");
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [4000, 4000], [4320, 4000]);
+    editor.chooseItem(null);
+    const pastedOntoRefusedEnd = () => {
+      boxSelect(editor, backend, [3900, 3800], [4500, 4200]);
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(1440, 800);
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      editor.cancelGesture();
+      return {
+        members: network.memberCount,
+        trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+      };
+    };
+    const before = pastedOntoRefusedEnd();
+    const source = await repository.readArchive(
+      await handEditedWorld("club-unknown-track.brr.zip"),
+    );
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const [loco] = source.value.manifest.consists ?? [];
+    if (!loco) throw new Error("the world has no train");
+    const manifest = {
+      ...source.value.manifest,
+      consists: [{ ...loco, ref: "ldraw:3811", color: 2 }],
+    };
+
+    const imported = await editor.importWorld(
+      repository.packArchive({ ...source.value, manifest }),
+    );
+
+    expect({
+      imported,
+      refusal: editor.snapshot().fileError,
+      after: pastedOntoRefusedEnd(),
+    }).toEqual({
+      imported: false,
+      refusal: expect.stringContaining("has no running gear to stand on rails"),
+      after: before,
     });
   }, 240_000);
 
