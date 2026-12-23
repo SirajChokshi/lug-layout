@@ -15889,6 +15889,8 @@ it("keeps each world's undo and redo with that world across switching worlds and
   const before = undoState(editor);
   const first = editor.snapshot().world?.id ?? "";
   await editor.saveWorld();
+  const kept = await (editor as Editor).undoHistory();
+  expect(kept?.stamp).toMatch(/^[0-9a-f]{64}$/);
 
   await editor.newWorld("Second");
   const second = undoState(editor);

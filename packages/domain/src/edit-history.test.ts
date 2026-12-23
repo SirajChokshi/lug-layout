@@ -721,7 +721,6 @@ function bindingOf(
   history: EditHistory,
 ): HistoryBinding {
   return {
-    placements: () => handles,
     placementRef: (handle) => history.adopt(handle),
     consists: () => trains.consists(),
     consistRef: (handle) => history.adoptConsist(handle),

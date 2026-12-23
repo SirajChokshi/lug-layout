@@ -1468,6 +1468,7 @@ export class PlacedChunks {
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
   private readonly byChunk = new Map<number, Set<PlacedEntry>>();
+  private readonly byHandle = new Map<PlacementHandle, PlacedEntry>();
   private readonly byFootprintChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byAntiStudChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byColumnChunk = new Map<number, Set<PlacedEntry>>();
@@ -1664,6 +1665,7 @@ export class PlacedChunks {
   private reindex(): void {
     this.topsListener?.cleared();
     this.live.clear();
+    this.byHandle.clear();
     this.byChunk.clear();
     this.byFootprintChunk.clear();
     this.byAntiStudChunk.clear();
@@ -1803,6 +1805,7 @@ export class PlacedChunks {
     this.copies.clear();
     this.changes++;
     this.live.clear();
+    this.byHandle.clear();
   }
 
   private insert(
@@ -1834,6 +1837,7 @@ export class PlacedChunks {
 
   private index(entry: PlacedEntry): void {
     this.live.add(entry);
+    this.byHandle.set(entry.handle, entry);
     const { chunks } = entry;
     for (let row = 0; row < chunks.length; row++) {
       const key = chunks.keyAt(row);
@@ -1880,6 +1884,18 @@ export class PlacedChunks {
     }
   }
 
+  placementOf(handle: PlacementHandle): PlacementRef | null {
+    for (const entry of this.byChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    for (const entry of this.byFootprintChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    return null;
+  }
+
   private detach(handle: PlacementHandle): PlacedEntry {
     const index = this.entries.findIndex((entry) => entry.handle === handle);
     const entry = this.entries[index];
@@ -1888,6 +1904,7 @@ export class PlacedChunks {
     this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
+    this.byHandle.delete(entry.handle);
     this.planChunks.remove(entry);
     this.backend.setFarModel(entry.id, null);
     const { chunks } = entry;

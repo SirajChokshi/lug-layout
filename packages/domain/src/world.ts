@@ -405,6 +405,22 @@ export class World {
     return (slot) => chunk.nameAt(slot);
   }
 
+  handlesAt(x: number, z: number): PlacementHandle[] {
+    const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
+    const handles: PlacementHandle[] = [];
+    if (!chunk) return handles;
+    for (let slot = 0; slot < chunk.count; slot++) {
+      if (
+        ((chunk.flags[slot] ?? 0) & SLOT_LIVE) !== 0 &&
+        chunk.x[slot] === x &&
+        chunk.z[slot] === z
+      ) {
+        handles.push(new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0));
+      }
+    }
+    return handles;
+  }
+
   has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {
     if (!isPlacementPose(x, z, yPlates, rot)) return false;
     const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));

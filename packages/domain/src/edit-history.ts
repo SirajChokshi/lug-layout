@@ -384,7 +384,6 @@ export interface HistoryNames {
 }
 
 export interface HistoryBinding {
-  placements(): ReadonlyArray<PlacementHandle>;
   placementRef(handle: PlacementHandle): PlacementRef | null;
   consists(): ReadonlyArray<ConsistHandle>;
   consistRef(handle: ConsistHandle): ConsistRef | null;
@@ -757,9 +756,6 @@ export class EditHistory {
   }
 
   stored(names: HistoryNames, binding: HistoryBinding): StoredHistory | null {
-    const placementKeys = keyed(binding.placements(), (handle) =>
-      poseKey(namedPose(poseOf(handle), names)),
-    );
     const consistKeys = keyed(binding.consists(), (handle) =>
       poseKey(namedConsist(handle.pose, names)),
     );
@@ -772,7 +768,7 @@ export class EditHistory {
       if (known !== undefined) return known;
       const handle = ref.handle;
       const index = placements.length;
-      placements.push(handle?.live ? (placementKeys.get(handle) ?? null) : null);
+      placements.push(handle?.live ? this.placementKey(handle, names) : null);
       refs.set(ref, index);
       return index;
     };
@@ -851,18 +847,16 @@ export class EditHistory {
   restoreStored(stored: StoredHistory, names: HistoryNames, binding: HistoryBinding): boolean {
     if (this.done.length > 0 || this.undone.length > 0) return false;
     try {
-      const placementHandles = byKey(
-        keyed(binding.placements(), (handle) => poseKey(namedPose(poseOf(handle), names))),
-      );
       const consistHandles = byKey(
         keyed(binding.consists(), (handle) => poseKey(namedConsist(handle.pose, names))),
       );
       const refs = stored.placements.map((key) => {
         if (key === null) return new Ref(this);
-        const handle = placementHandles.get(key);
+        const handle = this.handleOfKey(key, names);
         if (!handle) throw new Error("a kept placement is gone");
         const adopted = binding.placementRef(handle);
-        return this.own(adopted ?? this.adopt(handle));
+        if (adopted) return this.own(adopted);
+        throw new Error("a kept placement is not shown");
       });
       const trains = stored.consists.map((key) => {
         if (key === null) return new TrainRef(this);
@@ -939,6 +933,32 @@ export class EditHistory {
     } catch {
       return false;
     }
+  }
+
+  private placementKey(handle: PlacementHandle, names: HistoryNames): string {
+    const key = poseKey(namedPose(poseOf(handle), names));
+    let occurrence = 0;
+    for (const other of this.world.handlesAt(handle.x, handle.z)) {
+      if (other.slot >= handle.slot) break;
+      if (poseKey(namedPose(poseOf(other), names)) === key) occurrence += 1;
+    }
+    return `${key}#${occurrence}`;
+  }
+
+  private handleOfKey(key: string, names: HistoryNames): PlacementHandle | null {
+    const split = key.lastIndexOf("#");
+    const pose = JSON.parse(key.slice(0, split), (_key, value: unknown) =>
+      typeof value === "string" && /^-?\d+n$/.test(value) ? BigInt(value.slice(0, -1)) : value,
+    ) as Named<TaggedPose>;
+    const occurrence = Number(key.slice(split + 1));
+    const wanted = key.slice(0, split);
+    let seen = 0;
+    for (const handle of this.world.handlesAt(pose.x, pose.z)) {
+      if (poseKey(namedPose(poseOf(handle), names)) !== wanted) continue;
+      if (seen === occurrence) return handle;
+      seen += 1;
+    }
+    return null;
   }
 
   namedRefs(): ReadonlySet<number> {

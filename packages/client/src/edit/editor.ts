@@ -30,6 +30,7 @@ import {
   WORLD_TRACK_FRAME,
   countPlacements,
   SLOT_LIVE,
+  type ChunkView,
   ownerAt,
   groupAt,
   PlacedCounts,
@@ -1195,6 +1196,7 @@ function isKeptUndoHistory(value: unknown): value is KeptUndoHistory {
   const kept = value as Record<string, unknown>;
   return (
     typeof kept["stamp"] === "string" &&
+    STAMP_DIGEST.test(kept["stamp"]) &&
     isStoredHistory(kept["history"]) &&
     Array.isArray(kept["titles"])
   );
@@ -3519,6 +3521,32 @@ interface HeldTrackMiss {
   miss: TrackMissed | null;
 }
 
+const STAMP_TEXT = new TextEncoder();
+const STAMP_DIGEST = /^[0-9a-f]{64}$/;
+let stampBytes = new Uint8Array(4096);
+
+function digestText(text: string): Promise<string> {
+  const bytes = STAMP_TEXT.encodeInto(text, stampBytes);
+  if (bytes.read < text.length) {
+    stampBytes = new Uint8Array(Math.max(stampBytes.length * 2, text.length * 3));
+    return digestText(text);
+  }
+  return contentSha256(stampBytes.subarray(0, bytes.written));
+}
+
+function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>): string {
+  const name = world.nameIn(chunk);
+  const parts: string[] = [String(chunk.key)];
+  for (let slot = 0; slot < chunk.count; slot++) {
+    if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+    const refId = chunk.refId[slot] ?? 0;
+    parts.push(
+      `${refs[refId] ?? ""},${chunk.colorId[slot]},${chunk.x[slot]},${chunk.z[slot]},${chunk.yPlates[slot]},${chunk.rot[slot]},${chunk.layer[slot]},${groupAt(chunk, slot)},${ownerAt(chunk, slot)},${name(slot)}`,
+    );
+  }
+  return parts.join(";");
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -3708,6 +3736,12 @@ export class Editor implements IEditor, IEditedWorld {
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
   private stepTitles = new Map<number, string>();
+  private readonly stampChunks = new Map<
+    number,
+    { readonly revision: number; readonly digest: string }
+  >();
+  private stampWorld: World | null = null;
+  private stampRefs: ReadonlyArray<string> | null = null;
   private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
@@ -15907,39 +15941,44 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private historyBinding(): HistoryBinding {
-    const models = this.placed.models();
-    const refs = new Map<PlacementHandle, PlacementRef>(
-      models.map((model) => [model.handle, model.placement]),
-    );
     return {
-      placements: () => models.map((model) => model.handle),
-      placementRef: (handle) => refs.get(handle) ?? null,
+      placementRef: (handle) => this.placed.placementOf(handle),
       consists: () => this.consists.consists(),
       consistRef: (handle) => this.consistRefs.get(handle) ?? null,
     };
   }
 
-  private historyStamp(): Promise<string> {
-    const placements = this.placed
-      .models()
-      .map(({ handle }) =>
-        [
-          this.catalog.refs()[handle.refId] ?? "",
-          handle.colorId,
-          handle.x,
-          handle.z,
-          handle.yPlates,
-          handle.rot,
-          handle.layer,
-          handle.group,
-          handle.owner,
-          handle.name,
-        ].join(","),
-      )
-      .toSorted();
-    const text = JSON.stringify(
+  private async historyStamp(): Promise<string> {
+    const world = this.world;
+    const refs = this.catalog.refs();
+    const known = this.stampRefs;
+    if (
+      this.stampWorld !== world ||
+      known === null ||
+      known.length !== refs.length ||
+      known.some((ref, index) => ref !== refs[index])
+    ) {
+      this.stampChunks.clear();
+      this.stampWorld = world;
+      this.stampRefs = refs;
+    }
+    const chunks = world.chunks();
+    const digests: string[] = [];
+    for (const chunk of chunks) {
+      if (chunk.liveCount === 0) continue;
+      const cached = this.stampChunks.get(chunk.key);
+      if (cached && cached.revision === chunk.revision) {
+        digests.push(cached.digest);
+        continue;
+      }
+      const digest = await digestText(chunkStamp(world, chunk, refs));
+      this.stampChunks.set(chunk.key, { revision: chunk.revision, digest });
+      digests.push(digest);
+    }
+    digests.sort();
+    const rest = JSON.stringify(
       [
-        placements,
+        digests,
         this.trackRecords(),
         this.consistRecords(),
         this.annotations.records(),
@@ -15952,7 +15991,7 @@ export class Editor implements IEditor, IEditedWorld {
       ],
       (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
     );
-    return contentSha256(new TextEncoder().encode(text));
+    return digestText(rest);
   }
 
   contents(): WorldContents {
