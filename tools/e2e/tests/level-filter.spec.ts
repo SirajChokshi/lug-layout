@@ -11,8 +11,9 @@ const MODULE_AT: LatticePoint = { x: 0, z: 0 };
 const UNDER_THE_DECK: LatticePoint = { x: 0, z: 0 };
 
 async function selectedHeight(page: Page): Promise<string> {
-  const panel = (await page.locator("section.selection-panel").innerText()).replace(/\s+/gu, " ");
-  return /Height (-?\d+ plates?)/u.exec(panel)?.[1] ?? "none";
+  const height = page.locator('.selection-panel:not(.note-panel) output[aria-label="Height"]');
+  if ((await height.count()) === 0) return "none";
+  return ((await height.textContent()) ?? "").replace(/\s+/gu, " ").trim();
 }
 
 async function chooseLevel(page: Page, plates: number | null): Promise<void> {
