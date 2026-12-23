@@ -806,6 +806,7 @@ function EditorShell({
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              welcomeOpen={welcome.open}
               onTryAgain={() => editor.retryStart()}
             />
           )}

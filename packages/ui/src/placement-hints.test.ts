@@ -142,6 +142,7 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
+        welcomeOpen: false,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),
