@@ -123,7 +123,7 @@ test("the Zoom menu button, Play's Throttle and its camera buttons show the keyb
   await page.keyboard.press("Tab");
   await expect(zoom).toBeFocused();
   const zoomRing = await ringOf(zoom);
-  await page.locator(".play-drive button").first().focus();
+  await page.locator('.play-throttle [data-action="throttle-up"]').focus();
   await page.keyboard.press("Shift+Tab");
   await expect(throttle).toBeFocused();
   const throttleRing = await ringOf(throttle);
