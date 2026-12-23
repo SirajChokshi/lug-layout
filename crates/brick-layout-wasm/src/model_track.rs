@@ -88,7 +88,7 @@ fn write_track(out: &mut Vec<u32>, track: &ModelTrackEnds) {
         }
     }
     for end in &track.open {
-        out.extend_from_slice(&[end.y_plates as u32, end.instance as u32]);
+        out.extend_from_slice(&[end.y_plates as u32, end.instance as u32, end.connector]);
         pose_words(&end.pose, out);
     }
     for &(source, reason) in &track.uncertified {

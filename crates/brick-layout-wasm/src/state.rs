@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 71;
+pub const PROTOCOL: u32 = 73;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -2297,6 +2297,7 @@ pub(crate) mod tests {
 
     #[cfg(feature = "track")]
     fn two_joined_straights(far_partner: u32) -> Vec<u32> {
+        const UNKNOWN_FIT: [u32; 2] = [0, 0];
         let west = HEADINGS as u32 / 2;
         let mut words = vec![2];
         for (k, partners) in [[u32::MAX, 2], [1, far_partner]].into_iter().enumerate() {
@@ -2306,8 +2307,10 @@ pub(crate) mod tests {
             words.push(2);
             insertion_pose(&mut words, near, west);
             words.push(partners[0]);
+            words.extend(UNKNOWN_FIT);
             insertion_pose(&mut words, near + 16, 0);
             words.push(partners[1]);
+            words.extend(UNKNOWN_FIT);
         }
         words
     }
