@@ -1,9 +1,9 @@
 import { BundleIndex, OmrSetsFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { EditorPage } from "./editor-page.ts";
 
@@ -17,6 +17,14 @@ const IMPORTED_TIMEOUT_MS = 180_000;
 const QUIET_AFTER_READY_MS = 5_000;
 const PALETTE_SET_FILE = new URL(`../../../.cache/omr/${PALETTE_SET}.mpd`, import.meta.url);
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+const OWN_PLATE = [
+  "0 Own plate built for the set download test",
+  "0 Name: own-plate.ldr",
+  "0 Author: lug-layout e2e (generated at test time)",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 3035.dat",
+  "",
+].join("\n");
 
 interface ShippedSets {
   readonly baseUrl: string;
@@ -182,4 +190,109 @@ test("the Sets tab browses a theme and a part of it with no query, says which se
   await hidden.locator("button").click();
   await expect(unmodelled.first()).toBeVisible();
   await expect(hidden).toHaveCount(0);
+});
+
+test("a set's download keeps the aim its own pick came from, whatever the builder picks while it downloads", async ({
+  page,
+}, testInfo) => {
+  const manifest = decodedOrThrow(
+    decode(BundleIndex, await bundleJson("manifest.json")),
+    "manifest",
+  );
+  const { omrSets } = manifest;
+  if (omrSets === undefined) throw new Error("the shipped bundle has no OMR set index");
+  const index = decodedOrThrow(decode(OmrSetsFile, await bundleJson(omrSets.file)), omrSets.file);
+  const second = index.models.set.findIndex((set) => set !== index.models.set[0]);
+  const picks = [0, second].map((model) => ({
+    number: index.sets.number[index.models.set[model] ?? -1],
+    file: index.models.file[model],
+  }));
+  if (second < 0 || picks.some((pick) => pick.number === undefined || pick.file === undefined)) {
+    throw new Error("the index has fewer than two set models");
+  }
+  const downloads = await Promise.all(
+    ["10013-1", "10014-1"].map(async (name) => {
+      const bytes = await readFile(new URL(`../../../.cache/omr/${name}.mpd`, import.meta.url));
+      return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    }),
+  );
+  const downloadOf = (model: number) =>
+    model === 0 ? downloads[0] : model === second ? downloads[1] : undefined;
+  const pinned: OmrSetsFile = {
+    ...index,
+    models: {
+      ...index.models,
+      sha256: index.models.sha256.map((value, model) => downloadOf(model)?.sha256 ?? value),
+      bytes: index.models.bytes.map((value, model) => downloadOf(model)?.bytes.length ?? value),
+    },
+  };
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page.context().route(`**/${omrSets.file}`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(pinned),
+    }),
+  );
+
+  const run = async (setByKeyboard: boolean) => {
+    await page.locator("#layout").focus();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const served = downloads[setByKeyboard ? 0 : 1];
+    if (!served) throw new Error("no download for this set");
+    const download = async (route: Route): Promise<void> => {
+      await released;
+      await route.fulfill({ status: 200, body: served.bytes });
+    };
+    await page.context().route(`${index.baseUrl}**`, download);
+    const pick = picks[setByKeyboard ? 0 : 1];
+    await editor.searchSets(pick?.number ?? "");
+    const model = page.locator(`.palette-ranked [data-omr-model="${pick?.file ?? ""}"]`);
+    if (setByKeyboard) {
+      await model.focus();
+      await page.keyboard.press("Enter");
+    } else {
+      await model.click();
+    }
+    await expect(model).toHaveAttribute("aria-busy", "true");
+    await page.locator(".palette-search").fill("");
+    const other = testInfo.outputPath(setByKeyboard ? "pointer-import.ldr" : "keyboard-import.ldr");
+    await writeFile(other, OWN_PLATE);
+    if (setByKeyboard) {
+      await page.mouse.click(1, 1);
+      const imported = await editor.importModel(other);
+      await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", imported.item);
+      expect((await editor.toolHud()).includes("hide the cursor")).toBe(false);
+    } else {
+      await page.locator(".menubar .menu-button", { hasText: "File" }).focus();
+      await page.keyboard.press("Enter");
+      await page.locator('.menu-list [data-action="import-model"]').focus();
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page.keyboard.press("Enter"),
+      ]);
+      await chooser.setFiles(other);
+      await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", IMPORT_REF);
+      await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
+    }
+    release();
+    await expect(page.locator("#edit-state")).toHaveAttribute(
+      "data-held-item",
+      importRef(served.sha256),
+      {
+        timeout: IMPORTED_TIMEOUT_MS,
+      },
+    );
+    await page.waitForTimeout(1_000);
+    await page.context().unroute(`${index.baseUrl}**`, download);
+    return (await editor.toolHud()).includes("hide the cursor");
+  };
+
+  expect({
+    keyboardSetThenPointerImport: await run(true),
+    pointerSetThenKeyboardImport: await run(false),
+  }).toEqual({ keyboardSetThenPointerImport: true, pointerSetThenKeyboardImport: false });
 });
