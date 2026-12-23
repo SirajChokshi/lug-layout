@@ -143,6 +143,7 @@ export {
   type WorldRetryView,
 } from "./edit/world-session.ts";
 export {
+  BLUEBRICK_MAP_FILE,
   chosenFileKind,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
@@ -181,7 +182,6 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
-  freeTableName,
   loopKey,
   lowestFreePlanName,
   lowestFreeTableNumber,
@@ -699,6 +699,7 @@ export type { Lever } from "./edit/track-pieces.ts";
 export type {
   BillOfMaterials,
   BomFiles,
+  BroughtModel,
   BomInput,
   BomScope,
   BomTotals,
@@ -714,6 +715,7 @@ export type {
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
+export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
@@ -730,7 +732,7 @@ export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
 export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
 export type { CatalogRow } from "./catalog/catalog-results.ts";
-export { libraryPartItem } from "./catalog/library-part-placer.ts";
+export { libraryPartItem, UNSEATED_REASON } from "./catalog/library-part-placer.ts";
 export type {
   LibraryPartHit,
   LibraryPartShelf,

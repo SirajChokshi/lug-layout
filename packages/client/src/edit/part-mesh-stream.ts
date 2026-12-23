@@ -68,6 +68,9 @@ export class PartMeshStream implements NeededMeshListener {
   private undrawn: ReadonlyArray<UndrawnPart> = [];
   private heldLoadingCount = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private waiting = false;
+  private readonly waitingRequests = new Set<number>();
+  private resumedListeners: Array<() => void> = [];
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -80,13 +83,24 @@ export class PartMeshStream implements NeededMeshListener {
   }
 
   register(index: number, file: string): void {
-    if (!this.files.has(index)) this.files.set(index, file);
+    if (!this.files.has(index)) {
+      this.files.set(index, file);
+      if (this.detailed.status[index] === undefined || this.detailed.status[index] === NOT_WANTED) {
+        this.backend.expectMesh?.(index, "detailed");
+      }
+      if (this.far.status[index] === undefined || this.far.status[index] === NOT_WANTED) {
+        this.backend.expectMesh?.(index, "far");
+      }
+    }
     this.ensure(index + 1);
   }
 
   provide(index: number): void {
     this.ensure(index + 1);
-    if (this.detailed.status[index] === NOT_WANTED) this.detailed.status[index] = PROVIDED;
+    if (this.detailed.status[index] === NOT_WANTED) {
+      this.detailed.status[index] = PROVIDED;
+      this.backend.settleMissingMesh?.(index, "detailed");
+    }
   }
 
   private ensure(size: number): void {
@@ -102,9 +116,30 @@ export class PartMeshStream implements NeededMeshListener {
     };
   }
 
+  setWaiting(waiting: boolean): void {
+    this.waiting = waiting;
+    if (waiting) return;
+    const later = [...this.waitingRequests];
+    this.waitingRequests.clear();
+    this.request(later);
+    const resumed = this.resumedListeners;
+    this.resumedListeners = [];
+    for (const listener of resumed) listener();
+  }
+
+  whenResumed(listener: () => void): boolean {
+    if (!this.waiting) return false;
+    this.resumedListeners.push(listener);
+    return true;
+  }
+
   request(indices: Iterable<number>): void {
     let started = false;
     for (const index of indices) {
+      if (this.waiting) {
+        this.waitingRequests.add(index);
+        continue;
+      }
       if (this.want(this.detailed, index)) started = true;
       if (this.want(this.far, index)) started = true;
     }
@@ -128,7 +163,12 @@ export class PartMeshStream implements NeededMeshListener {
   }
 
   async whenLoaded(indices: ReadonlySet<number>): Promise<void> {
-    this.request(indices);
+    let started = false;
+    for (const index of indices) {
+      this.waitingRequests.delete(index);
+      if (this.want(this.detailed, index)) started = true;
+    }
+    if (started) this.onProgress(this.progress());
     await Promise.all([...indices].map((index) => this.detailedFetches.get(index)));
     this.flush();
   }
@@ -158,6 +198,7 @@ export class PartMeshStream implements NeededMeshListener {
       this.detailed.wanted--;
       this.detailed.failed--;
       retried.add(this.partName(index));
+      this.backend.expectMesh?.(index, "detailed");
     }
     if (retried.size === 0) return;
     this.undrawn = this.undrawn.filter(({ part }) => !retried.has(part));
@@ -235,6 +276,7 @@ export class PartMeshStream implements NeededMeshListener {
     if (file === undefined) {
       meshes.status[index] = ABSENT;
       meshes.absent++;
+      this.backend.settleMissingMesh?.(index, meshes.level);
       this.leaveUndrawn(meshes, index, "absent");
       return true;
     }
@@ -276,6 +318,7 @@ export class PartMeshStream implements NeededMeshListener {
     const heldFinished = this.finishHeldLoading(meshes, index);
     meshes.status[index] = FAILED;
     meshes.failed++;
+    this.backend.settleMissingMesh?.(index, meshes.level);
     this.leaveUndrawn(meshes, index, "failed");
     this.onProgress(this.progress());
     this.scheduleFlush(heldFinished);
