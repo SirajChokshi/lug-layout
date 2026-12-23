@@ -184,7 +184,6 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
-  freeTableName,
   loopKey,
   lowestFreePlanName,
   lowestFreeTableNumber,
@@ -740,7 +739,7 @@ export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
 export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
 export type { CatalogRow } from "./catalog/catalog-results.ts";
-export { libraryPartItem } from "./catalog/library-part-placer.ts";
+export { libraryPartItem, UNSEATED_REASON } from "./catalog/library-part-placer.ts";
 export type {
   LibraryPartHit,
   LibraryPartShelf,

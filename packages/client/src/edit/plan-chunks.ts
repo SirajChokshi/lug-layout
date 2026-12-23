@@ -23,6 +23,11 @@ export interface PlanPlacement {
   readonly yLdu: number;
   readonly rot: number;
   readonly handle?: Pick<PlacementHandle, "owner" | "group">;
+  readonly id: number;
+}
+
+export function standInOwner(id: number): number {
+  return id + 1;
 }
 
 interface PlanSpriteRef {
@@ -35,6 +40,17 @@ function bodyTop(placeable: Placeable): number {
   let top = Number.NEGATIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) top = Math.max(top, boxes[b + BOX_MAX_Y] ?? 0);
   return Number.isFinite(top) ? top : placeable.box.max[1];
+}
+
+function distinctParts(placeable: Placeable, into: number[]): void {
+  const { count, partIndex } = placeable.parts;
+  const seen = new Set<number>();
+  for (let n = 0; n < count; n++) {
+    const part = partIndex[n] ?? 0;
+    if (seen.has(part)) continue;
+    seen.add(part);
+    into.push(part);
+  }
 }
 
 function keyOf(placement: PlanPlacement): number {
@@ -102,6 +118,10 @@ export class PlanChunks {
     }
     const sprite = new Uint32Array(count);
     const pose = new Float32Array(count * PLAN_POSE_FLOATS);
+    const rest = new Float32Array(count);
+    const owner = new Uint32Array(count);
+    const partStarts = new Uint32Array(count + 1);
+    const partList: number[] = [];
     let i = 0;
     for (const placement of placements) {
       const ref = this.drawnSprite(placement);
@@ -112,9 +132,23 @@ export class PlanChunks {
       pose[p + PLAN_POSE_Z] = placement.z - originZ;
       pose[p + PLAN_POSE_Y] = placement.yLdu + ref.topLdu;
       pose[p + PLAN_POSE_ROT] = placement.rot;
+      rest[i] = placement.yLdu;
+      owner[i] = standInOwner(placement.id);
+      distinctParts(placement.placeable, partList);
+      partStarts[i + 1] = partList.length;
       i++;
     }
-    this.plan.setPlacements(key, { originX, originZ, count, sprite, pose });
+    this.plan.setPlacements(key, {
+      originX,
+      originZ,
+      count,
+      sprite,
+      pose,
+      rest,
+      owner,
+      partStarts,
+      parts: Uint32Array.from(partList),
+    });
   }
 
   sprite(placeable: Placeable): number | null {
@@ -147,6 +181,10 @@ export class PlanChunks {
     bySwatch.set(swatch.code, ref);
     this.paintedCount++;
     return ref;
+  }
+
+  ownerOf(placeable: Placeable, id: number): number {
+    return this.spriteOf(placeable) ? standInOwner(id) : 0;
   }
 
   private spriteOf(placeable: Placeable & FileColored): PlanSpriteRef | null {

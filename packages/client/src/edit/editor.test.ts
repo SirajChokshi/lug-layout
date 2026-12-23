@@ -386,7 +386,13 @@ import {
   typedArraysConstructedDuring,
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback, placementVerdict, showsLate } from "./placement-feedback.ts";
+import {
+  lineText,
+  placementFeedback,
+  placementVerdict,
+  showsLate,
+  streetText,
+} from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PinChoice } from "./hole-pins.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
@@ -395,6 +401,12 @@ import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
+import {
+  MY_MODULAR_SHOP,
+  MY_WALK_THROUGH_SHOP,
+  TEST_AUTHOR,
+  moduleFile,
+} from "./user-module-files.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
@@ -14789,7 +14801,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   });
 }, 120_000);
 
-it("frames the active plan's room with the placements on Fit all in Plan mode, and the placements alone in Build", async () => {
+it("frames the active plan's room with only the placements inside it on Fit all in Plan mode, an overhanging one included, and the placements alone in Build", async () => {
   const { editor, backend, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
@@ -14860,16 +14872,46 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   };
   const buildAgain = fittedInBuild();
 
+  const sideRoomX = 60 * CHUNK_LDU;
+  const side = plans.createPlan({
+    name: "Side hall",
+    roomWidthMm: 3200,
+    roomDepthMm: 2240,
+    originChunkX: 60,
+    originChunkZ: 0,
+  });
+  const sideRoom = {
+    minX: sideRoomX,
+    minZ: 0,
+    maxX: sideRoomX + lduFromMm(3200),
+    maxZ: lduFromMm(2240),
+  };
+  await placer(editor, backend)(BASEPLATE, sideRoom.maxX, 320);
+  editor.chooseItem(null);
+  plans.activatePlan(side);
+  fitAll("plan", true);
+  const sideHall = {
+    target: camera.target(),
+    otherPlanInView: baseplateCorners.some(inView),
+    overhangInView: inView([sideRoom.maxX + 320, 320]),
+  };
+
   expect({
     build,
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    sideHall: {
+      target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
+      otherPlanInView: false,
+      overhangInView: true,
+    },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
@@ -18557,14 +18599,6 @@ it("draws an import held through its stud check in the 2D plan from the plan gly
   });
 }, 120_000);
 
-const TEST_AUTHOR = "lug-layout tests";
-
-function moduleFile(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [`0 ${name}`, `0 Name: ${name}`, `0 Author: ${TEST_AUTHOR}`, ...lines, ""].join("\n"),
-  );
-}
-
 const MY_PINNED_MODULE = moduleFile("my-pinned-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
@@ -18617,6 +18651,191 @@ it("marks the held model's plan outline where its own exposed level connectors r
     inner: [],
   });
 }, 120_000);
+
+it("marks a held model's street side where its own ground-level walkway reaches its outline, and says which way it faces as the model turns: three official modulars and a user's own shop with a tiled roof over its wall", async () => {
+  const { editor, backend, frame } = await startConnectingEditor(["10185-1", "10190-1", "10218-1"]);
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const held = async (item: string) => {
+    await chosen(editor, item);
+    const streets = backend.ghostSides?.streets ?? [];
+    await settledAt(editor, backend, frame, 4000, 4000);
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      outward: streets.map((street) => [street.outwardX, street.outwardZ]),
+      walkwayTop: streets.map((street) => street.yLdu),
+      facing: facing?.sides ?? [],
+    };
+  };
+  const turnedTo = async (item: string, rot: number) => {
+    await chosen(editor, item);
+    while (editor.snapshot().ghostRot !== rot) editor.rotate(0, 1);
+    await settledAt(editor, backend, frame, 4000, 4000);
+    return editor.snapshot().hover?.streetFacing?.sides ?? [];
+  };
+
+  expect({
+    grocer: await held("omr:10185-1"),
+    market: await held("omr:10190-1"),
+    petShop: await held("omr:10218-1"),
+    shop: await held(shop),
+    grocerAt270: await turnedTo("omr:10185-1", 3),
+    shopAt90: await turnedTo(shop, 1),
+  }).toEqual({
+    grocer: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    market: { outward: [[0, 1]], walkwayTop: [8], facing: ["near"] },
+    petShop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    shop: { outward: [[1, 0]], walkwayTop: [8], facing: ["right"] },
+    grocerAt270: ["near"],
+    shopAt90: ["far"],
+  });
+}, 180_000);
+
+it("marks no street side on a held modular whose walkway runs along both of its sides, so neither is its front: a user's walk-through shop, beside a user's shop whose walkway runs along one", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  const twin = await importUserFile(editor, "my-walk-through-shop.ldr", MY_WALK_THROUGH_SHOP);
+  const sides = async (item: string) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, 4000, 4000);
+    return editor.snapshot().hover?.streetFacing?.sides ?? null;
+  };
+
+  expect({ twin: await sides(twin), shop: await sides(shop) }).toEqual({
+    twin: null,
+    shop: ["right"],
+  });
+}, 240_000);
+
+const HALF_TURN_ORBIT_PRESSES = 12;
+
+it("turns a held modular's street facing as the view orbits from the keyboard with the pointer still: my own shop held, then the view orbited about half a turn with the orbit keys, says on the next frame that its street side faces the other way", async () => {
+  const { editor, backend, frame, container } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 4000, 4000);
+  const camera = container.get(EDITOR_CAMERA);
+  const read = () => {
+    const facing = editor.snapshot().hover?.streetFacing ?? null;
+    return {
+      sides: facing?.sides ?? null,
+      shown:
+        facing !== null && (shownHint(editor.snapshot()).detail ?? "").includes(streetText(facing)),
+    };
+  };
+  const held = read();
+  for (let press = 0; press < HALF_TURN_ORBIT_PRESSES; press++) {
+    runEditorAction(editor, camera, "orbit-right", 0);
+  }
+  await frame();
+
+  expect({ held, orbited: read() }).toEqual({
+    held: { sides: ["right"], shown: true },
+    orbited: { sides: ["left"], shown: true },
+  });
+}, 120_000);
+
+it("speaks a held modular's refusal first and its street side after it: my own shop held in precise placement over a placed copy says Refused and the overlap, then which way its street side faces", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await placer(editor, backend)(shop, 320, 320);
+  editor.setPlacementMode("precise");
+  await chosen(editor, shop);
+  await settledAt(editor, backend, frame, 320, 320);
+  const hover = editor.snapshot().hover;
+  const facing = hover?.streetFacing ?? null;
+  if (!hover?.refusal || facing === null)
+    throw new Error("the shop held over its copy isn't refused with a street side");
+
+  expect(toolHints(editor.snapshot()).speech?.verdict).toBe(
+    `Precise, 0°. Refused: ${hover.refusal} · ${streetText(facing)}`,
+  );
+}, 120_000);
+
+it("turns a user's held module straight to the turn that takes a placed copy's pins on the first R, then a quarter turn a press through every facing at that spot, and offers the snap again at the next stud", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(editor, backend)(pinned, 320, 320);
+  await chosen(editor, pinned);
+  editor.rotate(0, 1);
+  const read = async (x: number) => {
+    const hover = await settledAt(editor, backend, frame, x, 320);
+    const shown = editor.snapshot().hover;
+    return {
+      rot: editor.snapshot().ghostRot,
+      pose: hover.pose,
+      turnOnR: shown?.turnOnR ?? false,
+      turnLine: shown?.turnOnR ? (shown.placement?.turnRot ?? null) : null,
+    };
+  };
+  const pressed = async (x: number) => {
+    editor.rotate(0, 1);
+    return read(x);
+  };
+  const flushAim = 1020;
+  const turnedAway = await read(flushAim);
+  const presses = [];
+  for (let press = 0; press < 5; press++) presses.push(await pressed(flushAim));
+  editor.rotate(0, 1);
+  await chosen(editor, pinned);
+  const repicked = await read(flushAim);
+  const afterRepick = await pressed(flushAim);
+  editor.rotate(0, 1);
+  editor.undo(0);
+  editor.redo(0);
+  const redone = await read(flushAim);
+  const afterRedo = await pressed(flushAim);
+  editor.rotate(0, 1);
+  const nextStud = await read(flushAim - 20);
+  const offer = ({ turnOnR, turnLine }: Awaited<ReturnType<typeof read>>) => ({
+    turnOnR,
+    turnLine,
+  });
+
+  expect({
+    turnedAway,
+    presses: presses.map((step) => step.rot),
+    repicked: offer(repicked),
+    afterRepick: afterRepick.rot,
+    redone: offer(redone),
+    afterRedo: afterRedo.rot,
+    nextStud,
+  }).toEqual({
+    turnedAway: { rot: 1, pose: expect.any(Array), turnOnR: true, turnLine: 0 },
+    presses: [0, 1, 2, 3, 0],
+    repicked: { turnOnR: true, turnLine: 0 },
+    afterRepick: 0,
+    redone: { turnOnR: true, turnLine: 0 },
+    afterRedo: 0,
+    nextStud: expect.objectContaining({ rot: 1, turnOnR: true, turnLine: 0 }),
+  });
+  expect(presses[0]?.pose).toEqual([960, 320]);
+}, 180_000);
+
+it("turns a user's held modular beside its own copy through every facing in six presses of R with road snapping on, taking each snap turn R offers on the press after it's offered", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const shop = await importUserFile(editor, "my-modular-shop.ldr", MY_MODULAR_SHOP);
+  await placer(editor, backend)(shop, 320, 320);
+  editor.setSnapRoads(true);
+  await chosen(editor, shop);
+  const read = async () => {
+    await settledAt(editor, backend, frame, 320, 960);
+    const { ghostRot, hover } = editor.snapshot();
+    return { rot: ghostRot, offered: hover?.turnOnR ? (hover.placement?.turnRot ?? null) : null };
+  };
+  const reads = [await read()];
+  for (let press = 0; press < 6; press++) {
+    editor.rotate(0, 1);
+    reads.push(await read());
+  }
+  const offers = reads.flatMap((before, k) =>
+    before.offered === null ? [] : [{ offered: before.offered, took: reads[k + 1]?.rot }],
+  );
+
+  expect({
+    facings: [...new Set(reads.map((step) => step.rot))].toSorted((a, b) => a - b),
+    offersTaken: offers.length > 0 && offers.every(({ offered, took }) => took === offered),
+  }).toEqual({ facings: [0, 1, 2, 3], offersTaken: true });
+}, 180_000);
 
 const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
@@ -22313,6 +22532,7 @@ it.each([
       await loadCatalogItem(catalog, GREEN_GROCER);
       return GREEN_GROCER;
     },
+    facing: " · Street side faces right",
     meets: {
       beyondReach: ["Flush with 3811 32×32 along 58 studs, at a step"],
       offACell: ["Flush with 3811 32×32 along 122 studs, at a step"],
@@ -22323,13 +22543,14 @@ it.each([
   {
     name: "my own track module, an .ldr of a 3811 with track and Technic bricks on it,",
     hold: (editor: IEditor) => milsModule(editor, MY_FIXED_TRACK_MODULE),
+    facing: "",
     meets: { beyondReach: [], offACell: [] },
     beyondReach: { at: [100, 0], lifts: "Click replaces 2 plates" },
     track: " · track joins at 0 of 2 ends",
   },
 ])(
   "$name held a stud or two off a cell of filled 3811s takes the nearest pose whose lifted plates its own lowest layer covers, leaving no bare table, and held beyond magnetic reach of one lifts what lies near the cursor, laying plates in the rest of them where they fit",
-  async ({ hold, meets, beyondReach: reached, track }) => {
+  async ({ hold, facing, meets, beyondReach: reached, track }) => {
     const { editor, backend, catalog, frame } = await startEditor(
       [GREEN_GROCER.slice("omr:".length)],
       new BundleDirectoryFetcher(),
@@ -22359,11 +22580,15 @@ it.each([
     expect({ beyondReach, offACell, clicked, poses: posesOf(editor) }).toEqual({
       beyondReach: {
         at: reached.at,
-        hint: [`Magnetic · 0° · ${reached.lifts}`, ...meets.beyondReach].join(" · ") + track,
+        hint:
+          [`Magnetic · 0° · ${reached.lifts}`, ...meets.beyondReach].join(" · ") + track + facing,
       },
       offACell: {
         at: [0, 0],
-        hint: ["Magnetic · 0° · Click replaces 1 plate", ...meets.offACell].join(" · ") + track,
+        hint:
+          [`Magnetic · 0° · Click replaces 1 plate`, ...meets.offACell].join(" · ") +
+          track +
+          facing,
       },
       clicked: { placements: FILLED_TABLE.length, refusedClicks: 0, reason: null },
       poses: [
@@ -23186,7 +23411,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends",
         placed: 2,
         moves: [none],
       },
@@ -24763,6 +24988,83 @@ it("a drag that pulls a set off a user's own module names the module it unjoins 
     back: { leaves: [], detail: expect.not.stringContaining("unjoins") },
     setPose,
   });
+}, 120_000);
+
+it("says after an arrow-key nudge or an R which model a user's own tower unjoined from, and while a held tower is turned, as a held move does, and says nothing when it stays joined", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  editor.setPlacementMode("precise");
+  const place = placer(editor, backend);
+  const module = await importUserFile(
+    editor,
+    "my-brick-plate.ldr",
+    userRoadFile("my-brick-plate.ldr", ["1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const tower = await importUserFile(
+    editor,
+    "my-tower.ldr",
+    userRoadFile("my-tower.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(module, 320, 320);
+  const unjoins = "unjoins from my-brick-plate.ldr";
+  const shown = () => toolHints(editor.snapshot()).detail;
+  const selectTower = (at: Ground) => {
+    expect(selectAt(editor, backend, ...at)?.item).toBe(tower);
+  };
+  const edits = (at: Ground) => {
+    selectTower(at);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { hint: shown(), poses: posesOf(editor) };
+    editor.dismissSelectionNotes();
+    const nextCommand = shown();
+    editor.undo(0);
+    const undone = shown();
+    selectTower(at);
+    editor.rotate(0, 1);
+    const turned = shown();
+    editor.undo(0);
+    return { nudged, nextCommand, undone, turned };
+  };
+
+  const middle: Ground = [320, 600];
+  const edge: Ground = [660, 600];
+  await place(tower, ...middle);
+  const staysJoined = edits(middle);
+  selectTower(middle);
+  editor.deleteSelection(0);
+
+  await place(tower, ...edge);
+  const laid = posesOf(editor);
+  const leaves = edits(edge);
+  selectTower(edge);
+  backend.aim(...edge);
+  editor.selectDragStart(0, 0, false);
+  editor.rotate(0, 1);
+  const held = await settledGesture(editor, frame);
+  const heldTurn = shown();
+  editor.cancelGesture();
+
+  expect(staysJoined).toMatchObject({
+    nudged: { hint: "0°" },
+    turned: "90°",
+  });
+  expect(leaves).toMatchObject({
+    nudged: {
+      hint: `0° · ${unjoins}`,
+      poses: laid.map((pose) =>
+        pose.replace(` ${edge[0]},${edge[1]} `, ` ${edge[0] + STUD},${edge[1]} `),
+      ),
+    },
+    nextCommand: "0°",
+    undone: "0°",
+    turned: `90° · ${unjoins}`,
+  });
+  expect({
+    heldTurn,
+    leaves: held?.kind === "move" ? held.leaves.map(({ placed }) => placed.item) : null,
+  }).toEqual({ heldTurn: `by 0, 0 studs · ${unjoins}`, leaves: [module] });
 }, 120_000);
 
 const OFF_THE_MODULE_X = [2560, 2580, 2600];
@@ -29195,6 +29497,37 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       refusedClicks: 0,
     });
   }, 240_000);
+
+  it("says which model a nudge of a user's own arch siding unjoined from once the nudge lands after waiting for the laid straight's shape", async () => {
+    const { editor, backend, frame, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const partner = await importUserFile(
+      editor,
+      "my-west-run.ldr",
+      userRoadFile("my-west-run.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+    );
+    await placer(editor, backend)(file, 0, FAR_Z);
+    await placer(editor, backend)(partner, -480, FAR_Z);
+    expect(selectAt(editor, backend, 0, FAR_Z)?.item).toBe(file);
+    const laid = groupOutcome(editor);
+    const shown = () => toolHints(editor.snapshot()).detail;
+
+    editor.moveSelectionBy(0, -FAR_Z, 0);
+    const meanwhile = { hint: shown(), poses: groupOutcome(editor).poses };
+    gate.open();
+    await vi.waitFor(() => expect(groupOutcome(editor).undoDepth).toBe(laid.undoDepth + 1), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+    await frame();
+
+    expect(meanwhile).toEqual({ hint: SIDING_WAITING_FOR_STRAIGHT, poses: laid.poses });
+    expect({ hint: shown(), poses: groupOutcome(editor).poses }).toEqual({
+      hint: "0° · unjoins from my-west-run.ldr",
+      poses: [`${partner} -480 ${FAR_Z} 0 0`, sidingAtJoin(file)].toSorted(),
+    });
+  }, 120_000);
 
   it("keeps a paste waiting at its join for that shape on a user's baseplates, where another run's open end in reach offers a join clear of the first run, and lands it joined at the pose it was clicked at once the shape arrives", async () => {
     const runWestOfTheSiding: readonly [PlanPoint, PlanPoint] = [
@@ -46044,10 +46377,12 @@ function parityRandom(seed: number): () => number {
   };
 }
 
+const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
+
 function parityText(value: unknown): string {
   const plain: unknown = JSON.parse(
     JSON.stringify(value, (key, v: unknown) =>
-      key.endsWith("Ms") || typeof v === "function"
+      key.endsWith("Ms") || typeof v === "function" || NEWER_THAN_RECORDING.has(key)
         ? undefined
         : typeof v === "bigint"
           ? v.toString()
@@ -46421,6 +46756,98 @@ async function withFarTrack(
     })),
   );
 }
+
+const MY_BAKERY = new URL("../../../import/test-data/my-bakery-modular.ldr", import.meta.url);
+const MY_APRON_HALT = new URL("../../../import/test-data/my-apron-halt.ldr", import.meta.url);
+const MODULE_WIDTH_LDU = 640;
+const TWELVE_STUDS_LDU = 240;
+const APRON_LDU = 20;
+const HALT_Z_LDU = 3 * MODULE_WIDTH_LDU;
+
+it("grades a held module's seam from the layout module: my own bakery held 12 studs along a placed one meets 1 of its 2 pin places and asks for a look, held flush it meets both and joins, and my own halt held against a placed one's one-stud apron says its track misses and asks for a look", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const bakery = await importUserFile(editor, "my-bakery-modular.ldr", await readFile(MY_BAKERY));
+  const halt = await importUserFile(editor, "my-apron-halt.ldr", await readFile(MY_APRON_HALT));
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(bakery, 0, 0);
+  await place(halt, 0, HALT_Z_LDU);
+  const held = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    const feedback = placementFeedback(editor.snapshot());
+    const lines = (feedback?.lines ?? []).map(lineText);
+    return { tone: feedback?.tone, seam: lines.filter((line) => /^Pins meet|track/u.test(line)) };
+  };
+
+  expect({
+    alongABakery: await held(bakery, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU),
+    flushWithABakery: await held(bakery, 0, MODULE_WIDTH_LDU),
+    againstAnApron: await held(halt, MODULE_WIDTH_LDU + APRON_LDU, HALT_Z_LDU),
+  }).toEqual({
+    alongABakery: {
+      tone: "warns",
+      seam: ["Pins meet at 1 of 2 places along my-bakery-modular.ldr"],
+    },
+    flushWithABakery: { tone: "mates", seam: [] },
+    againstAnApron: {
+      tone: "warns",
+      seam: [
+        "track joins at 0 of 2 ends",
+        "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
+      ],
+    },
+  });
+}, 240_000);
+
+it("grades a moved module's seam against its real neighbour only, never its own placement: my own bakery picked up from 12 studs along a placed one and held over its old spot meets 1 of 2 pin places along the other bakery, a stud off it still grades only against that bakery, and held beside its own old spot, 12 studs along it, it grades against nothing", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const bakery = await importUserFile(editor, "my-bakery-modular.ldr", await readFile(MY_BAKERY));
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(bakery, 0, 0);
+  await place(bakery, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.chooseItem(null);
+  selectAt(editor, backend, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  backend.aim(TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.pointerMove(0, 0);
+  editor.selectDragStart(0, 0, false);
+  const heldAt = async (x: number, z = MODULE_WIDTH_LDU) => {
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    const { gesture } = editor.snapshot();
+    const placement = gesture?.kind === "move" ? gesture.placement : null;
+    return {
+      pose: placement ? [placement.pose.x, placement.pose.z] : null,
+      seam: (placement?.seam ?? []).map(({ partner, pinsMet, pinPlaces }) => ({
+        partner: partner ? [partner.pose.x, partner.pose.z] : null,
+        pinsMet,
+        pinPlaces,
+      })),
+    };
+  };
+  const oldSpot = await heldAt(TWELVE_STUDS_LDU);
+  const studOff = await heldAt(TWELVE_STUDS_LDU + STUD);
+  const besideItsOldSpot = await heldAt(2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU);
+  editor.cancelGesture();
+
+  expect({
+    oldSpot,
+    studOff,
+    besideItsOldSpot,
+  }).toEqual({
+    oldSpot: {
+      pose: [TWELVE_STUDS_LDU, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 1, pinPlaces: 2 }],
+    },
+    studOff: {
+      pose: [TWELVE_STUDS_LDU + STUD, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 0, pinPlaces: 2 }],
+    },
+    besideItsOldSpot: { pose: [2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU], seam: [] },
+  });
+}, 240_000);
 
 const WHITE = 15;
 const ONLY_PLACED_MODEL = 0;
