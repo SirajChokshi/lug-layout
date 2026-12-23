@@ -8,6 +8,9 @@ import {
   NO_COVERAGE_KERNEL,
   type CoverageKernel,
   HELD_UNSETTLED,
+  attachCoverage,
+  coverSet,
+  coverageKernelOf,
   coverBoxes,
   coverEach,
   coverFitsExactly,
@@ -256,7 +259,7 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
   const { footprint } = region;
   const floor =
     footprint.tables.length > 0 || footprint.aisles.length > 0
-      ? coverSetOf(floorRects(region), kernel)
+      ? coverSet(rectEdges(floorRects(region)), kernel)
       : NO_FLOOR;
   const blocking = blockingObstacles(region);
   const issues: PlanIssue[] = [];
@@ -426,11 +429,7 @@ function offTableIssue(
   );
 }
 
-const NO_FLOOR: CoverSet = { surfaceEdges: new Float64Array(0), kernel: NO_COVERAGE_KERNEL };
-
-function coverSetOf(surfaces: ReadonlyArray<LduRect>, kernel: CoverageKernel): CoverSet {
-  return { surfaceEdges: rectEdges(surfaces), kernel };
-}
+const NO_FLOOR = coverSet(new Float64Array(0), NO_COVERAGE_KERNEL);
 
 function writeRect(floats: Float64Array, at: number, rect: LduRect | undefined): void {
   floats[at] = rect?.minX ?? Number.NaN;
@@ -477,7 +476,6 @@ export interface CoverageContext {
   readonly surfaces: ReadonlyArray<LduRect>;
   readonly surfacesFinite: boolean;
   readonly reachLdu: number;
-  readonly kernel: CoverageKernel;
 }
 
 interface StandingObstacle {
@@ -586,13 +584,13 @@ export function coverageContext(
   reachLdu: number,
   kernel: CoverageKernel = NO_COVERAGE_KERNEL,
 ): CoverageContext {
-  return {
+  const coverage = {
     surfaceEdges: rectEdges(surfaces),
     surfaces,
     surfacesFinite: surfaces.every(isFiniteRect),
     reachLdu,
-    kernel,
   };
+  return attachCoverage(coverage, kernel);
 }
 
 const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
@@ -1387,7 +1385,7 @@ function coverageMovedBack(coverage: CoverageContext, axis: number, move: number
         : { ...table, minX: table.minX - move, maxX: table.maxX - move },
     ),
     coverage.reachLdu,
-    coverage.kernel,
+    coverageKernelOf(coverage),
   );
 }
 

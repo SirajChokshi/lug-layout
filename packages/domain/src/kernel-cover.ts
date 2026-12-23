@@ -26,8 +26,26 @@ export const NO_COVERAGE_KERNEL: CoverageKernel = { kernel: null };
 
 export interface CoverSet {
   readonly surfaceEdges: Float64Array;
-  readonly kernel: CoverageKernel;
-  bound?: BoundCover;
+}
+
+interface AttachedCover {
+  readonly holder: CoverageKernel;
+  bound: BoundCover | undefined;
+}
+
+const attached = new WeakMap<CoverSet, AttachedCover>();
+
+export function attachCoverage<Set extends CoverSet>(set: Set, holder: CoverageKernel): Set {
+  attached.set(set, { holder, bound: undefined });
+  return set;
+}
+
+export function coverSet(surfaceEdges: Float64Array, holder: CoverageKernel): CoverSet {
+  return attachCoverage({ surfaceEdges }, holder);
+}
+
+export function coverageKernelOf(set: CoverSet): CoverageKernel {
+  return attached.get(set)?.holder ?? NO_COVERAGE_KERNEL;
 }
 
 interface BoundCover {
@@ -54,7 +72,7 @@ export class CoverageEngineMissing extends Error {
 }
 
 function kernelOf(set: CoverSet): LayoutKernel {
-  const kernel = set.kernel.kernel;
+  const kernel = coverageKernelOf(set).kernel;
   if (kernel === null) throw new CoverageEngineMissing();
   return kernel;
 }
@@ -81,12 +99,14 @@ function setOf(state: CoverKernelState, set: CoverSet): number {
 }
 
 function boundOf(set: CoverSet): BoundCover {
-  const bound = set.bound;
-  if (bound !== undefined && bound.kernel === set.kernel.kernel) return bound;
+  const held = attached.get(set);
+  if (held === undefined) throw new CoverageEngineMissing();
+  const bound = held.bound;
+  if (bound !== undefined && bound.kernel === held.holder.kernel) return bound;
   const kernel = kernelOf(set);
   const state = stateOf(kernel);
   const made = { kernel, state, id: setOf(state, set) };
-  set.bound = made;
+  held.bound = made;
   return made;
 }
 
