@@ -57,3 +57,19 @@ export type LibraryFiltersV1 = v.InferOutput<typeof LibraryFiltersV1>;
 
 export const StoredLibraryFilters = v.variant("version", [LibraryFilters, LibraryFiltersV1]);
 export type StoredLibraryFilters = v.InferOutput<typeof StoredLibraryFilters>;
+
+export const HOTBAR_VERSION = 1;
+
+export const StoredHotbar = v.strictObject({
+  version: v.literal(HOTBAR_VERSION),
+  clock: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  slots: v.array(
+    v.strictObject({
+      item: v.pipe(v.string(), v.minLength(1)),
+      pick: v.pipe(v.string(), v.minLength(1)),
+      lastUsed: v.pipe(v.number(), v.integer(), v.minValue(0)),
+      pinned: v.boolean(),
+    }),
+  ),
+});
+export type StoredHotbar = v.InferOutput<typeof StoredHotbar>;

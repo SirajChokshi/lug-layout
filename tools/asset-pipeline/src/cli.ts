@@ -23,7 +23,6 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,7 +80,11 @@ import {
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveRealSetInputs } from "./catalog/real-set-inputs.ts";
 import { SetInventories } from "./catalog/set-inventory.ts";
-import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
+import {
+  deriveLibraryParts,
+  readLibrarySeats,
+  type DerivedLibraryParts,
+} from "./catalog/library-parts.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
@@ -1156,29 +1159,11 @@ async function trackBrushesCommand(
   }
 }
 
-const COMPILER_TARGET = "wasm32-wasip1";
-const compilerWasm = join(
-  repoRoot,
-  "target",
-  COMPILER_TARGET,
-  "release",
-  "brick_compile_wasm.wasm",
-);
-
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
-}
-
-async function refuseMachinePaths(module: string): Promise<void> {
-  const cargoHome = (process.env["CARGO_HOME"] ?? join(homedir(), ".cargo")).replace(/\/+$/u, "");
-  if ((await readFile(module)).includes(`${cargoHome}/`)) {
-    throw new Error(
-      `${module} names this machine's cargo home ${cargoHome}, so it would differ between machines; build it through tools/cargo-reproducible.sh`,
-    );
-  }
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1427,8 +1412,6 @@ async function buildLod(
     out,
     "--lod",
     lod,
-    "--compiler",
-    compilerWasm,
     "--cover-cache",
     shared.coverCache,
     "--third-party",
@@ -1557,16 +1540,6 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
-  runCargo([
-    "build",
-    "--release",
-    "--quiet",
-    "--target",
-    COMPILER_TARGET,
-    "-p",
-    "brick-compile-wasm",
-  ]);
-  await refuseMachinePaths(compilerWasm);
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1583,6 +1556,7 @@ async function bundleCommand(): Promise<void> {
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
       partGroups: await readPartGroups(catalog, catalogRoot),
+      unseated: await readLibrarySeats(join(repoRoot, BUNDLE_DATA_FILES.librarySeats)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );

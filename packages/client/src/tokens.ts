@@ -24,7 +24,7 @@ import type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
-import type { IHotbar } from "./commands/hotbar.ts";
+import type { IHotbar, IHotbarStore } from "./commands/hotbar.ts";
 import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
@@ -259,6 +259,7 @@ export const TRACK_BRUSH_STORE: ServiceIdentifier<ITrackBrushStore> = Symbol.for
   "brr.client.TrackBrushStore",
 );
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
+export const HOTBAR_STORE: ServiceIdentifier<IHotbarStore> = Symbol.for("brr.client.HotbarStore");
 export const INPUT_CONTROLLER: ServiceIdentifier<IInputController> = Symbol.for(
   "brr.client.InputController",
 );
