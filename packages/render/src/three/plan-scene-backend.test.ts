@@ -548,6 +548,53 @@ describe("the plan scene", () => {
     });
   });
 
+  it("updates the far tier's world-wide marker draw when markers change and keeps it when they don't", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    backend.plan.prepare(planScale(1, 20));
+    const [overlays] = backend.plan.root.children;
+    const world = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children)
+        .filter((mesh) => (mesh as Mesh).geometry.hasAttribute("markerBox")) as Mesh[];
+    const [first] = world();
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { ...far, box: { ...far.box } },
+    ]);
+    const [unchanged] = world();
+    backend.setMarkers([
+      near,
+      { ...far, kind: "mismatch" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "flush" },
+    ]);
+    const [changed] = world();
+    const geometry = changed?.geometry as InstancedBufferGeometry | undefined;
+    const colors = Array.from(geometry?.getAttribute("markerColor").array ?? []);
+    const mismatch = new Color(0xe0202a).toArray();
+
+    expect({
+      keptWhenUnchanged: unchanged === first,
+      draws: world().length,
+      count: geometry?.instanceCount,
+      showsChangedKind: colors.some(
+        (_, i) =>
+          i % 4 === 0 &&
+          Math.abs((colors[i] ?? 0) - mismatch[0]) < 1e-6 &&
+          Math.abs((colors[i + 1] ?? 0) - mismatch[1]) < 1e-6 &&
+          Math.abs((colors[i + 2] ?? 0) - mismatch[2]) < 1e-6,
+      ),
+    }).toEqual({
+      keptWhenUnchanged: true,
+      draws: 1,
+      count: 3,
+      showsChangedKind: true,
+    });
+  });
+
   it("draws every edge marker as one instanced draw, at its box's top in its kind's colour", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
