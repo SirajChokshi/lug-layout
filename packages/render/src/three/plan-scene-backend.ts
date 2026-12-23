@@ -590,7 +590,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.worldMarkerGroup.matrixAutoUpdate = false;
     this.worldMarkerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
-    this.overlays.add(this.markerGroup, this.worldMarkerGroup, this.trackJoins.group, this.held.group);
+    this.overlays.add(
+      this.markerGroup,
+      this.worldMarkerGroup,
+      this.trackJoins.group,
+      this.held.group,
+    );
     this.root.add(this.overlays);
   }
 
