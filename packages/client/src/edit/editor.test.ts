@@ -120,6 +120,8 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { withRecordedErrata } from "../catalog/recorded-corrections.ts";
+import { frameVariantFile } from "./frame-variant.ts";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
@@ -45701,3 +45703,66 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it.each([
+  ["a framed copy of the pinned 2150-1", true],
+  ["a builder's own file with the same corrected lines", false],
+])(
+  "credits the pieces a layout import takes from %s as Modified from OMR only when its bytes come from the pinned file",
+  async (_source, framed) => {
+    const station = "2150-1";
+    const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+    const { editor, backend, container } = await startEditor(
+      [station],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          ),
+    );
+    const context = await container.get(PART_BUNDLE_LOADER).importContext("standard");
+    const sha256 = await contentSha256(pinned);
+    const errata = context.omrErrata?.files[sha256] ?? [];
+    const corrected = withRecordedErrata(new TextDecoder().decode(pinned), {
+      model: station,
+      errata,
+    });
+    const bytes = framed
+      ? frameVariantFile(
+          { sha256, name: `${station}.mpd`, bytes: pinned },
+          { text: corrected, customFiles: [] },
+          [0, 0, 160],
+        ).bytes
+      : new TextEncoder().encode(
+          corrected
+            .split("\n")
+            .flatMap((line, at) => (at === 0 ? [line, "0 my own station"] : [line]))
+            .join("\n"),
+        );
+    const name = framed ? `${station} at 0 0 10.ldr` : "my-station.mpd";
+    expect(await editor.importLayoutFile({ name, bytes })).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    backend.aim(4000, 2000);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().placements).toBeGreaterThan(0), {
+      timeout: 60_000,
+    });
+    editor.chooseItem(null);
+    const world = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    const imported = world.ok ? credited(world.value.credits).imported : [];
+    const modified = imported.filter((line) => line.startsWith("    Modified from OMR, line "));
+
+    expect(errata).toHaveLength(3);
+    expect(modified).toHaveLength(framed ? errata.length : 0);
+  },
+  240_000,
+);
