@@ -12,8 +12,15 @@ function chosenFile(file: File, folder: boolean): ChosenFile {
   };
 }
 
-export function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<ImportedFiles> {
-  return editor.importModelFiles([...files].map((file) => chosenFile(file, false)));
+export function importModelFiles(
+  editor: IEditor,
+  files: Iterable<File>,
+  fromKeyboard = editor.keyboardPickNow(),
+): Promise<ImportedFiles> {
+  return editor.importModelFiles(
+    [...files].map((file) => chosenFile(file, false)),
+    fromKeyboard,
+  );
 }
 
 function isDirectory(item: DataTransferItem | undefined): boolean {

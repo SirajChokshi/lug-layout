@@ -170,6 +170,7 @@ const LEFT_OFF_WORDS: Readonly<Record<LeftOffNote["kind"], string>> = {
   zone: "Zone name",
   text: "Label",
   ruler: "Ruler length",
+  legend: "Legend",
 };
 const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOffReason, string>>>> =
   {
@@ -184,6 +185,10 @@ const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOff
     ruler: {
       "too-big": "too big to print at this sheet's scale",
       "no-clear-spot": "no clear spot by its ruler",
+    },
+    legend: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot where it's placed",
     },
   };
 
