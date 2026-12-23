@@ -54,6 +54,10 @@ import {
   type EventRecordV2,
   type ImportedFile,
   type LeftOutPieceV2,
+  stationsFile,
+  type StationRecordV1,
+  type StationRouteV1,
+  type StationsFileV1,
   type NoteRecordV2,
   type KitIndexEntry,
   type KitLibrary,
@@ -324,6 +328,8 @@ export interface WorldContents {
   readonly groups: GroupTable;
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
   readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
+  readonly stations: ReadonlyArray<StationRecordV1>;
+  readonly stationRoutes: ReadonlyArray<StationRouteV1>;
 }
 
 export interface StoredContents {
@@ -332,6 +338,8 @@ export interface StoredContents {
   readonly models: ReadonlyArray<string>;
   readonly sheets: ReadonlyArray<PlanSheetsV2>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
+  readonly stations: ReadonlyArray<StationRecordV1>;
+  readonly stationRoutes: ReadonlyArray<StationRouteV1>;
   readonly document: WorldDocument;
   readonly plans: PlanState;
   readonly groups: GroupTable;
@@ -705,6 +713,8 @@ const NOTHING_STORED: StoredContents = {
   models: [],
   sheets: [],
   notes: [],
+  stations: [],
+  stationRoutes: [],
   document: DEFAULT_WORLD_DOCUMENT,
   plans: NO_PLANS,
   groups: GroupTable.empty,
@@ -810,6 +820,7 @@ function storedContents(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
+  stations: StationsFileV1 | null,
 ): Decoded<StoredContents> {
   const plans = planStateOf(manifest);
   if (!plans.ok) return plans;
@@ -821,6 +832,8 @@ function storedContents(
       models: manifest.models ?? [],
       sheets: manifest.sheets ?? [],
       notes: worldNotes(notes),
+      stations: stations?.stations ?? [],
+      stationRoutes: stations?.routes ?? [],
       document: worldDocument(manifest),
       plans: plans.value,
       groups: groupTable(manifest),
@@ -840,8 +853,9 @@ function openable(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
+  stations: StationsFileV1 | null,
 ): StoredContents {
-  const stored = storedContents(manifest, shards, notes);
+  const stored = storedContents(manifest, shards, notes, stations);
   if (!stored.ok) {
     throw new Error(`world "${manifest.name}" can't be opened: ${issueText(stored.issues)}`);
   }
@@ -977,10 +991,14 @@ function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
 }
 
-function extrasText(trains: ReadonlyArray<string>, notes: boolean): string {
-  if (trains.length === 0) return "notes";
-  const held = trainsNamed(trains);
-  return notes ? `notes and ${held}` : held;
+function extrasText(trains: ReadonlyArray<string>, notes: boolean, stations: boolean): string {
+  const parts = [
+    ...(notes ? ["notes"] : []),
+    ...(stations ? ["stations"] : []),
+    ...(trains.length > 0 ? [trainsNamed(trains)] : []),
+  ];
+  const last = parts.pop() ?? "";
+  return parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
 }
 
 function trainsSkipped(trains: ReadonlyArray<string>): Change[] {
@@ -1514,6 +1532,7 @@ export class WorldSession implements IWorldSession {
         drop: change.drop,
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
+        stations: stationsFile(contents.stations, contents.stationRoutes),
       };
       const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
         .catch(async (error: unknown) => {
@@ -1744,6 +1763,7 @@ export class WorldSession implements IWorldSession {
             drop: [],
             putNotes: [],
             dropNotes: [],
+            stations: this.wholeWorld().stations,
           })
         : await this.storeWholeWorld(current, id);
       if (!check.manifest) {
@@ -1858,8 +1878,10 @@ export class WorldSession implements IWorldSession {
 
   private unstoredContent(): boolean {
     if (this.state.storageError === null) return false;
-    const { world, notes } = this.editedWorld().contents();
-    return world.size > 0 || notes.length > 0 || this.plans.regions.length > 0;
+    const { world, notes, stations } = this.editedWorld().contents();
+    return (
+      world.size > 0 || notes.length > 0 || stations.length > 0 || this.plans.regions.length > 0
+    );
   }
 
   private setWorldView(current: OpenWorld, patch: Partial<WorldFileView>): void {
@@ -2237,8 +2259,8 @@ export class WorldSession implements IWorldSession {
     const started = performance.now();
     const stored = await this.repository.read(id);
     if (!stored.ok) throw new Error(`world ${id} can't be read: ${issueText(stored.issues)}`);
-    const { manifest, shards, notes } = stored.value;
-    const contents = openable(manifest, shards, notes);
+    const { manifest, shards, notes, stations } = stored.value;
+    const contents = openable(manifest, shards, notes, stations ?? null);
     const fileOf = (sha256: string): Promise<StoredImport | undefined> =>
       this.repository.importedFile(sha256);
     if (opening === "reloaded") {
@@ -2452,6 +2474,7 @@ export class WorldSession implements IWorldSession {
       ),
       notes: noteShards(contents.notes),
       consists: contents.consists,
+      stations: stationsFile(contents.stations, contents.stationRoutes),
     };
   }
 
@@ -2464,6 +2487,7 @@ export class WorldSession implements IWorldSession {
       this.header(current),
       whole.shards,
       whole.notes,
+      whole.stations,
     );
     this.restoringWorld = id;
     try {
@@ -2498,7 +2522,13 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.cameraDirty = false;
     try {
-      const summary = await this.repository.restore(id, header, whole.shards, whole.notes);
+      const summary = await this.repository.restore(
+        id,
+        header,
+        whole.shards,
+        whole.notes,
+        whole.stations,
+      );
       this.savedNotes.reset(whole.notes);
       return summary;
     } catch (error) {
@@ -2807,7 +2837,15 @@ export class WorldSession implements IWorldSession {
       await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
       const imports = this.loadedImports(shards, contents.consists, manifest.models ?? []);
-      const bytes = this.repository.packArchive({ manifest, shards, notes, credits, imports });
+      const stations = stationsFile(contents.stations, contents.stationRoutes);
+      const bytes = this.repository.packArchive({
+        manifest,
+        shards,
+        notes,
+        ...(stations ? { stations } : {}),
+        credits,
+        imports,
+      });
       const worldId = current.id;
       return {
         fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
@@ -3280,10 +3318,11 @@ export class WorldSession implements IWorldSession {
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
         }
-        if (consists.length > 0 || notes.length > 0) {
+        const stations = archive.value.stations?.stations ?? [];
+        if (consists.length > 0 || notes.length > 0 || stations.length > 0) {
           const trains = this.editedWorld().trainLabels(consists, imports);
           throw new Error(
-            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
+            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0, stations.length > 0)}`,
           );
         }
         const carried = new Map(imports.map((file) => [file.sha256, file]));
@@ -3419,7 +3458,7 @@ export class WorldSession implements IWorldSession {
     const archive = await read();
     if (!archive.ok) throw issuesError(archive.issues);
     const { manifest, shards, notes, imports } = archive.value;
-    const decoded = storedContents(manifest, shards, notes);
+    const decoded = storedContents(manifest, shards, notes, archive.value.stations ?? null);
     if (!decoded.ok) throw issuesError(decoded.issues);
     const stored = decoded.value;
     const unkept = unkeptTagIssues(shards);
@@ -3451,6 +3490,7 @@ export class WorldSession implements IWorldSession {
       { ...header, name: unusedWorldName(header.name, listed) },
       shards,
       notes,
+      archive.value.stations ?? null,
     );
     await this.openStored(summary.id);
     this.adoptWorldSheets(stored.sheets);

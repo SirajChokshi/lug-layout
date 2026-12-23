@@ -158,6 +158,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     switches: [],
     stations: [],
     markingStations: false,
+    stationsNotice: null,
     autopilot: "off",
     openEnds: 0,
     derailAtOpenEnds: false,

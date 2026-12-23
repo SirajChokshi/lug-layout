@@ -5,6 +5,7 @@ import {
   IMPORT_DIRECTORY,
   IMPORT_REF_PREFIX,
   MANIFEST_FILE,
+  STATIONS_FILE,
   canonicalJson,
   compareSuperChunks,
   decodeWorldSchemaVersion,
@@ -16,6 +17,7 @@ import {
   type SuperChunk,
 } from "./fields.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
+import { readStationsFile, type StationsFileV1 } from "./stations.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
 import { decodeWorldManifestV3, decodeWorldShardV3, manifestToV3, shardToV3 } from "./v3.ts";
 import {
@@ -188,6 +190,7 @@ export function worldArchiveFiles(archive: Omit<WorldArchive, "imports">): Archi
       name: noteShardPath(shard.superChunk),
       text: canonicalJson(shard),
     })),
+    ...(archive.stations ? [{ name: STATIONS_FILE, text: canonicalJson(archive.stations) }] : []),
     { name: CREDITS_FILE, text: archive.credits },
   ];
 }
@@ -330,6 +333,18 @@ function readNoteShardFiles(
   return { shards, paths, issues };
 }
 
+function readStations(files: ReadonlyMap<string, string>): {
+  readonly file: StationsFileV1 | null;
+  readonly issues: ReadonlyArray<Issue>;
+} {
+  const text = files.get(STATIONS_FILE);
+  if (text === undefined) return { file: null, issues: [] };
+  const json = parseJsonText(text, STATIONS_FILE);
+  if (!json.ok) return { file: null, issues: json.issues };
+  const read = readStationsFile(json.value, STATIONS_FILE);
+  return read.ok ? { file: read.value.file, issues: [] } : { file: null, issues: read.issues };
+}
+
 function readWorldFilesV1(
   files: ReadonlyMap<string, string>,
   value: unknown,
@@ -356,10 +371,12 @@ function readWorldFilesV2(
   if (!manifest.ok) return manifest;
   const read = readShardFiles(files, manifest.value.shards, decodeShard);
   const notes = readNoteShardFiles(files, manifest.value.noteShards);
+  const stations = readStations(files);
   const index = new WorldDocumentIndex(manifest.value);
   const issues = [
     ...read.issues,
     ...notes.issues,
+    ...stations.issues,
     ...read.shards.flatMap((shard) =>
       shardReferenceIssues(index, shard, shardPath(shard.superChunk)),
     ),
@@ -368,14 +385,19 @@ function readWorldFilesV2(
     ),
     ...unexpectedFiles(
       files,
-      new Set([MANIFEST_FILE, ...read.paths, ...notes.paths]),
+      new Set([MANIFEST_FILE, ...read.paths, ...notes.paths, STATIONS_FILE]),
       NOT_PART_OF_A_WORLD,
     ),
   ];
   if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
-    value: { manifest: manifest.value, shards: read.shards, notes: notes.shards },
+    value: {
+      manifest: manifest.value,
+      shards: read.shards,
+      notes: notes.shards,
+      ...(stations.file ? { stations: stations.file } : {}),
+    },
   };
 }
 

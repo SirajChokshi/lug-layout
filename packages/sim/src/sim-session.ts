@@ -5,6 +5,7 @@ import {
   AUTOPILOT_DWELLING,
   AUTOPILOT_OFF,
   AUTOPILOT_RUNNING,
+  AUTOPILOT_TURNING,
   POSE_FLOATS_PER_VEHICLE,
   type OpenEndRule,
   type SimCapacity,
@@ -25,9 +26,16 @@ export type SimCommand =
   | { readonly kind: "autopilot"; readonly train: number; readonly on: boolean }
   | {
       readonly kind: "station";
+      readonly id: number;
       readonly edge: number;
       readonly offsetLdu: number;
+      readonly dwellTicks: number;
       readonly on: boolean;
+    }
+  | {
+      readonly kind: "trainStops";
+      readonly train: number;
+      readonly stops: ReadonlyArray<number> | null;
     };
 
 export interface SimTrainLoad {
@@ -54,6 +62,7 @@ export type SimSessionFactory = (scenario: SimScenario) => SimSession;
 const ROUTE_STATE_CODES = { manual: 0, waiting: 1, routed: 2, arrived: 3, reversing: 4 } as const;
 export const ROUTE_AUTOPILOT_RUNNING = 5;
 export const ROUTE_AUTOPILOT_DWELLING = 6;
+export const ROUTE_AUTOPILOT_TURNING = 8;
 const NOT_HELD = 0;
 
 export interface SimFrameLayout {
@@ -175,9 +184,11 @@ export class SimSession {
           ? ROUTE_AUTOPILOT_RUNNING
           : autopilot === AUTOPILOT_DWELLING
             ? ROUTE_AUTOPILOT_DWELLING
-            : keeper
-              ? ROUTE_STATE_CODES[keeper.routeState(t)]
-              : 0;
+            : autopilot === AUTOPILOT_TURNING
+              ? ROUTE_AUTOPILOT_TURNING
+              : keeper
+                ? ROUTE_STATE_CODES[keeper.routeState(t)]
+                : 0;
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
       out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
     }
@@ -209,7 +220,15 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
     case "autopilot":
       return simulation.setAutopilot(command.train, command.on);
     case "station":
-      return simulation.setStation(command.edge, command.offsetLdu, command.on);
+      return simulation.setStation(
+        command.id,
+        command.edge,
+        command.offsetLdu,
+        command.dwellTicks,
+        command.on,
+      );
+    case "trainStops":
+      return simulation.setTrainStops(command.train, command.stops);
     default: {
       const unhandled: never = command;
       throw new Error(`unhandled sim command ${String(unhandled)}`);

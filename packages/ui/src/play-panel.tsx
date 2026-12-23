@@ -58,7 +58,7 @@ function motionText(snapshot: PlaySnapshot): string {
   const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
     if (snapshot.autopilot === "dwelling") return "stopped at the station";
-    if (atTheEnd(driven)) return AT_THE_END;
+    if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
     return heldText(driven?.heldByTrain ?? null, snapshot.heldBy);
@@ -231,7 +231,11 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           disabled={derailed}
           onClick={() => play.setAutopilot(snapshot.autopilot === "off")}
         >
-          {snapshot.autopilot === "dwelling" ? "At station" : "Autopilot"}
+          {snapshot.autopilot === "dwelling"
+            ? "At station"
+            : snapshot.autopilot === "turning"
+              ? "At the end"
+              : "Autopilot"}
         </button>
         <button
           type="button"
@@ -242,6 +246,11 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           {snapshot.markingStations ? "Click track to add a station" : "Stations"}
         </button>
       </div>
+      {snapshot.stationsNotice && (
+        <p className="play-error" data-stations-notice="">
+          {snapshot.stationsNotice}
+        </p>
+      )}
       {snapshot.switches.length > 0 && (
         <ul className="play-console-switches" aria-label="Switches">
           {snapshot.switches.map((view) => (

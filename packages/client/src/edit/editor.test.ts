@@ -145,6 +145,7 @@ import {
   type LayerRecordV2,
   type NoteRecordV2,
   NoteShardV2,
+  type StationsFileV1,
   type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
@@ -3410,6 +3411,93 @@ describe("notes", () => {
     expect(reopened).toEqual(kept);
     expect(imported).toEqual(kept);
     expect(exportedAgain).toEqual(exported);
+  }, 240_000);
+
+  it("saves a station on its laid track piece in the world's own stations file, reloads it on that same piece, never makes it a note, and reports it without moving it once that piece is gone", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, catalog } = await startEditor(
+      [LOCOMOTIVE.slice(4)],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          );
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+        bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      },
+    );
+    drawOval(editor, backend);
+    await loadCatalogItem(catalog, LOCOMOTIVE);
+    const imported = await editor.importModelFile({
+      name: "my-container-and-tank-wagons.ldr",
+      bytes: await myWagons(),
+    });
+    expect(imported).toBe(true);
+    const wagons = editor.snapshot().modelImport?.item ?? "";
+    const curve = curveFarthestFrom(editor, [{ x: 0, z: 0 }]);
+    await placer(editor, backend)(wagons, curve.x, curve.z);
+    editor.chooseItem(null);
+    const gear = container.get(RUNNING_GEAR);
+    await vi.waitFor(() => expect(gear.snapshot().models).toHaveLength(1));
+    const play = container.get(TRAIN_PLAY);
+    const annotations = container.get(ANNOTATION_SERVICE);
+
+    await play.start();
+    await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+    play.setMarkingStations(true);
+    backend.aim(0, 0);
+    expect(play.click(0, 0)).toBe(true);
+    play.setMarkingStations(false);
+    const [saved] = editor.stations();
+    if (!saved) throw new Error("no station was marked");
+    const marked = play.snapshot().stations;
+    play.stop();
+
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    const id = editor.snapshot().world?.id;
+    if (!id) throw new Error("no current world");
+    const repository = container.get(WORLD_REPOSITORY);
+    const stored = await repository.read(id);
+    expect(stored.ok && stored.value.stations?.schemaVersion).toBe(1);
+    expect(await editor.newWorld("Other")).toBe(true);
+    expect(editor.stations()).toEqual([]);
+    expect(await editor.openWorld(id)).toBe(true);
+    const reopened = editor.stations();
+    const exported = (await editor.exportWorld()).bytes;
+    const archive = await repository.readArchive(exported);
+    expect(archive.ok && archive.value.stations?.stations).toEqual([saved]);
+    expect(archive.ok && archive.value.notes).toEqual([]);
+
+    await play.start();
+    await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+    const reloaded = play.snapshot().stations;
+    play.stop();
+
+    selectAt(editor, backend, 0, 0);
+    editor.deleteSelection(0);
+    const outcomes = container.get(OUTCOMES);
+    const reported = outcomes.latest();
+    await play.start();
+    await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+    const afterDelete = play.snapshot();
+    play.stop();
+
+    expect(saved.piece.on).toBe("track");
+    expect(Number.isInteger(saved.offsetSixteenths)).toBe(true);
+    expect(reopened).toEqual([saved]);
+    expect(editor.stations()).toEqual([saved]);
+    expect(marked.map((station) => station.gone)).toEqual([false]);
+    expect(reloaded).toEqual(marked);
+    expect(annotations.records()).toEqual([]);
+    expect(reported && spokenText(reported.text)).toContain("Station 1's track piece is gone");
+    expect(afterDelete.stations.map((station) => station.gone)).toEqual([true]);
+    expect(afterDelete.stationsNotice).toContain("Station 1's track piece is gone");
   }, 240_000);
 
   it("refuses a note on a layer that isn't a notes layer or a ruler on a model the world doesn't place, and a world file whose ruler names one, changing nothing", async () => {
@@ -12046,6 +12134,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StationsFileV1 | null;
 }
 
 const WORLD_NOT_SAVED = "the world wasn't saved";
@@ -12123,10 +12212,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StationsFileV1 | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -12134,10 +12231,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StationsFileV1 | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -12146,7 +12251,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -12159,7 +12273,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
       const path = `note shard ${shardName(shard.superChunk)}`;
       decodedOrThrow(decode(NoteShardV2, shard, path), WORLD_NOT_SAVED);
     }
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -12169,6 +12283,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined) world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }

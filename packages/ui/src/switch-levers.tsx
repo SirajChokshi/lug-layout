@@ -121,8 +121,8 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
   );
 }
 
-const STATION_WIDTH_PX = 22;
-const STATION_HEIGHT_PX = 12;
+const STATION_WIDTH_PX = 24;
+const STATION_HEIGHT_PX = 24;
 
 function StationMark({
   play,
@@ -157,7 +157,7 @@ function StationMark({
         y={-LEVER_RISE_PX - STATION_HEIGHT_PX / 2}
         width={STATION_WIDTH_PX}
         height={STATION_HEIGHT_PX}
-        rx={2}
+        rx={3}
       />
       <text className="station-mark-label" y={-LEVER_RISE_PX}>
         {view.index + 1}
@@ -187,9 +187,13 @@ export function StationMarks({ play }: { readonly play: ITrainPlay }) {
   if (count === 0) return null;
   return (
     <svg className="switch-levers" ref={layerRef} role="group" aria-label="Stations">
-      {stations.map((view) => (
-        <StationMark key={view.index} play={play} view={view} />
-      ))}
+      {stations.map((view) =>
+        view.gone ? (
+          <g key={view.id} data-station-gone={view.id} visibility="hidden" />
+        ) : (
+          <StationMark key={view.id} play={play} view={view} />
+        ),
+      )}
     </svg>
   );
 }

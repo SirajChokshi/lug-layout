@@ -1,11 +1,5 @@
-import {
-  RAIL_SPOT_FLOATS,
-  rigidLift,
-  SPOT_DISTANCE,
-  SPOT_EDGE,
-  SPOT_OFFSET,
-  type NoteState,
-} from "@brr/domain";
+import { RAIL_SPOT_FLOATS, rigidLift, SPOT_DISTANCE, SPOT_EDGE, SPOT_OFFSET } from "@brr/domain";
+import type { StationRecordV1 } from "@brr/schema/world";
 import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
@@ -19,7 +13,6 @@ import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
-  ANNOTATION_SERVICE,
   EDITOR,
   EDITOR_CAMERA,
   OUTCOMES,
@@ -42,9 +35,8 @@ import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import { trainLabel, vehicleBoxes, type IRailYard } from "../trains/rail-yard.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { RailTrack } from "../trains/rail-track.ts";
+import { pieceRecord, type PieceRefs, type RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
-import type { IAnnotationService } from "../notes/annotation-service.ts";
 
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
 export type PlayMissing = "track" | "train";
@@ -78,10 +70,12 @@ export interface PlayTrainView {
   readonly zLdu: number;
 }
 
-export type PlayAutopilot = "off" | "running" | "dwelling";
+export type PlayAutopilot = "off" | "running" | "dwelling" | "turning";
 
 export interface PlayStationView {
   readonly index: number;
+  readonly id: number;
+  readonly gone: boolean;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -108,6 +102,7 @@ export interface PlaySnapshot {
   readonly switches: ReadonlyArray<PlaySwitchView>;
   readonly stations: ReadonlyArray<PlayStationView>;
   readonly markingStations: boolean;
+  readonly stationsNotice: string | null;
   readonly autopilot: PlayAutopilot;
   readonly openEnds: number;
   readonly derailAtOpenEnds: boolean;
@@ -151,7 +146,44 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
 
 const ROUTE_AUTOPILOT_RUNNING = 5;
 const ROUTE_AUTOPILOT_DWELLING = 6;
+const ROUTE_AUTOPILOT_TURNING = 8;
 const STATION_PICK_RADIUS_LDU = 40;
+const STATION_DWELL_TICKS = 180;
+const STATION_SIDE_LDU = 20;
+const STATION_WALK_EDGES = 256;
+const NO_START_EDGE = -1;
+
+function samePiece(a: StationRecordV1["piece"], b: StationRecordV1["piece"]): boolean {
+  if (a.on === "track" && b.on === "track") {
+    return (
+      a.ref === b.ref &&
+      a.heading === b.heading &&
+      a.yPlates === b.yPlates &&
+      a.position.length === b.position.length &&
+      a.position.every((value, k) => value === b.position[k])
+    );
+  }
+  if (a.on === "model" && b.on === "model") {
+    return (
+      a.ref === b.ref &&
+      a.color === b.color &&
+      a.x === b.x &&
+      a.z === b.z &&
+      a.yPlates === b.yPlates &&
+      a.rot === b.rot &&
+      a.piece === b.piece
+    );
+  }
+  return false;
+}
+
+function stationsNotice(stations: ReadonlyArray<PlayStationView>): string | null {
+  const gone = stations.filter((station) => station.gone).map((station) => station.index + 1);
+  if (gone.length === 0) return null;
+  return gone.length === 1
+    ? `Station ${gone[0]}'s track piece is gone, so no train stops there.`
+    : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
+}
 const MAX_SPEED_LDU_PER_S = 400;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
@@ -250,6 +282,7 @@ const IDLE: PlaySnapshot = {
   switches: [],
   stations: [],
   markingStations: false,
+  stationsNotice: null,
   autopilot: "off",
   openEnds: 0,
   derailAtOpenEnds: false,
@@ -270,7 +303,14 @@ export class TrainPlay implements ITrainPlay {
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
   private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
-  private readonly stationSpot = new Float64Array(RAIL_SPOT_FLOATS);
+  private followedStations: ReadonlyArray<StationRecordV1> | null = null;
+  private startHeads: number[] = [];
+  private readonly pieceRefs: PieceRefs = {
+    refOf: (refId) => this.catalog.refs()[refId] ?? "",
+    refIdOf: (ref, color) => this.catalog.resolveRef(ref, color)?.refId ?? null,
+    movedRef: (ref) =>
+      this.catalog.parts().find((part) => part.movedFrom?.includes(ref))?.id ?? ref,
+  };
   private frameWhenReady = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
@@ -292,10 +332,9 @@ export class TrainPlay implements ITrainPlay {
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
-    @inject(ANNOTATION_SERVICE) private readonly annotations: IAnnotationService,
   ) {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
-    this.annotations.subscribe(() => this.syncStations());
+    this.editor.subscribe(() => this.followStations());
   }
 
   subscribe(listener: () => void): () => void {
@@ -445,8 +484,9 @@ export class TrainPlay implements ITrainPlay {
     }
     if (session !== this.session) return false;
     this.rails = rails;
+    this.startHeads = placed.map((train) => train.head.edge);
     const stations = this.savedStations();
-    for (const station of stations) this.sendStation(station, true);
+    this.sendStations();
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
     this.rails = rails;
@@ -479,6 +519,7 @@ export class TrainPlay implements ITrainPlay {
     this.update({
       driven: 0,
       stations,
+      stationsNotice: stationsNotice(stations),
       switches: this.switchViews(rails.switchStates, null),
       openEnds: rails.graph.openEnds.length,
     });
@@ -549,39 +590,104 @@ export class TrainPlay implements ITrainPlay {
   }
 
   removeStation(index: number): void {
-    const entry = this.stationNotes()[index];
-    if (!entry) return;
-    this.annotations.remove(entry.id);
-  }
-
-  private stationNotes(): NoteState {
-    return this.annotations.notes().filter(({ note }) => note.kind === "station");
+    const saved = this.editor.stations();
+    if (!saved[index]) return;
+    this.editor.setStations(saved.filter((_, at) => at !== index));
   }
 
   private savedStations(): ReadonlyArray<PlayStationView> {
-    const y = this.rails?.railTopY ?? 0;
-    return this.stationNotes().flatMap(({ note }, index) =>
-      note.kind === "station" ? [{ index, x: note.x, y, z: note.z }] : [],
-    );
+    const rails = this.rails;
+    this.followedStations = this.editor.stations();
+    return this.followedStations.map((station, index) => {
+      const head = rails?.stationHead(station, this.pieceRefs) ?? null;
+      if (!rails || head === null) {
+        return { index, id: station.id, gone: true, x: 0, y: 0, z: 0 };
+      }
+      rails.pointAt(head.edge, head.offsetLdu, this.headPoint);
+      const x = this.headPoint[0] ?? 0;
+      const z = this.headPoint[1] ?? 0;
+      const side = station.stopSide === "left" ? 1 : station.stopSide === "right" ? -1 : 0;
+      if (side === 0) return { index, id: station.id, gone: false, x, y: rails.railTopY, z };
+      const length = rails.network.edgeLength(head.edge);
+      const ahead = Math.min(head.offsetLdu + 1, length);
+      const behind = Math.max(head.offsetLdu - 1, 0);
+      rails.pointAt(head.edge, ahead, this.headPoint);
+      const ax = this.headPoint[0] ?? x;
+      const az = this.headPoint[1] ?? z;
+      rails.pointAt(head.edge, behind, this.headPoint);
+      const dx = ax - (this.headPoint[0] ?? x);
+      const dz = az - (this.headPoint[1] ?? z);
+      const span = Math.hypot(dx, dz);
+      const nx = span > 0 ? -dz / span : 0;
+      const nz = span > 0 ? dx / span : 0;
+      return {
+        index,
+        id: station.id,
+        gone: false,
+        x: x + nx * side * STATION_SIDE_LDU,
+        y: rails.railTopY,
+        z: z + nz * side * STATION_SIDE_LDU,
+      };
+    });
+  }
+
+  private followStations(): void {
+    if (this.editor.stations() !== this.followedStations) this.syncStations();
   }
 
   private syncStations(): void {
-    for (const station of this.state.stations) this.sendStation(station, false);
     const stations = this.savedStations();
-    for (const station of stations) this.sendStation(station, true);
-    this.update({ stations });
+    this.sendStations();
+    this.update({ stations, stationsNotice: stationsNotice(stations) });
   }
 
-  private sendStation(station: PlayStationView, on: boolean): void {
+  private sendStations(): void {
     const rails = this.rails;
     if (!rails) return;
-    if (!rails.network.nearest(station.x, station.z, this.spot)) return;
-    void this.sim.command({
-      kind: "station",
-      edge: this.spot[SPOT_EDGE] ?? 0,
-      offsetLdu: this.spot[SPOT_OFFSET] ?? 0,
-      on,
+    for (const station of this.state.stations) {
+      void this.sim.command({
+        kind: "station",
+        id: station.id,
+        edge: 0,
+        offsetLdu: 0,
+        dwellTicks: STATION_DWELL_TICKS,
+        on: false,
+      });
+    }
+    const saved = this.editor.stations();
+    for (const station of saved) {
+      const head = rails.stationHead(station, this.pieceRefs);
+      if (head === null) continue;
+      void this.sim.command({
+        kind: "station",
+        id: station.id,
+        edge: head.edge,
+        offsetLdu: head.offsetLdu,
+        dwellTicks: station.dwellTicks,
+        on: true,
+      });
+    }
+    this.startHeads.forEach((edge, train) => {
+      const anchor = rails.anchorOf({ edge, offsetLdu: 0 });
+      const piece = anchor ? pieceRecord(rails.play.pieces, anchor.track, this.pieceRefs) : null;
+      const route = this.editor
+        .stationRoutes()
+        .find((candidate) => piece !== null && samePiece(candidate.train, piece));
+      void this.sim.command({ kind: "trainStops", train, stops: route ? route.stops : null });
     });
+  }
+
+  private arrivalEdge(edge: number): number {
+    const rails = this.rails;
+    const start = this.startHeads[this.state.driven] ?? NO_START_EDGE;
+    if (!rails || start === NO_START_EDGE) return edge & ~1;
+    const route = edge & ~1;
+    let at = start;
+    for (let i = 0; i < STATION_WALK_EDGES && at !== NO_START_EDGE; i++) {
+      if ((at & ~1) === route) return at;
+      at = rails.network.successor(at);
+    }
+    return edge & ~1;
   }
 
   private toggleStation(x: number, z: number): boolean {
@@ -590,26 +696,30 @@ export class TrainPlay implements ITrainPlay {
     if ((this.spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) > STATION_PICK_RADIUS_LDU) {
       return false;
     }
-    const edge = this.spot[SPOT_EDGE] ?? 0;
-    const route = edge & ~1;
-    const existing = this.state.stations.findIndex((station) => {
-      rails.network.nearest(station.x, station.z, this.stationSpot);
-      return ((this.stationSpot[SPOT_EDGE] ?? 0) & ~1) === route;
+    const picked = this.spot[SPOT_EDGE] ?? 0;
+    const route = picked & ~1;
+    const saved = this.editor.stations();
+    const existing = saved.findIndex((station) => {
+      const head = rails.stationHead(station, this.pieceRefs);
+      return head !== null && (head.edge & ~1) === route;
     });
     if (existing >= 0) {
       this.removeStation(existing);
       return true;
     }
-    rails.pointAt(edge, this.spot[SPOT_OFFSET] ?? 0, this.headPoint);
-    const layer = this.annotations.openLayer();
-    if (layer === null) return false;
-    const added = this.annotations.add({
-      kind: "station",
-      layer,
-      x: Math.round(this.headPoint[0] ?? x),
-      z: Math.round(this.headPoint[1] ?? z),
-    });
-    return added.ok;
+    const edge = this.arrivalEdge(picked);
+    const offset = this.spot[SPOT_OFFSET] ?? 0;
+    const along = edge === picked ? offset : rails.network.edgeLength(picked) - offset;
+    const anchor = rails.stationAnchor(edge, along, this.pieceRefs);
+    if (anchor === null) return false;
+    const id = saved.reduce((next, station) => Math.max(next, station.id + 1), 0);
+    const station: StationRecordV1 = {
+      id,
+      ...anchor,
+      stopSide: "both",
+      dwellTicks: STATION_DWELL_TICKS,
+    };
+    return this.editor.setStations([...saved, station]);
   }
 
   drive(signedSpeedLduPerS: number): void {
@@ -924,7 +1034,9 @@ export class TrainPlay implements ITrainPlay {
         ? "running"
         : route === ROUTE_AUTOPILOT_DWELLING
           ? "dwelling"
-          : "off";
+          : route === ROUTE_AUTOPILOT_TURNING
+            ? "turning"
+            : "off";
     this.update({
       autopilot,
       ...(released && this.state.notice === this.lockNotice ? { notice: null } : {}),

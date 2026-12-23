@@ -1,6 +1,8 @@
 export { WORLD_FILE_REASON, issuesReason, type WorldFileReasonCode } from "./file-reasons.ts";
 export {
   CREDITS_FILE,
+  STATIONS_FILE,
+  STATIONS_FORMAT,
   CatalogRef,
   Coefficient,
   Count,
@@ -122,9 +124,20 @@ export {
   type TablePairV2,
 } from "./document.ts";
 export {
+  STATIONS_SCHEMA_VERSION,
+  STATION_DIRECTIONS,
+  STATION_DWELL_TICKS_MAX,
+  STATION_STOP_SIDES,
+  StationRecordV1,
+  StationRouteV1,
+  StationsFileV1,
+  readStationsFile,
+  stationsFile,
+  type StationsRead,
+} from "./stations.ts";
+export {
   LegendEntryV2,
   LegendNoteV2,
-  StationNoteV2,
   ModelEndV2,
   NOTE_KINDS,
   NoteRecordV2,
