@@ -24,6 +24,7 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type StreetSide,
 } from "./kernel-roads.ts";
 export {
   SLOT_LIVE,
@@ -701,6 +702,7 @@ export {
   type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
+  KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
