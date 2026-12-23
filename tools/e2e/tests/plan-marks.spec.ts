@@ -88,7 +88,7 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
   ];
   await shot(page, "mils-chain-ends-continue");
 
-  expect(await editor.select({ x: 1120, z: 480 })).not.toBe("");
+  expect(await editor.selectReady({ x: 1120, z: 480 }, module.item)).toBe(module.item);
   await editor.press("ArrowRight");
   await editor.escape();
   const nudged = await editor.planRows();
