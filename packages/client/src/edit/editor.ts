@@ -9786,6 +9786,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private clickWhenPinsLoad(
+    hit: () => boolean,
+    pick: () => SelectionMember | null,
+    eventTimeMs: number,
+  ): () => void {
+    return () => this.clickWith(hit, pick, eventTimeMs);
+  }
+
   private clickWith(
     hit: () => boolean,
     pick: () => SelectionMember | null,
@@ -9836,7 +9844,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const pins = this.dropPins(gesture, placement);
       if (pins.waiting) {
-        this.pinDrop = () => this.clickWith(hit, pick, eventTimeMs);
+        this.pinDrop = this.clickWhenPinsLoad(hit, pick, eventTimeMs);
         return;
       }
       this.pinDrop = null;
@@ -13500,7 +13508,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pins =
       placement && !this.state.readOnly ? this.dropPins(gesture, placement) : NO_PIN_OFFERS;
     if (pins.waiting) {
-      this.pinDrop = () => this.selectDragEnd(ndcX, ndcY, eventTimeMs);
+      this.pinDrop = this.dragEndWhenPinsLoad(ndcX, ndcY, eventTimeMs);
       return;
     }
     this.pinDrop = null;
@@ -13520,6 +13528,10 @@ export class Editor implements IEditor, IEditedWorld {
       NO_LEFT_OUT,
       gesture.frameModel,
     );
+  }
+
+  private dragEndWhenPinsLoad(ndcX: number, ndcY: number, eventTimeMs: number): () => void {
+    return () => this.selectDragEnd(ndcX, ndcY, eventTimeMs);
   }
 
   cancelGesture(): void {
