@@ -3126,10 +3126,71 @@ footer a {
   font-weight: var(--weight-strong);
 }
 
-.play-throttle {
+.play-console {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  pointer-events: auto;
+}
+
+.play-console-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.play-console-train {
+  max-width: calc(var(--control-min-size) * 8);
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-console .play-speedometer {
+  align-items: center;
+  min-width: calc(var(--control-min-size) * 6);
+  column-gap: var(--space-2);
+}
+
+.play-console .play-derailed,
+.play-console .play-end-of-line,
+.play-console .play-error {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+}
+
+.play-throttle {
+  display: flex;
+  flex: 1 1 calc(var(--control-min-size) * 7);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.play-throttle button {
+  flex: none;
+  width: var(--control-min-size);
+  padding: 0;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+}
+
+.play-throttle-track {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: calc(var(--control-min-size) * 3);
+  min-height: var(--control-min-size);
+}
+
+.play-throttle-track input {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
 }
 
 .play-primary {
@@ -3174,9 +3235,62 @@ footer a {
   gap: var(--space-2);
 }
 
+.play-drive button {
+  white-space: nowrap;
+}
+
+.play-drive button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
 .play-stop:not(:disabled) {
   border-color: var(--status-danger);
   color: var(--status-danger);
+}
+
+.play-console-switches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  max-height: calc(var(--control-min-size) * 2 + var(--space-2) * 2);
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-chrome);
+  list-style: none;
+}
+
+.play-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.play-switch-number {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(var(--control-min-size) * 0.75);
+  height: calc(var(--control-min-size) * 0.75);
+  border-radius: 50%;
+  background: var(--surface-sunken);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-strong);
+}
+
+.play-switch[aria-pressed="true"] {
+  border-color: var(--status-warn);
+  color: var(--status-warn);
+  font-weight: var(--weight-strong);
+}
+
+.play-switch[data-locked="true"] {
+  border-style: dashed;
+  border-color: var(--status-danger);
 }
 
 .play-derailed {
