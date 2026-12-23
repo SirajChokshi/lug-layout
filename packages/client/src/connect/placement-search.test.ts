@@ -65,6 +65,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
 import { connectorKind, mateCounts } from "../edit/placement-hover-view.ts";
@@ -174,6 +175,7 @@ function freshLayoutKernel(): LayoutKernel {
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   const layoutKernel = freshLayoutKernel();
   container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
   container.get(REST_FACES).useKernel(layoutKernel);
