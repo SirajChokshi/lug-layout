@@ -29,14 +29,14 @@ function TrackKinds({ needed }: { readonly needed: TrackNeeded }) {
           {trackNeededText(needed)}
         </span>
       </h3>
-      <dl className="shopping-track-kinds">
+      <ul className="shopping-track-kinds">
         {needed.kinds.map(({ kind, quantity }) => (
-          <div key={kind} data-track-kind={kind}>
-            <dt>{TRACK_KIND_LABEL[kind]}</dt>
-            <dd>{integer.format(quantity)}</dd>
-          </div>
+          <li key={kind} data-track-kind={kind}>
+            <span className="shopping-track-kind">{TRACK_KIND_LABEL[kind]}</span>
+            <span className="shopping-quantity">{integer.format(quantity)}</span>
+          </li>
         ))}
-      </dl>
+      </ul>
       {needed.unknown > 0 && (
         <p className="shopping-track-unknown" data-track-unknown={needed.unknown}>
           {integer.format(needed.unknown)} track {needed.unknown === 1 ? "part" : "parts"} of

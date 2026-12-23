@@ -3131,7 +3131,8 @@ footer a {
   color: var(--text-muted);
 }
 
-.bom .shopping-group ul {
+.bom .shopping-group ul,
+.bom .shopping-track-kinds {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3164,20 +3165,14 @@ footer a {
   font-size: var(--text-small);
 }
 
-.bom .shopping-track-kinds > div {
+.bom .shopping-track-kinds > li {
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
-.bom .shopping-track-kinds dt {
+.bom .shopping-track-kind {
   color: var(--text-secondary);
-}
-
-.bom .shopping-track-kinds dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-strong);
 }
 
 .shopping-line {
