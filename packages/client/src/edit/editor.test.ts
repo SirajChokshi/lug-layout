@@ -22130,6 +22130,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
   const besideTheCopy = await sweep(560, -2 * STUD_LDU);
   const beyondItsHoles = 1_600;
   await sweep(beyondItsHoles, 0);
+  await pinImportsSettled(editor);
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
