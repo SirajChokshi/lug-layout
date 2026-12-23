@@ -205,7 +205,11 @@ import { studMarks, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { SnapEnd, SnapWorld } from "../connect/connector-snap.ts";
 import type { HeldTrackPose, HeldTrackTurn } from "../connect/held-track-turn.ts";
-import type { FramedTrackPiece, TrackPartCount } from "../connect/model-track-ends.ts";
+import type {
+  FramedTrackPiece,
+  ModelTrackEnds,
+  TrackPartCount,
+} from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
 import { planSketch } from "./plan-sketch.ts";
 import {
@@ -536,10 +540,23 @@ interface ScoredInsertion {
   readonly hangs: number;
   readonly centreX: number;
   readonly centreZ: number;
+  readonly lineX: number;
+  readonly lineZ: number;
+  readonly acrossX: number;
+  readonly acrossZ: number;
+  readonly bypass: boolean;
 }
 
 function meetsAnotherTrack({ otherRuns, offJointStuds }: TrackInsertion): boolean {
   return otherRuns > 0 || offJointStuds !== null;
+}
+
+function bypassFaces(
+  { bypass, lineX, lineZ, acrossX, acrossZ }: ScoredInsertion,
+  xLdu: number,
+  zLdu: number,
+): boolean {
+  return bypass && (xLdu - lineX) * acrossX + (zLdu - lineZ) * acrossZ > 0;
 }
 
 function joinsAnotherRun({ insertion, blocked }: ScoredInsertion): boolean {
@@ -1799,6 +1816,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
+  private readonly importedArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
@@ -5709,6 +5727,31 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
+  arrangementOfModel(track: ModelTrackEnds): TrackArrangement | null {
+    const known = this.importedArrangements.get(track);
+    if (known !== undefined) return known;
+    const pieces = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
+    const ends = track.modelPieces.flatMap((piece) => piece.ends);
+    const open = ends.filter((end) => !ends.some((other) => posesJoin16(end, other)));
+    const whole =
+      pieces.length > 0 &&
+      open.length > 0 &&
+      track.modelPieces.length === pieces.length &&
+      track.unidentified.length === 0 &&
+      pieces.every((piece) => this.byCatalogIndex.has(piece.catalogIndex));
+    const made = whole
+      ? {
+          pieces: pieces.map((piece) => ({
+            piece: piece.catalogIndex,
+            placement: piece.placement,
+          })),
+          ends: open,
+        }
+      : null;
+    this.importedArrangements.set(track, made);
+    return made;
+  }
+
   blueprint(
     blueprint: TrackBlueprint,
     size: number,
@@ -6157,8 +6200,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
     for (let k = 0; k < count; k++) {
       const through = this.nearPieces[k] ?? 0;
-      const between = this.insertionsThrough(arrangement, through).filter(({ insertion }) =>
-        meetsAnotherTrack(insertion),
+      const between = this.insertionsThrough(arrangement, through).filter(
+        (scored) => meetsAnotherTrack(scored.insertion) || bypassFaces(scored, xLdu, zLdu),
       );
       if (between.length > 0) return between;
     }
@@ -6229,12 +6272,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     ).map((insertion): ScoredInsertion => {
       const { placement, yPlates, replaces } = insertion;
       const centre = this.arrangementCentre(arrangement, placement);
+      const at = poseLdu(insertion.line);
+      const heading = normalizeHeading16(insertion.line.heading);
       return {
         insertion,
         blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
         hangs: this.hangingPieces(arrangement, placement, yPlates),
         centreX: centre.x,
         centreZ: centre.z,
+        lineX: at.x,
+        lineZ: at.z,
+        acrossX: insertion.bypass * -(HEADING_SIN[heading] ?? 0),
+        acrossZ: insertion.bypass * (HEADING_COS[heading] ?? 0),
+        bypass: insertion.bypass !== 0,
       };
     });
     this.scoredThrough.set(through, scored);
