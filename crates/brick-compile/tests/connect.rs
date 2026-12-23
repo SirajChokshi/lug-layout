@@ -2362,8 +2362,7 @@ fn an_included_clear_scoped_to_an_id_flags_only_faces_with_that_id() {
 }
 
 #[test]
-fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_a_genderless_sphere_pair_stays_unread()
-{
+fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_read_directed() {
     let library = pinned("ldraw");
     let custom = "0 My Hitch\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 joint8ball.dat\n1 16 0 0 -40 1 0 0 0 1 0 0 0 1 joint8socket3.dat\n";
     let mirror = pinned_mirror();
@@ -2400,17 +2399,23 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_a_genderless_sphere
     )]);
     let extraction = ShadowSnaps::new(&pinned("ldraw"), &shadow).snaps("parts/part.dat");
     let records = PartRecords::of(&extraction);
-    assert_eq!(
-        records.connectivity.unreadable,
-        vec![Unreadable::Generic; 3]
-    );
-    assert_eq!(records.connectivity.faces.len(), 1);
-    assert_eq!(records.connectivity.faces[0].origin, [0.0, -4.0, 22.0]);
-    assert_eq!(records.connectivity.faces[0].sections[0].code, SPHERE);
+    assert!(records.connectivity.unreadable.is_empty());
+    assert_eq!(records.connectivity.faces.len(), 4);
+    let directed: Vec<bool> = records
+        .connectivity
+        .faces
+        .iter()
+        .map(|face| face.caps & brick_connect::CAP_DIRECTED != 0)
+        .collect();
+    assert_eq!(directed.iter().filter(|&&d| d).count(), 3);
+    assert!(records
+        .connectivity
+        .faces
+        .iter()
+        .any(|face| face.origin == [0.0, -4.0, 22.0] && face.caps == 0));
 }
 
-#[test]
-fn grouped_cv_joint_and_figure_ankle_spheres_read_as_ball_joints_and_couplers_stay_unread() {
+fn mirror_library() -> MemoryLibrary {
     let mirror = pinned_mirror();
     let mut files = HashMap::new();
     let mut stack = vec![mirror.clone()];
@@ -2433,7 +2438,10 @@ fn grouped_cv_joint_and_figure_ankle_spheres_read_as_ball_joints_and_couplers_st
             );
         }
     }
-    let library = MemoryLibrary(files);
+    MemoryLibrary(files)
+}
+
+fn full_shadow(parts: &[&str]) -> MemoryLibrary {
     let shadow_root = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache"))
         .expect("pinned inputs are restored")
         .filter_map(Result::ok)
@@ -2445,81 +2453,203 @@ fn grouped_cv_joint_and_figure_ankle_spheres_read_as_ball_joints_and_couplers_st
         })
         .expect("the LDCad shadow library is restored");
     let mut shadow_files = pinned("ldcad-shadow-bundle").0;
-    for part in [
-        "parts/32494.dat",
-        "parts/92906.dat",
-        "parts/2706.dat",
-        "parts/2704.dat",
-        "parts/50921.dat",
-        "p/duplopin.dat",
-        "p/duplohol.dat",
-        "parts/53551.dat",
-        "parts/u9103.dat",
-    ] {
+    for part in parts {
         let text = fs::read_to_string(shadow_root.join(part)).expect("shadow snap");
-        shadow_files.insert(part.to_string(), text);
+        shadow_files.insert((*part).to_string(), text);
     }
-    let shadow = MemoryLibrary(shadow_files);
-    let groups = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/asset-pipeline/shadow-patches/ball-groups.dat"),
-    )
-    .expect("ball groups");
-    let patches = memory(&[(brick_extract::grouped_balls::BALL_GROUPS_FILE, &groups)]);
-    let verified = HashSet::new();
+    MemoryLibrary(shadow_files)
+}
+
+const GROUPED_SPHERE_PARTS: [&str; 11] = [
+    "parts/32494.dat",
+    "parts/92906.dat",
+    "parts/2706.dat",
+    "parts/2704.dat",
+    "parts/50921.dat",
+    "p/duplopin.dat",
+    "p/duplohol.dat",
+    "parts/53551.dat",
+    "parts/u9103.dat",
+    "parts/s/u9102s01.dat",
+    "parts/77590.dat",
+];
+
+fn sphere_faces_of(extraction: &brick_extract::Extraction) -> Vec<MatingFace> {
+    extraction
+        .connectors
+        .iter()
+        .filter_map(|connector| mating_faces(connector).ok())
+        .flatten()
+        .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
+        .collect()
+}
+
+fn meet(a: &MatingFace, b: &MatingFace, turned: bool) -> bool {
+    use brick_connect::{engaged_offset, FacePose, PosedFace, SnapShape};
+    let (sa, sb) = (
+        SnapShape::of_face(a).expect("shape"),
+        SnapShape::of_face(b).expect("shape"),
+    );
+    let pose = |direction: u8| FacePose {
+        sixteenths: [0, 0, 0],
+        direction,
+    };
+    let da = a.direction.expect("lattice axis");
+    let db = b.direction.expect("lattice axis");
+    let db = if turned { db ^ 1 } else { db };
+    engaged_offset(
+        PosedFace {
+            gender: a.gender,
+            pose: pose(da),
+            shape: &sa,
+        },
+        PosedFace {
+            gender: b.gender,
+            pose: pose(db),
+            shape: &sb,
+        },
+    ) == Some(0)
+}
+
+#[test]
+fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate() {
+    let library = mirror_library();
+    let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
     let mut extractor = ConnectorExtractor::new(
-        ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
-            files: &patches,
-            verified: &verified,
-        }),
+        ShadowSnaps::new(&library, &shadow),
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
         InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
             .expect("the probe measures"),
     );
-    let mut balls = |path: &str| {
-        let extraction = extractor.extract(path);
-        let mut found: Vec<(Gender, [f64; 3], f64, Option<String>)> = extraction
-            .connectors
-            .iter()
-            .filter_map(|connector| mating_faces(connector).ok())
-            .flatten()
-            .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
-            .map(|face| (face.gender, face.origin, face.sections[0].size, face.group))
-            .collect();
-        found.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("finite"));
+    let mut faces = |path: &str| sphere_faces_of(&extractor.extract(path));
+    let directed = |face: &MatingFace| face.caps & brick_connect::CAP_DIRECTED != 0;
+    let pick = |found: &[MatingFace], gender: Gender| {
         found
+            .iter()
+            .find(|face| face.gender == gender && face.group.is_some())
+            .cloned()
+            .expect("a sphere face")
     };
-    let group = |name: &str| Some(name.to_string());
-    assert_eq!(
-        balls("parts/32494.dat"),
-        vec![(Gender::Male, [0.0, 0.0, 0.0], 6.0, group("nudge1"))]
-    );
-    assert_eq!(
-        balls("parts/92906.dat"),
-        vec![(Gender::Female, [0.0, 0.0, 0.0], 6.0, group("nudge1"))]
-    );
-    assert_eq!(
-        balls("parts/2706.dat"),
-        vec![(Gender::Male, [0.0, 0.0, 0.0], 5.0, group("techFigFoot"))]
-    );
-    assert_eq!(
-        balls("parts/2704.dat"),
-        vec![(Gender::Female, [0.0, -40.0, 0.0], 5.0, group("techFigFoot"))]
-    );
-    assert_eq!(
-        balls("parts/50921.dat"),
-        vec![(Gender::Male, [0.0, 0.0, -60.0], 12.7, group("techBallJnt"))]
-    );
-    for unread in [
-        "p/duplopin.dat",
-        "p/duplohol.dat",
-        "parts/53551.dat",
-        "parts/u9103.dat",
-    ] {
-        assert_eq!(balls(unread), vec![], "{unread}");
+
+    let cv_male = pick(&faces("parts/32494.dat"), Gender::Male);
+    let cv_female = pick(&faces("parts/92906.dat"), Gender::Female);
+    let ankle_male = pick(&faces("parts/2706.dat"), Gender::Male);
+    let ankle_female = pick(&faces("parts/2704.dat"), Gender::Female);
+    let arm = pick(&faces("parts/50921.dat"), Gender::Male);
+    for ball in [&cv_male, &cv_female, &ankle_male, &ankle_female, &arm] {
+        assert!(!directed(ball), "{:?}", ball.group);
     }
+    assert!(meet(&cv_male, &cv_female, false));
+    assert!(meet(&cv_male, &cv_female, true));
+    assert!(meet(&ankle_male, &ankle_female, true));
+    assert!(!meet(&cv_male, &ankle_female, false));
+
+    let coupler_male = pick(&faces("p/duplopin.dat"), Gender::Male);
+    let coupler_female = pick(&faces("p/duplohol.dat"), Gender::Female);
+    let hips = pick(&faces("parts/u9103.dat"), Gender::Male);
+    let torso = pick(&faces("parts/s/u9102s01.dat"), Gender::Female);
+    let link = faces("parts/53551.dat");
+    let (link_male, link_female) = (pick(&link, Gender::Male), pick(&link, Gender::Female));
+    let nudge = pick(&faces("parts/77590.dat"), Gender::Male);
+    assert_eq!(nudge.group.as_deref(), Some("nudge2"));
+    for snap in [
+        &coupler_male,
+        &coupler_female,
+        &hips,
+        &torso,
+        &link_male,
+        &link_female,
+    ] {
+        assert!(directed(snap), "{:?}", snap.group);
+    }
+    for (male, female) in [
+        (&coupler_male, &coupler_female),
+        (&hips, &torso),
+        (&link_male, &link_female),
+    ] {
+        assert!(meet(male, female, false), "{:?}", male.group);
+        assert!(!meet(male, female, true), "{:?}", male.group);
+    }
+    assert_eq!(link_male.group.as_deref(), Some("bionicleChain"));
+    assert!(link_male.caps & brick_connect::CAP_GROUP_ONLY != 0);
+}
+
+#[test]
+fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
+    let library = mirror_library();
+    let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the probe measures"),
+    );
+    let model =
+        "0 my-grouped-joints.ldr, a user's own model joining a CV joint and a figure ankle\n\
+                 1 0 0 0 0 1 0 0 0 1 0 0 0 1 32494.dat\n\
+                 1 0 0 0 0 1 0 0 0 1 0 0 0 1 92906.dat\n\
+                 1 4 80 0 0 1 0 0 0 1 0 0 0 1 2706.dat\n\
+                 1 4 80 -40 0 1 0 0 0 1 0 0 0 1 2704.dat\n";
+    let mut placed: Vec<(Vec<MatingFace>, [f64; 3])> = Vec::new();
+    for line in model.lines().filter(|line| line.starts_with("1 ")) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = [2, 3, 4].map(|k| words[k].parse::<f64>().expect("position"));
+        let faces = sphere_faces_of(&extractor.extract(&format!("parts/{}", words[14])));
+        placed.push((faces, [at[0], 0.0 - at[1], 0.0 - at[2]]));
+    }
+    let world = |index: usize| {
+        let (faces, at) = &placed[index];
+        let face = faces
+            .iter()
+            .find(|face| face.group.is_some())
+            .cloned()
+            .expect("a grouped ball");
+        let origin = [0, 1, 2].map(|k| face.origin[k] + at[k]);
+        (face, origin)
+    };
+    for (male, female) in [(0, 1), (2, 3)] {
+        let (a, from) = world(male);
+        let (b, to) = world(female);
+        assert_eq!(from, to);
+        assert!(meet(&a, &b, false));
+    }
+}
+
+#[test]
+fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() {
+    let library = mirror_library();
+    let ball = "0 My Ball\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=M] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
+    let socket = "0 My Socket\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=F] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
+    let library = with_parts(
+        library,
+        &[
+            ("parts/my-ball.dat", ball.to_string()),
+            ("parts/my-socket.dat", socket.to_string()),
+        ],
+    );
+    let shadow = memory(&[]);
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(
+            &library,
+            shadow_vocabulary(&pinned("ldcad-shadow-bundle")),
+            "p/stud.dat",
+        )
+        .expect("the probe measures"),
+    );
+    let male = sphere_faces_of(&extractor.extract("parts/my-ball.dat"));
+    let female = sphere_faces_of(&extractor.extract("parts/my-socket.dat"));
+    assert_eq!(male.len(), 1);
+    assert_eq!(female.len(), 1);
+    assert_eq!(male[0].caps & brick_connect::CAP_DIRECTED, 0);
+    assert!(meet(&male[0], &female[0], true));
 }
 
 #[test]
@@ -2560,7 +2690,7 @@ fn a_group_matched_disc_generic_reads_as_one_contact_face_per_gender() {
     for unreadable in [
         FACE_PAIR_AT_PLUS_Z.replace("[group=token] ", ""),
         FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "cyl 15 4"),
-        FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "sph 15"),
+        FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "cube 15"),
     ] {
         let shadow = memory(&[("parts/casing.dat", &unreadable)]);
         for connector in ShadowSnaps::new(&library, &shadow)

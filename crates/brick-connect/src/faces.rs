@@ -9,6 +9,8 @@ use crate::model::{
 
 pub const CAP_ROOT: u8 = constants::cap::ROOT;
 pub const CAP_FAR: u8 = constants::cap::FAR;
+pub const CAP_DIRECTED: u8 = 4;
+pub const CAP_GROUP_ONLY: u8 = 8;
 
 pub const ROUND: u8 = constants::section::ROUND;
 pub const AXLE: u8 = constants::section::AXLE;
@@ -198,11 +200,13 @@ fn contact_faces(connector: &Connector, gender: Gender, radius: f64) -> Vec<Mati
         .collect()
 }
 
-pub fn ball_direction(sections: &[FaceSection], gender: Gender) -> Option<u8> {
-    matches!(sections, [only] if only.code == SPHERE).then_some(match gender {
-        Gender::Male => 0,
-        Gender::Female => 1,
-    })
+pub fn ball_direction(sections: &[FaceSection], caps: u8, gender: Gender) -> Option<u8> {
+    (matches!(sections, [only] if only.code == SPHERE) && caps & CAP_DIRECTED == 0).then_some(
+        match gender {
+            Gender::Male => 0,
+            Gender::Female => 1,
+        },
+    )
 }
 
 pub fn is_ball(connector: &Connector) -> bool {
@@ -217,8 +221,47 @@ pub fn is_ball(connector: &Connector) -> bool {
     )
 }
 
+pub fn is_directed_sphere(connector: &Connector) -> bool {
+    matches!(
+        connector.shape,
+        Shape::Generic {
+            bounding: Bounding::Sphere { .. },
+            free_placement: false,
+            ..
+        } if connector.group.is_some()
+    )
+}
+
+fn directed_axis(connector: &Connector, gender: Gender) -> Vec3 {
+    let up = column(&connector.placement, 1);
+    let length = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    let unit = if length > 0.0 {
+        up.map(|c| c / length + 0.0)
+    } else {
+        BALL_AXIS
+    };
+    match gender {
+        Gender::Male => unit,
+        Gender::Female => reversed(unit),
+    }
+}
+
 fn sphere_faces(connector: &Connector, gender: Gender, radius: f64) -> Vec<MatingFace> {
-    let axis = BALL_AXIS;
+    let directed = is_directed_sphere(connector);
+    let group_only = matches!(
+        connector.shape,
+        Shape::Generic {
+            matching: Some(GenericMatch::Group),
+            ..
+        }
+    );
+    let axis = if directed {
+        directed_axis(connector, gender)
+    } else {
+        BALL_AXIS
+    };
+    let caps =
+        if directed { CAP_DIRECTED } else { 0 } | if group_only { CAP_GROUP_ONLY } else { 0 };
     connector
         .grid
         .map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets())
@@ -238,7 +281,7 @@ fn sphere_faces(connector: &Connector, gender: Gender, radius: f64) -> Vec<Matin
                 size: radius,
                 length: 0.0,
             }],
-            caps: 0,
+            caps,
             slide: false,
             piece: connector.piece(),
         })
@@ -308,7 +351,7 @@ pub fn mating_faces(connector: &Connector) -> Result<Vec<MatingFace>, Unreadable
             gender,
             bounding: Bounding::Sphere { radius },
             ..
-        } if is_ball(connector) && *radius > 0.0 => {
+        } if (is_ball(connector) || is_directed_sphere(connector)) && *radius > 0.0 => {
             return Ok(sphere_faces(connector, *gender, *radius))
         }
         Shape::Generic { .. } => return Err(Unreadable::Generic),

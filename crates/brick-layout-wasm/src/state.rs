@@ -1333,8 +1333,8 @@ pub(crate) mod tests {
         let refused = |code: StagingError| (FACES_REFUSED, code.code(), 0);
         for (what, edit, expected) in [
             (
-                "caps past root and far",
-                Edit::Word(second_shape, 4),
+                "caps past the known bits",
+                Edit::Word(second_shape, 16),
                 refused(StagingError::Caps { shape: 1 }),
             ),
             (

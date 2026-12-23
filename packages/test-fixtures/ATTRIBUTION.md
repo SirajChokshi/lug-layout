@@ -2443,6 +2443,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/mils/my-track-module-fixed.ldr` | `` | Siraj Chokshi | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/my-viaduct-module.ldr` | `` | lug-layout screening | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-ball.mpd` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-grouped-socket.mpd` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-angled-ball-hitch.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-ball-trailer.ldr` | `` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-own-ball-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |

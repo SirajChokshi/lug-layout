@@ -647,13 +647,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             })
     }
 
-    pub fn promote_grouped_balls(
-        &self,
-        path: &str,
-        groups: &super::grouped_balls::BallGroups,
-        connectors: &mut [Connector],
-    ) {
-        super::grouped_balls::promote(self.library, path, groups, connectors);
+    pub fn promote_grouped_balls(&self, path: &str, connectors: &mut [Connector]) {
+        super::grouped_balls::promote(self.library, path, connectors);
     }
 
     pub fn openness(&mut self, path: &str, candidate: &Connector) -> Openness {

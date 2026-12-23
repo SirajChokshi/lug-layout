@@ -270,10 +270,9 @@
         "shadow:parts/3001.dat"
       ],
       "files": [
-        {"bytes":[681,244],"path":"shadow-patch:ball-groups.dat"},
-        {"bytes":[925,234],"path":"shadow:p/stud.dat"},
-        {"bytes":[1159,483],"path":"shadow:p/stud4.dat"},
-        {"bytes":[1642,324],"path":"shadow:parts/s/3001s01.dat"}
+        {"bytes":[681,234],"path":"shadow:p/stud.dat"},
+        {"bytes":[915,483],"path":"shadow:p/stud4.dat"},
+        {"bytes":[1398,324],"path":"shadow:parts/s/3001s01.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -976,11 +975,6 @@
           ]
         },
         "shadowPatchManifest": {
-          "ballGroups": [
-            {"declaredFree":false,"group":"nudge1","radius":6.0},
-            {"declaredFree":true,"group":"techBallJnt","radius":12.7},
-            {"declaredFree":false,"group":"techFigFoot","radius":5.0}
-          ],
           "ldraw": {
             "archive": "ldraw-parts.tar.gz",
             "commit": "c70360d1c588be894997b2168c61909bc8058c4d",

@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use brick_extract::grouped_balls::BallGroups;
 use brick_extract::{
     record_json, verified_patch_paths, ConnectorExtractor, InferredFeatures, PartRecords,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
@@ -35,7 +34,6 @@ pub struct ConnectorInference<'r> {
     vocabulary: SectionVocabulary,
     cavity_probe: &'r str,
     verified_patches: Option<HashSet<String>>,
-    ball_groups: BallGroups,
 }
 
 fn published(part: &str, license: &str, record: &TierRecord) -> Option<Value> {
@@ -53,11 +51,6 @@ impl<'r> ConnectorInference<'r> {
                 .shadow_patch_manifest
                 .as_ref()
                 .map(verified_patch_paths),
-            ball_groups: inputs
-                .shadow_patch_manifest
-                .as_ref()
-                .map(BallGroups::from_json)
-                .unwrap_or_default(),
         })
     }
 
@@ -94,8 +87,7 @@ impl<'r> ConnectorInference<'r> {
             }),
             PrimitiveConnectors::new(library, PrimitiveTable::from_json(primitives)?),
             InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?,
-        )
-        .with_ball_groups(self.ball_groups.clone());
+        );
         let records = PartRecords::of(&extractor.extract(path));
         Ok(InferredRecords {
             connectivity: published(reference, CONNECTIVITY_LICENSE, &records.connectivity),

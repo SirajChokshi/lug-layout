@@ -219,8 +219,8 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
         (spanned.partner_shape, own)
     };
     let offset = f64::from(spanned.offset);
-    let ball = shapes.get(male as usize).is_some_and(SnapShape::ball)
-        && shapes.get(female as usize).is_some_and(SnapShape::ball);
+    let ball = shapes.get(male as usize).is_some_and(SnapShape::sphere)
+        && shapes.get(female as usize).is_some_and(SnapShape::sphere);
     let widest = shapes
         .get(male as usize)
         .map_or(0.0, SnapShape::widest_male)

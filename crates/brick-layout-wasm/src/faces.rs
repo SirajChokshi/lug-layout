@@ -6,7 +6,7 @@ pub const SHAPE_WORDS: usize = 4;
 pub const SECTION_FLOATS: usize = 2;
 pub const FACE_WORDS: usize = 7;
 const LAST_SECTION_CODE: u32 = brick_connect::SPHERE as u32;
-const LAST_CAPS: u32 = 3;
+const LAST_CAPS: u32 = 15;
 const TWIN_ROLE_PRESENT: u32 = 2;
 const TWIN_ROLE_SHIFT: u32 = 8;
 

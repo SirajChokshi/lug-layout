@@ -87,3 +87,64 @@ test("a user's own ball arm and socket arm, drawn from LDraw's joint-8 primitive
   const placed = (await editor.poses()).find((pose) => pose.item === socket.item);
   expect(placed).toMatchObject({ x: seat.x, z: seat.z, yPlates: 0 });
 });
+
+async function aimAtBall(page: Page, editor: EditorPage, near: LatticePoint) {
+  for (let dx = -AIM_REACH * 3; dx <= AIM_REACH * 3; dx += AIM_STEP) {
+    for (let dz = -AIM_REACH * 3; dz <= AIM_REACH * 3; dz += AIM_STEP) {
+      const at = await editor.screenOf({ x: near.x + dx, z: near.z + dz });
+      await page.mouse.move(at.sx, at.sy);
+      await page.waitForTimeout(120);
+      const hover = await editor.hoverPlacement();
+      if (hover?.accepted && ballJoints(hover) > 0) return { at, hover };
+    }
+  }
+  throw new Error(`the held model never joined the ball near ${near.x}, ${near.z}`);
+}
+
+test("a user's own grouped socket seats on the user's own grouped ball", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  await editor.placeAt(BASEPLATE, ORIGIN);
+  await editor.escape();
+  const spindle = await editor.importModel(`${USER_FILES}my-grouped-ball.mpd`);
+  expect(spindle.status, spindle.text).toBe("placeable");
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  const seat = await seatOn(editor, spindle.item);
+  const socket = await editor.importModel(`${USER_FILES}my-grouped-socket.mpd`);
+  expect(socket.status, socket.text).toBe("placeable");
+
+  const { at, hover } = await aimAtBall(page, editor, seat);
+  expect({ accepted: hover.accepted, balls: ballJoints(hover) }).toEqual({
+    accepted: true,
+    balls: 1,
+  });
+  await page.mouse.click(at.sx, at.sy);
+  await editor.escape();
+  const placed = (await editor.poses()).find((pose) => pose.item === socket.item);
+  expect(placed).toMatchObject({ x: hover.pose.x, z: hover.pose.z });
+});
+
+test("a trailer tongue turned a quarter turn still seats on its ball joint", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  await editor.placeAt(BASEPLATE, ORIGIN);
+  await editor.escape();
+  const hitch = await editor.importModel(`${USER_FILES}my-grouped-ball.mpd`);
+  expect(hitch.status, hitch.text).toBe("placeable");
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  const seat = await seatOn(editor, hitch.item);
+  const trailer = await editor.importModel(`${USER_FILES}my-grouped-socket.mpd`);
+  expect(trailer.status, trailer.text).toBe("placeable");
+  await editor.turnGhostTo(1);
+
+  const { hover } = await aimAtBall(page, editor, seat);
+  expect({ accepted: hover.accepted, balls: ballJoints(hover), rot: hover.pose.rot }).toEqual({
+    accepted: true,
+    balls: 1,
+    rot: 1,
+  });
+});

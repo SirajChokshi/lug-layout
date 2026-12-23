@@ -14,6 +14,7 @@ use super::{
 use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
+const INLINE_SNAP: &str = "0 !LDCAD ";
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -95,31 +96,6 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
     pub fn patched(mut self, patches: ShadowPatches<'a, S>) -> Self {
         self.patches = Some(patches);
         self
-    }
-
-    pub fn ball_groups(&self) -> super::grouped_balls::BallGroups {
-        let mut groups = super::grouped_balls::BallGroups::default();
-        let text = self
-            .patches
-            .as_ref()
-            .and_then(|patches| patches.files.source(super::grouped_balls::BALL_GROUPS_FILE));
-        for line in text.into_iter().flat_map(str::lines) {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            match words.as_slice() {
-                ["0", "!BRR", "BALL_GROUP", group, radius] => {
-                    if let Ok(radius) = radius.parse::<f64>() {
-                        groups.insert((*group).to_string(), radius, false);
-                    }
-                }
-                ["0", "!BRR", "BALL_GROUP", group, radius, "declaredFree"] => {
-                    if let Ok(radius) = radius.parse::<f64>() {
-                        groups.insert((*group).to_string(), radius, true);
-                    }
-                }
-                _ => {}
-            }
-        }
-        groups
     }
 
     pub fn snaps(&mut self, path: &str) -> Extraction {
@@ -321,6 +297,15 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
+        if let Some(text) = self.library.source(path) {
+            if text.contains(INLINE_SNAP) {
+                let inline = Tier {
+                    source: Source::Shadow,
+                    status: Status::Unverified,
+                };
+                self.read_tier(path, text, inline, depth, &mut out);
+            }
+        }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);
         }

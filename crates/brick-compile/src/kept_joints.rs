@@ -643,11 +643,12 @@ fn nearest_moves(
 
 impl PartFace {
     pub(crate) fn paired_direction(&self) -> u8 {
-        brick_connect::ball_direction(&self.sections, self.gender).unwrap_or(self.direction)
+        brick_connect::ball_direction(&self.sections, self.caps, self.gender)
+            .unwrap_or(self.direction)
     }
 
     pub(crate) fn turned_direction(&self, pose: &brick_math::affine::Affine) -> Option<u8> {
-        if let Some(ball) = brick_connect::ball_direction(&self.sections, self.gender) {
+        if let Some(ball) = brick_connect::ball_direction(&self.sections, self.caps, self.gender) {
             return Some(ball);
         }
         let axis = usize::from(self.direction / 2);

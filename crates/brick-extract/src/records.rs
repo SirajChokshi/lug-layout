@@ -96,6 +96,7 @@ pub(super) type ExactSlot = (u8, bool, [i32; 3], u8);
 
 pub(super) fn sphere(face: &MatingFace) -> bool {
     face.sections.iter().any(|section| section.code == SPHERE)
+        && face.caps & brick_connect::CAP_DIRECTED == 0
 }
 
 pub(super) fn exact_slot(face: &MatingFace) -> Option<ExactSlot> {

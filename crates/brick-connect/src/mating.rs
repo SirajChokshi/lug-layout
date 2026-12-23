@@ -152,8 +152,16 @@ impl SnapShape {
         self.length
     }
 
-    pub fn ball(&self) -> bool {
+    pub fn sphere(&self) -> bool {
         matches!(self.sections.as_slice(), [only] if only.code == SPHERE)
+    }
+
+    pub fn ball(&self) -> bool {
+        self.sphere() && self.caps & crate::faces::CAP_DIRECTED == 0
+    }
+
+    pub fn group_only(&self) -> bool {
+        self.caps & crate::faces::CAP_GROUP_ONLY != 0
     }
 
     pub fn twin_profile(&self) -> TwinProfile {
@@ -161,8 +169,8 @@ impl SnapShape {
         let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
         let sections: Vec<FaceSection> = self.sections().collect();
         if let (Some(male), Some(female)) = (
-            crate::faces::ball_direction(&sections, Gender::Male),
-            crate::faces::ball_direction(&sections, Gender::Female),
+            crate::faces::ball_direction(&sections, self.caps, Gender::Male),
+            crate::faces::ball_direction(&sections, self.caps, Gender::Female),
         ) {
             return TwinProfile {
                 directionless: true,
@@ -367,6 +375,12 @@ impl<'s> Mate<'s> {
         if self.male.group != self.female.group {
             return engaged;
         }
+        if self.male.sphere() || self.female.sphere() {
+            if self.spheres_meet() {
+                engaged.add(0, 0);
+            }
+            return engaged;
+        }
         let travel = (self.male.length - self.female.length) * f64::from(SIXTEENTHS_PER_LDU);
         let threadable = !self.female.capped(CAP_FAR) || !self.male.capped(CAP_ROOT);
         let sliding = self.male.slide || self.female.slide;
@@ -393,6 +407,18 @@ impl<'s> Mate<'s> {
             }
         }
         engaged
+    }
+
+    fn spheres_meet(&self) -> bool {
+        let (Some(male), Some(female)) = (self.male.sections.first(), self.female.sections.first())
+        else {
+            return false;
+        };
+        self.male.sphere()
+            && self.female.sphere()
+            && self.male.ball() == self.female.ball()
+            && (male.male.size == female.female.size
+                || (self.male.group_only() && self.female.group_only()))
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {
