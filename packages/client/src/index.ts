@@ -667,7 +667,14 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export {
+  MM_PER_CM,
+  cmText,
+  heightText,
+  sizeText,
+  studsText,
+  tableDepthText,
+} from "./edit/size-labels.ts";
 export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
