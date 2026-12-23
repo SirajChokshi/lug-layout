@@ -112,7 +112,9 @@ import {
 } from "../scene/file-colors.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
-import { MODEL_IMPORTER } from "../tokens.ts";
+import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import type { RoadSurfaces } from "../layout/kernel-roads.ts";
+import { LAYOUT_KERNEL_INSTALLER, MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
@@ -759,9 +761,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(BUNDLE_BASE_URL) private readonly bundleBaseUrl: string,
     @inject(MODEL_IMPORTER) private readonly importer: IModelImporter,
+    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layout: ILayoutKernelInstaller,
   ) {}
 
+  private get roads(): RoadSurfaces {
+    const kernel = this.layout.kernel;
+    if (kernel === null)
+      throw new Error("the layout module isn't loaded, so a model's road surface can't be read");
+    return kernel;
+  }
+
   async start(index: BundleIndex): Promise<StartedCatalog> {
+    await this.layout.install();
     this.lod = index.lod;
     this.bundleColors = index.colors;
     const colorSource = { colors: index.colors, parts: [] };
@@ -830,6 +841,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       }
       return produced.map(({ ldraw: code }) =>
         partPlaceable(
+          this.roads,
           part,
           palette.indexOf(part.id),
           code,
@@ -973,6 +985,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const merged = palette.remap(model, parts);
     for (const part of record.parts) this.meshes?.register(palette.indexOf(part.id), part.meshFile);
     const placeable = drawnModel(
+      this.roads,
       `${entry.origin}:${entry.name}`,
       entry.name,
       modelLabel(entry),
@@ -1637,6 +1650,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   ): Placeable {
     const palette = this.requirePalette();
     const placeable = drawnModel(
+      this.roads,
       id,
       name,
       name,
@@ -1925,6 +1939,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     };
     const placeable = withFileColorCodes(
       drawnModel(
+        this.roads,
         ref,
         label,
         label,

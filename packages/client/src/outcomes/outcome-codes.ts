@@ -121,6 +121,7 @@ export const REASON = {
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
+  replaceLocked: "lug:replace-on-locked-layer",
   studioLayout: "lug:studio-layout",
   libraryUnanswered: "lug:library-unanswered",
   libraryUnserved: "lug:library-unserved",

@@ -374,6 +374,8 @@ import {
   buildableAsPlanned,
   issueTallyText,
   planTally,
+  planVerdict as coverageVerdict,
+  planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -14134,6 +14136,150 @@ it("builds every palette baseplate and road plate, in each colour it offers, exa
   expect(differences).toEqual([]);
 }, 600_000);
 
+const USERS_STREET = [
+  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 15 0 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
+];
+
+const MIRRORED_USERS_STREET = [
+  "1 72 0 0 0 -1 0 0 0 1 0 0 0 1 44336p04.dat",
+  ...USERS_STREET.slice(1),
+];
+
+async function skippedModelsIn(name: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  await placer(editor, backend)(ROAD_STRAIGHT, 320, 320);
+  await placer(editor, backend)(
+    await importUserFile(editor, name, userRoadFile(name, parts)),
+    320,
+    960,
+  );
+  const read = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
+      notMade: planCoverage(plans, planId).notMade.length,
+    };
+  };
+  const placed = await read();
+  selectAt(editor, backend, 320, 960);
+  editor.deleteSelection(0);
+  const removed = await read();
+  editor.undo(0);
+  const undone = await read();
+  editor.redo(0);
+  const redone = await read();
+  return { placed, removed, undone, redone };
+}
+
+async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 320, 320);
+  await place(await importUserFile(editor, file, userRoadFile(file, parts)), 320, 960);
+  const roadsJoin = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "roadJoin");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const matching = { roads: editor.snapshot().roads, coverage: roadsJoin()?.coverage.kind };
+
+  await place(DUAL_CARRIAGEWAY, 320, 1600);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const wider = roadsJoin();
+  const { notMade } = planCoverage(plans, planId);
+  return {
+    joinedMatching: matching.roads.joinedCells > 0 && matching.roads.mismatchedCells === 0,
+    coverageMatching: matching.coverage,
+    mismatchedWider: editor.snapshot().roads.mismatchedCells,
+    coverageWider: wider?.coverage.kind,
+    namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
+    notMade: notMade.length,
+    roadChecksNotMade: notMade
+      .filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
+      .map((row) => `${row.label} · ${row.scope?.text ?? ""}`),
+    verdict: planVerdictText(coverageVerdict(plans, planId)),
+  };
+}
+
+it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a street whose road plate is mirrored lists a road check not made yet", async () => {
+  const file = "my-street-with-a-car.ldr";
+  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
+
+  expect(await streetChecksOf(file, USERS_STREET)).toEqual({
+    joinedMatching: true,
+    coverageMatching: "ok",
+    mismatchedWider: 4,
+    coverageWider: "failing",
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    notMade: 2,
+    roadChecksNotMade: [],
+    verdict: expect.stringContaining("2 checks not made yet"),
+  });
+
+  const H = Math.SQRT1_2;
+  const TILTED = `${H} 0 ${H} 0 1 0 ${-H} 0 ${H}`;
+  expect({
+    tiltedTile: await skippedModelsIn("my-tilted-tile.ldr", [`1 15 0 0 0 ${TILTED} 87079.dat`]),
+    tiltedStuddedPlate: await skippedModelsIn("my-tilted-studded-plate.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      `1 16 0 -8 0 ${TILTED} 3022.dat`,
+    ]),
+    sidewaysStuddedPlates: await skippedModelsIn("my-sideways-plates.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "1 16 -50 -24 0 0 -1 0 1 0 0 0 0 1 3022.dat",
+      "1 4 50 -24 0 0 1 0 -1 0 0 0 0 1 3022.dat",
+    ]),
+    snotWall: await skippedModelsIn("my-snot-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 0 0 -20 1 0 0 0 0 -1 0 1 0 87079.dat",
+    ]),
+  }).toEqual({
+    snotWall: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedTile: {
+      placed: { skippedModels: 1, notMade: 3 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 1, notMade: 3 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedStuddedPlate: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    sidewaysStuddedPlates: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+  });
+
+  const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
+  expect({
+    ...mirrored,
+    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
+  }).toEqual({
+    joinedMatching: false,
+    coverageMatching: "notChecked",
+    mismatchedWider: 0,
+    coverageWider: "notChecked",
+    namedWider: [],
+    notMade: 3,
+    roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
+    verdict: true,
+  });
+}, 300_000);
+
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
   "nudge-right",
@@ -21209,7 +21355,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
     plateOverIt: {
       placements: 13,
       refusedClicks: 1,
-      reason: "Overlaps 4187 Baseplate 8 × 32, Green at stud -16, -12",
+      reason: "Overlaps my-module",
     },
     undone: table,
   });
@@ -21519,8 +21665,6 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = PLATE_HIT;
-
 it.each([
   {
     what: "a brick stands only on one of them, outside its own footprint",
@@ -21543,10 +21687,10 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 40, -60);
     },
-    refusal: PLATE_REFUSAL,
+    refusal: "Overlaps brick-2x4",
   },
 ])(
-  "my own module isn't offered the plates under it while $what, and is refused naming what a lift would strand, or else the plate it hits",
+  "my own module isn't offered the plates under it while $what, and is refused naming what stops the lift",
   async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
@@ -21611,7 +21755,10 @@ it("my own capped brick held over the end of my own track-container module's tra
   expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
-    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+    trainOnTheTrack: {
+      lifts: [],
+      refusal: "10014-1 Caboose (2001) stands on this track",
+    },
   });
 }, 120_000);
 
@@ -21911,7 +22058,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
     joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
     below:
-      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+      "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
@@ -22878,6 +23025,8 @@ it("constructs no typed array once warm while my own module with empty Technic h
   const besideTheCopy = await sweep(560, -2 * STUD_LDU);
   const beyondItsHoles = 1_600;
   await sweep(beyondItsHoles, 0);
+  await pinImportsSettled(editor);
+  await sweep(beyondItsHoles, 0);
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
@@ -23019,6 +23168,117 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
+it("a group of my own models, one of them stopped from replacing the plates under it by my own post, still replaces the plates under the others", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  editor.setPlacementMode("precise");
+  const arm = await importUserFile(
+    editor,
+    "my-arm.ldr",
+    moduleFile("my-arm.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+      "1 4 330 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    ]),
+  );
+  const block = await importUserFile(
+    editor,
+    "my-block.ldr",
+    moduleFile("my-block.ldr", [
+      "1 1 -20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const post = await importUserFile(
+    editor,
+    "my-post.ldr",
+    moduleFile("my-post.ldr", [
+      "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(post, 340, 0);
+  await place(arm, 3000, 0);
+  await place(block, 3400, 0);
+  await place(module, 3000, 340);
+  await place(module, 3000, -340);
+  const before = posesOf(editor);
+  selectAt(editor, backend, 3000, 0);
+  for (const [x, z] of [
+    [3400, 0],
+    [3000, 340],
+    [3000, -340],
+  ] as const) {
+    backend.aim(x, z);
+    editor.toggleSelected(0, 0);
+  }
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(3000, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+  const after = posesOf(editor);
+  editor.undo(0);
+
+  expect({ selected, held, after, undone: posesOf(editor) }).toEqual({
+    selected: 4,
+    held: { refusal: null, lifts: 5 },
+    after: [
+      `${module} 0,-340 y0`,
+      `${module} 0,340 y0`,
+      `${arm} 0,0 y0`,
+      `${block} 400,0 y0`,
+    ].toSorted(),
+    undone: before,
+  });
+}, 120_000);
+
+it("a group of my own modules held over plates on a locked layer is refused naming the locked plate after its overlap", async () => {
+  const { editor, backend, frame, module, place, container } = await myModuleOverFourPlates();
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Locked", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await place(BASEPLATE, -1280, 0);
+  await place(BASEPLATE, -1920, 0);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  await place(module, MODULE_AWAY_X, 0);
+  await place(module, MODULE_AWAY_X - 640, 0);
+  layers.setLocked(created.value, true);
+  const before = posesOf(editor);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X - 640, 0);
+  editor.toggleSelected(0, 0);
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(-1280, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({ selected, held, after: posesOf(editor) }).toEqual({
+    selected: 2,
+    held: {
+      refusal:
+        'my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -96, 0 · 3811 Baseplate 32 × 32, Green is on locked layer "Locked", so it can\'t be replaced',
+      lifts: 0,
+    },
+    after: before,
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step, laying the plates around it on the lifted plates' layer", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -23049,11 +23309,15 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     placed,
     undone: itemsOnLayers(editor),
   }).toEqual({
-    lockedPlatesHint: expect.stringContaining(PLATE_HIT),
+    lockedPlatesHint: expect.stringContaining(
+      '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+    ),
     lockedPlates: {
       placements: 4,
       refusedClicks: 1,
-      reason: expect.stringContaining(PLATE_HIT),
+      reason: expect.stringContaining(
+        '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+      ),
     },
     lockedActiveHint: expect.stringContaining(
       'Layer "Modules" is locked, so nothing can be added to it',
@@ -26977,7 +27241,7 @@ describe("selection groups", () => {
       );
       const { editor, backend, catalog, frame } = started;
       await loadCatalogItem(catalog, HELD_BRICK);
-      await loadCatalogItem(catalog, CABOOSE);
+      const caboose = await loadCatalogItem(catalog, CABOOSE);
       editor.setPlacementMode("precise");
       const place = placer(editor, backend);
       for (const [x, z] of [[0, 0], [200, 0], [0, 400], [0, 0], secondAt] as const) {
@@ -26987,6 +27251,7 @@ describe("selection groups", () => {
       dragTrack(editor, backend, [-400, 1200], [400, 1200]);
       editor.chooseItem(null);
       await place(CABOOSE, 0, 1200);
+      await catalog.loadPartSolids(new Set(Array.from(caboose.partTransforms.partIndex)));
       for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
       return {
         ...started,
@@ -41954,7 +42219,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     expect(shown).toEqual([expected, expected, expected]);
   }, 180_000);
 
-  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the lower one, with its real part title and the same cell", async () => {
+  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the upper one, which stops the tower from replacing the lower one, with its real part title and the same cell", async () => {
     const repository = new MemoryRepository();
     const bricks = ["my-first-brick.ldr", "my-second-brick.ldr"]
       .map((name) => ({ name, bytes: userRoadFile(name, ONE_BY_ONE_BRICK) }))
@@ -42004,7 +42269,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `Overlaps ${lower.name.replace(/\.ldr$/u, "")}`,
+      refusal: `Overlaps ${upper.name.replace(/\.ldr$/u, "")}`,
       part: "Brick 1 x 1",
       cell: [30, 30],
     };
@@ -47098,7 +47363,10 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: await heldBesideThePinnedBrick(brickHangs),
   }).toEqual({
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
-    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+    brickHangs: {
+      lifts: [],
+      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+    },
   });
 }, 180_000);
 
