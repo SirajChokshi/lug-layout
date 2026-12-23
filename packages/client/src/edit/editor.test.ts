@@ -28903,6 +28903,48 @@ function placedPoses(editor: IEditor, refId: number) {
     .toSorted((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
+it("dragging to fill a row of a builder's own imported road plates across a filled table replaces the baseplate under each one, as one undo step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const x of [-640, 0, 640]) {
+    for (const z of [-640, 0, 640]) await place(BASEPLATE, x, z);
+  }
+  const table = posesOf(editor);
+  const road = await importUserFile(
+    editor,
+    "my-road-row.ldr",
+    userRoadFile("my-road-row.ldr", [
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+      "1 4 -300 -8 -300 1 0 0 0 1 0 0 0 1 3024.dat",
+    ]),
+  );
+  await chosen(editor, road);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(-640, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  const draft = editor.snapshot().fillDraft;
+  editor.dragEnd(0, 0, 0);
+  const filled = posesOf(editor);
+  const undoDepth = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+
+  expect({ draft: draft?.replaces, filled, undoDepth, undone: posesOf(editor) }).toEqual({
+    draft: 3,
+    filled: [
+      ...table.filter((pose) => !pose.includes(",0 y0")),
+      `${road} -640,0 y0`,
+      `${road} 0,0 y0`,
+      `${road} 640,0 y0`,
+    ].toSorted(),
+    undoDepth: depth + 1,
+    undone: table,
+  });
+}, 240_000);
+
 it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [

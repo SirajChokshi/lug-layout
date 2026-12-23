@@ -3819,6 +3819,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftPieces: number[] = [];
   private readonly cursorLift = new LiftUnderScratch();
   private readonly stepLift = new LiftUnderScratch();
+  private readonly fillLifted = new LiftedModels();
+  private readonly fillPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private readonly fillRefills: PlacementRequest[] = [];
+  private fillReplaces = false;
   private readonly liftStrandIds = new LiftedModels();
   private readonly liftStepPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly liftQueryBox: MutableWorldBox = {
@@ -11888,6 +11892,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (planId === null || fill.drafting) return;
     const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
     fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    this.fillReplaces = false;
     this.commitFill(fill, placeable, eventTimeMs);
   }
 
@@ -11949,6 +11954,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (!placeable) return;
     this.backend.setGhost(null);
+    this.fillReplaces = true;
     this.settleFill(fill, placeable);
     this.showGuides();
     this.update({ fillDraft: fill.view() });
@@ -11966,7 +11972,9 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.showHeldGhost(placeable);
+    this.fillReplaces = true;
     this.commitFill(fill, placeable, eventTimeMs);
+    this.fillReplaces = false;
     this.showGuides();
     if (this.hovering) this.resettleAtCursor();
     else this.placeGhost();
@@ -11985,6 +11993,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const { text: refusal, cause } = this.settleFill(fill, placeable);
     const layerReason = this.layers.activeLayerReason();
+    const replacements = this.fillReplacements();
     if (layerReason !== null) {
       fill.cancel();
       this.update({
@@ -12001,10 +12010,11 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const layer = this.layers.activeLayer();
-    const requests = fill.requests(this.activeRefId, placeable.worldColor, this.ghostRot, layer);
+    const placed = fill.requests(this.activeRefId, placeable.worldColor, this.ghostRot, layer);
+    const requests = placed.length > 0 ? [...replacements, ...placed] : placed;
     const result: FillResult = {
       item: placeable.id,
-      placed: requests.length,
+      placed: placed.length,
       refused: fill.refused,
       alreadyThere: fill.alreadyThere,
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
@@ -12057,6 +12067,9 @@ export class Editor implements IEditor, IEditedWorld {
     let cause: Reason | null = null;
     const { placedRoads } = this;
     const copyYPlates = fill.copyYPlates;
+    this.fillLifted.clear();
+    this.fillRefills.length = 0;
+    fill.replacing(0);
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
       const z = fill.zAt(tile);
@@ -12065,8 +12078,12 @@ export class Editor implements IEditor, IEditedWorld {
         continue;
       }
       const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
-      const refused = placementRefused(check, "refused");
-      const there = refused && this.alreadyPlacedAt(placeable, x, z, rot);
+      const there =
+        placementRefused(check, "refused") && this.alreadyPlacedAt(placeable, x, z, rot);
+      const refused =
+        placementRefused(check, "refused") &&
+        !there &&
+        !(this.fillReplaces && this.fillReplacesUnder(placeable, x, z, rot, check.yPlates));
       if (refused && !there && reason === null) {
         const refusal = placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
@@ -12079,6 +12096,65 @@ export class Editor implements IEditor, IEditedWorld {
       fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
     }
     return { text: reason, cause };
+  }
+
+  private fillReplacesUnder(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+    yPlates: number,
+  ): boolean {
+    const connected = this.connectedOf(placeable);
+    const pose = this.fillPose;
+    pose.x = x;
+    pose.z = z;
+    pose.rot = rot;
+    pose.yPlates = yPlates;
+    const lift = this.liftUnder(placeable, connected, pose, this.stepLift);
+    if (lift.kind !== "lifts") return false;
+    const lifted = lift.lifted;
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (!model || this.fillLifted.has(model)) return false;
+    }
+    const tops = partTopsLdu(placeable);
+    const baseTopLdu = tops[BASE_TOP] ?? 0;
+    if ((tops[HIGHEST_TOP] ?? 0) > baseTopLdu) {
+      const refill = this.liftRefill;
+      refill.begin();
+      refill.step(0, 0);
+      this.refillPending = false;
+      const found = this.refillUnder(connected, pose, lifted);
+      if (found === NO_REFILL && this.refillPending) return false;
+      if (found === 0) {
+        const refills = this.refillRequests(lifted);
+        for (let r = 0; r < refills.length; r++) {
+          const request = refills[r];
+          if (request) this.fillRefills.push(request);
+        }
+      }
+    }
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (model) this.fillLifted.add(lifted.ownerAt(i), model);
+    }
+    this.fillTool?.replacing(this.fillLifted.size);
+    return true;
+  }
+
+  private fillReplacements(): PlacementRequest[] {
+    const requests: PlacementRequest[] = [];
+    if (!this.fillReplaces) return requests;
+    for (let i = 0; i < this.fillLifted.size; i++) {
+      const model = this.fillLifted.modelAt(i);
+      if (model) requests.push({ placement: model.placement, to: null });
+    }
+    for (let r = 0; r < this.fillRefills.length; r++) {
+      const request = this.fillRefills[r];
+      if (request) requests.push(request);
+    }
+    return requests;
   }
 
   private laidCopyAt(
