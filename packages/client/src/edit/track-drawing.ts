@@ -1059,6 +1059,7 @@ const NOT_IN_COMBINED = -1;
 
 export interface TrackCarrier {
   readonly model: TrackOwner;
+  readonly layer: number;
   readonly held: number;
   readonly unverified: ReadonlyArray<TrackPartCount>;
   readonly unidentified: ReadonlyArray<TrackPartCount>;
@@ -1082,6 +1083,15 @@ export interface TrackEndView {
   readonly zLdu: number;
   readonly heading: number;
   readonly headingRadians: number;
+}
+
+export interface TrackJoinView {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly yPlates: number;
+  readonly headingRadians: number;
+  readonly widthLdu: number | null;
+  readonly placements: readonly [number, number];
 }
 
 export interface TrackRouteView {
@@ -1924,6 +1934,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private joinViews: { readonly graph: TrackGraph | null; readonly joins: TrackJoinView[] } = {
+    graph: null,
+    joins: [],
+  };
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
@@ -2644,6 +2658,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   openEndWidths(): ReadonlyArray<number | null> {
     return this.openEndWidthList;
+  }
+
+  trackJoins(): ReadonlyArray<TrackJoinView> {
+    if (this.joinViews.graph === this.graph) return this.joinViews.joins;
+    const { endPlacement, endConnector, endPartner, endXLdu, endZLdu, endHeading, endYPlates } =
+      this.graph;
+    const joins: TrackJoinView[] = [];
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      const placement = endPlacement[end] ?? 0;
+      joins.push({
+        xLdu: endXLdu[end] ?? 0,
+        zLdu: endZLdu[end] ?? 0,
+        yPlates: endYPlates[end] ?? GROUND_PLATES,
+        headingRadians: (endHeading[end] ?? 0) * HEADING_RADIANS,
+        widthLdu: this.trackWidthAt(placement, endConnector[end] ?? 0),
+        placements: [placement, endPlacement[partner] ?? 0],
+      });
+    }
+    this.joinViews = { graph: this.graph, joins };
+    return joins;
   }
 
   private trackWidthAt(placement: number, connector: number): number | null {
@@ -6847,6 +6883,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   pieceLayer(placement: number): number {
     return this.layout.layer(placement);
+  }
+
+  placementLayer(placement: number): number {
+    const laid = this.layout.count;
+    if (placement < laid) return this.layout.layer(placement);
+    const carrier = this.carriers[this.heldCarrier[placement - laid] ?? -1];
+    return carrier?.layer ?? BASE_LAYER_ID;
   }
 
   pieceGroup(placement: number): number | null {

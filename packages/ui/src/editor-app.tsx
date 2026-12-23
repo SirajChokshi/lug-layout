@@ -98,7 +98,7 @@ import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
-import { useEditorInput } from "./use-editor-input.ts";
+import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
@@ -508,6 +508,7 @@ function EditorShell({
       savePicture: (scale) => savePictureFile(showcase, scale),
       overlayOpen: () => overlayOpen,
       closeOverlay: closeTopOverlay,
+      focusLayout: focusLayoutSoon,
     }),
     [runShellCommand, showcase, overlayOpen, closeTopOverlay],
   );
@@ -709,7 +710,14 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
-          <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
+          <Minimap
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            panels={panels}
+            mode={mode}
+            snapshot={snapshot}
+          />
         </ShellSection>
         <ShellSection mode={mode} modes={PLAYING}>
           {deferred.status === "loaded" ? (
