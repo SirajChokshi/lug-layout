@@ -6,7 +6,7 @@ import {
   type ITrainPlay,
   type PlaySwitchView,
 } from "@brr/client";
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import {
   followSwitchHover,
   hoverLever,
@@ -62,7 +62,6 @@ function placeLevers(
   box: LayerBox,
   switches: ReadonlyArray<PlaySwitchView>,
   callouts: Float64Array,
-  calloutTexts: string[],
 ): void {
   play.projectSwitches(points);
   const width = box.width;
@@ -89,7 +88,6 @@ function placeLevers(
     const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
     const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
     lever.translate.setTranslate(x, y);
-    measureCallout(lever.node, i, callouts, calloutTexts);
     if (
       seen &&
       !pointerCovered() &&
@@ -100,27 +98,21 @@ function placeLevers(
   hoverLever(hovered);
 }
 
-function measureCallout(
-  lever: SVGGElement,
-  i: number,
-  callouts: Float64Array,
-  texts: string[],
-): void {
-  const callout = lever.querySelector(".switch-lever-callout");
-  const o = i * CALLOUT_FLOATS;
-  if (!(callout instanceof SVGGraphicsElement)) {
-    texts[i] = "";
-    callouts[o + 2] = 0;
-    return;
+function measureCallouts(layer: SVGSVGElement, count: number, callouts: Float64Array): void {
+  const nodes = layer.children;
+  for (let i = 0; i < count; i++) {
+    const o = i * CALLOUT_FLOATS;
+    const callout = nodes[i]?.querySelector(".switch-lever-callout");
+    if (!(callout instanceof SVGGraphicsElement)) {
+      callouts[o + 2] = 0;
+      continue;
+    }
+    const box = callout.getBBox();
+    callouts[o] = box.x;
+    callouts[o + 1] = box.y;
+    callouts[o + 2] = box.width;
+    callouts[o + 3] = box.height;
   }
-  const text = callout.textContent ?? "";
-  if (texts[i] === text && (callouts[o + 2] ?? 0) > 0) return;
-  const box = callout.getBBox();
-  texts[i] = text;
-  callouts[o] = box.x;
-  callouts[o + 1] = box.y;
-  callouts[o + 2] = box.width;
-  callouts[o + 3] = box.height;
 }
 
 function nearSegment(
@@ -256,16 +248,28 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? switches.length : 0;
   const switchesRef = useRef(switches);
+  const calloutsRef = useRef(new Float64Array(0));
   useEffect(() => {
     switchesRef.current = switches;
   }, [switches]);
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    const shown = status === "running" ? switches.length : 0;
+    if (!layer || shown === 0) return;
+    if (calloutsRef.current.length !== shown * CALLOUT_FLOATS)
+      calloutsRef.current = new Float64Array(shown * CALLOUT_FLOATS);
+    const callouts = calloutsRef.current;
+    const measure = (): void => measureCallouts(layer, shown, callouts);
+    measure();
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => document.fonts.removeEventListener("loadingdone", measure);
+  }, [status, switches]);
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
-    const callouts = new Float64Array(count * CALLOUT_FLOATS);
-    const calloutTexts = Array.from({ length: count }, () => "");
+    const callouts = calloutsRef.current;
     const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
     measureLayer(layer, box);
     const resized = new ResizeObserver(() => measureLayer(layer, box));
@@ -275,17 +279,7 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     let frame = 0;
     const unfollow = followSwitchHover();
     const tick = (): void => {
-      placeLevers(
-        play,
-        layer,
-        count,
-        points,
-        placed,
-        box,
-        switchesRef.current,
-        callouts,
-        calloutTexts,
-      );
+      placeLevers(play, layer, count, points, placed, box, switchesRef.current, callouts);
       frame = requestAnimationFrame(tick);
     };
     tick();
