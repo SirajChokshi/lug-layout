@@ -82,6 +82,7 @@ struct Stamp {
     cell_x: i32,
     cell_z: i32,
     provenance: u8,
+    pushed: u32,
 }
 
 struct Located {
@@ -519,9 +520,16 @@ impl StudLatticeFinder {
                 cell_x: stud_cell(reached.x) + centred_cell(tx),
                 cell_z: stud_cell(reached.z) + centred_cell(tz),
                 provenance,
+                pushed: stamps.len() as u32,
             });
         }
-        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
+        stamps.sort_unstable_by_key(|stamp| {
+            (
+                stamp.bucket - u32::from(stamp.provenance),
+                stamp.y,
+                stamp.pushed,
+            )
+        });
         let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied
