@@ -107,9 +107,16 @@ const params = readEditorParams(location.search);
 
 let openingDistanceApplied = false;
 
+function dropOpeningDistance(): void {
+  const url = new URL(location.href);
+  url.searchParams.delete("openingDistance");
+  history.replaceState(history.state, "", url);
+}
+
 function openAtDistance(distanceLdu: number): void {
   if (openingDistanceApplied) return;
   openingDistanceApplied = true;
+  dropOpeningDistance();
   const editor = container.get(EDITOR);
   const applyWhenReady = (): void => {
     if (editor.snapshot().status !== "ready") return;
@@ -120,7 +127,7 @@ function openAtDistance(distanceLdu: number): void {
         return;
       }
       editor.setViewDistance(distanceLdu);
-      editor.goTo(0, 0);
+      document.documentElement.setAttribute("data-opening-distance", "applied");
     };
     requestAnimationFrame(applyOnceFramed);
   };

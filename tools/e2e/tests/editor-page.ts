@@ -455,6 +455,9 @@ export class EditorPage {
       "ready",
     );
     await editor.worldOpened();
+    await expect(page.locator("html")).toHaveAttribute("data-opening-distance", "applied", {
+      timeout: READY_TIMEOUT_MS,
+    });
     return editor;
   }
 
@@ -1024,7 +1027,7 @@ export class EditorPage {
   }
 
   async throwSelectedSwitch(): Promise<void> {
-    await this.page.locator('section.selection-panel [data-action="throw-switch"]').click();
+    await this.page.locator('.selection-panel [data-action="throw-switch"]').click();
     await this.settle();
   }
 

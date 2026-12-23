@@ -17,8 +17,9 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
   floorRects,
-  freeTableName,
   isMarker,
+  numberedByName,
+  tableName,
   reachBands,
   regionContext,
   LABEL_NUMBERED,
@@ -417,7 +418,9 @@ class TodaysPlanService {
 
   private replacePlan(planId: string, next: (plan: PlanRegion) => PlanRegion): void {
     this.commit({
-      plans: this.state.plans.map((plan) => (plan.id === planId ? next(plan) : plan)),
+      plans: this.state.plans.map((plan) =>
+        plan.id === planId ? numberedByName(next(plan)) : plan,
+      ),
     });
   }
 
@@ -479,25 +482,31 @@ class TodaysPlanService {
 
   addTable(planId: string, table: TableInput): string {
     const number = lowestFreeTableNumber(this.plan(planId).footprint.tables);
-    const id = tableIdOf(planId, number);
-    this.replacePlan(planId, (plan) => ({
-      ...plan,
-      footprint: {
-        ...plan.footprint,
-        tables: [...plan.footprint.tables, { ...table, id, number }],
-      },
-    }));
+    let id = tableIdOf(planId, number);
+    this.replacePlan(planId, (plan) => {
+      const numbered = numberedByName({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: [...plan.footprint.tables, { ...table, id, number }],
+        },
+      });
+      id = numbered.footprint.tables.at(-1)?.id ?? id;
+      return numbered;
+    });
     return id;
   }
 
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
-    this.replacePlan(planId, (plan) => ({
-      ...plan,
-      footprint: {
-        ...plan.footprint,
-        tables: plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t)),
-      },
-    }));
+    this.replacePlan(planId, (plan) =>
+      numberedByName({
+        ...plan,
+        footprint: {
+          ...plan.footprint,
+          tables: plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t)),
+        },
+      }),
+    );
   }
 
   removeTable(planId: string, tableId: string): void {
@@ -520,7 +529,7 @@ class TodaysPlanService {
       const table = {
         id: tableId,
         number,
-        name: freeTableName(tables),
+        name: tableName(number),
         rect: mmRectFromWorld(grown, rect),
         heightMm: tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
       };

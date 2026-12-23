@@ -111,7 +111,7 @@ describe("the wheel over the display table", () => {
       const corners = [stage.minX, stage.maxX].flatMap((x) =>
         [stage.minZ, stage.maxZ].map((z) => onScreen(ndcOf(x, TABLE_TOP_Y, z))),
       );
-      const kept = camera.keptView();
+      const kept = camera.storedView();
       const reopened = services(
         viewport.heightPx > viewport.widthPx ? WIDE_LAYOUT : { widthPx: 393, heightPx: 852 },
       );

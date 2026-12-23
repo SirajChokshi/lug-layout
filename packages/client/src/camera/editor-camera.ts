@@ -1,4 +1,4 @@
-import { NO_ROW, roomRect, type LduRect } from "@brr/domain";
+import { NO_ROW, roomRect, type LduRect, type PlanRegion } from "@brr/domain";
 import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
@@ -50,11 +50,14 @@ export interface IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
   glideSettled(): boolean;
+  navigations(): number;
+  swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
@@ -80,7 +83,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
-  keptView(): SavedViewV1;
+  storedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -155,17 +158,19 @@ export function boxInContext(box: WorldBox): WorldBox {
   };
 }
 
-export function fitAllBox(
-  plans: IPlanService,
-  emptyWorld: WorldBox,
-  withActivePlan = false,
-): WorldBox {
-  const placed = placementsBox(plans.placements());
-  const active = withActivePlan
-    ? plans.plans().find((plan) => plan.id === plans.activePlanId())
-    : undefined;
-  if (active) return union([flatBox(roomRect(active)), ...(placed ? [placed] : [])]) ?? emptyWorld;
-  return placed ?? union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ?? emptyWorld;
+function withRoom(placed: Float64Array, plan: PlanRegion): Float64Array {
+  const boxes = new Float64Array(placed.length + BOX_FLOATS);
+  boxes.set(placed);
+  boxes.set(boxFloats(flatBox(roomRect(plan))), placed.length);
+  return boxes;
+}
+
+export function fitAllBox(plans: IPlanService, emptyWorld: WorldBox): WorldBox {
+  return (
+    placementsBox(plans.placements()) ??
+    union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ??
+    emptyWorld
+  );
 }
 
 function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -272,6 +277,14 @@ export class EditorCamera implements IEditorCamera {
     return this.view.glideSettled();
   }
 
+  navigations(): number {
+    return this.view.navigations();
+  }
+
+  swapsOnly(): boolean {
+    return this.view.swapsOnly();
+  }
+
   onGlideStart(listener: (() => void) | null): void {
     this.view.onGlideStart(listener);
   }
@@ -293,6 +306,10 @@ export class EditorCamera implements IEditorCamera {
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
     return this.view.groundDirection(rightPx, downPx);
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
+    this.view.groundDirectionInto(rightPx, downPx, out, at);
   }
 
   wheel(input: WheelInput, anchor: Float64Array | null): void {
@@ -363,7 +380,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private zoomOutBoxes(): Float64Array {
-    const fitted = this.fitAllBoxes();
+    const fitted = this.layoutBoxes();
     const boxes = fitted.length > 0 ? fitted : boxFloats(this.fitAllBox());
     const withFloor = new Float64Array(boxes.length + BOX_FLOATS);
     withFloor.set(boxes);
@@ -454,25 +471,31 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    const boxes = this.fitAllBoxes();
-    if (boxes.length > 0) this.view.frameBoxes(boxes);
-    else this.view.frame(this.fitAllBox());
+    const plans = this.plans;
+    const active = this.activePlanToFit();
+    const boxes = active
+      ? withRoom(
+          placementBoxes(plans.placements(), (row) => plans.contains(active.id, row)),
+          active,
+        )
+      : placementBoxes(plans.placements());
+    this.view.fitAll(boxes.length > 0 ? boxes : boxFloats(this.fitAllBox()));
+  }
+
+  private activePlanToFit(): PlanRegion | undefined {
+    if (!this.fitsPlan) return undefined;
+    const activeId = this.plans.activePlanId();
+    return this.plans.plans().find((plan) => plan.id === activeId);
+  }
+
+  private layoutBoxes(): Float64Array {
+    const placed = placementBoxes(this.plans.placements());
+    const active = this.activePlanToFit();
+    return active ? withRoom(placed, active) : placed;
   }
 
   private fitAllBox(): WorldBox {
-    return fitAllBox(this.plans, this.emptyWorldBox(), this.fitsPlan);
-  }
-
-  private fitAllBoxes(): Float64Array {
-    const placed = placementBoxes(this.plans.placements());
-    const active = this.fitsPlan
-      ? this.plans.plans().find((plan) => plan.id === this.plans.activePlanId())
-      : undefined;
-    if (!active) return placed;
-    const withRoom = new Float64Array(placed.length + BOX_FLOATS);
-    withRoom.set(placed);
-    withRoom.set(boxFloats(flatBox(roomRect(active))), placed.length);
-    return withRoom;
+    return fitAllBox(this.plans, this.emptyWorldBox());
   }
 
   setFitsPlan(fitsPlan: boolean): void {
@@ -536,8 +559,8 @@ export class EditorCamera implements IEditorCamera {
     return this.view.savedView();
   }
 
-  keptView(): SavedViewV1 {
-    return this.stillOpening() ? this.view.placeholderView() : this.view.savedView();
+  storedView(): SavedViewV1 {
+    return this.stillOpening() ? this.view.placeholderView() : this.view.storedView();
   }
 
   matchesView(view: SavedViewV1): boolean {
@@ -551,7 +574,7 @@ export class EditorCamera implements IEditorCamera {
   restoreView(view: SavedViewV1 | null): void {
     const opensEmpty =
       (view === null || this.view.isPlaceholderView(view)) &&
-      this.fitAllBoxes().length === 0 &&
+      this.layoutBoxes().length === 0 &&
       this.plans.plans().length === 0;
     this.opening = null;
     this.view.restore(opensEmpty ? null : view);
@@ -559,7 +582,6 @@ export class EditorCamera implements IEditorCamera {
       this.opening = this.view.savedView();
       this.frameOpening(this.opening, this.emptyWorldBox());
     }
-    if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
   }
 

@@ -4,9 +4,10 @@ import { partItemId } from "../edit/placeable.ts";
 import type { ModelFileInput } from "../edit/world-session.ts";
 import { EDITOR } from "../tokens.ts";
 import type { LibraryPartView } from "./library-part-index.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { libraryPartBytes } from "./library-part-file.ts";
 import { colorDisplayName } from "./palette-index.ts";
-import type { CatalogColorView } from "./placeable-catalog.ts";
+import { OFF_GRID, type CatalogColorView } from "./placeable-catalog.ts";
 
 interface LibraryPlacementTarget {
   readonly part: string;
@@ -33,6 +34,8 @@ export interface ILibraryPartPlacer {
 
 const LDRAW_NAMESPACE = "ldraw:";
 const UNREADABLE_REFUSAL = "it could not be imported";
+
+export const UNSEATED_REASON = reasonText(OFF_GRID);
 
 export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: string): string {
   const { modelImport, fileError } = editor.snapshot();
