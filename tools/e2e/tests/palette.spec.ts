@@ -160,7 +160,23 @@ test("a search the open tab lists nothing for says so at the top of the list and
   const moreSets = palette.locator(".palette-ranked");
   await expect(moreSets).toHaveAttribute("data-omr-status", "ready");
   await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
-  await expect(results).toHaveCount(0);
+  await expect(moreSets.locator("> .palette-results [data-group]")).toHaveCount(0);
+  await expect(palette.locator('[data-elsewhere-tab="road"] [data-group]').first()).toBeVisible();
+  await expect(moreSets.locator('> .palette-results > [data-highlighted="true"]')).toHaveCount(1);
+  expect(
+    await palette.evaluate((root) => {
+      const own = root.querySelector(".palette-ranked > .palette-results");
+      const elsewhere = root.querySelector("[data-elsewhere-results]");
+      const more = root.querySelector(".palette-more-parts");
+      if (own === null || elsewhere === null || more === null) return null;
+      return {
+        othersAfterOwn:
+          (own.compareDocumentPosition(elsewhere) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        moreAfterOthers:
+          (elsewhere.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      };
+    }),
+  ).toEqual({ othersAfterOwn: true, moreAfterOthers: true });
   const moreSetsMatched = (await moreSets.getAttribute("data-omr-total")) ?? "";
   expect(Number(moreSetsMatched)).toBeGreaterThan(0);
   await expect(tab("sets").locator(".palette-tab-count")).toHaveAttribute(

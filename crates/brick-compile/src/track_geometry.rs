@@ -16,7 +16,6 @@ use crate::measured_piece::{
 use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
-use crate::rolling::RollingSurface;
 use crate::stud_surface::stud_surface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
 use crate::track_gate::{outward_heads, HeadBand};
@@ -37,6 +36,7 @@ use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{
     conjugate, encode, normalize_heading, rotate, subtract, Zeta16, HALF_TURN, ORDER,
 };
+use brick_solid::coaxial::RollingSurface;
 
 fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
