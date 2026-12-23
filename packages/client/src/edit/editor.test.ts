@@ -26518,6 +26518,18 @@ describe("selection groups", () => {
     selectAt(overCaboose.editor, overCaboose.backend, 0, 0);
     toggleAt(overCaboose.editor, overCaboose.backend, [200, 0]);
     overCaboose.editor.moveSelectionBy(0, 1_200, 0);
+    await vi.waitFor(
+      async () => {
+        if (overCaboose.editor.snapshot().selectionRefusal?.includes("waiting for part shapes")) {
+          await overCaboose.frame();
+          overCaboose.editor.moveSelectionBy(0, 1_200, 0);
+        }
+        expect(overCaboose.editor.snapshot().selectionRefusal).not.toContain(
+          "waiting for part shapes",
+        );
+      },
+      { timeout: SHAPE_ARRIVES_MS },
+    );
     const overTheCaboose = groupMoveOutcome(overCaboose.editor);
 
     const joined = await raisedPair([20, 0]);
