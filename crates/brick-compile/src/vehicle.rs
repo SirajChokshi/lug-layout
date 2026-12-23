@@ -1225,32 +1225,6 @@ fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
     a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
 }
 
-#[derive(Clone, Copy)]
-enum MissRank {
-    TruckJoint { partner_plan_area: f64 },
-    Other { pivot: bool },
-}
-
-impl MissRank {
-    fn before(self, other: &MissRank, distance: f64, other_distance: f64) -> bool {
-        match (self, *other) {
-            (MissRank::TruckJoint { .. }, MissRank::Other { .. }) => true,
-            (MissRank::Other { .. }, MissRank::TruckJoint { .. }) => false,
-            (
-                MissRank::TruckJoint {
-                    partner_plan_area: area,
-                },
-                MissRank::TruckJoint {
-                    partner_plan_area: other_area,
-                },
-            ) => (distance, -area) < (other_distance, -other_area),
-            (MissRank::Other { pivot }, MissRank::Other { pivot: other_pivot }) => {
-                (!pivot, distance) < (!other_pivot, other_distance)
-            }
-        }
-    }
-}
-
 fn stands_over(upper: &Bounds, lower: &Bounds) -> bool {
     plan_overlap_area(upper, lower) > 0.0 && lower[0][UP] < upper[0][UP]
 }
@@ -2477,68 +2451,64 @@ fn near_miss(
         })
         .collect();
     let joins = Joins::new(instances, members, &placed);
+    let mut linked = joins.engaged.clone();
+    for (&i, joint) in &joins.turning {
+        for &other in &joint.receivers {
+            linked.entry(i).or_default().push(other);
+            linked.entry(other).or_default().push(i);
+        }
+    }
+    let mut assembly = members.to_vec();
+    for &seed in members {
+        if assembly[seed] == seed {
+            joins
+                .spread(seed, &linked, |_| true)
+                .into_iter()
+                .for_each(|p| assembly[p] = seed);
+        }
+    }
     let turns_or_rolls = |i: usize| {
         !running.lines[i].is_empty()
             || joins.turning.contains_key(&i)
             || pivot_of(&instances[i], &placed[&i]).is_some()
     };
-    let holders: Vec<usize> = members
-        .iter()
-        .copied()
-        .filter(|&i| !running.lines[i].is_empty())
-        .collect();
     let truck_joint = |i: usize| {
         turns_or_rolls(i)
-            && holders
-                .iter()
-                .any(|&w| w == i || stands_over(&running.bounds[i], &running.bounds[w]))
+            && members.iter().any(|&w| {
+                !running.lines[w].is_empty()
+                    && (w == i || stands_over(&running.bounds[i], &running.bounds[w]))
+            })
     };
-    let mut best: Option<(MissRank, f64, NearMiss)> = None;
+    let mut best: Option<((u8, f64, f64), NearMiss)> = None;
     for (k, &a) in members.iter().enumerate() {
         for &b in &members[k + 1..] {
-            if !vehicle.iter().any(|&m| m == a || m == b) {
+            if !vehicle.iter().any(|&m| m == a || m == b) || assembly[a] == assembly[b] {
                 continue;
             }
             let Some(pose) = joins.poses.seen_from(a, b) else {
                 continue;
             };
             let (own, other) = (&joins.lines[&a], &joins.lines[&b]);
-            if own
-                .iter()
-                .any(|x| other.iter().any(|y| engages_seen(Some(&pose), x, y)))
-            {
-                continue;
-            }
             let (named, partner) = if turns_or_rolls(b) && !turns_or_rolls(a) {
                 (b, a)
             } else {
                 (a, b)
             };
-            let outranked = if truck_joint(named) {
-                MissRank::TruckJoint {
-                    partner_plan_area: plan_overlap_area(
-                        &running.bounds[partner],
-                        &running.bounds[partner],
-                    ),
-                }
-            } else {
-                MissRank::Other {
-                    pivot: turns_or_rolls(named),
-                }
-            };
+            let truck = truck_joint(named);
+            let area = plan_overlap_area(&running.bounds[partner], &running.bounds[partner]);
             for x in own {
                 for y in other {
                     let Some((across, along)) = missed(&pose, x, y) else {
                         continue;
                     };
-                    let distance = planar_length(across, along);
-                    let better = best
-                        .as_ref()
-                        .is_none_or(|(worse, least, _)| outranked.before(worse, distance, *least));
-                    if better {
+                    let d = planar_length(across, along);
+                    let rank = match (truck, turns_or_rolls(named)) {
+                        (true, _) => (0, d, -area),
+                        (false, pivot) => (if pivot { 1 } else { 2 }, d, 0.0),
+                    };
+                    if best.as_ref().is_none_or(|(worse, _)| rank < *worse) {
                         best = Some((
-                            outranked,
-                            distance,
+                            rank,
                             NearMiss {
                                 part: instances[named].part.clone(),
                                 other: instances[partner].part.clone(),
@@ -2551,7 +2521,7 @@ fn near_miss(
             }
         }
     }
-    best.map(|(_, _, miss)| miss)
+    best.map(|(_, miss)| miss)
 }
 
 fn carried_by_group(group: &[usize], axles: &[Axle]) -> usize {

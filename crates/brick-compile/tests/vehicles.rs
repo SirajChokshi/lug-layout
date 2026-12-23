@@ -5,9 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::VehiclesError;
-use brick_compile::vehicle::{
-    face_reach, parts_join, Bogie, NearMiss, PartFace, Vehicle, VehicleError,
-};
+use brick_compile::vehicle::{face_reach, parts_join, Bogie, PartFace, Vehicle, VehicleError};
 use brick_ldraw::model::{bake_model, BakedModel};
 use running_gear::Pipeline;
 
@@ -428,7 +426,7 @@ fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_ge
 
     assert_eq!(
         refusal,
-        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length: 2878c01.dat sits 0 LDU across and 16 LDU along its joint from 4093b.dat, so the two don't join"
+        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length: 2878c01.dat sits 20 LDU across and 20 LDU along its joint from 2920.dat, so the two don't join"
     );
 }
 
@@ -807,26 +805,13 @@ fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
 
     assert_eq!(
         refusal(&one_wheelset),
-        VehicleError::Misjoined {
-            reason: Box::new(VehicleError::TooFewGuides { guides: 1 }),
-            miss: NearMiss {
-                part: "2878c01.dat".into(),
-                other: "3020.dat".into(),
-                across: 0.0,
-                along: 8.0,
-            },
-        }
+        VehicleError::TooFewGuides { guides: 1 }
     );
     match refusal(&long_and_rigid) {
-        VehicleError::Misjoined { reason, .. } => match *reason {
-            VehicleError::OffTheRails(clearance) => {
-                assert_eq!(clearance.along, 0.0);
-                assert!(clearance.offset > clearance.reach);
-            }
-            other => {
-                panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
-            }
-        },
+        VehicleError::OffTheRails(clearance) => {
+            assert_eq!(clearance.along, 0.0);
+            assert!(clearance.offset > clearance.reach);
+        }
         other => {
             panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
         }
