@@ -19,7 +19,12 @@ import {
 } from "@brr/render";
 import { decode, decodedOrThrow, type Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
-import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
+import {
+  STARTER_SHELF_FILE,
+  StarterShelfV1,
+  starterFilePath,
+  starterPicturePath,
+} from "@brr/schema/starters";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
@@ -409,6 +414,10 @@ class MemoryStarterFiles implements IStarterFiles {
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
+  }
 }
 
 async function startEditor(
@@ -563,6 +572,7 @@ beforeAll(async () => {
       [MISSING_PART, withMissingPart(authored.files)],
     ]),
   );
+  starterFiles = new Map([...starterFiles, [starterPicturePath(LOOP), new Uint8Array([1, 2, 3])]]);
   vi.unstubAllGlobals();
 }, 120_000);
 
@@ -597,6 +607,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "A train on a run of track beside a baseplate with a brick on it.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: `memory:${starterPicturePath(LOOP)}`,
       },
       {
         id: MISSING_PART,
@@ -604,6 +615,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "The same world, but its baseplate isn't a real part.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: null,
       },
     ],
   });

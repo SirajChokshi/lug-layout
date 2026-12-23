@@ -1,6 +1,8 @@
 use rustc_hash::FxHashMap;
 
-use crate::bridge::{HeldView, Proposals, Unchecked, WorldView};
+use crate::bridge::{
+    is_grouped, CarriedView, HeldView, Proposals, Unchecked, WorldView, GROUP_FRAME, GROUP_HELD,
+};
 use crate::face::{Face, RecordFace};
 use crate::ids::{PartKey, PlacementId};
 use crate::placed::{PlacedConnectors, Region};
@@ -32,6 +34,7 @@ impl Held {
             part: self.part,
             faces,
             pose: self.pose,
+            carried: &[],
         }
     }
 }
@@ -58,6 +61,7 @@ pub struct World {
     shapes: ShapeSet,
     placed: PlacedConnectors,
     placements: FxHashMap<PlacementId, PartKey>,
+    grouped: FxHashMap<PlacementId, (PartKey, LatticePose)>,
 }
 
 impl World {
@@ -94,10 +98,14 @@ impl World {
         pose: LatticePose,
     ) -> Result<(), WorldError> {
         within_reach(pose)?;
-        if self.placements.contains_key(&placement) {
+        if self.placements.contains_key(&placement) || self.grouped.contains_key(&placement) {
             return Err(WorldError::PlacedTwice(placement));
         }
         let faces = self.parts.get(&part).ok_or(WorldError::UnknownPart(part))?;
+        if is_grouped(placement) {
+            self.grouped.insert(placement, (part, pose));
+            return Ok(());
+        }
         if !self.placed.insert(placement, pose, faces) {
             return Err(WorldError::PoseOutOfReach(pose));
         }
@@ -106,6 +114,9 @@ impl World {
     }
 
     pub fn unplace(&mut self, placement: PlacementId) -> Result<(), WorldError> {
+        if self.grouped.remove(&placement).is_some() {
+            return Ok(());
+        }
         self.placements
             .remove(&placement)
             .ok_or(WorldError::UnknownPlacement(placement))?;
@@ -145,8 +156,47 @@ impl World {
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
         within_reach(held.pose)?;
-        self.run_bridges(plugins, Some(held.view(faces)), near, out, probes);
+        let carried = self.carried(held.placement);
+        let view = HeldView {
+            carried: &carried,
+            ..held.view(faces)
+        };
+        self.run_bridges(plugins, Some(view), near, out, probes);
         Ok(())
+    }
+
+    fn carried(&self, placement: PlacementId) -> Vec<CarriedView<'_>> {
+        let Some(&(_, frame)) = self.grouped.get(&GROUP_FRAME) else {
+            return Vec::new();
+        };
+        if placement != GROUP_HELD {
+            return Vec::new();
+        }
+        let back = frame.turn.inverse();
+        let mut carried: Vec<CarriedView<'_>> = self
+            .grouped
+            .iter()
+            .filter(|&(&member, _)| member != GROUP_FRAME)
+            .filter_map(|(&member, &(part, pose))| {
+                let faces = self.parts.get(&part)?;
+                let (x, z) =
+                    back.rotate(pose.x.checked_sub(frame.x)?, pose.z.checked_sub(frame.z)?);
+                let relative = LatticePose::new(
+                    x,
+                    z,
+                    pose.y_plates.checked_sub(frame.y_plates)?,
+                    pose.turn.then(back),
+                );
+                Some(CarriedView {
+                    placement: member,
+                    part,
+                    faces,
+                    relative,
+                })
+            })
+            .collect();
+        carried.sort_unstable_by_key(|member| member.placement);
+        carried
     }
 
     pub fn count_held(
@@ -159,7 +209,12 @@ impl World {
     ) -> Result<u32, WorldError> {
         let faces = self.held_faces(held.part)?;
         within_reach(held.pose)?;
-        Ok(self.count_bridges(plugins, held.view(faces), near, scratch, probes))
+        let carried = self.carried(held.placement);
+        let view = HeldView {
+            carried: &carried,
+            ..held.view(faces)
+        };
+        Ok(self.count_bridges(plugins, view, near, scratch, probes))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -175,11 +230,20 @@ impl World {
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
         poses.iter().try_for_each(|&pose| within_reach(pose))?;
+        let carried = self.carried(held.placement);
         counts.clear();
         counts.extend(poses.iter().map(|&pose| {
-            self.count_bridges(plugins, held.at(pose).view(faces), near, scratch, probes)
+            let view = HeldView {
+                carried: &carried,
+                ..held.at(pose).view(faces)
+            };
+            self.count_bridges(plugins, view, near, scratch, probes)
         }));
         Ok(())
+    }
+
+    pub(crate) fn part_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
+        self.held_faces(part)
     }
 
     fn held_faces(&self, part: PartKey) -> Result<&[Face], WorldError> {
@@ -242,6 +306,7 @@ impl World {
 
     fn is_placed(&self, part: PartKey) -> bool {
         self.placements.values().any(|&placed| placed == part)
+            || self.grouped.values().any(|&(placed, _)| placed == part)
     }
 }
 
@@ -727,6 +792,7 @@ mod tests {
                 part: PartKey(5),
                 faces: world.faces(PartKey(5)).unwrap(),
                 pose,
+                carried: &[],
             };
             let shown: Vec<PlacedFace> = held.posed().collect();
             world.place(PlacementId(7), PartKey(5), pose).unwrap();

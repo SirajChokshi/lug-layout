@@ -7,7 +7,17 @@ import {
   type PlayStationView,
   type PlaySwitchView,
 } from "@brr/client";
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import {
+  followSwitchHover,
+  hoverLever,
+  pointerCovered,
+  pointerSeen,
+  pointerX,
+  pointerY,
+  switchPointer,
+  usePointedSwitch,
+} from "./pointed-switch.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -19,6 +29,30 @@ const LEVER_HIT_RADIUS_PX = 18;
 const LEVER_LOCK_RADIUS_PX = 13;
 const LEVER_TILT_DEGREES = 30;
 const CALLOUT_GAP_PX = 18;
+const PAIRED_RADIUS_PX = 17;
+const STEM_HIT_RADIUS_PX = 4;
+const CALLOUT_FLOATS = 4;
+const RING_STROKE_HALF_PX = 1.5;
+const RING_OUTER_PX = LEVER_LOCK_RADIUS_PX + RING_STROKE_HALF_PX;
+
+interface LayerBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  hitRadius: number;
+}
+
+function measureLayer(layer: SVGSVGElement, box: LayerBox): void {
+  const rect = layer.getBoundingClientRect();
+  box.left = rect.left;
+  box.top = rect.top;
+  box.width = rect.width;
+  box.height = rect.height;
+  const hit = layer.querySelector(".switch-lever-hit");
+  const radius = hit ? Number.parseFloat(getComputedStyle(hit).r) : NaN;
+  box.hitRadius = Number.isFinite(radius) && radius > 0 ? radius : LEVER_HIT_RADIUS_PX;
+}
 
 function placeLevers(
   play: ITrainPlay,
@@ -26,12 +60,18 @@ function placeLevers(
   count: number,
   points: Float64Array,
   placed: Array<PlacedLabel | null>,
-  project: (out: Float64Array) => void = (out) => play.projectSwitches(out),
+  box: LayerBox,
+  switches: ReadonlyArray<PlaySwitchView>,
+  callouts: Float64Array,
 ): void {
-  project(points);
-  const width = layer.clientWidth;
-  const height = layer.clientHeight;
+  play.projectSwitches(points);
+  const width = box.width;
+  const height = box.height;
   const nodes = layer.children;
+  const hitX = pointerX() - box.left;
+  const hitY = pointerY() - box.top;
+  const seen = pointerSeen();
+  let hovered: number | null = null;
   for (let i = 0; i < count; i++) {
     const node = nodes[i];
     let lever = placed[i] ?? null;
@@ -46,11 +86,79 @@ function placeLevers(
       lever.node.setAttribute("visibility", visible ? "visible" : "hidden");
     }
     if (!visible) continue;
-    lever.translate.setTranslate(
-      (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width,
-      ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height,
-    );
+    const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
+    const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
+    lever.translate.setTranslate(x, y);
+    if (
+      seen &&
+      !pointerCovered() &&
+      onLever(hitX - x, hitY - y, box.hitRadius, switches[i], callouts, i * CALLOUT_FLOATS)
+    )
+      hovered = switches[i]?.index ?? i;
   }
+  hoverLever(hovered);
+}
+
+function measureCallouts(layer: SVGSVGElement, count: number, callouts: Float64Array): void {
+  const nodes = layer.children;
+  for (let i = 0; i < count; i++) {
+    const o = i * CALLOUT_FLOATS;
+    const callout = nodes[i]?.querySelector(".switch-lever-callout");
+    if (!(callout instanceof SVGGraphicsElement)) {
+      callouts[o + 2] = 0;
+      continue;
+    }
+    const box = callout.getBBox();
+    callouts[o] = box.x;
+    callouts[o + 1] = box.y;
+    callouts[o + 2] = box.width;
+    callouts[o + 3] = box.height;
+  }
+}
+
+function nearSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  r: number,
+): boolean {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len = vx * vx + vy * vy;
+  const t = len === 0 ? 0 : Math.min(1, Math.max(0, ((px - ax) * vx + (py - ay) * vy) / len));
+  const ox = px - (ax + t * vx);
+  const oy = py - (ay + t * vy);
+  return ox * ox + oy * oy <= r * r;
+}
+
+function onLever(
+  dx: number,
+  dy: number,
+  hitRadius: number,
+  view: PlaySwitchView | undefined,
+  callouts: Float64Array,
+  c: number,
+): boolean {
+  const head = dy + LEVER_RISE_PX;
+  const ringed = view?.lockedBy != null || view?.setByTrain === true;
+  const reach = ringed ? Math.max(hitRadius, RING_OUTER_PX) : hitRadius;
+  if (dx * dx + head * head <= reach * reach) return true;
+  if (nearSegment(dx, dy, 0, 0, 0, -LEVER_RISE_PX, STEM_HIT_RADIUS_PX)) return true;
+  const tilt = ((view?.diverging ? LEVER_TILT_DEGREES : -LEVER_TILT_DEGREES) * Math.PI) / 180;
+  const knobX = LEVER_ARM_PX * Math.sin(tilt);
+  const knobY = -LEVER_RISE_PX - LEVER_ARM_PX * Math.cos(tilt);
+  if (nearSegment(dx, dy, 0, -LEVER_RISE_PX, knobX, knobY, LEVER_KNOB_RADIUS_PX + 2)) return true;
+  const calloutWidth = callouts[c + 2] ?? 0;
+  if (calloutWidth > 0) {
+    const left = callouts[c] ?? 0;
+    const top = callouts[c + 1] ?? 0;
+    if (dx >= left && dx <= left + calloutWidth && dy >= top && dy <= top + (callouts[c + 3] ?? 0))
+      return true;
+  }
+  return false;
 }
 
 function setText(view: PlaySwitchView): string {
@@ -63,7 +171,15 @@ function leverLabel(view: PlaySwitchView): string {
   return `${view.label}, set ${setText(view)}${byTrain}${locked}`;
 }
 
-function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlaySwitchView }) {
+function Lever({
+  play,
+  view,
+  paired,
+}: {
+  readonly play: ITrainPlay;
+  readonly view: PlaySwitchView;
+  readonly paired: boolean;
+}) {
   const throwIt = (): void => play.throwSwitch(view.index);
   const onKeyDown = (event: KeyboardEvent<SVGGElement>): void => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -77,6 +193,7 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
       data-locked={view.lockedBy !== null}
       data-refused={view.refused}
       data-set-by-train={view.setByTrain}
+      data-paired={paired}
       role="button"
       tabIndex={0}
       aria-pressed={view.diverging}
@@ -85,12 +202,14 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
       visibility="hidden"
       onClick={throwIt}
       onKeyDown={onKeyDown}
+      {...switchPointer(view.index)}
     >
       <title>
         {view.lockedBy === null
           ? `${leverLabel(view)}. Click to throw it.`
           : `${leverLabel(view)}. It can be thrown once the train has left it.`}
       </title>
+      {paired && <circle className="switch-lever-pair" cy={-LEVER_RISE_PX} r={PAIRED_RADIUS_PX} />}
       <circle className="switch-lever-hit" cy={-LEVER_RISE_PX} r={LEVER_HIT_RADIUS_PX} />
       <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
       {view.setByTrain && (
@@ -109,6 +228,9 @@ function Lever({ play, view }: { readonly play: ITrainPlay; readonly view: PlayS
         <line className="switch-lever-arm" y2={-LEVER_ARM_PX} />
         <circle className="switch-lever-knob" cy={-LEVER_ARM_PX} r={LEVER_KNOB_RADIUS_PX} />
       </g>
+      <text className="switch-lever-number" y={-LEVER_RISE_PX}>
+        {view.index + 1}
+      </text>
       {view.lockedBy !== null && (
         <circle className="switch-lever-lock" cy={-LEVER_RISE_PX} r={LEVER_LOCK_RADIUS_PX} />
       )}
@@ -166,6 +288,37 @@ function StationMark({
   );
 }
 
+function placeStations(
+  play: ITrainPlay,
+  layer: SVGSVGElement,
+  count: number,
+  points: Float64Array,
+  placed: Array<PlacedLabel | null>,
+  box: LayerBox,
+): void {
+  play.projectStations(points);
+  const nodes = layer.children;
+  for (let i = 0; i < count; i++) {
+    const node = nodes[i];
+    let mark = placed[i] ?? null;
+    if (mark?.node !== node) {
+      mark = placedLabel(node);
+      placed[i] = mark;
+    }
+    if (!mark) continue;
+    const o = i * PROJECTION_FLOATS;
+    const visible = points[o + PROJECTED_IN_VIEW] === 1;
+    if ((mark.node.getAttribute("visibility") === "visible") !== visible) {
+      mark.node.setAttribute("visibility", visible ? "visible" : "hidden");
+    }
+    if (!visible) continue;
+    mark.translate.setTranslate(
+      (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * box.width,
+      ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * box.height,
+    );
+  }
+}
+
 export function StationMarks({ play }: { readonly play: ITrainPlay }) {
   const { status, stations } = usePlaySnapshot(play);
   const layerRef = useRef<SVGSVGElement>(null);
@@ -175,14 +328,20 @@ export function StationMarks({ play }: { readonly play: ITrainPlay }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
-    const project = (out: Float64Array): void => play.projectStations(out);
+    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    measureLayer(layer, box);
+    const resized = new ResizeObserver(() => measureLayer(layer, box));
+    resized.observe(layer);
     let frame = 0;
     const tick = (): void => {
-      placeLevers(play, layer, count, points, placed, project);
+      placeStations(play, layer, count, points, placed, box);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+    };
   }, [play, count]);
   if (count === 0) return null;
   return (
@@ -200,26 +359,57 @@ export function StationMarks({ play }: { readonly play: ITrainPlay }) {
 
 export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
   const { status, switches } = usePlaySnapshot(play);
+  const pointed = usePointedSwitch();
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? switches.length : 0;
+  const switchesRef = useRef(switches);
+  const calloutsRef = useRef(new Float64Array(0));
+  useEffect(() => {
+    switchesRef.current = switches;
+  }, [switches]);
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    const shown = status === "running" ? switches.length : 0;
+    if (!layer || shown === 0) return;
+    if (calloutsRef.current.length !== shown * CALLOUT_FLOATS)
+      calloutsRef.current = new Float64Array(shown * CALLOUT_FLOATS);
+    const callouts = calloutsRef.current;
+    const measure = (): void => measureCallouts(layer, shown, callouts);
+    measure();
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => document.fonts.removeEventListener("loadingdone", measure);
+  }, [status, switches]);
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
+    const callouts = calloutsRef.current;
+    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    measureLayer(layer, box);
+    const resized = new ResizeObserver(() => measureLayer(layer, box));
+    resized.observe(layer);
+    const remeasure = (): void => measureLayer(layer, box);
+    window.addEventListener("resize", remeasure);
     let frame = 0;
+    const unfollow = followSwitchHover();
     const tick = (): void => {
-      placeLevers(play, layer, count, points, placed);
+      placeLevers(play, layer, count, points, placed, box, switchesRef.current, callouts);
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+      window.removeEventListener("resize", remeasure);
+      unfollow();
+    };
   }, [play, count]);
   if (count === 0) return null;
   return (
     <svg className="switch-levers" ref={layerRef} role="group" aria-label="Switch levers">
       {switches.map((view) => (
-        <Lever key={view.index} play={play} view={view} />
+        <Lever key={view.index} play={play} view={view} paired={pointed === view.index} />
       ))}
     </svg>
   );

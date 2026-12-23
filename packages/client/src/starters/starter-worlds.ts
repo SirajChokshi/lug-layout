@@ -3,6 +3,7 @@ import {
   STARTER_SHELF_FILE,
   StarterShelfV1,
   starterFilePath,
+  starterPicturePath,
   type StarterV1,
 } from "@brr/schema/starters";
 import {
@@ -26,6 +27,7 @@ export interface StarterWorldView {
   readonly summary: string;
   readonly placements: number;
   readonly track: number;
+  readonly picture: string | null;
 }
 
 export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
@@ -209,6 +211,7 @@ export class StarterWorlds implements IStarterWorlds {
       summary: starter.summary,
       placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
+      picture: this.files.url(starterPicturePath(starter.world)),
     };
   }
 

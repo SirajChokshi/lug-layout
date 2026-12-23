@@ -24,6 +24,7 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type StreetSide,
 } from "./kernel-roads.ts";
 export {
   SLOT_LIVE,
@@ -112,6 +113,7 @@ export {
   ConsistLayout,
   consistMembers,
   consistOf,
+  namedConsist,
   consistPoseProblem,
   memberTurned,
   membersSwapped,
@@ -383,6 +385,7 @@ export {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -701,6 +704,7 @@ export {
   type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
+  KernelSeam,
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,

@@ -50,11 +50,14 @@ export interface IEditorCamera {
   setSafeArea(leftPx: number, topPx: number, rightPx: number, bottomPx: number): void;
   frame(nowMs: number): void;
   glideSettled(): boolean;
+  navigations(): number;
+  swapsOnly(): boolean;
   onGlideStart(listener: (() => void) | null): void;
   orbit(dxPx: number, dyPx: number): void;
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void;
   wheel(input: WheelInput, anchor: Float64Array | null): void;
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
@@ -79,6 +82,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
+  storedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -169,6 +173,17 @@ function withRoom(placed: Float64Array, plan: PlanRegion): Float64Array {
   return boxes;
 }
 
+function withTables(placed: Float64Array, plans: IPlanService): Float64Array {
+  const tables = plans.plans().flatMap((plan) => plans.regionView(plan.id).tables);
+  if (tables.length === 0) return placed;
+  const boxes = new Float64Array(placed.length + tables.length * BOX_FLOATS);
+  boxes.set(placed);
+  tables.forEach((table, index) => {
+    boxes.set(boxFloats(flatBox(table.surface)), placed.length + index * BOX_FLOATS);
+  });
+  return boxes;
+}
+
 export function fitAllBox(plans: IPlanService): WorldBox {
   return (
     placementsBox(plans.placements()) ??
@@ -254,6 +269,14 @@ export class EditorCamera implements IEditorCamera {
     return this.view.glideSettled();
   }
 
+  navigations(): number {
+    return this.view.navigations();
+  }
+
+  swapsOnly(): boolean {
+    return this.view.swapsOnly();
+  }
+
   onGlideStart(listener: (() => void) | null): void {
     this.view.onGlideStart(listener);
   }
@@ -275,6 +298,10 @@ export class EditorCamera implements IEditorCamera {
 
   groundDirection(rightPx: number, downPx: number): GroundDirection {
     return this.view.groundDirection(rightPx, downPx);
+  }
+
+  groundDirectionInto(rightPx: number, downPx: number, out: Float64Array, at: number): void {
+    this.view.groundDirectionInto(rightPx, downPx, out, at);
   }
 
   wheel(input: WheelInput, anchor: Float64Array | null): void {
@@ -434,7 +461,7 @@ export class EditorCamera implements IEditorCamera {
           placementBoxes(plans.placements(), (row) => plans.contains(active.id, row)),
           active,
         )
-      : placementBoxes(plans.placements());
+      : withTables(placementBoxes(plans.placements()), plans);
     this.view.fitAll(boxes.length > 0 ? boxes : boxFloats(fitAllBox(plans)));
   }
 
@@ -447,7 +474,7 @@ export class EditorCamera implements IEditorCamera {
   private layoutBoxes(): Float64Array {
     const placed = placementBoxes(this.plans.placements());
     const active = this.activePlanToFit();
-    return active ? withRoom(placed, active) : placed;
+    return active ? withRoom(placed, active) : withTables(placed, this.plans);
   }
 
   setFitsPlan(fitsPlan: boolean): void {
@@ -504,6 +531,10 @@ export class EditorCamera implements IEditorCamera {
     return this.view.savedView();
   }
 
+  storedView(): SavedViewV1 {
+    return this.view.storedView();
+  }
+
   matchesView(view: SavedViewV1): boolean {
     return this.view.matchesView(view);
   }
@@ -514,7 +545,6 @@ export class EditorCamera implements IEditorCamera {
 
   restoreView(view: SavedViewV1 | null): void {
     this.view.restore(view);
-    if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
   }
 

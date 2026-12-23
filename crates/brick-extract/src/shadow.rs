@@ -7,6 +7,7 @@ use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, Malf
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
+use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
@@ -59,6 +60,7 @@ pub fn verified_patch_paths(manifest: &serde_json::Value) -> HashSet<String> {
 pub struct ShadowPatches<'a, S: Library + ?Sized> {
     pub files: &'a S,
     pub verified: &'a HashSet<String>,
+    pub copies: &'a [GeometryCopy],
 }
 
 #[derive(Clone, Copy)]
@@ -308,13 +310,92 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     Status::Unverified
                 },
             };
-            if let Some(text) = patches.files.source(path) {
-                self.read_tier(path, text, tier, depth, &mut out);
+            match patches.files.source(path) {
+                Some(text) => self.read_tier(path, text, tier, depth, &mut out),
+                None => self.copy_by_geometry(path, tier, depth, &mut out),
             }
         }
         let gathered = Rc::new(out);
         self.gathered.insert(path.to_string(), Rc::clone(&gathered));
         gathered
+    }
+
+    fn copy_by_geometry(&mut self, path: &str, tier: Tier, depth: usize, out: &mut Gathered) {
+        let Some(patches) = &self.patches else {
+            return;
+        };
+        if patches.copies.is_empty() || self.library.source(path).is_none() {
+            return;
+        }
+        let copies = patches.copies;
+        let files = patches.files;
+        let Some(outline) = Outline::of(self.library, path) else {
+            return;
+        };
+        if !copies.iter().any(|copy| copy.shape == outline.shape) {
+            return;
+        }
+        let Some(here) = canonical_of(&outline) else {
+            return;
+        };
+        for copy in copies {
+            let source = patch_path(&copy.part);
+            if source == path {
+                continue;
+            }
+            if !copy.digests_alike(&here) {
+                continue;
+            }
+            let Some(faces) = files.source(&faces_path(&copy.part)) else {
+                continue;
+            };
+            let placements = copy.placements_into(&here, faces);
+            let Some(text) = files.source(&source).filter(|_| !placements.is_empty()) else {
+                continue;
+            };
+            let mut read = Gathered::default();
+            self.read_tier(
+                &source,
+                text,
+                Tier {
+                    source: tier.source,
+                    status: Status::Unverified,
+                },
+                depth,
+                &mut read,
+            );
+            let moved = |at: &Affine| -> Vec<Connector> {
+                read.connectors
+                    .iter()
+                    .map(|traced| Connector {
+                        status: Status::Unverified,
+                        ..placed(&traced.connector, at)
+                    })
+                    .collect()
+            };
+            let chosen = moved(&placements[0]);
+            let agreed = placements[1..].iter().all(|at| {
+                let other = moved(at);
+                other.len() == chosen.len()
+                    && chosen
+                        .iter()
+                        .all(|c| other.iter().any(|o| same_connector(c, o)))
+            });
+            if !agreed {
+                continue;
+            }
+            out.issues.extend(read.issues.iter().cloned());
+            for connector in chosen {
+                if !out
+                    .connectors
+                    .iter()
+                    .any(|held| same_connector(&held.connector, &connector))
+                {
+                    out.connectors.push(Traced::declared(connector));
+                }
+            }
+            return;
+        }
     }
 
     fn read_tier(&mut self, path: &str, text: &str, tier: Tier, depth: usize, out: &mut Gathered) {

@@ -1,4 +1,11 @@
-import { RAIL_SPOT_FLOATS, rigidLift, SPOT_DISTANCE, SPOT_EDGE, SPOT_OFFSET } from "@brr/domain";
+import {
+  RAIL_SPOT_FLOATS,
+  rigidLift,
+  SPOT_DISTANCE,
+  SPOT_EDGE,
+  SPOT_OFFSET,
+  type ConsistHandle,
+} from "@brr/domain";
 import type { StationRecordV1 } from "@brr/schema/world";
 import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
@@ -33,7 +40,13 @@ import {
 } from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
-import { trainLabel, vehicleBoxes, type IRailYard } from "../trains/rail-yard.ts";
+import {
+  trainLabel,
+  trainNamed,
+  vehicleBoxes,
+  type IRailYard,
+  type TrainMember,
+} from "../trains/rail-yard.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import { pieceRecord, type PieceRefs, type RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
@@ -55,7 +68,10 @@ export interface PlaySwitchView {
 
 export interface PlayTrainView {
   readonly index: number;
+  readonly slot: number;
+  readonly renamable: boolean;
   readonly label: string;
+  readonly named: boolean;
   readonly vehicles: number;
   readonly lengthLdu: number;
   readonly speedLduPerS: number;
@@ -116,7 +132,9 @@ export interface ITrainPlay {
   start(): Promise<void>;
   stop(): void;
   drive(signedSpeedLduPerS: number): void;
+  toggleRun(): void;
   chooseDriven(train: number): void;
+  renameTrain(train: number, name: string, eventTimeMs: number): void;
   throwSwitch(index: number): void;
   setAutopilot(on: boolean): void;
   setMarkingStations(on: boolean): void;
@@ -250,7 +268,8 @@ function footprintDistance(
 }
 
 interface RunningTrain {
-  readonly label: string;
+  readonly members: ReadonlyArray<TrainMember>;
+  readonly handle: ConsistHandle;
   readonly bodies: ConsistBodies;
   readonly firstVehicle: number;
   readonly lengthLdu: number;
@@ -258,6 +277,7 @@ interface RunningTrain {
   readonly halfWidths: Float64Array;
   readonly heights: Float64Array;
   targetLduPerS: number;
+  resumeLduPerS: number;
   blockedBy: number;
 }
 
@@ -316,6 +336,8 @@ export class TrainPlay implements ITrainPlay {
   private obstacleLabels: ReadonlyArray<string> = [];
   private session = 0;
   private thrownTo: Int8Array = new Int8Array(0);
+  private throwsInFlight: Uint8Array = new Uint8Array(0);
+  private throwSettledAt: Float64Array = new Float64Array(0);
   private setByTrain: Uint8Array = new Uint8Array(0);
   private refusedSwitch = NO_SWITCH;
   private lockNotice: string | null = null;
@@ -500,7 +522,8 @@ export class TrainPlay implements ITrainPlay {
         vehicleLengths: Float64Array.from(vehicles, (vehicle) => vehicle.spec.lengthLdu),
         halfWidths: Float64Array.from(halfWidths),
         heights: Float64Array.from(heights),
-        label: trainLabel(train.members),
+        members: train.members,
+        handle: train.handle,
         bodies: new ConsistBodies(this.backend, this.vehicleIds, {
           vehicles,
           vehicleModels,
@@ -510,10 +533,13 @@ export class TrainPlay implements ITrainPlay {
         firstVehicle: first,
         lengthLdu: vehicles.reduce((sum, vehicle) => sum + vehicle.spec.lengthLdu, 0),
         targetLduPerS: 0,
+        resumeLduPerS: MAX_SPEED_LDU_PER_S / 2,
         blockedBy: NOT_BLOCKED,
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
+    this.throwsInFlight = new Uint8Array(rails.switchStates.length);
+    this.throwSettledAt = new Float64Array(rails.switchStates.length);
     this.setByTrain = new Uint8Array(rails.switchStates.length);
     this.refusedSwitch = NO_SWITCH;
     this.update({
@@ -722,30 +748,49 @@ export class TrainPlay implements ITrainPlay {
     return this.editor.setStations([...saved, station]);
   }
 
+  renameTrain(train: number, name: string, eventTimeMs: number): void {
+    const renamed = this.running[train];
+    if (this.state.status !== "running" || !renamed) return;
+    this.editor.renameRailTrain(renamed.handle, name, eventTimeMs);
+    this.publishStatus();
+  }
+
   drive(signedSpeedLduPerS: number): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
     const max = this.state.maxSpeedLduPerS;
     const target = Math.min(Math.max(signedSpeedLduPerS, -max), max);
     train.targetLduPerS = target;
+    if (target !== 0) train.resumeLduPerS = target;
     this.update({ targetLduPerS: target, notice: null, autopilot: "off" });
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
+  }
+
+  toggleRun(): void {
+    const train = this.running[this.state.driven];
+    if (this.state.status !== "running" || !train) return;
+    this.drive(this.state.targetLduPerS !== 0 ? 0 : train.resumeLduPerS);
   }
 
   throwSwitch(index: number): void {
     if (this.state.status !== "running") return;
     const current = this.state.switches[index];
     if (!current) return;
-    const state = current.diverging ? STRAIGHT : DIVERGING;
+    const pending = this.thrownTo[index] ?? NOT_THROWN;
+    const from = pending === NOT_THROWN ? (current.diverging ? DIVERGING : STRAIGHT) : pending;
+    const state = from === DIVERGING ? STRAIGHT : DIVERGING;
     this.thrownTo[index] = state;
+    this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 0) + 1;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
+      this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 1) - 1;
+      this.throwSettledAt[index] = this.sim.latestFrame()?.tick ?? -1;
       if (accepted) {
         this.refusedSwitch = NO_SWITCH;
         this.update({ notice: null });
         this.publishStatus();
         return;
       }
-      this.thrownTo[index] = NOT_THROWN;
+      if (this.throwsInFlight[index] === 0) this.thrownTo[index] = NOT_THROWN;
       this.refusedSwitch = index;
       this.lockNotice = this.lockedNotice(index, current.label);
       this.update({ notice: this.lockNotice });
@@ -763,7 +808,8 @@ export class TrainPlay implements ITrainPlay {
 
   private heldByLabel(held: number | undefined): string | null {
     if (held === undefined || held === NOT_HELD) return null;
-    return this.running[held - 1]?.label ?? null;
+    const train = this.running[held - 1];
+    return train ? trainLabel(train.members) : null;
   }
 
   rerail(): void {
@@ -1006,7 +1052,10 @@ export class TrainPlay implements ITrainPlay {
       }
       return {
         index: t,
-        label: train.label,
+        slot: this.editor.trainSlot(train.handle),
+        renamable: this.editor.trainRenamable(train.handle),
+        label: trainLabel(train.members),
+        named: trainNamed(train.members),
         vehicles: train.bodies.consist.vehicles.length,
         lengthLdu: train.lengthLdu,
         speedLduPerS: data[layout.trainSpeedStart + t] ?? 0,
@@ -1068,7 +1117,7 @@ export class TrainPlay implements ITrainPlay {
       train.targetLduPerS = 0;
       if (t !== this.state.driven) continue;
       const model = this.obstacleLabels[blockedBy - 1] ?? "a model";
-      notice = `${train.label} stopped at ${model}`;
+      notice = `${trainLabel(train.members)} stopped at ${model}`;
     }
     return notice;
   }
@@ -1082,14 +1131,25 @@ export class TrainPlay implements ITrainPlay {
 
   private switchesChanged(states: ArrayLike<number>, held: ArrayLike<number>): boolean {
     let changed = false;
+    const tick = this.sim.latestFrame()?.tick ?? -1;
     for (let s = 0; s < this.state.switches.length; s++) {
       const view = this.state.switches[s];
       if (!view) continue;
       const state = states[s] ?? STRAIGHT;
+      const pending = this.thrownTo[s] ?? NOT_THROWN;
+      const settled = this.throwsInFlight[s] === 0;
+      const overridden =
+        pending !== NOT_THROWN &&
+        settled &&
+        pending !== state &&
+        tick > (this.throwSettledAt[s] ?? -1);
       if (view.diverging !== (state === DIVERGING)) {
-        this.setByTrain[s] = this.thrownTo[s] === state ? 0 : 1;
-        this.thrownTo[s] = NOT_THROWN;
+        this.setByTrain[s] = pending === NOT_THROWN || overridden ? 1 : 0;
         changed = true;
+      }
+      if (pending !== NOT_THROWN && settled && (pending === state || overridden)) {
+        this.thrownTo[s] = NOT_THROWN;
+        if (overridden) this.setByTrain[s] = 1;
       }
       if (
         view.lockedBy !== this.heldByLabel(held[s]) ||
