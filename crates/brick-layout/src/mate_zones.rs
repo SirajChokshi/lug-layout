@@ -32,6 +32,7 @@ pub struct MateRow {
     pub joint: u32,
     pub male: bool,
     pub engaged: Option<Engagement>,
+    pub whole: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -110,6 +111,7 @@ struct Zone {
     waiver: Option<Waiver>,
     region: [f64; BOX_INTS],
     rising: Rising,
+    whole: bool,
 }
 
 impl Zone {
@@ -251,6 +253,7 @@ impl MateZones {
             waiver: row.engaged.as_ref().and_then(waiver_of),
             region,
             rising: rising_of(row),
+            whole: row.whole,
         };
         zone.cover_cells();
         self.zones.push(zone);
@@ -298,12 +301,14 @@ impl MateZones {
         let region = region.map(f64::from);
         let mut mated = false;
         let mut contained = false;
+        let mut whole = false;
         self.waivers.clear();
         for zone in &self.zones {
             if zone.partner != owner || zone.own != own || zone.theirs != theirs {
                 continue;
             }
             mated = true;
+            whole |= zone.whole;
             contained |= within(&region, &zone.region);
             if let Some(waiver) = zone.waiver {
                 self.waivers.push(waiver);
@@ -317,6 +322,9 @@ impl MateZones {
         else {
             return contained;
         };
+        if whole {
+            return contained;
+        }
         !items_overlap(
             &PosedItem::new(held.technic, own_item, held.pose),
             &PosedItem::new(other.technic, their_item, other.pose),
@@ -392,6 +400,7 @@ mod tests {
                 to: 0.0,
                 radius: f64::from(6 * LDU),
             }),
+            whole: false,
         }
     }
 
