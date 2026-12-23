@@ -365,6 +365,22 @@ it("takes a removed world off the list at once while another tab still has its d
   });
 });
 
+it("leaves out a list entry whose world was deleted and lost its saved copy, and keeps a tombstoned world whose copy is still stored", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const leftover = await worlds.create(HEADER, [], []);
+  const marked = await worlds.create(HEADER, [], []);
+  const cleared = await worlds.create(HEADER, [], []);
+  await worlds.tombstone(leftover.id);
+  await worlds.tombstone(marked.id);
+  await deleteDatabase(factory, worldDatabaseName(leftover.id));
+  await deleteDatabase(factory, worldDatabaseName(cleared.id));
+
+  const listed = (await repositoryOn(factory).list()).map(({ id }) => id).toSorted();
+
+  expect(listed).toEqual([marked.id, cleared.id].toSorted());
+});
+
 it("keeps a deleted world's tombstone in a database of its own, apart from the world list, until it's taken back or the world is restored under its id", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);

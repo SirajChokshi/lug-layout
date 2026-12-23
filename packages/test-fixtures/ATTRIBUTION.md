@@ -1292,6 +1292,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4168.dat` | Train Signal Mast | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4169.dat` | Train Signal Stand | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4174735a.dat` | Sticker 2.8 x 2.8 Round Train Fan | Tony Hafner [hafhead] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41749.dat` | Slope Brick Round 3 x 8 x 2 Right | Brent Jackson [bjackson] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4175.dat` | Plate 1 x 2 with Ladder | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |

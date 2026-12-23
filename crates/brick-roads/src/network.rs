@@ -32,7 +32,7 @@ pub enum Side {
 }
 
 impl Side {
-    fn of(side: u8) -> Side {
+    pub(crate) fn of(side: u8) -> Side {
         match side {
             0 => Side::MinX,
             1 => Side::MaxX,
