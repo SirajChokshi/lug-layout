@@ -374,6 +374,8 @@ import {
   buildableAsPlanned,
   issueTallyText,
   planTally,
+  planVerdict as coverageVerdict,
+  planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
@@ -1960,6 +1962,116 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
     thrownInPlay: straightSet,
     afterPlay: branchSet,
   });
+}, 120_000);
+
+it("throws a switch in Play once for each throw when two throws come before the first lands, so a quick double throw leaves it as it was", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const sent: number[] = [];
+  const command = sim.command.bind(sim);
+  vi.spyOn(sim, "command").mockImplementation((asked) => {
+    if (asked.kind === "switch") sent.push(asked.state);
+    return command(asked);
+  });
+  await play.start();
+  const asLaid = play.snapshot().switches[0]?.diverging;
+
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  const afterDouble = [...sent];
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  const afterTriple = [...sent];
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(!asLaid));
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(asLaid));
+  play.stop();
+
+  const laid = asLaid ? 1 : 0;
+  const turned = 1 - laid;
+  expect({ afterDouble, afterTriple, settled: sent }).toEqual({
+    afterDouble: [turned, laid],
+    afterTriple: [turned, laid, turned, laid, turned],
+    settled: [turned, laid, turned, laid, turned, laid],
+  });
+}, 120_000);
+
+it("marks a switch set by a train when a train trailing through it reverses a settled throw before any frame shows it, and throws from the switch's actual state next", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  drawOval(editor, backend, TRACK_ITEM_ID, 800);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const far = curveFarthestFrom(editor, [{ x: 0, z: 0 }]);
+  await placer(editor, backend)(LOCOMOTIVE, far.x, far.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const asLaid = play.snapshot().switches[0]?.diverging === true;
+  const laid = asLaid ? 1 : 0;
+  const turned = 1 - laid;
+  const shown = sim.latestFrame();
+  if (!shown) throw new Error("no sim frame");
+  const stale = { ...shown, data: shown.data.slice() };
+  let frozen = true;
+  const real = sim.latestFrame.bind(sim);
+  vi.spyOn(sim, "latestFrame").mockImplementation(() => (frozen ? stale : real()));
+  const command = sim.command.bind(sim);
+  const sent: number[] = [];
+  vi.spyOn(sim, "command").mockImplementation((asked) => {
+    if (asked.kind === "switch") sent.push(asked.state);
+    return command(asked);
+  });
+  const simSwitch = () => {
+    const frame = real();
+    return frame ? frame.data[sim.frameLayout().switchStart] : undefined;
+  };
+
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(simSwitch()).toBe(turned));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  play.drive(-160);
+  for (let i = 0; i < 200 && simSwitch() !== laid; i++) sim.advance(10);
+  const trailed = simSwitch();
+  frozen = false;
+  play.chooseDriven(0);
+  const reversed = play.snapshot().switches[0];
+  play.throwSwitch(0);
+  play.stop();
+
+  expect({
+    trailed,
+    diverging: reversed?.diverging,
+    setByTrain: reversed?.setByTrain,
+    next: sent[1],
+  }).toEqual({ trailed: laid, diverging: asLaid, setByTrain: true, next: turned });
 }, 120_000);
 
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
@@ -5792,6 +5904,10 @@ class MemoryStarterFiles implements IStarterFiles {
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
+  }
 }
 
 const CLUB_STARTER = "club-layout";
@@ -8599,9 +8715,12 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   const notices = new Set<string>();
+  const counted: string[] = [];
   const stopWatching = editor.subscribe(() => {
     const shown = editor.snapshot().modelImport;
     if (shown) notices.add(`${shown.file} ${shown.status}`);
+    const text = shown ? modelImportText(shown) : "";
+    if (/^Importing brick-layout\.ldr… \d+ of \d+ files$/u.test(text)) counted.push(text);
   });
 
   const held = await editor.importLayoutFile({
@@ -8610,12 +8729,14 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   });
   stopWatching();
   const notice = editor.snapshot().modelImport;
+  const [, resolved, total] = /(\d+) of (\d+) files$/u.exec(counted.at(-1) ?? "") ?? [];
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 
   expect(held).toBe(true);
+  expect({ counted: counted.length > 0, resolved }).toEqual({ counted: true, resolved: total });
   expect([...notices]).toEqual(["brick-layout.ldr importing", "brick-layout.ldr held"]);
   expect(notice).toMatchObject({
     file: "brick-layout.ldr",
@@ -9795,7 +9916,7 @@ it("keeps the real parts an LSynth band is built from in the parts list, such as
       tables: null,
       names: NO_PART_NAMES,
     }),
-    bomRevision: () => 0,
+    bomRevision: () => "0",
     bomWorld: () => 0,
   };
 
@@ -14015,6 +14136,150 @@ it("builds every palette baseplate and road plate, in each colour it offers, exa
   expect(differences).toEqual([]);
 }, 600_000);
 
+const USERS_STREET = [
+  "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "1 15 0 -16 0 1 0 0 0 1 0 0 0 1 87079.dat",
+];
+
+const MIRRORED_USERS_STREET = [
+  "1 72 0 0 0 -1 0 0 0 1 0 0 0 1 44336p04.dat",
+  ...USERS_STREET.slice(1),
+];
+
+async function skippedModelsIn(name: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  await placer(editor, backend)(ROAD_STRAIGHT, 320, 320);
+  await placer(editor, backend)(
+    await importUserFile(editor, name, userRoadFile(name, parts)),
+    320,
+    960,
+  );
+  const read = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      skippedModels: plans.contents(planId)?.roadPartSkippedModels ?? null,
+      notMade: planCoverage(plans, planId).notMade.length,
+    };
+  };
+  const placed = await read();
+  selectAt(editor, backend, 320, 960);
+  editor.deleteSelection(0);
+  const removed = await read();
+  editor.undo(0);
+  const undone = await read();
+  editor.redo(0);
+  const redone = await read();
+  return { placed, removed, undone, redone };
+}
+
+async function streetChecksOf(file: string, parts: ReadonlyArray<string>) {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = oneTableRoom(plans);
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 320, 320);
+  await place(await importUserFile(editor, file, userRoadFile(file, parts)), 320, 960);
+  const roadsJoin = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "roadJoin");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const matching = { roads: editor.snapshot().roads, coverage: roadsJoin()?.coverage.kind };
+
+  await place(DUAL_CARRIAGEWAY, 320, 1600);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const wider = roadsJoin();
+  const { notMade } = planCoverage(plans, planId);
+  return {
+    joinedMatching: matching.roads.joinedCells > 0 && matching.roads.mismatchedCells === 0,
+    coverageMatching: matching.coverage,
+    mismatchedWider: editor.snapshot().roads.mismatchedCells,
+    coverageWider: wider?.coverage.kind,
+    namedWider: wider?.issues.map((issue) => issue.message.split(" at stud")[0]).toSorted(),
+    notMade: notMade.length,
+    roadChecksNotMade: notMade
+      .filter((row) => /road/iu.test(`${row.label} ${row.detail}`))
+      .map((row) => `${row.label} · ${row.scope?.text ?? ""}`),
+    verdict: planVerdictText(coverageVerdict(plans, planId)),
+  };
+}
+
+it("checks the road joins of a user's own street with a car on it: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a street whose road plate is mirrored lists a road check not made yet", async () => {
+  const file = "my-street-with-a-car.ldr";
+  const mirroredFile = "my-mirrored-street-with-a-car.ldr";
+
+  expect(await streetChecksOf(file, USERS_STREET)).toEqual({
+    joinedMatching: true,
+    coverageMatching: "ok",
+    mismatchedWider: 4,
+    coverageWider: "failing",
+    namedWider: ["30225b Baseplate 32 x 32 Road 8-Stud Dual, Dark_Bluish_Grey", file],
+    notMade: 2,
+    roadChecksNotMade: [],
+    verdict: expect.stringContaining("2 checks not made yet"),
+  });
+
+  const H = Math.SQRT1_2;
+  const TILTED = `${H} 0 ${H} 0 1 0 ${-H} 0 ${H}`;
+  expect({
+    tiltedTile: await skippedModelsIn("my-tilted-tile.ldr", [`1 15 0 0 0 ${TILTED} 87079.dat`]),
+    tiltedStuddedPlate: await skippedModelsIn("my-tilted-studded-plate.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      `1 16 0 -8 0 ${TILTED} 3022.dat`,
+    ]),
+    sidewaysStuddedPlates: await skippedModelsIn("my-sideways-plates.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "1 16 -50 -24 0 0 -1 0 1 0 0 0 0 1 3022.dat",
+      "1 4 50 -24 0 0 1 0 -1 0 0 0 0 1 3022.dat",
+    ]),
+    snotWall: await skippedModelsIn("my-snot-wall.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 0 0 -20 1 0 0 0 0 -1 0 1 0 87079.dat",
+    ]),
+  }).toEqual({
+    snotWall: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedTile: {
+      placed: { skippedModels: 1, notMade: 3 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 1, notMade: 3 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    tiltedStuddedPlate: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+    sidewaysStuddedPlates: {
+      placed: { skippedModels: 0, notMade: 2 },
+      removed: { skippedModels: 0, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 2 },
+      redone: { skippedModels: 0, notMade: 2 },
+    },
+  });
+
+  const mirrored = await streetChecksOf(mirroredFile, MIRRORED_USERS_STREET);
+  expect({
+    ...mirrored,
+    verdict: mirrored.verdict.endsWith("3 checks not made yet"),
+  }).toEqual({
+    joinedMatching: false,
+    coverageMatching: "notChecked",
+    mismatchedWider: 0,
+    coverageWider: "notChecked",
+    namedWider: [],
+    notMade: 3,
+    roadChecksNotMade: ["Road on parts off the studs' angles · 1 model"],
+    verdict: true,
+  });
+}, 300_000);
+
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
   "nudge-right",
@@ -15183,6 +15448,20 @@ it("frames the active plan's room with only the placements inside it on Fit all 
   };
   const buildAgain = fittedInBuild();
 
+  const bareTable = { minX: 0, minZ: 1_280, maxX: 640, maxZ: 1_920 };
+  plans.drawTable(bareTable);
+  fitAll("orbit", false);
+  const buildWithBareTable = {
+    tableInView: [
+      [bareTable.minX, bareTable.minZ],
+      [bareTable.maxX, bareTable.minZ],
+      [bareTable.maxX, bareTable.maxZ],
+      [bareTable.minX, bareTable.maxZ],
+    ].every(([x, z]) => inView([x ?? 0, z ?? 0])),
+    roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+  };
+  editor.undo(0);
+
   const sideRoomX = 60 * CHUNK_LDU;
   const side = plans.createPlan({
     name: "Side hall",
@@ -15212,12 +15491,14 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    buildWithBareTable,
     sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    buildWithBareTable: { tableInView: true, roomCornersBeyondItInView: 0 },
     sideHall: {
       target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
       otherPlanInView: false,
@@ -15225,6 +15506,49 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
+}, 120_000);
+
+it("frames only the tables on Fit all in Build when an enlarged room holds tables and nothing is placed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const hall = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: 640, minZ: 0, maxX: 1_280, maxZ: 640 });
+  const fitted = (): SavedViewV1 => {
+    camera.setMode("orbit");
+    camera.setFitsPlan(false);
+    camera.fitAll();
+    camera.frame(0);
+    camera.frame(1_000);
+    return camera.savedView();
+  };
+  const tablesOnly = fitted();
+  camera.setFitsPlan(true);
+  camera.fitAll();
+  camera.frame(2_000);
+  camera.frame(3_000);
+  const roomInPlan = camera.savedView();
+  const crate = await importUserFile(
+    editor,
+    "my-crate.ldr",
+    userRoadFile("my-crate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(crate, 320, 320);
+  editor.chooseItem(null);
+  const withCrate = fitted();
+
+  expect(plans.regionView(hall).tables).toHaveLength(2);
+  expect(tablesOnly.targetX).toBeCloseTo(640, 6);
+  expect(withCrate.targetX).toBeCloseTo(640, 6);
+  expect(tablesOnly.distance).toBeLessThan(roomInPlan.distance / 4);
+  expect(withCrate.distance / tablesOnly.distance).toBeLessThan(1.05);
 }, 120_000);
 
 it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
@@ -16046,6 +16370,53 @@ const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
 const UNSERVED_TRY_AGAIN = /^the part library didn't serve [^ ]+\.dat\. Try again$/u;
 
+it("counts, while a builder's import runs, the library files it has resolved of those asked for so far, as they resolve", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const shown: string[] = [];
+  const importingIds = new Set<number>();
+  const unsubscribe = notices.subscribe(() => {
+    for (const notice of notices.notices()) {
+      shown.push(notice.text);
+      if (notice.text.startsWith("Importing my-signal-box.ldr…")) importingIds.add(notice.id);
+    }
+  });
+
+  const imported = await editor.importModelFile({
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode(
+      ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 1 0 -24 0 0 0 1 0 1 0 -1 0 0 3004.dat", ""].join(
+        "\n",
+      ),
+    ),
+  });
+  unsubscribe();
+  const counts = [...new Set(shown)].flatMap((text) => {
+    const counted = /^Importing my-signal-box\.ldr… (\d+) of (\d+) files$/u.exec(text);
+    return counted ? [{ resolved: Number(counted[1]), total: Number(counted[2]) }] : [];
+  });
+
+  expect({
+    imported,
+    noticesWhileImporting: importingIds.size,
+    counted: counts.length > 2,
+    neverBack: counts.every(
+      (count, index) =>
+        count.resolved <= count.total &&
+        (index === 0 ||
+          (count.resolved >= (counts[index - 1]?.resolved ?? 0) &&
+            count.total >= (counts[index - 1]?.total ?? 0))),
+    ),
+    last: counts.at(-1)?.resolved === counts.at(-1)?.total,
+  }).toEqual({
+    imported: true,
+    noticesWhileImporting: 1,
+    counted: true,
+    neverBack: true,
+    last: true,
+  });
+}, 120_000);
+
 it("reports a builder's import the parts mirror fails, as on HTTP 500, as refused with the reason in one warning, keeps it in the World panel and leaves no file error behind", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
   const notices = container.get(NOTICES);
@@ -16685,7 +17056,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
       status: "importing",
     }),
   );
-  const whileTheWallImports = shown();
+  const whileTheWallImports = shown().map((text) => text.replace(/ \d+ of \d+ files$/u, ""));
   wallServed.resolve();
   const wallImported = await importingWall;
   const afterTheWall = {
@@ -20984,7 +21355,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
     plateOverIt: {
       placements: 13,
       refusedClicks: 1,
-      reason: "Overlaps 4187 Baseplate 8 × 32, Green at stud -16, -12",
+      reason: "Overlaps my-module",
     },
     undone: table,
   });
@@ -21294,8 +21665,6 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = PLATE_HIT;
-
 it.each([
   {
     what: "a brick stands only on one of them, outside its own footprint",
@@ -21318,10 +21687,10 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 40, -60);
     },
-    refusal: PLATE_REFUSAL,
+    refusal: "Overlaps brick-2x4",
   },
 ])(
-  "my own module isn't offered the plates under it while $what, and is refused naming what a lift would strand, or else the plate it hits",
+  "my own module isn't offered the plates under it while $what, and is refused naming what stops the lift",
   async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
@@ -21386,7 +21755,10 @@ it("my own capped brick held over the end of my own track-container module's tra
   expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
-    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+    trainOnTheTrack: {
+      lifts: [],
+      refusal: "10014-1 Caboose (2001) stands on this track",
+    },
   });
 }, 120_000);
 
@@ -21671,7 +22043,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
     joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
     below:
-      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+      "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
@@ -22638,6 +23010,8 @@ it("constructs no typed array once warm while my own module with empty Technic h
   const besideTheCopy = await sweep(560, -2 * STUD_LDU);
   const beyondItsHoles = 1_600;
   await sweep(beyondItsHoles, 0);
+  await pinImportsSettled(editor);
+  await sweep(beyondItsHoles, 0);
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
@@ -22779,6 +23153,117 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
+it("a group of my own models, one of them stopped from replacing the plates under it by my own post, still replaces the plates under the others", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  editor.setPlacementMode("precise");
+  const arm = await importUserFile(
+    editor,
+    "my-arm.ldr",
+    moduleFile("my-arm.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+      "1 4 330 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    ]),
+  );
+  const block = await importUserFile(
+    editor,
+    "my-block.ldr",
+    moduleFile("my-block.ldr", [
+      "1 1 -20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const post = await importUserFile(
+    editor,
+    "my-post.ldr",
+    moduleFile("my-post.ldr", [
+      "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(post, 340, 0);
+  await place(arm, 3000, 0);
+  await place(block, 3400, 0);
+  await place(module, 3000, 340);
+  await place(module, 3000, -340);
+  const before = posesOf(editor);
+  selectAt(editor, backend, 3000, 0);
+  for (const [x, z] of [
+    [3400, 0],
+    [3000, 340],
+    [3000, -340],
+  ] as const) {
+    backend.aim(x, z);
+    editor.toggleSelected(0, 0);
+  }
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(3000, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+  const after = posesOf(editor);
+  editor.undo(0);
+
+  expect({ selected, held, after, undone: posesOf(editor) }).toEqual({
+    selected: 4,
+    held: { refusal: null, lifts: 5 },
+    after: [
+      `${module} 0,-340 y0`,
+      `${module} 0,340 y0`,
+      `${arm} 0,0 y0`,
+      `${block} 400,0 y0`,
+    ].toSorted(),
+    undone: before,
+  });
+}, 120_000);
+
+it("a group of my own modules held over plates on a locked layer is refused naming the locked plate after its overlap", async () => {
+  const { editor, backend, frame, module, place, container } = await myModuleOverFourPlates();
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Locked", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await place(BASEPLATE, -1280, 0);
+  await place(BASEPLATE, -1920, 0);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  await place(module, MODULE_AWAY_X, 0);
+  await place(module, MODULE_AWAY_X - 640, 0);
+  layers.setLocked(created.value, true);
+  const before = posesOf(editor);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X - 640, 0);
+  editor.toggleSelected(0, 0);
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(-1280, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({ selected, held, after: posesOf(editor) }).toEqual({
+    selected: 2,
+    held: {
+      refusal:
+        'my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -96, 0 · 3811 Baseplate 32 × 32, Green is on locked layer "Locked", so it can\'t be replaced',
+      lifts: 0,
+    },
+    after: before,
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step, laying the plates around it on the lifted plates' layer", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -22809,11 +23294,15 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     placed,
     undone: itemsOnLayers(editor),
   }).toEqual({
-    lockedPlatesHint: expect.stringContaining(PLATE_HIT),
+    lockedPlatesHint: expect.stringContaining(
+      '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+    ),
     lockedPlates: {
       placements: 4,
       refusedClicks: 1,
-      reason: expect.stringContaining(PLATE_HIT),
+      reason: expect.stringContaining(
+        '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+      ),
     },
     lockedActiveHint: expect.stringContaining(
       'Layer "Modules" is locked, so nothing can be added to it',
@@ -24426,6 +24915,50 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
     ],
     plan: ["World-1.two-tables", 5, 5],
     world: [6, 6],
+  });
+}, 120_000);
+
+it("a selection change leaves the world, region and plan parts lists as they were, and a layout edit updates every list", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const place = placer(editor, backend);
+  await place(brick, 300, 300);
+  await place(brick, -2000, 0);
+  const revisions = () => ({
+    world: editor.bomRevision("world"),
+    region: editor.bomRevision("region"),
+    plan: editor.bomRevision("plan"),
+    selection: editor.bomRevision("selection"),
+  });
+  const unselected = revisions();
+  selectAt(editor, backend, 300, 300);
+  const selected = revisions();
+  const selectedParts = editor.bomInput({ kind: "selection" }).placements;
+  await place(brick, -4000, 0);
+  const placedMore = revisions();
+
+  expect({
+    selectedParts,
+    afterSelect: {
+      world: selected.world === unselected.world,
+      region: selected.region === unselected.region,
+      plan: selected.plan === unselected.plan,
+      selection: selected.selection === unselected.selection,
+    },
+    afterPlace: {
+      world: placedMore.world === selected.world,
+      region: placedMore.region === selected.region,
+      plan: placedMore.plan === selected.plan,
+      selection: placedMore.selection === selected.selection,
+    },
+  }).toEqual({
+    selectedParts: 1,
+    afterSelect: { world: true, region: true, plan: true, selection: false },
+    afterPlace: { world: false, region: false, plan: false, selection: false },
   });
 }, 120_000);
 
@@ -33963,8 +34496,9 @@ it("gives every stud of a track drag's preview its own piece's mark, so the piec
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
-it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
-  const { editor, backend } = await startImportingEditor();
+it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, marks each join of the laid track on shown layers and none of the held straight's, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
   const run = await importUserFile(
     editor,
     "my-9v-run.ldr",
@@ -33991,10 +34525,18 @@ it("marks every open end, a user's own track file's among them, while a straight
         .filter(({ kind }) => kind === "joinable")
         .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
       widths: [...new Set(backend.trackEnds.map(({ widthLdu }) => widthLdu))],
+      joins: joinsShown(),
     };
   };
+  const joinsShown = () =>
+    backend.trackJoins
+      .map(({ xLdu, zLdu, widthLdu }) => [xLdu, zLdu, widthLdu])
+      .toSorted((a, b) => Number(a[0]) - Number(b[0]));
 
   editor.chooseItem(straight);
+  backend.aim(ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  const heldOnTheEnd = joinsShown();
   const onTheFile = shown();
   backend.aim(ONE_STRAIGHT_LDU, 0);
   editor.pointerMove(0, 0);
@@ -34003,13 +34545,55 @@ it("marks every open end, a user's own track file's among them, while a straight
   await place(brick, BRICK_AHEAD_LDU, 0);
   editor.chooseItem(straight);
   const blocked = shown();
+  const created = layers.create("Upper", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  const upper = created.value;
+  layers.setActiveLayer(upper);
+  editor.chooseItem(straight);
+  backend.aim(-2 * ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const onUpper = joinsShown();
+  layers.setVisible(BASE_LAYER_ID, false);
+  const baseHidden = joinsShown();
+  layers.setVisible(upper, false);
+  const allHidden = joinsShown();
+  layers.setVisible(BASE_LAYER_ID, true);
+  layers.setVisible(upper, true);
+  const shownAgain = joinsShown();
 
   const [width] = onTheFile.widths;
   expect(width).toBeGreaterThan(0);
-  expect({ onTheFile, afterLaying, blocked }).toEqual({
-    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]], widths: [width] },
-    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
-    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
+  const oneJoin = [[0, 0, width]];
+  const twoJoins = [...oneJoin, [ONE_STRAIGHT_LDU, 0, width]];
+  const upperJoin = [-ONE_STRAIGHT_LDU, 0, width];
+  const threeJoins = [upperJoin, ...twoJoins];
+  expect({ onUpper, baseHidden, allHidden, shownAgain }).toEqual({
+    onUpper: threeJoins,
+    baseHidden: [upperJoin],
+    allHidden: [],
+    shownAgain: threeJoins,
+  });
+  expect({ heldOnTheEnd, onTheFile, afterLaying, blocked }).toEqual({
+    heldOnTheEnd: oneJoin,
+    onTheFile: {
+      everyEnd: true,
+      joinable: [[ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: oneJoin,
+    },
+    afterLaying: {
+      everyEnd: true,
+      joinable: [[2 * ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: twoJoins,
+    },
+    blocked: {
+      everyEnd: true,
+      joinable: [[-ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: twoJoins,
+    },
   });
 }, 120_000);
 
@@ -37213,6 +37797,10 @@ class ShelvedStarterFiles implements IStarterFiles {
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
+  }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
   }
 }
 
@@ -41806,7 +42394,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     expect(shown).toEqual([expected, expected, expected]);
   }, 180_000);
 
-  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the lower one, with its real part title and the same cell", async () => {
+  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the upper one, which stops the tower from replacing the lower one, with its real part title and the same cell", async () => {
     const repository = new MemoryRepository();
     const bricks = ["my-first-brick.ldr", "my-second-brick.ldr"]
       .map((name) => ({ name, bytes: userRoadFile(name, ONE_BY_ONE_BRICK) }))
@@ -41856,7 +42444,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `Overlaps ${lower.name.replace(/\.ldr$/u, "")}`,
+      refusal: `Overlaps ${upper.name.replace(/\.ldr$/u, "")}`,
       part: "Brick 1 x 1",
       cell: [30, 30],
     };
@@ -44184,7 +44772,7 @@ describe("names and owners", () => {
     const tomases = await sheet(tomas.value);
     const unowned = await sheet(null);
     const world = await boms.billOfMaterials(editor, { kind: "world" });
-    const revisionBefore = editor.bomRevision();
+    const revisionBefore = editor.bomRevision("builder");
     editor.undo(0);
     const regrouped = await sheet(null);
 
@@ -44200,7 +44788,7 @@ describe("names and owners", () => {
     expect(marias.brought[0]?.model).toContain("my-cottage.mpd");
     expect(marias.html).toContain("Maria's &lt;cottage&gt;");
     expect(marias.html).toContain(world.disclaimer);
-    expect(editor.bomRevision()).toBeGreaterThan(revisionBefore);
+    expect(editor.bomRevision("builder")).not.toBe(revisionBefore);
     expect(regrouped.placements).toBe(2);
   });
 
@@ -46093,6 +46681,7 @@ describe("the showcase view, through the input controller", () => {
       },
       overlayOpen: () => false,
       closeOverlay: () => {},
+      focusLayout: () => {},
     };
     input.setShell(shell);
     await play.start();
@@ -46264,6 +46853,67 @@ it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the
     0,
   ]);
 }, 180_000);
+
+const SHORT_LEGS = ["1 2 0 -24 0 1 0 0 0 1 0 0 0 1 41879a.dat"];
+const HOLED_SHORT_LEGS = ["1 7 0 -24 0 0 0 -1 0 1 0 1 0 0 41879b.dat"];
+const BARE_TORSO_AS_WRITTEN = ["1 1 0 -32 0 1 0 0 0 1 0 0 0 1 973.dat"];
+const TORSO_WITH_ARMS_AND_HANDS = [
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+];
+const SHORT_FIGURE_GAP = 4 * STUD;
+
+it.each([
+  ["my-short-legs.ldr", SHORT_LEGS, "ldraw:41879a", BARE_TORSO_AS_WRITTEN],
+  ["my-holed-short-legs.ldr", HOLED_SHORT_LEGS, "ldraw:41879b", TORSO_WITH_ARMS_AND_HANDS],
+])(
+  "seats a user's own torso on both hip pegs of the user's own short legs %s standing on a 3811, whose hip pegs stand in the middle of their stud cells",
+  async (legsName, legsLines, legsPart, torsoLines) => {
+    const { editor, backend, frame } = await userModelEditor();
+    const legs = await importUserFile(editor, legsName, userRoadFile(legsName, legsLines));
+    const torso = await importUserFile(
+      editor,
+      "my-short-figure-torso.ldr",
+      userRoadFile("my-short-figure-torso.ldr", torsoLines),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+    const legsX = FIGURE_X + SHORT_FIGURE_GAP;
+    expect((await place(legs, legsX, FIGURE_Z)).reason).toBeNull();
+    const [placedLegs] = drawnTranslations(backend, legsPart);
+    if (!placedLegs) throw new Error("the short legs are drawn");
+
+    await chosen(editor, torso);
+    backend.aim(placedLegs[0] ?? legsX, placedLegs[2] ?? FIGURE_Z);
+    const seated = await vi.waitFor(
+      async () => {
+        editor.pointerMove(0, 0);
+        const hover = await settledHover(editor, frame);
+        const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+        if (!hover?.placement?.accepted || !onTheLegs) {
+          throw new Error(hover?.refusal ?? "unseated");
+        }
+        return hover;
+      },
+      { timeout: 60_000, interval: 20 },
+    );
+    expect(seated?.placement?.joints).toBe(HIP_PEGS_OF_A_FIGURE);
+    editor.click(0, 0, 0);
+    await queueSettled(editor);
+    const [drawnTorso] = drawnTranslations(backend, "ldraw:973");
+    const [drawnLegs] = drawnTranslations(backend, legsPart);
+    if (!drawnTorso || !drawnLegs) throw new Error("the torso and the short legs are drawn");
+    expect(drawnTorso.map((value, k) => value - (drawnLegs[k] ?? Number.NaN))).toEqual([
+      0,
+      TORSO_ABOVE_HIPS_ORIGIN,
+      0,
+    ]);
+  },
+  180_000,
+);
 
 const MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN = [
   "0 !BRR FRAME ORIGIN",
@@ -46888,7 +47538,10 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: await heldBesideThePinnedBrick(brickHangs),
   }).toEqual({
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
-    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+    brickHangs: {
+      lifts: [],
+      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+    },
   });
 }, 180_000);
 
