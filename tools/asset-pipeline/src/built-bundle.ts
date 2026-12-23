@@ -1,3 +1,4 @@
+import { BundleLod } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { access, copyFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,6 +8,24 @@ import { writeFileAtomically } from "./write-file-atomically.ts";
 
 const BUILD_KEY_FILE = "build-key.json";
 const LOCKFILE = "pnpm-lock.yaml";
+const FIXTURE_LOD: BundleLod = "standard";
+
+export interface BundleOutput {
+  readonly lod: BundleLod;
+  readonly out: string;
+  readonly fixture: boolean;
+}
+
+export function bundleOutputs(toolRoot: string): ReadonlyArray<BundleOutput> {
+  return [
+    ...BundleLod.options.map((lod) => ({
+      lod,
+      out: join(toolRoot, "dist", "bundle", lod),
+      fixture: false,
+    })),
+    { lod: FIXTURE_LOD, out: join(toolRoot, "fixture-bundle", FIXTURE_LOD), fixture: true },
+  ];
+}
 
 export interface BundleBuildKey {
   readonly inputKey: string;
