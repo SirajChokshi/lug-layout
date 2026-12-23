@@ -42,8 +42,7 @@ function regionOf(
 }
 
 function outlineOf(outline: TrackOutline): void {
-  outlines.length = 0;
-  outlines.push(outline.kernelOutline());
+  outlines[0] = outline.kernelOutline();
 }
 
 export function outlinePlanFindings(
@@ -88,7 +87,6 @@ export function rectsOutOfReach(
 ): boolean {
   if (count === 0) return false;
   const kernel = trackPlanEngine(coverage);
-  outlines.length = 0;
   kernel.trackPlanOpen(outlines, 0, count, regionOf(coverage, EMPTY, reach), PLAN_ASK_REACH);
   const words = kernel.trackPlanWords;
   const floats = kernel.trackPlanFloats;
