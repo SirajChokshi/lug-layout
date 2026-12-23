@@ -6126,7 +6126,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private chooseForBatch(batch: ImportBatch, item: string | null): void {
-    if (!this.ownsPick(batch)) return;
     const cue = this.state.pickCue;
     if (item === null) this.chooseItem(null);
     else this.chooseItemFrom(item, batch.fromKeyboard);
@@ -6144,7 +6143,9 @@ export class Editor implements IEditor, IEditedWorld {
       started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseForBatch(batch, null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly && this.ownsPick(batch)) {
+      this.chooseForBatch(batch, null);
+    }
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
@@ -6245,7 +6246,7 @@ export class Editor implements IEditor, IEditedWorld {
             };
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
-    const chosen = this.state.readOnly || !this.ownsPick(batch) ? null : added.item;
+    const chosen = this.state.readOnly ? null : added.item;
     if (chosen !== null) this.chooseForBatch(batch, chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
@@ -6329,7 +6330,7 @@ export class Editor implements IEditor, IEditedWorld {
       libraryPick,
       async () => {
         const added = await this.session.addModelFile(file, "quiet");
-        if (added.kind === "added" && !this.state.readOnly && this.pickSerial === libraryPick) {
+        if (added.kind === "added" && !this.state.readOnly) {
           this.chooseItemFrom(added.item, fromKeyboard);
         }
         return added;
@@ -6371,9 +6372,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly && this.pickSerial === pick) {
-      this.chooseItemFrom(piece.placeable.id, fromKeyboard);
-    }
+    if (!this.state.readOnly) this.chooseItemFrom(piece.placeable.id, fromKeyboard);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -13657,14 +13656,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(
-    name: string,
-    shards: ReadonlyArray<WorldShardV2>,
-    stillPicked: () => boolean,
-  ): Promise<ReadonlyArray<Issue>> {
+  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
     const stored = await this.storedMembers(shards);
-    if (!stillPicked()) return stored.ok ? [] : stored.issues;
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
@@ -17387,7 +17381,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pick = this.beginPick(kit?.name ?? id);
     return this.duringPick(
       pick,
-      () => this.session.placeKit(id, () => this.pickSerial === pick),
+      () => this.session.placeKit(id),
       (placed) => !placed,
     );
   }

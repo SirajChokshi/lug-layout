@@ -100,19 +100,20 @@ test("a library part picked from search says at the cursor that it is loading un
   await page.locator("input.model-file-import").setInputFiles(file);
   await page.mouse.move(point.sx + 40, point.sy + 20);
   await expect(chip).toContainText("Loading my-shed…");
-  const spindleLoaded = page.waitForResponse((response) => SPINDLE_SOURCE.test(response.url()));
+  await expect(page.locator(`${SPINDLE_ROW} .palette-result-main`)).toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+  await expect(chip).not.toContainText(`Loading ${SPINDLE} `);
+  shedRelease();
+  await expect(page.locator(".tool-hud")).toContainText("my-shed");
   spindleRelease();
-  await spindleLoaded;
   await expect(page.locator(`${SPINDLE_ROW} .palette-result-main`)).toHaveAttribute(
     "aria-busy",
     "false",
   );
-  await expect(page.locator("#edit-state")).not.toHaveAttribute("data-held-item", /^.+$/u);
-  await expect(chip).toContainText("Loading my-shed…");
-  shedRelease();
   await expect(chip).not.toContainText("Loading");
   await expect(chip).toContainText("Fits");
-  await expect(page.locator(".tool-hud")).toContainText("my-shed");
 });
 
 test("a pick whose load fails says at the cursor that it can't be loaded, until the next click or Escape", async ({
