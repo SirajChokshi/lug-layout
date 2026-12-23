@@ -1775,25 +1775,57 @@ function sameStanding(
   );
 }
 
-it("seats a held train on the rails of a hand-drawn oval where the cursor points at them, places it as a model away from them, and couples a second train held on track a train already stands on", async () => {
+it("seats a held train on the rails of a hand-drawn oval where the cursor points at them, refuses to drop a train or a user's own wagons away from them, and couples a second train held on track a train already stands on", async () => {
   const { editor, backend, catalog } = await startEditor(
     [LOCOMOTIVE, CABOOSE].map((id) => id.slice(4)),
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
   );
   drawOval(editor, backend);
   for (const item of [LOCOMOTIVE, CABOOSE]) await loadCatalogItem(catalog, item);
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
 
   const onRails = await place(LOCOMOTIVE, 0, 0);
   const onRailsVehicles = backend.vehicles.size;
   const sameTrack = await place(CABOOSE, 100, 0);
   const farSide = await place(CABOOSE, -100, 1600);
+  await chosen(editor, LOCOMOTIVE);
+  backend.aim(0, 4000);
+  editor.pointerMove(0, 0);
+  const awayHover = editor.snapshot().hover;
   const awayFromRails = await place(LOCOMOTIVE, 0, 4000);
+  const wagonsAway = await place(wagons, 0, 4000);
 
   expect(onRails).toMatchObject({ placements: 0, refusedClicks: 0 });
   expect(onRailsVehicles).toBeGreaterThan(0);
   expect(sameTrack).toMatchObject({ placements: 0, refusedClicks: 0 });
   expect(farSide).toMatchObject({ placements: 0, refusedClicks: 0 });
-  expect(awayFromRails).toMatchObject({ placements: 1, refusedClicks: 0 });
+  expect(awayHover).toMatchObject({
+    refusal: expect.stringMatching(/not on the rails/i),
+    placement: expect.objectContaining({ accepted: false }),
+  });
+  expect(awayFromRails).toMatchObject({
+    placements: 0,
+    refusedClicks: 1,
+    reason: expect.stringMatching(/not on the rails/i),
+  });
+  expect(wagonsAway).toMatchObject({
+    placements: 0,
+    refusedClicks: 2,
+    reason: expect.stringMatching(/not on the rails/i),
+  });
   expect(editor.snapshot().trains.map((train) => [train.label, train.onRails])).toEqual([
     [`${CABOOSE_NAME} + 1`, true],
     [CABOOSE_NAME, true],
@@ -26456,7 +26488,7 @@ describe("selection groups", () => {
         new BundleDirectoryFetcher(),
         [USER_BRICK],
       );
-      const { editor, backend, catalog } = started;
+      const { editor, backend, catalog, frame } = started;
       await loadCatalogItem(catalog, HELD_BRICK);
       await loadCatalogItem(catalog, CABOOSE);
       editor.setPlacementMode("precise");
@@ -26464,8 +26496,17 @@ describe("selection groups", () => {
       for (const [x, z] of [[0, 0], [200, 0], [0, 400], [0, 0], secondAt] as const) {
         await place(HELD_BRICK, x, z);
       }
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-400, 1200], [400, 1200]);
+      editor.chooseItem(null);
       await place(CABOOSE, 0, 1200);
-      return { ...started, laid: posesOf(editor) };
+      for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
+      return {
+        ...started,
+        laid: posesOf(editor),
+        undoDepth: editor.snapshot().history.undoDepth,
+        trains: editor.snapshot().trains.map(({ label, onRails }) => [label, onRails]),
+      };
     };
     const apart = await raisedPair([200, 0]);
     selectAt(apart.editor, apart.backend, 0, 0);
@@ -26478,9 +26519,6 @@ describe("selection groups", () => {
     toggleAt(overCaboose.editor, overCaboose.backend, [200, 0]);
     overCaboose.editor.moveSelectionBy(0, 1_200, 0);
     const overTheCaboose = groupMoveOutcome(overCaboose.editor);
-    const caboose = overCaboose.editor
-      .snapshot()
-      .catalog.find((item) => item.id === CABOOSE)?.label;
 
     const joined = await raisedPair([20, 0]);
     selectAt(joined.editor, joined.backend, 50, 0);
@@ -26491,21 +26529,23 @@ describe("selection groups", () => {
     expect({
       apart: apart.laid.filter((pose) => !pose.endsWith(" y0")),
       joined: joined.laid.filter((pose) => !pose.endsWith(" y0")),
+      trains: [apart.trains, overCaboose.trains, joined.trains],
     }).toEqual({
       apart: [`${HELD_BRICK} 0,0 y3`, `${HELD_BRICK} 200,0 y3`],
       joined: [`${HELD_BRICK} 0,0 y3`, `${HELD_BRICK} 20,0 y6`],
+      trains: [[[CABOOSE_NAME, true]], [[CABOOSE_NAME, true]], [[CABOOSE_NAME, true]]],
     });
     expect({ oneOverAir, overTheCaboose, carried }).toEqual({
       oneOverAir: {
         poses: apart.laid,
         refusal: "Can't move them there. brick-2x4: nothing here to rest on",
-        undoDepth: apart.laid.length,
+        undoDepth: apart.undoDepth,
         refusedAt: [200, 400],
       },
       overTheCaboose: {
         poses: overCaboose.laid,
-        refusal: `Can't move them there. brick-2x4: overlaps ${caboose ?? ""}`,
-        undoDepth: overCaboose.laid.length,
+        refusal: `Can't move them there. brick-2x4: cuts through ${CABOOSE_NAME} standing there`,
+        undoDepth: overCaboose.undoDepth,
         refusedAt: [0, 1200],
       },
       carried: {
@@ -26513,7 +26553,7 @@ describe("selection groups", () => {
           .map((pose) => pose.replace(" 0,0 y3", " 0,400 y3").replace(" 20,0 y6", " 20,400 y6"))
           .toSorted(),
         refusal: null,
-        undoDepth: joined.laid.length + 1,
+        undoDepth: joined.undoDepth + 1,
         refusedAt: null,
       },
     });
@@ -28918,29 +28958,40 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
   120_000,
 );
 
-it("refuses a fill tile where a held train would stand on the rails, and places the rest on the ground", async () => {
+it("refuses a fill tile where a held train would stand on the rails and refuses the rest as off the rails", async () => {
   const { editor, backend, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   drawOval(editor, backend);
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await chosen(editor, LOCOMOTIVE);
+  const fillOf = (from: readonly [number, number], to: readonly [number, number]) => {
+    dragFill(editor, backend, from, to);
+    const { lastFill } = editor.snapshot();
+    return { placed: lastFill?.placed, refused: lastFill?.refused, reason: lastFill?.reason };
+  };
 
-  dragFill(editor, backend, [-640, -640], [640, 640]);
-  const { lastFill, placements } = editor.snapshot();
+  const onGround = fillOf([-640, -640], [640, 640]);
+  const onRails = fillOf([-640, 440], [-640, 80]);
+  const { placements } = editor.snapshot();
 
   expect({
-    placed: lastFill?.placed,
-    refusedSome: (lastFill?.refused ?? 0) > 0,
-    reason: lastFill?.reason,
+    onGround,
+    onRails,
     placements,
     trains: trainsOf(editor),
   }).toEqual({
-    placed: placements,
-    refusedSome: true,
-    reason: `${LOCOMOTIVE_LABEL}: stands on the rails here: a click sets it on them`,
-    placements: expect.any(Number),
+    onGround: {
+      placed: 0,
+      refused: 15,
+      reason: `${LOCOMOTIVE_LABEL}: not on the rails · move it onto the track`,
+    },
+    onRails: {
+      placed: 0,
+      refused: 2,
+      reason: `${LOCOMOTIVE_LABEL}: stands on the rails here: a click sets it on them`,
+    },
+    placements: 0,
     trains: [],
   });
-  expect(placements).toBeGreaterThan(0);
 }, 120_000);
 
 it("offers the fill grid key only while a part is in hand, and leaves selecting and the camera live everywhere", async () => {
