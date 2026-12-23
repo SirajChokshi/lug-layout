@@ -46,6 +46,21 @@ mod tests {
         let seam = [0.0, 0.0, -100.0, 100.0, 0.0];
         assert!(rects_cross_seam(&seam, &[-20.0, -10.0, 20.0, 10.0]));
         assert!(!rects_cross_seam(&seam, &[-20.0, 0.0, 20.0, 10.0]));
+        assert!(!rects_cross_seam(&seam, &[-20.0, -10.0, 20.0, 0.0]));
         assert!(!rects_cross_seam(&seam, &[100.0, -10.0, 120.0, 10.0]));
+    }
+
+    #[test]
+    fn a_seam_along_z_is_crossed_only_by_a_rect_straddling_its_line_in_x() {
+        let seam = [1.0, 0.0, -100.0, 100.0, 0.0];
+        assert!(rects_cross_seam(&seam, &[-10.0, -20.0, 10.0, 20.0]));
+        assert!(!rects_cross_seam(&seam, &[5.0, -20.0, 25.0, 20.0]));
+    }
+
+    #[test]
+    fn a_rect_with_no_area_stands_on_neither_side_of_a_seam() {
+        let seam = [0.0, 0.0, -100.0, 100.0, 0.0];
+        let flush_above_and_flat_below = [-20.0, 0.0, 20.0, 10.0, -20.0, -10.0, 20.0, -10.0];
+        assert!(!rects_cross_seam(&seam, &flush_above_and_flat_below));
     }
 }

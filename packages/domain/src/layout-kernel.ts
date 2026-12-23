@@ -3475,10 +3475,10 @@ export class LayoutKernel {
 
   rectsCrossSeam(seam: Float64Array, seamAt: number, rects: Float64Array, count: number): boolean {
     const floats = 5 + count * 4;
-    const at = this.exports.brr_layout_floats(floats) >>> 0;
-    const staged = new Float64Array(this.exports.memory.buffer, at, floats);
-    staged.set(seam.subarray(seamAt, seamAt + 5), 0);
-    staged.set(rects.subarray(0, count * 4), 5);
+    const at = (this.exports.brr_layout_floats(floats) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < 5; k++) staged[at + k] = seam[seamAt + k] ?? Number.NaN;
+    for (let k = 0; k < count * 4; k++) staged[at + 5 + k] = rects[k] ?? Number.NaN;
     const status = this.exports.brr_layout_check(3, count);
     if (status < 0) throw this.failure(status);
     return status === 1;
