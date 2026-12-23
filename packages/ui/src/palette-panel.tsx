@@ -1033,35 +1033,23 @@ export const PalettePanel = memo(function PalettePanel({
       : snapshot.catalog.find((item) => item.id === snapshot.activeItem);
   const held = heldView === undefined ? null : catalogItemOf(heldView);
   const ranking = searching || browsingSets;
-  const ownListed = elsewhereRows.length > 0 ? ranked.filter((row) => row.kind !== "set") : ranked;
-  const laterSets = elsewhereRows.length > 0 ? ranked.filter((row) => row.kind === "set") : [];
-  const elsewhereGroups = elsewhereRows.map((group) => ({
-    tab: group.tab,
-    rows: group.rows.slice(0, ELSEWHERE_ROWS_SHOWN),
-  }));
-  const listedElsewhere = elsewhereGroups.reduce<
+  const listedRows = ranking ? ranked.slice(0, shown) : [];
+  const listedElsewhere = elsewhereRows.reduce<
     Array<{ tab: PaletteTab; offset: number; rows: ReadonlyArray<CatalogRow> }>
-  >((groups, group, at) => {
-    const offset =
-      ownListed.length +
-      elsewhereGroups.slice(0, at).reduce((sum, earlier) => sum + earlier.rows.length, 0);
+  >((groups, group) => {
+    const previous = groups.at(-1);
     groups.push({
       tab: group.tab,
-      offset,
-      rows: group.rows.slice(0, Math.max(shown - offset, 0)),
+      offset: previous === undefined ? listedRows.length : previous.offset + previous.rows.length,
+      rows: group.rows.slice(0, ELSEWHERE_ROWS_SHOWN),
     });
     return groups;
   }, []);
-  const elsewhereListed = elsewhereGroups.reduce((sum, group) => sum + group.rows.length, 0);
-  const searchTotal = ranked.length + elsewhereListed;
   const stillSearching =
     ranking && (library?.status === "loading" || omrSets?.status === "loading");
   const nothingFound = ranking && ranked.length === 0 && !stillSearching;
   const navigableRows = ranking
-    ? [...ownListed, ...elsewhereGroups.flatMap((group) => group.rows), ...laterSets].slice(
-        0,
-        shown,
-      )
+    ? [...listedRows, ...listedElsewhere.flatMap((group) => group.rows)]
     : [];
   const highlightable = ranking ? navigableRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
@@ -1337,9 +1325,9 @@ export const PalettePanel = memo(function PalettePanel({
                   aria-label="Search results"
                   data-results={ranked.length}
                 >
-                  {ownListed
-                    .slice(0, shown)
-                    .map((row, i) => catalogRow(row, i, tab === "all" || tab === "favorites"))}
+                  {listedRows.map((row, i) =>
+                    catalogRow(row, i, tab === "all" || tab === "favorites"),
+                  )}
                 </ul>
                 {elsewhereRows.length > 0 && (
                   <div className="palette-elsewhere-results" data-elsewhere-results="">
@@ -1362,24 +1350,15 @@ export const PalettePanel = memo(function PalettePanel({
                     )}
                   </div>
                 )}
-                {laterSets.length > 0 && (
-                  <ul className="palette-results" role="listbox" aria-label="More sets">
-                    {laterSets
-                      .slice(0, Math.max(shown - ownListed.length - elsewhereListed, 0))
-                      .map((row, i) =>
-                        catalogRow(row, ownListed.length + elsewhereListed + i, false),
-                      )}
-                  </ul>
-                )}
-                {searchTotal > shown && (
+                {ranked.length > shown && (
                   <button
                     type="button"
                     className="palette-more-parts"
-                    data-more-results={searchTotal - shown}
+                    data-more-results={ranked.length - shown}
                     onClick={() => setShown(shown + RANKED_ROWS_SHOWN)}
                   >
-                    Show {Math.min(RANKED_ROWS_SHOWN, searchTotal - shown)} more of{" "}
-                    {integer.format(searchTotal - shown)}
+                    Show {Math.min(RANKED_ROWS_SHOWN, ranked.length - shown)} more of{" "}
+                    {integer.format(ranked.length - shown)}
                   </button>
                 )}
                 {stillSearching && (

@@ -763,6 +763,24 @@ describe("palette search over the editor's catalog", () => {
     expect(onAll).toEqual([]);
   }, 120_000);
 
+  it("lists no other tab's matches on the Parts tab while its library search is loading, while the settled Sets tab still lists the Road tab's plates", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const elsewhereTabs = () => search.snapshot().elsewhereRows.map((group) => group.tab);
+
+    search.setTab("parts");
+    search.setQuery("road");
+    const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+
+    search.setTab("sets");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    const settledSets = elsewhereTabs();
+
+    expect(whileLoading).toEqual({ library: "loading", tabs: [] });
+    expect(settledSets).toContain("road");
+  }, 120_000);
+
   it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
     const { container, editor } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
