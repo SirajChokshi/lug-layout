@@ -115,7 +115,7 @@ async function openLayersPanel(page: Page): Promise<void> {
   if (!(await panel.evaluate((element) => (element as HTMLDetailsElement).open))) {
     await panel.locator(":scope > summary").click();
   }
-  await expect(panel.locator(".layer-table")).toBeVisible();
+  await expect(panel.locator(".layer-list")).toBeVisible();
 }
 
 async function smallTargetsShown(page: Page, where: string): Promise<string[]> {
@@ -246,18 +246,27 @@ interface LayerNameColumn {
   readonly smallTargets: ReadonlyArray<string>;
 }
 
-function layerNameColumn(minPx: number): LayerNameColumn {
-  const table = document.querySelector(".layer-table");
-  if (!table) throw new Error("the Layers panel isn't open");
-  const column = table.querySelector("thead th");
-  const field = table.querySelector<HTMLInputElement>("input.layer-name");
-  if (!column || !field) throw new Error("the Layers panel has no name column");
+function layerNameColumn({
+  minPx,
+  name,
+}: {
+  readonly minPx: number;
+  readonly name: string;
+}): LayerNameColumn {
+  const list = document.querySelector(".layer-list");
+  if (!list) throw new Error("the Layers panel isn't open");
+  const row = [...list.querySelectorAll(".layer-row")].find(
+    (item) => item.querySelector(".layer-name")?.textContent === name,
+  );
+  const column = row?.querySelector(".layer-label");
+  const field = row?.querySelector(".layer-name");
+  if (!column || !field) throw new Error(`the Layers panel has no row named ${name}`);
   const small: string[] = [];
-  for (const target of table.querySelectorAll("input, button")) {
+  for (const target of list.querySelectorAll("input, button")) {
     const box = target.getBoundingClientRect();
     if (Math.min(box.width, box.height) >= minPx) continue;
-    const name = target.getAttribute("aria-label") ?? target.tagName.toLowerCase();
-    small.push(`${name} ${box.width.toFixed(0)}×${box.height.toFixed(0)}`);
+    const label = target.getAttribute("aria-label") ?? target.tagName.toLowerCase();
+    small.push(`${label} ${box.width.toFixed(0)}×${box.height.toFixed(0)}`);
   }
   return {
     columnPx: Math.round(column.getBoundingClientRect().width),
@@ -270,14 +279,15 @@ function layerNameColumn(minPx: number): LayerNameColumn {
 async function layerNameColumnWith(page: Page): Promise<LayerNameColumn> {
   await EditorPage.open(page);
   await openLayersPanel(page);
-  const add = page.locator("form.layer-add");
-  await add.getByRole("textbox", { name: "New layer name" }).fill(LAYER_NAME);
-  await add.getByRole("button", { name: "Add layer" }).click();
-  await expect(page.locator(`.layer-table input.layer-name[value="${LAYER_NAME}"]`)).toHaveCount(1);
+  await page.getByRole("button", { name: "Add a layer" }).click();
+  await page.getByRole("menuitem", { name: "Parts layer" }).click();
+  await page.keyboard.insertText(LAYER_NAME);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".layer-list .layer-name", { hasText: LAYER_NAME })).toHaveCount(1);
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
-  return page.evaluate(layerNameColumn, MIN_TARGET_PX);
+  return page.evaluate(layerNameColumn, { minPx: MIN_TARGET_PX, name: LAYER_NAME });
 }
 
 test.describe("the Layers panel on a coarse pointer", () => {
