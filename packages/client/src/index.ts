@@ -16,7 +16,14 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
-export { DEFAULT_SKIRT_SRGB } from "@brr/render";
+export {
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+} from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";

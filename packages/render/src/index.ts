@@ -40,7 +40,6 @@ export {
   CAMERA_FOV_DEGREES,
   COLOR_CHANNELS,
   DEFAULT_LOOK_FEATURES,
-  DEFAULT_SKIRT_SRGB,
   finishIndexOf,
   GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
@@ -85,5 +84,13 @@ export {
   trackLevelTone,
   trackRampFootTone,
 } from "./plan-track-levels.ts";
+export {
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+} from "./design-tokens.ts";
 export { PLAN_SCENE_BACKEND, SCENE_BACKEND, SHOWCASE_RENDERER } from "./tokens.ts";
 export { renderModule } from "./render.module.ts";

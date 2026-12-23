@@ -1,4 +1,4 @@
-import { floorRects, NO_ROW } from "@brr/domain";
+import { NO_ROW } from "@brr/domain";
 import { CHUNK_LDU, lduFromMm, STUD_LDU } from "@brr/math";
 import {
   SCENE_BACKEND,
@@ -83,21 +83,8 @@ function sameSettings(a: GroundSettings, b: GroundSettings | null): boolean {
     a.floorYLdu === b.floorYLdu &&
     a.grid === b.grid &&
     sameRect(a.table, b.table) &&
-    (a.skirtSrgb ?? null) === (b.skirtSrgb ?? null) &&
-    sameRooms(a.rooms ?? [], b.rooms ?? [])
+    a.skirtSrgb === b.skirtSrgb
   );
-}
-
-function roomsOf(rooms: GroundRect[]): Pick<GroundSettings, "rooms"> {
-  return rooms.length === 0 ? {} : { rooms };
-}
-
-function sameRooms(a: ReadonlyArray<GroundRect>, b: ReadonlyArray<GroundRect>): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!sameRect(a[i] ?? null, b[i] ?? null)) return false;
-  }
-  return true;
 }
 
 @injectable()
@@ -164,14 +151,6 @@ export class TableGround implements ITableGround {
     return this.stageRectShown;
   }
 
-  private rooms(): GroundRect[] {
-    const plans = this.plans.plans();
-    const active = this.plans.activePlanId();
-    const plan = plans.find((candidate) => candidate.id === active) ?? plans[0];
-    if (!plan) return [];
-    return floorRects(plan).filter((rect) => rect.maxX > rect.minX && rect.maxZ > rect.minZ);
-  }
-
   private stageRect(): GroundRect {
     const bounds = new Bounds();
     const view = this.plans.placements();
@@ -207,7 +186,6 @@ export class TableGround implements ITableGround {
       grid: this.state.showGrid,
       table: display.showStage ? stage : null,
       ...(display.skirtSrgb === null ? {} : { skirtSrgb: display.skirtSrgb }),
-      ...roomsOf(this.rooms()),
     };
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;

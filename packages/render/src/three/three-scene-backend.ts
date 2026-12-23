@@ -363,7 +363,7 @@ const SELECTION_STROKE: StrokeStyle = {
 const BLOCKER_STROKE: StrokeStyle = { ...SELECTION_STROKE, coreSrgb: CUE_REFUSED_SRGB };
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
-const FLOOR_COLOR = 0xbfbab0;
+const FLOOR_COLOR = 0xd8d2c8;
 const INACTIVE_FLOOR_COLOR = 0xe6e2dc;
 const ROOM_OUTLINE_COLOR = 0x3a3a3a;
 const TABLE_COLOR = 0xb58b5a;
@@ -3102,6 +3102,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const anchored of this.planObjects) disposeTree(anchored.object);
     this.reachBands = [];
     this.planObjects = overlays.map((overlay) => this.planGroup(overlay));
+    this.ground.showRoom(overlays.some((overlay) => overlay.active && overlay.floors.length > 0));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);

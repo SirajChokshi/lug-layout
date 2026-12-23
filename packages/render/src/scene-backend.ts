@@ -256,15 +256,12 @@ export interface GroundRect {
   readonly maxZ: number;
 }
 
-export const DEFAULT_SKIRT_SRGB = 0x3e485a;
-
 export interface GroundSettings {
   readonly topYLdu: number;
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
-  readonly skirtSrgb?: number | null;
-  readonly rooms?: ReadonlyArray<GroundRect>;
+  readonly skirtSrgb?: number;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";

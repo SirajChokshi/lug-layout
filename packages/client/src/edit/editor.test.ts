@@ -9226,33 +9226,44 @@ describe("display stage", () => {
         floorYLdu: topYLdu - lduFromMm(900),
         grid: true,
         table: roundOnWholeStuds([top.surface, { minX: -320, minZ: -320, maxX: 320, maxZ: 320 }]),
-        rooms: [plans.regionView(planId).room],
       },
-      afterwards: { ...laidAlone, rooms: [plans.regionView(planId).room] },
+      afterwards: laidAlone,
     });
     expect(top.surface.minX).toBeLessThan(-480);
     expect(top.surface.maxZ).toBeGreaterThan(480);
   }, 240_000);
 
-  it("dresses the display stage in the skirt colour a builder picks and hides it on request, keeping the stage's reach for aiming and the plan's room on the floor", async () => {
-    const { editor, backend, baseplate, plans } = await editorWithUsersBaseplate();
+  it("dresses the display stage in the skirt colour a builder picks and hides it on request, and remembers both for the next editor opened in this browser", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        stored.set(key, value);
+      },
+      removeItem: (key: string) => {
+        stored.delete(key);
+      },
+    });
+    const { editor, backend, baseplate } = await editorWithUsersBaseplate();
     await placer(editor, backend)(baseplate, 0, 0);
-    drawTable(editor, backend, [-1600, -800], [800, 1600]);
-    const planId = plans.activePlanId() ?? "";
-    const room = plans.regionView(planId).room;
     const stage = backend.ground?.table;
     editor.setDisplay({ showStage: true, skirtSrgb: 0x9b2335 });
     const dressed = backend.ground;
+    editor.setShadows(!editor.snapshot().shadows);
     editor.setDisplay({ showStage: false, skirtSrgb: 0x9b2335 });
     const hiddenStage = backend.ground;
     const shownDisplay = editor.snapshot().display;
-    editor.setDisplay({ showStage: true, skirtSrgb: null });
+    const reopened = await editorWithUsersBaseplate();
 
-    expect(dressed).toMatchObject({ table: stage, skirtSrgb: 0x9b2335, rooms: [room] });
-    expect(hiddenStage).toMatchObject({ table: null, skirtSrgb: 0x9b2335, rooms: [room] });
+    expect(dressed).toMatchObject({ table: stage, skirtSrgb: 0x9b2335 });
+    expect(hiddenStage).toMatchObject({ table: null, skirtSrgb: 0x9b2335 });
     expect(shownDisplay).toEqual({ showStage: false, skirtSrgb: 0x9b2335 });
+    expect(reopened.editor.snapshot().display).toEqual({ showStage: false, skirtSrgb: 0x9b2335 });
+    expect(reopened.backend.ground).toMatchObject({ table: null, skirtSrgb: 0x9b2335 });
+    editor.setDisplay({ showStage: true, skirtSrgb: null });
     expect(backend.ground?.table).toEqual(stage);
     expect(backend.ground?.skirtSrgb).toBeUndefined();
+    vi.unstubAllGlobals();
   }, 240_000);
 
   it("says a user's own model held past the stage's edge is past it in the placement chip and the tool HUD's spoken verdict, never in the HUD's detail line, while one held on the stage says nothing, and placing it there grows the stage to take it", async () => {

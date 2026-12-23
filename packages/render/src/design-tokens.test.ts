@@ -18,6 +18,14 @@ import {
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_OUTSIDE_ROOM_SRGB,
+  DISPLAY_ROOM_BACKDROP_SRGB,
 } from "./design-tokens.ts";
 
 const TOKENS_CSS = new URL("../../ui/src/tokens.css", import.meta.url);
@@ -44,6 +52,14 @@ const DRAWN_AS: ReadonlyArray<readonly [string, number]> = [
   ["--cue-fits", CUE_FITS_SRGB],
   ["--cue-refused", CUE_REFUSED_SRGB],
   ["--cue-warns", CUE_WARNS_SRGB],
+  ["--display-skirt-slate", DISPLAY_SKIRT_SLATE_SRGB],
+  ["--display-skirt-black", DISPLAY_SKIRT_BLACK_SRGB],
+  ["--display-skirt-navy", DISPLAY_SKIRT_NAVY_SRGB],
+  ["--display-skirt-red", DISPLAY_SKIRT_RED_SRGB],
+  ["--display-skirt-green", DISPLAY_SKIRT_GREEN_SRGB],
+  ["--display-skirt-cream", DISPLAY_SKIRT_CREAM_SRGB],
+  ["--display-outside-room", DISPLAY_OUTSIDE_ROOM_SRGB],
+  ["--display-room-backdrop", DISPLAY_ROOM_BACKDROP_SRGB],
 ];
 
 function resolved(declarations: ReadonlyMap<string, string>, token: string): number {

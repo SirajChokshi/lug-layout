@@ -1,19 +1,28 @@
-import { DEFAULT_SKIRT_SRGB, type DisplayStyle, type IEditor } from "@brr/client";
+import {
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+  type DisplayStyle,
+  type IEditor,
+} from "@brr/client";
 import { InspectorSection } from "./inspector-section.tsx";
 
 interface SkirtChoice {
   readonly name: string;
   readonly srgb: number | null;
-  readonly shown: number;
+  readonly token: string;
 }
 
 const SKIRT_CHOICES: ReadonlyArray<SkirtChoice> = [
-  { name: "Slate", srgb: null, shown: DEFAULT_SKIRT_SRGB },
-  { name: "Black", srgb: 0x1c1c1e, shown: 0x1c1c1e },
-  { name: "Navy", srgb: 0x1f3a68, shown: 0x1f3a68 },
-  { name: "Red", srgb: 0x9b2335, shown: 0x9b2335 },
-  { name: "Green", srgb: 0x2f6b45, shown: 0x2f6b45 },
-  { name: "Cream", srgb: 0xd8ccb0, shown: 0xd8ccb0 },
+  { name: "Slate", srgb: null, token: "--display-skirt-slate" },
+  { name: "Black", srgb: DISPLAY_SKIRT_BLACK_SRGB, token: "--display-skirt-black" },
+  { name: "Navy", srgb: DISPLAY_SKIRT_NAVY_SRGB, token: "--display-skirt-navy" },
+  { name: "Red", srgb: DISPLAY_SKIRT_RED_SRGB, token: "--display-skirt-red" },
+  { name: "Green", srgb: DISPLAY_SKIRT_GREEN_SRGB, token: "--display-skirt-green" },
+  { name: "Cream", srgb: DISPLAY_SKIRT_CREAM_SRGB, token: "--display-skirt-cream" },
 ];
 
 const HEX_DIGITS = 6;
@@ -33,7 +42,7 @@ export function DisplaySection({
   readonly editor: IEditor;
   readonly display: DisplayStyle;
 }) {
-  const shown = display.skirtSrgb ?? SKIRT_CHOICES[0]?.shown ?? 0;
+  const shown = display.skirtSrgb ?? DISPLAY_SKIRT_SLATE_SRGB;
   return (
     <InspectorSection
       className="display-section"
@@ -64,7 +73,7 @@ export function DisplaySection({
             title={choice.name}
             aria-pressed={display.skirtSrgb === choice.srgb}
             disabled={!display.showStage}
-            style={{ background: hexOf(choice.shown) }}
+            style={{ background: `var(${choice.token})` }}
             onClick={() => editor.setDisplay({ ...display, skirtSrgb: choice.srgb })}
           />
         ))}
