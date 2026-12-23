@@ -1,3 +1,4 @@
+import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
   ZETA16_ORDER,
@@ -98,6 +99,7 @@ const ANNOTATE_TOOLS: ReadonlyArray<{ readonly id: EditorActionId; readonly icon
   { id: "zone-tool", icon: "plan" },
   { id: "label-tool", icon: "text" },
   { id: "ruler-tool", icon: "ruler" },
+  { id: "legend-tool", icon: "stats" },
 ];
 
 function AnnotateMenu({
@@ -114,7 +116,7 @@ function AnnotateMenu({
     <Menu
       label="Annotate"
       trigger={{
-        title: "Annotate: zones, labels and rulers",
+        title: "Annotate: zones, labels, rulers and legends",
         active: active !== undefined,
         content: (
           <>
@@ -875,6 +877,15 @@ export function SelectionPanel({
       )}
       {single && (primary.kind === "train" || primary.kind === "vehicle") && (
         <div className="selection-actions" role="group" aria-label="Train">
+          {primary.kind === "train" && primary.renamable && (
+            <TrainRename
+              train={primary.slot}
+              name={primary.label}
+              named={primary.named}
+              disabled={snapshot.readOnly}
+              onRename={(name, eventTimeMs) => editor.renameSelectedTrain(name, eventTimeMs)}
+            />
+          )}
           <button type="button" data-action="turn-round" {...action("rotate")}>
             Turn round <kbd>{shortcutText("rotate")}</kbd>
           </button>

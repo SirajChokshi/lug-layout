@@ -1,5 +1,6 @@
 import { ZETA16_ORDER } from "@brr/math";
 import * as v from "valibot";
+import { Label } from "./document.ts";
 import {
   CREDITS_FILE,
   CatalogRef,
@@ -135,6 +136,7 @@ export const ConsistRecordV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
+    name: v.exactOptional(Label),
     leadReversed: v.exactOptional(
       v.literal(true, "is written only when the lead vehicle faces backward"),
     ),
