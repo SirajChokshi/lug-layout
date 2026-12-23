@@ -38,13 +38,44 @@ function composeInto(
   }
 }
 
+export function studPartOf(
+  base: ChunkPartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  bakedCover?: ModelStudCover,
+): Uint16Array {
+  let totalStuds = 0;
+  for (let i = 0; i < base.count; i++) {
+    totalStuds += parts[base.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
+  }
+  const owners = new Uint16Array(totalStuds);
+  let stud = 0;
+  let count = 0;
+  for (let i = 0; i < base.count; i++) {
+    const index = base.partIndex[i] ?? 0;
+    const part = parts[index];
+    if (!part) continue;
+    for (let s = 0; s < part.studPrimitiveIndex.length; s++, stud++) {
+      if (bakedVisible(bakedCover, stud)) owners[count++] = index;
+    }
+  }
+  return owners.slice(0, count);
+}
+
 export function withStuds(
   base: ChunkPartInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   bakedCover?: ModelStudCover,
 ): ChunkInstances {
-  return { ...base, studs: studStream(parts, colors, base, bakedCover) };
+  const studs = studStream(parts, colors, base, bakedCover);
+  STUD_PARTS.set(studs, studPartOf(base, parts, bakedCover));
+  return { ...base, studs };
+}
+
+const STUD_PARTS = new WeakMap<StudInstances, Uint16Array>();
+
+export function studPartsOf(studs: StudInstances): Uint16Array | undefined {
+  return STUD_PARTS.get(studs);
 }
 
 export function studMarks(
