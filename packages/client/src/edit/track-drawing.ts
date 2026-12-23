@@ -54,6 +54,7 @@ import {
   SidingEndFinder,
   type MixedPowerLoops,
   type PlanDelta,
+  RUN_SELECTED,
   type ReversingSections,
   type TrackIssueRows,
   NEAR_MISS_RADIUS_LDU,
@@ -9587,7 +9588,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const laid = this.layout.count;
     const runs = delta.writeTrackRuns(laid);
     this.rootRuns(runs, laid);
-    if (this.spansRuns(runs, this.selectedBody, laid)) this.joinBody(runs, laid);
+    if (!this.spansRuns(runs, this.selectedBody, laid)) return;
+    this.joinBody(runs, laid);
+    const scopes = delta.trackRunScopes;
+    for (const piece of this.selectedBody) if (piece < laid) scopes[piece] = RUN_SELECTED;
   }
 
   private rootRuns(runs: Int32Array, laid: number): void {
