@@ -131,6 +131,16 @@ describe("world schema", () => {
     );
   });
 
+  it("takes a v1 train's own name of up to 200 characters and refuses one that is blank or longer", () => {
+    const longest = withConsist({ name: "O".repeat(200) });
+    const decoded = decode(WorldManifestV1, longest);
+    const blank = decode(WorldManifestV1, withConsist({ name: " " }));
+    const tooLong = decode(WorldManifestV1, withConsist({ name: "O".repeat(201) }));
+    expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(longest));
+    expect(blank.ok).toBe(false);
+    expect(tooLong.ok).toBe(false);
+  });
+
   it("keeps a placement and a consist's carrier off the stud lattice at whole LDU unchanged", () => {
     const offLattice = withPlacement({ x: 30, z: 65 });
     const carried = withConsist({

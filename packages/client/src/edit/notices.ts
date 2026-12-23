@@ -5,6 +5,7 @@ import { reasonText } from "../outcomes/reason-text.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import { BLUEBRICK_MAP_FILE } from "./chosen-files.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
@@ -69,7 +70,9 @@ function realSetUnreadText({ realSetUnread }: ModelImportView): string {
 function statusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
-      return `Importing ${view.file}…`;
+      return view.progress === undefined
+        ? `Importing ${view.file}…`
+        : `Importing ${view.file}… ${view.progress.resolved} of ${view.progress.total} files`;
     case "checking":
       return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
     case "placeable":
@@ -77,7 +80,9 @@ function statusText(view: ModelImportView): string {
     case "check-failed":
       return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
     case "refused":
-      return `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
+      return BLUEBRICK_MAP_FILE.test(view.file)
+        ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
+        : `Can't place ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     case "opened":
@@ -117,6 +122,19 @@ function openingText({ file, model }: WorldFileOpeningView): string {
 
 function settled(view: ModelImportView): boolean {
   return view.status !== "importing" && view.status !== "checking";
+}
+
+function onlyCountMoved(
+  before: ModelImportView | null,
+  after: ModelImportView | null,
+): after is ModelImportView {
+  if (before === null || after === null || before.progress === after.progress) return false;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    const field = key as keyof ModelImportView;
+    if (field !== "progress" && before[field] !== after[field]) return false;
+  }
+  return true;
 }
 
 function importText(view: ModelImportView): string {
@@ -330,6 +348,7 @@ export class NoticeService implements INotices {
       );
     }
     if (modelImport !== this.modelImport) {
+      const shownBefore = this.modelImport;
       const started =
         modelImport?.status === "importing" &&
         (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
@@ -340,16 +359,20 @@ export class NoticeService implements INotices {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
-      this.show(
-        "model-import",
-        progress
-          ? {
-              tone: "progress",
-              text: modelImportText(modelImport),
-              ...(cancellable ? { action: this.cancelImport } : {}),
-            }
-          : null,
-      );
+      if (onlyCountMoved(shownBefore, modelImport)) {
+        this.retext("model-import", modelImportText(modelImport));
+      } else {
+        this.show(
+          "model-import",
+          progress
+            ? {
+                tone: "progress",
+                text: modelImportText(modelImport),
+                ...(cancellable ? { action: this.cancelImport } : {}),
+              }
+            : null,
+        );
+      }
     }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
@@ -371,6 +394,12 @@ export class NoticeService implements INotices {
     }
     this.serial += 1;
     this.shown = [...others, { ...notice, id: this.serial, source }];
+  }
+
+  private retext(source: NoticeSource, text: string): void {
+    const shown = this.shown.find((notice) => notice.source === source);
+    if (shown === undefined || shown.text === text) return;
+    this.shown = this.shown.map((notice) => (notice === shown ? { ...notice, text } : notice));
   }
 
   private changed(): void {
