@@ -364,7 +364,7 @@ import { HeldSides } from "./held-sides.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { contentSha256 } from "@brr/storage";
-import { omrSourceOf, withOmrSource } from "../catalog/recorded-corrections.ts";
+import { derivedOmrSource, withOmrSource } from "../catalog/recorded-corrections.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
@@ -6108,7 +6108,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const pieces: LayoutPiece[] = [];
     const unplaced: UnplacedPiece[] = [];
-    const omr = omrSourceOf(
+    const omr = await derivedOmrSource(
       { sha256: await contentSha256(file.bytes), name: file.name, bytes: file.bytes },
       await this.catalog.pinnedOmrErrata(),
     );

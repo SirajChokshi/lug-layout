@@ -98,14 +98,20 @@ async function framedOmrSource(
   return framedOmrSource(framed.inner, pinned);
 }
 
+export async function derivedOmrSource(
+  file: ImportedFile,
+  pinned: Readonly<Record<string, ReadonlyArray<ModelErratum>>>,
+): Promise<string | null> {
+  return omrSourceOf(file, pinned) ?? (await framedOmrSource(ldrawText(file.bytes), pinned));
+}
+
 export async function omrErrataOf(
   file: ImportedFile,
   pinned: Readonly<Record<string, ReadonlyArray<ModelErratum>>>,
 ): Promise<ReadonlyArray<ModelErratum>> {
   const own = pinned[file.sha256];
   if (own !== undefined) return own;
-  const source =
-    omrSourceOf(file, pinned) ?? (await framedOmrSource(ldrawText(file.bytes), pinned));
+  const source = await derivedOmrSource(file, pinned);
   if (source === null) return [];
   const present = new Set(
     ldrawText(file.bytes)
