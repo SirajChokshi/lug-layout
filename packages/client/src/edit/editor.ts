@@ -10167,15 +10167,12 @@ export class Editor implements IEditor, IEditedWorld {
       const owners = this.levelOwners;
       const count = this.search.restingOnInto(volumes, pose, null, owners);
       const held = this.heldUnderside(placeable, pose);
-      let outside = 0;
       for (let i = 0; i < count; i++) {
         const owner = this.searchModels.get(owners[i] ?? -1);
         if (owner !== undefined && exempt.has(owner)) continue;
-        outside++;
         if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, this.raisedFloorLdu()))
           return null;
       }
-      if (outside === 0 && count > 0) return null;
     }
     return level.refusal;
   }

@@ -39528,6 +39528,68 @@ it("refuses a deck brick moved onto a covered column whose top brick is on anoth
   });
 }, 180_000);
 
+it("refuses a pair lifted onto a deck brick when its trailing member straddles its partner's old spot and a plate on another level", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const floorWide = await importUserFile(
+    editor,
+    "my-floor-wide.ldr",
+    userRoadFile(
+      "my-floor-wide.ldr",
+      [-1, 1].flatMap((dz) => [
+        `1 4 0 ${-BRICK_LDU} ${dz * 20} 1 0 0 0 1 0 0 0 1 3001.dat`,
+        `1 4 0 ${-BRICK_LDU * 2} ${dz * 20} 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ]),
+    ),
+  );
+  const column = await importUserFile(
+    editor,
+    "my-small-column.ldr",
+    userRoadFile("my-small-column.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3003.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+      `1 2 0 ${-BRICK_LDU * 2 - PLATE_LDU * 3} 0 1 0 0 0 1 0 0 0 1 3022.dat`,
+    ]),
+  );
+  await place(floorWide, 0, 0);
+  await place(brick, 0, -STUD);
+  await place(brick, 0, STUD);
+  await place(floor, 0, -3 * STUD);
+  await place(brick, 0, -3 * STUD);
+  await place(column, 3 * STUD, -STUD);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.raiseTrack(NEXT_PLATES - MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 60 * STUD], [16 * STUD, 60 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  boxSelect(editor, backend, [-2.5 * STUD, -2.2 * STUD], [2.5 * STUD, 2.2 * STUD]);
+  backend.aim(0, -STUD);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(2 * STUD, -3 * STUD);
+  editor.selectDragMove(0, 0);
+  const moved = editor.snapshot().gesture;
+  editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(moved).toMatchObject({
+    kind: "move",
+    models: 2,
+    refusal: `Nothing on ${level} under the pointer`,
+  });
+}, 180_000);
+
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
   const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
     LOCOMOTIVE.slice(4),
