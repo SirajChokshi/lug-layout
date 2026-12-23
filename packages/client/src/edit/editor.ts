@@ -132,6 +132,7 @@ import {
   type TrainClearanceGap,
   type PartInstances,
   type TrackEndFinder,
+  type ConnectionSolver,
   rulerSpan,
   type TrackEnd,
   type UnloadedPoint,
@@ -293,6 +294,7 @@ import {
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
   TRACK_END_FINDER,
+  CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -368,7 +370,10 @@ import {
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { withStreetMarks } from "./held-streets.ts";
+import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
+import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -379,6 +384,7 @@ import {
   type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
+  type SeamShortfall,
   type PlacementMode,
   type TrackMissed,
 } from "./placement-hover.ts";
@@ -946,6 +952,8 @@ export interface HoverView {
   readonly couples: CouplingView | null;
   readonly placement: PlacementHover | null;
   readonly plan: ReadonlyArray<HeldPlanHint>;
+  readonly streetFacing: StreetFacing | null;
+  readonly turnOnR: boolean;
   readonly pastStage: boolean;
 }
 
@@ -1594,6 +1602,14 @@ function issuesOf<T>(decoded: Decoded<T>): ReadonlyArray<Issue> {
 
 function creditsOf(placeables: ReadonlyArray<Placeable>): ModelCredit[] {
   return placeables.flatMap(({ credit }) => (credit ? [credit] : []));
+}
+
+const UPRIGHT = -1;
+
+interface TippedFrom {
+  readonly source: string;
+  readonly model: ModelConnectors;
+  readonly orientation: number;
 }
 
 function keepNearerAim(hit: Float64Array, best: Float64Array): void {
@@ -3723,6 +3739,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly boxedPlacements: number[] = [];
   private ghostRot = 0;
   private placeRot = 0;
+  private snapTurnTaken = false;
+  private readonly heldFacing = new HeldStreetFacing();
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
   private hoverX = 0;
@@ -4110,6 +4128,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private readonly heldSeam: HeldSeam;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
   private readonly carriedAim: ConnectorAim = {
     xLdu: 0,
@@ -4142,6 +4161,9 @@ export class Editor implements IEditor, IEditedWorld {
       else this.rehover();
     },
   });
+  private readonly tippedFrom = new Map<string, TippedFrom>();
+  private readonly tipItems = new Map<string, string | null>();
+  private readonly tipAt = new Float64Array(3);
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
@@ -4241,7 +4263,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
+    @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
   ) {
+    this.heldSeam = new HeldSeam(solver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -5160,6 +5184,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ studChecks: this.studChecks.size });
   }
 
+  private keepPlacedChain(item: string): void {
+    for (let kept = item; ;) {
+      this.keepOffered(kept);
+      const framedFrom = this.frameVariants.sourceOf(kept);
+      const source = framedFrom === kept ? this.tippedFrom.get(kept)?.source : framedFrom;
+      if (source === undefined || source === kept) return;
+      kept = source;
+    }
+  }
+
   private keepOffered(item: string): void {
     const offered = this.offeredItems.get(item);
     if (!offered) return;
@@ -5411,6 +5445,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private layoutChanged(): void {
     this.partsRevision++;
+    this.snapTurnTaken = false;
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
@@ -7086,6 +7121,7 @@ export class Editor implements IEditor, IEditedWorld {
   private takeHeldTurn(item: string): void {
     this.ghostRot = this.heldTurns.get(this.frameVariants.sourceOf(item)) ?? 0;
     this.pendingTurns = HELD_TURN;
+    this.snapTurnTaken = false;
   }
 
   private setHeldTurn(rot: number): void {
@@ -7305,6 +7341,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const connected = this.connectedOf(placeable);
     const mode = this.placementMode();
+    if (this.followTip(placeable, connected.model, mode)) return;
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
@@ -7333,6 +7370,60 @@ export class Editor implements IEditor, IEditedWorld {
       this.restOffsetOf = placeable;
     }
     return this.restOffset;
+  }
+
+  private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {
+    if (mode !== "assist" || placeable.parts.count !== 1) return false;
+    const held = this.frameVariants.sourceOf(placeable.id);
+    const family = this.tippedFrom.get(held);
+    const source = family?.source ?? held;
+    const wanted = this.wantedTip(family?.model ?? model);
+    if (wanted === (family?.orientation ?? UPRIGHT)) return false;
+    const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
+    if (item === null) return false;
+    this.holdItem(item);
+    return true;
+  }
+
+  private wantedTip(model: ModelConnectors): number {
+    const onto = this.aimedSearchId();
+    const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
+    return tip ?? UPRIGHT;
+  }
+
+  private aimedSearchId(): number {
+    const ground = this.aimedGround();
+    let nearest = Number.POSITIVE_INFINITY;
+    let aimed = -1;
+    for (const model of this.placed.models()) {
+      if (!model.aimedTop(this.ray, ground, this.surface)) continue;
+      const t = this.surface[0] ?? Number.POSITIVE_INFINITY;
+      if (t >= nearest) continue;
+      nearest = t;
+      aimed = this.searchIds.get(model.id) ?? -1;
+    }
+    const ray = this.ray;
+    for (let k = 0; k < 3; k++) this.tipAt[k] = (ray[k] ?? 0) + (ray[k + 3] ?? 0) * nearest;
+    return aimed;
+  }
+
+  private tipItem(source: string, model: ModelConnectors, orientation: number): string | null {
+    const key = `${source} ${orientation}`;
+    const known = this.tipItems.get(key);
+    if (known !== undefined) return known;
+    this.tipItems.set(key, null);
+    this.session.addTippedVariant(source, orientation).then(
+      (outcome) => {
+        if (outcome.kind !== "added") return;
+        this.tipItems.set(key, outcome.item);
+        this.tippedFrom.set(outcome.item, { source, model, orientation });
+        if (this.hovering && this.frameVariants.sourceOf(this.active?.id ?? "") === source) {
+          this.rehover();
+        }
+      },
+      () => undefined,
+    );
+    return null;
   }
 
   private showFrameRefusal(refusal: FrameRefusal | null): void {
@@ -7492,7 +7583,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.assistFrame(startMs);
     this.closureFrame(startMs);
     this.loopScanFrame(startMs);
+    this.facingFrame();
   };
+
+  private facingFrame(): void {
+    const shown = this.state.hover;
+    if (shown === null || shown.streetFacing === null) return;
+    const facing = this.heldStreetFacing(shown.placement?.pose.rot ?? this.placeRot);
+    if (facing === shown.streetFacing) return;
+    this.update({ hover: { ...shown, streetFacing: facing } });
+  }
 
   private closureFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
@@ -7567,6 +7667,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
+      seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -8523,9 +8624,12 @@ export class Editor implements IEditor, IEditedWorld {
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
       null,
-      this.connectorTables.loaded(placeable)
-        ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
-        : null,
+      withStreetMarks(
+        this.kernelRoads.streetSides(placeable.road),
+        this.connectorTables.loaded(placeable)
+          ? this.heldSides.of(placeable, this.connectedOf(placeable).model)
+          : null,
+      ),
     );
   }
 
@@ -8539,6 +8643,31 @@ export class Editor implements IEditor, IEditedWorld {
   private placedConnectorsOf(owner: number): ModelConnectors | null {
     const model = this.searchModels.get(owner);
     return model ? this.connectedOf(model.placeable).model : null;
+  }
+
+  private seamShortfalls(
+    model: ModelConnectors,
+    pose: LatticePose,
+    except: number | null,
+  ): ReadonlyArray<SeamShortfall> {
+    const seam = this.heldSeam.read(model, pose, except);
+    const shortfalls: SeamShortfall[] = [];
+    for (let row = 0; row < seam.count; row++) {
+      const pinsMet = seam.met[row] ?? 0;
+      const pinPlaces = seam.places[row] ?? 0;
+      const endsMissed = seam.endsMissed[row] ?? 0;
+      if (pinsMet >= pinPlaces && endsMissed === 0) continue;
+      shortfalls.push({
+        partner: this.placedViewOf(seam.owner[row] ?? 0),
+        pinsMet,
+        pinPlaces,
+        endsMissed,
+        missAlongLdu: seam.missAlongLdu[row] ?? 0,
+        missAsideLdu: seam.missAsideLdu[row] ?? 0,
+        missPlates: seam.missPlates[row] ?? 0,
+      });
+    }
+    return shortfalls;
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {
@@ -8612,6 +8741,8 @@ export class Editor implements IEditor, IEditedWorld {
     const couples =
       aim?.kind === "couple" ? { end: aim.end, train: this.trainLabelOf(aim.holder.pose) } : null;
     const plan = onRails ? NO_HELD_PLAN_HINTS : this.heldPlanHints(yPlates);
+    const facing = onRails ? null : this.heldStreetFacing(placement?.pose.rot ?? this.placeRot);
+    const turnOnR = this.snapTurnOnR();
     const pastStage = !onRails && this.heldPastStage(placement, yPlates);
     if (
       shown !== null &&
@@ -8626,6 +8757,8 @@ export class Editor implements IEditor, IEditedWorld {
       shown.couples?.train === couples?.train &&
       shown.placement === placement &&
       shown.plan === plan &&
+      shown.streetFacing === facing &&
+      shown.turnOnR === turnOnR &&
       shown.pastStage === pastStage
     ) {
       return shown;
@@ -8641,6 +8774,8 @@ export class Editor implements IEditor, IEditedWorld {
       couples,
       placement,
       plan,
+      streetFacing: facing,
+      turnOnR,
       pastStage,
     };
   }
@@ -8657,6 +8792,16 @@ export class Editor implements IEditor, IEditedWorld {
       pose.rot,
       this.plans.tableRegions(),
     );
+  }
+
+  private heldStreetFacing(rot: number): StreetFacing | null {
+    const held = this.active;
+    if (held === null) return null;
+    return this.heldFacing.of(this.kernelRoads.streetSides(held.road), rot, this.camera);
+  }
+
+  private snapTurnOnR(): boolean {
+    return this.hovering && !this.snapTurnTaken && this.query.snapTurn !== null;
   }
 
   private heldPastStage(placement: PlacementHover | null, yPlates: number): boolean {
@@ -9186,10 +9331,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private forgetPendingTurnsAway(): void {
-    if (this.pendingTurns === HELD_TURN) return;
+    if (this.pendingTurns === HELD_TURN && !this.snapTurnTaken) return;
     const atX = nearestStud(this.hitX);
     const atZ = nearestStud(this.hitZ);
-    if (atX !== this.pendingTurnsAtX || atZ !== this.pendingTurnsAtZ) this.pendingTurns = HELD_TURN;
+    if (atX === this.pendingTurnsAtX && atZ === this.pendingTurnsAtZ) return;
+    this.snapTurnTaken = false;
+    this.pendingTurns = HELD_TURN;
   }
 
   pointerLeave(): void {
@@ -10572,6 +10719,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
     this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
+    this.keepPlacedChain(placeable.id);
   }
 
   private historyView(): HistoryView {
@@ -11499,8 +11647,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
     fill.cancel();
     const extra = fillSkips(result, cause);
-    if (requests.length > 0) this.dropFill(requests, eventTimeMs, extra);
-    else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    if (requests.length > 0) {
+      this.dropFill(requests, eventTimeMs, extra);
+      this.keepPlacedChain(placeable.id);
+    } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
     this.update({ fillDraft: null, lastFill: result });
   }
 
@@ -12426,14 +12576,16 @@ export class Editor implements IEditor, IEditedWorld {
       const fill = this.fillTool;
       const drafting = fill?.drafting === true && !fill.cancelled;
       const turnedFrom = drafting ? this.ghostRot : this.placeRot;
-      const snapTurn = drafting || direction !== 1 || !this.hovering ? null : this.query.snapTurn;
+      const snapTurn =
+        drafting || direction !== 1 || !this.snapTurnOnR() ? null : this.query.snapTurn;
+      if (snapTurn !== null) this.snapTurnTaken = true;
       this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
       if (this.hovering) {
         this.hoverX = nearestStud(this.hitX);
         this.hoverZ = nearestStud(this.hitZ);
       }
       this.keptRoadSnap = null;
-      this.pendingTurns = ANY_TURN;
+      this.pendingTurns = this.snapTurnTaken ? HELD_TURN : ANY_TURN;
       this.pendingTurnsAtX = nearestStud(this.hitX);
       this.pendingTurnsAtZ = nearestStud(this.hitZ);
       const snap = this.settleGhostHere();
