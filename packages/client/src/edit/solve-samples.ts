@@ -26,7 +26,7 @@ export class SolveSamples {
   private readonly sorted = new Float64Array(SOLVE_SAMPLE_CAP).fill(Number.POSITIVE_INFINITY);
   private next = 0;
   private count = 0;
-  private current: TrackSolveStats | null = null;
+  private liveView: TrackSolveStats | null = null;
 
   push(ms: number): void {
     const slot = this.next;
@@ -35,16 +35,24 @@ export class SolveSamples {
     this.shiftInto(evictedAt, firstAtLeastSlot(this.sorted, this.ring, slot), ms);
     this.next = (slot + 1) % SOLVE_SAMPLE_CAP;
     if (this.count < SOLVE_SAMPLE_CAP) this.count++;
-    this.current = {
-      samples: this.count,
-      medianMs: this.at(MEDIAN),
-      p95Ms: this.at(P95),
-      maxMs: this.sorted[this.count - 1] ?? 0,
-    };
   }
 
-  stats(): TrackSolveStats | null {
-    return this.current;
+  live(): TrackSolveStats | null {
+    if (this.count === 0) return null;
+    this.liveView ??= new LiveSolveStats(this);
+    return this.liveView;
+  }
+
+  sampleCount(): number {
+    return this.count;
+  }
+
+  quantileMs(quantile: number): number {
+    return this.at(quantile);
+  }
+
+  longestMs(): number {
+    return this.sorted[this.count - 1] ?? 0;
   }
 
   private shiftInto(evictedAt: number, into: number, ms: number): void {
@@ -60,5 +68,25 @@ export class SolveSamples {
 
   private at(quantile: number): number {
     return this.sorted[Math.min(this.count - 1, Math.floor(quantile * this.count))] ?? 0;
+  }
+}
+
+class LiveSolveStats implements TrackSolveStats {
+  constructor(private readonly source: SolveSamples) {}
+
+  get samples(): number {
+    return this.source.sampleCount();
+  }
+
+  get medianMs(): number {
+    return this.source.quantileMs(MEDIAN);
+  }
+
+  get p95Ms(): number {
+    return this.source.quantileMs(P95);
+  }
+
+  get maxMs(): number {
+    return this.source.longestMs();
   }
 }
