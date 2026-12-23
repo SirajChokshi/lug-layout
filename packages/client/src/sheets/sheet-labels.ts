@@ -152,6 +152,10 @@ export class LabelPlacer {
     this.yielding = new ClaimIndex(yielding.map((box) => ({ box, solid: true, segment: null })));
   }
 
+  reserve(boxes: ReadonlyArray<Box>): void {
+    for (const box of boxes) this.taken.add({ box, solid: true, segment: null });
+  }
+
   free(box: Box | null, solid: boolean): boolean {
     return box === null || this.clear(box, solid, false);
   }
