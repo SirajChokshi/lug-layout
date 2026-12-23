@@ -1,3 +1,4 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE, type PlacementHandle } from "@brr/domain";
 import {
   PLAN_POSE_FLOATS,
@@ -101,6 +102,7 @@ function seeded(seed: number): () => number {
 async function fixtureModelPlaceable(name: string): Promise<Placeable> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   return modelPlaceable(
+    testRoads,
     `${entry.origin}:${name}`,
     name,
     name,
@@ -122,6 +124,7 @@ async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
     partPlaceable(
+      testRoads,
       baseplate,
       0,
       baseplate.producedColors?.colors[0]?.ldraw ?? 0,

@@ -3,14 +3,12 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
-  replaceOfferText,
   toolHints,
   TOOL_TIP_TEXTS,
   toolTipId,
   type EditorMode,
   type EditorSnapshot,
   type HotbarSlotView,
-  type IEditor,
   type IHotbar,
   type IOutcomes,
   type IToolTips,
@@ -37,7 +35,6 @@ import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
-  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
@@ -240,30 +237,6 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-function HeldReplaceOffer({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: ShellSnapshot;
-}) {
-  const { modelImport, activeItem, mode, readOnly } = snapshot;
-  const item = modelImport?.item ?? null;
-  const offer = modelImport?.replaces;
-  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
-  return (
-    <button
-      type="button"
-      className="tool-replace"
-      data-action="replace-placed-copies"
-      disabled={readOnly}
-      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
-    >
-      {replaceOfferText(offer)}
-    </button>
-  );
-}
-
 function UnreachableBundle({
   error,
   onTryAgain,
@@ -320,7 +293,6 @@ function useToolTip(
 }
 
 export function ToolStatus({
-  editor,
   snapshot,
   play,
   shellMode,
@@ -351,7 +323,6 @@ export function ToolStatus({
         </div>
       )}
       <div className="tool-hud" data-tone={view.tone}>
-        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"
