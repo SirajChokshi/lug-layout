@@ -1,9 +1,23 @@
-import type { CandidatePoses, SnapWindow } from "../connect/candidate-poses.ts";
-import type { ConnectionSolver } from "../connect/connection-solver.ts";
+import type { LatticePose, SnapWindow } from "../connect/candidate-poses.ts";
+
+export interface WalkSolver {
+  readonly engine: {
+    readonly kernel: LayoutKernel;
+    readonly handle: number;
+    readonly keys: { keyOf(model: ModelConnectors): number };
+  };
+  familyMates(family: number, model: ModelConnectors, pose: LatticePose, out: WalkReport): void;
+  pluginVotes(model: ModelConnectors, pose: LatticePose): number;
+  proposeMatesFrom(
+    model: ModelConnectors,
+    window: SnapWindow,
+    out: WalkPoses,
+    progress: WalkProgress,
+    slotBudget: number,
+  ): boolean;
+}
 import type { KernelRestFaces } from "../connect/kernel-rest-faces.ts";
-import type { MateReport } from "../connect/mate-report.ts";
 import type { ModelConnectors } from "../connect/model-connectors.ts";
-import type { ProposalProgress } from "../connect/proposal-progress.ts";
 import {
   type KernelPluginPoses,
   type KernelSearchAim,
@@ -12,25 +26,7 @@ import {
   SEARCH_ANSWER,
   SOLVER_FAMILIES,
 } from "../layout-kernel.ts";
-import type {
-  PlacementBody,
-  PlacementChoice,
-  PlacementSearch,
-  PlacementWindow,
-} from "./placement-search.ts";
-
-export type SearchFactory = typeof PlacementSearch;
-
-let searchFactory: SearchFactory | null = null;
-
-export function registerSearch(factory: SearchFactory): void {
-  searchFactory = factory;
-}
-
-export function registeredSearch(): SearchFactory {
-  if (!searchFactory) throw new Error("the placement search is not registered");
-  return searchFactory;
-}
+import type { PlacementBody, PlacementChoice, PlacementWindow } from "./placement-search.ts";
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { FOOTINGS, readHit } from "./kernel-placement-check.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";
@@ -43,12 +39,62 @@ const INITIAL_MATES = 32;
 
 export type WalkStep = "settled" | "running";
 
+export interface WalkReport {
+  readonly count: number;
+  readonly connector: Int32Array;
+  readonly shape: Int32Array;
+  readonly gender: Uint8Array;
+  readonly partnerShape: Int32Array;
+  readonly partnerGender: Uint8Array;
+  readonly sourceMask: Uint8Array;
+  readonly status: Uint8Array;
+  readonly family: Uint8Array;
+  readonly partner: Int32Array;
+  readonly instance: Int32Array;
+  readonly partnerInstance: Int32Array;
+  readonly engagement: Float64Array;
+  clear(): void;
+  push(
+    connector: number,
+    shape: number,
+    gender: number,
+    partnerShape: number,
+    partnerGender: number,
+    sourceMask: number,
+    status: number,
+    partner: number,
+    instance: number,
+    partnerInstance: number,
+    engagement: Float64Array | null,
+  ): void;
+  assignFamily(from: number, family: number): void;
+}
+
+export interface WalkPoses {
+  readonly count: number;
+  readonly x: Int32Array;
+  readonly z: Int32Array;
+  readonly yPlates: Int32Array;
+  readonly rot: Uint8Array;
+  readonly votes: Int32Array;
+  clear(): void;
+  add(x: number, z: number, yPlates: number, rot: number): void;
+  setVotes(index: number, votes: number): void;
+}
+
+export interface WalkProgress {
+  finder: number;
+  started: boolean;
+  restart(): void;
+  finishFinder(): void;
+}
+
 export interface WalkScratch {
-  readonly cursor: MateReport;
-  readonly at: MateReport;
-  readonly held: CandidatePoses;
-  readonly turned: CandidatePoses;
-  readonly progress: ProposalProgress;
+  readonly cursor: WalkReport;
+  readonly at: WalkReport;
+  readonly held: WalkPoses;
+  readonly turned: WalkPoses;
+  readonly progress: WalkProgress;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -135,7 +181,7 @@ class PluginPoses implements KernelPluginPoses {
     this.mates.count = 0;
   }
 
-  push(poses: CandidatePoses, k: number, votes: number, mates: MateReport): void {
+  push(poses: WalkPoses, k: number, votes: number, mates: WalkReport): void {
     const at = this.count++;
     if (at >= this.x.length) {
       this.x = grown(this.x, at + 1);
@@ -184,9 +230,9 @@ export class KernelPlacementWalk {
 
   constructor(
     private readonly kernel: LayoutKernel,
-    private readonly solver: ConnectionSolver,
-    readonly bodies: KernelBodyIndex,
-    private readonly rests: KernelRestFaces,
+    private readonly solver: WalkSolver,
+    readonly bodies: Pick<KernelBodyIndex, "world" | "bodyKeyOf">,
+    private readonly rests: Pick<KernelRestFaces, "index" | "keyOf">,
     private readonly holes: IHoleWorld,
     private readonly scratch: WalkScratch,
     private readonly now: () => number,
@@ -293,7 +339,7 @@ export class KernelPlacementWalk {
     this.pluginPoses(model, turned);
   }
 
-  private pluginProposals(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
+  private pluginProposals(model: ModelConnectors, window: SnapWindow, out: WalkPoses): void {
     const progress = this.scratch.progress;
     progress.restart();
     progress.started = true;
@@ -301,7 +347,7 @@ export class KernelPlacementWalk {
     this.solver.proposeMatesFrom(model, window, out, progress, 0);
   }
 
-  private pluginPoses(model: ModelConnectors, poses: CandidatePoses): void {
+  private pluginPoses(model: ModelConnectors, poses: WalkPoses): void {
     const at = this.scratch.at;
     const pose = this.cover;
     for (let k = 0; k < poses.count; k++) {

@@ -12,7 +12,8 @@ import {
   type BodyFacts,
   type ClosureKernel,
   type ModelConnectors,
-  type PlacementBody,
+  type WorldBody,
+  type WorldModel,
   type ResumableClearClosure,
   type SnapMating,
   type TableColumns,
@@ -212,13 +213,13 @@ export function sessionKernel(session: LayoutSession): LayoutKernel {
   return session["kernel"];
 }
 
-export function sessionModel(container: Container, model: ModelConnectors): ModelConnectors {
+export function sessionModel(container: Container, model: ModelConnectors): WorldModel {
   const link = container.get(LAYOUT_LINK);
   link["flushFacts"](link["loaded"]());
   return sessionOf(container)["model"](link.modelId(model));
 }
 
-export function sessionBody(container: Container, item: string, facts: BodyFacts): PlacementBody {
+export function sessionBody(container: Container, item: string, facts: BodyFacts): WorldBody {
   const link = container.get(LAYOUT_LINK);
   const body = container.get(PLACEMENT_SEARCH).body(item, facts);
   link["flushFacts"](link["loaded"]());

@@ -1,10 +1,4 @@
-import {
-  CandidatePoses,
-  KernelHoleWorld,
-  MateReport,
-  type ModelConnectors,
-  PlacementSearch,
-} from "@brr/domain";
+import { CandidatePoses, KernelMates, KernelSearchWorld, type WorldModel } from "@brr/domain";
 import type { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -139,26 +133,25 @@ function selectEverything(editor: Editor): void {
   editor.selectAll();
 }
 
-function keptSearchOf(container: Container): PlacementSearch {
+function keptSearchOf(container: Container): KernelSearchWorld {
   return sessionOf(container).search;
 }
 
-async function freshSearchOf(container: Container): Promise<PlacementSearch> {
+async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
   const session = sessionOf(container);
   const kept = session.search;
   const kernel = await layoutKernelForTests();
-  const holes = new KernelHoleWorld(kernel);
-  const fresh = new PlacementSearch(kernel, holes, () => performance.now(), kept.mating);
-  holes.mirror(fresh.shapes);
-  holes.open(sessionPinTables(session));
+  const fresh = new KernelSearchWorld(kernel, () => performance.now());
+  fresh.shapes.copyFrom(kept.shapes);
+  fresh.holes.open(sessionPinTables(session));
   const records = kept["records"];
   records.forEach((placed, id) => {
-    if (placed) fresh.add(id, placed.body, placed.pose, placed.item);
+    if (placed?.body) fresh.add(id, placed.body, placed.pose, placed.item);
   });
   return fresh;
 }
 
-function matesOf(report: MateReport): ReadonlyArray<string> {
+function matesOf(report: KernelMates): ReadonlyArray<string> {
   const engaged = report.engagement.length / Math.max(1, report.count);
   return Array.from({ length: report.count }, (_, k) =>
     [
@@ -187,10 +180,10 @@ function proposalsOf(candidates: CandidatePoses): ReadonlyArray<string> {
 }
 
 function answersOf(
-  search: PlacementSearch,
+  search: KernelSearchWorld,
   placed: ReadonlyArray<{
     readonly id: number;
-    readonly connectors: ModelConnectors;
+    readonly connectors: WorldModel;
     readonly pose: {
       readonly x: number;
       readonly z: number;
@@ -199,7 +192,7 @@ function answersOf(
     };
   }>,
 ): ReadonlyArray<string> {
-  const report = new MateReport();
+  const report = new KernelMates();
   const candidates = new CandidatePoses();
   const lattice = new CandidatePoses();
   const solver = search["solver"];

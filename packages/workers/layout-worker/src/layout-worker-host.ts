@@ -49,16 +49,33 @@ export class LayoutWorkerHost {
       const kernel = new LayoutKernel(layoutExportsFrom(instance.exports));
       const session = new LayoutSession(kernel, this.reply, () => this.clock.now());
       session.deferBackground();
+      session.transferBuffers();
+      session.heartbeat(this.alive);
+      session.scheduleLater((run) => {
+        setTimeout(() => {
+          try {
+            run();
+          } catch (error) {
+            this.endpoint.post({ kind: "failed", reason: reasonOf(error) });
+            return;
+          }
+          this.drive();
+        }, 0);
+      });
       this.session = session;
       this.endpoint.post(session.ready);
-      setInterval(() => this.endpoint.post({ kind: "alive" }), ALIVE_MS);
+      setInterval(this.alive, ALIVE_MS);
     } catch (error) {
       this.endpoint.post({ kind: "failed", reason: reasonOf(error) });
     }
   }
 
-  private readonly reply = (reply: LayoutReply): void => {
-    this.endpoint.post(reply);
+  private readonly reply = (reply: LayoutReply, transfer?: Transferable[]): void => {
+    this.endpoint.post(reply, transfer);
+  };
+
+  private readonly alive = (): void => {
+    this.endpoint.post({ kind: "alive" });
   };
 
   private handle(request: LayoutRequest): void {

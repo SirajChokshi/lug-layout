@@ -92,7 +92,7 @@ import {
   SPOT_EDGE,
   SPOT_OFFSET,
   TrackGraph,
-  type TrackNetworkIndex,
+  type KernelWorldNetwork,
   VEHICLE_POSE_FLOATS,
 } from "@brr/domain";
 import {
@@ -267,6 +267,7 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
+  SNAP_MATING,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -18129,7 +18130,7 @@ type CheckLanding = "hovered before" | "placed before" | "dragged when";
 
 async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   const importer = new GatedModelImporter();
-  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+  const captured: { network: KernelWorldNetwork | null; world: ITrackWorld | null } = {
     network: null,
     world: null,
   };
@@ -25282,16 +25283,16 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
   const session = sessionOf(container);
-  const solver = session.search["solver"];
+  const solver = session.search.solver;
   const search = container.get(PLACEMENT_SEARCH);
   const tables = container.get(CONNECTOR_TABLES);
-  const sparse = new ConnectionSolver(session.search.mating, ["sparse"]).useKernel(
-    sessionKernel(session),
-  );
+  const mating = container.get(SNAP_MATING);
+  const sparse = new ConnectionSolver(mating, ["sparse"]).useKernel(await layoutKernelForTests());
   const placedStreet = await loadCatalogItem(catalog, marketStreet);
-  const street = sessionModel(
-    container,
-    search.model((await tables.load(placedStreet)).tables, placedStreet.partTransforms, []),
+  const street = search.model(
+    (await tables.load(placedStreet)).tables,
+    placedStreet.partTransforms,
+    [],
   );
   const { placements } = editor.dump();
   sparse.insert(
@@ -25304,10 +25305,11 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
     },
     1,
   );
-  const shapes = session.search.shapes;
+  const shapes = mating.shapes;
   const placeable = await loadCatalogItem(catalog, petShop);
   const loaded = await tables.load(placeable);
-  const model = sessionModel(container, search.model(loaded.tables, placeable.partTransforms, []));
+  const held = search.model(loaded.tables, placeable.partTransforms, []);
+  const model = sessionModel(container, held);
   const full = new CandidatePoses();
   const lattice = new CandidatePoses();
   const report = new MateReport();
@@ -25317,9 +25319,9 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   let slices = 0;
   for (const x of [600, 640, 680]) {
     const window = { x, z: 0, yPlates: 0, rot: 0, cells: 3, plates: 7, turns: 4 };
-    sparse.rank(model, window, full);
+    sparse.rank(held, window, full);
     progress.restart();
-    while (!sparse.proposeMatesFrom(model, window, lattice, progress, 1)) slices++;
+    while (!sparse.proposeMatesFrom(held, window, lattice, progress, 1)) slices++;
     const walked = latticeKeys(full, x, 0);
     const indexed = latticeKeys(lattice, x, 0);
     walked.delete(`${x},0,0,0`);
@@ -29259,7 +29261,7 @@ function graphShape(graph: TrackGraph) {
 }
 
 it("reads the track graph from the one track network exactly as the combined layout alone builds it, every combined piece a member, with a laid 9V run joined to a user's crane yard and a user's file of 9V straights apart", async () => {
-  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+  const captured: { network: KernelWorldNetwork | null; world: ITrackWorld | null } = {
     network: null,
     world: null,
   };
@@ -29315,7 +29317,7 @@ it("reads the track graph from the one track network exactly as the combined lay
 }, 120_000);
 
 it("makes each of a user's crane yard's own track pieces a whole member of the one track network, its internal joint joined and only its outer ends open, as the track tool reads them", async () => {
-  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const captured: { network: KernelWorldNetwork | null } = { network: null };
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -45602,7 +45604,7 @@ async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
   return run;
 }
 
-function networkAnswers(network: TrackNetworkIndex, laid: number) {
+function networkAnswers(network: KernelWorldNetwork, laid: number) {
   const open = network.openEnds();
   return {
     members: network.memberCount,

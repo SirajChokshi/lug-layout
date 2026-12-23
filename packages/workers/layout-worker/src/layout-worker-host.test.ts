@@ -41,7 +41,11 @@ function startedWorker(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutR
 function nextReply(
   endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
 ): Promise<LayoutReply> {
-  return new Promise((resolve) => endpoint.listen(resolve));
+  return new Promise((resolve) =>
+    endpoint.listen((reply) => {
+      if (reply.kind !== "alive" && reply.kind !== "recycle") resolve(reply);
+    }),
+  );
 }
 
 it("starts the shipped layout module on its own thread, says which protocol it speaks, and answers a question asked over the port", async () => {

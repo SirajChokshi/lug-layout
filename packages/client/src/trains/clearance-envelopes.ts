@@ -309,6 +309,7 @@ export class ClearanceEnvelopes {
       case "clear":
         return CLEAR;
       case "unsure":
+      case "cancelled":
         return built.unsure;
       case "conflict": {
         const { graph, play } = built.rails;

@@ -1,10 +1,15 @@
 import {
+  HOVER_FOLLOW,
+  HOVER_REPLY,
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
   SOLID_MATRIX_WORDS,
   LayoutCursor,
   LayoutWords,
+  stagedBodyWords,
+  stagedRestWords,
+  stagedVolumeWords,
   type BodyDefinition,
   type BodyFacts,
   type ClosureCall,
@@ -36,6 +41,61 @@ import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort 
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
+
+function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
+  const volumes = body.volumes;
+  const stagedVolumes = stagedVolumeWords(volumes);
+  const rest = stagedRestWords(volumes);
+  return {
+    volumes: stagedVolumes.words,
+    volumeShape: stagedVolumes.shape,
+    cells: {
+      count: volumes.count,
+      cellX: Int32Array.from(volumes.cellX),
+      cellZ: Int32Array.from(volumes.cellZ),
+      bottomLdu: Int32Array.from(volumes.bottomLdu),
+      topLdu: Int32Array.from(volumes.topLdu),
+      minCellX: volumes.minCellX,
+      minCellZ: volumes.minCellZ,
+      maxCellX: volumes.maxCellX,
+      maxCellZ: volumes.maxCellZ,
+    },
+    body: stagedBodyWords(body),
+    rest: rest.words,
+    restTops: rest.tops,
+    restBlocks: rest.blocks,
+  };
+}
+
+function stagedModel(model: ModelConnectors): ModelDefinition["staged"] {
+  const pieces = model.trackPieces;
+  return {
+    count: model.count,
+    shape: model.shape,
+    gender: model.gender,
+    source: model.source,
+    status: model.status,
+    origin: model.origin,
+    axis: model.axis,
+    instance: model.instance,
+    instanceStart: model.instanceStart,
+    trackEndCount: model.trackEndCount,
+    track: {
+      pieceCount: pieces.count,
+      pieceInstance: pieces.instance,
+      pieceRun: pieces.run,
+      pieceYPlates: pieces.yPlates,
+      pieceEndStart: pieces.endStart,
+      piecePosition: pieces.position,
+      pieceHeading: Int32Array.from(pieces.heading),
+      runCount: pieces.runCount,
+      endHeading: model.trackHeading,
+      endPosition: model.trackPosition,
+      endYPlates: model.trackYPlates,
+      endInstance: model.trackInstance,
+    },
+  };
+}
 
 export class LayoutPending extends Error {
   constructor() {
@@ -74,15 +134,20 @@ export type LayoutWorkerFactory = () => RpcPort;
 const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
+const BATCH_WORDS = 256;
+const NO_TRANSFERS: Transferable[] = [];
+const EVERY_TURN = 4;
+const NEXT_TURN = 1;
+const NO_OWNERS: number[] = [];
 
 interface HoverAim {
-  readonly generation: number;
-  readonly generationB: number;
-  readonly args: Float64Array;
-  readonly argCount: number;
-  readonly answer: Float64Array;
-  readonly answerCount: number;
-  readonly error: unknown;
+  generation: number;
+  generationB: number;
+  argsAt: number;
+  argCount: number;
+  answerAt: number;
+  answerCount: number;
+  error: unknown;
 }
 
 export interface HoverPlan {
@@ -406,6 +471,7 @@ export class LayoutLink {
         this.current = { state: "absent" };
         return this.current;
       }
+      this.module = module;
       const reply = await new Promise<LayoutReply>((resolve) => {
         this.settleStart = resolve;
         this.open().post({ kind: "start", module });
@@ -433,16 +499,30 @@ export class LayoutLink {
     return this.current;
   }
 
+  private port: RpcPort | null = null;
+  private module: WebAssembly.Module | null = null;
+  private workerEpoch = 0;
+  private recovering = false;
+  private readonly journal: LayoutRequest[] = [];
+  private readonly owedEnvelopes = new Map<number, LayoutRequest>();
+
   private open(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
     if (this.endpoint) return this.endpoint;
     const port = this.worker();
+    const epoch = ++this.workerEpoch;
     const endpoint = new RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>(
       port,
       LAYOUT_RPC_PROTOCOL,
     );
-    endpoint.listen(this.receive);
-    port.onFailure?.(this.workerFailed);
+    endpoint.listen((reply) => {
+      if (epoch === this.workerEpoch) this.receive(reply);
+    });
+    port.onFailure?.((reason) => {
+      if (epoch === this.workerEpoch) this.workerFailed(reason);
+    });
     this.asynchronous = port.onFailure !== undefined;
+    this.watched = this.asynchronous;
+    this.port = port;
     this.endpoint = endpoint;
     return endpoint;
   }
@@ -456,28 +536,100 @@ export class LayoutLink {
   private aliveTimer: ReturnType<typeof setTimeout> | null = null;
 
   private watchAlive(): void {
-    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
-    this.aliveTimer = setTimeout(() => {
+    if (!this.watched) return;
+    this.heardAt = performance.now();
+    if (this.owedReplies <= 0) {
+      if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
       this.aliveTimer = null;
-      this.workerFailed("the layout worker stopped answering");
-    }, SILENT_WORKER_MS);
+      return;
+    }
+    if (this.aliveTimer === null) this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS);
   }
+
+  private watched = false;
+  private heardAt = 0;
+  private readonly checkAlive = (): void => {
+    this.aliveTimer = null;
+    if (this.owedReplies <= 0) return;
+    const quiet = performance.now() - this.heardAt;
+    if (quiet >= SILENT_WORKER_MS) this.workerFailed("the layout worker stopped answering");
+    else this.aliveTimer = setTimeout(this.checkAlive, SILENT_WORKER_MS - quiet);
+  };
 
   private readonly workerFailed = (reason: string): void => {
     if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
     this.aliveTimer = null;
+    this.port?.terminate?.();
+    this.port = null;
+    this.endpoint = null;
+    this.workerEpoch++;
     const failed: LayoutReply = { kind: "failed", reason };
     const settle = this.settleStart;
     this.settleStart = null;
-    this.current = { state: "failed", reason };
     this.owedReplies = 0;
+    this.backgroundJobs.clear();
+    this.heldPosts.length = 0;
+    this.holding = false;
+    if (settle) {
+      this.current = { state: "failed", reason };
+      this.batchWords.reset();
+      settle(failed);
+      return;
+    }
+    if (this.module !== null && !this.recovering) {
+      this.restart(this.module, reason);
+      return;
+    }
+    this.current = { state: "failed", reason };
     this.batchWords.reset();
-    if (settle) settle(failed);
-    else this.failureListener?.(reason);
+    this.failureListener?.(reason);
   };
 
+  private restart(module: WebAssembly.Module, reason: string): void {
+    this.recovering = true;
+    this.current = { state: "loading" };
+    this.settleStart = (reply) => {
+      this.recovering = false;
+      if (reply.kind !== "ready") {
+        const stopped = reply.kind === "failed" ? reply.reason : reason;
+        this.current = { state: "failed", reason: stopped };
+        this.batchWords.reset();
+        this.failureListener?.(stopped);
+        return;
+      }
+      this.current = { state: "loaded", protocol: reply.protocol, plugins: reply.plugins };
+      const endpoint = this.endpoint;
+      if (!endpoint) return;
+      for (const request of this.journal) endpoint.post(request);
+      for (const request of this.owedEnvelopes.values()) {
+        this.owedReplies++;
+        endpoint.post(request);
+      }
+      this.watchAlive();
+      this.forgetAnswers();
+      this.flushFacts(endpoint);
+      this.flush();
+      this.arriveNow();
+    };
+    this.open().post({ kind: "start", module });
+  }
+
+  private forgetAnswers(): void {
+    this.flightIds.fill(NO_FLIGHT);
+    this.hoverPending = null;
+    this.hoverAimCount = 0;
+    this.turnFollowUp = false;
+    this.mainShapeOfWorker.length = 0;
+    this.engineTickets.clear();
+    this.engineAnswers.clear();
+    this.supportAnswer = null;
+    this.supportSettling = false;
+    this.worldA ^= 1;
+    for (const walk of this.walks) walk.running = false;
+  }
+
   private loaded(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
-    if (this.current.state === "failed") throw LAYOUT_PENDING;
+    if (this.current.state === "failed" || this.recovering) throw LAYOUT_PENDING;
     if (this.current.state !== "loaded" || !this.endpoint) {
       throw new Error("the layout engine isn't installed, so nothing can be placed or checked");
     }
@@ -489,12 +641,15 @@ export class LayoutLink {
   }
 
   private readonly receive = (reply: LayoutReply): void => {
+    this.heard(reply);
+    if (reply.kind !== "failed") this.watchAlive();
+  };
+
+  private heard(reply: LayoutReply): void {
     switch (reply.kind) {
       case "alive":
-        this.watchAlive();
         return;
       case "ready": {
-        if (this.asynchronous) this.watchAlive();
         const settle = this.settleStart;
         this.settleStart = null;
         if (settle) settle(reply);
@@ -516,11 +671,19 @@ export class LayoutLink {
         this.landed(reply);
         this.arrive();
         return;
-      case "hovered":
-        this.owedReplies--;
+      case "hovered": {
+        const follow = reply.words[HOVER_REPLY.followUp] ?? HOVER_FOLLOW.none;
+        if (follow !== HOVER_FOLLOW.now) this.owedReplies--;
         this.learnShapes(reply.firstShape, reply.shapes);
-        this.landedHover(reply);
+        this.landedHover(reply, follow);
+        this.recycleReply(reply.words);
         this.arriveNow();
+        return;
+      }
+      case "recycle":
+        if (reply.words.buffer instanceof ArrayBuffer) {
+          this.spareBatches.push(reply.words as Float64Array<ArrayBuffer>);
+        }
         return;
       case "closureStep":
         this.owedReplies--;
@@ -535,6 +698,7 @@ export class LayoutLink {
         return;
       case "clearance":
       case "outline":
+        this.owedEnvelopes.delete(reply.job);
         if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
         this.envelopeListener?.(reply);
         this.arrive();
@@ -567,7 +731,7 @@ export class LayoutLink {
         throw new Error(`unhandled layout reply ${String(unhandled)}`);
       }
     }
-  };
+  }
 
   private arriveNow(): void {
     if (this.sending > 0) return;
@@ -614,20 +778,42 @@ export class LayoutLink {
   }
 
   private laterResting: Float64Array | null = null;
+  private readonly restingWords = new Float64Array(3);
   private roadLiftTemplate: Float64Array | null = null;
   private flatOwnerIds: number[] = [];
 
   flatOwners(owners: ReadonlyArray<number>): void {
-    this.flatOwnerIds = owners.slice();
+    const kept = this.keptFlatOwners;
+    kept.length = 0;
+    for (let k = 0; k < owners.length; k++) kept.push(owners[k] ?? 0);
+    this.flatOwnerIds = kept;
   }
 
   rememberRoadLift(): void {
     const words = this.requestWords;
-    this.roadLiftTemplate = words.words.slice(0, words.count);
+    if (this.keptRoadLift.length < words.count)
+      this.keptRoadLift = new Float64Array(words.count * 2);
+    for (let k = 0; k < words.count; k++) this.keptRoadLift[k] = words.words[k] ?? 0;
+    this.keptRoadLiftCount = words.count;
+    this.roadLiftTemplate = this.keptRoadLift;
   }
 
+  reuseRoadLift(): void {
+    if (this.keptRoadLiftCount === 0) return;
+    this.roadLiftTemplate = this.keptRoadLift;
+    this.flatOwnerIds = this.keptFlatOwners;
+  }
+
+  private keptRoadLift = new Float64Array(0);
+  private keptRoadLiftCount = 0;
+  private keptFlatOwners: number[] = [];
+
   restingLater(x: number, z: number, tablePlates: number): void {
-    this.laterResting = Float64Array.of(x, z, tablePlates);
+    const resting = this.restingWords;
+    resting[0] = x;
+    resting[1] = z;
+    resting[2] = tablePlates;
+    this.laterResting = resting;
   }
 
   flush(): void {
@@ -649,11 +835,124 @@ export class LayoutLink {
     const batch = this.batchWords;
     if (batch.count === 0) return;
     const request = this.batchRequest;
-    request.words = batch.words.slice(0, batch.count);
+    if (this.editsQueued) {
+      this.editsQueued = false;
+      this.rememberBatch(batch.words, batch.count);
+    }
+    if (!this.asynchronous) {
+      request.words = batch.words;
+      request.count = batch.count;
+      endpoint.post(request, NO_TRANSFERS);
+      batch.reset();
+      this.watchAlive();
+      return;
+    }
+    const words = this.spareBatch(batch.count);
+    const source = batch.words;
+    for (let k = 0; k < batch.count; k++) words[k] = source[k] ?? 0;
+    request.words = words;
     request.count = batch.count;
     batch.reset();
-    endpoint.post(request);
+    endpoint.post(request, this.batchTransferOf(words));
+    this.watchAlive();
   }
+
+  private editsQueued = false;
+  private journalEdits: { readonly kind: "batch"; words: Float64Array; count: number } = {
+    kind: "batch",
+    words: new Float64Array(BATCH_WORDS),
+    count: 0,
+  };
+
+  private rememberBatch(words: Float64Array, count: number): void {
+    const journal = this.journalEdits;
+    if (journal.words.length < journal.count + count) {
+      const grown = new Float64Array((journal.count + count) * 2);
+      grown.set(journal.words.subarray(0, journal.count));
+      journal.words = grown;
+    }
+    const kept = journal.words;
+    let to = journal.count;
+    for (let at = 0; at < count;) {
+      const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
+      const head = 3 + asking;
+      const length = (head + (words[at + head - 1] ?? 0)) | 0;
+      if (asking === 0) {
+        for (let k = 0; k < length; k++) kept[to++] = words[at + k] ?? 0;
+      }
+      at += length;
+    }
+    journal.count = to;
+    if (this.journal[this.journal.length - 1] !== journal) this.journal.push(journal);
+  }
+
+  private remember(request: LayoutRequest): void {
+    const before = this.journal.length;
+    this.journalRequest(request);
+    if (this.journal.length > before && this.journal[before - 1] === this.journalEdits) {
+      this.journalEdits = { kind: "batch", words: new Float64Array(BATCH_WORDS), count: 0 };
+    }
+  }
+
+  private journalRequest(request: LayoutRequest): void {
+    switch (request.kind) {
+      case "facts":
+      case "laid":
+      case "connectors":
+      case "roads":
+        this.journal.push(structuredClone(request));
+        return;
+      case "closure":
+        if (
+          request.call.op === "clearanceNew" ||
+          request.call.op === "clearanceTruncate" ||
+          request.call.op === "clearanceAdd" ||
+          request.call.op === "clearanceDrop" ||
+          request.call.op === "kitNew" ||
+          request.call.op === "kitDrop"
+        ) {
+          this.journal.push(structuredClone(request));
+        }
+        return;
+      case "envelopes":
+        if (request.call.op === "check" || request.call.op === "outline") {
+          this.owedEnvelopes.set(request.call.job, structuredClone(request));
+        } else {
+          this.journal.push(structuredClone(request));
+        }
+        return;
+      case "engine":
+        this.journal.push(structuredClone(request));
+        return;
+      case "pins":
+        this.journal.push(structuredClone(request));
+        return;
+      case "batch":
+      case "recycle":
+        return;
+      default: {
+        const unhandled: never = request;
+        throw new Error(`unhandled layout request ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private readonly batchTransfer: Transferable[] = [];
+
+  private batchTransferOf(words: Float64Array): Transferable[] {
+    if (!this.asynchronous) return NO_TRANSFERS;
+    const transfer = this.batchTransfer;
+    transfer[0] = words.buffer;
+    return transfer;
+  }
+
+  private spareBatch(count: number): Float64Array<ArrayBuffer> {
+    const spare = this.spareBatches.pop();
+    if (spare && spare.length >= count) return spare;
+    return new Float64Array(Math.max(count, BATCH_WORDS));
+  }
+
+  private readonly spareBatches: Array<Float64Array<ArrayBuffer>> = [];
 
   private readonly notify = (): void => {
     this.arrived = false;
@@ -711,13 +1010,23 @@ export class LayoutLink {
     this.bodyIds.set(body, id);
     this.volumesIds.set(body.volumes, id);
     this.modelIds.set(body.model, model);
-    this.bodies.push({ body: id, model, item, facts });
+    this.bodies.push({
+      body: id,
+      model,
+      item,
+      facts,
+      staged: stagedBody(body),
+      stagedModel: stagedModel(body.model),
+    });
   }
 
-  registerModel(model: ModelConnectors, definition: Omit<ModelDefinition, "model">): void {
+  registerModel(
+    model: ModelConnectors,
+    definition: Omit<ModelDefinition, "model" | "staged">,
+  ): void {
     const id = this.nextId++;
     this.modelIds.set(model, id);
-    this.models.push({ ...definition, model: id });
+    this.models.push({ ...definition, model: id, staged: stagedModel(model) });
   }
 
   private sendSolid(part: number, solid: PartSolid): void {
@@ -793,7 +1102,19 @@ export class LayoutLink {
       sizes: number[];
       lengths: number[];
       groups: string[];
-    } = { caps: [], slides: [], sectionCounts: [], codes: [], sizes: [], lengths: [], groups: [] };
+      widestMale: number[];
+      widestFemale: number[];
+    } = {
+      caps: [],
+      slides: [],
+      sectionCounts: [],
+      codes: [],
+      sizes: [],
+      lengths: [],
+      groups: [],
+      widestMale: [],
+      widestFemale: [],
+    };
     for (let shape = first; shape < shapes.count; shape++) {
       definitions.caps.push(shapes.caps(shape));
       definitions.slides.push(shapes.slides(shape));
@@ -801,11 +1122,17 @@ export class LayoutLink {
       const from = shapes.firstSection(shape);
       const count = shapes.sectionCount(shape);
       definitions.sectionCounts.push(count);
+      let widestMale = 0;
+      let widestFemale = 0;
       for (let s = from; s < from + count; s++) {
         definitions.codes.push(shapes.internedCode(s));
         definitions.sizes.push(shapes.internedSize(s));
         definitions.lengths.push(shapes.span(s));
+        widestMale = Math.max(widestMale, shapes.maleSize(s));
+        widestFemale = Math.max(widestFemale, shapes.femaleSize(s));
       }
+      definitions.widestMale.push(widestMale);
+      definitions.widestFemale.push(widestFemale);
     }
     this.shapesSent = shapes.count;
     const models = this.models.splice(0);
@@ -823,8 +1150,11 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    this.remember(request);
     if (this.holding) {
-      this.heldPosts.push(structuredClone(request));
+      this.heldPosts.push(
+        request.kind === "closure" ? { kind: "closure", call: request.call } : request,
+      );
       return;
     }
     this.sending++;
@@ -834,6 +1164,7 @@ export class LayoutLink {
     } finally {
       this.sending--;
     }
+    this.watchAlive();
   }
 
   private readonly heldPosts: LayoutRequest[] = [];
@@ -986,67 +1317,179 @@ export class LayoutLink {
     slot.used = ++this.uses;
   }
 
-  private readonly hoverAims: HoverAim[] = [];
-
-  private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>): void {
+  private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>, follow: number): void {
     const at = reply.generation % FLIGHTS;
-    if (this.flightIds[at] !== reply.generation) return;
-    const generation = this.flightLanes[at * 2] ?? STATELESS;
-    const generationB = this.flightLanes[at * 2 + 1] ?? NO_LANE;
-    this.hoverAims.length = 0;
-    this.lifted = reply.lifted;
-    for (const answer of reply.answers) {
-      const op = answer.op;
+    const followUp = follow === HOVER_FOLLOW.now;
+    if (
+      followUp ? this.lastHoverFlight !== reply.generation : this.flightIds[at] !== reply.generation
+    ) {
+      return;
+    }
+    const generation = followUp ? this.lastHoverLane : (this.flightLanes[at * 2] ?? STATELESS);
+    const generationB = followUp ? this.lastHoverLaneB : (this.flightLanes[at * 2 + 1] ?? NO_LANE);
+    if (!followUp) {
+      this.hoverAimCount = 0;
+      this.hoverArenaCount = 0;
+      this.liftedOwners.length = 0;
+      this.lastHoverFlight = reply.generation;
+      this.lastHoverLane = generation;
+      this.lastHoverLaneB = generationB;
+      this.turnFollowUp = follow === HOVER_FOLLOW.later;
+    } else {
+      this.turnFollowUp = false;
+    }
+    const words = reply.words;
+    const answers = words[HOVER_REPLY.answers] ?? 0;
+    let cursor = HOVER_REPLY.header;
+    for (let a = 0; a < answers; a++) {
+      const op = (words[cursor] ?? 0) as LayoutAskOp;
+      const shared = words[cursor + 1] ?? 0;
+      const tail = words[cursor + 2] ?? 0;
+      const argCount = shared + tail;
+      const argsAt = this.hoverArenaCount;
+      this.reserveHoverArena(argCount);
+      const arena = this.hoverArena;
+      for (let k = 0; k < shared; k++) arena[argsAt + k] = this.hoverRequest[k] ?? 0;
+      for (let k = 0; k < tail; k++) arena[argsAt + shared + k] = words[cursor + 3 + k] ?? 0;
+      cursor += 3 + tail;
+      const answerCount = words[cursor] ?? 0;
+      const answerAt = argsAt + argCount;
+      this.reserveHoverArena(answerCount);
+      const stored = this.hoverArena;
+      for (let k = 0; k < answerCount; k++) stored[answerAt + k] = words[cursor + 1 + k] ?? 0;
+      cursor += 1 + answerCount;
+      this.hoverArenaCount = answerAt + answerCount;
       const lane =
         op === LAYOUT_ASK.snap || op === LAYOUT_ASK.snapJoins ? this.connectorEpoch : generation;
       const laneB = STATELESS_ASKS.has(op) || CONNECTOR_ASKS.has(op) ? NO_LANE : generationB;
       if (op === LAYOUT_ASK.aim) {
-        this.hoverAims.push({
-          generation: lane,
-          generationB: laneB,
-          args: answer.args,
-          argCount: answer.argCount,
-          answer: answer.answer,
-          answerCount: answer.answerCount,
-          error: answer.error,
-        });
+        this.keepHoverAim(lane, laneB, argsAt, argCount, answerAt, answerCount, reply.error);
         continue;
       }
-      const hash = hashOf(op, answer.args, answer.argCount);
       const current = lane === this.generationOf(op) && laneB === this.generationBOf(op);
       if (!current) continue;
+      const args = this.hoverArgsView(argsAt, argCount);
+      const hash = hashOf(op, args, argCount);
       const slot =
-        this.find(op, lane, laneB, hash, answer.args, answer.argCount) ??
-        this.claim(op, lane, laneB, hash, answer.args, answer.argCount);
-      slot.answerWith(answer.answer, answer.answerCount, answer.error);
+        this.find(op, lane, laneB, hash, args, argCount) ??
+        this.claim(op, lane, laneB, hash, args, argCount);
+      slot.answerWith(this.hoverArgsView(answerAt, answerCount), answerCount, reply.error);
       slot.used = ++this.uses;
     }
-    this.flightIds[at] = NO_FLIGHT;
+    const lifted = words[HOVER_REPLY.lifted] ?? 0;
+    if (!followUp) {
+      for (let k = 0; k < lifted; k++) this.liftedOwners.push(words[cursor + k] ?? 0);
+    }
+    if (!followUp) this.flightIds[at] = NO_FLIGHT;
     const pending = this.hoverPending;
-    this.hoverPending = null;
-    if (pending) this.serveHoverAim(pending);
+    if (pending) {
+      this.serveHoverAim(pending);
+      if (pending.answered) this.hoverPending = null;
+    }
+  }
+
+  private hoverRequest = new Float64Array(BATCH_WORDS);
+  private hoverArena = new Float64Array(BATCH_WORDS * 4);
+  private hoverArenaCount = 0;
+  private hoverView = new Float64Array(BATCH_WORDS);
+  private readonly hoverAimStore: HoverAim[] = [];
+  private hoverAimCount = 0;
+  private readonly liftedOwners: number[] = [];
+  private lastHoverFlight = NO_FLIGHT;
+  private lastHoverLane = STATELESS;
+  private lastHoverLaneB = NO_LANE;
+  private turnFollowUp = false;
+  private readonly recycleRequest: { readonly kind: "recycle"; words: Float64Array } = {
+    kind: "recycle",
+    words: new Float64Array(0),
+  };
+
+  private rememberHover(words: Float64Array, from: number, count: number): void {
+    if (this.hoverRequest.length < count) this.hoverRequest = new Float64Array(count * 2);
+    for (let k = 0; k < count; k++) this.hoverRequest[k] = words[from + k] ?? 0;
+  }
+
+  private reserveHoverArena(count: number): void {
+    const needed = this.hoverArenaCount + count;
+    if (needed <= this.hoverArena.length) return;
+    const grown = new Float64Array(Math.max(needed, this.hoverArena.length * 2));
+    grown.set(this.hoverArena);
+    this.hoverArena = grown;
+  }
+
+  private hoverArgsView(at: number, count: number): Float64Array {
+    if (this.hoverView.length < count) this.hoverView = new Float64Array(count * 2);
+    const view = this.hoverView;
+    for (let k = 0; k < count; k++) view[k] = this.hoverArena[at + k] ?? 0;
+    return view;
+  }
+
+  private keepHoverAim(
+    generation: number,
+    generationB: number,
+    argsAt: number,
+    argCount: number,
+    answerAt: number,
+    answerCount: number,
+    error: unknown,
+  ): void {
+    let aim = this.hoverAimStore[this.hoverAimCount];
+    if (!aim) {
+      aim = { generation, generationB, argsAt, argCount, answerAt, answerCount, error };
+      this.hoverAimStore.push(aim);
+    }
+    aim.generation = generation;
+    aim.generationB = generationB;
+    aim.argsAt = argsAt;
+    aim.argCount = argCount;
+    aim.answerAt = answerAt;
+    aim.answerCount = answerCount;
+    aim.error = error;
+    this.hoverAimCount++;
+  }
+
+  private recycleReply(words: Float64Array): void {
+    const endpoint = this.endpoint;
+    if (!endpoint || !this.asynchronous || !(words.buffer instanceof ArrayBuffer)) return;
+    this.recycleRequest.words = words;
+    this.batchTransfer[0] = words.buffer;
+    endpoint.post(this.recycleRequest, this.batchTransfer);
   }
 
   private hoverPending: AnswerSlot | null = null;
-  lifted: ReadonlyArray<number> = [];
+  get lifted(): ReadonlyArray<number> {
+    return this.liftedOwners;
+  }
 
   private serveHoverAim(slot: AnswerSlot): void {
     const found = this.hoverAimOf(slot);
     if (!found) return;
-    slot.answerWith(found.answer, found.answerCount, found.error);
+    slot.answerWith(
+      this.hoverArgsView(found.answerAt, found.answerCount),
+      found.answerCount,
+      found.error,
+    );
     slot.used = ++this.uses;
   }
 
   private hoverAimOf(slot: AnswerSlot): HoverAim | null {
-    for (const aim of this.hoverAims) {
-      const hash = hashOf(LAYOUT_ASK.aim, aim.args, aim.argCount);
-      if (
-        slot.holds(LAYOUT_ASK.aim, aim.generation, aim.generationB, hash, aim.args, aim.argCount)
-      ) {
+    for (let k = 0; k < this.hoverAimCount; k++) {
+      const aim = this.hoverAimStore[k];
+      if (!aim) continue;
+      const args = this.hoverArgsView(aim.argsAt, aim.argCount);
+      const hash = hashOf(LAYOUT_ASK.aim, args, aim.argCount);
+      if (slot.holds(LAYOUT_ASK.aim, aim.generation, aim.generationB, hash, args, aim.argCount)) {
         return aim;
       }
     }
     return null;
+  }
+
+  private turnAimOf(words: Float64Array): boolean {
+    const withdrawn = words[0] ?? 0;
+    const laidAt = 1 + withdrawn;
+    const prefix = laidAt + 1 + (words[laidAt] ?? 0);
+    return words[prefix + 7] === EVERY_TURN && words[prefix + 9] === NEXT_TURN;
   }
 
   hover(plan: HoverPlan): LayoutCursor {
@@ -1061,7 +1504,13 @@ export class LayoutLink {
       slot = this.claim(LAYOUT_ASK.aim, generation, generationB, hash, words.words, words.count);
       const known = this.hoverAimOf(slot);
       if (known) {
-        slot.answerWith(known.answer, known.answerCount, known.error);
+        slot.answerWith(
+          this.hoverArgsView(known.answerAt, known.answerCount),
+          known.answerCount,
+          known.error,
+        );
+      } else if (this.turnFollowUp && this.turnAimOf(words.words)) {
+        this.hoverPending = slot;
       } else {
         this.flushFacts(endpoint);
         if (this.owedReplies === 0 && !this.passing) this.beginBatch();
@@ -1083,13 +1532,17 @@ export class LayoutLink {
         batch.push(resting?.[1] ?? 0);
         batch.push(resting?.[2] ?? 0);
         const lift = this.roadLiftTemplate;
-        batch.push(lift?.length ?? 0);
-        if (lift) batch.copy(lift, 0, lift.length);
+        const liftCount = lift ? this.keptRoadLiftCount : 0;
+        batch.push(liftCount);
+        if (lift) batch.copy(lift, 0, liftCount);
         batch.push(this.flatOwnerIds.length);
-        for (const owner of this.flatOwnerIds) batch.push(owner);
-        this.flatOwnerIds = [];
+        for (let k = 0; k < this.flatOwnerIds.length; k++) batch.push(this.flatOwnerIds[k] ?? 0);
+        this.flatOwnerIds = NO_OWNERS;
+        this.roadLiftTemplate = null;
         batch.words[countAt] = batch.count - countAt - 1;
         this.hoverPending = slot;
+        this.rememberHover(batch.words, countAt + 1, batch.count - countAt - 1);
+        this.turnFollowUp = (plan.flags & HOVER_PLAN.turn) !== 0;
         this.owedReplies++;
         this.flush();
       }
@@ -1124,10 +1577,10 @@ export class LayoutLink {
   }
 
   edit(op: LayoutEditOp): void {
-    const endpoint = this.loaded();
-    this.flushFacts(endpoint);
+    if (!this.recovering) this.flushFacts(this.loaded());
     const words = this.editWordsBuffer;
     const batch = this.batchWords;
+    this.editsQueued = true;
     batch.push(LAYOUT_BATCH.edit);
     batch.push(op);
     batch.push(words.count);

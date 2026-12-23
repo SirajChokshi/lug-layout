@@ -6,7 +6,7 @@ import {
   FrozenVolumes,
   placementChoice,
   type LatticePose,
-  PlacementSearch,
+  type PlacementSearch,
   StudSolids,
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
@@ -57,7 +57,7 @@ async function liftScene() {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
     const boxes = partBoxes(placeable.partBoxes);
-    const model = PlacementSearch.model(search.mating, parts, placeable.partTransforms, []);
+    const model = search.mating.model(parts, placeable.partTransforms, []);
     return {
       model,
       volumes: FrozenVolumes.ofPlaceable(placeable),

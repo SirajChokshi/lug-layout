@@ -1,7 +1,6 @@
 import {
   LAYOUT_ASK,
   LAYOUT_EDIT,
-  registeredSearch,
   type BodyFacts,
   type CellVolumes,
   type ConnectorTable,
@@ -28,6 +27,8 @@ import { HOVER_PLAN, type HoverPlan, type LayoutLink } from "./layout-link.ts";
 
 export type { PlacementBody, PlacementChoice, PlacementWindow, SearchStep, Stranding };
 export type { TableCellCovered };
+
+const SETTLED_AT_ONCE = 0;
 
 export const BARE_TABLE: TableCellCovered = () => false;
 
@@ -144,14 +145,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private readonly placed = new Map<number, Placed>();
   private readonly fixed = new Map<number, Float64Array>();
   private edits = 0;
-  private walk = registeredSearch().settledAtOnce;
+  private walk = SETTLED_AT_ONCE;
   private walkRevision = 0;
   private walkOut: PlacementChoice | null = null;
   private aimWords = new Float64Array(AIM_WORDS);
   private aimCount = 0;
   private aimGeneration = -1;
   private aimGenerationB = -1;
-  private aimed = registeredSearch().settledAtOnce;
+  private aimed = SETTLED_AT_ONCE;
   private readonly owners: number[] = [];
   private readonly asked: number[] = [];
   private readonly coverage: number[] = [];
@@ -166,7 +167,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   body(item: string, facts: BodyFacts): PlacementBody {
-    const body = registeredSearch().body(this.mating, facts);
+    const body = this.mating.body(facts);
     this.link.registerBody(item, facts, body);
     return body;
   }
@@ -177,8 +178,13 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
-    const model = registeredSearch().model(this.mating, parts, instances, trackEnds, trackPieces);
-    this.link.registerModel(model, { tables: parts, instances, trackEnds, trackPieces });
+    const model = this.mating.model(parts, instances, trackEnds, trackPieces);
+    this.link.registerModel(model, {
+      tables: parts,
+      instances,
+      trackEnds,
+      trackPieces,
+    });
     return model;
   }
 
@@ -262,7 +268,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     out: PlacementChoice,
   ): void {
     const ticket = this.begin(body, window, tableYPlates, moving, out);
-    if (ticket !== registeredSearch().settledAtOnce) this.step(ticket, Number.POSITIVE_INFINITY);
+    if (ticket !== SETTLED_AT_ONCE) this.step(ticket, Number.POSITIVE_INFINITY);
   }
 
   begin(
@@ -289,10 +295,10 @@ export class LayoutPlacementSearch implements IPlacementSearch {
       this.hovering && this.link.deferred
         ? this.link.hover(this.hoverPlan)
         : this.link.ask(LAYOUT_ASK.aim);
-    this.aimed = registeredSearch().settledAtOnce;
+    this.aimed = SETTLED_AT_ONCE;
     const settled = answer.next() === SETTLED;
     answer.choice(out);
-    if (settled) return registeredSearch().settledAtOnce;
+    if (settled) return SETTLED_AT_ONCE;
     if (this.walk !== walk) this.link.walkRunning(walk);
     this.walk = walk;
     this.walkRevision = this.edits;
@@ -335,7 +341,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const generation = this.link.generation;
     const generationB = this.link.generationB;
     const aim = this.aimWords;
-    let same = this.aimed !== registeredSearch().settledAtOnce && this.aimGeneration === generation;
+    let same = this.aimed !== SETTLED_AT_ONCE && this.aimGeneration === generation;
     same &&= this.aimGenerationB === generationB;
     same &&= aim.length >= words.count;
     for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
@@ -381,15 +387,14 @@ export class LayoutPlacementSearch implements IPlacementSearch {
 
   private stepWalk(ticket: number, deadlineMs: number, budget: number): SearchStep {
     const out = this.walkOut;
-    if (ticket !== this.walk || ticket === registeredSearch().settledAtOnce || out === null)
-      return "stale";
+    if (ticket !== this.walk || ticket === SETTLED_AT_ONCE || out === null) return "stale";
     if (this.walkRevision !== this.edits) {
       this.cancel();
       return "stale";
     }
     const answer = this.link.walkAnswer(ticket, deadlineMs, budget);
     if (answer === null) return "running";
-    this.walk = registeredSearch().settledAtOnce;
+    this.walk = SETTLED_AT_ONCE;
     this.walkOut = null;
     if (answer.next() !== SETTLED) return "stale";
     answer.choice(out);
@@ -397,9 +402,9 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   cancel(): void {
-    if (this.walk === registeredSearch().settledAtOnce) return;
+    if (this.walk === SETTLED_AT_ONCE) return;
     this.link.walkCancelled(this.walk);
-    this.walk = registeredSearch().settledAtOnce;
+    this.walk = SETTLED_AT_ONCE;
     this.walkOut = null;
     this.link.editWords();
     this.link.edit(LAYOUT_EDIT.cancelWalk);

@@ -43,7 +43,7 @@ import {
   type OverlapHit,
   type PartBoxes,
   type PlacementBody,
-  PlacementSearch,
+  type PlacementSearch,
   type PlacementChoice,
   type PlacementWindow,
   PosedCells,
@@ -2331,7 +2331,7 @@ async function officialParts() {
     const { placeable, parts } = await loaded(item);
     const boxes = partBoxes(placeable.partBoxes);
     return {
-      connectors: PlacementSearch.model(search.mating, parts, placeable.partTransforms, []),
+      connectors: search.mating.model(parts, placeable.partTransforms, []),
       volumes: FrozenVolumes.ofPlaceable(placeable),
       parts: {
         boxes,
@@ -2364,8 +2364,7 @@ async function officialParts() {
     }
     return {
       ...officialBaseplate,
-      connectors: PlacementSearch.model(
-        search.mating,
+      connectors: search.mating.model(
         baseplate.parts,
         { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
         [],
@@ -2384,8 +2383,7 @@ async function officialParts() {
   );
   const custom = (partIndex: ReadonlyArray<number>, matrices: ReadonlyArray<number>): Piece => ({
     ...officialBrick,
-    connectors: PlacementSearch.model(
-      search.mating,
+    connectors: search.mating.model(
       both,
       { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
       [],
@@ -4124,7 +4122,7 @@ async function namedPieceLoader(container: Container) {
     const { partTransforms } = placeable;
     return {
       item: as,
-      connectors: PlacementSearch.model(search.mating, parts, partTransforms, []),
+      connectors: search.mating.model(parts, partTransforms, []),
       volumes: FrozenVolumes.ofPlaceable(placeable),
       parts: {
         boxes,

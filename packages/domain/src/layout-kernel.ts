@@ -1,4 +1,4 @@
-import { isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, type Pose16 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -311,6 +311,22 @@ function writeNetworkCoefficients(
 export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
   writeNetworkCoefficients(words, at, pose.position);
   words[at + NETWORK_POSITION_WORDS] = pose.heading;
+}
+
+export function writeNetworkCoefficient(
+  words: Uint32Array,
+  at: number,
+  k: number,
+  coefficient: number,
+): void {
+  const low = at + NETWORK_COEFFICIENT_WORDS * k;
+  const high = Math.floor(coefficient / NETWORK_WORD_SPAN);
+  words[low] = coefficient - high * NETWORK_WORD_SPAN;
+  words[low + 1] = high >>> 0;
+}
+
+export function writeNetworkHeading(words: Uint32Array, at: number, heading: number): void {
+  words[at + NETWORK_POSITION_WORDS] = heading;
 }
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
@@ -1022,6 +1038,233 @@ export interface KernelCandidates {
   setVotes(index: number, votes: number): void;
 }
 
+export interface BodyStaging {
+  readonly boxes: { readonly boxes: Int32Array };
+  readonly technic: {
+    readonly count: number;
+    readonly itemOfInstance: ArrayLike<number>;
+    readonly kind: ArrayLike<number>;
+    readonly box: ArrayLike<number>;
+    readonly featureStart: ArrayLike<number>;
+    readonly axis: ArrayLike<number>;
+    readonly atU: ArrayLike<number>;
+    readonly atV: ArrayLike<number>;
+    readonly from: ArrayLike<number>;
+    readonly bins: ArrayLike<number>;
+    readonly radiusStart: ArrayLike<number>;
+    readonly radii: ArrayLike<number>;
+  };
+  readonly studs: {
+    readonly count: number;
+    readonly instance: ArrayLike<number>;
+    readonly solid: Int32Array;
+    readonly axis: ArrayLike<number>;
+    readonly lineStart: Int32Array;
+    readonly lineConnector: Int32Array;
+    readonly model: {
+      readonly count: number;
+      readonly origin: ArrayLike<number>;
+      readonly axis: ArrayLike<number>;
+      readonly gender: ArrayLike<number>;
+      readonly shape: ArrayLike<number>;
+    };
+  };
+}
+
+export interface VolumeStaging {
+  readonly count: number;
+  readonly cellX: ArrayLike<number>;
+  readonly cellZ: ArrayLike<number>;
+  readonly bottomLdu: ArrayLike<number>;
+  readonly topLdu: ArrayLike<number>;
+  readonly partsAt: ArrayLike<number>;
+  readonly turn: number;
+  readonly sixteenthsUp: number;
+  readonly parts: {
+    readonly start: ArrayLike<number>;
+    readonly instance: ArrayLike<number>;
+    readonly cellBox: ArrayLike<number>;
+    readonly heightBox: ArrayLike<number>;
+  };
+}
+
+const STAGED_BOX_INTS = 6;
+const STAGED_FEATURE_WORDS = 6;
+const STAGED_CONNECTOR_WORDS = 6;
+const STAGED_BODY_HEADER_WORDS = 8;
+const STAGED_COORDINATES = 3;
+
+export function stagedBodyWords(body: BodyStaging): Uint32Array {
+  const { boxes, technic, studs } = body;
+  const model = studs.model;
+  const instances = boxes.boxes.length / STAGED_BOX_INTS;
+  const lines = studs.lineConnector.length;
+  const technicSize =
+    technic.itemOfInstance.length +
+    technic.count +
+    technic.count * STAGED_BOX_INTS +
+    technic.count +
+    1 +
+    technic.axis.length * STAGED_FEATURE_WORDS +
+    technic.radii.length;
+  const words = new Uint32Array(
+    STAGED_BODY_HEADER_WORDS +
+      boxes.boxes.length +
+      technicSize +
+      studs.count * (2 + STAGED_BOX_INTS) +
+      studs.count +
+      1 +
+      lines +
+      model.count * STAGED_CONNECTOR_WORDS,
+  );
+  let at = 0;
+  for (const count of [
+    instances,
+    technic.count,
+    technic.axis.length,
+    technic.radii.length,
+    technic.itemOfInstance.length,
+    studs.count,
+    lines,
+    model.count,
+  ]) {
+    words[at++] = count;
+  }
+  words.set(boxes.boxes, at);
+  at += boxes.boxes.length;
+  for (let i = 0; i < technic.itemOfInstance.length; i++) {
+    words[at++] = technic.itemOfInstance[i] ?? 0;
+  }
+  for (let item = 0; item < technic.count; item++) words[at++] = technic.kind[item] ?? 0;
+  for (let k = 0; k < technic.count * STAGED_BOX_INTS; k++) {
+    words[at++] = (technic.box[k] ?? 0) * SIXTEENTHS_PER_LDU;
+  }
+  for (let item = 0; item <= technic.count; item++) words[at++] = technic.featureStart[item] ?? 0;
+  for (let f = 0; f < technic.axis.length; f++) {
+    words[at++] = technic.axis[f] ?? 0;
+    words[at++] = technic.atU[f] ?? 0;
+    words[at++] = technic.atV[f] ?? 0;
+    words[at++] = technic.from[f] ?? 0;
+    words[at++] = technic.bins[f] ?? 0;
+    words[at++] = technic.radiusStart[f] ?? 0;
+  }
+  for (let r = 0; r < technic.radii.length; r++) words[at++] = technic.radii[r] ?? 0;
+  for (let s = 0; s < studs.count; s++) words[at++] = studs.instance[s] ?? 0;
+  words.set(studs.solid.subarray(0, studs.count * STAGED_BOX_INTS), at);
+  at += studs.count * STAGED_BOX_INTS;
+  for (let s = 0; s < studs.count; s++) words[at++] = studs.axis[s] ?? 0;
+  words.set(studs.lineStart.subarray(0, studs.count + 1), at);
+  at += studs.count + 1;
+  words.set(studs.lineConnector, at);
+  at += lines;
+  for (let c = 0; c < model.count; c++) {
+    words[at++] = model.origin[c * STAGED_COORDINATES] ?? 0;
+    words[at++] = model.origin[c * STAGED_COORDINATES + 1] ?? 0;
+    words[at++] = model.origin[c * STAGED_COORDINATES + 2] ?? 0;
+    words[at++] = model.axis[c] ?? 0;
+    words[at++] = model.gender[c] ?? 0;
+    words[at++] = model.shape[c] ?? 0;
+  }
+  return words;
+}
+
+export function stagedVolumeWords(local: VolumeStaging): {
+  readonly words: Uint32Array;
+  readonly shape: KernelVolumesShape;
+} {
+  const parts = local.parts;
+  const groups = parts.start.length - 1;
+  const entries = parts.instance.length;
+  const words = new Uint32Array(
+    local.count * VOLUME_CELL_WORDS + groups + 1 + entries + entries * 4 + entries * 2,
+  );
+  let at = 0;
+  for (let c = 0; c < local.count; c++) {
+    words[at++] = local.cellX[c] ?? 0;
+    words[at++] = local.cellZ[c] ?? 0;
+    words[at++] = local.bottomLdu[c] ?? 0;
+    words[at++] = local.topLdu[c] ?? 0;
+    words[at++] = local.partsAt[c] ?? 0;
+  }
+  for (let g = 0; g <= groups; g++) words[at++] = parts.start[g] ?? 0;
+  for (let e = 0; e < entries; e++) words[at++] = parts.instance[e] ?? 0;
+  for (let e = 0; e < entries * 4; e++) words[at++] = parts.cellBox[e] ?? 0;
+  for (let e = 0; e < entries * 2; e++) words[at++] = parts.heightBox[e] ?? 0;
+  return {
+    words,
+    shape: {
+      cells: local.count,
+      groups,
+      entries,
+      turn: local.turn,
+      sixteenthsUp: local.sixteenthsUp,
+    },
+  };
+}
+
+export interface RestStaging extends VolumeStaging {
+  readonly road: {
+    readonly road: ArrayLike<number>;
+    readonly studSixteenths: ArrayLike<number>;
+    readonly topSixteenths: ArrayLike<number>;
+    readonly minX: number;
+    readonly minZ: number;
+    readonly columns: number;
+  } | null;
+}
+
+const STAGED_NO_PARTS = -1;
+const STAGED_NO_STUD = -0x4000_0000;
+const STAGED_CELL_BOX_INTS = 4;
+const STAGED_HEIGHT_BOX_INTS = 2;
+
+export function stagedRestWords(model: RestStaging): {
+  readonly words: Uint32Array;
+  readonly tops: number;
+  readonly blocks: number;
+} {
+  const { road, parts } = model;
+  let tops = 0;
+  if (road) {
+    for (let cell = 0; cell < road.road.length; cell++) {
+      if (road.road[cell] === 1 && road.studSixteenths[cell] === STAGED_NO_STUD) tops++;
+    }
+  }
+  let blocks = 0;
+  for (let c = 0; c < model.count; c++) {
+    const at = model.partsAt[c] ?? STAGED_NO_PARTS;
+    if (at === STAGED_NO_PARTS) continue;
+    blocks += (parts.start[at + 1] ?? 0) - (parts.start[at] ?? 0);
+  }
+  const ints = new Int32Array(tops * REST_TOP_WORDS + blocks * REST_BLOCK_WORDS);
+  let at = 0;
+  if (road) {
+    const cellX0 = road.minX / STUD_LDU;
+    const cellZ0 = road.minZ / STUD_LDU;
+    for (let cell = 0; cell < road.road.length; cell++) {
+      if (road.road[cell] !== 1 || road.studSixteenths[cell] !== STAGED_NO_STUD) continue;
+      ints[at++] = cellX0 + (cell % road.columns);
+      ints[at++] = cellZ0 + Math.floor(cell / road.columns);
+      ints[at++] = road.topSixteenths[cell] ?? 0;
+    }
+  }
+  for (let c = 0; c < model.count; c++) {
+    const partsAt = model.partsAt[c] ?? STAGED_NO_PARTS;
+    if (partsAt === STAGED_NO_PARTS) continue;
+    for (let h = parts.start[partsAt] ?? 0; h < (parts.start[partsAt + 1] ?? 0); h++) {
+      ints[at++] = model.cellX[c] ?? 0;
+      ints[at++] = model.cellZ[c] ?? 0;
+      for (let k = 0; k < STAGED_CELL_BOX_INTS; k++) {
+        ints[at++] = parts.cellBox[h * STAGED_CELL_BOX_INTS + k] ?? 0;
+      }
+      for (let k = 0; k < STAGED_HEIGHT_BOX_INTS; k++) {
+        ints[at++] = (parts.heightBox[h * STAGED_HEIGHT_BOX_INTS + k] ?? 0) + model.sixteenthsUp;
+      }
+    }
+  }
+  return { words: new Uint32Array(ints.buffer), tops, blocks };
+}
+
 export interface KernelVolumesShape {
   readonly cells: number;
   readonly groups: number;
@@ -1137,6 +1380,7 @@ export interface KernelTrainSection {
 export type KernelClearance =
   | { readonly kind: "clear" }
   | { readonly kind: "unsure" }
+  | { readonly kind: "cancelled" }
   | {
       readonly kind: "conflict";
       readonly sections: ReadonlyArray<number>;

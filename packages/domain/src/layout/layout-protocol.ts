@@ -19,6 +19,7 @@ import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./placement-search.ts";
+import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
 
@@ -94,6 +95,59 @@ export interface ShapeDefinitions {
   readonly sizes: ReadonlyArray<number>;
   readonly lengths: ReadonlyArray<number>;
   readonly groups: ReadonlyArray<string>;
+  readonly widestMale?: ReadonlyArray<number>;
+  readonly widestFemale?: ReadonlyArray<number>;
+}
+
+export interface StagedModel {
+  readonly count: number;
+  readonly shape: Uint16Array;
+  readonly gender: Uint8Array;
+  readonly source: Uint8Array;
+  readonly status: Uint8Array;
+  readonly origin: Int32Array;
+  readonly axis: Int8Array;
+  readonly instance: Uint32Array;
+  readonly instanceStart: Int32Array;
+  readonly trackEndCount: number;
+  readonly track: StagedTrack;
+}
+
+export interface StagedTrack {
+  readonly pieceCount: number;
+  readonly pieceInstance: Int32Array;
+  readonly pieceRun: Int32Array;
+  readonly pieceYPlates: Int32Array;
+  readonly pieceEndStart: Int32Array;
+  readonly piecePosition: Int32Array;
+  readonly pieceHeading: Int32Array;
+  readonly runCount: number;
+  readonly endHeading: Uint8Array;
+  readonly endPosition: Int32Array;
+  readonly endYPlates: Int32Array;
+  readonly endInstance: Int32Array;
+}
+
+export interface StagedBody {
+  readonly volumes: Uint32Array;
+  readonly volumeShape: KernelVolumesShape;
+  readonly cells: StagedCells;
+  readonly body: Uint32Array;
+  readonly rest: Uint32Array;
+  readonly restTops: number;
+  readonly restBlocks: number;
+}
+
+export interface StagedCells {
+  readonly count: number;
+  readonly cellX: Int32Array;
+  readonly cellZ: Int32Array;
+  readonly bottomLdu: Int32Array;
+  readonly topLdu: Int32Array;
+  readonly minCellX: number;
+  readonly minCellZ: number;
+  readonly maxCellX: number;
+  readonly maxCellZ: number;
 }
 
 export interface BodyDefinition {
@@ -101,6 +155,8 @@ export interface BodyDefinition {
   readonly model: number;
   readonly item: string;
   readonly facts: BodyFacts;
+  readonly staged: StagedBody;
+  readonly stagedModel: StagedModel;
 }
 
 export interface ModelDefinition {
@@ -109,6 +165,7 @@ export interface ModelDefinition {
   readonly instances: PartInstances;
   readonly trackEnds: ReadonlyArray<TrackEnd>;
   readonly trackPieces: ReadonlyArray<ModelTrackPiece>;
+  readonly staged: StagedModel;
 }
 
 export type SolidFacts = Omit<PartSolid, "primitives">;
@@ -245,7 +302,8 @@ export type LayoutRequest =
   | { readonly kind: "laid"; readonly members: ReadonlyArray<NetworkMember> }
   | { readonly kind: "engine"; readonly call: EngineCall }
   | { readonly kind: "pins"; readonly tables: ReadonlyArray<TableColumns> }
-  | { readonly kind: "batch"; readonly words: Float64Array; readonly count: number };
+  | { readonly kind: "batch"; readonly words: Float64Array; readonly count: number }
+  | { readonly kind: "recycle"; readonly words: Float64Array };
 
 export type LayoutReply =
   | {
@@ -280,26 +338,22 @@ export type LayoutReply =
     }
   | Hovered
   | { readonly kind: "alive" }
+  | { readonly kind: "recycle"; readonly words: Float64Array }
   | ClosureStepped
   | EnvelopeReply
   | EngineReply;
 
-export interface HoverAnswer {
-  readonly op: LayoutAskOp;
-  readonly args: Float64Array;
-  readonly argCount: number;
-  readonly answer: Float64Array;
-  readonly answerCount: number;
-  readonly error: unknown;
-}
+export const HOVER_REPLY = { answers: 0, lifted: 1, followUp: 2, header: 3 } as const;
+export const HOVER_FOLLOW = { none: 0, now: 1, later: 2 } as const;
 
 export interface Hovered {
   readonly kind: "hovered";
   readonly generation: number;
-  readonly answers: ReadonlyArray<HoverAnswer>;
+  readonly words: Float64Array;
+  readonly count: number;
   readonly firstShape: number;
   readonly shapes: ShapeDefinitions | null;
-  readonly lifted: ReadonlyArray<number>;
+  readonly error: unknown;
 }
 
 export type EngineCall =

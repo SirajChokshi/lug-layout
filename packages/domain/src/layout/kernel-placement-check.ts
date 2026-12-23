@@ -1,7 +1,6 @@
 import type { LatticePose } from "../connect/candidate-poses.ts";
-import type { ConnectionSolver } from "../connect/connection-solver.ts";
 import type { KernelRestFaces } from "../connect/kernel-rest-faces.ts";
-import type { MateReport } from "../connect/mate-report.ts";
+import type { WalkReport, WalkSolver } from "./kernel-placement-walk.ts";
 import {
   CHECK_ANSWER,
   type CheckOp,
@@ -76,11 +75,11 @@ export class KernelPlacementCheck {
 
   constructor(
     private readonly kernel: LayoutKernel,
-    private readonly solver: ConnectionSolver,
-    readonly bodies: KernelBodyIndex,
-    private readonly rests: KernelRestFaces,
+    private readonly solver: Pick<WalkSolver, "engine" | "familyMates" | "pluginVotes">,
+    readonly bodies: Pick<KernelBodyIndex, "world" | "bodyKeyOf">,
+    private readonly rests: Pick<KernelRestFaces, "index" | "keyOf">,
     private readonly holes: IHoleWorld,
-    private readonly plugged: MateReport,
+    private readonly plugged: WalkReport,
   ) {
     this.query = {
       solver: 0,

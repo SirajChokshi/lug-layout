@@ -1,5 +1,3 @@
-import type { MateReport } from "../connect/mate-report.ts";
-import type { ModelConnectors } from "../connect/model-connectors.ts";
 import {
   CANDIDATE_WORDS,
   CONNECTOR_WORDS,
@@ -26,14 +24,15 @@ import {
 import type { RoadCellVolumes } from "../layout-kernel.ts";
 import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
-import { KernelHoleWorld } from "./kernel-hole-world.ts";
-import { registeredSearch } from "./kernel-placement-walk.ts";
-import type {
-  PlacementBody,
-  PlacementChoice,
-  PlacementSearch,
-  TableColumns,
-} from "./placement-search.ts";
+import type { KernelHoleWorld } from "./kernel-hole-world.ts";
+import {
+  KernelSearchWorld,
+  SETTLED_AT_ONCE,
+  placementChoice,
+  type WorldBody,
+  type WorldModel,
+} from "./kernel-search-world.ts";
+import type { PlacementChoice, TableColumns } from "./placement-search.ts";
 import {
   LAYOUT_ASK,
   LAYOUT_BATCH,
@@ -52,11 +51,14 @@ import {
   type LayoutReply,
   type LayoutRequest,
   type ShapeDefinitions,
-  type HoverAnswer,
+  HOVER_FOLLOW,
+  HOVER_REPLY,
+  type StagedBody,
+  type StagedModel,
 } from "./layout-protocol.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 
-export type LayoutReplier = (reply: LayoutReply) => void;
+export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MOVING = -1;
@@ -71,6 +73,11 @@ const BATCH_ARGS_WORDS = 64;
 const BATCH_EDIT_HEAD = 3;
 const BATCH_ASK_HEAD = 4;
 const STALE_WALK = -1;
+const HEARTBEAT_MS = 250;
+const BODY_CONNECTOR_WORDS = 6;
+const BODY_SHAPE_AT = 5;
+const HOVER_HEADER = new Float64Array(3);
+const NO_TRANSFER: ArrayBuffer[] = [];
 const NO_BUDGET = -1;
 const ZETA_WORDS = 8;
 const ROAD_FIT = 0;
@@ -84,6 +91,7 @@ export const ROAD_STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const NO_RUN: ReadonlyArray<number> = [];
 const NO_SEGMENTS = new Float64Array(0);
 const CLEAR_VERDICT: KernelClearance = { kind: "clear" };
+const CANCELLED_VERDICT: KernelClearance = { kind: "cancelled" };
 
 interface MutableWindow {
   x: number;
@@ -124,17 +132,22 @@ function freshPose(): { x: number; z: number; yPlates: number; rot: number } {
 }
 
 export class LayoutSession {
-  readonly search: PlacementSearch;
+  readonly search: KernelSearchWorld;
   readonly holes: KernelHoleWorld;
-  private readonly bodies = new Map<number, PlacementBody>();
+  private readonly bodies = new Map<number, WorldBody>();
   private readonly items = new Map<number, string>();
-  private readonly models = new Map<number, ModelConnectors>();
+  private readonly models = new Map<number, WorldModel>();
   private readonly onTable = new Map<number, boolean>();
   private readonly ownerTops = new Map<number, number>();
-  private collected: HoverAnswer[] | null = null;
+  private collected: LayoutWords | null = null;
+  private readonly hoverReply = new LayoutWords();
+  private hoverBase: Float64Array = new Float64Array(0);
+  private hoverAnswers = 0;
+  private lastAnswerAt = 0;
+  private hoverError: unknown = null;
   private readonly hoverArgs = new LayoutWords();
-  private readonly hoverChoice = registeredSearch().choice();
-  private readonly hoverTurn = registeredSearch().choice();
+  private readonly hoverChoice = placementChoice();
+  private readonly hoverTurn = placementChoice();
   private readonly liftedOwners: number[] = [];
   private readonly overrides = new Map<number, boolean>();
   private readonly workerShapeOf: number[] = [];
@@ -160,17 +173,17 @@ export class LayoutSession {
     radiusLdu: 0,
     firstTurn: 0,
   };
-  private readonly choice = registeredSearch().choice();
-  private readonly overlap = registeredSearch().choice().overlap;
+  private readonly choice = placementChoice();
+  private readonly overlap = placementChoice().overlap;
   private readonly asked: number[] = [];
   private coverage: ArrayLike<number> = [];
   private coverageAt = 0;
   private walk: Walk = {
     id: STALE_WALK,
-    ticket: registeredSearch().settledAtOnce,
+    ticket: SETTLED_AT_ONCE,
     withdrawn: new Set(),
     laid: new Set(),
-    out: registeredSearch().choice(),
+    out: placementChoice(),
   };
   private askOp: LayoutAskOp = LAYOUT_ASK.check;
 
@@ -245,10 +258,8 @@ export class LayoutSession {
     private readonly reply: LayoutReplier,
     private readonly now: () => number,
   ) {
-    this.holes = new KernelHoleWorld(kernel);
-    const Search = registeredSearch();
-    this.search = new Search(kernel, this.holes, now);
-    this.holes.mirror(this.search.shapes);
+    this.search = new KernelSearchWorld(kernel, now);
+    this.holes = this.search.holes;
     this.plugins = kernel.plugins;
   }
 
@@ -272,6 +283,22 @@ export class LayoutSession {
     this.background = true;
   }
 
+  heartbeat(alive: () => void): void {
+    this.alive = alive;
+  }
+
+  private alive: (() => void) | null = null;
+  private aliveAt = 0;
+
+  private pulse(): void {
+    const alive = this.alive;
+    if (alive === null) return;
+    const now = this.now();
+    if (now - this.aliveAt < HEARTBEAT_MS) return;
+    this.aliveAt = now;
+    alive();
+  }
+
   private background = false;
   private readonly clearancesOwed: Array<{
     readonly handle: number;
@@ -285,6 +312,16 @@ export class LayoutSession {
     readonly call: Extract<EnvelopeCall, { op: "outline" }>;
   }> = [];
 
+  private cancelOwedClearance(handle: number): void {
+    const owed = this.clearancesOwed;
+    for (let k = owed.length - 1; k >= 0; k--) {
+      const check = owed[k];
+      if (!check || check.handle !== handle) continue;
+      owed.splice(k, 1);
+      this.reply({ kind: "clearance", job: check.job, verdict: CANCELLED_VERDICT });
+    }
+  }
+
   private settleBackground(deadlineMs: number): void {
     const kernel = this.kernel;
     while (this.clearancesOwed.length > 0 && this.now() < deadlineMs) {
@@ -292,7 +329,7 @@ export class LayoutSession {
       if (!owed) break;
       if (this.envelopes.get(owed.handle) !== owed.envelope) {
         this.clearancesOwed.shift();
-        this.reply({ kind: "clearance", job: owed.job, verdict: CLEAR_VERDICT });
+        this.reply({ kind: "clearance", job: owed.job, verdict: CANCELLED_VERDICT });
         continue;
       }
       const verdict = kernel.envelopeCheckResume(owed.envelope, owed.units);
@@ -316,6 +353,9 @@ export class LayoutSession {
   }
 
   handle(request: LayoutRequest): void {
+    if (this.followOwed && request.kind !== "batch" && request.kind !== "recycle") {
+      this.runFollowUp();
+    }
     switch (request.kind) {
       case "facts":
         this.define(request.facts);
@@ -329,6 +369,12 @@ export class LayoutSession {
         return;
       case "batch":
         this.batch(request.words, request.count);
+        if (this.transferring) this.returnBatch(request.words);
+        return;
+      case "recycle":
+        if (request.words.buffer instanceof ArrayBuffer) {
+          this.spareReplies.push(request.words as Float64Array<ArrayBuffer>);
+        }
         return;
       case "closure":
         this.closure(request.call);
@@ -397,18 +443,13 @@ export class LayoutSession {
       this.solids.set(part, { ...solid, primitives: this.primitives });
     }
     this.defineShapes(facts.firstShape, facts.shapes);
-    for (const { model, tables, instances, trackEnds, trackPieces } of facts.models) {
-      const shaped = tables.map(this.mainShapedOrNull);
-      this.models.set(
-        model,
-        registeredSearch().model(this.search.mating, shaped, instances, trackEnds, trackPieces),
-      );
+    for (const { model, staged } of facts.models) {
+      this.pulse();
+      this.models.set(model, this.search.model(this.shapedModel(staged)));
     }
-    for (const { body, model, item, facts: bodyFacts } of facts.bodies) {
-      const built = registeredSearch().body(this.search.mating, {
-        ...bodyFacts,
-        tables: bodyFacts.tables.map(this.mainShapedOrNull),
-      });
+    for (const { body, model, item, staged, stagedModel } of facts.bodies) {
+      this.pulse();
+      const built = this.search.body(this.shapedBody(staged), this.shapedModel(stagedModel));
       this.bodies.set(body, built);
       this.items.set(body, item);
       this.models.set(model, built.model);
@@ -420,16 +461,39 @@ export class LayoutSession {
     let section = 0;
     for (let k = 0; k < shapes.caps.length; k++) {
       const count = shapes.sectionCounts[k] ?? 0;
-      this.workerShapeOf[first + k] = shapeTable.intern(
+      this.workerShapeOf[first + k] = shapeTable.add(
         shapes.caps[k] ?? 0,
         shapes.slides[k] ?? false,
         shapes.codes.slice(section, section + count),
         shapes.sizes.slice(section, section + count),
         shapes.lengths.slice(section, section + count),
         shapes.groups[k],
+        shapes.widestMale?.[k],
+        shapes.widestFemale?.[k],
       );
       section += count;
     }
+  }
+
+  private shapedBody(staged: StagedBody): StagedBody {
+    const words = staged.body.slice();
+    const connectors = words[7] ?? 0;
+    const start = words.length - connectors * BODY_CONNECTOR_WORDS;
+    for (let c = 0; c < connectors; c++) {
+      const at = start + c * BODY_CONNECTOR_WORDS + BODY_SHAPE_AT;
+      words[at] = this.workerShapeOf[words[at] ?? 0] ?? 0;
+    }
+    return { ...staged, body: words };
+  }
+
+  private shapedModel(staged: StagedModel): StagedModel {
+    const shape = new Uint16Array(staged.shape.length);
+    for (let k = 0; k < shape.length; k++) {
+      const known = this.workerShapeOf[staged.shape[k] ?? 0];
+      if (known === undefined) throw new RangeError(`snap shape ${staged.shape[k]} wasn't defined`);
+      shape[k] = known;
+    }
+    return { ...staged, shape };
   }
 
   private readonly mainShapedOrNull = (table: TableColumns | null): TableColumns | null =>
@@ -471,13 +535,13 @@ export class LayoutSession {
     return solid;
   }
 
-  private body(id: number): PlacementBody {
+  private body(id: number): WorldBody {
     const body = this.bodies.get(id);
     if (!body) throw new RangeError(`body ${id} wasn't defined`);
     return body;
   }
 
-  private model(id: number): ModelConnectors {
+  private model(id: number): WorldModel {
     const model = this.models.get(id);
     if (!model) throw new RangeError(`model ${id} wasn't defined`);
     return model;
@@ -524,7 +588,7 @@ export class LayoutSession {
         search.bridgesChanged();
         return;
       case LAYOUT_EDIT.pinModels: {
-        const pinned = new Set<ModelConnectors>();
+        const pinned = new Set<WorldModel>();
         const count = cursor.next();
         for (let k = 0; k < count; k++) pinned.add(this.model(cursor.next()));
         search.pinModels(pinned);
@@ -549,8 +613,10 @@ export class LayoutSession {
   private batch(words: Float64Array, count: number): void {
     let at = 0;
     while (at < count) {
+      this.pulse();
       const asks = words[at] === LAYOUT_BATCH.ask;
       const op = words[at + 1] ?? 0;
+      if (this.followOwed && !(asks && op === LAYOUT_ASK.hover)) this.runFollowUp();
       const generation = asks ? (words[at + 2] ?? 0) : 0;
       const head = asks ? BATCH_ASK_HEAD : BATCH_EDIT_HEAD;
       const argCount = words[at + head - 1] ?? 0;
@@ -602,18 +668,36 @@ export class LayoutSession {
     answered.error = error;
     const collected = this.collected;
     if (collected) {
-      collected.push({
-        op,
-        args: args.slice(0, count),
-        argCount: count,
-        answer: this.words.words.slice(0, this.words.count),
-        answerCount: this.words.count,
-        error,
-      });
+      this.collect(collected, op, args, count, error);
       return;
     }
     this.reply(answered);
   }
+
+  private collect(
+    collected: LayoutWords,
+    op: LayoutAskOp,
+    args: Float64Array,
+    count: number,
+    error: unknown,
+  ): void {
+    const base = this.hoverBase;
+    let shared = 0;
+    const limit = Math.min(count, base.length);
+    while (shared < limit && args[shared] === base[shared]) shared++;
+    collected.push(op);
+    collected.push(shared);
+    collected.push(count - shared);
+    collected.copy(args, shared, count - shared);
+    collected.push(this.words.count);
+    this.lastAnswerAt = collected.count;
+    collected.copy(this.words.words, 0, this.words.count);
+    this.lastAnswerCount = this.words.count;
+    this.hoverAnswers++;
+    if (error !== null && this.hoverError === null) this.hoverError = error;
+  }
+
+  private lastAnswerCount = 0;
 
   private withdrawLaid(pieces: ReadonlySet<number>): number {
     if (pieces.size === 0) return 0;
@@ -668,7 +752,7 @@ export class LayoutSession {
       }
       case LAYOUT_ASK.evaluate: {
         const model = this.model(cursor.next());
-        const report: MateReport = search.mates;
+        const report = search.mates;
         search.evaluate(model, cursor.pose(this.at), report);
         words.mates(report, this.shapeOf);
         return;
@@ -678,7 +762,7 @@ export class LayoutSession {
         const at = cursor.pose(this.at);
         const moving = cursor.next();
         const count = search.restingOnInto(
-          body.volumes,
+          body,
           at,
           moving === NO_MOVING ? null : moving,
           this.owners,
@@ -741,7 +825,7 @@ export class LayoutSession {
       }
       case LAYOUT_ASK.trackEndCount: {
         const model = this.model(cursor.next());
-        words.push(search.trackEnds.count(model, cursor.pose(this.at)));
+        words.push(search.trackCountAt(model, cursor.pose(this.at)));
         return;
       }
       case LAYOUT_ASK.trackEndPropose: {
@@ -753,7 +837,7 @@ export class LayoutSession {
         window.turns = cursor.next();
         const out = search.candidates;
         out.clear();
-        search.trackEnds.propose(model, window, out);
+        search.trackProposeAt(model, window, out);
         words.push(out.count);
         for (let k = 0; k < out.count; k++) {
           words.push(out.x[k] ?? 0);
@@ -932,10 +1016,17 @@ export class LayoutSession {
   };
 
   private hover(generation: number, args: Float64Array): void {
-    const collected: HoverAnswer[] = [];
+    this.followOwed = false;
+    const collected = this.hoverReply.reset();
+    collected.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
+    this.hoverAnswers = 0;
+    this.hoverError = null;
+    this.hoverBase = args;
     const announced = this.announced;
     this.collected = collected;
     this.liftedOwners.length = 0;
+    let turnOwed = false;
+    let turnWalkOwed = 0;
     try {
       let at = 0;
       const withdrawnCount = args[at] ?? 0;
@@ -955,7 +1046,13 @@ export class LayoutSession {
       const baseTop = args[aimCount + 2] ?? 0;
       const flags = args[aimCount + 3] ?? 0;
       const turnWalk = args[aimCount + 4] ?? 0;
-      const aim = args.slice(0, aimCount);
+      const aim = this.aimCopy(args, aimCount);
+      this.aimPrefix = prefix;
+      this.aimBody = body;
+      this.aimModel = model;
+      this.aimVolumes = volumes;
+      this.aimTable = table;
+      this.aimBaseTop = baseTop;
       if ((flags & HOVER_RESTING) !== 0) {
         const y = this.roads().resting(
           args[aimCount + 5] ?? 0,
@@ -967,24 +1064,28 @@ export class LayoutSession {
       this.settledAim(generation, aim, aimCount, this.hoverChoice, args);
       const templateCount = args[aimCount + 8] ?? 0;
       if (templateCount > 0) {
-        const template = args.slice(aimCount + 9, aimCount + 9 + templateCount);
-        this.roadLiftAt(generation, template.slice(), this.hoverChoice);
+        const template = this.templateCopy(args, aimCount + 9, templateCount);
+        this.roadLiftAt(generation, template, this.hoverChoice);
         this.roadLiftTemplate = template;
         const ownersAt = aimCount + 9 + templateCount;
         const ownerCount = args[ownersAt] ?? 0;
-        this.flatOwnerIds = Array.from(args.slice(ownersAt + 1, ownersAt + 1 + ownerCount));
+        this.flatOwnerIds.length = 0;
+        for (let k = 0; k < ownerCount; k++) this.flatOwnerIds.push(args[ownersAt + 1 + k] ?? 0);
       } else {
         this.roadLiftTemplate = null;
-        this.flatOwnerIds = [];
+        this.flatOwnerIds.length = 0;
       }
       const chosen = this.hoverChoice;
-      if (this.roadLiftTemplate) {
-        const cursorChoice = registeredSearch().choice();
+      if (
+        this.roadLiftTemplate &&
+        (chosen.x !== cursorX || chosen.z !== cursorZ || chosen.rot !== cursorRot)
+      ) {
+        const cursorChoice = this.cursorChoice;
         cursorChoice.x = cursorX;
         cursorChoice.z = cursorZ;
         cursorChoice.yPlates = aim[prefix + 3] ?? cursorY;
         cursorChoice.rot = cursorRot;
-        this.roadLiftAt(generation, this.roadLiftTemplate.slice(), cursorChoice);
+        this.roadLiftAt(generation, this.roadLiftTemplate, cursorChoice);
       }
       this.followPose(
         generation,
@@ -1011,8 +1112,8 @@ export class LayoutSession {
         check.push(cursorY);
         check.push(cursorRot);
         check.push(table);
-        this.ask(LAYOUT_ASK.check, generation, check.words.slice(0, check.count), check.count);
-        const atCursor = registeredSearch().choice();
+        this.ask(LAYOUT_ASK.check, generation, check.words, check.count);
+        const atCursor = this.atCursorChoice;
         this.cursor.over(this.lastCollected()).choice(atCursor);
         this.followPose(
           generation,
@@ -1027,43 +1128,196 @@ export class LayoutSession {
           baseTop,
         );
       }
-      if ((flags & HOVER_TURN) !== 0 && !(chosen.accepted && chosen.votes > 0)) {
-        const turn = aim.slice(0, aimCount);
-        const turnKey = args.slice(0, aimCount);
-        turn[prefix + 7] = EVERY_TURN;
-        turn[prefix + 9] = NEXT_TURN;
-        turn[prefix + 12] = turnWalk;
-        turnKey[prefix + 7] = EVERY_TURN;
-        turnKey[prefix + 9] = NEXT_TURN;
-        turnKey[prefix + 12] = turnWalk;
-        this.settledAim(generation, turn, aimCount, this.hoverTurn, turnKey);
-        this.followPose(
-          generation,
-          args,
-          prefix,
-          body,
-          model,
-          volumes,
-          this.hoverTurn,
-          table,
-          0,
-          baseTop,
-        );
-      }
+      turnOwed = (flags & HOVER_TURN) !== 0 && !(chosen.accepted && chosen.votes > 0);
+      turnWalkOwed = turnWalk;
     } finally {
       this.collected = null;
     }
     this.announced = announced;
     const shapes = this.announce();
     this.announced = this.search.shapes.count;
-    this.reply({
-      kind: "hovered",
+    this.sendHover(
       generation,
-      answers: collected,
-      firstShape: announced,
+      announced,
       shapes,
-      lifted: this.liftedOwners.slice(),
-    });
+      turnOwed ? HOVER_FOLLOW.later : HOVER_FOLLOW.none,
+    );
+    if (!turnOwed) return;
+    const later = this.later;
+    if (later === null) {
+      this.turnFollowUp(generation, args, turnWalkOwed);
+      return;
+    }
+    if (this.followArgs.length < args.length) this.followArgs = new Float64Array(args.length);
+    this.followArgs.set(args);
+    this.followGeneration = generation;
+    this.followWalk = turnWalkOwed;
+    this.followOwed = true;
+    later(this.runFollowUp);
+  }
+
+  scheduleLater(later: (run: () => void) => void): void {
+    this.later = later;
+  }
+
+  private later: ((run: () => void) => void) | null = null;
+  private followArgs = new Float64Array(BATCH_ARGS_WORDS);
+  private followGeneration = 0;
+  private followWalk = 0;
+  private followOwed = false;
+  private readonly runFollowUp = (): void => {
+    if (!this.followOwed) return;
+    this.followOwed = false;
+    this.turnFollowUp(this.followGeneration, this.followArgs, this.followWalk);
+  };
+
+  private turnFollowUp(generation: number, args: Float64Array, turnWalkOwed: number): void {
+    const turn = this.turnAim;
+    const turnKey = this.turnKey;
+    for (let k = 0; k < this.aimCount; k++) {
+      turn[k] = this.aimWords[k] ?? 0;
+      turnKey[k] = args[k] ?? 0;
+    }
+    const prefix = this.aimPrefix;
+    turn[prefix + 7] = EVERY_TURN;
+    turn[prefix + 9] = NEXT_TURN;
+    turn[prefix + 12] = turnWalkOwed;
+    turnKey[prefix + 7] = EVERY_TURN;
+    turnKey[prefix + 9] = NEXT_TURN;
+    turnKey[prefix + 12] = turnWalkOwed;
+    const followAnnounced = this.announced;
+    this.hoverReply.reset();
+    this.hoverReply.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
+    this.hoverAnswers = 0;
+    this.liftedOwners.length = 0;
+    this.collected = this.hoverReply;
+    try {
+      this.settledAim(generation, turn, this.aimCount, this.hoverTurn, turnKey);
+      this.followPose(
+        generation,
+        args,
+        prefix,
+        this.aimBody,
+        this.aimModel,
+        this.aimVolumes,
+        this.hoverTurn,
+        this.aimTable,
+        0,
+        this.aimBaseTop,
+      );
+    } finally {
+      this.collected = null;
+    }
+    const followShapes = this.announce();
+    this.announced = this.search.shapes.count;
+    this.sendHover(generation, followAnnounced, followShapes, HOVER_FOLLOW.now);
+  }
+
+  private aimWords = new Float64Array(BATCH_ARGS_WORDS);
+  private turnAim = new Float64Array(BATCH_ARGS_WORDS);
+  private turnKey = new Float64Array(BATCH_ARGS_WORDS);
+  private templateWords = new Float64Array(BATCH_ARGS_WORDS);
+  private templateCount = 0;
+  private aimCount = 0;
+  private aimPrefix = 0;
+  private aimBody = 0;
+  private aimModel = ABSENT;
+  private aimVolumes = ABSENT;
+  private aimTable = 0;
+  private aimBaseTop = 0;
+  private readonly cursorChoice = placementChoice();
+  private readonly atCursorChoice = placementChoice();
+  private readonly liftChoice = placementChoice();
+  private readonly chainLifted: number[] = [];
+
+  private aimCopy(args: Float64Array, count: number): Float64Array {
+    if (this.aimWords.length < count) {
+      this.aimWords = new Float64Array(count * 2);
+      this.turnAim = new Float64Array(count * 2);
+      this.turnKey = new Float64Array(count * 2);
+    }
+    for (let k = 0; k < count; k++) this.aimWords[k] = args[k] ?? 0;
+    this.aimCount = count;
+    return this.aimWords;
+  }
+
+  private templateCopy(args: Float64Array, from: number, count: number): Float64Array {
+    if (this.templateWords.length < count) this.templateWords = new Float64Array(count * 2);
+    for (let k = 0; k < count; k++) this.templateWords[k] = args[from + k] ?? 0;
+    this.templateCount = count;
+    return this.templateWords;
+  }
+
+  private sendHover(
+    generation: number,
+    firstShape: number,
+    shapes: ShapeDefinitions | null,
+    followUp: number,
+  ): void {
+    const reply = this.hoverReply;
+    const lifted = this.liftedOwners;
+    for (let k = 0; k < lifted.length; k++) reply.push(lifted[k] ?? 0);
+    reply.words[HOVER_REPLY.answers] = this.hoverAnswers;
+    reply.words[HOVER_REPLY.lifted] = lifted.length;
+    reply.words[HOVER_REPLY.followUp] = followUp;
+    const words = this.spareReply(reply.count);
+    const from = reply.words;
+    for (let k = 0; k < reply.count; k++) words[k] = from[k] ?? 0;
+    const hovered = this.hovered;
+    hovered.generation = generation;
+    hovered.words = words;
+    hovered.count = reply.count;
+    hovered.firstShape = firstShape;
+    hovered.shapes = shapes;
+    hovered.error = this.hoverError;
+    this.hoverError = null;
+    const transfer = this.replyTransfer;
+    transfer[0] = words.buffer;
+    this.reply(hovered, this.transferring ? transfer : NO_TRANSFER);
+  }
+
+  private readonly hovered: {
+    readonly kind: "hovered";
+    generation: number;
+    words: Float64Array;
+    count: number;
+    firstShape: number;
+    shapes: ShapeDefinitions | null;
+    error: unknown;
+  } = {
+    kind: "hovered",
+    generation: 0,
+    words: new Float64Array(0),
+    count: 0,
+    firstShape: 0,
+    shapes: null,
+    error: null,
+  };
+
+  private readonly recycled: { readonly kind: "recycle"; words: Float64Array } = {
+    kind: "recycle",
+    words: new Float64Array(0),
+  };
+
+  private returnBatch(words: Float64Array): void {
+    if (!(words.buffer instanceof ArrayBuffer)) return;
+    this.recycled.words = words;
+    this.replyTransfer[0] = words.buffer;
+    this.reply(this.recycled, this.replyTransfer);
+  }
+
+  private transferring = false;
+  private readonly replyTransfer: ArrayBuffer[] = [];
+  private readonly spareReplies: Array<Float64Array<ArrayBuffer>> = [];
+
+  transferBuffers(): void {
+    this.transferring = true;
+  }
+
+  private spareReply(count: number): Float64Array<ArrayBuffer> {
+    const spare = this.spareReplies.pop();
+    if (spare && spare.length >= count) return spare;
+    return new Float64Array(Math.max(count, BATCH_ARGS_WORDS * 4));
   }
 
   private roadLiftTemplate: Float64Array | null = null;
@@ -1083,28 +1337,35 @@ export class LayoutSession {
     const countAt = prefix + 5;
     const footprintCount = template[countAt] ?? 0;
     if (footprintCount !== owners.length) return;
-    const kept: number[] = [];
-    for (const owner of lifted) {
-      const at = owners.indexOf(owner);
+    const kept = this.keptOwners;
+    kept.length = 0;
+    for (let k = 0; k < lifted.length; k++) {
+      const at = owners.indexOf(lifted[k] ?? 0);
       if (at < 0) return;
       kept.push(at);
     }
     const footprintsAt = countAt + 1;
     const restAt = footprintsAt + footprintCount * 4;
-    const next = new Float64Array(
-      restAt - footprintCount * 4 + kept.length * 4 + (template.length - restAt),
-    );
-    next.set(template.subarray(0, countAt), 0);
+    const templateCount = this.templateCount;
+    const length = restAt - footprintCount * 4 + kept.length * 4 + (templateCount - restAt);
+    if (this.coverWords.length < length) this.coverWords = new Float64Array(length * 2);
+    const next = this.coverWords;
+    for (let k = 0; k < countAt; k++) next[k] = template[k] ?? 0;
     next[countAt] = kept.length;
-    kept.forEach((at, k) => {
-      next.set(
-        template.subarray(footprintsAt + at * 4, footprintsAt + at * 4 + 4),
-        footprintsAt + k * 4,
-      );
-    });
-    next.set(template.subarray(restAt), footprintsAt + kept.length * 4);
+    for (let k = 0; k < kept.length; k++) {
+      const at = kept[k] ?? 0;
+      for (let f = 0; f < 4; f++)
+        next[footprintsAt + k * 4 + f] = template[footprintsAt + at * 4 + f] ?? 0;
+    }
+    const tailAt = footprintsAt + kept.length * 4;
+    for (let k = restAt; k < templateCount; k++) next[tailAt + k - restAt] = template[k] ?? 0;
+    this.templateCount = length;
     this.roadLiftAt(generation, next, choice);
+    this.templateCount = templateCount;
   }
+
+  private readonly keptOwners: number[] = [];
+  private coverWords = new Float64Array(0);
 
   private roadLiftAt(generation: number, template: Float64Array, choice: PlacementChoice): void {
     const withdrawn = template[0] ?? 0;
@@ -1115,15 +1376,23 @@ export class LayoutSession {
     template[poseAt + 1] = choice.z;
     template[poseAt + 2] = choice.yPlates;
     template[poseAt + 3] = choice.rot;
-    this.ask(LAYOUT_ASK.roadLift, generation, template, template.length);
+    this.ask(LAYOUT_ASK.roadLift, generation, template, this.templateCount);
   }
 
   private lastCollected(): Float64Array {
     const collected = this.collected;
-    const last = collected?.[collected.length - 1];
-    if (!last) throw new Error("the hover collected no answer");
-    return last.answer;
+    if (!collected || this.hoverAnswers === 0) throw new Error("the hover collected no answer");
+    const answer = this.lastAnswer;
+    if (answer.length < this.lastAnswerCount) {
+      this.lastAnswer = new Float64Array(this.lastAnswerCount * 2);
+    }
+    const out = this.lastAnswer;
+    for (let k = 0; k < this.lastAnswerCount; k++)
+      out[k] = collected.words[this.lastAnswerAt + k] ?? 0;
+    return out;
   }
+
+  private lastAnswer = new Float64Array(BATCH_ARGS_WORDS);
 
   private prefixed(args: Float64Array, prefix: number): LayoutWords {
     const words = this.hoverArgs.reset();
@@ -1138,22 +1407,29 @@ export class LayoutSession {
     out: PlacementChoice,
     key: Float64Array = args,
   ): void {
-    this.ask(LAYOUT_ASK.aim, generation, args.slice(0, count), count);
-    while (this.walk.id !== STALE_WALK) this.drive(Number.POSITIVE_INFINITY);
     const collected = this.collected;
-    const last = collected?.[collected.length - 1];
-    if (!collected || !last) return;
-    if (key !== args) {
-      collected[collected.length - 1] = { ...last, args: key.slice(0, count) };
+    const start = collected?.count ?? 0;
+    this.ask(LAYOUT_ASK.aim, generation, args, count);
+    while (this.walk.id !== STALE_WALK) {
+      this.pulse();
+      this.drive(this.now() + HEARTBEAT_MS);
     }
-    const keyed = collected[collected.length - 1] ?? last;
-    if (keyed.answer[0] !== 1) {
-      const walked = this.walkWords.words;
-      const answer = new Float64Array(1 + Math.max(0, this.walkWords.count - 1));
-      answer[0] = 1;
-      for (let k = 1; k < this.walkWords.count; k++) answer[k] = walked[k] ?? 0;
-      collected[collected.length - 1] = { ...keyed, answer, answerCount: answer.length };
+    if (!collected) return;
+    const settledNow = collected.words[this.lastAnswerAt] === 1;
+    if (key === args && settledNow) {
+      this.cursor.over(this.lastCollected());
+      this.cursor.next();
+      this.cursor.choice(out);
+      return;
     }
+    const walked = settledNow ? this.lastCollected() : this.walkWords.words;
+    const walkedCount = settledNow ? this.lastAnswerCount : this.walkWords.count;
+    const words = this.words.reset();
+    words.push(1);
+    for (let k = 1; k < walkedCount; k++) words.push(walked[k] ?? 0);
+    collected.count = start;
+    this.hoverAnswers--;
+    this.collect(collected, LAYOUT_ASK.aim, key, count, null);
     this.cursor.over(this.lastCollected());
     this.cursor.next();
     this.cursor.choice(out);
@@ -1242,10 +1518,11 @@ export class LayoutSession {
       evaluate.push(z);
       evaluate.push(y);
       evaluate.push(rot);
-      const words = evaluate.words.slice(0, evaluate.count);
-      this.ask(LAYOUT_ASK.evaluate, generation, words, words.length);
-      if ((flags & HOVER_HOLES) !== 0)
-        this.ask(LAYOUT_ASK.holeProposals, generation, words, words.length);
+      const count = evaluate.count;
+      this.ask(LAYOUT_ASK.evaluate, generation, evaluate.words, count);
+      if ((flags & HOVER_HOLES) !== 0) {
+        this.ask(LAYOUT_ASK.holeProposals, generation, evaluate.words, count);
+      }
     }
     if (volumes !== ABSENT) {
       const rest = this.prefixed(args, prefix);
@@ -1255,7 +1532,7 @@ export class LayoutSession {
       rest.push(y);
       rest.push(rot);
       rest.push(NO_MOVING);
-      this.ask(LAYOUT_ASK.restingOn, generation, rest.words.slice(0, rest.count), rest.count);
+      this.ask(LAYOUT_ASK.restingOn, generation, rest.words, rest.count);
     }
   }
 
@@ -1274,7 +1551,8 @@ export class LayoutSession {
     const withdrawnCount = args[0] ?? 0;
     const laidAt = 1 + withdrawnCount;
     const laidCount = args[laidAt] ?? 0;
-    const lifted: number[] = [];
+    const lifted = this.chainLifted;
+    lifted.length = 0;
     const top = y * PLATE_LDU + baseTop;
     for (let guard = 0; guard < LIFT_GUARD; guard++) {
       const words = this.hoverArgs.reset();
@@ -1288,7 +1566,7 @@ export class LayoutSession {
       words.push(y);
       words.push(rot);
       words.push(table);
-      this.ask(LAYOUT_ASK.accepts, generation, words.words.slice(0, words.count), words.count);
+      this.ask(LAYOUT_ASK.accepts, generation, words.words, words.count);
       const answer = this.cursor.over(this.lastCollected());
       if (answer.next() === 1) break;
       answer.overlap(this.overlap);
@@ -1298,19 +1576,16 @@ export class LayoutSession {
       lifted.push(blocker);
     }
     if (lifted.length === 0) return false;
-    if (this.liftedOwners.length === 0) this.liftedOwners.push(...lifted);
+    if (this.liftedOwners.length === 0) {
+      for (let k = 0; k < lifted.length; k++) this.liftedOwners.push(lifted[k] ?? 0);
+    }
     const stranded = this.prefixed(args, prefix);
     stranded.push(lifted.length);
-    for (const owner of lifted) stranded.push(owner);
+    for (let k = 0; k < lifted.length; k++) stranded.push(lifted[k] ?? 0);
     stranded.push(0);
-    this.ask(
-      LAYOUT_ASK.stranded,
-      generation,
-      stranded.words.slice(0, stranded.count),
-      stranded.count,
-    );
+    this.ask(LAYOUT_ASK.stranded, generation, stranded.words, stranded.count);
     const strandedAnswer = this.lastCollected();
-    const choice = registeredSearch().choice();
+    const choice = this.liftChoice;
     choice.x = x;
     choice.z = z;
     choice.yPlates = y;
@@ -1342,13 +1617,13 @@ export class LayoutSession {
       walk.withdrawn.size === 0
         ? this.beginWalk()
         : this.search.withdrawn(walk.withdrawn, this.beginWalk);
-    const settled = walk.ticket === registeredSearch().settledAtOnce;
+    const settled = walk.ticket === SETTLED_AT_ONCE;
     if (settled) walk.id = STALE_WALK;
     this.words.push(settled ? 1 : 0);
     this.words.choice(walk.out);
   }
 
-  private readonly aimed: { body: PlacementBody | null; table: number; moving: number | null } = {
+  private readonly aimed: { body: WorldBody | null; table: number; moving: number | null } = {
     body: null,
     table: 0,
     moving: null,
@@ -1726,6 +2001,7 @@ export class LayoutSession {
       }
       case "check": {
         const envelope = this.envelopes.get(call.handle) ?? null;
+        this.cancelOwedClearance(call.handle);
         if (envelope !== null && this.background) {
           const verdict = kernel.envelopeCheckStart(
             envelope,

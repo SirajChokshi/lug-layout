@@ -7453,10 +7453,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.startPins();
     this.betweenFrames.cancel();
-    if (this.layoutLink.deferred && this.hoverMoved()) {
-      this.query.forget();
-      this.update({ hover: this.hoverView() });
-    }
     if (this.placeOnRails(placeable)) {
       this.releaseHeldJoins();
       this.showFrameRefusal(null);
@@ -7477,6 +7473,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
       this.prepareLiftCover(placeable, connected);
+      if (this.layoutLink.deferred && this.hoverMoved()) {
+        this.query.forget();
+        this.update({ hover: this.hoverView() });
+      }
       this.query.propose(
         { kind: "item", placeable, connected, mode },
         { kind: "pointer", aim: this.pick },
@@ -7777,8 +7777,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly layoutFailed = (reason: string): void => {
     this.query.leave();
-    this.queuedEdits.length = 0;
-    this.deferredWork.clear();
     this.update({
       status: "error",
       error: `The layout engine stopped: ${reason}. Reload the page to keep building.`,
@@ -7802,7 +7800,21 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutWaits = false;
       this.unlessLayoutWaits(this.replayOrRehoverNow);
     }
+    if (this.hoverOwed && !this.query.unanswered) {
+      this.hoverOwed = false;
+      this.unlessLayoutWaits(this.showOwedHoverNow);
+    } else if (this.state.hover?.waiting != null && !this.query.unanswered) {
+      this.unlessLayoutWaits(this.showSettledHover);
+    }
     this.noteLayoutWaiting();
+  };
+
+  private readonly showOwedHoverNow = (): void => {
+    this.update({ hover: this.hoverView(), snap: this.owedHoverSnap, ghostRot: this.placeRot });
+  };
+
+  private readonly showSettledHover = (): void => {
+    this.update({ hover: this.hoverView() });
   };
 
   private readonly assistBetweenAnswers = (): void => {
@@ -8280,10 +8292,34 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly flatOwners: number[] = [];
 
+  private coverFor: Placeable | null = null;
+  private coverRevision = -1;
+  private coverX = 0;
+  private coverZ = 0;
+  private coverRot = 0;
+  private coverReach = 0;
+
   private prepareLiftCover(placeable: Placeable, connected: Connected): void {
     const tops = partTopsLdu(placeable);
     const baseTopLdu = tops[BASE_TOP] ?? 0;
     if (!this.layoutLink.deferred) return;
+    const revision = this.search.revision();
+    if (
+      this.coverFor === placeable &&
+      this.coverRevision === revision &&
+      Math.abs(this.coverX - this.pick.x) <= this.coverReach &&
+      Math.abs(this.coverZ - this.pick.z) <= this.coverReach &&
+      this.coverRot === this.pick.rot
+    ) {
+      this.layoutLink.reuseRoadLift();
+      return;
+    }
+    this.coverFor = placeable;
+    this.coverRevision = revision;
+    this.coverX = this.pick.x;
+    this.coverZ = this.pick.z;
+    this.coverRot = this.pick.rot;
+    this.coverReach = Math.max(0, this.pick.radiusLdu);
     try {
       this.measureLiftCover(placeable, connected, this.pick, this.pick, baseTopLdu);
     } catch (error) {

@@ -6,7 +6,6 @@ import {
   placementChoice,
   type LatticePose,
   type ModelConnectors,
-  PlacementSearch,
   StudSolids,
 } from "@brr/domain";
 import { Container } from "inversify";
@@ -38,7 +37,7 @@ it(
     const { tables: parts } = await container.get(CONNECTOR_TABLES).load(placeable);
     const boxes = partBoxes(placeable.partBoxes);
     const brickModel = (): ModelConnectors =>
-      PlacementSearch.model(search.mating, parts, placeable.partTransforms, []);
+      search.mating.model(parts, placeable.partTransforms, []);
     const brick = {
       model: brickModel(),
       volumes: FrozenVolumes.ofPlaceable(placeable),

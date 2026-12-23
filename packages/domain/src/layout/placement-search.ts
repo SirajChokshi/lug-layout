@@ -8,20 +8,18 @@ import {
 import { CandidatePoses, type LatticePose, type SnapWindow } from "../connect/candidate-poses.ts";
 import { ConnectionSolver } from "../connect/connection-solver.ts";
 import { Candidates, ConnectorBoxes } from "../connect/connector-boxes.ts";
-import { AXIS_POS_Y, ConnectorTable } from "../connect/connector-table.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
+import { AXIS_POS_Y, type ConnectorTable } from "../connect/connector-table.ts";
 import { REST_RESTS, REST_UNTOUCHED, type RestAnswer } from "../connect/kernel-rest-faces.ts";
 import { MateReport, NO_PARTNER } from "../connect/mate-report.ts";
 import { SnapMating } from "../connect/mating.ts";
-import { ModelConnectors, type ModelTrackPiece } from "../connect/model-connectors.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { FrozenVolumes, type PlaceableColumns } from "../connect/placeable-volumes.ts";
+import type { ModelConnectors, ModelTrackPiece } from "../connect/model-connectors.ts";
+import type { FrozenVolumes, PlaceableColumns } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
 import { PosedCells, posedCellX, posedCellZ } from "../connect/posed-cells.ts";
 import { ProposalProgress } from "../connect/proposal-progress.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
 import { SnapShapes } from "../connect/snap-shapes.ts";
-import { StudSolids, type StudSources } from "../connect/stud-solids.ts";
+import type { StudSources } from "../connect/stud-solids.ts";
 import type { PartInstances } from "../connect/submodel-frames.ts";
 import { TrackEndFinder } from "../connect/track-end-finder.ts";
 import { SOLVER_FAMILIES, TRACK_FAMILY, type LayoutKernel } from "../layout-kernel.ts";
@@ -31,7 +29,7 @@ import { PLATE_LDU } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
 import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { KernelPlacementCheck, PlacementCheckAnswer, copyHit } from "./kernel-placement-check.ts";
-import { KernelPlacementWalk, registerSearch, type WalkScratch } from "./kernel-placement-walk.ts";
+import { KernelPlacementWalk, type WalkScratch } from "./kernel-placement-walk.ts";
 import { TrackNetworkService } from "./kernel-track-network-service.ts";
 
 const EXTENT_X0 = 0;
@@ -115,23 +113,6 @@ export interface BodyFacts extends PlaceableColumns {
   readonly technic: ReadonlyArray<PartTechnic | null>;
   readonly studParts: StudSources["parts"];
   readonly primitiveBoxes: ReadonlyArray<Float64Array>;
-}
-
-function tableOf(table: TableColumns | null): ConnectorTable | null {
-  if (table === null || table instanceof ConnectorTable) return table;
-  const { shape, gender, source, status, origin, axis, axisFree, piece, originFree } = table;
-  return new ConnectorTable(
-    shape,
-    gender,
-    source,
-    status,
-    origin,
-    axis,
-    axisFree,
-    piece,
-    originFree,
-    table.unreadable,
-  );
 }
 
 interface Placed {
@@ -288,38 +269,6 @@ export class PlacementSearch {
       this.connectorBoxes.collect(report.partner[k] ?? NO_PARTNER, removing, candidates);
     }
   };
-
-  static readonly settledAtOnce = SETTLED_AT_ONCE;
-  static readonly choice = placementChoice;
-  static model(
-    mating: SnapMating,
-    parts: ReadonlyArray<TableColumns | null>,
-    instances: PartInstances,
-    trackEnds: ReadonlyArray<TrackEnd>,
-    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
-  ): ModelConnectors {
-    return ModelConnectors.fromParts(parts.map(tableOf), instances, mating, trackEnds, trackPieces);
-  }
-
-  static body(mating: SnapMating, facts: BodyFacts): PlacementBody {
-    const { instances, primitiveBoxes } = facts;
-    const tables = facts.tables.map(tableOf);
-    const model = PlacementSearch.model(
-      mating,
-      tables,
-      instances,
-      facts.trackEnds,
-      facts.trackPieces,
-    );
-    const boxes = partBoxes(facts.partBoxes);
-    return {
-      model,
-      volumes: FrozenVolumes.ofPlaceable(facts),
-      boxes,
-      technic: FrozenTechnic.ofParts(facts.technic, instances, boxes),
-      studs: StudSolids.of({ instances, parts: facts.studParts, tables, primitiveBoxes, model }),
-    };
-  }
 
   add(placement: number, body: PlacementBody, pose: LatticePose, item: string): void {
     if (this.placed.has(placement))
@@ -855,5 +804,3 @@ export class PlacementSearch {
     out.overlap.owner = NO_PLACEMENT;
   }
 }
-registerSearch(PlacementSearch);
-export { LayoutSession, type LayoutReplier } from "./layout-session.ts";

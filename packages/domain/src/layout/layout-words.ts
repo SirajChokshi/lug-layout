@@ -1,5 +1,5 @@
 import type { LatticePose } from "../connect/candidate-poses.ts";
-import type { MateReport } from "../connect/mate-report.ts";
+import type { WalkReport as MateReport } from "./kernel-placement-walk.ts";
 import type { OverlapHit } from "../volume-index.ts";
 import type { Footing, PlacementChoice } from "./placement-search.ts";
 

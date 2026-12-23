@@ -1,14 +1,13 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import {
-  AXIS_FREE,
-  AXIS_NEG_X,
-  AXIS_NEG_Y,
-  AXIS_NEG_Z,
-  AXIS_POS_X,
-  AXIS_POS_Y,
-  AXIS_POS_Z,
-  GENDER_MALE,
-} from "./connector-table.ts";
+import type { BodyFacts, PlacementBody, TableColumns } from "../layout/placement-search.ts";
+import type { TrackEnd } from "../track/end-gaps.ts";
+import { ConnectorTable, GENDER_MALE } from "./connector-table.ts";
+import { FrozenTechnic } from "./frozen-technic.ts";
+import { ModelConnectors, type ModelTrackPiece } from "./model-connectors.ts";
+import { partBoxes } from "./part-boxes.ts";
+import { FrozenVolumes } from "./placeable-volumes.ts";
+import { StudSolids } from "./stud-solids.ts";
+import type { PartInstances } from "./submodel-frames.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -68,24 +67,21 @@ function radiiAgree(maleRadius: number, femaleRadius: number): boolean {
   );
 }
 
-function locksRotation(maleCode: number, femaleCode: number): boolean {
-  return maleCode === femaleCode && maleCode !== SECTION_ROUND;
-}
-
-function axisLine(axis: number): number {
-  switch (axis) {
-    case AXIS_POS_X:
-    case AXIS_NEG_X:
-      return AXIS_POS_X;
-    case AXIS_POS_Y:
-    case AXIS_NEG_Y:
-      return AXIS_POS_Y;
-    case AXIS_POS_Z:
-    case AXIS_NEG_Z:
-      return AXIS_POS_Z;
-    default:
-      return AXIS_FREE;
-  }
+function tableOf(table: TableColumns | null): ConnectorTable | null {
+  if (table === null || table instanceof ConnectorTable) return table;
+  const { shape, gender, source, status, origin, axis, axisFree, piece, originFree } = table;
+  return new ConnectorTable(
+    shape,
+    gender,
+    source,
+    status,
+    origin,
+    axis,
+    axisFree,
+    piece,
+    originFree,
+    table.unreadable,
+  );
 }
 
 export const SPAN_FROM = 0;
@@ -102,28 +98,33 @@ function addRange(ranges: number[], from: number, to: number): void {
   ranges.push(from, to);
 }
 
-function pointsOf(ranges: Int32Array): Int32Array {
-  let count = 0;
-  for (let i = 0; i < ranges.length; i += 2) count += (ranges[i + 1] ?? 0) - (ranges[i] ?? 0) + 1;
-  const points = new Int32Array(count);
-  let n = 0;
-  for (let i = 0; i < ranges.length; i += 2) {
-    for (let d = ranges[i] ?? 0; d <= (ranges[i + 1] ?? 0); d++) points[n++] = d;
-  }
-  return points;
-}
-
-export interface MateFreedom {
-  readonly spins: boolean;
-  readonly axis: number;
-  readonly freeAboutVertical: boolean;
-}
-
 export class SnapMating {
   private readonly rangeMemo = new Map<number, Int32Array>();
-  private readonly offsetMemo = new Map<number, Int32Array>();
 
   constructor(readonly shapes: SnapShapes) {}
+
+  model(
+    parts: ReadonlyArray<TableColumns | null>,
+    instances: PartInstances,
+    trackEnds: ReadonlyArray<TrackEnd> = [],
+    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+  ): ModelConnectors {
+    return ModelConnectors.fromParts(parts.map(tableOf), instances, this, trackEnds, trackPieces);
+  }
+
+  body(facts: BodyFacts): PlacementBody {
+    const { instances, primitiveBoxes } = facts;
+    const tables = facts.tables.map(tableOf);
+    const model = this.model(tables, instances, facts.trackEnds, facts.trackPieces);
+    const boxes = partBoxes(facts.partBoxes);
+    return {
+      model,
+      volumes: FrozenVolumes.ofPlaceable(facts),
+      boxes,
+      technic: FrozenTechnic.ofParts(facts.technic, instances, boxes),
+      studs: StudSolids.of({ instances, parts: facts.studParts, tables, primitiveBoxes, model }),
+    };
+  }
 
   ranges(maleShape: number, femaleShape: number): Int32Array {
     const key = maleShape * PAIR_KEY_SPAN + femaleShape;
@@ -133,16 +134,6 @@ export class SnapMating {
       this.rangeMemo.set(key, ranges);
     }
     return ranges;
-  }
-
-  offsets(maleShape: number, femaleShape: number): Int32Array {
-    const key = maleShape * PAIR_KEY_SPAN + femaleShape;
-    let offsets = this.offsetMemo.get(key);
-    if (!offsets) {
-      offsets = pointsOf(this.ranges(maleShape, femaleShape));
-      this.offsetMemo.set(key, offsets);
-    }
-    return offsets;
   }
 
   engages(maleShape: number, femaleShape: number, offsetSixteenths: number): boolean {
@@ -167,30 +158,6 @@ export class SnapMating {
     out[SPAN_TO] = Math.min(maleSixteenths, offsetSixteenths + femaleSixteenths);
     out[SPAN_WIDEST] =
       Math.max(this.widestMale(maleShape), this.widestFemale(femaleShape)) * SIXTEENTHS_PER_LDU;
-  }
-
-  freedom(
-    maleShape: number,
-    femaleShape: number,
-    offsetSixteenths: number,
-    maleAxis: number,
-  ): MateFreedom {
-    if (!this.engages(maleShape, femaleShape, offsetSixteenths)) {
-      throw new RangeError(
-        `shapes ${maleShape} and ${femaleShape} don't mate at offset ${offsetSixteenths}/${SIXTEENTHS_PER_LDU} LDU, so they have no freedom to report`,
-      );
-    }
-    const shapes = this.shapes;
-    let locked = false;
-    let inserted = false;
-    const offset = offsetSixteenths / SIXTEENTHS_PER_LDU;
-    this.overlaps(maleShape, femaleShape, offset, (m, f, shared) => {
-      if (shared === 0) return true;
-      inserted = true;
-      locked ||= locksRotation(shapes.maleCode(m), shapes.femaleCode(f));
-      return true;
-    });
-    return { spins: !locked, axis: axisLine(maleAxis), freeAboutVertical: !inserted };
   }
 
   widest(shape: number, gender: number): number {

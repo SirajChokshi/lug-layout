@@ -2266,9 +2266,15 @@ describe("ConnectionSolver with track ends", () => {
 });
 
 const through = (code: number, size: number): number => shape(0, false, [[code, size, 8]]);
-const peg = (code: number, size: number): number => shape(CAP_ROOT, false, [[code, size, 8]]);
 const offsetsInLdu = (...ldu: number[]): Int32Array =>
   Int32Array.from(ldu, (offset) => offset * SIXTEENTHS_PER_LDU);
+const offsetsOf = (ranges: Int32Array): Int32Array => {
+  const points: number[] = [];
+  for (let i = 0; i < ranges.length; i += 2) {
+    for (let d = ranges[i] ?? 0; d <= (ranges[i + 1] ?? 0); d++) points.push(d);
+  }
+  return Int32Array.from(points);
+};
 const rangesInLdu = (...ldu: ReadonlyArray<readonly [number, number]>): Int32Array =>
   Int32Array.from(
     ldu.flatMap(([from, to]) => [from * SIXTEENTHS_PER_LDU, to * SIXTEENTHS_PER_LDU]),
@@ -2277,26 +2283,6 @@ const grouped = (caps: number, group: string): number =>
   shapes.intern(caps, false, [SECTION_ROUND], [6], [4], group);
 
 describe("SnapMating", () => {
-  it("reads rotation freedom from the section rule: round and cross in round spin, cross in cross and square in square lock", () => {
-    expect(mating.freedom(STUD, PLATE_RECEPTOR, 0, AXIS_NEG_Y)).toEqual({
-      spins: true,
-      axis: AXIS_POS_Y,
-      freeAboutVertical: false,
-    });
-    expect(mating.freedom(peg(SECTION_AXLE, 6), through(SECTION_ROUND, 6), 0, AXIS_NEG_X)).toEqual({
-      spins: true,
-      axis: AXIS_POS_X,
-      freeAboutVertical: false,
-    });
-    expect(
-      mating.freedom(peg(SECTION_AXLE, 6), through(SECTION_AXLE, 6), 0, AXIS_POS_X).spins,
-    ).toBe(false);
-    expect(
-      mating.freedom(peg(SECTION_SQUARE, 4), through(SECTION_SQUARE, 4), 0, AXIS_POS_Y).spins,
-    ).toBe(false);
-    expect(() => mating.freedom(STUD, PLATE_RECEPTOR, 3, AXIS_POS_Y)).toThrow(RangeError);
-  });
-
   it("mates connectors carrying a group only with the same opaque group token", () => {
     expect(mating.engages(grouped(CAP_ROOT, "token-a"), grouped(CAP_FAR, "token-a"), 0)).toBe(true);
     expect(mating.engages(grouped(CAP_ROOT, "token-a"), grouped(CAP_FAR, "token-b"), 0)).toBe(
@@ -2308,14 +2294,14 @@ describe("SnapMating", () => {
 
   it("seats a male rooted in a blind female only where the next move meets a section that doesn't fit or a stop", () => {
     const shallowReceptor = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 2]]);
-    expect(mating.offsets(STUD, shallowReceptor)).toEqual(offsetsInLdu(2));
+    expect(offsetsOf(mating.ranges(STUD, shallowReceptor))).toEqual(offsetsInLdu(2));
     const collaredShaft = shape(CAP_ROOT, false, [
       [SECTION_ROUND, 6, 4],
       [SECTION_ROUND, 8, 2],
       [SECTION_ROUND, 6, 16],
     ]);
     const deepSocket = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 30]]);
-    expect(mating.offsets(collaredShaft, deepSocket)).toEqual(offsetsInLdu(6));
+    expect(offsetsOf(mating.ranges(collaredShaft, deepSocket))).toEqual(offsetsInLdu(6));
   });
 
   it("lets a pair with one connector open at both ends rest wherever the shorter lies fully on the longer, besides its seats", () => {
@@ -2505,16 +2491,10 @@ function facePair(axis: number, x = FACE_X): ConnectorTable {
 }
 
 describe("zero-length grouped faces", () => {
-  it("leave a face-contact mate free about its own axis and the vertical through the face, unlike an inserted one", () => {
-    expect(mating.freedom(face(FACE_TOKEN), face(FACE_TOKEN), 0, AXIS_NEG_X)).toEqual({
-      spins: true,
-      axis: AXIS_POS_X,
-      freeAboutVertical: true,
-    });
-  });
-
   it("engage only at offset 0 and only with the same group token", () => {
-    expect(mating.offsets(face(FACE_TOKEN), face(FACE_TOKEN))).toEqual(Int32Array.from([0]));
+    expect(offsetsOf(mating.ranges(face(FACE_TOKEN), face(FACE_TOKEN)))).toEqual(
+      Int32Array.from([0]),
+    );
     expect(mating.engages(face(FACE_TOKEN), face("token-other"), 0)).toBe(false);
     expect(mating.engages(face(FACE_TOKEN), PLATE_RECEPTOR, 0)).toBe(false);
     expect(mating.engages(face(NO_GROUP), PLATE_RECEPTOR, 0)).toBe(false);
@@ -2572,7 +2552,6 @@ describe("flared sections", () => {
     ]);
     expect(mating.engages(tipFlare, blind, 0)).toBe(true);
     expect(mating.engages(rootFlare, blind, 0)).toBe(true);
-    expect(mating.freedom(tipFlare, blind, 0, AXIS_POS_X).spins).toBe(true);
   });
 
   it("hold a male flare where it has sprung open and the next move would squeeze it, not where it's squeezed already", () => {
@@ -2586,7 +2565,7 @@ describe("flared sections", () => {
       [SECTION_ROUND, 8, 3],
       [SECTION_ROUND, 6, 6],
     ]);
-    expect(mating.offsets(lipped(CAP_ROOT), grooved)).toEqual(offsetsInLdu(0, 3, 4));
+    expect(offsetsOf(mating.ranges(lipped(CAP_ROOT), grooved))).toEqual(offsetsInLdu(0, 3, 4));
     const roundThenSquare = shape(0, false, [
       [SECTION_ROUND, 6, 12],
       [SECTION_SQUARE, 6, 8],
@@ -2596,7 +2575,9 @@ describe("flared sections", () => {
       [SECTION_SQUARE, 6, 8],
       [SECTION_ROUND, 6, 12],
     ]);
-    expect(mating.offsets(lipped(CAP_ROOT), squareThenRoundSocket)).toEqual(offsetsInLdu(0));
+    expect(offsetsOf(mating.ranges(lipped(CAP_ROOT), squareThenRoundSocket))).toEqual(
+      offsetsInLdu(0),
+    );
   });
 
   it("read a female flare as round at its own radius, whatever sits beside it", () => {
@@ -2606,7 +2587,7 @@ describe("flared sections", () => {
       [SECTION_ROUND, 6, 12],
     ]);
     const roundPeg = shape(CAP_ROOT, false, [[SECTION_ROUND, 6, 14]]);
-    expect(mating.offsets(roundPeg, grooved)).toEqual(Int32Array.from([0]));
+    expect(offsetsOf(mating.ranges(roundPeg, grooved))).toEqual(Int32Array.from([0]));
   });
 
   it("never mate a male flare whose partner isn't round, or that has no partner", () => {
@@ -2615,7 +2596,7 @@ describe("flared sections", () => {
       [SECTION_AXLE, 4, 11],
       [SECTION_FLARE_JOINS_PREVIOUS, 4.25, 1],
     ]);
-    expect(mating.offsets(axleFlare, axleBore)).toEqual(new Int32Array(0));
+    expect(offsetsOf(mating.ranges(axleFlare, axleBore))).toEqual(new Int32Array(0));
     const fresh = new SnapShapes();
     const bore = fresh.intern(0, false, [SECTION_ROUND], [6], [12]);
     const orphan = fresh.intern(
@@ -2625,7 +2606,7 @@ describe("flared sections", () => {
       [FLARE, 6],
       [2, 10],
     );
-    expect(new SnapMating(fresh).offsets(orphan, bore)).toEqual(new Int32Array(0));
+    expect(offsetsOf(new SnapMating(fresh).ranges(orphan, bore))).toEqual(new Int32Array(0));
   });
 });
 
@@ -3203,15 +3184,6 @@ describe("finger sequences", () => {
 
   it("mate grouped fingers on their token and widths, whatever radii they state", () => {
     expect(radiiEngage(2, 4, FINGER_TOKEN)).toBe(true);
-  });
-
-  it("leave a finger mate free about its own axis only, unlike a face contact", () => {
-    const finger = lone(SECTION_MALE_FINGER, 8);
-    expect(mating.freedom(finger, lone(SECTION_FEMALE_FINGER, 8), 0, AXIS_POS_Z)).toEqual({
-      spins: true,
-      axis: AXIS_POS_Z,
-      freeAboutVertical: false,
-    });
   });
 });
 

@@ -667,6 +667,9 @@ export {
   stageShapes,
   stagedFaceCount,
   stagedShapeCounts,
+  stagedBodyWords,
+  stagedVolumeWords,
+  stagedRestWords,
   stagedShapeWords,
   type FaceColumns,
   type KernelShapes,
@@ -787,7 +790,6 @@ export {
   type TableColumns,
 } from "./layout/placement-search.ts";
 export { HELD_PLACEMENT, KernelHoleWorld, type IHoleWorld } from "./layout/kernel-hole-world.ts";
-export { registeredSearch } from "./layout/kernel-placement-walk.ts";
 export {
   TrackNetworkService,
   sameMember,
@@ -834,7 +836,17 @@ export {
   type ShapeDefinitions,
   type SolidFacts,
   SOLID_MATRIX_WORDS,
+  HOVER_FOLLOW,
+  HOVER_REPLY,
 } from "./layout/layout-protocol.ts";
-export { LayoutSession, type LayoutReplier } from "./layout/placement-search.ts";
+export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
+export {
+  KernelMates,
+  KernelPoses,
+  KernelSearchWorld,
+  type KernelWorldNetwork,
+  type WorldBody,
+  type WorldModel,
+} from "./layout/kernel-search-world.ts";
 export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
 export { resumableClearClosure } from "./layout/closure-factory.ts";

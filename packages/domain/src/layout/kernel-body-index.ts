@@ -1,34 +1,12 @@
 import type { LatticePose } from "../connect/candidate-poses.ts";
 import type { SnapMating } from "../connect/mating.ts";
-import { type LayoutKernel, VOLUME_CELL_WORDS } from "../layout-kernel.ts";
-import type { TechnicSet } from "../technic-fit.ts";
+import { type LayoutKernel, stagedBodyWords, stagedVolumeWords } from "../layout-kernel.ts";
 import { type CellVolumes, NO_OVERLAP } from "../volume-index.ts";
-import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { HeldCells, IBodyIndex, SearchBody, TableCellCovered } from "../connect/body-index.ts";
 
 const NO_MOVING = -1;
-const BOX_INTS = 6;
-const FEATURE_WORDS = 6;
-const CONNECTOR_WORDS = 6;
-const BODY_HEADER_WORDS = 8;
-const COORDINATES = 3;
-
 function movingOrNull(moving: number): number | null {
   return moving === NO_MOVING ? null : moving;
-}
-
-function technicWords(technic: TechnicSet): number {
-  const items = technic.count;
-  const features = technic.axis.length;
-  return (
-    technic.itemOfInstance.length +
-    items +
-    items * BOX_INTS +
-    items +
-    1 +
-    features * FEATURE_WORDS +
-    technic.radii.length
-  );
 }
 
 export class KernelBodyIndex implements IBodyIndex {
@@ -147,7 +125,7 @@ export class KernelBodyIndex implements IBodyIndex {
     if (key !== undefined) return key;
     const volumes = this.volumesKeyOf(body.volumes);
     key = this.nextKey++;
-    const words = this.bodyWords(body);
+    const words = stagedBodyWords(body);
     this.kernel.mirror(this.mating.shapes);
     this.kernel.volumesBody(this.world, key, volumes, words, words.length);
     this.bodyKeys.set(body, key);
@@ -155,103 +133,8 @@ export class KernelBodyIndex implements IBodyIndex {
     return key;
   }
 
-  private bodyWords(body: SearchBody): Uint32Array {
-    const { boxes, technic, studs } = body;
-    const model = studs.model;
-    const instances = boxes.boxes.length / BOX_INTS;
-    const lines = studs.lineConnector.length;
-    const words = new Uint32Array(
-      BODY_HEADER_WORDS +
-        boxes.boxes.length +
-        technicWords(technic) +
-        studs.count * (2 + BOX_INTS) +
-        studs.count +
-        1 +
-        lines +
-        model.count * CONNECTOR_WORDS,
-    );
-    let at = 0;
-    for (const count of [
-      instances,
-      technic.count,
-      technic.axis.length,
-      technic.radii.length,
-      technic.itemOfInstance.length,
-      studs.count,
-      lines,
-      model.count,
-    ]) {
-      words[at++] = count;
-    }
-    words.set(boxes.boxes, at);
-    at += boxes.boxes.length;
-    at = this.writeTechnic(technic, words, at);
-    for (let s = 0; s < studs.count; s++) words[at++] = studs.instance[s] ?? 0;
-    words.set(studs.solid.subarray(0, studs.count * BOX_INTS), at);
-    at += studs.count * BOX_INTS;
-    for (let s = 0; s < studs.count; s++) words[at++] = studs.axis[s] ?? 0;
-    words.set(studs.lineStart.subarray(0, studs.count + 1), at);
-    at += studs.count + 1;
-    words.set(studs.lineConnector, at);
-    at += lines;
-    for (let c = 0; c < model.count; c++) {
-      words[at++] = model.origin[c * COORDINATES] ?? 0;
-      words[at++] = model.origin[c * COORDINATES + 1] ?? 0;
-      words[at++] = model.origin[c * COORDINATES + 2] ?? 0;
-      words[at++] = model.axis[c] ?? 0;
-      words[at++] = model.gender[c] ?? 0;
-      words[at++] = model.shape[c] ?? 0;
-    }
-    return words;
-  }
-
-  private writeTechnic(technic: TechnicSet, words: Uint32Array, from: number): number {
-    let at = from;
-    for (let i = 0; i < technic.itemOfInstance.length; i++) {
-      words[at++] = technic.itemOfInstance[i] ?? 0;
-    }
-    for (let item = 0; item < technic.count; item++) words[at++] = technic.kind[item] ?? 0;
-    for (let k = 0; k < technic.count * BOX_INTS; k++) {
-      words[at++] = (technic.box[k] ?? 0) * SIXTEENTHS_PER_LDU;
-    }
-    for (let item = 0; item <= technic.count; item++) words[at++] = technic.featureStart[item] ?? 0;
-    for (let f = 0; f < technic.axis.length; f++) {
-      words[at++] = technic.axis[f] ?? 0;
-      words[at++] = technic.atU[f] ?? 0;
-      words[at++] = technic.atV[f] ?? 0;
-      words[at++] = technic.from[f] ?? 0;
-      words[at++] = technic.bins[f] ?? 0;
-      words[at++] = technic.radiusStart[f] ?? 0;
-    }
-    for (let r = 0; r < technic.radii.length; r++) words[at++] = technic.radii[r] ?? 0;
-    return at;
-  }
-
   private loadVolumes(local: CellVolumes, key: number): void {
-    const parts = local.parts;
-    const groups = parts.start.length - 1;
-    const entries = parts.instance.length;
-    const words = new Uint32Array(
-      local.count * VOLUME_CELL_WORDS + groups + 1 + entries + entries * 4 + entries * 2,
-    );
-    let at = 0;
-    for (let c = 0; c < local.count; c++) {
-      words[at++] = local.cellX[c] ?? 0;
-      words[at++] = local.cellZ[c] ?? 0;
-      words[at++] = local.bottomLdu[c] ?? 0;
-      words[at++] = local.topLdu[c] ?? 0;
-      words[at++] = local.partsAt[c] ?? 0;
-    }
-    for (let g = 0; g <= groups; g++) words[at++] = parts.start[g] ?? 0;
-    for (let e = 0; e < entries; e++) words[at++] = parts.instance[e] ?? 0;
-    for (let e = 0; e < entries * 4; e++) words[at++] = parts.cellBox[e] ?? 0;
-    for (let e = 0; e < entries * 2; e++) words[at++] = parts.heightBox[e] ?? 0;
-    this.kernel.volumesLoad(this.world, key, words, {
-      cells: local.count,
-      groups,
-      entries,
-      turn: local.turn,
-      sixteenthsUp: local.sixteenthsUp,
-    });
+    const staged = stagedVolumeWords(local);
+    this.kernel.volumesLoad(this.world, key, staged.words, staged.shape);
   }
 }

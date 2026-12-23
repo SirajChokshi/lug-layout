@@ -23,7 +23,7 @@ import {
   layoutConfig,
   sessionOf,
 } from "../layout/layout-module.test-support.ts";
-import { HOLE_PINS } from "../tokens.ts";
+import { HOLE_PINS, SNAP_SHAPES } from "../tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -93,7 +93,7 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
     PIN_HOLE_MODULE_TEXT,
   );
   const session = sessionOf(container);
-  const shapes = session.search.shapes;
+  const shapes = container.get(SNAP_SHAPES);
   const model = ModelConnectors.fromParts(
     imported.partIds.map((part, index) => {
       const connectors = imported.connectors[index];

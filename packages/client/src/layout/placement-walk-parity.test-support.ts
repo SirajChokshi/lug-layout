@@ -1,10 +1,10 @@
 import {
   placementChoice,
   type LatticePose,
-  type PlacementBody,
+  type WorldBody,
   type PlacementChoice,
   type PlacementWindow,
-  type PlacementSearch,
+  type KernelSearchWorld,
   type SearchStep,
   SETTLED_AT_ONCE,
 } from "@brr/domain";
@@ -17,7 +17,7 @@ import {
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
 
-export type Stepper = (search: PlacementSearch, ticket: number, budget: number) => SearchStep;
+export type Stepper = (search: KernelSearchWorld, ticket: number, budget: number) => SearchStep;
 
 export const WHOLE = -1;
 
@@ -185,7 +185,7 @@ function choiceWords(choice: PlacementChoice): ReadonlyArray<unknown> {
 function walkAim(
   placed: PlacedScene,
   aim: Aim,
-  editedBody: PlacementBody,
+  editedBody: WorldBody,
   out: PlacementChoice,
   stepper: Stepper,
 ): unknown {

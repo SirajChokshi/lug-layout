@@ -67,6 +67,7 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
         }
         return;
       case "clearance":
+        if (reply.verdict.kind === "cancelled") return;
         for (const job of this.checks.values()) {
           if (job.job === reply.job) job.answer = reply.verdict;
         }

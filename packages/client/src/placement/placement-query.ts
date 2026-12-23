@@ -316,8 +316,6 @@ export class PlacementQuery<Group> {
     this.drop();
     if (this.search.deferred()) {
       this.forgotten = true;
-      this.shown = null;
-      this.shownGroup = null;
       this.shownReason = null;
     }
     this.pick.copy(window);
@@ -394,8 +392,6 @@ export class PlacementQuery<Group> {
     this.forgotten = true;
     this.drop();
     this.cell.forget();
-    this.shown = null;
-    this.shownGroup = null;
     this.shownReason = null;
   }
 
@@ -452,6 +448,7 @@ export class PlacementQuery<Group> {
     }
     if (this.phase === "held-due") {
       if (this.search.revision() !== this.revision) {
+        if (this.shown !== null && this.shown.settled) this.forgotten = false;
         this.drop();
         this.cell.forget();
         return false;
@@ -503,6 +500,7 @@ export class PlacementQuery<Group> {
     this.drop();
     if (turnFits && !turnBlocksSnap && !held.accepted) this.offerTurn();
     this.shown = { ...held, turnBlocksSnap, ...mates, turnSettled: true };
+    this.forgotten = false;
   }
 
   private turnFits(placeable: Placeable, held: PlacementHover): boolean {
@@ -538,6 +536,7 @@ export class PlacementQuery<Group> {
         return true;
       case "stale":
         this.ticket = SETTLED_AT_ONCE;
+        if (this.phase === "turn" && this.shown !== null) this.forgotten = false;
         this.drop();
         this.cell.forget();
         return false;

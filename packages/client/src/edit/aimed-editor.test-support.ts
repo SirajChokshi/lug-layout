@@ -1,5 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
-import type { ConnectionSolver } from "@brr/domain";
+import type { KernelSearchWorld } from "@brr/domain";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -126,7 +126,7 @@ export class AimedBackend implements ISceneBackend {
 export async function startAimedEditor(): Promise<{
   editor: IEditor;
   backend: AimedBackend;
-  solver: ConnectionSolver;
+  solver: KernelSearchWorld["solver"];
   container: Container;
 }> {
   const backend = new AimedBackend();
@@ -155,7 +155,7 @@ export async function startAimedEditor(): Promise<{
   return {
     editor,
     backend,
-    solver: sessionOf(container).search["solver"],
+    solver: sessionOf(container).search.solver,
     container,
   };
 }

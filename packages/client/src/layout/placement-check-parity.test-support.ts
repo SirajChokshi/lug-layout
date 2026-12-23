@@ -1,9 +1,9 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   placementChoice,
-  type PlacementSearch,
+  type KernelSearchWorld,
   type LatticePose,
-  type PlacementBody,
+  type WorldBody,
   type PlacementChoice,
 } from "@brr/domain";
 import { Container } from "inversify";
@@ -43,12 +43,12 @@ const SEARCH_PLATES = 2;
 export interface CheckSite {
   readonly scene: string;
   readonly held: string;
-  readonly body: PlacementBody;
+  readonly body: WorldBody;
   readonly pose: LatticePose;
   readonly withheld: ReadonlyArray<number>;
 }
 
-export type SiteProbe = (search: PlacementSearch, site: CheckSite) => unknown;
+export type SiteProbe = (search: KernelSearchWorld, site: CheckSite) => unknown;
 
 export interface CheckAnswers {
   readonly checks: ReadonlyArray<unknown>;
@@ -59,7 +59,7 @@ export interface CheckAnswers {
 
 interface Piece {
   readonly name: string;
-  readonly body: PlacementBody;
+  readonly body: WorldBody;
   readonly item: string;
 }
 
@@ -351,7 +351,7 @@ async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Cont
   return container;
 }
 
-async function bodyOf(container: Container, placeable: Placeable): Promise<PlacementBody> {
+async function bodyOf(container: Container, placeable: Placeable): Promise<WorldBody> {
   const catalog = container.get(PLACEABLE_CATALOG);
   const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
   const parts = catalog.parts();
@@ -436,16 +436,16 @@ function sitesOf(
   return sites;
 }
 
-export function atSite<T>(search: PlacementSearch, site: CheckSite, run: () => T): T {
+export function atSite<T>(search: KernelSearchWorld, site: CheckSite, run: () => T): T {
   return site.withheld.length === 0 ? run() : search.withdrawn(new Set(site.withheld), run);
 }
 
-function checkAt(search: PlacementSearch, site: CheckSite, choice: PlacementChoice): void {
+function checkAt(search: KernelSearchWorld, site: CheckSite, choice: PlacementChoice): void {
   atSite(search, site, () => search.check(site.body, site.pose, TABLE_Y_PLATES, choice));
 }
 
 export interface PlacedScene {
-  readonly search: PlacementSearch;
+  readonly search: KernelSearchWorld;
   readonly ids: ReadonlyArray<number>;
   readonly pieces: ReadonlyMap<string, Piece>;
 }
@@ -465,7 +465,7 @@ export async function placedScene(
   return { search, ids, pieces };
 }
 
-export function bodyNamed(scene: PlacedScene, name: string): PlacementBody {
+export function bodyNamed(scene: PlacedScene, name: string): WorldBody {
   return pieceOf(scene.pieces, name).body;
 }
 
