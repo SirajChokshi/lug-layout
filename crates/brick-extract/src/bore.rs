@@ -771,6 +771,7 @@ struct InteriorMesh<'m> {
     lattice: CircleLattice,
     welded: Vec<Triangle>,
     relief: Vec<Option<f64>>,
+    axle_outline: &'m [[f64; 2]],
 }
 
 impl<'m> InteriorMesh<'m> {
@@ -849,6 +850,7 @@ impl<'m> InteriorMesh<'m> {
             lattice,
             welded: Vec::new(),
             relief: Vec::new(),
+            axle_outline: &[],
         };
         mesh.welded = mesh.welded_triangles();
         mesh.relief = vec![None; triangles.len()];
@@ -1004,6 +1006,9 @@ impl<'m> InteriorMesh<'m> {
         let middle = (from + to) / 2.0;
         let rays = self.rays(middle, mouth.bore_radius);
         let narrowest = rays.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+        if self.outward_wall(from, to, mouth) {
+            return Slab::Unidentified { radius: narrowest };
+        }
         if narrowest < mouth.bore_radius - IDENTIFY_LDU
             || self.crosses_axis(from, to)
             || self.enters(from, to, mouth.bore_radius).is_some()
@@ -1021,7 +1026,7 @@ impl<'m> InteriorMesh<'m> {
                 };
             }
             if free.iter().all(|r| r.is_finite()) && locks(&free, mouth.bore_radius) {
-                if self.unidentified_wall(from, to, mouth) {
+                if self.unidentified_wall(from, to, mouth) || !self.holds_axle(middle) {
                     return Slab::Unidentified { radius: narrowest };
                 }
                 return Slab::Clear {
@@ -1120,6 +1125,104 @@ impl<'m> InteriorMesh<'m> {
         })
     }
 
+    fn holds_axle(&self, depth: f64) -> bool {
+        let outline = self.axle_outline;
+        if outline.len() < 3 {
+            return false;
+        }
+        let (e1, e2) = across(self.axis.direction);
+        let centre = along(self.axis.point, self.axis.direction, depth);
+        let flat = |p: Vec3| {
+            let d = sub(p, centre);
+            [dot(d, e1), dot(d, e2)]
+        };
+        let mut walls: Vec<[[f64; 2]; 2]> = Vec::new();
+        for &i in &self.near {
+            let triangle = &self.triangles[i];
+            let (low, high) = depth_span(triangle, &self.axis);
+            if high < depth || low > depth || identifies(high - low) {
+                continue;
+            }
+            let mut cut: Vec<[f64; 2]> = Vec::new();
+            for k in 0..3 {
+                let (p, q) = (triangle.points[k], triangle.points[(k + 1) % 3]);
+                let (dp, dq) = (depth_of(p, &self.axis), depth_of(q, &self.axis));
+                if (dp - depth) * (dq - depth) > 0.0 || dp == dq {
+                    continue;
+                }
+                let t = (depth - dp) / (dq - dp);
+                cut.push(flat([0, 1, 2].map(|j| p[j] + (q[j] - p[j]) * t)));
+            }
+            if cut.len() == 2 {
+                walls.push([cut[0], cut[1]]);
+            }
+        }
+        let tip = outline
+            .iter()
+            .copied()
+            .max_by(|a, b| (a[0] * a[0] + a[1] * a[1]).total_cmp(&(b[0] * b[0] + b[1] * b[1])))
+            .unwrap_or([1.0, 0.0]);
+        let tip_angle = atan2(tip[1], tip[0]);
+        let quarter = PI / 2.0;
+        let mut turns: Vec<f64> = (0..DIRECTIONS / ARMS)
+            .map(|k| 2.0 * PI * k as f64 / DIRECTIONS as f64)
+            .collect();
+        for wall in &walls {
+            for p in wall {
+                turns.push((atan2(p[1], p[0]) - tip_angle).rem_euclid(quarter));
+            }
+        }
+        turns.into_iter().any(|turn| {
+            let (c, s) = (cos(turn), sin(turn));
+            let axle: Vec<[f64; 2]> = outline
+                .iter()
+                .map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c])
+                .collect();
+            let inside_axle = |p: [f64; 2]| {
+                let mut inside = false;
+                for k in 0..axle.len() {
+                    let (a, b) = (axle[k], axle[(k + 1) % axle.len()]);
+                    if (a[1] > p[1]) != (b[1] > p[1]) {
+                        let x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                        if p[0] < x {
+                            inside = !inside;
+                        }
+                    }
+                }
+                inside
+            };
+            let origin = [0.0, 0.0];
+            walls.iter().all(|&[u, v]| {
+                let wall_side = side_of(u, v, origin);
+                wall_side != Ordering::Equal
+                    && axle
+                        .iter()
+                        .all(|&p| side_of(u, v, p) != wall_side.reverse())
+                    && !inside_axle(u)
+                    && !inside_axle(v)
+            })
+        })
+    }
+
+    fn outward_wall(&self, from: f64, to: f64, mouth: &HoleMouth) -> bool {
+        self.near.iter().any(|&i| {
+            let triangle = &self.triangles[i];
+            if triangle.double_sided {
+                return false;
+            }
+            let (low, high) = depth_span(triangle, &self.axis);
+            if high <= from + IDENTIFY_LDU || low >= to - IDENTIFY_LDU || identifies(high - low) {
+                return false;
+            }
+            let wall = self.walls[i].is_some()
+                || triangle
+                    .points
+                    .iter()
+                    .all(|&p| radial(p, &self.axis) < mouth.counterbore_radius - IDENTIFY_LDU);
+            wall && outward(triangle, &self.axis)
+        })
+    }
+
     fn faces_in(&self, from: f64, to: f64, radius: f64) -> bool {
         let circle = self.lattice.circle(radius);
         let mut inward = false;
@@ -1149,6 +1252,32 @@ impl<'m> InteriorMesh<'m> {
         }
         inward
     }
+}
+
+fn side_of(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> Ordering {
+    let [ax, ay] = a.map(Exact::from_f64);
+    let [bx, by] = b.map(Exact::from_f64);
+    let [px, py] = p.map(Exact::from_f64);
+    bx.sub(&ax)
+        .mul(&py.sub(&ay))
+        .sub(&by.sub(&ay).mul(&px.sub(&ax)))
+        .sign()
+}
+
+fn outward(triangle: &Triangle, axis: &BoreAxis) -> bool {
+    if triangle.double_sided {
+        return false;
+    }
+    let [a, b, c] = triangle.points.map(|p| p.map(Exact::from_f64));
+    let normal = exact_cross(&exact_sub(&b, &a), &exact_sub(&c, &a));
+    let direction = axis.direction.map(Exact::from_f64);
+    let origin = axis.point.map(Exact::from_f64);
+    let along_axis = exact_dot(&normal, &direction);
+    let centroid = [0, 1, 2].map(|k| a[k].add(&b[k]).add(&c[k]));
+    let three = Exact::from_f64(3.0);
+    let offset = [0, 1, 2].map(|k| centroid[k].sub(&origin[k].mul(&three)));
+    let facing = exact_dot(&normal, &offset).sub(&along_axis.mul(&exact_dot(&offset, &direction)));
+    facing.sign() == Ordering::Greater
 }
 
 fn radial_vector(p: Vec3, axis: &BoreAxis) -> Vec3 {
@@ -1544,8 +1673,12 @@ pub(crate) fn measured_interior(
     triangles: &[Triangle],
     spans: &[ReferenceSpan],
     mouth: &HoleMouth,
+    axle_outline: &[[f64; 2]],
 ) -> Result<Interior, InteriorMiss> {
-    let mesh = &InteriorMesh::of(triangles, spans, mouth);
+    let mesh = &InteriorMesh {
+        axle_outline,
+        ..InteriorMesh::of(triangles, spans, mouth)
+    };
     let counterbore = mouth.counterbore_length;
     if !mesh.faces_in(0.0, counterbore, mouth.counterbore_radius) {
         return Err(InteriorMiss::Refused);

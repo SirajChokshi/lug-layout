@@ -505,15 +505,23 @@ fn bore_section(section: BoreSection) -> Section {
     }
 }
 
-fn interior_of(mesh: &Flattened, hole: &SplitHole) -> Result<Interior, InteriorMiss> {
+fn interior_of(
+    mesh: &Flattened,
+    hole: &SplitHole,
+    axle_outline: &[[f64; 2]],
+) -> Result<Interior, InteriorMiss> {
     if aligned_axis(hole.into_gap).is_none() {
         return Err(InteriorMiss::Refused);
     }
-    measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole))
+    measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole), axle_outline)
 }
 
-fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Result<Connector, InteriorMiss> {
-    let interior = interior_of(mesh, hole)?;
+fn measured_end(
+    mesh: &Flattened,
+    hole: &SplitHole,
+    axle_outline: &[[f64; 2]],
+) -> Result<Connector, InteriorMiss> {
+    let interior = interior_of(mesh, hole, axle_outline)?;
     let caps = match interior.end {
         InteriorEnd::Blind => Caps::One,
         InteriorEnd::Open | InteriorEnd::Through => Caps::None,
@@ -524,12 +532,16 @@ fn measured_end(mesh: &Flattened, hole: &SplitHole) -> Result<Connector, Interio
     ))
 }
 
-fn measured_through(mesh: &Flattened, ends: &[SplitHole; 2]) -> Option<Connector> {
+fn measured_through(
+    mesh: &Flattened,
+    ends: &[SplitHole; 2],
+    axle_outline: &[[f64; 2]],
+) -> Option<Connector> {
     let [a, b] = ends;
-    let front = interior_of(mesh, a)
+    let front = interior_of(mesh, a, axle_outline)
         .ok()
         .filter(|i| i.end == InteriorEnd::Through)?;
-    interior_of(mesh, b)
+    interior_of(mesh, b, axle_outline)
         .ok()
         .filter(|i| i.end == InteriorEnd::Through)?;
     let mut sections: Vec<Section> = front.sections.iter().copied().map(bore_section).collect();
@@ -548,6 +560,7 @@ pub struct InferredFeatures<'a, L: Library + ?Sized> {
     vocabulary: SectionVocabulary,
     probe: StudProbe,
     axle: Option<AxleSizes>,
+    axle_outline: Vec<[f64; 2]>,
     units: HashMap<String, Option<Rc<UnitRound>>>,
     rounds: HashMap<String, Rc<Vec<RoundRef>>>,
     prepared: Option<(String, Rc<Prepared>)>,
@@ -568,6 +581,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 reach: 0.0,
             },
             axle: None,
+            axle_outline: Vec::new(),
             units: HashMap::new(),
             rounds: HashMap::new(),
             prepared: None,
@@ -600,6 +614,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 run.to - run.from
             ))?;
         features.probe = StudProbe { radius, reach };
+        features.axle_outline = axle_section(library, AXLE_SECTION_PRIMITIVE)
+            .map(|profile| profile.outline().to_vec())
+            .unwrap_or_default();
         Ok(features)
     }
 
@@ -793,7 +810,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             });
             let mesh = prepared.mesh.as_ref();
             if let (Some(mesh), [None, None]) = (mesh, read) {
-                if let Some(through) = measured_through(mesh, &pair.ends) {
+                if let Some(through) = measured_through(mesh, &pair.ends, &self.axle_outline) {
                     self.identified(through, &mut inference);
                     continue;
                 }
@@ -801,7 +818,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             let measured: [Option<Result<Connector, InteriorMiss>>; 2] = [0, 1].map(|k| {
                 read[k].is_none().then(|| {
                     mesh.map_or(Err(InteriorMiss::Refused), |mesh| {
-                        measured_end(mesh, &pair.ends[k])
+                        measured_end(mesh, &pair.ends[k], &self.axle_outline)
                     })
                 })
             });
@@ -1903,6 +1920,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
 fn plan_reach(radius: f64) -> f64 {
     radius + HALF_GRID_LDU + IDENTIFY_LDU
 }
+
+const AXLE_SECTION_PRIMITIVE: &str = "p/axleend.dat";
 
 pub(super) fn axle_section<L: Library + ?Sized>(
     library: &L,

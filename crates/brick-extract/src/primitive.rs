@@ -115,6 +115,7 @@ struct Found {
     ends: Vec<PlacedEnd>,
     cylinders: Vec<Affine>,
     full_cylinders: Vec<Affine>,
+    outward_cylinders: Vec<Affine>,
     malformed: Vec<MalformedGeometry>,
 }
 
@@ -374,6 +375,7 @@ enum Bore {
 struct Walls<'c> {
     cylinders: &'c [Affine],
     full: &'c [Affine],
+    outward: &'c [Affine],
 }
 
 fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
@@ -381,6 +383,9 @@ fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
     let span = span(a, b);
     let from = counterbore_depth(a);
     let to = span - counterbore_depth(b);
+    if !drawn_runs(a, walls.outward, a.end.bore_radius * scale, (from, to)).is_empty() {
+        return Bore::Undrawn;
+    }
     let bores = drawn_runs(a, walls.cylinders, a.end.bore_radius * scale, (from, to));
     if let [(low, high)] = bores.as_slice() {
         if *low <= from + COAXIAL_LDU && *high >= to - COAXIAL_LDU {
@@ -727,13 +732,18 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|end| kept(unplaceable(&end.placement.m)))
             .cloned()
             .collect();
+        let inward_wall = |cylinder: &Affine| !found.outward_cylinders.contains(cylinder);
         let cylinders: Vec<Affine> = found
             .cylinders
             .iter()
-            .filter(|cylinder| kept(unplaceable(&cylinder.m)))
+            .filter(|cylinder| kept(unplaceable(&cylinder.m)) && inward_wall(cylinder))
             .copied()
             .collect();
-        let full = placeable(&found.full_cylinders);
+        let full: Vec<Affine> = placeable(&found.full_cylinders)
+            .into_iter()
+            .filter(inward_wall)
+            .collect();
+        let outward = placeable(&found.outward_cylinders);
         for (finding, _) in open_cells(&found, &pieces) {
             kept(finding);
         }
@@ -741,6 +751,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         let walls = Walls {
             cylinders: &cylinders,
             full: &full,
+            outward: &outward,
         };
         raw.extend(paired(&ends, walls, &pieces, &mut issues));
         let connectors = raw
@@ -761,11 +772,20 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|end| unplaceable(&end.placement.m).is_none())
             .cloned()
             .collect();
-        let cylinders = placeable(&found.cylinders);
-        let full = placeable(&found.full_cylinders);
+        let inward_wall = |cylinder: &Affine| !found.outward_cylinders.contains(cylinder);
+        let cylinders: Vec<Affine> = placeable(&found.cylinders)
+            .into_iter()
+            .filter(inward_wall)
+            .collect();
+        let full: Vec<Affine> = placeable(&found.full_cylinders)
+            .into_iter()
+            .filter(inward_wall)
+            .collect();
+        let outward = placeable(&found.outward_cylinders);
         let walls = Walls {
             cylinders: &cylinders,
             full: &full,
+            outward: &outward,
         };
         let mouth_only = |end: &PlacedEnd| Stop {
             sections: Vec::new(),
@@ -826,13 +846,38 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;
+                let mut certified = false;
+                let mut clockwise = false;
+                let mut invert_next = false;
                 for line in parsed.lines {
+                    match line {
+                        Line::Certify(winding) => {
+                            certified = true;
+                            clockwise = winding == ldraw::Winding::Cw;
+                            continue;
+                        }
+                        Line::NoCertify => {
+                            certified = false;
+                            continue;
+                        }
+                        Line::SetWinding(winding) => {
+                            clockwise = winding == ldraw::Winding::Cw;
+                            continue;
+                        }
+                        Line::InvertNext => {
+                            invert_next = true;
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let Line::Subfile {
                         matrix, reference, ..
                     } = line
                     else {
                         continue;
                     };
+                    let flipped = clockwise ^ (matrix.determinant() < 0.0) ^ invert_next;
+                    invert_next = false;
                     let ordinal = next_ordinal;
                     next_ordinal += 1;
                     if non_finite(&matrix.m) {
@@ -856,6 +901,9 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         out.cylinders.push(matrix);
                         if is_full_cylinder_primitive(&child) {
                             out.full_cylinders.push(matrix);
+                        }
+                        if certified && !flipped && is_full_cylinder_primitive(&child) {
+                            out.outward_cylinders.push(matrix);
                         }
                         continue;
                     }
@@ -886,6 +934,15 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         .extend(inner.cylinders.iter().map(|c| matrix.then(c)));
                     out.full_cylinders
                         .extend(inner.full_cylinders.iter().map(|c| matrix.then(c)));
+                    if certified {
+                        out.outward_cylinders.extend(
+                            inner
+                                .cylinders
+                                .iter()
+                                .filter(|c| inner.outward_cylinders.contains(c) != flipped)
+                                .map(|c| matrix.then(c)),
+                        );
+                    }
                     for found in &inner.malformed {
                         record(&mut out.malformed, &found.file, found.malformation);
                     }
