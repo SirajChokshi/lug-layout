@@ -8,6 +8,7 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
+  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
@@ -26,6 +27,14 @@ import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
+import { useRoster } from "./builders.tsx";
+import {
+  MemberOverview,
+  MemberSwatch,
+  memberColor,
+  memberName,
+  openMemberSheets,
+} from "./member-sheets.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
@@ -34,6 +43,7 @@ interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly source: IBomSource;
+  readonly roster: IContributorRoster;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
@@ -176,12 +186,17 @@ function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): str
   return notes.length === 0 ? inFile : `${inFile} · ${notes.join(" · ")}`;
 }
 
+type PanelScope = Exclude<BomScope["kind"], "builder"> | "builders";
+
 function scopeOf(
-  kind: BomScope["kind"],
+  kind: PanelScope,
   draft: RegionDraft,
   planId: string | null,
+  builder: number | null | undefined,
 ): BomScope | string {
   switch (kind) {
+    case "builders":
+      return builder === undefined ? { kind: "world" } : { kind: "builder", builder };
     case "world":
       return { kind: "world" };
     case "selection":
@@ -200,12 +215,15 @@ function scopeOf(
 }
 
 function scopeKeyOf(
-  kind: BomScope["kind"],
+  kind: PanelScope,
   draft: RegionDraft,
   plan: PlanRegion | null,
   selectionLabel: string | null,
+  builder: number | null | undefined,
 ): string {
   switch (kind) {
+    case "builders":
+      return builder === undefined ? "builders" : `builder:${builder ?? "unowned"}`;
     case "world":
       return kind;
     case "selection":
@@ -364,6 +382,7 @@ export function BomPanel({
   service,
   ownedParts,
   source,
+  roster,
   region,
   selectionLabel,
   plans,
@@ -372,14 +391,34 @@ export function BomPanel({
 }: BomPanelProps) {
   const plan = useActivePlan(plans);
   const offersRegion = region !== undefined;
-  const [chosenKind, setScopeKind] = useState<BomScope["kind"]>(region ? "region" : "world");
-  const scopeKind = chosenKind === "plan" && !plan ? "world" : chosenKind;
+  const builders = useRoster(roster);
+  const offersBuilders = builders.length > 0;
+  const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
+  const scopeKind =
+    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+      ? "world"
+      : chosenKind;
+  const world = source.bomWorld();
+  const [chosenBuilder, setChosenBuilder] = useState<{
+    readonly world: number;
+    readonly builder: number | null;
+  } | null>(null);
+  const builder = chosenBuilder?.world === world ? chosenBuilder.builder : undefined;
+  const setBuilder = (next: number | null | undefined): void =>
+    setChosenBuilder(next === undefined ? null : { world, builder: next });
+  const byBuilder = scopeKind === "builders";
+  const overview = byBuilder && builder === undefined;
+  const member = byBuilder && builder !== undefined ? memberName(builders, builder) : null;
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
-  const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel);
-  const key = `${scopeKey} ${source.bomRevision()} ${scopeKind === "plan" ? planVersion : 0}`;
+  const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
+  const revision = `${source.bomRevision()} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
+  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
   const planId = plan?.id ?? null;
-  const scope = useMemo(() => scopeOf(scopeKind, draft, planId), [scopeKind, draft, planId]);
+  const scope = useMemo(
+    () => scopeOf(scopeKind, draft, planId, builder),
+    [scopeKind, draft, planId, builder],
+  );
   const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
@@ -391,6 +430,7 @@ export function BomPanel({
       aria-busy={updating}
       data-parts-list={updating ? "updating" : "current"}
       data-scope={scopeKey}
+      data-members={overview ? "overview" : "none"}
     >
       <details
         className="bom-fold"
@@ -403,7 +443,9 @@ export function BomPanel({
         <summary>
           <h2>Parts list</h2>
           <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
-            {glanceText(bom, error, updating)}
+            {overview
+              ? counted(builders.length, "builder", "builders")
+              : glanceText(bom, error, updating)}
           </span>
         </summary>
         <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
@@ -453,7 +495,66 @@ export function BomPanel({
               Plan ({plan.name})
             </label>
           )}
+          {offersBuilders && (
+            <label>
+              <input
+                type="radio"
+                name="bom-scope"
+                value="builders"
+                checked={byBuilder}
+                onChange={() => {
+                  setBuilder(undefined);
+                  setScopeKind("builders");
+                }}
+              />
+              By builder
+            </label>
+          )}
         </div>
+        {overview && (
+          <MemberOverview
+            service={service}
+            source={source}
+            builders={builders}
+            revision={revision}
+            onOpen={setBuilder}
+          />
+        )}
+        {byBuilder && builder !== undefined && member !== null && (
+          <div className="member-head">
+            <button type="button" onClick={() => setBuilder(undefined)}>
+              All builders
+            </button>
+            <MemberSwatch color={memberColor(builders, builder)} />
+            <strong className="member-name">{member}</strong>
+            {bom && (
+              <button
+                type="button"
+                onClick={() =>
+                  openMemberSheets([{ member, color: memberColor(builders, builder), bom }])
+                }
+              >
+                Open member sheet
+              </button>
+            )}
+          </div>
+        )}
+        {byBuilder && builder === null && (
+          <p className="bom-note">
+            Laid track and trains have no owner yet, so they are listed here with every model nobody
+            owns.
+          </p>
+        )}
+        {member !== null && bom && bom.brought.length > 0 && (
+          <ul className="member-named" aria-label="Named models">
+            {bom.brought.map((model) => (
+              <li key={`${model.name}\u0000${model.model}`}>
+                {integer.format(model.quantity)}× {model.name}{" "}
+                <span className="bom-meta">{model.model}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {scopeKind === "region" && (
           <div className="bom-region">
             {REGION_FIELDS.map((field) => (
@@ -507,7 +608,17 @@ export function BomPanel({
         {bom && (
           <>
             {bom.tables && <BomTables needs={bom.tables} />}
-            <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
+            <PartsListDownloads
+              title={
+                member === null
+                  ? "Whole list"
+                  : builder === null
+                    ? "Unowned list"
+                    : `${member}'s list`
+              }
+              files={bom.files}
+              stem={bom.name}
+            />
             {bom.rebrickable.custom.length > 0 && (
               <details data-kind="customParts" open>
                 <summary>
@@ -596,7 +707,9 @@ export function BomPanel({
             )}
           </>
         )}
-        <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+        {!byBuilder && (
+          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+        )}
       </details>
     </section>
   );

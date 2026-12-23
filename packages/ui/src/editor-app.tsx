@@ -761,6 +761,7 @@ function EditorShell({
               service={bomService}
               ownedParts={ownedParts}
               source={editor}
+              roster={roster}
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}
