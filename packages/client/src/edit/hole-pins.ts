@@ -38,6 +38,9 @@ const VECTOR_INTS = 3;
 const POOL_SLICE_MS = 8;
 const RANK_WORDS = 4;
 const ABSENT_PROPOSALS = -1;
+const GROUP_HELD = 0xffffffff;
+const GROUP_MEMBERS_TOP = GROUP_HELD - 2;
+const GROUP_MEMBERS = 1 << 16;
 
 export interface PinPart {
   readonly part: string;
@@ -80,7 +83,14 @@ const PENDING: PinRef = { kind: "pending" };
 const REFUSED: PinRef = { kind: "refused" };
 const NO_PAIRS: ReadonlyArray<HolePair> = [];
 
+export interface CarriedModel {
+  readonly model: ModelConnectors;
+  readonly pose: LatticePose;
+}
+
 export interface IHolePins {
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
+  uncarry(): void;
   start(): Promise<boolean>;
   tip(model: ModelConnectors, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
@@ -131,11 +141,21 @@ function byId(a: PinChoice, b: PinChoice): number {
   return a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0;
 }
 
+function heldSide(placement: number, held: number): boolean {
+  return (
+    placement === held ||
+    (held === GROUP_HELD &&
+      placement <= GROUP_MEMBERS_TOP &&
+      placement > GROUP_MEMBERS_TOP - GROUP_MEMBERS)
+  );
+}
+
 function joinedHeld(joins: Joins, held: number): number | null {
   const [first, second] = joins;
-  if (first[0] === held) return second[0];
-  if (second[0] === held) return first[0];
-  return null;
+  const firstHeld = heldSide(first[0], held);
+  const secondHeld = heldSide(second[0], held);
+  if (firstHeld === secondHeld) return null;
+  return firstHeld ? second[0] : first[0];
 }
 
 type Joins = readonly [KernelJoin, KernelJoin];
@@ -227,6 +247,21 @@ export class HolePins implements IHolePins {
     return (this.loadingModule || this.measuringPool) && hasTechnicHole(technic);
   }
 
+  private carried: {
+    readonly anchor: CarriedModel;
+    readonly members: ReadonlyArray<CarriedModel>;
+  } | null = null;
+
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void {
+    const known = this.carried;
+    if (known?.anchor === anchor && known.members === members) return;
+    this.carried = { anchor, members };
+  }
+
+  uncarry(): void {
+    this.carried = null;
+  }
+
   tip(model: ModelConnectors, onto: number, at: Float64Array): number | null {
     if (!this.open) return null;
     const memo = this.tipMemo;
@@ -274,15 +309,33 @@ export class HolePins implements IHolePins {
 
   pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair> {
     if (!this.open) return NO_PAIRS;
+    const carried = this.carried;
+    const grouped = carried !== null && carried.anchor.model === model;
+    const held = grouped ? GROUP_HELD : HELD_PLACEMENT;
     const words = this.link.request();
     words.push(this.link.modelId(model));
     words.pose(pose);
+    if (grouped) {
+      const members = carried.members;
+      const count = Math.min(members.length, GROUP_MEMBERS);
+      words.push(count);
+      words.push(this.link.modelId(carried.anchor.model));
+      words.pose(carried.anchor.pose);
+      for (let k = 0; k < count; k++) {
+        const member = members[k];
+        if (!member) continue;
+        words.push(this.link.modelId(member.model));
+        words.pose(member.pose);
+      }
+    } else {
+      words.push(-1);
+    }
     const answer = this.link.ask(LAYOUT_ASK.holeProposals);
     const completions = answer.next();
     if (completions === ABSENT_PROPOSALS) return NO_PAIRS;
     const pairs = new Map<string, MutablePair>();
     const pairOf = (joins: Joins): MutablePair | null => {
-      const partner = joinedHeld(joins, HELD_PLACEMENT);
+      const partner = joinedHeld(joins, held);
       if (partner === null) return null;
       const found = pairs.get(pairKey(joins)) ?? { partner, joins, choices: [] };
       pairs.set(pairKey(joins), found);

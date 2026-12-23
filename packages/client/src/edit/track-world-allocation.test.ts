@@ -38,8 +38,8 @@ async function withdrawingWorld(laid: number) {
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
-  await container.get(PLACEABLE_CATALOG).start(bundle);
   await installTestLayoutKernel(container);
+  await container.get(PLACEABLE_CATALOG).start(bundle);
   const laidTrack = container.get(LAID_TRACK);
   const world = container.get(TRACK_WORLD);
   world.start(bundle, NO_PLACED);

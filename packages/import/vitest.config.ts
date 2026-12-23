@@ -1,3 +1,3 @@
-import { nodePreset } from "@brr/config/vitest-preset";
+import { checkedNodePreset } from "@brr/config/vitest-preset";
 
-export default nodePreset;
+export default checkedNodePreset;

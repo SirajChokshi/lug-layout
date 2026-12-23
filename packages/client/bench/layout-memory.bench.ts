@@ -23,7 +23,6 @@ import {
   type PartPalette,
   type PlanOverlay,
   type RebaseEvent,
-  type TrackEndMarker,
   type WorldBox,
 } from "@brr/render";
 import type { PartAsset, PartMesh, StudPrimitiveAsset } from "@brr/catalog";
@@ -334,8 +333,8 @@ class WindowlessBackend implements ISceneBackend {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    this.scene.setTrackEnds(markers);
+  setTrackEnds(...args: Parameters<ISceneBackend["setTrackEnds"]>): void {
+    this.scene.setTrackEnds(...args);
   }
   setShadows(): void {}
   setGround(ground: GroundSettings | null): void {

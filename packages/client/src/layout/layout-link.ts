@@ -37,6 +37,8 @@ import {
   type ShapeDefinitions,
   type SnapShapes,
   type TableColumns,
+  type BuiltRoadSurface,
+  type RoadParts,
 } from "@brr/domain";
 import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
@@ -1640,6 +1642,45 @@ export class LayoutLink {
     this.changeWorld(words, words.length);
     words[0] = ++this.epoch;
     this.changeWorld(words, words.length);
+  }
+
+  roadsParts(parts: RoadParts): BuiltRoadSurface {
+    const words = this.request();
+    words.push(parts.minX);
+    words.push(parts.minZ);
+    words.push(parts.columns);
+    words.push(parts.rows);
+    words.push(parts.floats.length);
+    for (let k = 0; k < parts.floats.length; k++) words.push(parts.floats[k] ?? 0);
+    words.push(parts.words.length);
+    for (let k = 0; k < parts.words.length; k++) words.push(parts.words[k] ?? 0);
+    const answer = this.ask(LAYOUT_ASK.roadsParts);
+    const skippedRoadParts = answer.next();
+    if (answer.next() === 0) return { road: null, skippedRoadParts };
+    const cells = parts.columns * parts.rows;
+    const topSixteenths = new Int32Array(cells);
+    const studSixteenths = new Int32Array(cells);
+    const road = new Uint8Array(cells);
+    const occupied = new Uint8Array(cells);
+    for (let c = 0; c < cells; c++) {
+      topSixteenths[c] = answer.next();
+      studSixteenths[c] = answer.next();
+      road[c] = answer.next();
+      occupied[c] = answer.next();
+    }
+    return {
+      road: {
+        minX: parts.minX,
+        minZ: parts.minZ,
+        columns: parts.columns,
+        rows: parts.rows,
+        topSixteenths,
+        studSixteenths,
+        road,
+        occupied,
+      },
+      skippedRoadParts,
+    };
   }
 
   openPins(tables: ReadonlyArray<TableColumns>): Promise<ReadonlyArray<number | null>> {

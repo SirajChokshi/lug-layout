@@ -360,6 +360,14 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export async function openMinimap(page: Page): Promise<void> {
+  const minimap = page.locator(".minimap");
+  if ((await minimap.getAttribute("open")) === null) {
+    await minimap.locator(":scope > summary").click();
+  }
+  await expect(minimap).toHaveAttribute("open", "");
+}
+
 export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
 
 export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {

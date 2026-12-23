@@ -32,8 +32,11 @@ import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import { withTopsMirror } from "../edit/track-drawing.ts";
 import type { ILaidTrack } from "./layout-track-network.ts";
 import {
+  ENGINE_MODULE_SOURCES,
   LAID_TRACK,
   LAYOUT_CLOSURES,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
   LAYOUT_LINK,
   LAYOUT_MODULE,
   PLACEMENT_SEARCH,
@@ -66,6 +69,13 @@ export interface LoopbackLayout {
   readonly start: () => RpcPort;
   readonly drive: ILayoutDrive;
   readonly session: () => LayoutSession | null;
+}
+
+let sharedTestKernel: Promise<LayoutKernel> | null = null;
+
+export function sharedLayoutKernelForTests(): Promise<LayoutKernel> {
+  sharedTestKernel ??= layoutKernelForTests();
+  return sharedTestKernel;
 }
 
 const sessions = new WeakMap<RpcPort, () => LayoutSession | null>();
@@ -146,6 +156,18 @@ export async function layoutConfig(): Promise<{
   };
 }
 
+const testLayoutBytes = await layoutModuleBytes();
+
+export function bindTestLayoutLoader(container: Container): void {
+  const loopback = loopbackLayout();
+  container.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
+  container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
+  container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
+    layout: { bytes: testLayoutBytes },
+    compiler: null,
+  });
+}
+
 export async function installTestLayoutKernel(container: Container): Promise<void> {
   const status = await container.get(LAYOUT_MODULE).install();
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
@@ -223,3 +245,5 @@ export function sessionBody(container: Container, item: string, facts: BodyFacts
   link["flushFacts"](link["loaded"]());
   return sessionOf(container)["body"](link.bodyId(body));
 }
+
+export const testRoads: LayoutKernel = await sharedLayoutKernelForTests();

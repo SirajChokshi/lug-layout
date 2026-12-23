@@ -1,3 +1,4 @@
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   PROBE_RAYS,
@@ -81,6 +82,7 @@ async function realSolids(): Promise<{ solids: IPartSolids; parts: ReadonlyArray
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  bindTestLayoutLoader(container);
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(bundle);

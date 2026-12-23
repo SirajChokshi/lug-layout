@@ -387,6 +387,7 @@ export {
   FACT_STRIDE,
   FACT_UNMAPPED_BRICKLINK,
   FACT_UNMAPPED_REBRICKABLE,
+  FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   NO_OVERLAP_PARTNER,
   clearFacts,
@@ -724,6 +725,8 @@ export {
   type KernelLaidPiece,
   type KernelPose,
   type RoadPlacedBox,
+  type RoadParts,
+  type BuiltRoadSurface,
   type ConnectorKernel,
   LAID_TRACK_OWNER,
 } from "./layout-kernel.ts";

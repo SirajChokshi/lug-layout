@@ -30,7 +30,7 @@ import { bakedVisible, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
 import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
-import { roadCells } from "./road-surface.ts";
+import { roadSurfaceOf, type RoadSurfaces } from "../layout/road-index.ts";
 
 type PlaceableKind = "baseplate" | "road-plate" | "model";
 
@@ -84,7 +84,7 @@ export interface Placeable {
   readonly farModel: number | null;
   readonly credit: ModelCredit | null;
   readonly road: RoadSurface | null;
-  readonly flatTopSixteenths: number | null;
+  readonly skippedRoadParts: number;
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
   readonly restTie: RestTie | null;
@@ -643,20 +643,18 @@ function shiftTranslations(out: Float32Array | Float64Array, count: number, shif
   }
 }
 
-function shifted(matrices: Float32Array, count: number, shift: Vec3): Float32Array {
-  const out = Float32Array.from(matrices);
-  shiftTranslations(out, count, shift);
-  return out;
-}
-
-function shiftedTransforms(matrices: Float64Array, count: number, shift: Vec3): Float64Array {
-  const out = Float64Array.from(matrices);
+function shifted<T extends Float32Array | Float64Array>(
+  matrices: T,
+  count: number,
+  shift: Vec3,
+): T {
+  const out = matrices.slice() as T;
   shiftTranslations(out, count, shift);
   return out;
 }
 
 function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelInstances {
-  return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
+  return { ...submodels, matrices: shifted(submodels.matrices, submodels.count, shift) };
 }
 
 function restPlaneSixteenths(dipLdu: number, ldu: number): number {
@@ -708,6 +706,7 @@ function shiftedBox(min: Vec3, max: Vec3, shift: Vec3): LocalBox {
 }
 
 export function modelPlaceable(
+  roads: RoadSurfaces,
   id: string,
   name: string,
   label: string,
@@ -748,7 +747,7 @@ export function modelPlaceable(
   const partTransforms: PartInstances = {
     count: model.instanceCount,
     partIndex: model.partIndex,
-    matrices: shiftedTransforms(model.partTransforms, model.instanceCount, shift),
+    matrices: shifted(model.partTransforms, model.instanceCount, shift),
     submodels: shiftedSubmodels(model.submodels, shift),
   };
   const offeredStuds =
@@ -756,8 +755,8 @@ export function modelPlaceable(
       ? noStudsOffered(studs.count)
       : studLattice(partTransforms, parts, cover, studs.count);
   const placedCells = modelCells(cells, shift, name);
-  const { road, flatTopSixteenths } = roadCells(partTransforms, partBoxes, placedCells, parts);
   return {
+    ...roadSurfaceOf(roads, partTransforms, partBoxes, placedCells, parts),
     id,
     label,
     group: id,
@@ -778,8 +777,6 @@ export function modelPlaceable(
     seatOffset: [lattice.seatOffset[0], 0, lattice.seatOffset[1]],
     farModel,
     credit,
-    road,
-    flatTopSixteenths,
     slabBoxes: belowRestPlane(local, partBoxes, rest.dipLdu),
     glyph: model.glyph ?? null,
     restTie: rest.tie,
@@ -824,6 +821,7 @@ function restPlaneY(lowestY: number, studLayerY: number | null, tableDepthLdu: n
 }
 
 export function partPlaceable(
+  roads: RoadSurfaces,
   part: PartShapeAsset,
   partIndex: number,
   ldrawColor: number,
@@ -848,17 +846,17 @@ export function partPlaceable(
   const partTransforms: PartInstances = {
     count: 1,
     partIndex: local.partIndex,
-    matrices: shiftedTransforms(IDENTITY_TRANSFORM, 1, shift),
+    matrices: shifted(IDENTITY_TRANSFORM, 1, shift),
   };
   const offeredStuds = studLattice(partTransforms, parts, undefined, studs.count);
   const placedCells = partCells(part, shift);
-  const { road, flatTopSixteenths } = roadCells(partTransforms, partBoxes, placedCells, parts);
+  const built = roadSurfaceOf(roads, partTransforms, partBoxes, placedCells, parts);
   return {
     id: partItemId(part.id, ldrawColor),
     label: `${partTitle(part.id, part.title)}, ${colorName}`,
     group: part.id,
     groupLabel: partTitle(part.id, part.title),
-    kind: road ? "road-plate" : "baseplate",
+    kind: built.road ? "road-plate" : "baseplate",
     worldColor: ldrawColor,
     parts: local,
     partTransforms,
@@ -874,8 +872,7 @@ export function partPlaceable(
     seatOffset: NO_SEAT_OFFSET_3D,
     farModel: null,
     credit: null,
-    road,
-    flatTopSixteenths,
+    ...built,
     slabBoxes: belowRestPlane(local, partBoxes, NO_DIP_LDU),
     glyph: part.glyph ?? null,
     restTie: null,

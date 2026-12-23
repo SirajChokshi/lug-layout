@@ -13,6 +13,8 @@ import {
   commandEnabled,
   commandForKey,
   commandSpec,
+  drivesHeldPart,
+  holdsPart,
   isPlayCommand,
   isShellCommand,
   isShowcaseCommand,
@@ -20,6 +22,7 @@ import {
   reportBlockedCommand,
   runEditorAction,
   runPlayAction,
+  showKeyboardCursor,
   type CommandId,
   type CommandMatch,
   type CommandSpec,
@@ -45,7 +48,7 @@ export interface KeyPress extends KeyInput {
   readonly focus: KeyFocus;
 }
 
-export type KeyRoute = "editor" | "native" | "native-then-layout";
+export type KeyRoute = "editor" | "editor-layout" | "native" | "native-then-layout";
 
 export interface PointerInput {
   readonly pointerId: number;
@@ -91,6 +94,7 @@ export interface InputShell {
   savePicture(scale: PictureScale): void;
   overlayOpen(): boolean;
   closeOverlay(): void;
+  focusLayout(focused?: () => void): void;
 }
 
 export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
@@ -114,6 +118,8 @@ export interface IInputController {
   doubleClick(pointer: PointerInput): void;
   run(id: RunnableCommandId, eventTimeMs: number): void;
   pickPlacement(key: PlacementKey): void;
+  noteKeyboardActivation(): void;
+  forgetKeyboardActivation(): void;
 }
 
 const SPACE = " ";
@@ -169,6 +175,8 @@ export class InputController implements IInputController {
   private shell: InputShell | null = null;
   private drag: Drag | null = null;
   private altDown = false;
+  private keyboardPick = false;
+  private holdSerial = -1;
   private lastNdcX = 0;
   private lastNdcY = 0;
   private readonly surface = new Float64Array(3);
@@ -184,6 +192,9 @@ export class InputController implements IInputController {
     @inject(SHOWCASE) private readonly showcase: IShowcase,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
+    this.holdSerial = editor.snapshot().holdSerial;
+    editor.followKeyboardPicks(() => this.keyboardPick);
+    editor.subscribe(() => this.heldChanged());
     const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.moveFingers(move),
       orbitRequest: (request) => this.camera.orbitRequest(request),
@@ -261,6 +272,31 @@ export class InputController implements IInputController {
     return commandEnabled(id, this.editor.snapshot(), this.play.snapshot(), this.viewing());
   }
 
+  noteKeyboardActivation(): void {
+    this.keyboardPick = true;
+  }
+
+  forgetKeyboardActivation(): void {
+    this.keyboardPick = false;
+  }
+
+  private heldChanged(): void {
+    const snapshot = this.editor.snapshot();
+    if (snapshot.holdSerial === this.holdSerial) return;
+    this.holdSerial = snapshot.holdSerial;
+    if (!snapshot.holdFromKeyboard) return;
+    if (holdsPart(snapshot)) {
+      this.keyboardPick = false;
+      showKeyboardCursor(this.editor, this.camera);
+      this.shell?.focusLayout(() => {
+        if (holdsPart(this.editor.snapshot())) showKeyboardCursor(this.editor, this.camera);
+      });
+    } else if (snapshot.mode === "track") {
+      this.keyboardPick = false;
+      this.shell?.focusLayout();
+    }
+  }
+
   keyDown(press: KeyPress): KeyRoute {
     if (press.composing) return "native";
     const { focus, key } = press;
@@ -296,6 +332,14 @@ export class InputController implements IInputController {
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
     this.runMatch(match, press.timeStampMs);
+    if (
+      drivesHeldPart(match.id) &&
+      focus.kind === "control" &&
+      !focus.inDialog &&
+      (holdsPart(this.editor.snapshot()) || this.editor.snapshot().mode === "track")
+    ) {
+      return "editor-layout";
+    }
     return "editor";
   }
 
@@ -373,7 +417,9 @@ export class InputController implements IInputController {
 
   private runMatchNow(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "pick-slot") {
+      this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;
       this.hotbar.pick(match.slot);
+      this.keyboardPick = false;
       return;
     }
     if (isShellCommand(match.id)) {

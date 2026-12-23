@@ -176,6 +176,10 @@ class DirectoryStarterFiles implements IStarterFiles {
   async read(path: string): Promise<Uint8Array> {
     return new Uint8Array(await readFile(new URL(path, startersRoot)));
   }
+
+  url(path: string): string | null {
+    return this.files.includes(path) ? new URL(path, startersRoot).href : null;
+  }
 }
 
 class AimedBackend implements ISceneBackend {

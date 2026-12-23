@@ -78,6 +78,7 @@ export const LAYOUT_ASK = {
   holeTip: 35,
   seam: 36,
   roadStreetSides: 37,
+  roadsParts: 38,
 } as const;
 
 export const CONNECTOR_KIND_NAMES = ["track.end"] as const;

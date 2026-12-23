@@ -21,11 +21,16 @@ import { StalePlacements } from "./stale-placements.ts";
 const VECTOR_INTS = 3;
 const SMALL_INTEGER_LIMIT = 2 ** 30;
 export const HELD_PLACEMENT = SMALL_INTEGER_LIMIT - 1;
+export const GROUP_HELD = 0xffffffff;
+const GROUP_FRAME = GROUP_HELD - 1;
+const GROUP_MEMBERS_TOP = GROUP_HELD - 2;
+const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
 const CORNERS = 8;
 const BOX_ENDS = 2;
 const AXIS_FREE = COMPILER_WIRE.free.axis;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const ORIGIN_BOX: LocalBox = { min: [0, 0, 0], max: [0, 0, 0] };
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 
 export interface IHoleWorld {
@@ -44,6 +49,11 @@ export interface IHoleWorld {
 }
 
 interface Placed {
+  readonly model: FaceColumns;
+  readonly pose: LatticePose;
+}
+
+export interface CarriedModel {
   readonly model: FaceColumns;
   readonly pose: LatticePose;
 }
@@ -153,6 +163,11 @@ export class KernelHoleWorld implements IHoleWorld {
   private readonly near = emptyRegion();
   private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
   private readonly pinsHeld = { placement: HELD_PLACEMENT, part: 0, near: this.near };
+  private group: {
+    readonly anchor: CarriedModel;
+    readonly members: ReadonlyArray<CarriedModel>;
+    staged: boolean;
+  } | null = null;
 
   private shapes: KernelShapes | null = null;
 
@@ -185,8 +200,44 @@ export class KernelHoleWorld implements IHoleWorld {
   }
 
   clear(): void {
+    this.uncarry();
     for (const placement of this.placed.keys()) this.markStale(placement);
     this.placed.clear();
+  }
+
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void {
+    this.uncarry();
+    this.group = { anchor, members: members.slice(0, GROUP_MEMBERS), staged: false };
+  }
+
+  uncarry(): void {
+    const group = this.group;
+    if (group?.staged) {
+      this.kernel.unplacePart(GROUP_FRAME);
+      for (let index = 0; index < group.members.length; index++) {
+        this.kernel.unplacePart(GROUP_MEMBERS_TOP - index);
+      }
+    }
+    this.group = null;
+  }
+
+  carried(model: FaceColumns): boolean {
+    const group = this.group;
+    if (group === null || group.anchor.model !== model) return false;
+    if (group.staged) return true;
+    const anchor = this.keyOf(group.anchor.model);
+    if (anchor === null) return false;
+    const keys = group.members.map(({ model: member }) => this.keyOf(member));
+    if (keys.some((key) => key === null)) return false;
+    group.staged = true;
+    this.kernel.placePart(GROUP_FRAME, anchor, group.anchor.pose);
+    group.members.forEach(({ pose }, index) => {
+      const key = keys[index];
+      if (key !== null && key !== undefined) {
+        this.kernel.placePart(GROUP_MEMBERS_TOP - index, key, pose);
+      }
+    });
+    return true;
   }
 
   withhold(placements: ReadonlySet<number>): void {
@@ -214,23 +265,28 @@ export class KernelHoleWorld implements IHoleWorld {
   }
 
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number {
-    const box = this.boxOf(model);
+    const box = this.heldBox(model);
     if (!this.active || box === null) return 0;
-    const near = this.nearAround(box, pose);
+    const grouped = this.carried(model);
+    const near = this.nearAround(box, pose, grouped);
     this.flush(near);
     const part = this.keyOf(model);
     if (part === null) return 0;
-    const count = this.kernel.countHeld(this.heldQuery(moving ?? HELD_PLACEMENT, part, pose), near);
+    const count = this.kernel.countHeld(
+      this.heldQuery(grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT), part, pose),
+      near,
+    );
     return count === "unknown-part" ? 0 : count;
   }
 
   heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null {
-    const box = this.boxOf(model);
+    const box = this.heldBox(model);
     if (!this.active || box === null) return null;
-    this.flush(this.nearAround(box, pose));
+    const grouped = this.carried(model);
+    this.flush(this.nearAround(box, pose, grouped));
     const part = this.keyOf(model);
     if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.placement = grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT);
     this.pinsHeld.part = part;
     return this.pinsHeld;
   }
@@ -240,28 +296,28 @@ export class KernelHoleWorld implements IHoleWorld {
     window: SnapWindow,
     moving: number | null,
   ): KernelHeldPins | null {
-    const box = this.boxOf(model);
+    const box = this.heldBox(model);
     if (!this.active || box === null) return null;
+    const grouped = this.carried(model);
     const near = this.near;
     clearRegion(near);
     const reach = window.cells * STUD_LDU;
+    const across = this.across;
     for (let turn = 0; turn < window.turns; turn++) {
       const rot = (window.rot + turn) % TURNS;
       for (let corner = 0; corner < CORNERS; corner++) {
-        widenAround(
-          near,
-          box,
-          window.x + (corner & 1 ? reach : -reach),
-          window.z + (corner & 2 ? reach : -reach),
-          window.yPlates + (corner & 4 ? window.plates : -window.plates),
-          rot,
-        );
+        across.x = window.x + (corner & 1 ? reach : -reach);
+        across.z = window.z + (corner & 2 ? reach : -reach);
+        across.yPlates = window.yPlates + (corner & 4 ? window.plates : -window.plates);
+        across.rot = rot;
+        widenAround(near, box, across.x, across.z, across.yPlates, rot);
+        if (grouped) this.widenForGroup(near, across);
       }
     }
     this.flush(near);
     const part = this.keyOf(model);
     if (part === null) return null;
-    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.placement = grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT);
     this.pinsHeld.part = part;
     return this.pinsHeld;
   }
@@ -294,21 +350,55 @@ export class KernelHoleWorld implements IHoleWorld {
   }
 
   proposals(model: FaceColumns, pose: LatticePose): KernelProposals | null {
-    const box = this.boxOf(model);
+    const box = this.heldBox(model);
     if (!this.active || box === null) return null;
-    const near = this.nearAround(box, pose);
+    const grouped = this.carried(model);
+    const near = this.nearAround(box, pose, grouped);
     this.flush(near);
     const part = this.keyOf(model);
     if (part === null) return null;
-    const proposals = this.kernel.proposeHeld(this.heldQuery(HELD_PLACEMENT, part, pose), near);
+    const proposals = this.kernel.proposeHeld(
+      this.heldQuery(grouped ? GROUP_HELD : HELD_PLACEMENT, part, pose),
+      near,
+    );
     return proposals === "unknown-part" ? null : proposals;
   }
 
-  private nearAround(box: LocalBox, pose: LatticePose): KernelRegion {
+  private readonly across = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
+  private heldBox(model: FaceColumns): LocalBox | null {
+    const box = this.boxOf(model);
+    if (box !== null || !this.carried(model)) return box;
+    return ORIGIN_BOX;
+  }
+
+  private nearAround(box: LocalBox, pose: LatticePose, grouped: boolean): KernelRegion {
     const near = this.near;
     clearRegion(near);
     widenAround(near, box, pose.x, pose.z, pose.yPlates, pose.rot);
+    if (grouped) this.widenForGroup(near, pose);
     return near;
+  }
+
+  private widenForGroup(near: WidenedRegion, pose: LatticePose): void {
+    const group = this.group;
+    if (!group) return;
+    const back = ((TURNS - group.anchor.pose.rot) % TURNS) as Rot90;
+    const turn = ((pose.rot + back) % TURNS) as Rot90;
+    for (const { model, pose: member } of group.members) {
+      const box = this.boxOf(model);
+      if (!box) continue;
+      const dx = member.x - group.anchor.pose.x;
+      const dz = member.z - group.anchor.pose.z;
+      widenAround(
+        near,
+        box,
+        pose.x + rot90Cos(turn) * dx + rot90Sin(turn) * dz,
+        pose.z - rot90Sin(turn) * dx + rot90Cos(turn) * dz,
+        pose.yPlates + member.yPlates - group.anchor.pose.yPlates,
+        (member.rot + turn) % TURNS,
+      );
+    }
   }
 
   private heldQuery(placement: number, part: number, pose: LatticePose): HeldQuery {

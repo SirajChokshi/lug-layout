@@ -1,3 +1,4 @@
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { ConnectionSolver, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
@@ -61,6 +62,7 @@ function usersFile(name: string, lines: ReadonlyArray<string>) {
 it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by side, takes on a 3811, allocating nothing in either generation on held moves once warm, in every measured window, with inlining off", async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
   const bundleRecords = { read: (partId: string) => loader.readPartConnectors("standard", partId) };

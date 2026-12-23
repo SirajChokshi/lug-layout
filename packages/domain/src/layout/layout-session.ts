@@ -822,7 +822,22 @@ export class LayoutSession {
       }
       case LAYOUT_ASK.holeProposals: {
         const model = this.model(cursor.next());
-        this.proposals(this.holes.proposals(model, cursor.pose(this.at)));
+        const pose = cursor.pose(freshPose());
+        const carried = cursor.next();
+        if (carried < 0) this.holes.uncarry();
+        else {
+          const anchor = { model: this.model(cursor.next()), pose: cursor.pose(freshPose()) };
+          const members = [];
+          for (let k = 0; k < carried; k++) {
+            members.push({
+              model: this.model(cursor.next()),
+              pose: cursor.pose(freshPose()),
+            });
+          }
+          this.holes.carry(anchor, members);
+        }
+        this.proposals(this.holes.proposals(model, pose));
+        this.holes.uncarry();
         return;
       }
       case LAYOUT_ASK.seam: {
@@ -985,6 +1000,37 @@ export class LayoutSession {
           words.push(snaps.metCells[k] ?? 0);
           words.push(snaps.joinedCells[k] ?? 0);
           words.push(snaps.joinedRoadCells[k] ?? 0);
+        }
+        return;
+      }
+      case LAYOUT_ASK.roadsParts: {
+        const minX = cursor.next();
+        const minZ = cursor.next();
+        const columns = cursor.next();
+        const rows = cursor.next();
+        const floats = new Float64Array(cursor.next());
+        for (let k = 0; k < floats.length; k++) floats[k] = cursor.next();
+        const partWords = new Uint32Array(cursor.next());
+        for (let k = 0; k < partWords.length; k++) partWords[k] = cursor.next();
+        const built = this.kernel.roadsParts({
+          minX,
+          minZ,
+          columns,
+          rows,
+          floats,
+          words: partWords,
+        });
+        words.push(built.skippedRoadParts);
+        const surface = built.road;
+        words.push(surface === null ? 0 : 1);
+        if (surface !== null) {
+          const cells = surface.columns * surface.rows;
+          for (let c = 0; c < cells; c++) {
+            words.push(surface.topSixteenths[c] ?? 0);
+            words.push(surface.studSixteenths[c] ?? 0);
+            words.push(surface.road[c] ?? 0);
+            words.push(surface.occupied[c] ?? 0);
+          }
         }
         return;
       }
