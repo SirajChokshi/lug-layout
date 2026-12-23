@@ -11,6 +11,7 @@ import {
   type BackendInfo,
   type BufferMemory,
   INSTANCE_MATRIX_FLOATS,
+  isCrossingRampPreviewChunk,
   type ChunkInstances,
   type ISceneBackend,
   type LookSettings,
@@ -984,7 +985,8 @@ function drawnPlacedParts(
 ): ReadonlyArray<string> {
   const laidTrack = new Set(shards.flatMap((shard) => shard.track.map((piece) => piece.ref)));
   const keys: string[] = [];
-  for (const chunk of backend.chunks.values()) {
+  for (const [key, chunk] of backend.chunks) {
+    if (isCrossingRampPreviewChunk(key)) continue;
     for (let i = 0; i < chunk.count; i++) {
       const partId = backend.partIds[chunk.partIndex[i] ?? 0] ?? "";
       if (!laidTrack.has(partId))
