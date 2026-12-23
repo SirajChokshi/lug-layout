@@ -58,6 +58,15 @@ export function useChromeSnapshot(editor: Pick<IEditor, "subscribe" | "snapshot"
   return useKeptSnapshot(editor, sameChrome);
 }
 
+export function usePlacedModels(
+  editor: Pick<IEditor, "subscribe" | "placedModels">,
+): ReadonlyMap<string, number> {
+  return useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => editor.placedModels,
+  );
+}
+
 export function useFrameStats(editor: IEditor): EditorStats | null {
   return useSyncExternalStore(
     (listener) => editor.subscribeFrameStats(listener),

@@ -8235,7 +8235,7 @@ describe("adding a member's file to this world", () => {
 });
 
 function standingUpdate(editor: IEditor) {
-  const update = editor.snapshot().moduleUpdate;
+  const update = editor.moduleUpdate;
   return update === null || update.dismissed || update.copies === 0
     ? undefined
     : { item: update.item, earlierName: update.earlierName, copies: update.copies };
@@ -8664,7 +8664,7 @@ describe("replacing a module after the first attempt", () => {
       ?.action?.run(0);
     const afterUpdate = offers();
     const updated = posesOf(editor);
-    const placedModels = Object.fromEntries(editor.snapshot().placedModels);
+    const placedModels = Object.fromEntries(editor.placedModels);
     const choices = replaceChoices(editor.snapshot().catalog, old).map((choice) => choice.id);
     editor.undo(0);
     const afterUndo = offers();
@@ -8679,7 +8679,7 @@ describe("replacing a module after the first attempt", () => {
         PLATE_NORTH,
       ]),
     );
-    const otherAuthor = editor.snapshot().moduleUpdate;
+    const otherAuthor = editor.moduleUpdate;
     const shown = notices
       .notices()
       .find((notice) => notice.action?.name === "update-placed-copies");
@@ -8703,7 +8703,7 @@ describe("replacing a module after the first attempt", () => {
         ].join("\n"),
       ),
     );
-    const sameBuild = editor.snapshot().moduleUpdate;
+    const sameBuild = editor.moduleUpdate;
 
     expect({ afterRename, afterOtherImport, afterUpdate, afterUndo, afterDismiss }).toEqual({
       afterRename: [
@@ -8770,7 +8770,7 @@ describe("replacing a module after the first attempt", () => {
         "1 14 0 -48 -20 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     );
-    const withSeated = editor.snapshot().moduleUpdate;
+    const withSeated = editor.moduleUpdate;
     const laterSeat = await session.addFrameVariant(old, [0, 0, 8], null);
     if (laterSeat.kind !== "added") throw new Error("the later seated copy wasn't made");
     await vi.waitFor(() =>
@@ -8780,12 +8780,12 @@ describe("replacing a module after the first attempt", () => {
     await place(laterSeat.item, 1600, 0);
     editor.setPlacementMode("assist");
     editor.chooseItem(null);
-    const afterLaterSeat = editor.snapshot().moduleUpdate;
+    const afterLaterSeat = editor.moduleUpdate;
     await vi.waitFor(() => {
       editor.replacePlacedCopies(next, 0);
-      expect(editor.snapshot().placedModels.get(seated.item)).toBeUndefined();
-      expect(editor.snapshot().placedModels.get(laterSeat.item)).toBeUndefined();
-      expect(editor.snapshot().placedModels.get(nestedSeat.item)).toBeUndefined();
+      expect(editor.placedModels.get(seated.item)).toBeUndefined();
+      expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
+      expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
     });
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
@@ -8796,7 +8796,7 @@ describe("replacing a module after the first attempt", () => {
           placeable !== null &&
           placeable.id !== seated.item &&
           frameOffsetSixteenths(placeable.credit) !== null &&
-          (editor.snapshot().placedModels.get(placeable.id) ?? 0) > 0,
+          (editor.placedModels.get(placeable.id) ?? 0) > 0,
       );
 
     const big = await importUserFile(
@@ -8821,7 +8821,7 @@ describe("replacing a module after the first attempt", () => {
         ].join("\n"),
       ),
     );
-    const afterSmall = editor.snapshot().moduleUpdate;
+    const afterSmall = editor.moduleUpdate;
 
     const station = await importUserFile(
       editor,
@@ -8844,7 +8844,7 @@ describe("replacing a module after the first attempt", () => {
         "1 1 600 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     );
-    const afterUnrelatedStation = editor.snapshot().moduleUpdate;
+    const afterUnrelatedStation = editor.moduleUpdate;
     const unrelatedOffered = standingUpdate(editor);
     const unrelatedImported = editor.snapshot().modelImport?.item;
 
@@ -8853,9 +8853,9 @@ describe("replacing a module after the first attempt", () => {
       MODULE_FILE,
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
     );
-    const offeredAgain = editor.snapshot().moduleUpdate;
+    const offeredAgain = editor.moduleUpdate;
     await editor.newWorld("Another world");
-    const afterNewWorld = editor.snapshot().moduleUpdate;
+    const afterNewWorld = editor.moduleUpdate;
 
     expect(withSeated?.earlier).toEqual(expect.arrayContaining([seated.item, nestedSeat.item]));
     expect({ earlier: afterLaterSeat?.earlier, copies: afterLaterSeat?.copies }).toEqual({
@@ -8942,7 +8942,7 @@ describe("replacing a module after the first attempt", () => {
     expect({
       readOnly: editor.snapshot().readOnly,
       imported,
-      standing: editor.snapshot().moduleUpdate?.copies ?? 0,
+      standing: editor.moduleUpdate?.copies ?? 0,
       notices: offers(),
     }).toEqual({ readOnly: true, imported: true, standing: 1, notices: 0 });
   }, 240_000);
