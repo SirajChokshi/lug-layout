@@ -2453,6 +2453,34 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-22 Modified from LDraw 14418.dat: renamed |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-booth-with-extras.mpd` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `my-cv-joint-female.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-female.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `my-cv-joint-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joint-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `my-cv-joints.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `u9477.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-cv-joints.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `my-long-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `52730.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-long-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `my-older-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `52731.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-older-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `my-upright-cv-male.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `77590.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-male.mpd` | `s/52731s02.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `my-upright-cv-socket.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `4192.dat` | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/test-fixtures/user-files/my-upright-cv-socket.mpd` | `s/52730s01.dat` | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-flower-bed.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-friends-garden.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-mixed-corner.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
