@@ -353,6 +353,14 @@ export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
 }
 
+export async function openMinimap(page: Page): Promise<void> {
+  const minimap = page.locator(".minimap");
+  if ((await minimap.getAttribute("open")) === null) {
+    await minimap.locator(":scope > summary").click();
+  }
+  await expect(minimap).toHaveAttribute("open", "");
+}
+
 export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
 
 export async function showDrawer(page: Page, toggle: DrawerToggle): Promise<void> {
@@ -885,6 +893,39 @@ export class EditorPage {
     await this.escape();
     await this.clickAt(target);
     return (await this.root.getAttribute("data-selection")) ?? "";
+  }
+
+  async selectReady(target: LatticePoint, item: string): Promise<string> {
+    await this.escape();
+    await expect(this.root).toHaveAttribute("data-meshes", "settled", {
+      timeout: READY_TIMEOUT_MS,
+    });
+    await expect(this.root).toHaveAttribute("data-gesture", "");
+    const point = await this.screenOf(target);
+    await expect
+      .poll(
+        async () => {
+          await this.page.mouse.move(point.sx + 1, point.sy);
+          await this.page.mouse.move(point.sx, point.sy);
+          return (await this.root.getAttribute("data-hover-pick")) ?? "";
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(item);
+    await this.page.mouse.click(point.sx, point.sy);
+    let selected = "";
+    await expect
+      .poll(
+        async () => {
+          selected = (await this.root.getAttribute("data-selection")) ?? "";
+          await this.settle();
+          const again = (await this.root.getAttribute("data-selection")) ?? "";
+          return selected !== "" && selected === again;
+        },
+        { timeout: READY_TIMEOUT_MS },
+      )
+      .toBe(true);
+    return selected;
   }
 
   async undo(): Promise<void> {
