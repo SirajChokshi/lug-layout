@@ -178,7 +178,8 @@ export type {
 export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
-export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
+export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
@@ -394,6 +395,7 @@ export {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   EVENT_DETAILS,
+  UNDERLAY_SERVICE,
   LAYOUT_SIZE,
   LAYER_SERVICE,
   CONTRIBUTOR_ROSTER,
