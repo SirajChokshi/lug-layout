@@ -1,3 +1,4 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -77,6 +78,7 @@ export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   const placeable = (studCover: PartModel["studCover"] | null): Placeable =>
     modelPlaceable(
+      testRoads,
       `${entry.origin}:${name}`,
       name,
       name,
@@ -92,6 +94,7 @@ export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
 export async function fixtureModel(name: string): Promise<Placeable> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   return modelPlaceable(
+    testRoads,
     `${entry.origin}:${name}`,
     name,
     name,
