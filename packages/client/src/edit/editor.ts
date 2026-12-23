@@ -15863,6 +15863,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
+    if (this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.undo(eventTimeMs));
+      return;
+    }
     this.settleEdit(() => {
       const next = this.history.nextUndo();
       const empty = emptyUndoReason({
@@ -15875,6 +15879,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   redo(eventTimeMs: number): void {
+    if (this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.redo(eventTimeMs));
+      return;
+    }
     this.settleEdit(() => {
       const next = this.history.nextRedo();
       if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;

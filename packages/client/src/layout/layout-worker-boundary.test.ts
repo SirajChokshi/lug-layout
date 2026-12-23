@@ -197,6 +197,44 @@ it("drops a click queued before another world opens, so it never lands in the ne
   });
 }, 120_000);
 
+it("undoes a click that was still waiting on the worker, and keeps the placement made before it", async () => {
+  const wires: Wire[] = [];
+  const { editor, backend } = await holdingYard(wires);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settle(wires);
+  editor.click(0, 0, 0);
+  await settle(wires);
+  const before = Array.from(editor.dump().placements.x);
+  const current = wires[0];
+  if (!current) throw new Error("no layout worker started");
+  current.holdHovers = true;
+  backend.aim(1280, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  editor.undo(0);
+  current.holdHovers = false;
+  await settle(wires);
+
+  const after = Array.from(editor.dump().placements.x);
+  editor.redo(0);
+  await settle(wires);
+  expect({
+    before,
+    queued,
+    after,
+    redone: Array.from(editor.dump().placements.x),
+    queuedAfter: editor.snapshot().queuedPlacement,
+  }).toEqual({
+    before: [0],
+    queued: true,
+    after: [0],
+    redone: [0, 1280],
+    queuedAfter: null,
+  });
+}, 120_000);
+
 function revived(_key: string, value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   const tagged = value as Readonly<Record<string, number[] | undefined>>;
