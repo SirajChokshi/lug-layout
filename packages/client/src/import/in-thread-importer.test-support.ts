@@ -496,6 +496,7 @@ type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
   private readonly piers = new LearnedPierRequests();
+  private queued: Promise<unknown> = Promise.resolve();
 
   async warmCompiler(): Promise<void> {}
 
@@ -657,7 +658,18 @@ export class InThreadModelImporter implements IModelImporter {
     return result;
   }
 
-  private async compiled(
+  private compiled(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+  ): Promise<CompiledImport> {
+    const turn = this.queued.then(() => this.compileNow(fileName, text, lod, piece));
+    this.queued = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async compileNow(
     fileName: string,
     text: string,
     lod: BundleLod,

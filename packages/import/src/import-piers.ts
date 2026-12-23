@@ -80,12 +80,10 @@ export function importedPierCourses(
       embedded: candidate?.embedded ?? [],
     };
   };
-  const own = (pairs: ReadonlyArray<readonly [string, string]>) =>
-    pairs.filter(([below, above]) => candidates.has(below) || candidates.has(above));
   return {
     courses: measured.courses.filter((found) => candidates.has(found.part)).map(course),
-    stacks: own(named(measured.stacks, measured.courses, measured.courses)),
+    stacks: named(measured.stacks, measured.courses, measured.courses),
     caps: measured.caps.filter((found) => candidates.has(found.part)).map(course),
-    capStacks: own(named(measured.capStacks, measured.courses, measured.caps)),
+    capStacks: named(measured.capStacks, measured.courses, measured.caps),
   };
 }

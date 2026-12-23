@@ -239,6 +239,18 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     });
   };
   const tall = readFileSync(TALL_BRICKS, "utf8");
+  const extendedTall = (part: string, plates: number) => {
+    const bricks = Array.from(
+      { length: (plates - PIER_PLATES) / BRICK_PLATES },
+      (_, below) => `1 16 0 ${TALL_BRICK_LDU + below * BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    );
+    return tall
+      .replaceAll("my-tall-brick.dat", part)
+      .replace(
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\30144s01.dat",
+        ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\30144s01.dat", ...bricks].join("\n"),
+      );
+  };
   const importTall = async (name: string, part: string) => {
     expect(
       await editor.importModelFile({
@@ -305,4 +317,21 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     },
   ]);
   expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(learned);
+  const overlapping = [PIER_PLATES + 2 * BRICK_PLATES, PIER_PLATES + 3 * BRICK_PLATES].map(
+    (plates) =>
+      editor.importModelFile({
+        name: `my-overlap-${plates}.mpd`,
+        bytes: new TextEncoder().encode(extendedTall(`my-overlap-${plates}.dat`, plates)),
+      }),
+  );
+  expect(await Promise.all(overlapping)).toEqual([true, true]);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const overlapped = 2 * PIER_PLATES + 5 * BRICK_PLATES;
+  expect(await pier(overlapped)).toEqual([
+    {
+      label: `Track pier 2 x 4, ${overlapped} plates`,
+      parts: 2,
+      heights: [TALL_BRICK_LDU + 2 * BRICK_LDU, TALL_BRICK_LDU + 3 * BRICK_LDU],
+    },
+  ]);
 }, 120_000);

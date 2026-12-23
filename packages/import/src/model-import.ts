@@ -1011,7 +1011,7 @@ export class ModelImportEngine {
         embedded: closure ? [...closure.files].map(([name, text]) => ({ name, text })) : [],
       });
     }
-    if (candidates.size === 0) return NO_PIER_COURSES;
+    if (candidates.size === 0 && known.courses.length === 0) return NO_PIER_COURSES;
     const inference = await this.connectorInference(job, spent);
     if (inference.kind !== "inferred") return NO_PIER_COURSES;
     const screens = new Map<string, PierScreen>();

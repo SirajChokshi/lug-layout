@@ -28,6 +28,7 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
 } from "../tokens.ts";
+import { ImportCancelled } from "./import-cancelled.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
 
@@ -95,6 +96,8 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
   private readonly piers = new LearnedPierRequests();
+  private queued: Promise<unknown> = Promise.resolve();
+  private cancels = 0;
 
   constructor(
     @inject(IMPORT_WORKER_POOL) private readonly workers: IImportWorkerPool,
@@ -208,6 +211,7 @@ export class WorkerModelImporter implements IModelImporter {
   }
 
   cancelImports(): void {
+    this.cancels += 1;
     this.workers.cancelImports();
   }
 
@@ -251,7 +255,23 @@ export class WorkerModelImporter implements IModelImporter {
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
   ): Promise<ImportResult> {
+    const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
+    const turn = this.queued.then(() => {
+      if (cancels !== this.cancels) throw new ImportCancelled();
+      return this.send(context, input, transfer, onPlaced);
+    });
+    this.queued = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async send(
+    context: ImportContext,
+    input: ImportInput,
+    transfer: Transferable[],
+    onPlaced: PlacementListener | undefined,
+  ): Promise<ImportResult> {
+    const track = this.piers.track(input.job.track);
     const result = await this.workers.run(
       {
         bundleBaseUrl: this.bundleBase().href,
@@ -273,7 +293,10 @@ export class WorkerModelImporter implements IModelImporter {
           ? {}
           : { shadowLibrary: { url: this.shadowLibraryBaseUrl, pin: context.shadowLibrary } }),
         ...this.libraryFiles(context),
-        input,
+        input:
+          input.kind === "ldraw"
+            ? { ...input, job: { ...input.job, track } }
+            : { ...input, job: { ...input.job, track } },
       },
       transfer,
       onPlaced &&

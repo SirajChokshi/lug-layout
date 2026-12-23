@@ -70,7 +70,15 @@ export function learnedPiers(
   known: LearnedPierCourses,
   added: ImportedPierCourses | undefined,
 ): LearnedPierCourses {
-  if (added === undefined || (added.courses.length === 0 && added.caps.length === 0)) {
+  const learned = new Set([...known.courses, ...known.caps].map((course) => course.part));
+  const unpaired =
+    (pairs: ReadonlySet<string>) =>
+    ([lower, upper]: readonly [string, string]) =>
+      (learned.has(lower) || learned.has(upper)) && !pairs.has(pierPair(lower, upper));
+  const newPairs =
+    added !== undefined &&
+    (added.stacks.some(unpaired(known.stacks)) || added.capStacks.some(unpaired(known.capStacks)));
+  if (added === undefined || (added.courses.length === 0 && added.caps.length === 0 && !newPairs)) {
     return known;
   }
   return {
