@@ -1453,6 +1453,8 @@ function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): Ta
   };
 }
 
+const NO_PLACED_PATCH: Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> = {};
+
 function wholeImport(id: string): boolean {
   return importedSha256(id) !== null && pieceOfRef(id) === null;
 }
@@ -5004,7 +5006,17 @@ export class Editor implements IEditor, IEditedWorld {
     before: EditorSnapshot,
     patch: Partial<EditorSnapshot>,
   ): Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> {
-    if (patch.placements === undefined && patch.moduleUpdate === undefined) return {};
+    if (patch.placements === undefined && patch.moduleUpdate === undefined) return NO_PLACED_PATCH;
+    if (
+      patch.moduleUpdate === undefined &&
+      patch.catalog === undefined &&
+      this.placed === this.countedPlaced &&
+      this.placed.version === this.countedVersion
+    ) {
+      return NO_PLACED_PATCH;
+    }
+    this.countedPlaced = this.placed;
+    this.countedVersion = this.placed.version;
     const catalog = patch.catalog ?? before.catalog;
     const placedModels = placedModelCounts(this.placed.models(), before.placedModels);
     const standing = patch.moduleUpdate === undefined ? before.moduleUpdate : patch.moduleUpdate;
@@ -5019,6 +5031,9 @@ export class Editor implements IEditor, IEditedWorld {
       ...(moduleUpdate === before.moduleUpdate ? {} : { moduleUpdate }),
     };
   }
+
+  private countedPlaced: PlacedChunks | null = null;
+  private countedVersion = -1;
 
   private readonly replacingWaits: ReplacingWait[] = [];
 
