@@ -24,6 +24,7 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type StreetSide,
 } from "./kernel-roads.ts";
 export {
   SLOT_LIVE,
@@ -112,6 +113,7 @@ export {
   ConsistLayout,
   consistMembers,
   consistOf,
+  namedConsist,
   consistPoseProblem,
   memberTurned,
   membersSwapped,

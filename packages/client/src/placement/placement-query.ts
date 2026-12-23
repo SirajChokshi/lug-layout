@@ -122,7 +122,7 @@ export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
 export type QuerySlice = "pointer" | "frame" | "between" | "commit";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
-type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
+type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints" | "turnRot">;
 
 const SLICE_MS = 6;
 const FRAME_BUDGET_MS = 14;
@@ -133,7 +133,7 @@ const EVERY_TURN = 4;
 const SIXTEENTHS_PER_QUARTER_TURN = SIXTEENTHS_OF_A_TURN / EVERY_TURN;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
-const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0, turnRot: 0 };
 const NO_SEAM_SHORTFALLS: ReadonlyArray<SeamShortfall> = [];
 const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
 
@@ -504,6 +504,7 @@ export class PlacementQuery<Group> {
     return {
       turnMates: this.host.mateCounts(this.mates, connected.model),
       turnJoints: this.mates.jointCount,
+      turnRot: turned.rot,
     };
   }
 

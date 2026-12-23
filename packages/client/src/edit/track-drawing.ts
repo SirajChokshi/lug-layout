@@ -195,6 +195,7 @@ import {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   INSTANCE_MATRIX_FLOATS,
+  STUD_OF_UNOWNED_PART,
   type ChunkInstances,
   type GhostGlyphs,
   type WorldBox,
@@ -1035,6 +1036,7 @@ const NOT_IN_COMBINED = -1;
 
 export interface TrackCarrier {
   readonly model: TrackOwner;
+  readonly layer: number;
   readonly held: number;
   readonly unverified: ReadonlyArray<TrackPartCount>;
   readonly unidentified: ReadonlyArray<TrackPartCount>;
@@ -1058,6 +1060,15 @@ export interface TrackEndView {
   readonly zLdu: number;
   readonly heading: number;
   readonly headingRadians: number;
+}
+
+export interface TrackJoinView {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly yPlates: number;
+  readonly headingRadians: number;
+  readonly widthLdu: number | null;
+  readonly placements: readonly [number, number];
 }
 
 export interface TrackRouteView {
@@ -1557,6 +1568,162 @@ function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolea
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
+function levelEndPlates(layout: TrackLayout, graph: TrackGraph, piece: number): number | null {
+  const first = graph.endStart[piece] ?? 0;
+  const last = graph.endStart[piece + 1] ?? first;
+  if (first >= last) return null;
+  const plates = graph.endYPlates[first] ?? GROUND_PLATES;
+  for (let end = first + 1; end < last; end++) {
+    if ((graph.endYPlates[end] ?? GROUND_PLATES) !== plates) return null;
+  }
+  return last - first > 1 || layout.rise(piece) === 0 ? plates : null;
+}
+
+function slopeSide(layout: TrackLayout, graph: TrackGraph, end: number): number {
+  const piece = graph.endPlacement[end] ?? 0;
+  if (levelEndPlates(layout, graph, piece) !== null) return 0;
+  const plates = graph.endYPlates[end] ?? GROUND_PLATES;
+  const last = graph.endStart[piece + 1] ?? 0;
+  let side = 0;
+  for (let other = graph.endStart[piece] ?? 0; other < last; other++) {
+    side += Math.sign((graph.endYPlates[other] ?? GROUND_PLATES) - plates);
+  }
+  return Math.sign(side);
+}
+
+function slopeTurningEnd(
+  layout: TrackLayout,
+  graph: TrackGraph,
+  end: number,
+  hidden: Uint8Array,
+): boolean {
+  const side = slopeSide(layout, graph, end);
+  if (side === 0) return false;
+  const partner = graph.endPartner[end] ?? NO_END;
+  if (partner === NO_END || hidden[graph.endPlacement[partner] ?? 0] === 1) return true;
+  return partner > end && slopeSide(layout, graph, partner) === side;
+}
+
+interface RunAnchor {
+  sumX: number;
+  sumZ: number;
+  ends: number;
+  best: number;
+  bestDistance: number;
+  x: number;
+  z: number;
+}
+
+function raisedRunLabels(
+  layout: TrackLayout,
+  graph: TrackGraph,
+  top: number,
+  hidden: Uint8Array,
+): ReadonlyArray<LabelView> {
+  const { placementCount, endStart, endPlacement, endPartner, endYPlates } = graph;
+  const run = new Int32Array(placementCount);
+  const level = new Int16Array(placementCount);
+  for (let piece = 0; piece < placementCount; piece++) {
+    const plates = levelEndPlates(layout, graph, piece);
+    run[piece] =
+      plates === null || plates === GROUND_PLATES || hidden[piece] === 1 ? NO_RUN : piece;
+    level[piece] = plates ?? GROUND_PLATES;
+  }
+  for (let end = 0; end < graph.endCount; end++) {
+    const partner = endPartner[end] ?? NO_END;
+    if (partner === NO_END) continue;
+    const a = endPlacement[end] ?? 0;
+    const b = endPlacement[partner] ?? 0;
+    if ((run[a] ?? NO_RUN) !== NO_RUN && (run[b] ?? NO_RUN) !== NO_RUN) {
+      if (level[a] === level[b]) joinRuns(run, a, b);
+    }
+  }
+  const anchors = new Map<number, RunAnchor>();
+  const endsAt = (end: number) => {
+    const piece = endPlacement[end] ?? 0;
+    return endView(
+      layout.connectorPose(piece, graph.endConnector[end] ?? 0),
+      layout.frame(piece),
+      endYPlates[end] ?? GROUND_PLATES,
+    );
+  };
+  for (let end = 0; end < graph.endCount; end++) {
+    const piece = endPlacement[end] ?? 0;
+    if ((run[piece] ?? NO_RUN) === NO_RUN) continue;
+    const root = runRoot(run, piece);
+    const at = endsAt(end);
+    const known = anchors.get(root);
+    if (known) {
+      known.sumX += at.xLdu;
+      known.sumZ += at.zLdu;
+      known.ends++;
+    } else {
+      anchors.set(root, {
+        sumX: at.xLdu,
+        sumZ: at.zLdu,
+        ends: 1,
+        best: NO_RUN,
+        bestDistance: Number.POSITIVE_INFINITY,
+        x: 0,
+        z: 0,
+      });
+    }
+  }
+  for (let piece = 0; piece < placementCount; piece++) {
+    if ((run[piece] ?? NO_RUN) === NO_RUN) continue;
+    const anchor = anchors.get(runRoot(run, piece));
+    if (!anchor) continue;
+    const first = endStart[piece] ?? 0;
+    const last = endStart[piece + 1] ?? first;
+    let x = 0;
+    let z = 0;
+    for (let end = first; end < last; end++) {
+      const at = endsAt(end);
+      x += at.xLdu;
+      z += at.zLdu;
+    }
+    x /= last - first;
+    z /= last - first;
+    const dx = x - anchor.sumX / anchor.ends;
+    const dz = z - anchor.sumZ / anchor.ends;
+    const distance = dx * dx + dz * dz;
+    if (distance < anchor.bestDistance) {
+      anchor.best = piece;
+      anchor.bestDistance = distance;
+      anchor.x = x;
+      anchor.z = z;
+    }
+  }
+  const labels: LabelView[] = [];
+  for (const [root, anchor] of anchors) {
+    if (anchor.best === NO_RUN) continue;
+    const plates = level[root] ?? GROUND_PLATES;
+    labels.push({
+      id: `height-run:${plates}:${anchor.x}:${anchor.z}`,
+      kind: "height",
+      text: heightText(plates * PLATE_LDU),
+      x: anchor.x,
+      y: top + plates * PLATE_LDU,
+      z: anchor.z,
+    });
+  }
+  for (let end = 0; end < graph.endCount; end++) {
+    const plates = endYPlates[end] ?? GROUND_PLATES;
+    if (plates === GROUND_PLATES || hidden[endPlacement[end] ?? 0] === 1) continue;
+    if (!slopeTurningEnd(layout, graph, end, hidden)) continue;
+    const at = endsAt(end);
+    labels.push({
+      id: `height-run:${plates}:${at.xLdu}:${at.zLdu}`,
+      kind: "height",
+      text: heightText(plates * PLATE_LDU),
+      x: at.xLdu,
+      y: top + plates * PLATE_LDU,
+      z: at.zLdu,
+    });
+  }
+  return labels;
+}
+
 function joinRuns(runs: Int32Array, a: number, b: number): void {
   const first = runRoot(runs, a);
   const second = runRoot(runs, b);
@@ -1676,6 +1843,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private previewAt = -1;
   private previewSupportView: TrackPreviewSupport | null = null;
   private labelCache: ReadonlyArray<LabelView> | null = null;
+  private runLabelCache: ReadonlyArray<LabelView> | null = null;
+  private labelLayers: Pick<LayerTable, "isHidden"> | null = null;
+  private hiddenHeld: Uint8Array = new Uint8Array(0);
   private crossingCache: ReadonlyArray<OverUnderCrossing> | null = null;
   private spanBottom = new Float64Array(0);
   private spanTop = new Float64Array(0);
@@ -1730,6 +1900,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly solveSamples = new SolveSamples();
   private changes = 0;
   private openEndViews: ReadonlyArray<TrackEndView> | null = null;
+  private joinViews: { readonly graph: TrackGraph | null; readonly joins: TrackJoinView[] } = {
+    graph: null,
+    joins: [],
+  };
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
@@ -2161,6 +2335,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setTallestTrain(train: TallestTrain | null): void {
     this.tallest = train;
     this.labelCache = null;
+    this.runLabelCache = null;
   }
 
   private reseatDrag(plates: number): void {
@@ -2447,6 +2622,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   openEndWidths(): ReadonlyArray<number | null> {
     return this.openEndWidthList;
+  }
+
+  trackJoins(): ReadonlyArray<TrackJoinView> {
+    if (this.joinViews.graph === this.graph) return this.joinViews.joins;
+    const { endPlacement, endConnector, endPartner, endXLdu, endZLdu, endHeading, endYPlates } =
+      this.graph;
+    const joins: TrackJoinView[] = [];
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      const placement = endPlacement[end] ?? 0;
+      joins.push({
+        xLdu: endXLdu[end] ?? 0,
+        zLdu: endZLdu[end] ?? 0,
+        yPlates: endYPlates[end] ?? GROUND_PLATES,
+        headingRadians: (endHeading[end] ?? 0) * HEADING_RADIANS,
+        widthLdu: this.trackWidthAt(placement, endConnector[end] ?? 0),
+        placements: [placement, endPlacement[partner] ?? 0],
+      });
+    }
+    this.joinViews = { graph: this.graph, joins };
+    return joins;
   }
 
   private trackWidthAt(placement: number, connector: number): number | null {
@@ -6546,6 +6743,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.layout.layer(placement);
   }
 
+  placementLayer(placement: number): number {
+    const laid = this.layout.count;
+    if (placement < laid) return this.layout.layer(placement);
+    const carrier = this.carriers[this.heldCarrier[placement - laid] ?? -1];
+    return carrier?.layer ?? BASE_LAYER_ID;
+  }
+
   pieceGroup(placement: number): number | null {
     return this.layout.group(placement);
   }
@@ -6809,6 +7013,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.framed = framed;
     this.pieceBands = [...bands.values()];
     this.labelCache = null;
+    this.runLabelCache = null;
     this.crossingCache = null;
     this.bands.changed();
     this.skipped.clear();
@@ -6956,6 +7161,44 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   bandBottomLdu(yPlates: number): number {
     return this.bands.bandBottomLdu(yPlates);
+  }
+
+  showLabelLayers(layers: Pick<LayerTable, "isHidden">, hiddenHeld: Uint8Array): void {
+    const shown = this.labelLayers;
+    let changed = shown === null || hiddenHeld.length !== this.hiddenHeld.length;
+    for (let p = 0; !changed && p < this.layout.count; p++) {
+      const layer = this.layout.layer(p);
+      changed = layers.isHidden(layer) !== (shown?.isHidden(layer) ?? false);
+    }
+    for (let k = 0; !changed && k < hiddenHeld.length; k++) {
+      changed = hiddenHeld[k] !== this.hiddenHeld[k];
+    }
+    this.labelLayers = layers;
+    this.hiddenHeld = hiddenHeld;
+    if (changed) this.runLabelCache = null;
+  }
+
+  private hiddenPieces(): Uint8Array {
+    const laid = this.layout.count;
+    const hidden = new Uint8Array(this.combined.count);
+    const layers = this.labelLayers;
+    for (let p = 0; p < hidden.length; p++) {
+      hidden[p] =
+        p < laid
+          ? layers?.isHidden(this.layout.layer(p)) === true
+            ? 1
+            : 0
+          : (this.hiddenHeld[p - laid] ?? 0);
+    }
+    return hidden;
+  }
+
+  raisedRunLabels(): ReadonlyArray<LabelView> {
+    if (this.runLabelCache === null) {
+      const [, top] = this.verticalRange();
+      this.runLabelCache = raisedRunLabels(this.combined, this.graph, top, this.hiddenPieces());
+    }
+    return this.runLabelCache;
   }
 
   heightLabels(): ReadonlyArray<LabelView> {
@@ -7697,6 +7940,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       );
     });
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
-    return withStuds(base, this.parts, this.colors);
+    const chunk = withStuds(base, this.parts, this.colors);
+    const studOwners = new Uint32Array(chunk.studs.count);
+    let stud = 0;
+    for (let i = 0; i < count; i++) {
+      const part = partIndex[i] ?? 0;
+      const studs = this.parts[part]?.studPrimitiveIndex.length ?? 0;
+      studOwners.fill(
+        (STUD_OF_UNOWNED_PART | part) >>> 0,
+        stud,
+        Math.min(stud + studs, studOwners.length),
+      );
+      stud += studs;
+    }
+    return { ...chunk, studOwners };
   }
 }

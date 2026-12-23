@@ -226,6 +226,31 @@ pub extern "C" fn brr_layout_count_held(
     })
 }
 
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_tip_held(
+    part_low: u32,
+    part_high: u32,
+    onto: u32,
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    max_x: i32,
+    max_y: i32,
+    max_z: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.tip_held(
+            part_key(part_low, part_high),
+            onto,
+            Region {
+                min: [min_x, min_y, min_z],
+                max: [max_x, max_y, max_z],
+            },
+        )
+    })
+}
+
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn brr_layout_clear() -> i32 {
