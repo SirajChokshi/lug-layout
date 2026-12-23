@@ -1,5 +1,6 @@
 export interface ChosenFile {
   readonly name: string;
+  readonly folder?: boolean;
   read(): Promise<Uint8Array>;
 }
 
@@ -16,6 +17,7 @@ export const LAYOUT_FILE_ACCEPT = ".ldr,.mpd";
 
 const MODEL_FILE = /\.(?:io|ldr|mpd)$/iu;
 const WORLD_FILE = /\.zip$/iu;
+export const BLUEBRICK_MAP_FILE = /\.bbm$/iu;
 
 export function chosenFileKind(name: string): ChosenFileKind {
   if (MODEL_FILE.test(name)) return "model";

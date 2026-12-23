@@ -350,6 +350,10 @@
   font-weight: var(--weight-medium);
 }
 
+.tool-hud[data-tone="idle"] .tool-detail {
+  color: var(--text-muted);
+}
+
 .tool-speech {
   position: absolute;
   width: 1px;
@@ -704,7 +708,9 @@
 }
 
 .placement-chip-line[data-line="road-issue"],
-.placement-chip-line[data-line="plan"] {
+.placement-chip-line[data-line="plan"],
+.placement-chip-line[data-line="seam"],
+.placement-chip-line[data-line="track-miss"] {
   color: var(--status-warn);
   font-weight: var(--weight-strong);
 }

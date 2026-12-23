@@ -170,7 +170,7 @@ test("a selection is named, never shown by its raw id: a switch thrown to its br
   await editor.throwSelectedSwitch();
   const thrown = await page.locator(".editor").getAttribute("data-selection");
   const hud = await editor.toolHint();
-  const panelName = await page.locator("section.selection-panel .selection-name").innerText();
+  const panelName = await page.locator(".selection-panel .selection-name").innerText();
   await editor.clickAt(LAYOUT_AT);
   await editor.chooseMode("plan");
   const scope = page.locator("section.bom .bom-controls label").filter({ hasText: "Selection" });
