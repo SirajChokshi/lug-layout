@@ -23230,6 +23230,9 @@ it("moving my own pinned group to another layer takes the hole-pin bridges its d
   editor.selectDragEnd(0, 0, 0);
   await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
   const dropped = layeredPoses(editor);
+  const reopened = await editor.importWorld((await editor.exportWorld()).bytes);
+  selectAt(editor, backend, 640, 0);
+  toggleAt(editor, backend, [640, 600]);
   const depth = editor.snapshot().history.undoDepth;
 
   editor.moveSelectionToLayer(detail, 0);
@@ -23253,8 +23256,9 @@ it("moving my own pinned group to another layer takes the hole-pin bridges its d
     `${grip} 640,600 y0 on ${layer}`,
     ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0 on ${layer}`),
   ];
-  expect({ dropped, moved, removal, removed, restoredLayer, undone }).toEqual({
+  expect({ dropped, reopened, moved, removal, removed, restoredLayer, undone }).toEqual({
     dropped: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(scenery)].toSorted(),
+    reopened: true,
     moved: {
       poses: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(detail)].toSorted(),
       selected: [grip, module].toSorted(),

@@ -14042,12 +14042,20 @@ export class Editor implements IEditor, IEditedWorld {
     this.select(keptSelection(members, update), pivot);
   }
 
+  private isBridge(model: PlacedModel): boolean {
+    const { count, partIndex } = model.placeable.partTransforms;
+    if (count !== 1) return false;
+    const technic = this.catalog.parts()[partIndex[0] ?? -1]?.technic;
+    return technic?.shaft != null && technic.holes.length === 0;
+  }
+
   private seatedPinsJoining(moved: ReadonlyArray<PlacementRef>): ReadonlyArray<PlacementRef> {
     const movedSet = new Set(moved);
     const table = this.layers.table();
     const partners = new Set<number>();
     return this.placed.models().flatMap((pin) => {
-      if (movedSet.has(pin.placement) || !this.groupPins.has(pin.placement)) return [];
+      if (movedSet.has(pin.placement) || pin.handle.group !== null || !this.isBridge(pin))
+        return [];
       if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return [];
       const id = this.searchIds.get(pin.id);
       if (id === undefined) return [];
