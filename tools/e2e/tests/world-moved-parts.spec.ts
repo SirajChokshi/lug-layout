@@ -51,19 +51,19 @@ function withOlderNumbers(
   ];
 }
 
-function noticesWhenWorldChanges(page: Page, open: string): Promise<ReadonlyArray<string>> {
+function noticesWhenOpeningShows(page: Page): Promise<ReadonlyArray<string>> {
   return page.evaluate(
-    (shown) =>
+    () =>
       new Promise<ReadonlyArray<string>>((resolve) => {
-        const editor = document.querySelector(".editor");
-        if (editor === null) throw new Error("the editor isn't on the page");
         new MutationObserver((_records, observer) => {
-          if (editor.getAttribute("data-world") === shown) return;
+          const notices = [...document.querySelectorAll(".toast p")].map(
+            (p) => p.textContent ?? "",
+          );
+          if (!notices.some((text) => text.startsWith("Opening"))) return;
           observer.disconnect();
-          resolve([...document.querySelectorAll(".toast p")].map((p) => p.textContent ?? ""));
-        }).observe(editor, { attributes: true, attributeFilter: ["data-world"] });
+          resolve(notices);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
       }),
-    open,
   );
 }
 
@@ -85,11 +85,11 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   const root = page.locator(".editor");
   const open = (await root.getAttribute("data-world")) ?? "";
 
-  const noticesWhenShown = noticesWhenWorldChanges(page, open);
+  const noticesWhenOpening = noticesWhenOpeningShows(page);
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
+  expect((await noticesWhenOpening).filter((text) => text.startsWith("Exported"))).toEqual([]);
   await expect(root).not.toHaveAttribute("data-world", open);
-  expect((await noticesWhenShown).filter((text) => text.startsWith("Exported"))).toEqual([]);
   const imported = await page.locator(".world-title-name").textContent();
   await expect(page.locator(".toast p", { hasText: "Imported world" })).toHaveText(
     `Imported world "${imported}": Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
