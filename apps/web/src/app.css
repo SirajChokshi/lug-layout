@@ -130,6 +130,7 @@ footer {
   left: 0;
   z-index: var(--layer-overlay);
   min-width: 232px;
+  max-width: min(440px, calc(100dvw - 4 * var(--space-2)));
   max-height: calc(100dvh - var(--menubar-height) - 4 * var(--space-2));
   margin: 0;
   overflow-y: auto;
@@ -161,6 +162,9 @@ footer {
 
 .menu-item-label {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu-list:has([role="menuitemradio"]) .menu-item {
@@ -237,6 +241,7 @@ footer {
 }
 
 .menu-item-keys {
+  flex-shrink: 0;
   color: var(--text-muted);
 }
 
@@ -2375,6 +2380,42 @@ button.plan-issue:hover {
   stroke-opacity: 0.85;
 }
 
+.note-legend {
+  font-family: var(--font-ui);
+}
+
+.note-legend-card {
+  fill: var(--surface-panel-solid);
+  stroke: var(--border-control);
+  stroke-width: 6px;
+}
+
+.note-legend-swatch {
+  stroke: var(--border-control);
+  stroke-width: 4px;
+}
+
+.note-legend-title {
+  fill: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
+.note-legend-label {
+  fill: var(--text-primary);
+}
+
+.note-legend-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.legend-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
 .note-panel .selection-field select {
   box-sizing: border-box;
   width: 100%;
@@ -2624,6 +2665,32 @@ footer a {
 
 .road-crossings p {
   margin: 0 0 var(--space-2);
+}
+
+.crossing-summary ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.crossing-summary p {
+  margin: 0 0 var(--space-2);
+}
+
+.crossing-detail {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+
+.track-crossings {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .road-crossing-actions {
@@ -3410,6 +3477,25 @@ footer a {
   font-weight: var(--weight-strong);
 }
 
+.play-switch-lever {
+  width: calc(var(--control-min-size) * 7 / 12);
+  height: calc(var(--control-min-size) * 2 / 3);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.play-switch[data-paired="true"] {
+  box-shadow: inset 0 0 0 2px var(--route-set);
+}
+
+.play-switch[data-paired="true"] .play-switch-number {
+  background: var(--route-set);
+  color: var(--surface-panel-solid);
+}
+
 .play-switch[aria-pressed="true"] {
   border-color: var(--status-warn);
   color: var(--status-warn);
@@ -3485,6 +3571,35 @@ footer a {
 .switch-lever:hover .switch-lever-base {
   stroke: var(--route-set);
   stroke-width: 3;
+}
+
+.switch-lever-number {
+  fill: var(--surface-panel-solid);
+  font-size: var(--text-small);
+  font-weight: var(--weight-strong);
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.switch-lever-pair {
+  fill: none;
+  stroke: var(--route-set);
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.switch-lever[data-paired="true"] .switch-lever-base {
+  fill: var(--route-set);
+}
+
+.switch-lever[data-paired="true"] .switch-lever-number {
+  stroke: var(--route-set);
 }
 
 .switch-lever-lock {
@@ -3739,6 +3854,16 @@ footer a {
 
 .starter[aria-busy="true"] {
   color: var(--text-primary);
+}
+
+.starter-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
 }
 
 .starter-name {
