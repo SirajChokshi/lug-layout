@@ -6928,6 +6928,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dropTrackEnd(): boolean {
+    if (this.state.mode === "track" && this.tracks.dragging()) {
+      this.tracks.interruptDrag();
+      this.update(this.tracks.view());
+      this.repaintTrackPreview();
+      return true;
+    }
     if (this.state.mode !== "track" || !this.tracks.dropExtension()) return false;
     this.repaintTrackPreview();
     return true;

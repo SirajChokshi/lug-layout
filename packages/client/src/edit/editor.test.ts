@@ -1309,6 +1309,43 @@ it("a piece of another system is held and laid without changing the system the t
   });
 }, 120_000);
 
+it("picking a track piece during a stroke holds that piece and lays nothing, even while the last laid end is still continuing", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stroke = (from: number, to: number, z: number) => {
+    backend.aim(from, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      backend.aim(from + ((to - from) * step) / DRAG_STEPS, z);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+    }
+  };
+  stroke(-480, 480, 0);
+  editor.dragEnd(0, 0, 0);
+  const laid = editor.dump().laidTrack.length;
+  const continuing = editor.snapshot().track?.extend?.continuing ?? false;
+
+  stroke(-480, 480, 640);
+  const stroking = editor.snapshot().track?.drag != null;
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  const picked = {
+    mode: editor.snapshot().mode,
+    held: editor.snapshot().track?.held?.item ?? null,
+    laid: editor.dump().laidTrack.length,
+    stroking: editor.snapshot().track?.drag != null,
+  };
+  editor.dragEnd(0, 0, 0);
+
+  expect({ continuing, stroking, picked, afterRelease: editor.dump().laidTrack.length }).toEqual({
+    continuing: true,
+    stroking: true,
+    picked: { mode: "track", held: "ldraw:74747", laid, stroking: false },
+    afterRelease: laid,
+  });
+}, 120_000);
+
 it("lays 9V in Dark Grey with the 9V · Dark Grey brush: the parts list buys those pieces in Dark Grey, a reopened world keeps the colour, also on a bundle published before track brushes, and a crossing, made only in Dark Bluish Grey, is held without changing the brush", async () => {
   const { editor, backend, container } = await startEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
