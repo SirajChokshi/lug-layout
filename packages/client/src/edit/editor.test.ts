@@ -46002,6 +46002,7 @@ describe("the showcase view, through the input controller", () => {
       },
       overlayOpen: () => false,
       closeOverlay: () => {},
+      focusLayout: () => {},
     };
     input.setShell(shell);
     await play.start();
