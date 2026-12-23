@@ -540,11 +540,13 @@ export class PlanService implements IPlanService {
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
 
+  private static runsJudged(service: PlanService): void {
+    service.evaluation.resetChanges();
+    if (service.evaluation.recountRuns()) service.afterChange(false);
+  }
+
   constructor(@inject(SCENE_BACKEND) private readonly backend: ISceneBackend) {
-    runJudge.subscribe(() => {
-      this.evaluation.resetChanges();
-      if (this.evaluation.recountRuns()) this.afterChange(false);
-    });
+    runJudge.subscribe(this, PlanService.runsJudged);
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),

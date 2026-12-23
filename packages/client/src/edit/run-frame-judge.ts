@@ -55,8 +55,14 @@ class RunFrameJudge {
     return this.outstanding > 0;
   }
 
-  subscribe(listener: () => void): void {
-    this.listeners.add(listener);
+  subscribe<T extends object>(owner: T, listener: (owner: T) => void): void {
+    const held = new WeakRef(owner);
+    const listening = (): void => {
+      const current = held.deref();
+      if (current === undefined) this.listeners.delete(listening);
+      else listener(current);
+    };
+    this.listeners.add(listening);
   }
 
   lookup(input: RunFrameInput): RunFrameLookup {

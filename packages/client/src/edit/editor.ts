@@ -4515,11 +4515,7 @@ export class Editor implements IEditor, IEditedWorld {
         void Promise.resolve().then(() => this.trackSolidsArrived());
     });
     plans.subscribe(() => this.plansChanged());
-    runJudge.subscribe(() => {
-      if (this.active && this.hovering) this.update({ hover: this.hoverView() });
-      if (this.shownHeld !== null && this.gesture !== null && this.gesture === this.shownHeldOf)
-        this.update({ gesture: this.shownHeld() });
-    });
+    runJudge.subscribe(this, Editor.runsJudged);
     plans.onEdit((change) => this.planEdited(change));
     annotations.onEdit((change) => this.notesEdited(change));
     events.onEdit((change) => this.eventEdited(change));
@@ -4627,6 +4623,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.showGhostVerdict();
     for (const listener of this.listeners) listener();
+  }
+
+  private static runsJudged(editor: Editor): void {
+    if (editor.active && editor.hovering) editor.update({ hover: editor.hoverView() });
+    if (
+      editor.shownHeld !== null &&
+      editor.gesture !== null &&
+      editor.gesture === editor.shownHeldOf
+    )
+      editor.update({ gesture: editor.shownHeld() });
   }
 
   private picksOnHover(state: EditorSnapshot): boolean {
