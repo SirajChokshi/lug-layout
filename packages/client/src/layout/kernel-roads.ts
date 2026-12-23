@@ -8,8 +8,10 @@ import {
   type RoadMeetingRows,
   type RoadCellVolumes,
   type RoadPlacement,
+  type RefillTiles,
   type RoadSnaps,
   type RoadSurface,
+  type StreetSide,
 } from "@brr/domain";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
@@ -190,7 +192,33 @@ export class LiftVerdicts {
   verdict(footprint: number, step: number): LiftVerdict {
     return KernelRoadWorld.verdictOf(this.codes[step * this.footprintCount + footprint] ?? 0);
   }
+
+  refill(
+    held: RoadCellVolumes,
+    x: number,
+    z: number,
+    rot: number,
+    plates: ReadonlyArray<RoadCellVolumes>,
+    into: RefillTiles,
+  ): number {
+    const pose = this.pose;
+    pose.x = x;
+    pose.z = z;
+    pose.rot = rot;
+    return this.worldOf().refill(
+      held,
+      pose,
+      this.footprints,
+      this.footprintCount,
+      plates,
+      this.steps,
+      this.stepCount,
+      into,
+    );
+  }
 }
+
+const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
 
 export class KernelRoads implements TopsListener {
   private world: KernelRoadWorld | null = null;
@@ -209,6 +237,10 @@ export class KernelRoads implements TopsListener {
     this.bodies = new WeakMap();
     this.cleared();
     for (const model of placed) this.placed(model);
+  }
+
+  streetSides(road: RoadSurface | null): ReadonlyArray<StreetSide> {
+    return road === null ? NO_STREET_SIDES : this.worldOf().streetSides(road);
   }
 
   modelOf(id: number): PlacedModel | undefined {
