@@ -132,7 +132,6 @@ function axisVector(part: ConnectorTable, connector: number, out: Float64Array):
 }
 
 const direction = new Float64Array(VECTOR_FLOATS);
-let twins: SnapShapes | null = null;
 
 function identifyOrigin(
   transform: Float64Array,
@@ -155,9 +154,9 @@ function identifyConnector(
   part: ConnectorTable,
   connector: number,
   point: IdentifiedPoint,
+  shapes: SnapShapes,
 ): number {
-  const given =
-    twins?.directionlessAxis(part.shape[connector] ?? 0, part.gender[connector] ?? X) ?? AXIS_FREE;
+  const given = shapes.directionlessAxis(part.shape[connector] ?? 0, part.gender[connector] ?? X);
   if (given !== AXIS_FREE)
     return identifyOrigin(transform, part, connector, point) ? given : AXIS_FREE;
   axisVector(part, connector, direction);
@@ -404,7 +403,7 @@ class InternalMates {
   constructor(
     private readonly frames: Frames,
     capacity: number,
-    private readonly mating: SnapMating,
+    readonly mating: SnapMating,
     private readonly submodelFrames: SubmodelFrames,
   ) {
     this.matedInside = new Uint8Array(capacity);
@@ -590,7 +589,7 @@ function mateInSubmodelFrames(
       if (!part || !submodelFrames.relate(i, n, transform)) continue;
       const first = firstConnector[i] ?? 0;
       for (let c = 0; c < part.count; c++) {
-        const axis = identifyConnector(transform, part, c, point);
+        const axis = identifyConnector(transform, part, c, point, search.mating.shapes);
         if (axis !== AXIS_FREE) search.add(first + c, axis, point.sixteenths);
       }
     }
@@ -623,7 +622,7 @@ function mateInPartFrames(
     if (!leavesModelFrame(part, first, modelFrameAxis)) continue;
     search.clear();
     for (let c = 0; c < part.count; c++) {
-      const axis = identifyConnector(PART_FRAME, part, c, point);
+      const axis = identifyConnector(PART_FRAME, part, c, point, search.mating.shapes);
       if (axis !== AXIS_FREE) search.add(first + c, axis, point.sixteenths);
     }
     search.consume(MATE_PASS_PART);
@@ -792,7 +791,6 @@ export class ModelConnectors {
     trackEnds: ReadonlyArray<TrackEnd> = [],
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
   ): ModelConnectors {
-    twins = mating.shapes;
     let total = 0;
     let withoutConnectors = 0;
     for (let i = 0; i < instances.count; i++) {
@@ -827,7 +825,7 @@ export class ModelConnectors {
         frames.instance[g] = i;
         frames.connector[g] = c;
         frames.piece[g] = part.piece[c] ?? 0;
-        const axis = identifyConnector(transform, part, c, point);
+        const axis = identifyConnector(transform, part, c, point, mating.shapes);
         frames.axis[g] = axis;
         if (axis === AXIS_FREE) continue;
         frames.origin.set(point.sixteenths, g * VECTOR_FLOATS);

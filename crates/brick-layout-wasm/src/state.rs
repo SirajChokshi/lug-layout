@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -1411,9 +1411,9 @@ pub(crate) mod tests {
                 StagingError::Gender { face: 1 },
             ),
             (
-                "an axis past negative z",
+                "an axis past the directionless axes",
                 second + 3,
-                6,
+                8,
                 StagingError::Axis { face: 1 },
             ),
             (

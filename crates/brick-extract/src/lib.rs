@@ -6,6 +6,7 @@ pub mod bore;
 mod covered;
 mod depth_bands;
 pub mod ends;
+pub mod grouped_balls;
 mod inferred;
 mod meta;
 mod primitive;
@@ -515,6 +516,7 @@ pub struct ConnectorExtractor<'a, L: Library + ?Sized, S: Library + ?Sized> {
     shadow: ShadowSnaps<'a, L, S>,
     primitives: PrimitiveConnectors<'a, L>,
     inferred: InferredFeatures<'a, L>,
+    balls: grouped_balls::BallGroups,
 }
 
 impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> {
@@ -527,11 +529,21 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             shadow,
             primitives,
             inferred,
+            balls: grouped_balls::BallGroups::default(),
         }
+    }
+
+    pub fn with_ball_groups(mut self, balls: grouped_balls::BallGroups) -> Self {
+        self.balls = balls;
+        self
     }
 
     pub fn extract(&mut self, path: &str) -> Extraction {
         let mut extraction = self.shadow.snaps(path);
+        let mut balls = self.shadow.ball_groups();
+        balls.extend(&self.balls);
+        self.inferred
+            .promote_grouped_balls(path, &balls, &mut extraction.connectors);
         let (primitive, issues) = self.primitives.connectors(path);
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);

@@ -30,7 +30,7 @@ export const VECTOR_FLOATS = 3;
 const LAST_SECTION_CODE = COMPILER_WIRE.section.sphere;
 
 export function axisDimension(code: number): number {
-  return code >> 1;
+  return (code >> 1) % VECTOR_FLOATS;
 }
 
 export function axisSign(code: number): number {

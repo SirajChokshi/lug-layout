@@ -6,6 +6,7 @@ use crate::model::Gender;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const DIMENSIONS: usize = 3;
+const DIRECTIONLESS_AXES: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fit {
@@ -169,7 +170,7 @@ impl SnapShape {
                 span_lead: radius * sixteenths,
                 span_reach: 2.0 * radius * sixteenths,
                 family: radius.to_bits(),
-                axes: [male, female],
+                axes: [male + DIRECTIONLESS_AXES, female + DIRECTIONLESS_AXES],
             };
         }
         TwinProfile {

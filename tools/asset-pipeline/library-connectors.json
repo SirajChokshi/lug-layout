@@ -1,7 +1,7 @@
 {
   "index": {
     "file": "library-connectors.json",
-    "sha256": "f09fbe485c828304cc4e7148b51801585fe53d4320614b6bc2ed2f2a7c0e0d67"
+    "sha256": "d326430149947f224004aae18fe479a0e3b3ab27966ffb029fab9d33455cf4b0"
   },
   "parts": 24985,
   "records": {
@@ -9,7 +9,7 @@
     "connectors": 7144
   },
   "faces": {
-    "connectivity": 369371,
+    "connectivity": 369376,
     "connectors": 58521
   },
   "partsWithPieces": 7384

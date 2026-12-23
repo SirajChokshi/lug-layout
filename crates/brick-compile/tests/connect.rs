@@ -2410,6 +2410,119 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_a_genderless_sphere
 }
 
 #[test]
+fn grouped_cv_joint_and_figure_ankle_spheres_read_as_ball_joints_and_couplers_stay_unread() {
+    let mirror = pinned_mirror();
+    let mut files = HashMap::new();
+    let mut stack = vec![mirror.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("mirror folder") {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(&mirror)
+                .expect("under mirror")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            files.insert(
+                key,
+                String::from_utf8_lossy(&fs::read(&path).expect("readable file")).into_owned(),
+            );
+        }
+    }
+    let library = MemoryLibrary(files);
+    let shadow_root = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache"))
+        .expect("pinned inputs are restored")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("ldcad-shadow-library-"))
+        })
+        .expect("the LDCad shadow library is restored");
+    let mut shadow_files = pinned("ldcad-shadow-bundle").0;
+    for part in [
+        "parts/32494.dat",
+        "parts/92906.dat",
+        "parts/2706.dat",
+        "parts/2704.dat",
+        "parts/50921.dat",
+        "p/duplopin.dat",
+        "p/duplohol.dat",
+        "parts/53551.dat",
+        "parts/u9103.dat",
+    ] {
+        let text = fs::read_to_string(shadow_root.join(part)).expect("shadow snap");
+        shadow_files.insert(part.to_string(), text);
+    }
+    let shadow = MemoryLibrary(shadow_files);
+    let groups = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/asset-pipeline/shadow-patches/ball-groups.dat"),
+    )
+    .expect("ball groups");
+    let patches = memory(&[(brick_extract::grouped_balls::BALL_GROUPS_FILE, &groups)]);
+    let verified = HashSet::new();
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
+            files: &patches,
+            verified: &verified,
+        }),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the probe measures"),
+    );
+    let mut balls = |path: &str| {
+        let extraction = extractor.extract(path);
+        let mut found: Vec<(Gender, [f64; 3], f64, Option<String>)> = extraction
+            .connectors
+            .iter()
+            .filter_map(|connector| mating_faces(connector).ok())
+            .flatten()
+            .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
+            .map(|face| (face.gender, face.origin, face.sections[0].size, face.group))
+            .collect();
+        found.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("finite"));
+        found
+    };
+    let group = |name: &str| Some(name.to_string());
+    assert_eq!(
+        balls("parts/32494.dat"),
+        vec![(Gender::Male, [0.0, 0.0, 0.0], 6.0, group("nudge1"))]
+    );
+    assert_eq!(
+        balls("parts/92906.dat"),
+        vec![(Gender::Female, [0.0, 0.0, 0.0], 6.0, group("nudge1"))]
+    );
+    assert_eq!(
+        balls("parts/2706.dat"),
+        vec![(Gender::Male, [0.0, 0.0, 0.0], 5.0, group("techFigFoot"))]
+    );
+    assert_eq!(
+        balls("parts/2704.dat"),
+        vec![(Gender::Female, [0.0, -40.0, 0.0], 5.0, group("techFigFoot"))]
+    );
+    assert_eq!(
+        balls("parts/50921.dat"),
+        vec![(Gender::Male, [0.0, 0.0, -60.0], 12.7, group("techBallJnt"))]
+    );
+    for unread in [
+        "p/duplopin.dat",
+        "p/duplohol.dat",
+        "parts/53551.dat",
+        "parts/u9103.dat",
+    ] {
+        assert_eq!(balls(unread), vec![], "{unread}");
+    }
+}
+
+#[test]
 fn inheritance_includes_refuse_a_part_whose_inherited_snaps_belong_to_numbered_pieces() {
     let pair = "0 Custom Pair\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n1 16 20 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n";
     let library = with_parts(pinned("ldraw"), &[("parts/pair.dat", pair.to_string())]);

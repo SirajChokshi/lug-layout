@@ -958,6 +958,11 @@
           ]
         },
         "shadowPatchManifest": {
+          "ballGroups": [
+            {"declaredFree":false,"group":"nudge1","radius":6.0},
+            {"declaredFree":true,"group":"techBallJnt","radius":12.7},
+            {"declaredFree":false,"group":"techFigFoot","radius":5.0}
+          ],
           "ldraw": {
             "archive": "ldraw-parts.tar.gz",
             "commit": "c70360d1c588be894997b2168c61909bc8058c4d",

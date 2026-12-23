@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 26;
+export const LAYOUT_PROTOCOL = 27;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -219,6 +219,7 @@ export const STAGED_SECTION_FLOATS = 2;
 export const STAGED_FACE_WORDS = 7;
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
+const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -931,7 +932,7 @@ export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number)
     words[at] = i;
     words[at + 1] = faces.shape[i] ?? 0;
     words[at + 2] = faces.gender[i] ?? 0;
-    words[at + 3] = axis;
+    words[at + 3] = axis >= AXIS_CODES ? axis - AXIS_CODES : axis;
     words[at + 4] = faces.origin[origin] ?? 0;
     words[at + 5] = faces.origin[origin + 1] ?? 0;
     words[at + 6] = faces.origin[origin + 2] ?? 0;
@@ -2099,7 +2100,7 @@ export class LayoutKernel {
       words[w++] = model.origin[i * 3] ?? 0;
       words[w++] = model.origin[i * 3 + 1] ?? 0;
       words[w++] = model.origin[i * 3 + 2] ?? 0;
-      words[w++] = model.axis[i] ?? 0;
+      words[w++] = (model.axis[i] ?? 0) % AXIS_CODES;
       words[w++] = model.gender[i] ?? 0;
       words[w++] = model.source[i] ?? 0;
       words[w++] = model.status[i] ?? 0;

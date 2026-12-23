@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1433,6 +1433,95 @@ fn referrers(root: &Path) -> Result<HashMap<String, BTreeSet<String>>, String> {
     Ok(by_child)
 }
 
+fn measured_ball_groups(
+    library: &LazyLibrary,
+    shadow_root: &Path,
+) -> Result<Vec<(String, f64, bool)>, String> {
+    use brick_extract::grouped_balls::{part_points, sphere_group, surrounds};
+    let mut declared: BTreeSet<(String, u64)> = BTreeSet::new();
+    let mut sides: BTreeMap<(String, u64), [bool; 2]> = BTreeMap::new();
+    let mut inside: BTreeSet<(String, u64)> = BTreeSet::new();
+    let mut files = Vec::new();
+    for folder in ["parts", "parts/s", "p"] {
+        let listing =
+            fs::read_dir(shadow_root.join(folder)).map_err(|e| format!("{folder}: {e}"))?;
+        for entry in listing.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.ends_with(".dat") {
+                files.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        let text =
+            fs::read_to_string(shadow_root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
+        if !text.contains("bounding=sph") {
+            continue;
+        }
+        let connectors: Vec<Connector> = parse_metas(&text)
+            .into_iter()
+            .flatten()
+            .filter_map(|parsed| match parsed.meta {
+                Meta::Snap(connector) => Some(connector),
+                _ => None,
+            })
+            .collect();
+        let spheres: Vec<(&str, Gender, f64, &Connector)> = connectors
+            .iter()
+            .filter_map(|c| sphere_group(c).map(|(g, s, r)| (g, s, r, c)))
+            .collect();
+        if spheres.is_empty() {
+            continue;
+        }
+        let Some(points) = part_points(library, &path) else {
+            continue;
+        };
+        for &(group, gender, radius, connector) in &spheres {
+            let key = (group.to_string(), radius.to_bits());
+            if matches!(
+                connector.shape,
+                Shape::Generic {
+                    free_placement: true,
+                    ..
+                }
+            ) {
+                declared.insert(key.clone());
+            }
+            if spheres
+                .iter()
+                .any(|&(other, side, _, _)| other == group && side != gender)
+            {
+                inside.insert(key.clone());
+            }
+            let [x, y, z] = connector.placement.apply([0.0; 3]);
+            if surrounds(&points, [x, -y, z], radius) {
+                let slot = sides.entry(key).or_default();
+                slot[usize::from(gender == Gender::Female)] = true;
+            }
+        }
+    }
+    Ok(sides
+        .into_iter()
+        .filter(|(key, [male, female])| *male && *female && !inside.contains(key))
+        .map(|((group, radius), _)| {
+            let free = declared.contains(&(group.clone(), radius));
+            (group, f64::from_bits(radius), free)
+        })
+        .collect())
+}
+
+fn ball_groups_text(groups: &[(String, f64, bool)]) -> String {
+    let mut text = String::from(
+        "0 Ball-joint snap groups measured from LDraw geometry\n0 Author: Brick Railroad project additions\n0 !LICENSE CC BY-SA 4.0, see LICENSE.md\n",
+    );
+    for (group, radius, free) in groups {
+        let flag = if *free { " declaredFree" } else { "" };
+        text.push_str(&format!("0 !BRR BALL_GROUP {group} {radius}{flag}\n"));
+    }
+    text
+}
+
 fn coverage(
     ldraw: &Path,
     library: &LazyLibrary,
@@ -1851,6 +1940,21 @@ fn run() -> Result<bool, String> {
     }
     let mut updated = manifest.clone();
     updated["ldraw"] = source;
+    if let Some(root) = values.get("--shadow") {
+        let groups = measured_ball_groups(&library, Path::new(root))?;
+        updated["ballGroups"] = Value::Array(
+            groups
+                .iter()
+                .map(|(group, radius, free)| {
+                    json!({ "group": group, "radius": radius, "declaredFree": free })
+                })
+                .collect(),
+        );
+        texts.insert(
+            brick_extract::grouped_balls::BALL_GROUPS_FILE.to_string(),
+            ball_groups_text(&groups),
+        );
+    }
     if let Some(rows) = updated["patches"].as_array_mut() {
         for (row, (measured, upstream)) in rows.iter_mut().zip(measured_rows) {
             row["measured"] = measured;

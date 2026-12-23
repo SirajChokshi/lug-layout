@@ -69,27 +69,22 @@ export function sightThrough(
   return depth;
 }
 
-export const sightRay = () => new Float64Array(RAY_INTS);
-const lattice = (value: number, step: number) => ((value % step) + step) % step;
+export function sightRay(): Float64Array {
+  return new Float64Array(RAY_INTS);
+}
+
+function lattice(value: number, step: number): number {
+  return ((value % step) + step) % step;
+}
 
 function nearestToZero(value: number, step: number): number {
   const remainder = lattice(value, step);
   return remainder > step / 2 ? remainder - step : remainder;
 }
 
-let balls: SnapMating["shapes"];
-const ball = (model: ModelConnectors, k: number) => balls.directionless(model.shape[k] ?? 0);
-const pairs = (
-  held: ModelConnectors,
-  i: number,
-  rot: Rot90,
-  model: ModelConnectors,
-  j: number,
-  w: number,
-) => (ball(model, j) ? ball(held, i) : rotatedAxis(held.axis[i] ?? 0, rot) === w);
-
-const stepAlong = (axis: number, dimension: number) =>
-  axisDimension(axis) === dimension ? axisSign(axis) : 0;
+function stepAlong(axis: number, dimension: number): number {
+  return axisDimension(axis) === dimension ? axisSign(axis) : 0;
+}
 
 function seatedOffset(ranges: Int32Array): number {
   let best = Number.NaN;
@@ -129,9 +124,7 @@ export class FrameSnap {
   private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
   private readonly local = new Float64Array(VECTOR_INTS);
 
-  constructor(private readonly mating: SnapMating) {
-    balls = mating.shapes;
-  }
+  constructor(private readonly mating: SnapMating) {}
 
   nearest(
     held: ModelConnectors,
@@ -149,27 +142,40 @@ export class FrameSnap {
     skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
     const tableSixteenths = tableYPlates * PLATE_SIXTEENTHS;
-    for (let pass = 0; pass < 2; pass++)
-      if (
-        this.scan(
-          held,
-          rot,
-          placed,
-          poses,
-          count,
-          ray,
-          partUnderCursorEnd,
-          sight,
-          reachLdu,
-          tableSixteenths,
-          pass === 0,
-          out,
-          seat,
-          skipsMale,
-        )
+    return (
+      this.scan(
+        held,
+        rot,
+        placed,
+        poses,
+        count,
+        ray,
+        partUnderCursorEnd,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        true,
+        out,
+        seat,
+        skipsMale,
+      ) ||
+      this.scan(
+        held,
+        rot,
+        placed,
+        poses,
+        count,
+        ray,
+        partUnderCursorEnd,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        false,
+        out,
+        seat,
+        skipsMale,
       )
-        return true;
-    return false;
+    );
   }
 
   private scan(
@@ -239,13 +245,13 @@ export class FrameSnap {
         if (bestFront && !front) continue;
         if (squared >= (front === bestFront ? bestSquared : reachSquared)) continue;
         const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
-        if (!ball(model, j) && facesAwayFrom(ray, facing)) continue;
+        if (facesAwayFrom(ray, facing)) continue;
         const wanted = oppositeAxis(facing);
         let candidates = 0;
         let candidateEngaged = 0;
         for (let i = 0; i < held.count; i++) {
           if (held.gender[i] === model.gender[j]) continue;
-          if (!pairs(held, i, rot, model, j, wanted)) continue;
+          if (rotatedAxis(held.axis[i] ?? 0, rot) !== wanted) continue;
           const offset = this.seatedOffsetOf(held, i, model, j, skipsMale);
           if (Number.isNaN(offset)) continue;
           this.turn(held, i, cos, sin);
@@ -320,7 +326,7 @@ export class FrameSnap {
     let seatEngaged = Number.NaN;
     for (let e = lines.first(dimension, u, v); lines.holds(e, dimension, u, v); e++) {
       const m = lines.connector[e] ?? 0;
-      if (model.axis[m] !== axis && !ball(model, m)) continue;
+      if (model.axis[m] !== axis) continue;
       const o = m * VECTOR_INTS;
       const mx = model.origin[o + X] ?? 0;
       const mz = model.origin[o + Z] ?? 0;
@@ -330,7 +336,7 @@ export class FrameSnap {
       const placedMale = model.gender[m] === GENDER_MALE;
       for (let k = 0; k < held.count; k++) {
         if (held.gender[k] === model.gender[m]) continue;
-        if (!pairs(held, k, rot, model, m, wanted)) continue;
+        if (rotatedAxis(held.axis[k] ?? 0, rot) !== wanted) continue;
         if (!skippedMale(placedMale ? (model.shape[m] ?? -1) : (held.shape[k] ?? -1))) continue;
         const offset = this.seatedOffsetOf(held, k, model, m, NO_SKIPPED_MALE);
         if (Number.isNaN(offset)) continue;
@@ -408,9 +414,7 @@ export class FrameSnap {
       const hy = ty + (this.turned[Y] ?? 0);
       const hz = tz + (this.turned[Z] ?? 0);
       const wanted = rotatedAxis(held.axis[k] ?? 0, rot);
-      const axis = ball(held, k)
-        ? (held.axis[k] ?? X)
-        : rotatedAxis(oppositeAxis(wanted), toPlaced);
+      const axis = rotatedAxis(oppositeAxis(wanted), toPlaced);
       const dimension = axisDimension(axis);
       this.local[X] = pc * (hx - poseX) - ps * (hz - poseZ);
       this.local[Y] = hy - poseY;
@@ -419,7 +423,7 @@ export class FrameSnap {
       const v = this.local[acrossV(dimension)] ?? 0;
       for (let e = lines.first(dimension, u, v); lines.holds(e, dimension, u, v); e++) {
         const m = lines.connector[e] ?? 0;
-        if (held.gender[k] === model.gender[m] || !pairs(held, k, rot, model, m, wanted)) continue;
+        if (held.gender[k] === model.gender[m] || model.axis[m] !== axis) continue;
         const o = m * VECTOR_INTS;
         const mx = model.origin[o + X] ?? 0;
         const mz = model.origin[o + Z] ?? 0;
