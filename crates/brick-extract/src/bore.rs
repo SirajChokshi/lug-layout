@@ -165,18 +165,32 @@ fn exact_hit(origin: Vec3, ray: Vec3, triangle: &Triangle) -> bool {
     let x: [Exact; 3] = [0, 1, 2].map(|k| o[k].mul(&scale).add(&d[k].mul(&reach)));
     let scaled = |p: &[Exact; 3]| -> [Exact; 3] { [0, 1, 2].map(|k| p[k].mul(&scale)) };
     let (a, b, c) = (scaled(&a), scaled(&b), scaled(&c));
-    let drop = (0..3)
-        .max_by(|&i, &j| normal[i].abs().compare(&normal[j].abs()))
-        .unwrap_or(0);
-    let flat =
-        |p: &[Exact; 3]| -> [Exact; 2] { [p[(drop + 1) % 3].clone(), p[(drop + 2) % 3].clone()] };
-    let (a, b, c, x) = (flat(&a), flat(&b), flat(&c), flat(&x));
     let orient = |p: &[Exact; 2], q: &[Exact; 2], r: &[Exact; 2]| {
         q[0].sub(&p[0])
             .mul(&r[1].sub(&p[1]))
             .sub(&q[1].sub(&p[1]).mul(&r[0].sub(&p[0])))
             .sign()
     };
+    let projected = |drop: usize| {
+        let flat = |p: &[Exact; 3]| -> [Exact; 2] {
+            [p[(drop + 1) % 3].clone(), p[(drop + 2) % 3].clone()]
+        };
+        (flat(&a), flat(&b), flat(&c), flat(&x))
+    };
+    let along_ray_axis = (0..3)
+        .max_by(|&i, &j| d[i].abs().compare(&d[j].abs()))
+        .unwrap_or(0);
+    let drop = {
+        let (pa, pb, pc, _) = projected(along_ray_axis);
+        if orient(&pa, &pb, &pc) == Ordering::Equal {
+            (0..3)
+                .max_by(|&i, &j| normal[i].abs().compare(&normal[j].abs()))
+                .unwrap_or(0)
+        } else {
+            along_ray_axis
+        }
+    };
+    let (a, b, c, x) = projected(drop);
     let winding = orient(&a, &b, &c);
     if winding == Ordering::Equal {
         return false;
@@ -279,10 +293,114 @@ fn raw_polygons(
             continue;
         }
         let bisector = unit([0, 1, 2].map(|j| ua[j] + ub[j]));
-        let first = rotate(bisector, axis.direction, -step / 2.0);
-        let polygon: Vec<Vec3> = (0..sides)
-            .map(|k| rotate(first, axis.direction, step * k as f64))
+        let toward_a = if dot(cross(bisector, ua), axis.direction) < 0.0 {
+            -step / 2.0
+        } else {
+            step / 2.0
+        };
+        let seed = rotate(bisector, axis.direction, toward_a);
+        let on_circle: Vec<Vec3> = edges
+            .iter()
+            .flat_map(|&(u, v)| [u, v])
+            .filter(|&p| identifies_each(p, unit(p).map(|c| c * radius)))
             .collect();
+        let first = (0..3).fold(seed, |from, _| {
+            if on_circle.is_empty() {
+                return from;
+            }
+            let sum: f64 = on_circle
+                .iter()
+                .map(|&p| {
+                    let bearing = atan2(dot(cross(from, p), axis.direction), dot(from, p));
+                    bearing - (bearing / step).round() * step
+                })
+                .sum();
+            rotate(from, axis.direction, sum / on_circle.len() as f64)
+        });
+        let ring_at = |from: Vec3| -> Vec<Vec3> {
+            (0..sides)
+                .map(|k| rotate(from, axis.direction, step * k as f64))
+                .collect()
+        };
+        let held_by = |from: Vec3| {
+            let ring = ring_at(from);
+            on_circle
+                .iter()
+                .filter(|&&p| {
+                    let bearing = atan2(dot(cross(from, p), axis.direction), dot(from, p));
+                    let k = (bearing / step).round().rem_euclid(sides as f64) as usize % sides;
+                    identifies_each(p, ring[k].map(|c| c * radius))
+                })
+                .count()
+        };
+        let mut bounds: Vec<f64> = Vec::new();
+        for &p in &on_circle {
+            let bearing = atan2(dot(cross(first, p), axis.direction), dot(first, p));
+            let k = (bearing / step).round();
+            let at = rotate(first, axis.direction, k * step);
+            let tangent = cross(axis.direction, at);
+            let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+            for j in 0..3 {
+                let offset = p[j] - at[j] * radius;
+                let speed = tangent[j] * radius;
+                if speed == 0.0 {
+                    continue;
+                }
+                let a = (offset - IDENTIFY_LDU) / speed;
+                let b = (offset + IDENTIFY_LDU) / speed;
+                low = low.max(a.min(b));
+                high = high.min(a.max(b));
+            }
+            if low <= high {
+                bounds.push(low);
+                bounds.push(high);
+            }
+        }
+        bounds.sort_by(f64::total_cmp);
+        bounds.dedup();
+        let middles: Vec<f64> = bounds.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
+        let first = bounds
+            .iter()
+            .chain(&middles)
+            .map(|&shift| rotate(first, axis.direction, shift))
+            .chain(std::iter::once(first))
+            .map(|from| (held_by(from), from))
+            .fold(
+                (0, first),
+                |best, next| {
+                    if next.0 > best.0 {
+                        next
+                    } else {
+                        best
+                    }
+                },
+            )
+            .1;
+        let best = held_by(first);
+        let mut kept: Vec<Vec<bool>> = Vec::new();
+        let all_corners = edges.len() * 2;
+        let complete = best == all_corners;
+        for &shift in bounds.iter().chain(&middles).filter(|_| !complete) {
+            let from = rotate(first, axis.direction, shift);
+            if held_by(from) < best {
+                continue;
+            }
+            let candidate = ring_at(from);
+            let signature: Vec<bool> = edges
+                .iter()
+                .flat_map(|&(u, v)| [u, v])
+                .map(|p| {
+                    candidate
+                        .iter()
+                        .any(|d| identifies_each(p, d.map(|c| c * radius)))
+                })
+                .collect();
+            if !kept.contains(&signature) {
+                kept.push(signature);
+                polygons.push(candidate);
+            }
+        }
+        let polygon = ring_at(first);
         let positions: Vec<Vec3> = polygon.iter().map(|d| d.map(|c| c * radius)).collect();
         let on = |p: Vec3| {
             let bearing = atan2(dot(cross(first, p), axis.direction), dot(first, p));
@@ -310,8 +428,10 @@ fn raw_polygons(
         if held.len() < 4 {
             continue;
         }
-        for j in members {
-            covered[j] = true;
+        if held.len() == sides {
+            for j in members {
+                covered[j] = true;
+            }
         }
         polygons.push(polygon);
     }
@@ -421,9 +541,21 @@ impl CircleLattice {
         axis: &BoreAxis,
         radius: f64,
     ) -> Option<Tessellation> {
-        self.rings(radius)
+        let rings = self.rings(radius);
+        rings
             .iter()
-            .filter_map(|ring| tessellation_of(faces, |p| ring.corner(p, axis), same_direction))
+            .filter_map(|ring| {
+                let locate = |p: Vec3| {
+                    ring.corner(p, axis).or_else(|| {
+                        rings
+                            .iter()
+                            .filter(|other| other.positions.len() == ring.positions.len())
+                            .find_map(|other| other.corner(p, axis))
+                            .and_then(|found| ring.nearest(found, axis))
+                    })
+                };
+                tessellation_of(faces, locate, same_direction)
+            })
             .max_by_key(|t| t.drawn.iter().filter(|&&d| d).count())
     }
 
@@ -527,6 +659,22 @@ impl Ring {
                 index,
                 sides: self.positions.len(),
             })
+    }
+
+    fn nearest(&self, found: Corner, axis: &BoreAxis) -> Option<Corner> {
+        let sides = self.positions.len();
+        let start = *self.positions.first()?;
+        let bearing = atan2(
+            dot(cross(start, found.direction), axis.direction),
+            dot(start, found.direction),
+        );
+        let step = 2.0 * PI / sides as f64;
+        let index = (bearing / step).round().rem_euclid(sides as f64) as usize % sides;
+        Some(Corner {
+            direction: found.direction,
+            index,
+            sides,
+        })
     }
 }
 
@@ -649,6 +797,8 @@ struct InteriorMesh<'m> {
     axis: BoreAxis,
     tessellations: Vec<Tessellation>,
     lattice: CircleLattice,
+    welded: Vec<Triangle>,
+    relief: Vec<Option<f64>>,
 }
 
 impl<'m> InteriorMesh<'m> {
@@ -718,14 +868,24 @@ impl<'m> InteriorMesh<'m> {
             })
             .map(|(index, _)| index)
             .collect();
-        InteriorMesh {
+        let mut mesh = InteriorMesh {
             triangles,
             walls,
             near,
             axis,
             tessellations: tessellations(triangles, spans, &axis, mouth, &lattice),
             lattice,
+            welded: Vec::new(),
+            relief: Vec::new(),
+        };
+        mesh.welded = mesh.welded_triangles();
+        mesh.relief = vec![None; triangles.len()];
+        for &i in &mesh.near {
+            if mesh.walls[i].is_none() {
+                mesh.relief[i] = mesh.relief_radius(&triangles[i], mouth.bore_radius);
+            }
         }
+        mesh
     }
 
     fn depths(&self) -> Vec<f64> {
@@ -742,6 +902,55 @@ impl<'m> InteriorMesh<'m> {
         depths
     }
 
+    fn welded_triangles(&self) -> Vec<Triangle> {
+        let mut kept: Vec<(Vec3, f64, Vec3)> = Vec::new();
+        let mut weld = |p: Vec3| -> Vec3 {
+            let Some(radius) = sixteenth(radial(p, &self.axis)) else {
+                return p;
+            };
+            let Some(off) = self.lattice.circle(radius).identify(p, &self.axis) else {
+                return p;
+            };
+            let depth = depth_of(p, &self.axis);
+            match kept
+                .iter()
+                .find(|(o, d, _)| *o == off && identifies(d - depth))
+            {
+                Some((_, _, first)) => *first,
+                None => {
+                    kept.push((off, depth, p));
+                    p
+                }
+            }
+        };
+        self.near
+            .iter()
+            .map(|&i| {
+                let triangle = &self.triangles[i];
+                Triangle {
+                    points: triangle.points.map(&mut weld),
+                    ..*triangle
+                }
+            })
+            .collect()
+    }
+
+    fn relief_radius(&self, triangle: &Triangle, bore: f64) -> Option<f64> {
+        let (low, high) = depth_span(triangle, &self.axis);
+        if identifies(high - low) {
+            return None;
+        }
+        let radius = triangle
+            .points
+            .iter()
+            .find_map(|&p| sixteenth(radial(p, &self.axis)))
+            .filter(|&r| r > bore)?;
+        self.lattice
+            .circle(radius)
+            .holds(triangle, &self.axis)
+            .then_some(radius)
+    }
+
     fn rays(&self, depth: f64, bore: f64) -> Vec<Option<f64>> {
         let (e1, e2) = across(self.axis.direction);
         let centre = along(self.axis.point, self.axis.direction, depth);
@@ -751,11 +960,15 @@ impl<'m> InteriorMesh<'m> {
                 let ray = [0, 1, 2].map(|i| e1[i] * cos(angle) + e2[i] * sin(angle));
                 self.near
                     .iter()
-                    .filter_map(|&i| {
-                        hit(centre, ray, &self.triangles[i]).map(|d| match self.walls[i] {
+                    .zip(&self.welded)
+                    .filter_map(|(&i, triangle)| {
+                        hit(centre, ray, triangle).map(|d| match self.walls[i] {
                             Some(w) => w,
                             None if d < bore && self.chorded(&self.triangles[i], bore) => bore,
-                            None => d,
+                            None => match self.relief[i] {
+                                Some(r) if d < r => r,
+                                _ => d,
+                            },
                         })
                     })
                     .min_by(f64::total_cmp)
@@ -800,18 +1013,20 @@ impl<'m> InteriorMesh<'m> {
         if drawn_bore {
             return false;
         }
-        let bore = self.lattice.circle(mouth.bore_radius);
-        let counterbore = self.lattice.circle(mouth.counterbore_radius);
         self.near.iter().any(|&i| {
             let triangle = &self.triangles[i];
             if self.walls[i].is_some() || !spans_slab(triangle) {
                 return false;
             }
             let radii = triangle.points.map(|p| radial(p, &self.axis));
-            radii.iter().all(|&r| {
-                !inside_bore(r, mouth.bore_radius) && r < mouth.counterbore_radius - IDENTIFY_LDU
-            }) && !bore.holds(triangle, &self.axis)
-                && !counterbore.holds(triangle, &self.axis)
+            radii
+                .iter()
+                .all(|&r| r < mouth.counterbore_radius - IDENTIFY_LDU)
+                && radii.iter().any(|&r| !inside_bore(r, mouth.bore_radius))
+                && ![mouth.bore_radius, mouth.counterbore_radius]
+                    .into_iter()
+                    .chain(radii.iter().filter_map(|&r| sixteenth(r)))
+                    .any(|r| self.lattice.circle(r).holds(triangle, &self.axis))
         })
     }
 
@@ -836,6 +1051,9 @@ impl<'m> InteriorMesh<'m> {
                 };
             }
             if free.iter().all(|r| r.is_finite()) && locks(&free, mouth.bore_radius) {
+                if self.unidentified_wall(from, to, mouth) {
+                    return Slab::Unidentified { radius: narrowest };
+                }
                 return Slab::Clear {
                     shape: BoreShape::Axle {
                         tip: mouth.bore_radius,
@@ -849,7 +1067,7 @@ impl<'m> InteriorMesh<'m> {
             return Slab::Open;
         }
         if self.unidentified_wall(from, to, mouth) {
-            return Slab::Blocked;
+            return Slab::Unidentified { radius: narrowest };
         }
         match sixteenth(narrowest).filter(|&r| r >= mouth.bore_radius) {
             Some(radius) => Slab::Clear {
@@ -1124,7 +1342,22 @@ fn tessellations(
         })
         .map(|(t, _)| t)
         .collect();
-    for radius in [mouth.bore_radius, mouth.counterbore_radius] {
+    let radii = [mouth.bore_radius, mouth.counterbore_radius]
+        .into_iter()
+        .chain(
+            faces
+                .iter()
+                .flat_map(|t| t.points)
+                .filter_map(|p| sixteenth(radial(p, axis)))
+                .filter(|&r| r > mouth.bore_radius && r < mouth.counterbore_radius),
+        )
+        .fold(Vec::new(), |mut all, r| {
+            if !all.contains(&r) {
+                all.push(r);
+            }
+            all
+        });
+    for radius in radii {
         if let Some(raw) = lattice.best_tessellation(&faces, axis, radius) {
             if raw.widest_segment().at_most(widest) {
                 out.push(raw);

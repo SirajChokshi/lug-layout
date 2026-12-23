@@ -550,11 +550,8 @@ fn a_raw_bore_vertex_off_its_circle_position_on_one_axis_is_not_a_bore_wall() {
     assert!(identifies(x - exact_x) && !identifies(y - exact_y));
     let holes = pin_holes(&extraction.connectors);
     assert!(
-        holes.iter().all(|hole| hole
-            .4
-            .iter()
-            .any(|section| section.shape != SectionShape::Round)),
-        "a vertex off its circle position on one axis draws no round bore: {holes:?}"
+        holes.is_empty(),
+        "a vertex off its circle position on one axis draws no bore: {holes:?}"
     );
 }
 
@@ -664,4 +661,93 @@ fn a_3_decimal_bore_off_the_circle_is_not_a_round_pin_hole() {
             "{name}: {holes:?}"
         );
     }
+}
+
+fn raw_ring(sides: usize, radius: f64, turn: f64, decimals: usize, from: f64, to: f64) -> String {
+    let corner = |k: usize| {
+        let angle = 2.0 * std::f64::consts::PI * k as f64 / sides as f64 + turn;
+        (
+            format!("{:.*}", decimals, radius * cos(angle)),
+            format!("{:.*}", decimals, radius * sin(angle)),
+        )
+    };
+    (0..sides)
+        .map(|k| {
+            let (x1, y1) = corner(k);
+            let (x2, y2) = corner(k + 1);
+            format!("4 16 {x1} {y1} {from} {x2} {y2} {from} {x2} {y2} {to} {x1} {y1} {to}\n")
+        })
+        .collect()
+}
+
+#[test]
+fn a_raw_relief_between_two_raw_bore_stretches_leaves_the_hole_open() {
+    let bore = raw_ring(16, 6.0, 0.0, 3, -16.0, -6.0)
+        + &raw_ring(16, 7.0, 0.0, 3, -6.0, 6.0)
+        + &raw_ring(16, 6.0, 0.0, 3, 6.0, 16.0);
+    let extraction = extract(ends_only() + &bore);
+    let holes = pin_holes(&extraction.connectors);
+    assert_eq!(holes.len(), 1, "{:?}", extraction.issues);
+    assert_eq!(holes[0].3, Caps::None, "{holes:?}");
+    assert!(
+        holes[0]
+            .4
+            .iter()
+            .all(|section| section.shape == SectionShape::Round),
+        "{holes:?}"
+    );
+}
+
+#[test]
+fn a_raw_bore_whose_closing_corner_is_recomputed_is_a_round_pin_hole() {
+    for sides in [16usize, 20, 24, 28, 32] {
+        let mut bore = String::new();
+        for k in 0..sides {
+            let a = 2.0 * std::f64::consts::PI * k as f64 / sides as f64;
+            let b = 2.0 * std::f64::consts::PI * (k + 1) as f64 / sides as f64;
+            let (x1, y1) = (6.0 * cos(a), 6.0 * sin(a));
+            let (mut x2, mut y2) = (6.0 * cos(b), 6.0 * sin(b));
+            if k + 1 == sides {
+                x2 = x2.next_up().next_up();
+                y2 = y2.next_down();
+            }
+            bore += &format!("4 16 {x1} {y1} -16 {x2} {y2} -16 {x2} {y2} 16 {x1} {y1} 16\n");
+        }
+        let extraction = extract(ends_only() + &bore);
+        let holes = pin_holes(&extraction.connectors);
+        assert!(!holes.is_empty(), "{sides}: {:?}", extraction.issues);
+        assert!(
+            holes.iter().all(|hole| hole
+                .4
+                .iter()
+                .all(|section| section.shape == SectionShape::Round)),
+            "{sides}: {holes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_3_decimal_raw_32_gon_is_a_round_pin_hole() {
+    for turn in [0.0, 0.02, 0.05, 0.1, 1.0] {
+        let extraction = extract(ends_only() + &raw_ring(32, 6.0, turn, 3, -16.0, 16.0));
+        let holes = pin_holes(&extraction.connectors);
+        assert!(!holes.is_empty(), "{turn}: {:?}", extraction.issues);
+        assert!(
+            holes.iter().all(|hole| hole
+                .4
+                .iter()
+                .all(|section| section.shape == SectionShape::Round)),
+            "{turn}: {holes:?}"
+        );
+    }
+}
+
+#[test]
+fn the_large_steering_arms_pin_holds_no_hole_without_its_shadow_file() {
+    let library = restored_library("ldraw-library");
+    let holes = primitives(&library).unresolved_pairs("parts/41894.dat");
+    let measured = inferred(&library).hole_inner_ends("parts/41894.dat", holes);
+    let holes = pin_holes(&measured.connectors);
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes.iter().all(|hole| hole.0[0] == 0.0), "{holes:?}");
 }
