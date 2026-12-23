@@ -112,6 +112,7 @@ const derived = deriveLibraryParts(
     inventoryColors: inventoryColorCounts(inventoryCsv),
     ldrawColors: new Set([1, 2, 4, 15, 71, 151]),
     partGroups,
+    unseated: new Set(),
   },
   {},
 );
