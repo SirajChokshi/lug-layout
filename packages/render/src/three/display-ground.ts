@@ -451,7 +451,11 @@ export class DisplayGround {
     const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
     const stageGrid = this.gridShown.mul(this.gridFade());
     const top = vec4(
-      mix(this.underlaid(TABLE_TOP_COLOR, stageGrid), this.underlaid(PLAN_GROUND_SRGB, stageGrid), this.planView),
+      mix(
+        this.underlaid(TABLE_TOP_COLOR, stageGrid),
+        this.underlaid(PLAN_GROUND_SRGB, stageGrid),
+        this.planView,
+      ),
       1,
     );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
