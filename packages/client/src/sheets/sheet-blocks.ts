@@ -12,7 +12,7 @@ import {
   type Point,
   type TextStyle,
 } from "./draw-list.ts";
-import { scaleText } from "./drawing-scale.ts";
+import { scaleText, studGridText } from "./drawing-scale.ts";
 import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
@@ -65,6 +65,7 @@ export interface TitleContent {
   readonly lines: ReadonlyArray<TitleLine>;
   readonly denominator: number;
   readonly pixelsPerMm?: number;
+  readonly studGrid?: boolean;
 }
 
 export function verdictText({ verdict }: PlanSheet): string {
@@ -169,6 +170,7 @@ const LEFT_OFF_WORDS: Readonly<Record<LeftOffNote["kind"], string>> = {
   zone: "Zone name",
   text: "Label",
   ruler: "Ruler length",
+  legend: "Legend",
 };
 const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOffReason, string>>>> =
   {
@@ -183,6 +185,10 @@ const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOff
     ruler: {
       "too-big": "too big to print at this sheet's scale",
       "no-clear-spot": "no clear spot by its ruler",
+    },
+    legend: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot where it's placed",
     },
   };
 
@@ -232,24 +238,31 @@ export class SheetBlocks {
       }
     }
     y += type.mm(BLOCK_PADDING_MM);
-    const bar = this.checkBar(content.denominator, widthMm, content.pixelsPerMm);
+    const bar = this.checkBar(
+      content.denominator,
+      widthMm,
+      content.pixelsPerMm,
+      content.studGrid === true,
+    );
     items.push(placed("check", bar, [0, y]));
     y += bar.height + type.mm(BLOCK_PADDING_MM);
     items.push(rule([0, y], [widthMm, y]));
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  checkBar(denominator: number, widthMm: number, pixelsPerMm?: number): Block {
+  checkBar(denominator: number, widthMm: number, pixelsPerMm?: number, studGrid = false): Block {
     const { type } = this;
     const tick = type.mm(TICK_MM);
     const barY = tick;
     const length = lengthText(CHECK_BAR_STUDS * denominator * STUD_LDU);
     const scale = denominator === 1 ? "" : ` at ${scaleText(denominator)}`;
+    const gridText = studGrid ? studGridText(denominator) : null;
+    const grid = gridText === null ? "" : `; ${gridText}`;
     const gap = type.mm(CHECK_LABEL_GAP_MM);
     const lines = this.typeface.wrapped(
       pixelsPerMm === undefined
-        ? `this bar measures ${CHECK_BAR_MM} mm at 100%: ${length}${scale}`
-        : `this bar is ${CHECK_BAR_MM * pixelsPerMm} px at ${pixelsPerMm} px per mm: ${length}`,
+        ? `this bar measures ${CHECK_BAR_MM} mm at 100%: ${length}${scale}${grid}`
+        : `this bar is ${CHECK_BAR_MM * pixelsPerMm} px at ${pixelsPerMm} px per mm: ${length}${grid}`,
       type.smallMm,
       widthMm - CHECK_BAR_MM - gap,
     );
@@ -335,7 +348,21 @@ export class SheetBlocks {
     return { width: widthMm, height: y + type.mm(BLOCK_PADDING_MM), items };
   }
 
-  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+  leastNotesWidth(titleWords: ReadonlyArray<string>, notes: ReadonlyArray<string>): number {
+    const { type } = this;
+    const indentMm = this.typeface.widthMm(`· `, type.smallMm);
+    const widest = (words: ReadonlyArray<string>, sizeMm: number) =>
+      Math.max(0, ...words.map((word) => this.typeface.widthMm(word, sizeMm)));
+    return Math.max(
+      widest(titleWords, type.textMm),
+      widest(
+        notes.flatMap((note) => note.split(" ")),
+        type.smallMm,
+      ) + indentMm,
+    );
+  }
+
+  private problemLines(verdict: SheetVerdict): string[] {
     const ordered = [
       ...verdict.problems.filter((problem) => problem.severity === "error"),
       ...verdict.problems.filter((problem) => problem.severity === "warning"),
@@ -346,31 +373,44 @@ export class SheetBlocks {
         (problem) => `${problem.severity === "error" ? "Error" : "Warning"}: ${problem.message}`,
       );
     const hidden = ordered.length - shown.length;
-    return this.notes(
-      title,
-      hidden > 0
-        ? [
-            ...shown,
-            `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`,
-          ]
-        : shown,
-      widthMm,
-    );
+    return hidden > 0
+      ? [...shown, `and ${plural(hidden, "more issue", "more issues")}: see Plan rules in the app`]
+      : shown;
+  }
+
+  problemNotes(verdict: SheetVerdict, widthMm: number, title: string): Block | null {
+    return this.notes(title, this.problemLines(verdict), widthMm);
+  }
+
+  problemNotesLeastWidth(verdict: SheetVerdict, title: string): number {
+    return this.leastNotesWidth([title], this.problemLines(verdict));
   }
 
   uncheckedNotes(verdict: SheetVerdict, widthMm: number): Block | null {
     return this.notes("Not checked yet", verdict.notChecked, widthMm);
   }
 
+  uncheckedNotesLeastWidth(verdict: SheetVerdict): number {
+    return this.leastNotesWidth(["Not checked yet"], verdict.notChecked);
+  }
+
+  private leftOffLines(leftOff: ReadonlyArray<LeftOffNote>): string[] {
+    return leftOff.map(
+      (note) =>
+        `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
+    );
+  }
+
   leftOffNotes(leftOff: ReadonlyArray<LeftOffNote>, widthMm: number): Block | null {
     return this.titledNotes(
       this.typeface.wrapped(LEFT_OFF_TITLE, this.type.textMm, widthMm),
-      leftOff.map(
-        (note) =>
-          `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
-      ),
+      this.leftOffLines(leftOff),
       widthMm,
     );
+  }
+
+  leftOffNotesLeastWidth(leftOff: ReadonlyArray<LeftOffNote>): number {
+    return this.leastNotesWidth(LEFT_OFF_TITLE.split(" "), this.leftOffLines(leftOff));
   }
 
   footerLines(lines: ReadonlyArray<string>, widthMm: number, style: TextStyle = this.small): Block {

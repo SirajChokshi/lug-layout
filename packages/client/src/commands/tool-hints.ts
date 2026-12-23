@@ -215,9 +215,23 @@ function pasteDetail(trackJoins: number, plan: ReadonlyArray<HeldPlanHint>): str
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
+function leavesNote(leaves: ReadonlyArray<LeftJoinView>): string | null {
   const left = leftJoins(leaves);
-  return left === null ? "" : ` · unjoins from ${left.names}`;
+  return left === null ? null : `unjoins from ${left.names}`;
+}
+
+function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
+  const note = leavesNote(leaves);
+  return note === null ? "" : ` · ${note}`;
+}
+
+function selectionJoinsText(snapshot: EditorSnapshot): string {
+  return `${opensText(snapshot.selectionOpensJoins)}${leavesText(snapshot.selectionLeaves)}`;
+}
+
+function selectionJoinsNote(snapshot: EditorSnapshot): string | null {
+  const notes = [opensNote(snapshot.selectionOpensJoins), leavesNote(snapshot.selectionLeaves)];
+  return notes.filter((note) => note !== null).join(" · ") || null;
 }
 
 function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
@@ -890,12 +904,14 @@ const NOTE_TOOL_TITLES: Readonly<Record<NoteToolKind, string>> = {
   zone: "Drawing zones",
   text: "Placing labels",
   ruler: "Drawing rulers",
+  legend: "Placing a legend",
 };
 
 const NOTE_TOOL_COMMANDS: Readonly<Record<NoteToolKind, CommandId>> = {
   zone: "zone-tool",
   text: "label-tool",
   ruler: "ruler-tool",
+  legend: "legend-tool",
 };
 
 function noteHints(noteTool: NoteToolView): ToolHint[] {
@@ -923,6 +939,14 @@ function noteHints(noteTool: NoteToolView): ToolHint[] {
         gesture("Click", "place or select"),
         gesture("Drag a label", "move it"),
         key("rotate", "turn"),
+        key("delete", "delete"),
+        key("cancel", "deselect"),
+        done,
+      ];
+    case "legend":
+      return [
+        gesture("Click", "place or select"),
+        gesture("Drag a legend", "move it"),
         key("delete", "delete"),
         key("cancel", "deselect"),
         done,
@@ -982,7 +1006,9 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const click = gesture("Click", clickText(feedback?.tone));
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
-  const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const turning =
+    (snapshot.hover?.turnOnR ?? false) &&
+    (feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false);
   const rotate = key("rotate", turning ? "turn to snap" : "rotate");
   if (snapshot.keyboardCursor !== null) {
     return [
@@ -1159,7 +1185,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         const lays = drag.closure === "exact" || drag.closure === null;
         return {
           ...(lays ? withPreview(dragged, track) : dragged),
-          hints: [key("select-tool", "stop drawing")],
+          hints: [key("cancel", "cancel stroke")],
         };
       }
       const holding = track ? heldPieceView(track) : null;
@@ -1238,6 +1264,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     case "zone":
     case "text":
     case "ruler":
+    case "legend":
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
@@ -1247,7 +1274,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: primary.label,
-          detail: snapshot.selectionRefusal ?? `in ${primary.of}`,
+          detail: snapshot.selectionRefusal ?? `in ${primary.of}${selectionJoinsText(snapshot)}`,
           hints: [
             gesture("Click it again", `select all of ${primary.of}`),
             gesture("Drag", `move all of ${primary.of}`),
@@ -1295,9 +1322,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
           detail:
-            snapshot.selectionRefusal ??
-            snapshot.selectionNote ??
-            opensNote(snapshot.selectionOpensJoins),
+            snapshot.selectionRefusal ?? snapshot.selectionNote ?? selectionJoinsNote(snapshot),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -1318,7 +1343,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${opensText(snapshot.selectionOpensJoins)}`,
+            `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${selectionJoinsText(snapshot)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),
@@ -1381,7 +1406,7 @@ function playView(play: PlaySnapshot): HintView {
     hints: [
       key("throttle-up", "faster"),
       key("throttle-down", "slower, then back"),
-      key("stop-train", "stop"),
+      key("stop-train", derailed || play.targetLduPerS !== 0 ? "stop" : "start"),
       key("rerail", "rerail"),
       gesture("Click a switch", "throw it"),
       key("play", "leave play"),

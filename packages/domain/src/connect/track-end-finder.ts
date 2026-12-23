@@ -365,7 +365,7 @@ export class TrackEndFinder implements PluginMateFinder {
     return NO_EXCEPT;
   }
 
-  private hold(model: ModelConnectors): void {
+  hold(model: ModelConnectors): void {
     const current = this.network.current;
     if (this.held === model && this.heldBy === current) return;
     let ends = this.heldEnds.get(model);

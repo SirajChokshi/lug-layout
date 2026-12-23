@@ -34,6 +34,7 @@ import {
   GHOST_PART_WARNED,
   SIDE_MARK_PIN,
   type GhostSideMarks,
+  type GhostStreetSide,
   type GhostTone,
 } from "../scene-backend.ts";
 import {
@@ -76,6 +77,11 @@ const PIN_LENGTH_PX = 12;
 const HOLE_HALF_WIDTH_PX = 6;
 const HOLE_DEPTH_PX = 8;
 const STROKE_FLOATS = 4;
+const STREET_SHAFT_PX = 18;
+const STREET_HEAD_PX = 10;
+const STREET_HEAD_HALF_WIDTH_PX = 8;
+const STREET_TIP_PX = STREET_SHAFT_PX + STREET_HEAD_PX;
+const NO_STREETS: ReadonlyArray<GhostStreetSide> = [];
 const PIN_STROKES = Float32Array.of(0, 0, 0, PIN_LENGTH_PX);
 const HOLE_STROKES = Float32Array.of(
   -HOLE_HALF_WIDTH_PX,
@@ -91,6 +97,21 @@ const HOLE_STROKES = Float32Array.of(
   HOLE_HALF_WIDTH_PX,
   0,
 );
+const STREET_ARROW_STROKES = Float32Array.of(
+  0,
+  0,
+  0,
+  STREET_TIP_PX,
+  STREET_HEAD_HALF_WIDTH_PX,
+  STREET_SHAFT_PX,
+  0,
+  STREET_TIP_PX,
+  -STREET_HEAD_HALF_WIDTH_PX,
+  STREET_SHAFT_PX,
+  0,
+  STREET_TIP_PX,
+);
+const STREET_STROKES_PER_SIDE = STREET_ARROW_STROKES.length / STROKE_FLOATS + 1;
 const SEGMENT_FLOATS = 4;
 const VEC4 = 4;
 const HELD_GLYPH_OPACITY = 0.85;
@@ -315,11 +336,41 @@ function strokesOf(sides: GhostSideMarks, mark: number): Float32Array {
 }
 
 function sideStrokes(sides: GhostSideMarks | null): number {
-  let count = 0;
-  for (let mark = 0; mark < (sides?.count ?? 0); mark++) {
-    if (sides) count += strokesOf(sides, mark).length / STROKE_FLOATS;
+  if (!sides) return 0;
+  let count = (sides.streets ?? NO_STREETS).length * STREET_STROKES_PER_SIDE;
+  for (let mark = 0; mark < sides.count; mark++) {
+    count += strokesOf(sides, mark).length / STROKE_FLOATS;
   }
   return count;
+}
+
+function writeStrokes(
+  from: Float32Array,
+  to: Float32Array,
+  start: number,
+  x: number,
+  z: number,
+  outX: number,
+  outZ: number,
+  strokes: Float32Array,
+): number {
+  let at = start;
+  for (let k = 0; k < strokes.length; k += STROKE_FLOATS) {
+    const acrossFrom = strokes[k] ?? 0;
+    const outFrom = strokes[k + 1] ?? 0;
+    const acrossTo = strokes[k + 2] ?? 0;
+    const outTo = strokes[k + 3] ?? 0;
+    from[at] = x;
+    from[at + 1] = z;
+    from[at + 2] = outX * outFrom - outZ * acrossFrom;
+    from[at + 3] = outZ * outFrom + outX * acrossFrom;
+    to[at] = x;
+    to[at + 1] = z;
+    to[at + 2] = outX * outTo - outZ * acrossTo;
+    to[at + 3] = outZ * outTo + outX * acrossTo;
+    at += VEC4;
+  }
+  return at;
 }
 
 function glyphMaterial(
@@ -624,26 +675,28 @@ export class HeldGlyph {
     if (!from || !to) return;
     let at = 0;
     for (let mark = 0; mark < sides.count; mark++) {
-      const x = sides.x[mark] ?? 0;
-      const z = sides.z[mark] ?? 0;
-      const outX = sides.outwardX[mark] ?? 0;
-      const outZ = sides.outwardZ[mark] ?? 0;
-      const strokes = strokesOf(sides, mark);
-      for (let k = 0; k < strokes.length; k += STROKE_FLOATS) {
-        const acrossFrom = strokes[k] ?? 0;
-        const outFrom = strokes[k + 1] ?? 0;
-        const acrossTo = strokes[k + 2] ?? 0;
-        const outTo = strokes[k + 3] ?? 0;
-        from[at] = x;
-        from[at + 1] = z;
-        from[at + 2] = outX * outFrom - outZ * acrossFrom;
-        from[at + 3] = outZ * outFrom + outX * acrossFrom;
-        to[at] = x;
-        to[at + 1] = z;
-        to[at + 2] = outX * outTo - outZ * acrossTo;
-        to[at + 3] = outZ * outTo + outX * acrossTo;
-        at += VEC4;
-      }
+      at = writeStrokes(
+        from,
+        to,
+        at,
+        sides.x[mark] ?? 0,
+        sides.z[mark] ?? 0,
+        sides.outwardX[mark] ?? 0,
+        sides.outwardZ[mark] ?? 0,
+        strokesOf(sides, mark),
+      );
+    }
+    for (const street of sides.streets ?? NO_STREETS) {
+      const { x, z, outwardX, outwardZ, halfLength } = street;
+      from[at] = x + outwardZ * halfLength;
+      from[at + 1] = z - outwardX * halfLength;
+      from[at + 2] = 0;
+      from[at + 3] = 0;
+      to[at] = x - outwardZ * halfLength;
+      to[at + 1] = z + outwardX * halfLength;
+      to[at + 2] = 0;
+      to[at + 3] = 0;
+      at = writeStrokes(from, to, at + VEC4, x, z, outwardX, outwardZ, STREET_ARROW_STROKES);
     }
     this.sides.commit(total);
     this.sideHalo.visible = true;

@@ -51,6 +51,7 @@ import {
   INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
   type BufferMemory,
+  STUD_OF_UNOWNED_PART,
   type ISceneBackend,
   type RebaseEvent,
   type WorldBox,
@@ -131,7 +132,7 @@ import {
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -507,6 +508,21 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
     color: second.ldraw,
     system: "ldraw:74746",
   });
+});
+
+it("ties each stud of laid track to the track part that carries it", () => {
+  const owners = new Set<number>();
+  const parts = new Set<number>();
+  for (const key of new Set(footprints.map((f) => f.key.chunkKey))) {
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
+    if (!chunk) continue;
+    for (let i = 0; i < chunk.count; i++) {
+      parts.add((STUD_OF_UNOWNED_PART | (chunk.partIndex[i] ?? 0)) >>> 0);
+    }
+    for (let s = 0; s < chunk.studs.count; s++) owners.add(chunk.studOwners?.[s] ?? 0);
+  }
+  expect(owners.size).toBeGreaterThan(0);
+  expect([...owners].every((owner) => parts.has(owner))).toBe(true);
 });
 
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
@@ -1789,6 +1805,7 @@ async function loosePart(id: string): Promise<Placeable> {
   const color = part?.producedColor;
   if (!part || color === undefined) throw new Error(`${id} has no produced colour in the bundle`);
   return partPlaceable(
+    testRoads,
     part,
     index,
     color,
