@@ -27,7 +27,7 @@ use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeo
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
-pub use geometry_copy::{canonical, GeometryCopy};
+pub use geometry_copy::{canonical, faces_path, GeometryCopy};
 pub use inferred::{
     DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
     SectionVocabulary, Uninferred,

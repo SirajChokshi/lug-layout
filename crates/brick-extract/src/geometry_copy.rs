@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use crate::shadow::patch_path;
 
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const PERMUTATIONS: [[usize; 3]; 6] = [
     [0, 1, 2],
     [0, 2, 1],
@@ -25,6 +27,7 @@ type Face = [Point; 3];
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeometryCopy {
     pub part: String,
+    pub digest: String,
     pub faces: String,
     pub shape: String,
     pub frames: Vec<Affine>,
@@ -32,6 +35,7 @@ pub struct GeometryCopy {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Canonical {
+    pub digest: String,
     pub faces: String,
     pub shape: String,
     pub frames: Vec<Affine>,
@@ -119,6 +123,20 @@ fn faces_text(faces: &[Face]) -> String {
     format!("{}|{}", points.join(";"), corners.join("."))
 }
 
+fn digest(faces: &str) -> String {
+    let mut hash = FNV_OFFSET;
+    for byte in faces.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("{hash:016x}")
+}
+
+pub fn faces_path(part: &str) -> String {
+    let path = patch_path(part);
+    format!("{}.faces.dat", path.strip_suffix(".dat").unwrap_or(&path))
+}
+
 pub fn canonical<L: Library + ?Sized>(library: &L, path: &str) -> Option<Canonical> {
     canonical_of(&Outline::of(library, path)?)
 }
@@ -140,9 +158,10 @@ pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
             }
         }
     }
-    let faces = best?;
+    let faces = faces_text(&best?);
     Some(Canonical {
-        faces: faces_text(&faces),
+        digest: digest(&faces),
+        faces,
         shape: outline.shape.clone(),
         frames,
     })
@@ -215,6 +234,7 @@ impl GeometryCopy {
         let found = canonical(library, &patch_path(part))?;
         Some(GeometryCopy {
             part: part.to_string(),
+            digest: found.digest,
             faces: found.faces,
             shape: found.shape,
             frames: found.frames,
@@ -223,7 +243,7 @@ impl GeometryCopy {
 
     pub fn json(&self) -> Value {
         json!({
-            "faces": self.faces,
+            "digest": self.digest,
             "shape": self.shape,
             "frames": self.frames.iter().map(|f| f.m.to_vec()).collect::<Vec<_>>(),
         })
@@ -253,7 +273,8 @@ impl GeometryCopy {
                     .collect::<Option<Vec<_>>>()?;
                 Some(GeometryCopy {
                     part: entry["part"].as_str()?.to_string(),
-                    faces: geometry["faces"].as_str()?.to_string(),
+                    digest: geometry["digest"].as_str()?.to_string(),
+                    faces: String::new(),
                     shape: geometry["shape"].as_str()?.to_string(),
                     frames,
                 })
@@ -261,8 +282,12 @@ impl GeometryCopy {
             .collect()
     }
 
-    pub fn placements_into(&self, copy: &Canonical) -> Vec<Affine> {
-        if copy.faces != self.faces {
+    pub fn digests_alike(&self, copy: &Canonical) -> bool {
+        copy.digest == self.digest
+    }
+
+    pub fn placements_into(&self, copy: &Canonical, faces: &str) -> Vec<Affine> {
+        if !self.digests_alike(copy) || copy.faces != faces.trim_end_matches('\n') {
             return Vec::new();
         }
         let mut out = Vec::new();

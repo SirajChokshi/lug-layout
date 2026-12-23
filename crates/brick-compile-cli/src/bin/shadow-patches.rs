@@ -15,9 +15,9 @@ use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_extract::ends::{cylinder_ends, read_end, Reading};
 use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
-    parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal, InferredFeatures,
-    Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches,
-    ShadowSnaps,
+    faces_path, parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal,
+    InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::flatten::{Flattener, Triangle};
 use brick_ldraw::ldraw::{parse, Line};
@@ -1737,9 +1737,13 @@ fn run() -> Result<bool, String> {
                     .iter()
                     .map(drawn_receptor_json)
                     .collect::<Result<Vec<_>, _>>()?;
-                let geometry = GeometryCopy::measured(&library, &entry.part)
-                    .ok_or(format!("{} draws no geometry", entry.part))?
-                    .json();
+                let measured_copy = GeometryCopy::measured(&library, &entry.part)
+                    .ok_or(format!("{} draws no geometry", entry.part))?;
+                texts.insert(
+                    faces_path(&entry.part),
+                    format!("{}\n", measured_copy.faces),
+                );
+                let geometry = measured_copy.json();
                 measured_rows.push((
                     json!({ "title": patch.title, "receptors": receptors, "geometry": geometry }),
                     None,

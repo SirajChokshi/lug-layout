@@ -7,7 +7,7 @@ use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, Malf
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
-use super::geometry_copy::{canonical_of, GeometryCopy, Outline};
+use super::geometry_copy::{canonical_of, faces_path, GeometryCopy, Outline};
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
     finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
@@ -343,7 +343,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             if source == path {
                 continue;
             }
-            let placements = copy.placements_into(&here);
+            if !copy.digests_alike(&here) {
+                continue;
+            }
+            let Some(faces) = files.source(&faces_path(&copy.part)) else {
+                continue;
+            };
+            let placements = copy.placements_into(&here, faces);
             let Some(text) = files.source(&source).filter(|_| !placements.is_empty()) else {
                 continue;
             };

@@ -497,6 +497,13 @@ fn an_embedded_copy_of_another_patched_part_takes_its_patch_by_geometry() {
     assert!(!library.is_empty());
     let copy = embedded_copy(&mut inputs, FLOWER, &mut HashMap::new());
     assert_eq!(patched_faces(inputs.faces(&copy)), library);
+    let faces = brick_extract::faces_path("6017");
+    let recorded = inputs.patches.0[&faces].clone();
+    inputs.patches.0.insert(
+        faces,
+        format!("{}\n", recorded.trim_end().replacen('0', "1", 1)),
+    );
+    assert!(patched_faces(inputs.faces(&copy)).is_empty());
 }
 
 #[test]
