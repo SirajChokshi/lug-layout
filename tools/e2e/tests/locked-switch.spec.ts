@@ -92,6 +92,10 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   await expect(driving.locator(".play-error")).toHaveText(
     `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
   );
+  await expect(driving.locator(".play-switch")).toHaveAttribute(
+    "title",
+    `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
+  );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
   const stop = driving.locator("button.play-stop");
@@ -114,6 +118,10 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   ]);
   await expect(driving.locator(".play-error")).toHaveText(
     `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
+  );
+  await expect(driving.locator(".play-switch")).toHaveAttribute(
+    "title",
+    `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
   );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
