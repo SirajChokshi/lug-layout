@@ -68,7 +68,12 @@ import {
 } from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
+import {
+  CrossingRamps,
+  type RampPartFacts,
+  type SeatedRamp,
+  type SuggestedCrossing,
+} from "./crossing-ramps.ts";
 import type { Placeable } from "./placeable.ts";
 import type { PlanReach } from "./plan-reach.ts";
 import type {
@@ -254,7 +259,7 @@ export interface ITrackWorld extends PlanTrackSource {
   refreshCrossings(): void;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
-  crossingTrackLayer(placement: number): number | null;
+  rampLayers(suggested: SuggestedCrossing, ramp: SeatedRamp): number[];
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
   crossingRampPart(part: string): RampPartFacts | null;
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
@@ -996,11 +1001,25 @@ export class TrackWorld implements ITrackWorld {
     };
   }
 
-  crossingTrackLayer(placement: number): number | null {
+  rampLayers({ crossing, trackPlacements }: SuggestedCrossing, ramp: SeatedRamp): number[] {
     const track = this.track;
-    if (!track) return null;
-    if (placement < track.pieceCount) return track.pieceLayer(placement);
-    return this.carrierOf(placement)?.handle.layer ?? null;
+    const inputs = this.crossingInputs;
+    if (!track || !inputs) return [];
+    const { minX, minZ, maxX, maxZ } = ramp.rect;
+    const meets = (box: { minX: number; minZ: number; maxX: number; maxZ: number }): boolean =>
+      box.minX <= maxX && minX <= box.maxX && box.minZ <= maxZ && minZ <= box.maxZ;
+    const layers: number[] = [];
+    crossing.tracks.forEach((index, at) => {
+      const piece = inputs.pieces[index];
+      const placement = trackPlacements[at];
+      if (!piece || placement === undefined || !meets(piece.outline.bounds)) return;
+      const layer =
+        placement < track.pieceCount
+          ? track.pieceLayer(placement)
+          : this.carrierOf(placement)?.handle.layer;
+      if (layer !== undefined) layers.push(layer);
+    });
+    return layers;
   }
 
   crossingOutlines(): ReadonlyArray<PlacedOutline> {

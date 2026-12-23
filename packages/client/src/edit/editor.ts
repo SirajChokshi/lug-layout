@@ -11112,18 +11112,16 @@ export class Editor implements IEditor, IEditedWorld {
     this.showRampPreview();
   }
 
-  private crossingShown({ crossing, trackPlacements }: SuggestedCrossing): boolean {
+  private rampShown(suggested: SuggestedCrossing, ramp: SeatedRamp): boolean {
     const layers = this.layers.table();
-    if (
-      trackPlacements.some((placement) => {
-        const layer = this.trackWorld.crossingTrackLayer(placement);
-        return layer !== null && layers.isHidden(layer);
-      })
-    )
+    if (this.trackWorld.rampLayers(suggested, ramp).some((layer) => layers.isHidden(layer)))
       return false;
-    return !crossing.roads.some((id) => {
+    const { minX, minZ, maxX, maxZ } = ramp.rect;
+    return !suggested.crossing.roads.some((id) => {
       const road = this.liveRoads.modelOf(id);
-      return road !== undefined && layers.isHidden(road.handle.layer);
+      if (!road || !layers.isHidden(road.handle.layer)) return false;
+      const { box } = road;
+      return box.minX < maxX && minX < box.maxX && box.minZ < maxZ && minZ < box.maxZ;
     });
   }
 
@@ -11134,7 +11132,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (last?.crossings === crossings && last.layers === layers) return;
     this.rampPreview = { crossings, layers };
     const preview = crossingRampPreview(
-      crossings.flatMap((suggested) => (this.crossingShown(suggested) ? suggested.ramps : [])),
+      crossings.flatMap((suggested) =>
+        suggested.ramps.filter((ramp) => this.rampShown(suggested, ramp)),
+      ),
       {
         parts: this.catalog.parts(),
         colors: this.catalog.colors(),
