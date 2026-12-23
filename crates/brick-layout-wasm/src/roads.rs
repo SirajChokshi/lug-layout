@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use lug_engine::roads::{
     CellStatus, CellVolumes, Footprint, Heights, LiftVerdict, PlacedPose, Pose, RoadSurface,
-    RoadWorld, Side, SurfaceCells, TopBox, WorldError,
+    RoadWorld, Side, StagedParts, SurfaceCells, TopBox, WorldError,
 };
 use std::collections::BTreeMap;
 
@@ -190,6 +190,34 @@ impl State {
         roads.next_surface = roads.next_surface.wrapping_add(1);
         roads.surfaces.insert(surface, Rc::new(built));
         0
+    }
+
+    pub fn roads_parts(&mut self, floats: usize, words: usize) -> i32 {
+        let (Some(staged_floats), Some(staged_words)) =
+            (self.floats.get(..floats), self.words.get(..words))
+        else {
+            return BAD_ROAD_STAGING;
+        };
+        let Some(staged) = StagedParts::read(staged_floats, staged_words) else {
+            return BAD_ROAD_STAGING;
+        };
+        let Some(built) = staged.surface() else {
+            return BAD_ROAD_STAGING;
+        };
+        let out = &mut self.out;
+        out.clear();
+        out.push(built.skipped_parts.min(u32::MAX as usize) as u32);
+        let Some(cells) = built.cells else {
+            return out.len() as i32;
+        };
+        for cell in 0..cells.top.len() {
+            out.extend_from_slice(&[
+                cells.top[cell] as u32,
+                cells.stud[cell] as u32,
+                u32::from(cells.road[cell]) | u32::from(cells.occupied[cell]) << OCCUPIED_SHIFT,
+            ]);
+        }
+        out.len().min(i32::MAX as usize) as i32
     }
 
     pub fn roads_surface_unload(&mut self, surface: u64) -> i32 {
@@ -786,6 +814,12 @@ pub extern "C" fn brr_layout_roads_surface(
     STATE.with_borrow_mut(|state| {
         state.roads_surface(key, [min_x, min_z], columns as usize, rows as usize)
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_parts(floats: u32, words: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_parts(floats as usize, words as usize))
 }
 
 #[allow(unsafe_code)]

@@ -98,7 +98,7 @@ import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
-import { useEditorInput } from "./use-editor-input.ts";
+import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 import { useWelcome } from "./use-welcome.ts";
@@ -330,6 +330,7 @@ function usePointerAttributes(editor: IEditor, root: HTMLDivElement | null): voi
       const snapshot = editor.snapshot();
       const { hover, snap } = snapshot;
       root.setAttribute("data-hover", hover ? `${hover.x},${hover.z}` : "");
+      root.setAttribute("data-hover-pick", snapshot.hoverPick ?? "");
       root.setAttribute("data-ghost", placementFeedback(snapshot)?.tone ?? "");
       root.setAttribute("data-snap", snap?.state === "snapped" ? String(snap.joinedCells) : "");
       root.setAttribute("data-snap-state", snap?.state ?? "");
@@ -507,6 +508,7 @@ function EditorShell({
       savePicture: (scale) => savePictureFile(showcase, scale),
       overlayOpen: () => overlayOpen,
       closeOverlay: closeTopOverlay,
+      focusLayout: focusLayoutSoon,
     }),
     [runShellCommand, showcase, overlayOpen, closeTopOverlay],
   );
@@ -578,7 +580,7 @@ function EditorShell({
       </EditorCanvas>
       <NoteTexts notes={notes} />
       <LiveSnapshot editor={editor}>
-        {(live) => <SceneLabels editor={editor} snapshot={live} />}
+        {(live) => <SceneLabels editor={editor} notes={notes} snapshot={live} />}
       </LiveSnapshot>
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
@@ -709,7 +711,14 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
-          <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
+          <Minimap
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            panels={panels}
+            mode={mode}
+            snapshot={snapshot}
+          />
         </ShellSection>
         <ShellSection mode={mode} modes={PLAYING}>
           {deferred.status === "loaded" ? (

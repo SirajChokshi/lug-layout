@@ -25,8 +25,8 @@ use brick_compile_cli::{
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
-    published_faces, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
-    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    published_faces, record_json, ConnectorExtractor, Extraction, GeometryCopy, InferredFeatures,
+    PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
@@ -744,10 +744,12 @@ fn run(args: &Args) -> Result<(), String> {
     )
     .map_err(|e| format!("{}: {e}", patch_manifest_path.display()))?;
     let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&primitive_table)?),
         InferredFeatures::new(&library, section_vocabulary.clone(), probe_part)?,
