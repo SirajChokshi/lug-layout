@@ -15,6 +15,7 @@ import {
 import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
+import { TrainRename } from "./train-rename.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -43,8 +44,14 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
-function heldText(train: number | null, label: string | null): string {
-  return train === null ? `held by ${label ?? "a train"}` : `held by train ${train + 1}`;
+function heldText(
+  train: number | null,
+  label: string | null,
+  trains: ReadonlyArray<PlayTrainView>,
+): string {
+  if (train === null) return `held by ${label ?? "a train"}`;
+  const holder = trains[train];
+  return holder?.named ? `held by ${holder.label}` : `held by train ${train + 1}`;
 }
 
 const AT_THE_END = "at the end of the line";
@@ -60,7 +67,7 @@ function motionText(snapshot: PlaySnapshot): string {
     if (atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
-    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy);
+    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy, snapshot.trains);
   }
   const direction = snapshot.direction < 0 ? "backward" : "forward";
   if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
@@ -84,12 +91,12 @@ function openEndsText(snapshot: PlaySnapshot): string | null {
     : `${ends}: trains stop short of them, as at a buffer stop.`;
 }
 
-function trainStateText(train: PlayTrainView): string {
+function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainView>): string {
   if (train.derailSpeedLduPerS > 0) return "derailed";
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
   if (train.heldBy !== null && train.speedLduPerS === 0) {
-    return heldText(train.heldByTrain, train.heldBy);
+    return heldText(train.heldByTrain, train.heldBy, trains);
   }
   if (train.speedLduPerS === 0) return "stopped";
   return `${studsPerSecond(train.speedLduPerS)} studs/s`;
@@ -263,8 +270,17 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
       {listed.length > 0 && (
         <ul className="play-trains" aria-label="Trains on the rails">
           {listed.map(({ train, index }) => (
-            <li key={index} data-on-rails={train.onRails}>
-              {train.label}
+            <li key={train.slot} data-on-rails={train.onRails}>
+              {train.label}{" "}
+              {train.renamable && (
+                <TrainRename
+                  train={train.slot}
+                  name={train.label}
+                  named={train.named}
+                  disabled={editor.snapshot().readOnly}
+                  onRename={(name, eventTimeMs) => editor.renameTrain(index, name, eventTimeMs)}
+                />
+              )}
               {!train.onRails && (
                 <>
                   <span className="play-error"> — off the rails</span>{" "}
@@ -338,7 +354,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
         <div className="play-controls">
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.index}>
+              <li key={train.slot} className="play-train-row">
                 <button
                   type="button"
                   data-train={train.index}
@@ -351,8 +367,19 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                   onClick={() => play.chooseDriven(train.index)}
                 >
                   <span className="play-train-name">{trainName(train)}</span>
-                  <span className="play-train-state">{trainStateText(train)}</span>
+                  <span className="play-train-state">{trainStateText(train, snapshot.trains)}</span>
                 </button>
+                {train.renamable && (
+                  <TrainRename
+                    train={train.slot}
+                    name={train.label}
+                    named={train.named}
+                    disabled={editorSnapshot.readOnly}
+                    onRename={(name, eventTimeMs) =>
+                      play.renameTrain(train.index, name, eventTimeMs)
+                    }
+                  />
+                )}
               </li>
             ))}
           </ul>

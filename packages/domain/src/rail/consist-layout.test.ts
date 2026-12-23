@@ -4,6 +4,8 @@ import {
   consistMembers,
   consistOf,
   memberTurned,
+  namedConsist,
+  onlyRenamed,
   membersSwapped,
   turnedRound,
   type ConsistAnchor,
@@ -32,6 +34,24 @@ function trains(): ReadonlyArray<ReadonlyArray<CoupledVehicle>> {
   }
   return all;
 }
+
+it("names a train with its trimmed name, clears the name when given only spaces, and keeps the name when given more than a label holds", () => {
+  for (const members of trains()) {
+    const plain = consistOf(members, ANCHOR);
+    const named = namedConsist(plain, "  Night Mail \n");
+    const cleared = namedConsist(named, " \t ");
+    const tooLong = namedConsist(named, "x".repeat(201));
+    expect(named).toEqual({ ...plain, name: "Night Mail" });
+    expect(cleared).toEqual(plain);
+    expect("name" in cleared).toBe(false);
+    expect(tooLong).toBe(named);
+    expect(namedConsist(plain, "x".repeat(200)).name).toBe("x".repeat(200));
+    expect(onlyRenamed(plain, named)).toBe(true);
+    expect(onlyRenamed(named, cleared)).toBe(true);
+    expect(onlyRenamed(named, named)).toBe(false);
+    expect(onlyRenamed(plain, { ...named, anchor: { ...ANCHOR, offsetLdu: 20 } })).toBe(false);
+  }
+});
 
 it("keeps every vehicle and its facing through a consist pose, the lead's included", () => {
   for (const members of trains()) {

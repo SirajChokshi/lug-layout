@@ -48,7 +48,7 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   await play.click();
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(0, 0);
-  await editor.press("t");
+  await editor.press("Shift+P");
   await expect(build).toHaveAttribute("aria-pressed", "true");
   await expect(play).toHaveAttribute("aria-pressed", "false");
   expect(await play.evaluate((node) => node.matches(":focus-visible"))).toBe(true);

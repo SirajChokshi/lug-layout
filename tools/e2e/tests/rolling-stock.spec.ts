@@ -102,3 +102,33 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
   expect(await reopened.trainsOnRails()).toBe(3);
   await page.screenshot({ path: test.info().outputPath("rolling-stock.png") });
 });
+
+const AWAY_FROM_TRACK = { x: 0, z: 480 };
+
+test("a train or a user's own wagons dropped away from the track is refused as not on the rails and nothing is placed, and the same train dropped on the track stands on the rails", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  await editor.escape();
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  const chip = page.locator(".placement-chip");
+  const outcome = page.locator(".tool-outcome");
+
+  for (const item of [LOCOMOTIVE, wagons.item]) {
+    const point = await editor.aim(item, AWAY_FROM_TRACK);
+    await expect(chip).toContainText(/not on the rails/i);
+    await page.mouse.click(point.sx, point.sy);
+    await expect(outcome).toContainText(/not on the rails/i);
+    expect(await editor.poses()).toEqual([]);
+    expect(await editor.trainsOnRails()).toBe(0);
+  }
+  await page.screenshot({ path: test.info().outputPath("train-away-refused.png") });
+
+  await editor.placeAt(LOCOMOTIVE, LOCOMOTIVE_AT);
+  await expect.poll(() => editor.trainsOnRails()).toBe(1);
+});
