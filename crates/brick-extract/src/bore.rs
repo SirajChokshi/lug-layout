@@ -1214,11 +1214,10 @@ impl<'m> InteriorMesh<'m> {
             if high <= from + IDENTIFY_LDU || low >= to - IDENTIFY_LDU || identifies(high - low) {
                 return false;
             }
-            let wall = self.walls[i].is_some()
-                || triangle
-                    .points
-                    .iter()
-                    .all(|&p| radial(p, &self.axis) < mouth.counterbore_radius - IDENTIFY_LDU);
+            let wall = triangle
+                .points
+                .iter()
+                .all(|&p| radial(p, &self.axis) < mouth.counterbore_radius - IDENTIFY_LDU);
             wall && outward(triangle, &self.axis)
         })
     }

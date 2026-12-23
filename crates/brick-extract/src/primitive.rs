@@ -115,8 +115,27 @@ struct Found {
     ends: Vec<PlacedEnd>,
     cylinders: Vec<Affine>,
     full_cylinders: Vec<Affine>,
+    cylinder_facings: Vec<Facing>,
+    full_facings: Vec<Facing>,
     outward_cylinders: Vec<Affine>,
     malformed: Vec<MalformedGeometry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Facing {
+    Inward,
+    Outward,
+    Unknown,
+}
+
+impl Facing {
+    fn inverted(self, invert_next: bool) -> Facing {
+        match (self, invert_next) {
+            (Facing::Inward, true) => Facing::Outward,
+            (Facing::Outward, true) => Facing::Inward,
+            (facing, _) => facing,
+        }
+    }
 }
 
 fn open_cells(found: &Found, pieces: &PieceMap) -> Vec<(Option<Malformation>, Connector)> {
@@ -182,6 +201,45 @@ pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
     table: PrimitiveTable,
     found: HashMap<String, Rc<Found>>,
     numbering: PieceNumbering<'a, L>,
+}
+
+fn cylinder_facing<L: Library + ?Sized>(library: &L, path: &str) -> Facing {
+    let Some(source) = library.source(path) else {
+        return Facing::Unknown;
+    };
+    let parsed = ldraw::parse(source);
+    let mut certified = false;
+    let mut winding = ldraw::Winding::Ccw;
+    for line in &parsed.lines {
+        match line {
+            Line::Certify(w) => {
+                certified = true;
+                winding = *w;
+            }
+            Line::NoCertify => certified = false,
+            Line::SetWinding(w) => winding = *w,
+            Line::Triangle { .. } | Line::Quad { .. } => {
+                if !certified {
+                    return Facing::Unknown;
+                }
+                return match winding {
+                    ldraw::Winding::Ccw => Facing::Outward,
+                    ldraw::Winding::Cw => Facing::Inward,
+                };
+            }
+            Line::Subfile { .. } => {
+                if !certified {
+                    return Facing::Unknown;
+                }
+                return match winding {
+                    ldraw::Winding::Ccw => Facing::Outward,
+                    ldraw::Winding::Cw => Facing::Inward,
+                };
+            }
+            _ => {}
+        }
+    }
+    Facing::Unknown
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -732,16 +790,23 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|end| kept(unplaceable(&end.placement.m)))
             .cloned()
             .collect();
-        let inward_wall = |cylinder: &Affine| !found.outward_cylinders.contains(cylinder);
         let cylinders: Vec<Affine> = found
             .cylinders
             .iter()
-            .filter(|cylinder| kept(unplaceable(&cylinder.m)) && inward_wall(cylinder))
-            .copied()
+            .zip(&found.cylinder_facings)
+            .filter(|(cylinder, facing)| {
+                kept(unplaceable(&cylinder.m)) && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
             .collect();
-        let full: Vec<Affine> = placeable(&found.full_cylinders)
-            .into_iter()
-            .filter(inward_wall)
+        let full: Vec<Affine> = found
+            .full_cylinders
+            .iter()
+            .zip(&found.full_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
             .collect();
         let outward = placeable(&found.outward_cylinders);
         for (finding, _) in open_cells(&found, &pieces) {
@@ -772,14 +837,23 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|end| unplaceable(&end.placement.m).is_none())
             .cloned()
             .collect();
-        let inward_wall = |cylinder: &Affine| !found.outward_cylinders.contains(cylinder);
-        let cylinders: Vec<Affine> = placeable(&found.cylinders)
-            .into_iter()
-            .filter(inward_wall)
+        let cylinders: Vec<Affine> = found
+            .cylinders
+            .iter()
+            .zip(&found.cylinder_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
             .collect();
-        let full: Vec<Affine> = placeable(&found.full_cylinders)
-            .into_iter()
-            .filter(inward_wall)
+        let full: Vec<Affine> = found
+            .full_cylinders
+            .iter()
+            .zip(&found.full_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
             .collect();
         let outward = placeable(&found.outward_cylinders);
         let walls = Walls {
@@ -847,21 +921,15 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                 }
                 let mut next_ordinal: u32 = 0;
                 let mut certified = false;
-                let mut clockwise = false;
                 let mut invert_next = false;
                 for line in parsed.lines {
                     match line {
-                        Line::Certify(winding) => {
+                        Line::Certify(_) => {
                             certified = true;
-                            clockwise = winding == ldraw::Winding::Cw;
                             continue;
                         }
                         Line::NoCertify => {
                             certified = false;
-                            continue;
-                        }
-                        Line::SetWinding(winding) => {
-                            clockwise = winding == ldraw::Winding::Cw;
                             continue;
                         }
                         Line::InvertNext => {
@@ -876,7 +944,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     else {
                         continue;
                     };
-                    let flipped = clockwise ^ (matrix.determinant() < 0.0) ^ invert_next;
+                    let inverted = invert_next;
                     invert_next = false;
                     let ordinal = next_ordinal;
                     next_ordinal += 1;
@@ -899,10 +967,17 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     }
                     if is_cylinder_primitive(&child) {
                         out.cylinders.push(matrix);
+                        let facing = if certified && is_full_cylinder_primitive(&child) {
+                            cylinder_facing(self.library, &child).inverted(inverted)
+                        } else {
+                            Facing::Unknown
+                        };
                         if is_full_cylinder_primitive(&child) {
                             out.full_cylinders.push(matrix);
+                            out.full_facings.push(facing);
                         }
-                        if certified && !flipped && is_full_cylinder_primitive(&child) {
+                        out.cylinder_facings.push(facing);
+                        if facing == Facing::Outward {
                             out.outward_cylinders.push(matrix);
                         }
                         continue;
@@ -934,14 +1009,21 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         .extend(inner.cylinders.iter().map(|c| matrix.then(c)));
                     out.full_cylinders
                         .extend(inner.full_cylinders.iter().map(|c| matrix.then(c)));
-                    if certified {
-                        out.outward_cylinders.extend(
-                            inner
-                                .cylinders
-                                .iter()
-                                .filter(|c| inner.outward_cylinders.contains(c) != flipped)
-                                .map(|c| matrix.then(c)),
-                        );
+                    let through = |facing: Facing| {
+                        if certified {
+                            facing.inverted(inverted)
+                        } else {
+                            Facing::Unknown
+                        }
+                    };
+                    out.full_facings
+                        .extend(inner.full_facings.iter().map(|&facing| through(facing)));
+                    for (c, facing) in inner.cylinders.iter().zip(&inner.cylinder_facings) {
+                        let facing = through(*facing);
+                        out.cylinder_facings.push(facing);
+                        if facing == Facing::Outward {
+                            out.outward_cylinders.push(matrix.then(c));
+                        }
                     }
                     for found in &inner.malformed {
                         record(&mut out.malformed, &found.file, found.malformation);

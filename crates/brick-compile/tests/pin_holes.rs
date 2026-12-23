@@ -354,9 +354,12 @@ fn the_steering_arms_fork_holes_read_from_its_geometry_as_ldcad_curates_them() {
     let shadow = restored_library("ldcad-shadow-bundle");
     let holes = primitives(&library).unresolved_pairs(STEERING_ARM);
     let measured = inferred(&library).hole_inner_ends(STEERING_ARM, holes);
+    assert!(refused_mouths(&measured.issues).is_empty());
     let curated = ShadowSnaps::new(&library, &shadow).snaps(STEERING_ARM);
-    assert_eq!(face_keys(&curated.connectors).len(), 4);
-    assert_eq!(face_keys(&measured.connectors).len(), 2);
+    assert_eq!(
+        face_keys(&measured.connectors),
+        face_keys(&curated.connectors)
+    );
 }
 
 fn world(matrix: &Affine, face: &MatingFace) -> ([Option<i64>; 3], [f64; 3]) {
@@ -431,11 +434,11 @@ fn a_users_bricks_pinned_to_a_steering_arm_and_a_steering_bearing_seat_each_pin_
         [
             (arm_pin, arm),
             (arm_pin, arm_brick),
-            (bearing_pin, bearing_brick)
+            (bearing_pin, bearing),
+            (bearing_pin, bearing_brick),
         ]
         .into()
     );
-    let _ = bearing;
 }
 
 #[test]
@@ -745,13 +748,8 @@ fn the_large_steering_arms_pin_holds_no_hole_without_its_shadow_file() {
     let holes = primitives(&library).unresolved_pairs("parts/41894.dat");
     let measured = inferred(&library).hole_inner_ends("parts/41894.dat", holes);
     let holes = pin_holes(&measured.connectors);
-    assert_eq!(holes.len(), 4, "{holes:?}");
-    assert!(
-        holes
-            .iter()
-            .all(|hole| hole.0[0] == 0.0 || hole.0[0] == 40.0 || hole.0[0] == 60.0),
-        "{holes:?}"
-    );
+    assert_eq!(holes.len(), 2, "{holes:?}");
+    assert!(holes.iter().all(|hole| hole.0[0] == 0.0), "{holes:?}");
 }
 
 #[test]
@@ -815,5 +813,60 @@ fn an_outward_primitive_cylinder_between_two_mouths_is_not_a_pin_hole() {
             .any(|issue| matches!(issue, Issue::UndrawnHoleInterior { .. })),
         "{:?}",
         extraction.issues
+    );
+}
+
+#[test]
+fn a_mirrored_inverted_cylinder_between_two_mouths_is_a_pin_hole() {
+    let extraction =
+        extract(ends_only() + "0 BFC INVERTNEXT\n1 16 0 0 -16 6 0 0 0 0 6 0 32 0 4-4cyli.dat\n");
+    let holes = pin_holes(&extraction.connectors);
+    assert_eq!(holes.len(), 1, "{:?}", extraction.issues);
+    assert_eq!(holes[0].1, Source::Primitive, "{holes:?}");
+    assert!(
+        holes[0]
+            .4
+            .iter()
+            .any(|s| s.shape == SectionShape::Round && s.radius == 6.0),
+        "{holes:?}"
+    );
+}
+
+#[test]
+fn a_mirrored_outward_cylinder_between_two_mouths_is_not_a_pin_hole() {
+    let extraction = extract(ends_only() + "1 16 0 0 -16 6 0 0 0 0 6 0 32 0 4-4cyli.dat\n");
+    let holes = pin_holes(&extraction.connectors);
+    assert!(holes.is_empty(), "{holes:?}");
+    assert!(
+        extraction
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, Issue::UndrawnHoleInterior { .. })),
+        "{:?}",
+        extraction.issues
+    );
+}
+
+#[test]
+fn the_connector_blocks_counterbored_holes_keep_their_own_bores() {
+    let library = restored_library("ldraw-library");
+    let extraction =
+        extractor(&library, &restored_library("ldcad-shadow-bundle")).extract("parts/32305.dat");
+    let long: Vec<_> = extraction
+        .connectors
+        .iter()
+        .filter_map(|c| match &c.shape {
+            Shape::Cylinder { sections, .. } => Some(sections),
+            _ => None,
+        })
+        .filter(|sections| sections.iter().any(|s| s.length > 100.0))
+        .collect();
+    assert!(long.is_empty(), "{long:?}");
+    let holes = pin_holes(&extraction.connectors);
+    assert!(
+        holes
+            .iter()
+            .any(|h| h.4.first().is_some_and(|s| s.radius == 8.0) && h.4.len() >= 2),
+        "{holes:?}"
     );
 }
