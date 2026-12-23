@@ -37,8 +37,6 @@ function CueShape({ cue, layer }: { readonly cue: CanvasCue; readonly layer: Gly
     case "edge-open":
     case "edge-mismatch":
       return <path className={className} data-shape="line" d="M2 6 H18" />;
-    case "ramp-suggested":
-      return <path className={className} data-shape="line" d="M3 2 H17 V10 H3 Z" />;
     default: {
       const unhandled: never = cue;
       throw new Error(`unhandled canvas cue ${String(unhandled)}`);

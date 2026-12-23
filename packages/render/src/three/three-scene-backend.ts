@@ -92,7 +92,7 @@ import {
   type IShowcaseRenderer,
   type TrackEndMarker,
   type WorldBox,
-  CROSSING_RAMP_PREVIEW_CHUNK,
+  isCrossingRampPreviewChunk,
 } from "../scene-backend.ts";
 import {
   DIRECT_COLOR_ALPHA,
@@ -2241,7 +2241,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const page = storage.write(chunk, this.linearColors, this.colorLookSlot, this.studBases);
     this.uploadStudBases();
     this.placeChunk(key, page);
-    if (key === CROSSING_RAMP_PREVIEW_CHUNK) {
+    if (isCrossingRampPreviewChunk(key)) {
       record.group.visible = this.overlaysShown;
       this.plan.setPartPage(key, this.overlaysShown ? page : null);
     } else this.plan.setPartPage(key, page);
@@ -3037,10 +3037,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.overlaysShown = shown;
     this.overlayRoot.visible = shown;
-    const preview = this.chunks.get(CROSSING_RAMP_PREVIEW_CHUNK);
-    if (preview) {
+    for (const [key, preview] of this.chunks) {
+      if (!isCrossingRampPreviewChunk(key)) continue;
       preview.group.visible = shown;
-      this.plan.setPartPage(CROSSING_RAMP_PREVIEW_CHUNK, shown ? preview.page : null);
+      this.plan.setPartPage(key, shown ? preview.page : null);
       this.staleShadows();
     }
     this.plan.showOverlays(shown);

@@ -200,7 +200,6 @@ import {
   type LookSettings,
   type ISceneBackend,
   type WorldBox,
-  CROSSING_RAMP_PREVIEW_CHUNK,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -3966,6 +3965,7 @@ export class Editor implements IEditor, IEditedWorld {
   private metRoads: MetRoads | null = null;
   private rampPreview: ReadonlyArray<SuggestedCrossing> | null = null;
   private rampPreviewParts = 0;
+  private rampPreviewChunks: ReadonlyArray<number> = [];
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
@@ -11118,9 +11118,15 @@ export class Editor implements IEditor, IEditedWorld {
         rampPart: (part) => this.trackWorld.crossingRampPart(part),
       },
     );
-    this.rampPreviewParts = preview?.count ?? 0;
-    if (preview) this.backend.setChunk(CROSSING_RAMP_PREVIEW_CHUNK, preview);
-    else this.backend.deleteChunk(CROSSING_RAMP_PREVIEW_CHUNK);
+    for (const key of this.rampPreviewChunks) {
+      if (!preview.has(key)) this.backend.deleteChunk(key);
+    }
+    this.rampPreviewChunks = [...preview.keys()];
+    this.rampPreviewParts = 0;
+    for (const [key, chunk] of preview) {
+      this.backend.setChunk(key, chunk);
+      this.rampPreviewParts += chunk.count;
+    }
   }
 
   private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {

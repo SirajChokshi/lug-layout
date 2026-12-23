@@ -48,16 +48,12 @@ export function CrossingSummary({ crossing, index }: { crossing: CrossingView; i
             ))}
           </ul>
           <p className="crossing-detail">
-            {crossing.sides === 2
-              ? "Ramps on both sides of the track"
-              : `Ramps on ${integer.format(crossing.sides)} side${crossing.sides === 1 ? "" : "s"} of the track`}
             {crossing.railTopLdu === null
               ? ""
-              : `, flush with the rail top ${length(crossing.railTopLdu)} above the road`}
-            .
+              : `Flush with the rail top ${length(crossing.railTopLdu)} above the road. `}
             {crossing.suggested > 0
-              ? ` ${integer.format(crossing.suggested)} still to build, shown on the table, gripping ${integer.format(crossing.studMates)} road studs.`
-              : " Every ramp is placed."}
+              ? `${integer.format(crossing.suggested)} still to build, shown on the table, gripping ${integer.format(crossing.studMates)} road studs.`
+              : "Every ramp is placed."}
           </p>
         </>
       )}

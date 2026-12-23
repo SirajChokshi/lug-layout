@@ -18,7 +18,7 @@ import {
   type TrackEnd,
   posedBoxBounds,
 } from "@brr/domain";
-import { PLATE_LDU, composePose16, rot90Cos, rot90Sin, type Pose16 } from "@brr/math";
+import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
@@ -166,7 +166,6 @@ export interface CrossingView {
   readonly ramps: ReadonlyArray<CrossingRampView>;
   readonly suggested: number;
   readonly placed: number;
-  readonly sides: number;
   readonly studMates: number;
   readonly railTopLdu: number | null;
   readonly frame: WorldBox;
@@ -958,16 +957,6 @@ export class TrackWorld implements ITrackWorld {
     const parts = this.catalog.parts();
     const facts = this.bundle?.levelCrossing.ramps ?? [];
     const ids = [...new Set([...ramps, ...placed].map((ramp) => ramp.part))];
-    const sides = new Set<string>();
-    for (const ramp of [...ramps, ...placed]) {
-      const rise = facts.find((fact) => fact.part === ramp.part)?.rise;
-      if (!rise) continue;
-      const x = rise.axis === "x" ? rise.toward : 0;
-      const z = rise.axis === "z" ? rise.toward : 0;
-      const cos = rot90Cos(ramp.rot);
-      const sin = rot90Sin(ramp.rot);
-      sides.add(`${cos * x + sin * z + 0},${-sin * x + cos * z + 0}`);
-    }
     const [first] = ramps;
     const top = first ?? placed[0];
     const high = top && facts.find((fact) => fact.part === top.part)?.highEdgeLdu;
@@ -988,7 +977,6 @@ export class TrackWorld implements ITrackWorld {
       }),
       suggested: ramps.length,
       placed: placed.length,
-      sides: sides.size,
       studMates: ramps.reduce((sum, ramp) => sum + ramp.studMates, 0),
       railTopLdu: high ?? null,
       frame: crossingFrame(crossing, this.crossingInputs?.pieces ?? []),

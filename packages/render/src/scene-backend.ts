@@ -110,7 +110,13 @@ export interface FarModelPlacement {
   readonly chunkKeys: ReadonlyArray<number>;
 }
 
-export const CROSSING_RAMP_PREVIEW_CHUNK = -1;
+export function crossingRampPreviewChunk(chunk: number): number {
+  return -1 - chunk;
+}
+
+export function isCrossingRampPreviewChunk(key: number): boolean {
+  return key < 0;
+}
 
 export interface ChunkInstances {
   readonly originX: number;
