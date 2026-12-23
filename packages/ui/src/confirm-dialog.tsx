@@ -51,6 +51,9 @@ function ConfirmDialog({
       onPointerDown={(event) => {
         pressedBackdrop.current = event.target === event.currentTarget;
       }}
+      onPointerUp={(event) => {
+        pressedBackdrop.current = pressedBackdrop.current && event.target === event.currentTarget;
+      }}
       onClick={(event) => {
         if (pressedBackdrop.current && event.target === event.currentTarget)
           confirmations.answer(false);

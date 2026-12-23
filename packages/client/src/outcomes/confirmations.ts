@@ -32,6 +32,43 @@ function refuseDrop(event: DragEvent): void {
   if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
 }
 
+const CLICK_EVENTS = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "click",
+  "dblclick",
+] as const;
+const REPEAT_CLICK_MS = 500;
+const REPEAT_CLICK_PX = 6;
+
+function swallowRepeatedClicks(closing: MouseEvent): void {
+  const until = performance.now() + REPEAT_CLICK_MS;
+  let repeating = false;
+  const release = (): void => {
+    for (const type of CLICK_EVENTS) window.removeEventListener(type, onClick, true);
+  };
+  const onClick = (event: Event): void => {
+    if (!(event instanceof MouseEvent)) return;
+    if (event.type === "pointerdown") {
+      const near =
+        Math.abs(event.clientX - closing.clientX) <= REPEAT_CLICK_PX &&
+        Math.abs(event.clientY - closing.clientY) <= REPEAT_CLICK_PX;
+      if (!near || performance.now() > until) {
+        release();
+        return;
+      }
+      repeating = true;
+    }
+    if (!repeating) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === "click") repeating = false;
+  };
+  for (const type of CLICK_EVENTS) window.addEventListener(type, onClick, true);
+}
+
 function closePopovers(): void {
   for (const open of document.querySelectorAll<HTMLElement>(":popover-open")) open.hidePopover();
 }
@@ -109,16 +146,23 @@ export class Confirmations implements IConfirmations {
     const onFocusIn = (event: FocusEvent): void => {
       if (event.target instanceof Node && !dialog.contains(event.target)) keepFocus();
     };
+    let lastClick: MouseEvent | null = null;
+    const onClick = (event: MouseEvent): void => {
+      lastClick = event;
+    };
     window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("click", onClick, true);
     document.addEventListener("focusin", onFocusIn, true);
     window.addEventListener("dragover", refuseDrop, true);
     window.addEventListener("drop", refuseDrop, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("click", onClick, true);
       document.removeEventListener("focusin", onFocusIn, true);
       window.removeEventListener("dragover", refuseDrop, true);
       window.removeEventListener("drop", refuseDrop, true);
       this.swallowHeld();
+      if (lastClick !== null && lastClick.detail > 0) swallowRepeatedClicks(lastClick);
     };
   }
 

@@ -216,6 +216,43 @@ function openKitRemove(): void {
   fireEvent.click(screen.getByRole("button", { name: "Remove Depot", hidden: true }));
 }
 
+describe("pointer gestures around the confirmation", () => {
+  it("keeps the rest of the double-click that closed it from reaching the control underneath", async () => {
+    const { confirmations } = mountOverWorlds();
+    const underneath = screen.getByRole("button", { name: "Delete world" });
+    const reached: string[] = [];
+    underneath.addEventListener("click", () => reached.push("click"));
+    underneath.addEventListener("pointerdown", () => reached.push("pointerdown"));
+    const answered = ask(confirmations);
+    const at = { clientX: 40, clientY: 40 };
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Delete" }), at);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }), { ...at, detail: 1 });
+    await act(async () => {});
+    fireEvent.pointerDown(underneath, at);
+    fireEvent.pointerUp(underneath, at);
+    fireEvent.click(underneath, { ...at, detail: 2 });
+
+    expect({ answer: await answered, reached }).toEqual({ answer: true, reached: [] });
+  });
+
+  it("stays open when a press on the backdrop is released inside the dialog", async () => {
+    const { confirmations } = mountOverWorlds();
+    const answered = ask(confirmations);
+    const dialog = screen.getByRole("alertdialog");
+    const backdrop = dialog.parentElement;
+    if (!backdrop) throw new Error("the confirmation has no backdrop");
+    fireEvent.pointerDown(backdrop);
+    fireEvent.pointerUp(dialog);
+    fireEvent.click(backdrop);
+    const stillOpen = screen.queryByRole("alertdialog") !== null;
+    fireEvent.pointerDown(backdrop, { clientX: 300, clientY: 300 });
+    fireEvent.pointerUp(backdrop, { clientX: 300, clientY: 300 });
+    fireEvent.click(backdrop, { clientX: 300, clientY: 300 });
+
+    expect({ stillOpen, answer: await answered }).toEqual({ stillOpen: true, answer: false });
+  });
+});
+
 describe("confirmations the editor asks for", () => {
   it("discards unsaved edits only once the builder confirms", async () => {
     const { editor, outcomes, confirmations } = services();
