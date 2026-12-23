@@ -299,6 +299,8 @@ export class TrainPlay implements ITrainPlay {
   private obstacleLabels: ReadonlyArray<string> = [];
   private session = 0;
   private thrownTo: Int8Array = new Int8Array(0);
+  private throwsInFlight: Uint8Array = new Uint8Array(0);
+  private throwSettledAt: Float64Array = new Float64Array(0);
   private setByTrain: Uint8Array = new Uint8Array(0);
   private refusedSwitch = NO_SWITCH;
   private lockNotice: string | null = null;
@@ -494,6 +496,8 @@ export class TrainPlay implements ITrainPlay {
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
+    this.throwsInFlight = new Uint8Array(rails.switchStates.length);
+    this.throwSettledAt = new Float64Array(rails.switchStates.length);
     this.setByTrain = new Uint8Array(rails.switchStates.length);
     this.refusedSwitch = NO_SWITCH;
     this.update({
@@ -580,16 +584,21 @@ export class TrainPlay implements ITrainPlay {
     if (this.state.status !== "running") return;
     const current = this.state.switches[index];
     if (!current) return;
-    const state = current.diverging ? STRAIGHT : DIVERGING;
+    const pending = this.thrownTo[index] ?? NOT_THROWN;
+    const from = pending === NOT_THROWN ? (current.diverging ? DIVERGING : STRAIGHT) : pending;
+    const state = from === DIVERGING ? STRAIGHT : DIVERGING;
     this.thrownTo[index] = state;
+    this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 0) + 1;
     void this.sim.command({ kind: "switch", switchIndex: index, state }).then((accepted) => {
+      this.throwsInFlight[index] = (this.throwsInFlight[index] ?? 1) - 1;
+      this.throwSettledAt[index] = this.sim.latestFrame()?.tick ?? -1;
       if (accepted) {
         this.refusedSwitch = NO_SWITCH;
         this.update({ notice: null });
         this.publishStatus();
         return;
       }
-      this.thrownTo[index] = NOT_THROWN;
+      if (this.throwsInFlight[index] === 0) this.thrownTo[index] = NOT_THROWN;
       this.refusedSwitch = index;
       this.lockNotice = this.lockedNotice(index, current.label);
       this.update({ notice: this.lockNotice });
@@ -946,14 +955,25 @@ export class TrainPlay implements ITrainPlay {
     layout: SimFrameLayout,
   ): boolean {
     let changed = false;
+    const tick = this.sim.latestFrame()?.tick ?? -1;
     for (let s = 0; s < this.state.switches.length; s++) {
       const view = this.state.switches[s];
       if (!view) continue;
       const state = states[s] ?? STRAIGHT;
+      const pending = this.thrownTo[s] ?? NOT_THROWN;
+      const settled = this.throwsInFlight[s] === 0;
+      const overridden =
+        pending !== NOT_THROWN &&
+        settled &&
+        pending !== state &&
+        tick > (this.throwSettledAt[s] ?? -1);
       if (view.diverging !== (state === DIVERGING)) {
-        this.setByTrain[s] = this.thrownTo[s] === state ? 0 : 1;
-        this.thrownTo[s] = NOT_THROWN;
+        this.setByTrain[s] = pending === NOT_THROWN || overridden ? 1 : 0;
         changed = true;
+      }
+      if (pending !== NOT_THROWN && settled && (pending === state || overridden)) {
+        this.thrownTo[s] = NOT_THROWN;
+        if (overridden) this.setByTrain[s] = 1;
       }
       if (
         this.lockChanged(view, data, layout) ||
