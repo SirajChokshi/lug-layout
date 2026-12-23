@@ -321,13 +321,19 @@ fn cars(text: &str, read_as: &str) -> Vec<Vec<usize>> {
 fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_where_their_magnets_meet(
 ) {
     let wagons = format!("0 FILE my-wagons.ldr\n{MY_WAGONS}0 NOFILE\n");
+    let fixed = format!("0 FILE my-fixed-axle-wagon.ldr\n{JUMPER_ON_A_FIXED_AXLE_WAGON}0 NOFILE\n");
     let trains = [
-        ("my-pushed-together-train.ldr", MY_PUSHED_TOGETHER_TRAIN),
-        ("my-wagons.ldr", wagons.as_str()),
+        ("my-pushed-together-train.ldr", MY_PUSHED_TOGETHER_TRAIN, 2),
+        ("my-wagons.ldr", wagons.as_str(), 2),
+        ("my-fixed-axle-wagon.ldr", fixed.as_str(), 1),
     ];
-    for (name, file) in trains {
+    for (name, file, count) in trains {
         let unturned = cars(file, name);
-        assert_eq!(unturned.len(), 2, "{name} parts into two cars as authored");
+        assert_eq!(
+            unturned.len(),
+            count,
+            "{name} reads as {count} cars as authored"
+        );
         for (heading, cos, sin) in TURNED_HEADINGS {
             let read_as = format!("{name} turned {heading}");
             assert_eq!(

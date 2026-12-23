@@ -1891,11 +1891,9 @@ fn face_lines<'f>(
     let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
     let mut lines = Vec::new();
     for placed_face in placed {
-        let Some(direction) = placed_face.direction else {
-            continue;
-        };
-        let axis = usize::from(direction / 2);
         let face = placed_face.face;
+        let direction = placed_face.direction.unwrap_or(face.direction);
+        let axis = usize::from(direction / 2);
         let origin = instances[part].matrix.apply(face.origin.map(ldu));
         let length: f64 = face.sections.iter().map(|section| section.length).sum();
         let outward = f64::from(direction_sign(direction)) * length;
@@ -1908,8 +1906,8 @@ fn face_lines<'f>(
         let [p, q] = across(axis);
         lines.push(FaceLine {
             part,
-            axis,
-            upward: direction == UPWARD,
+            axis: placed_face.direction.map_or(LATTICE_AXES, |_| axis),
+            upward: placed_face.direction == Some(UPWARD),
             at: [origin[p], origin[q]],
             span: [origin[axis].min(end), origin[axis].max(end)],
             face,
@@ -2018,6 +2016,7 @@ fn internal_joint(poses: &Poses, lines: &[FaceLine]) -> Option<(Joint, u16)> {
         .filter(|(pin, hole)| {
             pin.face.gender == Gender::Male
                 && pin.face.piece != hole.face.piece
+                && pin.axis.max(hole.axis) < LATTICE_AXES
                 && engages(poses, pin, hole)
         })
         .collect();
@@ -2461,7 +2460,7 @@ pub fn detect_vehicles<L: Library>(
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     for members in &running.vehicles {
         let analysed = analyse(&mut geometry, instances, faces, &running, members)
-            .map_err(|reason| explained(reason, instances, faces, &running))?;
+            .map_err(|reason| explained(reason, instances, faces, &running, members))?;
         vehicles.extend(analysed);
     }
     Ok(vehicles)
@@ -2489,11 +2488,12 @@ fn explained(
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
     running: &Running,
+    members: &[usize],
 ) -> VehicleError {
     if !refuses_running_gear(&reason) {
         return reason;
     }
-    match near_miss(instances, faces, running) {
+    match near_miss(instances, faces, running, members) {
         Some(miss) => VehicleError::Misjoined {
             reason: Box::new(reason),
             miss,
@@ -2543,6 +2543,7 @@ fn near_miss(
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
     running: &Running,
+    vehicle: &[usize],
 ) -> Option<NearMiss> {
     let members: &[usize] = &(0..instances.len()).collect::<Vec<_>>();
     let placed: HashMap<usize, Vec<PlacedFace>> = members
@@ -2572,7 +2573,9 @@ fn near_miss(
     let mut best: Option<(MissRank, f64, NearMiss)> = None;
     for (k, &a) in members.iter().enumerate() {
         for &b in &members[k + 1..] {
-            if !in_contact(&running.bounds[a], &running.bounds[b]) {
+            if !in_contact(&running.bounds[a], &running.bounds[b])
+                || !vehicle.iter().any(|&m| m == a || m == b)
+            {
                 continue;
             }
             let Some(pose) = joins.poses.seen_from(a, b) else {
@@ -2682,9 +2685,6 @@ impl<'f> Joins<'f> {
         let mut engaged: HashMap<usize, Vec<usize>> = HashMap::new();
         for (k, &a) in members.iter().enumerate() {
             for &b in &members[k + 1..] {
-                if !touching(a, b) {
-                    continue;
-                }
                 let pose = poses.seen_from(a, b);
                 let mates: Vec<(&FaceLine, &FaceLine)> = held[&a]
                     .iter()
