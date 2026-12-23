@@ -103,8 +103,8 @@ test("a builder's own imported cabin and laid track go to a builder from the Own
   if ((await layers.getAttribute("open")) === null) await layers.locator("summary").click();
   const adasLayer = Number(
     await page
-      .locator("tr[data-layer]", {
-        has: page.getByRole("textbox", { name: "Name of layer Ada" }),
+      .locator("li[data-layer]", {
+        has: page.getByRole("button", { name: "Add new parts to Ada" }),
       })
       .getAttribute("data-layer"),
   );
