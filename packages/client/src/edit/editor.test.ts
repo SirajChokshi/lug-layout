@@ -32967,6 +32967,11 @@ const MY_PASSING_SIDING = [
   "1 16 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
 ];
 
+const MY_SIDING_WITH_PLATFORM = [
+  ...MY_PASSING_SIDING,
+  "1 4 1120 -32 -640 1 0 0 0 1 0 0 0 1 3001.dat",
+];
+
 it("drops a passing siding held beside a run laid off a user's own track file into that run, its bypass on the side the cursor is on, and leaves a switch held there out of it", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
@@ -32989,15 +32994,29 @@ it("drops a passing siding held beside a run laid off a user's own track file in
     const before = editor.dump().laidTrack;
     const openBefore = editor.dump().trackEnds;
     editor.chooseItem(item);
-    const detail = heldDetail(editor, backend, at);
+    heldDetail(editor, backend, at);
+    const detail = shownHint(editor.snapshot()).detail;
+    const modelsBefore = editor.dump().placements.x.length;
     editor.click(0, 0, 0);
     const laid = laidBeside(before, editor);
     const after = editor.dump().laidTrack;
+    const modelsAfter = editor.dump().placements.x.length;
     const openAfter = editor.dump().trackEnds;
-    if (JSON.stringify(after) !== JSON.stringify(before)) editor.undo(0);
+    if (JSON.stringify(after) !== JSON.stringify(before) || modelsAfter !== modelsBefore)
+      editor.undo(0);
     const restored = editor.dump().laidTrack;
     editor.dropTrackEnd();
-    return { detail, before, after, openBefore, openAfter, restored, ...laid };
+    return {
+      detail,
+      before,
+      after,
+      openBefore,
+      openAfter,
+      restored,
+      modelsBefore,
+      modelsAfter,
+      ...laid,
+    };
   };
   const siding = blueprintId("passing-siding", TRACK_SYSTEM);
   const onNearSide = held(siding, beside);
@@ -33005,6 +33024,12 @@ it("drops a passing siding held beside a run laid off a user's own track file in
   const switchBeside = held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
   const importedNear = held(ownSiding, beside);
   const importedFar = held(ownSiding, otherSide);
+  const platformSiding = await importUserFile(
+    editor,
+    "my-siding-with-platform.ldr",
+    userRoadFile("my-siding-with-platform.ldr", MY_SIDING_WITH_PLATFORM),
+  );
+  const withPlatform = held(platformSiding, beside);
 
   expect(onNearSide.detail).toBe("replaces 8 pieces");
   expect(onFarSide.detail).toBe("replaces 8 pieces");
@@ -33019,18 +33044,22 @@ it("drops a passing siding held beside a run laid off a user's own track file in
   expect(onNearSide.after.filter((piece) => piece.ref.startsWith("ldraw:755")).length).toBe(2);
   expect(switchBeside.detail).toBe("crosses the Train Track 9V Straight laid there");
   expect(switchBeside.after).toEqual(switchBeside.before);
+  expect(importedNear.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedFar.detail).toContain("Click replaces 8 track pieces laid there");
   expect({
-    near: importedNear.detail,
-    far: importedFar.detail,
-    nearSide: importedNear.side,
-    farSide: importedFar.side,
-  }).toEqual({
-    near: onNearSide.detail,
-    far: onFarSide.detail,
-    nearSide: onNearSide.side,
-    farSide: onFarSide.side,
-  });
+    nearModels: importedNear.modelsAfter - importedNear.modelsBefore,
+    farModels: importedFar.modelsAfter - importedFar.modelsBefore,
+    nearLaid: importedNear.after.length - importedNear.before.length,
+    farLaid: importedFar.after.length - importedFar.before.length,
+  }).toEqual({ nearModels: 1, farModels: 1, nearLaid: -8, farLaid: -8 });
   expect(importedNear.restored).toEqual(importedNear.before);
+  expect(importedFar.restored).toEqual(importedFar.before);
+  expect(withPlatform.detail).toContain("Click replaces 8 track pieces laid there");
+  expect({
+    models: withPlatform.modelsAfter - withPlatform.modelsBefore,
+    laid: withPlatform.after.length - withPlatform.before.length,
+    restored: withPlatform.restored,
+  }).toEqual({ models: 1, laid: -8, restored: withPlatform.before });
 }, 120_000);
 
 const SKETCH_DATA_URL = "data:image/svg+xml,";

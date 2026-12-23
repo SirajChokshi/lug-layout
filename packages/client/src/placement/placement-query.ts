@@ -83,6 +83,12 @@ export interface TrackJoinCount {
   trackJoins: number;
 }
 
+export interface ModelInsertion {
+  readonly pose: LatticePose;
+  readonly replaces: number;
+  readonly refusal: Reason | null;
+}
+
 export interface PlacementHost<Group> {
   mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
@@ -106,6 +112,12 @@ export interface PlacementHost<Group> {
     yPlates: number,
     kept: KeptJoints,
   ): LatticePose | null;
+  modelInsertion(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+  ): ModelInsertion | null;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -574,16 +586,20 @@ export class PlacementQuery<Group> {
       kept.trackJoins >= offeredTrack.trackEnds
         ? null
         : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
-    const pose = joining ?? offered;
-    const track = joining ? this.joinedTrack : offeredTrack;
-    if (joining) {
+    const inserted =
+      joining || lifting || stage === "provisional"
+        ? null
+        : this.host.modelInsertion(placeable, connected, this.pick, offered.yPlates);
+    const pose = joining ?? inserted?.pose ?? offered;
+    const track = joining || inserted ? this.joinedTrack : offeredTrack;
+    if (joining || inserted) {
       this.search.evaluate(connected.model, pose, this.mates);
       this.host.trackJoins(placeable, pose, track);
     }
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
-    const blocked = joining ? null : offeredBlocked;
+    const blocked = joining ? null : inserted ? inserted.refusal : offeredBlocked;
     const seam = this.host.seam(connected, pose, null);
     const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
     this.shownShapesWait = shapesWait;
@@ -591,8 +607,11 @@ export class PlacementQuery<Group> {
     this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
-      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
-      hit: joining || lifting ? null : hit,
+      accepted:
+        joining !== null ||
+        (inserted !== null && inserted.refusal === null) ||
+        (inserted === null && (lifting || (choice.accepted && blocked === null))),
+      hit: joining || inserted || lifting ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -600,6 +619,7 @@ export class PlacementQuery<Group> {
       restsOn: this.host.restsOn(connected, pose),
       lifts,
       refills: lifting && offer && offer.refills > 0 ? offer.refills : undefined,
+      ...(inserted && inserted.refusal === null ? { replacesTrack: inserted.replaces } : null),
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -615,7 +635,11 @@ export class PlacementQuery<Group> {
     };
     this.shown = shown;
     this.shownReason =
-      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
+      joining || lifting
+        ? null
+        : inserted
+          ? inserted.refusal
+          : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 

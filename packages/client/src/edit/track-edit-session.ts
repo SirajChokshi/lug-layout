@@ -519,12 +519,6 @@ type HeldSource =
       readonly system: string;
       readonly size: number;
       readonly hand: number;
-    }
-  | {
-      readonly kind: "imported";
-      readonly item: string;
-      readonly label: string;
-      readonly arrangement: TrackArrangement;
     };
 
 type BlueprintSource = Extract<HeldSource, { readonly kind: "blueprint" }>;
@@ -776,10 +770,7 @@ export class TrackEditSession implements ITrackEditSession {
     @inject(SCENE_BACKEND)
     private readonly backend: Pick<ISceneBackend, "setGhost" | "placeGhost" | "setTrackEnds">,
     @inject(PLACEABLE_CATALOG)
-    private readonly catalog: Pick<
-      IPlaceableCatalog,
-      "parts" | "placeables" | "colors" | "itemRefId"
-    >,
+    private readonly catalog: Pick<IPlaceableCatalog, "parts" | "placeables" | "colors">,
     @inject(WORLD_SESSION) private readonly worldSession: Pick<IWorldSession, "view">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingOn">,
     @inject(LAYER_SERVICE) private readonly layers: Pick<ILayerService, "table">,
@@ -1904,18 +1895,7 @@ export class TrackEditSession implements ITrackEditSession {
       };
     }
     const pieceIndex = this.trackPieceIndex(track, id);
-    if (pieceIndex !== null) return { kind: "piece", catalogIndex: pieceIndex };
-    return this.importedSource(track, id);
-  }
-
-  private importedSource(track: TrackDrawing, id: string): HeldSource | null {
-    const refId = this.catalog.itemRefId(id);
-    const placeable = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
-    if (!placeable) return null;
-    const carried = this.trackWorld.modelTrack(placeable);
-    if (!carried) return null;
-    const arrangement = track.arrangementOfModel(carried);
-    return arrangement ? { kind: "imported", item: id, label: placeable.label, arrangement } : null;
+    return pieceIndex === null ? null : { kind: "piece", catalogIndex: pieceIndex };
   }
 
   private arrangementOf(track: TrackDrawing, source: HeldSource): TrackArrangement | null {
@@ -1929,8 +1909,6 @@ export class TrackEditSession implements ITrackEditSession {
           source.hand,
           systemOfTool(source.system),
         );
-      case "imported":
-        return source.arrangement;
       default: {
         const unhandled: never = source;
         throw new Error(`unhandled held source ${String(unhandled)}`);
@@ -1946,8 +1924,6 @@ export class TrackEditSession implements ITrackEditSession {
       }
       case "blueprint":
         return BLUEPRINT_HANDED[source.blueprint] ? { ...source, hand: source.hand + 1 } : null;
-      case "imported":
-        return null;
       default: {
         const unhandled: never = source;
         throw new Error(`unhandled held source ${String(unhandled)}`);
@@ -1956,33 +1932,15 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   private heldItem(track: TrackDrawing, source: HeldSource): string {
-    switch (source.kind) {
-      case "piece":
-        return `${TRACK_PIECE_PREFIX}${track.pieceByIndex(source.catalogIndex).piece.id}`;
-      case "blueprint":
-        return blueprintId(source.blueprint, source.system);
-      case "imported":
-        return source.item;
-      default: {
-        const unhandled: never = source;
-        throw new Error(`unhandled held source ${String(unhandled)}`);
-      }
-    }
+    return source.kind === "piece"
+      ? `${TRACK_PIECE_PREFIX}${track.pieceByIndex(source.catalogIndex).piece.id}`
+      : blueprintId(source.blueprint, source.system);
   }
 
   private heldLabel(track: TrackDrawing, { source, arrangement }: HeldPiece): string {
-    switch (source.kind) {
-      case "piece":
-        return track.pieceByIndex(source.catalogIndex).piece.title;
-      case "blueprint":
-        return heldBlueprintLabel(track, source, arrangement);
-      case "imported":
-        return source.label;
-      default: {
-        const unhandled: never = source;
-        throw new Error(`unhandled held source ${String(unhandled)}`);
-      }
-    }
+    return source.kind === "piece"
+      ? track.pieceByIndex(source.catalogIndex).piece.title
+      : heldBlueprintLabel(track, source, arrangement);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {
@@ -2211,16 +2169,12 @@ export class TrackEditSession implements ITrackEditSession {
       item:
         source.kind === "piece"
           ? track.pieceByIndex(source.catalogIndex).piece.id
-          : source.kind === "blueprint"
-            ? blueprintId(source.blueprint, source.system)
-            : source.item,
+          : blueprintId(source.blueprint, source.system),
       otherBrush: otherBrushText(track, held.arrangement),
       label:
         source.kind === "piece"
           ? track.pieceSet.label(source.catalogIndex)
-          : source.kind === "blueprint"
-            ? heldBlueprintLabel(track, source, held.arrangement)
-            : source.label,
+          : heldBlueprintLabel(track, source, held.arrangement),
       resizable: source.kind === "blueprint" && BLUEPRINT_SIZES[source.blueprint] !== null,
       snapped: held.snap?.end !== null && held.snap !== null,
       replaces: held.snap?.replaces.size ?? 0,
@@ -2234,19 +2188,12 @@ export class TrackEditSession implements ITrackEditSession {
           ? null
           : mirror.kind === "piece"
             ? track.pieceSet.element(mirror.catalogIndex).title
-            : mirror.kind === "blueprint"
-              ? BLUEPRINT_LABELS[mirror.blueprint]
-              : mirror.label,
+            : BLUEPRINT_LABELS[mirror.blueprint],
       blocked: held.blocked,
       offJointStuds: held.snap?.offJointStuds ?? null,
       shortfall: held.snap?.shortfall ?? null,
       spanStuds: spanStuds(held.arrangement),
-      noun:
-        source.kind === "piece"
-          ? "piece"
-          : source.kind === "blueprint"
-            ? BLUEPRINT_LABELS[source.blueprint].toLowerCase()
-            : source.label,
+      noun: source.kind === "piece" ? "piece" : BLUEPRINT_LABELS[source.blueprint].toLowerCase(),
       shorter:
         source.kind === "blueprint" &&
         BLUEPRINT_SIZES[source.blueprint] !== null &&

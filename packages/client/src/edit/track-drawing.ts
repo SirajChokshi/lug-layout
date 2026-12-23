@@ -1816,7 +1816,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private boundary: MovingBoundary | null = null;
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
-  private readonly importedArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
+  private readonly modelArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
@@ -5727,28 +5727,31 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
-  arrangementOfModel(track: ModelTrackEnds): TrackArrangement | null {
-    const known = this.importedArrangements.get(track);
+  modelInsertion(track: ModelTrackEnds, xLdu: number, zLdu: number): PieceSnap | null {
+    const arrangement = this.modelArrangement(track);
+    if (arrangement === null) return null;
+    return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
+  }
+
+  private modelArrangement(track: ModelTrackEnds): TrackArrangement | null {
+    const known = this.modelArrangements.get(track);
     if (known !== undefined) return known;
-    const pieces = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
-    const ends = track.modelPieces.flatMap((piece) => piece.ends);
-    const open = ends.filter((end) => !ends.some((other) => posesJoin16(end, other)));
+    const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
     const whole =
-      pieces.length > 0 &&
-      open.length > 0 &&
-      track.modelPieces.length === pieces.length &&
+      carried.length > 0 &&
+      track.openEnds.length > 0 &&
       track.unidentified.length === 0 &&
-      pieces.every((piece) => this.byCatalogIndex.has(piece.catalogIndex));
+      carried.every((piece) => this.byCatalogIndex.has(piece.catalogIndex));
     const made = whole
       ? {
-          pieces: pieces.map((piece) => ({
+          pieces: carried.map((piece) => ({
             piece: piece.catalogIndex,
             placement: piece.placement,
           })),
-          ends: open,
+          ends: track.openEnds.map((end) => end.pose),
         }
       : null;
-    this.importedArrangements.set(track, made);
+    this.modelArrangements.set(track, made);
     return made;
   }
 
