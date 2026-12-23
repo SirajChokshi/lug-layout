@@ -22,6 +22,7 @@ const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
+const STICKER_ELEMENT = /^(\d+)[a-z]+$/u;
 
 export interface ApiPart {
   readonly r: string;
@@ -57,6 +58,7 @@ export interface CrosswalkInputs {
   readonly rebrickableParts: ReadonlySet<string>;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly stickers: ReadonlySet<string>;
+  readonly stickerSheetElements: ReadonlyMap<string, string>;
   readonly inventoryColors: ReadonlyMap<string, ReadonlyMap<number, number>>;
   readonly ldrawColors: ReadonlyArray<{ readonly code: number; readonly name: string }>;
 }
@@ -231,6 +233,7 @@ class PartResolver {
   private readonly rebrickableByBrickLink = new Map<string, string[]>();
   private readonly replacementsByTitle = new Map<string, string[]>();
   private readonly variantsByName = new Map<string, string[]>();
+  private readonly canonicalByTitle = new Map<string, string[]>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
 
@@ -248,6 +251,7 @@ class PartResolver {
       if (fileKind(facts) !== "canonical") continue;
       const key = replacementKey(id, facts.title);
       if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
+      pushTo(this.canonicalByTitle, replacementTitle(facts.title).toLowerCase(), id);
       if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
     }
   }
@@ -297,10 +301,77 @@ class PartResolver {
     return null;
   }
 
-  resolve(id: string): CrosswalkPart {
+  resolve(id: string, seen: ReadonlySet<string> = new Set([id])): CrosswalkPart {
     const direct = this.resolveDirect(id);
-    if (!isUnresolved(direct) || !isObsolete(this.inputs.ldrawParts.get(id))) return direct;
-    return this.fromReplacement(id) ?? this.fromAgreeingVariants(id) ?? direct;
+    if (direct.notSoldAlone === true) return this.fromElementSheet(id, direct);
+    if (!isUnresolved(direct)) return direct;
+    const facts = this.inputs.ldrawParts.get(id);
+    const target = movedTarget(facts);
+    if (target !== undefined && !seen.has(target) && this.inputs.ldrawParts.has(target)) {
+      const moved = this.inherited(id, target, `moved:${target}`, new Set([...seen, target]));
+      if (moved) return moved;
+    }
+    if (!isObsolete(facts)) return direct;
+    return (
+      this.fromReplacement(id) ??
+      this.fromAgreeingVariants(id) ??
+      this.fromSameTitle(id, seen) ??
+      direct
+    );
+  }
+
+  private inherited(
+    id: string,
+    target: string,
+    via: `moved:${string}` | `obsolete:${string}`,
+    seen: ReadonlySet<string>,
+  ): CrosswalkPart | null {
+    const resolved = this.resolve(target, seen);
+    if (isUnresolved(resolved)) return null;
+    const rejections = new AssemblyRejections(id, this.assemblyIds);
+    if (resolved.rebrickable !== null && !rejections.keeps("rebrickable", resolved.rebrickable)) {
+      return null;
+    }
+    if (resolved.bricklink !== null && !rejections.keeps("bricklink", resolved.bricklink)) {
+      return null;
+    }
+    return {
+      ...resolved,
+      via: {
+        rebrickable: resolved.rebrickable === null ? null : via,
+        bricklink: resolved.bricklink === null ? null : via,
+      },
+    };
+  }
+
+  private fromSameTitle(id: string, seen: ReadonlySet<string>): CrosswalkPart | null {
+    const facts = this.inputs.ldrawParts.get(id);
+    if (facts === undefined) return null;
+    const candidates = this.canonicalByTitle.get(replacementTitle(facts.title).toLowerCase()) ?? [];
+    const [replacement] = candidates;
+    if (candidates.length !== 1 || replacement === undefined || seen.has(replacement)) return null;
+    return this.inherited(
+      id,
+      replacement,
+      `obsolete:${replacement}`,
+      new Set([...seen, replacement]),
+    );
+  }
+
+  private fromElementSheet(id: string, direct: CrosswalkPart): CrosswalkPart {
+    if (direct.notSoldAlone !== true) return direct;
+    const element = STICKER_ELEMENT.exec(id)?.[1];
+    const sheet = element === undefined ? undefined : this.inputs.stickerSheetElements.get(element);
+    if (element === undefined || sheet === undefined) return direct;
+    const bricklink = sortedUnique(this.bricklinkByRebrickable.get(sheet) ?? []);
+    const via = `element:${element}`;
+    return {
+      rebrickable: sheet,
+      bricklink: bricklink.length === 1 ? (bricklink[0] ?? null) : null,
+      via: { rebrickable: via, bricklink: bricklink.length === 1 ? via : null },
+      ...(bricklink.length > 1 ? { bricklinkAlternatives: bricklink } : {}),
+      stickerSheet: true,
+    };
   }
 
   private fromReplacement(id: string): CrosswalkPart | null {
