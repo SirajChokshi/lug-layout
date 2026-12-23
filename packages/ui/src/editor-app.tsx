@@ -330,6 +330,7 @@ function usePointerAttributes(editor: IEditor, root: HTMLDivElement | null): voi
       const snapshot = editor.snapshot();
       const { hover, snap } = snapshot;
       root.setAttribute("data-hover", hover ? `${hover.x},${hover.z}` : "");
+      root.setAttribute("data-hover-pick", snapshot.hoverPick ?? "");
       root.setAttribute("data-ghost", placementFeedback(snapshot)?.tone ?? "");
       root.setAttribute("data-snap", snap?.state === "snapped" ? String(snap.joinedCells) : "");
       root.setAttribute("data-snap-state", snap?.state ?? "");
@@ -578,7 +579,7 @@ function EditorShell({
       </EditorCanvas>
       <NoteTexts notes={notes} />
       <LiveSnapshot editor={editor}>
-        {(live) => <SceneLabels editor={editor} snapshot={live} />}
+        {(live) => <SceneLabels editor={editor} notes={notes} snapshot={live} />}
       </LiveSnapshot>
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />

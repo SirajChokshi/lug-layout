@@ -3,6 +3,7 @@ import {
   type IContributorRoster,
   type IEditor,
   type INoteEditSession,
+  type LegendEntry,
   type NoteToolView,
   type RulerEndView,
   type SelectedNoteView,
@@ -12,6 +13,13 @@ import type { NoteRecordV2 } from "@brr/schema/world";
 import { useEffect, useRef, useState } from "react";
 import { OwnerField } from "./builders.tsx";
 import { StudField } from "./editor-panels.tsx";
+
+type NoteBodyOf<K extends NoteRecordV2["kind"]> = Omit<
+  Extract<NoteRecordV2, { readonly kind: K }>,
+  "index"
+>;
+
+const DEFAULT_LEGEND_COLOR = "#d9822b";
 
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
 const DEGREES_PER_QUARTER_TURN = 90;
@@ -91,6 +99,86 @@ function ColorField({ value, onCommit }: ColorFieldProps) {
       <input ref={input} type="color" defaultValue={value} />
     </label>
   );
+}
+
+function LegendFields({
+  notes,
+  id,
+  legend,
+  focus,
+}: {
+  readonly notes: INoteEditSession;
+  readonly id: string;
+  readonly legend: NoteBodyOf<"legend">;
+  readonly focus: boolean;
+}) {
+  const { entries } = legend;
+  const replace = (row: number, patch: Partial<LegendEntry>) =>
+    notes.updateSelected({
+      ...legend,
+      entries: entries.map((entry, i) => (i === row ? { ...entry, ...patch } : entry)),
+    });
+  const fromZones = notes.legendEntries();
+  return (
+    <>
+      <TextField
+        key={id}
+        label="Title"
+        value={legend.title ?? ""}
+        focus={focus}
+        onCommit={(title) => {
+          const { title: _previous, ...untitled } = legend;
+          const trimmed = title.trim();
+          notes.updateSelected(trimmed === "" ? untitled : { ...untitled, title: trimmed });
+        }}
+      />
+      {entries.map((entry, row) => (
+        <div key={row} className="legend-row">
+          <ColorField value={entry.color} onCommit={(color) => replace(row, { color })} />
+          <TextField
+            label={`Row ${row + 1}`}
+            value={entry.label}
+            focus={false}
+            onCommit={(label) => replace(row, { label: label.trim() })}
+          />
+          <button
+            type="button"
+            aria-label={`Remove row ${row + 1}`}
+            disabled={entries.length === 1}
+            onClick={() =>
+              notes.updateSelected({ ...legend, entries: entries.filter((_, i) => i !== row) })
+            }
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className="selection-actions">
+        <button
+          type="button"
+          onClick={() =>
+            notes.updateSelected({
+              ...legend,
+              entries: [...entries, { color: legendColor(entries), label: "New row" }],
+            })
+          }
+        >
+          Add row
+        </button>
+        <button
+          type="button"
+          disabled={fromZones.length === 0}
+          onClick={() => notes.updateSelected({ ...legend, entries: [...fromZones] })}
+        >
+          Use zone colours
+        </button>
+      </div>
+    </>
+  );
+}
+
+function legendColor(entries: ReadonlyArray<LegendEntry>): string {
+  return entries.at(-1)?.color ?? DEFAULT_LEGEND_COLOR;
 }
 
 interface SelectedFieldsProps {
@@ -198,8 +286,10 @@ function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
         </>
       );
     }
-    case "legend":
-      return null;
+    case "legend": {
+      const { index: _index, ...legend } = note;
+      return <LegendFields notes={notes} id={id} legend={legend} focus={selected.fresh} />;
+    }
     default: {
       const unhandled: never = note;
       throw new Error(`unhandled note ${String(unhandled)}`);
@@ -215,35 +305,40 @@ interface NewNoteFieldsProps {
 function NewNoteFields({ notes, view }: NewNoteFieldsProps) {
   const { style, tool } = view;
   return (
-    <div className="selection-fields">
-      {tool === "zone" && (
-        <ColorField
-          value={style.zoneColor}
-          onCommit={(zoneColor) => notes.setStyle({ zoneColor })}
-        />
+    <>
+      {tool === "legend" && (
+        <p className="note-legend-hint">Click the layout to add a legend of your zones' colours.</p>
       )}
-      {tool === "text" && (
-        <>
+      <div className="selection-fields">
+        {tool === "zone" && (
           <ColorField
-            value={style.textColor}
-            onCommit={(textColor) => notes.setStyle({ textColor })}
+            value={style.zoneColor}
+            onCommit={(zoneColor) => notes.setStyle({ zoneColor })}
           />
-          <StudField
-            label="Height, studs"
-            value={style.textHeightStuds}
-            owner="new-label"
-            disabled={false}
-            onCommit={(textHeightStuds) => notes.setStyle({ textHeightStuds })}
+        )}
+        {tool === "text" && (
+          <>
+            <ColorField
+              value={style.textColor}
+              onCommit={(textColor) => notes.setStyle({ textColor })}
+            />
+            <StudField
+              label="Height, studs"
+              value={style.textHeightStuds}
+              owner="new-label"
+              disabled={false}
+              onCommit={(textHeightStuds) => notes.setStyle({ textHeightStuds })}
+            />
+          </>
+        )}
+        {tool === "ruler" && (
+          <ColorField
+            value={style.rulerColor}
+            onCommit={(rulerColor) => notes.setStyle({ rulerColor })}
           />
-        </>
-      )}
-      {tool === "ruler" && (
-        <ColorField
-          value={style.rulerColor}
-          onCommit={(rulerColor) => notes.setStyle({ rulerColor })}
-        />
-      )}
-    </div>
+        )}
+      </div>
+    </>
   );
 }
 
