@@ -1,4 +1,4 @@
-import type { PlanRegion } from "@brr/domain";
+import { survivingTables, type PlanRegion, type PlanTable } from "@brr/domain";
 import type { SheetAreaV2, SheetSetRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService, PlanRenames } from "../plan/plan-service.ts";
@@ -53,7 +53,12 @@ export interface UnreadableSheetSets {
 
 export interface StoredSheetSets {
   readonly version: number;
-  readonly plans: Readonly<Record<string, ReadonlyArray<Omit<SheetSet, "id">>>>;
+  readonly plans: Readonly<
+    Record<
+      string,
+      ReadonlyArray<Omit<SheetSet, "id" | "area"> & { readonly area: StoredSheetArea }>
+    >
+  >;
 }
 
 export interface ISheetSets {
@@ -276,17 +281,40 @@ const UNSTATED_AREA: Readonly<Record<SheetContent, SheetArea>> = {
   tables: TABLE_PLAN.area,
 };
 
-function storedArea(value: unknown, content: SheetContent): SheetArea | null {
+type StoredSheetArea =
+  | SheetAreaV2
+  | { readonly kind: "room" }
+  | { readonly kind: "table"; readonly tableId: string };
+
+function storedSheetArea(area: SheetArea, tables: ReadonlyArray<string>): StoredSheetArea {
+  if (area.kind === "table" && !tables.includes(area.tableId)) return area;
+  return areaRecord(area, tables).area ?? { kind: "room" };
+}
+
+function storedArea(
+  value: unknown,
+  content: SheetContent,
+  tables: ReadonlyArray<string>,
+  storedIds: ReadonlyArray<string>,
+): SheetArea | null {
   if (value === undefined) return UNSTATED_AREA[content];
   const kind = field(value, "kind");
-  const tableId = field(value, "tableId");
   if (kind === "room") return ROOM_AREA;
   if (kind === "tables") return TABLES_AREA;
   if (kind === "each-table") return EACH_TABLE_AREA;
-  return kind === "table" && typeof tableId === "string" ? { kind, tableId } : null;
+  if (kind !== "table") return null;
+  const legacy = field(value, "tableId");
+  const table = typeof legacy === "string" ? storedIds.indexOf(legacy) + 1 : field(value, "table");
+  if (typeof legacy === "string" && table === 0) return { kind: "table", tableId: legacy };
+  return typeof table === "number" ? recordArea({ kind: "table", table }, tables) : null;
 }
 
-function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | null {
+function storedSet(
+  value: unknown,
+  version: unknown,
+  tables: ReadonlyArray<string>,
+  storedIds: ReadonlyArray<string>,
+): Omit<SheetSet, "id"> | null {
   const name = field(value, "name");
   const content = field(value, "content");
   const format = field(value, "format");
@@ -294,7 +322,7 @@ function storedSet(value: unknown, version: unknown): Omit<SheetSet, "id"> | nul
   const kind = field(field(value, "layout"), "kind");
   const choices = storedChoices(field(value, "choices"));
   if (typeof name !== "string" || !isContent(content) || !isFormat(format)) return null;
-  const area = storedArea(field(value, "area"), content);
+  const area = storedArea(field(value, "area"), content, tables, storedIds);
   if (!area || !Array.isArray(layers) || !isLayoutKind(kind) || !choices) return null;
   const layout = layoutIn(kind, choices);
   if (sheetLayoutProblems(layout).length > 0) return null;
@@ -364,8 +392,53 @@ export class SheetSets implements ISheetSets {
   private serial = 0;
   private revision = 0;
 
+  private tablesSeen = new Map<string, ReadonlyArray<PlanTable>>();
+
   constructor(@inject(PLAN_SERVICE) private readonly plans: IPlanService) {
+    this.tablesSeen = this.currentTables();
     plans.onRenamed((renames) => this.follow(renames));
+    plans.subscribe(() => this.followTableIds());
+  }
+
+  private currentTables(): Map<string, ReadonlyArray<PlanTable>> {
+    return new Map(this.plans.plans().map((plan) => [plan.id, plan.footprint.tables]));
+  }
+
+  private setsFollowing(
+    sets: ReadonlyArray<SheetSet>,
+    before: ReadonlyArray<PlanTable>,
+    after: ReadonlyArray<PlanTable>,
+  ): ReadonlyArray<SheetSet> {
+    const movedIds = new Map<string, string>();
+    for (const [was, now] of survivingTables(before, after)) {
+      if (was.id !== now.id) movedIds.set(was.id, now.id);
+    }
+    if (movedIds.size === 0) return sets;
+    let moved = false;
+    const followed = sets.map((set) => {
+      const now = set.area.kind === "table" ? movedIds.get(set.area.tableId) : undefined;
+      if (now === undefined) return set;
+      moved = true;
+      return { ...set, area: { kind: "table" as const, tableId: now } };
+    });
+    return moved ? followed : sets;
+  }
+
+  private followTableIds(): void {
+    const before = this.tablesSeen;
+    const after = this.currentTables();
+    this.tablesSeen = after;
+    let moved = false;
+    for (const [planId, tables] of after) {
+      const was = before.get(planId);
+      const sets = this.byPlan.get(planId);
+      if (was === undefined || !sets) continue;
+      const followed = this.setsFollowing(sets, was, tables);
+      if (followed === sets) continue;
+      this.byPlan.set(planId, followed);
+      moved = true;
+    }
+    if (moved) this.changed();
   }
 
   private follow(renames: PlanRenames): void {
@@ -383,13 +456,24 @@ export class SheetSets implements ISheetSets {
       this.byPlan.clear();
       this.customised.clear();
       this.ofDroppedPlan = new WeakMap();
+      this.tablesSeen = this.currentTables();
       this.told();
       return;
     }
     if (this.unread !== null) this.renamedWhileUnread.push(renames);
+    const before = this.tablesSeen;
+    const after = this.currentTables();
+    this.tablesSeen = after;
     const kept = this.followed({ byPlan: this.byPlan, customised: this.customised }, renames);
     this.byPlan = kept.byPlan;
     this.customised = kept.customised;
+    for (const [planId, sets] of this.byPlan) {
+      const from = [...renames.renamed].find(([, to]) => to === planId)?.[0] ?? planId;
+      const returned = renames.returned.get(planId);
+      const was = returned ? returned.footprint.tables : before.get(from);
+      const now = after.get(planId);
+      if (was && now) this.byPlan.set(planId, this.setsFollowing(sets, was, now));
+    }
     this.changed();
   }
 
@@ -531,9 +615,11 @@ export class SheetSets implements ISheetSets {
     if (!readable || typeof plans !== "object" || !plans) return new Map();
     return new Map(
       Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
+        const tables = this.tableIds(planId);
+        const storedIds = this.plans.storedTableIds().get(planId) ?? tables;
         const sets = Array.isArray(stored)
           ? stored.flatMap((value) => {
-              const set = storedSet(value, version);
+              const set = storedSet(value, version, tables, storedIds);
               return set ? [this.created(set)] : [];
             })
           : [];
@@ -548,7 +634,16 @@ export class SheetSets implements ISheetSets {
       plans: Object.fromEntries(
         [...this.byPlan]
           .filter(([planId]) => this.customised.has(planId))
-          .map(([planId, sets]) => [planId, sets.map(({ id: _id, ...set }) => set)]),
+          .map(([planId, sets]) => {
+            const tables = this.tableIds(planId);
+            return [
+              planId,
+              sets.map(({ id: _id, area, ...set }) => ({
+                ...set,
+                area: storedSheetArea(area, tables),
+              })),
+            ];
+          }),
       ),
     };
   }
