@@ -21,14 +21,17 @@ function topmostDialog(): Element | undefined {
   return [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
 }
 
-function returnFocus(opener: Element | null): void {
-  if (
-    opener instanceof HTMLElement &&
-    opener.isConnected &&
-    opener !== document.body &&
-    !focusedByPointer(opener)
-  ) {
+function returnFocus(opener: Element | null, closed: HTMLElement | null): void {
+  const usable = opener instanceof HTMLElement && opener.isConnected && opener !== document.body;
+  if (usable && (!focusedByPointer(opener) || (closed && opener.closest('[aria-modal="true"]')))) {
     opener.focus({ preventScroll: true });
+    return;
+  }
+  const under = closed
+    ? [...document.querySelectorAll('[aria-modal="true"]')].filter((open) => open !== closed).at(-1)
+    : undefined;
+  if (under instanceof HTMLElement) {
+    under.focus({ preventScroll: true });
     return;
   }
   focusLayout();
@@ -37,6 +40,7 @@ function returnFocus(opener: Element | null): void {
 export function useDialogFocus(
   dialog: RefObject<HTMLElement | null>,
   initial: RefObject<HTMLElement | null> | null = null,
+  overDialogs = false,
 ): void {
   const [opener] = useState(() => document.activeElement);
   useEffect(() => {
@@ -66,7 +70,7 @@ export function useDialogFocus(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      returnFocus(opener);
+      returnFocus(opener, overDialogs ? root : null);
     };
-  }, [dialog, initial, opener]);
+  }, [dialog, initial, opener, overDialogs]);
 }

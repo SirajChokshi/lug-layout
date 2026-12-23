@@ -59,7 +59,7 @@ import {
 } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
-import { ConfirmHost, useConfirming } from "./confirm-dialog.tsx";
+import { ConfirmHost, isConfirming, useConfirming } from "./confirm-dialog.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
@@ -407,6 +407,7 @@ function EditorShell({
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
+    if (isConfirming()) return;
     if (overlay !== null) setOverlay(null);
     else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
@@ -443,6 +444,7 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (isConfirming()) return;
       if (isFileCommand(id)) {
         setOverlay(null);
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
