@@ -44,8 +44,17 @@ const REPEAT_CLICK_MS = 500;
 const REPEAT_CLICK_PX = 6;
 const REPEAT_TAP_PX = 48;
 
-function swallowRepeatedClicks(closing: MouseEvent): () => void {
-  const until = performance.now() + REPEAT_CLICK_MS;
+function repeatsClick(event: PointerEvent, earlier: MouseEvent, since: number): boolean {
+  const reach = event.pointerType === "touch" ? REPEAT_TAP_PX : REPEAT_CLICK_PX;
+  return (
+    performance.now() - since <= REPEAT_CLICK_MS &&
+    Math.abs(event.clientX - earlier.clientX) <= reach &&
+    Math.abs(event.clientY - earlier.clientY) <= reach
+  );
+}
+
+function swallowRepeatedClicks(closing: MouseEvent, since: number): () => void {
+  const until = since + REPEAT_CLICK_MS;
   let repeating = false;
   const timer = setTimeout(() => release(), REPEAT_CLICK_MS * 2);
   const release = (): void => {
@@ -55,14 +64,10 @@ function swallowRepeatedClicks(closing: MouseEvent): () => void {
   const onClick = (event: Event): void => {
     if (!(event instanceof MouseEvent)) return;
     if (event.type === "pointerdown") {
-      const reach =
-        event instanceof PointerEvent && event.pointerType === "touch"
-          ? REPEAT_TAP_PX
-          : REPEAT_CLICK_PX;
-      const near =
-        Math.abs(event.clientX - closing.clientX) <= reach &&
-        Math.abs(event.clientY - closing.clientY) <= reach;
-      if (!near || performance.now() > until) {
+      if (
+        !(event instanceof PointerEvent) ||
+        !repeatsClick(event, closing, until - REPEAT_CLICK_MS)
+      ) {
         release();
         return;
       }
@@ -86,6 +91,8 @@ export class Confirmations implements IConfirmations {
   private readonly listeners = new Set<() => void>();
   private readonly heldKeys = new Set<string>();
   private releaseClicks: (() => void) | null = null;
+  private lastPointerClick: { readonly event: MouseEvent; readonly at: number } | null = null;
+  private closingClick: { readonly event: MouseEvent; readonly at: number } | null = null;
 
   ask(request: ConfirmRequest): Promise<boolean> {
     this.answer(false);
@@ -103,6 +110,8 @@ export class Confirmations implements IConfirmations {
     const asked = this.asked;
     if (asked === null) return;
     this.asked = null;
+    const click = this.lastPointerClick;
+    this.closingClick = click !== null && click.event.eventPhase !== Event.NONE ? click : null;
     this.changed();
     asked.resolve(confirmed);
   }
@@ -122,13 +131,19 @@ export class Confirmations implements IConfirmations {
       this.heldKeys.delete(keyOf(event));
     };
     const onBlur = (): void => this.heldKeys.clear();
+    const onClick = (event: MouseEvent): void => {
+      this.lastPointerClick = event.detail > 0 ? { event, at: performance.now() } : null;
+    };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("click", onClick, true);
+      this.lastPointerClick = null;
       this.heldKeys.clear();
       this.releaseClicks?.();
       this.releaseClicks = null;
@@ -158,24 +173,24 @@ export class Confirmations implements IConfirmations {
     const onFocusIn = (event: FocusEvent): void => {
       if (event.target instanceof Node && !dialog.contains(event.target)) keepFocus();
     };
-    let lastClick: MouseEvent | null = null;
-    const onClick = (event: MouseEvent): void => {
-      lastClick = event;
-    };
+    const opening = this.lastPointerClick;
+    const releaseOpening =
+      opening === null ? null : swallowRepeatedClicks(opening.event, opening.at);
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("click", onClick, true);
     document.addEventListener("focusin", onFocusIn, true);
     window.addEventListener("dragover", refuseDrop, true);
     window.addEventListener("drop", refuseDrop, true);
     return () => {
+      releaseOpening?.();
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("click", onClick, true);
       document.removeEventListener("focusin", onFocusIn, true);
       window.removeEventListener("dragover", refuseDrop, true);
       window.removeEventListener("drop", refuseDrop, true);
       this.swallowHeld();
-      if (lastClick !== null && lastClick.detail > 0) {
-        this.releaseClicks = swallowRepeatedClicks(lastClick);
+      const closing = this.closingClick;
+      this.closingClick = null;
+      if (closing !== null) {
+        this.releaseClicks = swallowRepeatedClicks(closing.event, closing.at);
       }
     };
   }

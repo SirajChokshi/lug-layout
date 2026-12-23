@@ -280,6 +280,42 @@ describe("pointer gestures around the confirmation", () => {
     expect({ stillOpen, answer: await answered }).toEqual({ stillOpen: true, answer: false });
   });
 
+  it("ignores a second tap of the touch double-tap that opened it", async () => {
+    const { confirmations } = mountOverWorlds();
+    const opener = screen.getByRole("button", { name: "Delete world" });
+    fireEvent.pointerDown(opener, { clientX: 40, clientY: 40, pointerType: "touch" });
+    fireEvent.click(opener, { clientX: 40, clientY: 40, detail: 1 });
+    const answered = ask(confirmations);
+    const action = screen.getByRole("button", { name: "Delete" });
+    const tap = { clientX: 52, clientY: 48, pointerType: "touch" };
+    fireEvent.pointerDown(action, tap);
+    fireEvent.pointerUp(action, tap);
+    fireEvent.click(action, { ...tap, detail: 1 });
+    const stillOpen = screen.queryByRole("alertdialog") !== null;
+    fireEvent.pointerDown(action, { clientX: 200, clientY: 200, pointerType: "touch" });
+    fireEvent.click(action, { clientX: 200, clientY: 200, detail: 1 });
+
+    expect({ stillOpen, answer: await answered }).toEqual({ stillOpen: true, answer: true });
+  });
+
+  it("lets the next click through when Escape closes it after an earlier click inside it", async () => {
+    const { confirmations } = mountOverWorlds();
+    const underneath = screen.getByRole("button", { name: "Delete world" });
+    const reached: string[] = [];
+    underneath.addEventListener("click", () => reached.push("click"));
+    const answered = ask(confirmations);
+    const at = { clientX: 40, clientY: 40 };
+    fireEvent.click(screen.getByRole("alertdialog"), { ...at, detail: 1 });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyUp(document.body, { key: "Escape" });
+    await act(async () => {});
+    fireEvent.pointerDown(underneath, at);
+    fireEvent.pointerUp(underneath, at);
+    fireEvent.click(underneath, { ...at, detail: 1 });
+
+    expect({ answer: await answered, reached }).toEqual({ answer: false, reached: ["click"] });
+  });
+
   it("stays open when a press on the backdrop is released inside the dialog", async () => {
     const { confirmations } = mountOverWorlds();
     const answered = ask(confirmations);
