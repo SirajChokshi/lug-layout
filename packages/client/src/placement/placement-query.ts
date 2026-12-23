@@ -59,12 +59,16 @@ export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly withheld: Reason | null;
+  readonly refills: number;
+  readonly waits: boolean;
 }
 
 export interface GroupVerdict<Group> {
   readonly pose: LatticePose;
   readonly refusal: string | null;
   readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly refills: number;
+  readonly waits: boolean;
   readonly group: Group;
 }
 
@@ -583,7 +587,7 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
-    const shapesWait = joining === null && offeredWaits;
+    const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = null;
@@ -597,6 +601,7 @@ export class PlacementQuery<Group> {
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
+      refills: lifting && offer && offer.refills > 0 ? offer.refills : undefined,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -636,8 +641,8 @@ export class PlacementQuery<Group> {
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
-    const settled = stage !== "provisional";
-    this.shownShapesWait = false;
+    const settled = stage !== "provisional" && !verdict.waits;
+    this.shownShapesWait = verdict.waits;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = verdict.group;
     this.shown = {
@@ -651,6 +656,7 @@ export class PlacementQuery<Group> {
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
       lifts: verdict.lifts,
+      refills: verdict.refills > 0 ? verdict.refills : undefined,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,

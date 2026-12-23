@@ -26,6 +26,7 @@ pub mod stud_lattice;
 pub mod stud_plane;
 pub mod support;
 pub mod technic_fit;
+pub mod tiling;
 pub mod turn;
 pub mod units;
 pub mod volume;
