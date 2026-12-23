@@ -21,7 +21,7 @@ import { PlacementRecordV1 } from "./v1.ts";
 export const ZONE_VERTEX_MIN = 3;
 export const ZONE_VERTEX_MAX = 4096;
 export const TEXT_HEIGHT_STUDS_MAX = 256;
-export const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
+export const NOTE_KINDS = ["zone", "text", "ruler", "legend", "station"] as const;
 const NoteFields = {
   index: Count,
   layer: LayerId,
@@ -150,9 +150,15 @@ export const LegendNoteV2 = v.strictObject(
 );
 type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
 
+export const StationNoteV2 = v.strictObject(
+  { kind: v.literal("station"), ...NoteFields, x: Ldu, z: Ldu },
+  strictMessage,
+);
+export type StationNoteV2 = v.InferOutput<typeof StationNoteV2>;
+
 export const NoteRecordV2 = v.variant(
   "kind",
-  [ZoneNoteV2, TextNoteV2, RulerNoteV2, LegendNoteV2],
+  [ZoneNoteV2, TextNoteV2, RulerNoteV2, LegendNoteV2, StationNoteV2],
   (issue) =>
     issue.received === "undefined"
       ? "is missing"
@@ -181,6 +187,7 @@ export function noteAnchor(note: NoteRecordV2): NoteAnchor {
       return outlineCorner(note.outline);
     case "text":
     case "legend":
+    case "station":
       return { x: note.x, z: note.z };
     case "ruler":
       return { x: note.from.x, z: note.from.z };

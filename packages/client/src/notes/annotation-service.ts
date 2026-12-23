@@ -52,6 +52,7 @@ export interface IAnnotationService extends PlacementFollower {
   records(): ReadonlyArray<NoteRecordV2>;
   rulerSpan(id: string): NoteSpan | null;
   add(body: NoteBody): Decoded<string>;
+  openLayer(): number | null;
   landing(
     bodies: ReadonlyArray<NoteBody>,
     layers: LayerTable,
@@ -118,6 +119,13 @@ export class AnnotationService implements IAnnotationService {
   rulerSpan(id: string): NoteSpan | null {
     const note = this.entryOf(id)?.note;
     return note?.kind === "ruler" ? rulerSpan(note) : null;
+  }
+
+  openLayer(): number | null {
+    const open = this.layers
+      .table()
+      .layers.find((layer) => layer.kind === "notes" && layer.visible && !layer.locked);
+    return open?.id ?? null;
   }
 
   add(body: NoteBody): Decoded<string> {

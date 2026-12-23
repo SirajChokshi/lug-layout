@@ -1,4 +1,11 @@
-import { RAIL_SPOT_FLOATS, rigidLift, SPOT_DISTANCE, SPOT_EDGE, SPOT_OFFSET } from "@brr/domain";
+import {
+  RAIL_SPOT_FLOATS,
+  rigidLift,
+  SPOT_DISTANCE,
+  SPOT_EDGE,
+  SPOT_OFFSET,
+  type NoteState,
+} from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
@@ -12,6 +19,7 @@ import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
+  ANNOTATION_SERVICE,
   EDITOR,
   EDITOR_CAMERA,
   OUTCOMES,
@@ -36,6 +44,7 @@ import { trainLabel, vehicleBoxes, type IRailYard } from "../trains/rail-yard.ts
 import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
+import type { IAnnotationService } from "../notes/annotation-service.ts";
 
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
 export type PlayMissing = "track" | "train";
@@ -283,8 +292,10 @@ export class TrainPlay implements ITrainPlay {
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(EDITOR_CAMERA) private readonly editorCamera: IEditorCamera,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+    @inject(ANNOTATION_SERVICE) private readonly annotations: IAnnotationService,
   ) {
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.annotations.subscribe(() => this.syncStations());
   }
 
   subscribe(listener: () => void): () => void {
@@ -434,7 +445,8 @@ export class TrainPlay implements ITrainPlay {
     }
     if (session !== this.session) return false;
     this.rails = rails;
-    for (const station of this.state.stations) this.sendStation(station, true);
+    const stations = this.savedStations();
+    for (const station of stations) this.sendStation(station, true);
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
     this.rails = rails;
@@ -466,6 +478,7 @@ export class TrainPlay implements ITrainPlay {
     this.refusedSwitch = NO_SWITCH;
     this.update({
       driven: 0,
+      stations,
       switches: this.switchViews(rails.switchStates, null),
       openEnds: rails.graph.openEnds.length,
     });
@@ -536,14 +549,27 @@ export class TrainPlay implements ITrainPlay {
   }
 
   removeStation(index: number): void {
-    const station = this.state.stations[index];
-    if (!station) return;
-    this.sendStation(station, false);
-    this.update({
-      stations: this.state.stations
-        .filter((_, i) => i !== index)
-        .map((view, i) => ({ ...view, index: i })),
-    });
+    const entry = this.stationNotes()[index];
+    if (!entry) return;
+    this.annotations.remove(entry.id);
+  }
+
+  private stationNotes(): NoteState {
+    return this.annotations.notes().filter(({ note }) => note.kind === "station");
+  }
+
+  private savedStations(): ReadonlyArray<PlayStationView> {
+    const y = this.rails?.railTopY ?? 0;
+    return this.stationNotes().flatMap(({ note }, index) =>
+      note.kind === "station" ? [{ index, x: note.x, y, z: note.z }] : [],
+    );
+  }
+
+  private syncStations(): void {
+    for (const station of this.state.stations) this.sendStation(station, false);
+    const stations = this.savedStations();
+    for (const station of stations) this.sendStation(station, true);
+    this.update({ stations });
   }
 
   private sendStation(station: PlayStationView, on: boolean): void {
@@ -575,15 +601,15 @@ export class TrainPlay implements ITrainPlay {
       return true;
     }
     rails.pointAt(edge, this.spot[SPOT_OFFSET] ?? 0, this.headPoint);
-    const station: PlayStationView = {
-      index: this.state.stations.length,
-      x: this.headPoint[0] ?? x,
-      y: rails.railTopY,
-      z: this.headPoint[1] ?? z,
-    };
-    this.sendStation(station, true);
-    this.update({ stations: [...this.state.stations, station] });
-    return true;
+    const layer = this.annotations.openLayer();
+    if (layer === null) return false;
+    const added = this.annotations.add({
+      kind: "station",
+      layer,
+      x: Math.round(this.headPoint[0] ?? x),
+      z: Math.round(this.headPoint[1] ?? z),
+    });
+    return added.ok;
   }
 
   drive(signedSpeedLduPerS: number): void {

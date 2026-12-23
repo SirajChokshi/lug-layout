@@ -124,6 +124,7 @@ export {
 export {
   LegendEntryV2,
   LegendNoteV2,
+  StationNoteV2,
   ModelEndV2,
   NOTE_KINDS,
   NoteRecordV2,

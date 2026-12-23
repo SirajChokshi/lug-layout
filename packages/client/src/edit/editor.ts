@@ -11864,6 +11864,7 @@ export class Editor implements IEditor, IEditedWorld {
           ];
         }
         case "legend":
+        case "station":
           return [];
         default: {
           const unhandled: never = note;

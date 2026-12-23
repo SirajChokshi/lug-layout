@@ -21,6 +21,7 @@ const TITLES: Readonly<Record<NoteRecordV2["kind"], string>> = {
   text: "Label",
   ruler: "Ruler",
   legend: "Legend",
+  station: "Station",
 };
 
 function endText({ x, z, model }: RulerEndView): string {
@@ -199,6 +200,7 @@ function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
       );
     }
     case "legend":
+    case "station":
       return null;
     default: {
       const unhandled: never = note;
