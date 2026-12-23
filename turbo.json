@@ -43,6 +43,7 @@
         "library-connectors.json",
         "library-end-faces.json",
         "library-moves.json",
+        "library-pins.json",
         "library-seats.json",
         "shadow-library.json",
         "third-party-track.json",

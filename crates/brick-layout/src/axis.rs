@@ -39,6 +39,10 @@ impl Axis {
         self as u8
     }
 
+    pub const fn dimension(self) -> usize {
+        self as usize / 2
+    }
+
     pub const fn unit(self) -> (i32, i32, i32) {
         match self {
             Self::PosX => (1, 0, 0),
