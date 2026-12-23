@@ -1750,10 +1750,13 @@ describe("parts library", () => {
       expect(search.snapshot().library?.status).toBe("ready");
       expect(search.snapshot().omrSets?.status).toBe("ready");
       const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      const placeable = ranked.filter(
+        (row) => row.kind !== "unplaceable" && (row.kind !== "set" || row.set.models.length > 0),
+      );
       return {
         first: ranked[0],
-        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
-        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        firstNearMiss: placeable.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: placeable.findLastIndex((row) => row.quality === "exact"),
         countsTheList:
           counts.get("all") ===
           hits.length +
