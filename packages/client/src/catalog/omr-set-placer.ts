@@ -69,7 +69,12 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "snapshot" | "chooseItem" | "loadingPick" | "failLoadingPick"
+      | "importModelFile"
+      | "snapshot"
+      | "chooseItem"
+      | "keyboardPickNow"
+      | "loadingPick"
+      | "failLoadingPick"
     >,
   ) {}
 
@@ -89,6 +94,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
       return true;
     }
     this.set({ pending: model.file, refused: null });
+    const fromKeyboard = this.editor.keyboardPickNow();
     const pick = this.editor.loadingPick(omrModelTitle(set, model));
     const bytes = await pinnedBytes(model).catch((error: unknown) => {
       this.editor.failLoadingPick(pick);
@@ -97,7 +103,8 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
     if (!downloaded) this.editor.failLoadingPick(pick);
-    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, pick));
+    const placed =
+      downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard, pick));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

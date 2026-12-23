@@ -683,6 +683,13 @@ impl<'a> ModelSolids<'a> {
         move |triangle| materials[triangle].counts(placed.inherited_opaque)
     }
 
+    fn has_clear_faces(&self) -> bool {
+        self.placed.iter().flatten().any(|placed| {
+            let counts = self.counts(placed);
+            (0..self.materials[placed.part].len()).any(|triangle| !counts(triangle))
+        })
+    }
+
     fn tree(&self, placed: &Placed) -> &TriangleTree {
         &self.solids[placed.part].tree
     }
@@ -709,8 +716,15 @@ impl<'a> ModelSolids<'a> {
 
 type RememberedHit = (usize, bool, TriangleHit);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CoverSight {
+    Visual,
+    Physical,
+}
+
 struct Coverers<'a, 'b> {
     model: &'b ModelSolids<'a>,
+    sight: CoverSight,
     stud: StudShape,
     directions: Vec<Vec3>,
     enclosed: FxHashMap<ProbeKey, Option<Enclosure>>,
@@ -724,6 +738,7 @@ impl<'a, 'b> Coverers<'a, 'b> {
         let directions = enclosure_directions();
         Coverers {
             model,
+            sight: CoverSight::Visual,
             stud,
             last_hit_along: vec![None; directions.len() + 1],
             directions,
@@ -734,7 +749,13 @@ impl<'a, 'b> Coverers<'a, 'b> {
     }
 }
 
-impl Coverers<'_, '_> {
+impl<'a, 'b> Coverers<'a, 'b> {
+    fn physically_enclosing(model: &'b ModelSolids<'a>, stud: StudShape) -> Self {
+        let mut coverers = Coverers::new(model, stud);
+        coverers.sight = CoverSight::Physical;
+        coverers
+    }
+
     fn enclosure(&mut self, placed: &Placed, probe: Vec3) -> Option<Enclosure> {
         let around = (ZENITH_SLOT + 1..self.directions.len()).all(|k| {
             let direction = self.directions[k];
@@ -770,7 +791,9 @@ impl Coverers<'_, '_> {
 
     fn hits(&mut self, placed: &Placed, origin: Vec3, direction: Vec3, slot: usize) -> bool {
         let tree = self.model.tree(placed);
-        let counts = self.model.counts(placed);
+        let visual = self.model.counts(placed);
+        let physical = self.sight == CoverSight::Physical;
+        let counts = |triangle: usize| physical || visual(triangle);
         let ray = Ray {
             origin,
             direction,
@@ -778,7 +801,7 @@ impl Coverers<'_, '_> {
         };
         let solid = (placed.part, placed.inherited_opaque);
         let confirmed = |&(part, opaque, hit): &RememberedHit| {
-            (part, opaque) == solid && tree.confirms(&ray, hit, &counts)
+            (part, opaque) == solid && tree.confirms(&ray, hit, counts)
         };
         if self.last_hit_along[slot].as_ref().is_some_and(confirmed) {
             return true;
@@ -788,7 +811,7 @@ impl Coverers<'_, '_> {
             self.blockers[..=index].rotate_right(1);
             return true;
         }
-        let Some(hit) = tree.first_hit(&ray, &counts) else {
+        let Some(hit) = tree.first_hit(&ray, counts) else {
             return false;
         };
         let remembered = (placed.part, placed.inherited_opaque, hit);
@@ -1065,11 +1088,14 @@ pub fn model_cover_resting_on(
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
+            let mut physical = model
+                .has_clear_faces()
+                .then(|| Coverers::physically_enclosing(&model, stud));
             model_cells(
                 instances,
                 &boxes,
                 solids,
-                &mut coverers,
+                physical.as_mut().unwrap_or(&mut coverers),
                 aabb,
                 [underside_y, floor_y],
                 lattice,
@@ -2337,6 +2363,56 @@ mod tests {
         assert_eq!(cells.footprint, [0, 1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(cells.flat, [2, 3, 6, 7]);
         assert_eq!(cells.column_top, [1, 1, 1, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn clear_parts_rest_on_the_same_footprint_as_opaque_ones_of_the_same_shape() {
+        let solids = [
+            solid([-20.0, -16.0, -20.0], [20.0, -8.0, 20.0], true, true, -8.0),
+            solid([-20.0, -8.0, -20.0], [20.0, 0.0, 20.0], true, false, -4.0),
+            solid([20.0, -8.0, -20.0], [60.0, -4.0, 20.0], true, true, -4.0),
+        ];
+        let identity = Affine::IDENTITY;
+        let stud = [at(0.0, -8.0, 0.0)];
+        let cover = |bottom: u32, hollow: u32, slab: u32| {
+            let parts = [
+                (0, bottom, identity),
+                (1, hollow, identity),
+                (2, slab, identity),
+            ];
+            cover_of(
+                &solids,
+                &parts,
+                &stud,
+                Some(CellLattice::phased(PHASE, 0.0)),
+            )
+        };
+        let opaque = cover(OPAQUE, OPAQUE, OPAQUE);
+        let opaque_cells = opaque.cells.clone().expect("a phase gives cells");
+        assert!(!opaque_cells.footprint.is_empty() && !opaque_cells.footing.cell.is_empty());
+        assert_eq!(opaque.visible, [false], "hidden under an opaque part");
+        for [bottom, hollow, slab] in [
+            [TRANS_CLEAR, TRANS_CLEAR, TRANS_CLEAR],
+            [OPAQUE, TRANS_CLEAR, OPAQUE],
+            [TRANS_CLEAR, OPAQUE, TRANS_CLEAR],
+            [
+                TRANSLUCENT_FILE_COLOURS.start,
+                OPAQUE,
+                TRANSLUCENT_FILE_COLOURS.start,
+            ],
+        ] {
+            let clear = cover(bottom, hollow, slab);
+            assert_eq!(
+                clear.cells.as_ref(),
+                Some(&opaque_cells),
+                "{bottom} {hollow} {slab}"
+            );
+        }
+        assert_eq!(
+            cover(TRANS_CLEAR, TRANS_CLEAR, TRANS_CLEAR).visible,
+            [true],
+            "a clear part still shows the stud beneath it"
+        );
     }
 
     #[test]

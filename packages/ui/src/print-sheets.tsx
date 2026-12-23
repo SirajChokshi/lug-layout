@@ -31,9 +31,8 @@ import {
   type SheetSet,
   type SheetSetPatch,
 } from "@brr/client";
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { downloadBlob } from "./download.ts";
-import { usePrintRequest } from "./print-request.ts";
 
 type SheetMode = SheetLayout["kind"];
 
@@ -146,19 +145,6 @@ function useSheetSetsVersion(sheetSets: ISheetSets): number {
   );
 }
 
-function useRevealOnRequest(section: RefObject<HTMLElement | null>): void {
-  const { count } = usePrintRequest();
-  const seen = useRef(count);
-  useEffect(() => {
-    if (count === seen.current) return;
-    seen.current = count;
-    const element = section.current;
-    if (!element) return;
-    element.scrollIntoView({ block: "start" });
-    element.querySelector<HTMLElement>("select, button")?.focus({ preventScroll: true });
-  }, [count, section]);
-}
-
 export function PrintSheets({
   editor,
   sheets,
@@ -171,14 +157,12 @@ export function PrintSheets({
   readonly plan: PlanRegion;
 }) {
   useSheetSetsVersion(sheetSets);
-  const section = useRef<HTMLElement>(null);
-  useRevealOnRequest(section);
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReadonlyArray<string>>([]);
   const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
   if (sheetSets.loading()) {
     return (
-      <section ref={section} className="print-sheets" aria-label="Print sheets">
+      <section className="print-sheets" aria-label="Print sheets">
         <h3>Print sheets</h3>
         <p className="plan-meta">Loading this world's sheets…</p>
       </section>
@@ -197,12 +181,7 @@ export function PrintSheets({
   };
   if (!chosen) {
     return (
-      <section
-        ref={section}
-        className="print-sheets"
-        aria-label="Print sheets"
-        aria-busy={reloading}
-      >
+      <section className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
         <h3>Print sheets</h3>
         <p className="plan-meta">This plan has no sheets.</p>
         <button type="button" data-action="add-sheet" disabled={reloading} onClick={add}>
@@ -242,7 +221,7 @@ export function PrintSheets({
     setSaved([]);
   };
   return (
-    <section ref={section} className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
+    <section className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
       <h3>Print sheets</h3>
       <div className="plan-grid">
         <label className="mm-field">

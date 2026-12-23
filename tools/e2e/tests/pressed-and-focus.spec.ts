@@ -48,7 +48,7 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   await play.click();
   await expect(play).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(0, 0);
-  await editor.press("t");
+  await editor.press("Shift+P");
   await expect(build).toHaveAttribute("aria-pressed", "true");
   await expect(play).toHaveAttribute("aria-pressed", "false");
   expect(await play.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
@@ -86,4 +86,30 @@ test("the library's held track system shows the pressed toggles' style and the o
     color: accentInk,
   });
   expect([accent, accentSoft, accentSoftStrong]).not.toContain(otherTrack.background);
+});
+
+test("a colour or file input in the side panel reached from the keyboard shows the focus ring", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const ring = await tokenColor(page, "--focus-visible");
+  await editor.chooseMode("plan");
+  await page.locator('[data-action="new-plan"]').click();
+  const controls = {
+    colour: page.locator('form[aria-label="New table type"] input[type="color"]'),
+    file: page.locator('.own-vs-buy input[type="file"]'),
+  };
+  const rings: Record<string, string> = {};
+  for (const [kind, control] of Object.entries(controls)) {
+    await page.keyboard.press("Shift");
+    await control.focus();
+    expect(await control.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+    const look = await restingLookOf(control);
+    rings[kind] = `${look.outlineStyle} ${look.outlineColor}`;
+  }
+
+  expect(rings).toEqual({
+    colour: `solid ${ring}`,
+    file: `solid ${ring}`,
+  });
 });
