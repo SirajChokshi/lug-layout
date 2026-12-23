@@ -837,8 +837,8 @@
 .palette-row-head > .part-color .color-choice-button {
   min-width: var(--control-min-size);
   height: var(--control-min-size);
-  gap: 2px;
-  padding: 0 3px;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
 }
 
 .palette-row-head {
