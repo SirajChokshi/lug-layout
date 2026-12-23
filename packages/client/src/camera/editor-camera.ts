@@ -1,4 +1,4 @@
-import { roomRect, type LduRect } from "@brr/domain";
+import { roomRect, type LduRect, type PlanRegion } from "@brr/domain";
 import { CHUNK_LDU } from "@brr/math";
 import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
@@ -162,13 +162,19 @@ export function boxInContext(box: WorldBox): WorldBox {
   };
 }
 
-export function fitAllBox(plans: IPlanService, withActivePlan = false): WorldBox {
-  const placed = placementsBox(plans.placements());
-  const active = withActivePlan
-    ? plans.plans().find((plan) => plan.id === plans.activePlanId())
-    : undefined;
-  if (active) return union([flatBox(roomRect(active)), ...(placed ? [placed] : [])]) ?? HOME_BOX;
-  return placed ?? union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ?? HOME_BOX;
+function withRoom(placed: Float64Array, plan: PlanRegion): Float64Array {
+  const boxes = new Float64Array(placed.length + BOX_FLOATS);
+  boxes.set(placed);
+  boxes.set(boxFloats(flatBox(roomRect(plan))), placed.length);
+  return boxes;
+}
+
+export function fitAllBox(plans: IPlanService): WorldBox {
+  return (
+    placementsBox(plans.placements()) ??
+    union(plans.plans().map((plan) => flatBox(roomRect(plan)))) ??
+    HOME_BOX
+  );
 }
 
 function union(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
@@ -333,8 +339,8 @@ export class EditorCamera implements IEditorCamera {
   }
 
   private zoomOutBoxes(): Float64Array {
-    const fitted = this.fitAllBoxes();
-    const boxes = fitted.length > 0 ? fitted : boxFloats(fitAllBox(this.plans, this.fitsPlan));
+    const fitted = this.layoutBoxes();
+    const boxes = fitted.length > 0 ? fitted : boxFloats(fitAllBox(this.plans));
     const withFloor = new Float64Array(boxes.length + BOX_FLOATS);
     withFloor.set(boxes);
     withFloor.set(boxFloats(zoomOutFloorAround(unionBox(boxes))), boxes.length);
@@ -421,21 +427,27 @@ export class EditorCamera implements IEditorCamera {
   }
 
   fitAll(): void {
-    const boxes = this.fitAllBoxes();
-    if (boxes.length > 0) this.view.frameBoxes(boxes);
-    else this.view.frame(fitAllBox(this.plans, this.fitsPlan));
+    const plans = this.plans;
+    const active = this.activePlanToFit();
+    const boxes = active
+      ? withRoom(
+          placementBoxes(plans.placements(), (row) => plans.contains(active.id, row)),
+          active,
+        )
+      : placementBoxes(plans.placements());
+    this.view.fitAll(boxes.length > 0 ? boxes : boxFloats(fitAllBox(plans)));
   }
 
-  private fitAllBoxes(): Float64Array {
+  private activePlanToFit(): PlanRegion | undefined {
+    if (!this.fitsPlan) return undefined;
+    const activeId = this.plans.activePlanId();
+    return this.plans.plans().find((plan) => plan.id === activeId);
+  }
+
+  private layoutBoxes(): Float64Array {
     const placed = placementBoxes(this.plans.placements());
-    const active = this.fitsPlan
-      ? this.plans.plans().find((plan) => plan.id === this.plans.activePlanId())
-      : undefined;
-    if (!active) return placed;
-    const withRoom = new Float64Array(placed.length + BOX_FLOATS);
-    withRoom.set(placed);
-    withRoom.set(boxFloats(flatBox(roomRect(active))), placed.length);
-    return withRoom;
+    const active = this.activePlanToFit();
+    return active ? withRoom(placed, active) : placed;
   }
 
   setFitsPlan(fitsPlan: boolean): void {

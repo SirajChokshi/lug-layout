@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 27;
+pub const PROTOCOL: u32 = 29;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -55,6 +55,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) solvers: crate::solver::Solvers,
+    pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
     #[cfg(feature = "rolling")]
@@ -197,6 +198,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             solvers: crate::solver::Solvers::default(),
+            seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),
             #[cfg(feature = "rolling")]

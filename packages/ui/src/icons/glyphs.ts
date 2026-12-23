@@ -10,7 +10,9 @@ import {
   rect,
   star,
   type Glyph,
+  type IconTone,
   type Point,
+  type Shape,
 } from "./shapes.ts";
 
 const CURVE_CENTER: Point = [16, 16];
@@ -69,6 +71,29 @@ function magnifier(lens: "tint" | "paper"): Glyph {
     circle(6.5, 6.5, 5.5, "ink"),
     circle(6.5, 6.5, 3.5, lens),
   ];
+}
+
+function almond(tone: IconTone, from: Point, to: Point, radius: number): Shape {
+  return path(tone, [
+    { op: "M", to: from },
+    { op: "A", radius, large: false, sweep: true, to },
+    { op: "A", radius, large: false, sweep: true, to: from },
+    { op: "Z" },
+  ]);
+}
+
+function shackle(tone: IconTone, top: number, rightFoot: number): Shape {
+  return path(tone, [
+    { op: "M", to: [4, 7] },
+    { op: "L", to: [4, top] },
+    { op: "A", radius: 4, large: false, sweep: true, to: [12, top] },
+    { op: "L", to: [12, rightFoot] },
+    { op: "L", to: [10, rightFoot] },
+    { op: "L", to: [10, top] },
+    { op: "A", radius: 2, large: false, sweep: false, to: [6, top] },
+    { op: "L", to: [6, 7] },
+    { op: "Z" },
+  ]);
 }
 
 const UNDO: Glyph = [
@@ -418,6 +443,35 @@ export const ICON_GLYPHS = {
     rect(7, 5, 2, 5, "ink"),
     rect(7, 11, 2, 2, "ink"),
   ],
+  eye: [
+    almond("ink", [1, 8], [15, 8], 9),
+    almond("paper", [2.5, 8], [13.5, 8], 7.5),
+    circle(8, 8, 2, "accent"),
+    circle(8, 8, 1, "ink"),
+  ],
+  "eye-off": [
+    almond("tone", [1, 8], [15, 8], 9),
+    almond("paper", [2.5, 8], [13.5, 8], 7.5),
+    circle(8, 8, 2, "tone"),
+    poly("ink", [
+      [1, 13],
+      [13, 1],
+      [14, 2],
+      [2, 14],
+    ]),
+  ],
+  lock: [shackle("ink", 5, 7), rect(2, 7, 12, 8, "ink", { radius: 1 }), rect(7, 10, 2, 3, "paper")],
+  unlock: [
+    shackle("tone", 4, 5),
+    rect(2, 7, 12, 8, "tone", { radius: 1 }),
+    rect(7, 10, 2, 3, "paper"),
+  ],
+  group: [
+    ...frameCorners(),
+    rect(4, 4, 5, 5, "accent", { radius: 1 }),
+    rect(7, 7, 5, 5, "ink", { radius: 1 }),
+  ],
+  ungroup: [rect(1, 1, 6, 6, "accent", { radius: 1 }), rect(9, 9, 6, 6, "ink", { radius: 1 })],
   minus: [rect(3, 7, 10, 2, "ink")],
   plus: [rect(3, 7, 10, 2, "ink"), rect(7, 3, 2, 10, "ink")],
   stats: [
