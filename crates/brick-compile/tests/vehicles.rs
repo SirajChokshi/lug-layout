@@ -23,22 +23,26 @@ const COACH_LINES: usize = 29;
 const FIRST_WAGON: &str = "0 The first of my wagons, alone
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
-1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 270 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 307 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 200 -79 0 0 0 -1 0 1 0 1 0 0 4022.dat
+1 0 230 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 262 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
 1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
-1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -270 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -307 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+1 0 -190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -180 -71 0 1 0 0 0 1 0 0 0 1 3034.dat
+1 0 -200 -79 0 0 0 1 0 1 0 -1 0 0 4022.dat
+1 0 -230 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -262 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
 ";
 
 const TRACK_UNDER_IT: &str = "1 71 160 16 0 1 0 0 0 1 0 0 0 1 53401.dat
 1 71 -160 16 0 1 0 0 0 1 0 0 0 1 53401.dat
 ";
 
-const BRICK_HANGING_INTO_THE_TRACK: &str = "1 4 250 -71 0 1 0 0 0 1 0 0 0 1 2453b.dat
+const BRICK_HANGING_INTO_THE_TRACK: &str = "1 4 240 -71 0 1 0 0 0 1 0 0 0 1 2453b.dat
 ";
 
 const PART_HEADER: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
@@ -59,12 +63,16 @@ const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
+1 16 10 -17 10 1 0 0 0 1 0 0 0 1 stud.dat
+1 16 -10 -17 -10 1 0 0 0 1 0 0 0 1 stud.dat
 ";
 
 const WAGON_ON_MY_WHEELSETS: &str = "0 A wagon on my own wheelsets
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
-1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
+1 0 120 -71 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 120 -46 0 1 0 0 0 1 0 0 0 1 my-wheelset.dat
+1 0 -120 -71 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 -120 -46 0 1 0 0 0 1 0 0 0 1 my-wheelset.dat
 ";
 
 const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jumper on its floor
@@ -75,33 +83,33 @@ const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jump
 ";
 
 const COUPLERS_AT_240: &str = "1 0 240 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 277 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 272 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
 1 0 -240 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -277 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+1 0 -272 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
 ";
 
 const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
     "0 A wagon on a bogie at one end and a fixed axle at the other
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
-1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 90 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 190 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
 1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -210 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
 const FIXED_AXLE_UNDER_THE_MIDDLE: &str = "1 0 0 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
 1 0 0 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 0 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -10 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
 const FIXED_AXLES_UNDER_BOTH_ENDS: &str = "1 0 -220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
 1 0 -220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -230 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 1 0 220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
 1 0 220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 210 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
 const MY_ARTICULATED_TRAIN: &str =
@@ -136,6 +144,33 @@ fn omr(file: &str) -> String {
             .join(file),
     )
     .expect("the pinned OMR fixture models are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`")
+}
+
+fn corrected_omr(file: &str) -> String {
+    let mut lines: Vec<String> = omr(file).lines().map(str::to_owned).collect();
+    let errata: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/asset-pipeline/omr-errata.json"),
+        )
+        .expect("the OMR errata read"),
+    )
+    .expect("the OMR errata parse");
+    for erratum in errata["errata"].as_array().expect("errata list") {
+        if erratum["file"].as_str() != Some(file) {
+            continue;
+        }
+        let line = erratum["line"].as_u64().expect("an erratum line") as usize - 1;
+        assert_eq!(
+            lines[line],
+            erratum["from"].as_str().expect("erratum source")
+        );
+        lines[line] = erratum["to"]
+            .as_str()
+            .expect("erratum correction")
+            .to_owned();
+    }
+    lines.join("\n")
 }
 
 fn refusal(text: &str) -> VehicleError {
@@ -200,8 +235,8 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
         (
             [End::Bogie, End::Bogie],
             vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
-            vec![80.0, 200.0, -200.0, -80.0],
-            [Some((315.0, None)), Some((-315.0, None))],
+            vec![90.0, 190.0, -190.0, -90.0],
+            [Some((270.0, None)), Some((-270.0, None))],
         )
     };
     assert_eq!(summary, vec![wagon(), wagon()]);
@@ -356,7 +391,8 @@ fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_ge
         .filter(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
             let x: f64 = fields.get(2).and_then(|x| x.parse().ok()).unwrap_or(0.0);
-            !(-200.0..=-80.0).contains(&x)
+            let buffer = line.ends_with("3034.dat") || line.ends_with("4022.dat");
+            !(-262.0..=-80.0).contains(&x) && !buffer
         })
         .map(|line| format!("{line}\n"))
         .collect();
@@ -397,7 +433,7 @@ fn a_wagon_standing_on_its_track_leaves_the_track_on_the_ground() {
     let text = format!("{FIRST_WAGON}{TRACK_UNDER_IT}");
     let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
 
-    let wagon_lines = 11;
+    let wagon_lines = 15;
     assert_eq!(vehicles.len(), 1);
     assert_eq!(
         instances_of(&vehicles[0]),
@@ -411,7 +447,7 @@ fn my_wagon_seated_into_its_rails_under_a_crane_stand_rolls_alone_and_leaves_the
         .vehicles(MY_WAGON_IN_A_CRANE_YARD)
         .expect("the yard is read");
 
-    let wagon_lines = 3..14;
+    let wagon_lines = 3..18;
     assert_eq!(
         vehicles.iter().map(instances_of).collect::<Vec<_>>(),
         vec![wagon_lines.collect::<Vec<_>>()]
@@ -468,8 +504,20 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
 
 #[test]
 fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() {
-    let vehicles = Pipeline::new()
-        .identified_vehicles(&omr("10170-1.mpd"))
+    let authored = omr("10170-1.mpd");
+    let off_seat = "1 16 -103.75 -42.5 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT";
+    assert_eq!(authored.matches(off_seat).count(), 1);
+    let pipeline = Pipeline::new();
+    let as_authored = pipeline
+        .identified_vehicles(&authored)
+        .expect("10170-1 is read");
+    assert_eq!(
+        as_authored.iter().map(couplings).collect::<Vec<_>>(),
+        vec![[false, false], [false, false]]
+    );
+    let seated = authored.replace(off_seat, "1 16 -102 -43 0 0 0 1 0 1 0 -1 0 0 73092.DAT");
+    let vehicles = pipeline
+        .identified_vehicles(&seated)
         .expect("10170-1 is read");
 
     let shape: Vec<_> = vehicles
@@ -721,7 +769,7 @@ fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
 
 #[test]
 fn a_users_recoloured_copy_of_an_official_train_reads_the_running_gear_the_official_file_does() {
-    let official = omr("10014-1.mpd");
+    let official = corrected_omr("10014-1.mpd");
     let recoloured = official
         .replace("10014 - ", "my blue caboose - ")
         .split('\n')
@@ -952,7 +1000,7 @@ fn authored_joints_the_identification_breaks(text: &str) -> Vec<(String, String)
 fn official_sets_keep_every_joint_their_files_make_through_the_identification() {
     for set in ["10218-1.mpd", "10025-1_Baggage-Car.mpd"] {
         assert_eq!(
-            authored_joints_the_identification_breaks(&omr(set)),
+            authored_joints_the_identification_breaks(&corrected_omr(set)),
             Vec::<(String, String)>::new(),
             "{set}"
         );

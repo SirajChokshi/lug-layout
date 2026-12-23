@@ -120,7 +120,7 @@
       "sha256": "184552fadb29ed3659bca6004c5ab87b2a0c2cdadcf15ff07026dde4265ec9b1",
       "line": 40,
       "from": "1 0 345 -42.75 -0.12 0 0 -1 0 1 0 1 0 0 73092.dat",
-      "to": "1 0 345 -49 -0.12 0 0 -1 0 1 0 1 0 0 73092.dat",
+      "to": "1 0 342 -49.25 -0.12 0 0 -1 0 1 0 1 0 0 73092.dat",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -131,7 +131,7 @@
           "line": 71,
           "text": "1 14 0 -85.25 -0.12 1 0 0 0 1 0 0 0 1 4093b.dat"
         },
-        "summary": "The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates."
+        "summary": "The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates. The magnet casing's pins also sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame, so the casing moves onto that seat."
       }
     },
     {
@@ -980,7 +980,7 @@
       "sha256": "184552fadb29ed3659bca6004c5ab87b2a0c2cdadcf15ff07026dde4265ec9b1",
       "line": 363,
       "from": "1 0 -345 -42.75 -0.27 0 0 1 0 1 0 -1 0 0 73092.dat",
-      "to": "1 0 -345 -49 -0.27 0 0 1 0 1 0 -1 0 0 73092.dat",
+      "to": "1 0 -342 -49.25 -0.27 0 0 1 0 1 0 -1 0 0 73092.dat",
       "evidence": {
         "kind": "connector-seat",
         "misses": {
@@ -991,7 +991,7 @@
           "line": 71,
           "text": "1 14 0 -85.25 -0.12 1 0 0 0 1 0 0 0 1 4093b.dat"
         },
-        "summary": "The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates."
+        "summary": "The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates. The magnet casing's pins also sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame, so the casing moves onto that seat."
       }
     },
     {
@@ -2946,6 +2946,286 @@
           "7806,4862,41,2,False"
         ],
         "summary": "Set 10025-1's Rebrickable inventory 7806 (version 1) lists 4862 2 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 7806,4862,41,2,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10013-1",
+      "file": "10013-1.mpd",
+      "sha256": "1aaac96c6ed21aa482cde43aa1213e95f0026cc39910b81d9e1bf51549756e45",
+      "line": 113,
+      "from": "1 16 126 -42 0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 122 -43 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 112,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 112,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 130,
+      "from": "1 0 -187 -43 -0.04 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -182 -43 -0.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 131,
+          "text": "1 0 -150 -47 -0.03 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 131,
+          "text": "1 0 -150 -47 -0.03 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 135,
+      "from": "1 0 187 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 0 182 -43 -0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 136,
+          "text": "1 0 150 -47 -0.02 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 136,
+          "text": "1 0 150 -47 -0.02 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10016-1",
+      "file": "10016-1.mpd",
+      "sha256": "81981f0124907de90eeb914f144c1a50ed3baebd5bee3fdc80dcf59a5ccd632b",
+      "line": 142,
+      "from": "1 16 126 -42 0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 122 -43 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 141,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 141,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10017-1",
+      "file": "10017-1.mpd",
+      "sha256": "b0dd718aef85579deb3145bfe14a83e253a13aaec70c31443f3c4021bce2ad3f",
+      "line": 27,
+      "from": "1 16 126 -42 0.02 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 16 122 -43 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 28,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 28,
+          "text": "1 16 90 -47 0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10020-1",
+      "file": "10020-1.mpd",
+      "sha256": "6c35f5b15c1c65dc8d7363ee9ac2e89cd007e69a76bf904109ac5adb0c597282",
+      "line": 104,
+      "from": "1 0 333.25 -51.25 0.27 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 0 332 -51 0.25 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 103,
+          "text": "1 0 300 -55 0.25 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 103,
+          "text": "1 0 300 -55 0.25 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10020-1",
+      "file": "10020-1.mpd",
+      "sha256": "6c35f5b15c1c65dc8d7363ee9ac2e89cd007e69a76bf904109ac5adb0c597282",
+      "line": 423,
+      "from": "1 0 -333.25 -43.25 -0.09 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -332 -43 -0.06 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 422,
+          "text": "1 0 -300 -47 -0.06 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 422,
+          "text": "1 0 -300 -47 -0.06 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10022-1_Dining-Car",
+      "file": "10022-1_Dining-Car.mpd",
+      "sha256": "956cf254e21d9284b7b7a63e34e41e0405113529a2e5e1fb75d2ae26d50451be",
+      "line": 335,
+      "from": "1 0 -146 -42.75 -0.02 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -142 -43 -0.02 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 334,
+          "text": "1 0 -110 -47 -0.02 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 334,
+          "text": "1 0 -110 -47 -0.02 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10025-1_Baggage-Car",
+      "file": "10025-1_Baggage-Car.mpd",
+      "sha256": "6c630a8b627ee827a917a6464e99bdad66bc767c9680a8162e7e65a16ca532d7",
+      "line": 276,
+      "from": "1 0 -146 -42.75 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -142 -43 0 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 277,
+          "text": "1 0 -110 -47 0 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 277,
+          "text": "1 0 -110 -47 0 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10205-1",
+      "file": "10205-1.mpd",
+      "sha256": "13e4cd9bc6b7bc79c61d5042b1a670e19e0e39add9fc2b27713a2a19d0011232",
+      "line": 73,
+      "from": "1 0 143 -43 0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 0 142 -43 0 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 72,
+          "text": "1 0 110 -47 0 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 72,
+          "text": "1 0 110 -47 0 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10205-1",
+      "file": "10205-1.mpd",
+      "sha256": "13e4cd9bc6b7bc79c61d5042b1a670e19e0e39add9fc2b27713a2a19d0011232",
+      "line": 79,
+      "from": "1 0 -143 -43 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -142 -43 -0.01 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 78,
+          "text": "1 0 -110 -47 -0.01 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 78,
+          "text": "1 0 -110 -47 -0.01 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10205-1",
+      "file": "10205-1.mpd",
+      "sha256": "13e4cd9bc6b7bc79c61d5042b1a670e19e0e39add9fc2b27713a2a19d0011232",
+      "line": 104,
+      "from": "1 0 266 -42 1 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "to": "1 0 262 -43 -0.01 0 0 -1 0 1 0 1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 105,
+          "text": "1 0 230 -47 -0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 105,
+          "text": "1 0 230 -47 -0.01 0 0 -1 0 1 0 1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "10205-1",
+      "file": "10205-1.mpd",
+      "sha256": "13e4cd9bc6b7bc79c61d5042b1a670e19e0e39add9fc2b27713a2a19d0011232",
+      "line": 127,
+      "from": "1 0 -266 -42 -1.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "to": "1 0 -262 -43 -0.03 0 0 1 0 1 0 -1 0 0 73092.DAT",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 128,
+          "text": "1 0 -230 -47 -0.03 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "seat": {
+          "line": 128,
+          "text": "1 0 -230 -47 -0.03 0 0 1 0 1 0 -1 0 0 2920.DAT"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
+      }
+    },
+    {
+      "model": "4555-1",
+      "file": "4555-1.mpd",
+      "sha256": "c88e189b54d1a85e4e26d45634c4ead13186b2a8dbb001096e80e4c30460f024",
+      "line": 353,
+      "from": "1 0 -0.004 -44 105 -1 0 0 0 1 0 0 0 -1 2959c01.dat",
+      "to": "1 0 -0.002 -44 102 -1 0 0 0 1 0 0 0 -1 2959c01.dat",
+      "evidence": {
+        "kind": "connector-seat",
+        "misses": {
+          "line": 352,
+          "text": "1 0 -0.002 -48 70 -1 0 0 0 1 0 0 0 -1 2920.dat"
+        },
+        "seat": {
+          "line": 352,
+          "text": "1 0 -0.002 -48 70 -1 0 0 0 1 0 0 0 -1 2920.dat"
+        },
+        "summary": "The magnet casing's pins sit off the holder clip's measured seat at (0, 4, -32) in the holder's frame. The casing moves onto that seat so its pins mate with the clip."
       }
     }
   ]

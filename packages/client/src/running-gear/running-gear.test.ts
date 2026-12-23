@@ -79,9 +79,9 @@ async function gp38(): Promise<{
   boxes: Float64Array;
   corners: Float64Array;
 }> {
-  const source = await gearSource("10133-1");
+  const source = await gearSource("10017-1");
   const vehicle = source.vehicles[0];
-  if (!vehicle) throw new Error("10133-1 has no vehicle");
+  if (!vehicle) throw new Error("10017-1 has no vehicle");
   return {
     vehicle,
     sha256: source.sha256,
@@ -154,7 +154,7 @@ async function turnedFrame(source: GearModelSource) {
 
 describe("Running gear overrides that turn a vehicle's frame", () => {
   it.each([
-    ["10133-1", () => gearSource("10133-1")],
+    ["10017-1", () => gearSource("10017-1")],
     ["a user's own flatbed wagon", () => gearSource("my-flatbed-wagon", fixtureBundleLoader())],
   ])(
     "measures the length of %s from every corner of its parts when an override turns its frame, and spaces it by that length with a plain nose",
@@ -170,12 +170,12 @@ describe("Running gear overrides that turn a vehicle's frame", () => {
   );
 });
 
-describe("Running gear overrides on 10133-1", () => {
+describe("Running gear overrides on 10017-1", () => {
   it("moves a bogie-mounted coupling to the body, and a coupling face, as the override says", async () => {
     const { vehicle, sha256, boxes, corners } = await gp38();
     const front = vehicle.frontCoupler;
     if (!front || front.bogie === null)
-      throw new Error("10133-1's front coupler hangs from a bogie");
+      throw new Error("10017-1's front coupler hangs from a bogie");
     const bogies = detectedBogies(vehicle).map((bogie, b) =>
       b === front.bogie
         ? { ...bogie, instances: bogie.instances.filter((i) => i !== front.instance) }
@@ -185,7 +185,7 @@ describe("Running gear overrides on 10133-1", () => {
     const override: RunningGearOverride = {
       version: RUNNING_GEAR_OVERRIDE_VERSION,
       modelSha256: sha256,
-      model: "10133-1",
+      model: "10017-1",
       vehicles: [{ vehicle: 0, bogies, couplers: [{ instance: front.instance, face: movedFace }] }],
     };
     const restored = parseRunningGearOverride(JSON.parse(JSON.stringify(override)));
@@ -206,10 +206,10 @@ describe("Running gear overrides on 10133-1", () => {
   it("refuses running gear that can't run and says why, instead of guessing", async () => {
     const { vehicle, sha256, boxes, corners } = await gp38();
     const [first, second] = detectedBogies(vehicle);
-    if (!first || !second) throw new Error("10133-1 has two bogies");
+    if (!first || !second) throw new Error("10017-1 has two bogies");
     const front = frontFace(vehicle);
     const rear = vehicle.rearCoupler;
-    if (!rear) throw new Error("10133-1 has a rear coupler");
+    if (!rear) throw new Error("10017-1 has a rear coupler");
     const pivotAt = (x: number): Vec3 => [x, first.pivot[1], 0];
     const faceAt = (instance: number, x: number) => ({
       instance,
@@ -293,10 +293,10 @@ describe("Running gear overrides on 10133-1", () => {
 
 describe("Running gear editor", () => {
   it("names the obsolete magnets a vehicle places itself, not the files they're drawn from, and tells its front coupling from its rear", async () => {
-    const loaded = await bundleLoader().loadModel("standard", "10133-1");
+    const loaded = await bundleLoader().loadModel("standard", "10017-1");
     const editor = new RunningGearEditor(new MemoryOverrideStore());
-    await editor.setModels([await gearSource("10133-1")]);
-    editor.select("10133-1", 0);
+    await editor.setModels([await gearSource("10017-1")]);
+    editor.select("10017-1", 0);
     const view = editor.snapshot().view;
     const withoutObsoleteParts = {
       parts: loaded.bundle.parts.map((part) =>
@@ -313,14 +313,14 @@ describe("Running gear editor", () => {
   });
 
   it("refuses to save gear the sim would refuse, and reports a refused saved override instead of hiding it", async () => {
-    const source = await gearSource("10133-1");
+    const source = await gearSource("10017-1");
     const vehicle = source.vehicles[0];
-    if (!vehicle) throw new Error("10133-1 has no vehicle");
+    if (!vehicle) throw new Error("10017-1 has no vehicle");
     const front = frontFace(vehicle);
     const store = new MemoryOverrideStore();
     const editor = new RunningGearEditor(store);
     await editor.setModels([source]);
-    editor.select("10133-1", 0);
+    editor.select("10017-1", 0);
     editor.setCouplerFace(front.instance, 10, front.z);
     await editor.save();
     expect(store.records.size).toBe(0);
@@ -330,15 +330,15 @@ describe("Running gear editor", () => {
     await store.save({
       version: RUNNING_GEAR_OVERRIDE_VERSION,
       modelSha256: source.sha256,
-      model: "10133-1",
+      model: "10017-1",
       vehicles: [{ vehicle: 0, couplers: [{ instance: front.instance, face: inboard }] }],
     });
     const reloaded = new RunningGearEditor(store);
     await reloaded.setModels([source]);
-    expect(reloaded.effectiveVehicles("10133-1")).toEqual([vehicle]);
-    expect(reloaded.gearSource("10133-1", 0)).toBe("override refused");
+    expect(reloaded.effectiveVehicles("10017-1")).toEqual([vehicle]);
+    expect(reloaded.gearSource("10017-1", 0)).toBe("override refused");
     expect(reloaded.snapshot().models[0]?.sources).toEqual(["override refused"]);
-    reloaded.select("10133-1", 0);
+    reloaded.select("10017-1", 0);
     expect(reloaded.snapshot().view?.savedOverrideRefused?.[0]).toMatch(
       /^the coupling face of part \d+ lies [\d.]+ LDU outside that part's box$/,
     );
@@ -378,16 +378,16 @@ describe("Running gear editor", () => {
   );
 
   it("reads a version 1 record saved in the model frame as the same gear in the vehicle frame", async () => {
-    const source = await gearSource("10133-1");
+    const source = await gearSource("10017-1");
     const vehicle = source.vehicles[0];
-    if (!vehicle) throw new Error("10133-1 has no vehicle");
+    if (!vehicle) throw new Error("10017-1 has no vehicle");
     const front = frontFace(vehicle);
     const moved: Vec3 = [front.x - 0.5, vehicle.frontCoupler?.face[1] ?? 0, front.z];
     const store = new MemoryOverrideStore();
     await store.save({
       version: 1,
       modelSha256: source.sha256,
-      model: "10133-1",
+      model: "10017-1",
       vehicles: [
         {
           vehicle: 0,
@@ -397,8 +397,8 @@ describe("Running gear editor", () => {
     });
     const editor = new RunningGearEditor(store);
     await editor.setModels([source]);
-    expect(editor.gearSource("10133-1", 0)).toBe("override");
-    editor.select("10133-1", 0);
+    expect(editor.gearSource("10017-1", 0)).toBe("override");
+    editor.select("10017-1", 0);
     const face = editor.snapshot().view?.couplers.find((c) => c.instance === front.instance)?.face;
     moved.forEach((value, axis) => expect(face?.[axis]).toBeCloseTo(value, 9));
   });
@@ -427,10 +427,10 @@ describe("Running gear editor", () => {
 
   it("runs the detected gear and says so when IndexedDB is missing", async () => {
     expect(globalThis.indexedDB).toBeUndefined();
-    const source = await gearSource("10133-1");
+    const source = await gearSource("10205-1");
     const editor = new RunningGearEditor(new IndexedDbRunningGearOverrideStore());
     await editor.setModels([source]);
-    expect(editor.effectiveVehicles("10133-1")).toEqual(source.vehicles);
+    expect(editor.effectiveVehicles("10205-1")).toEqual(source.vehicles);
     expect(editor.snapshot().storeProblem).toMatch(/this browser has no IndexedDB/);
   });
 });
