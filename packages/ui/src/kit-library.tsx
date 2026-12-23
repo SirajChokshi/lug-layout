@@ -1,7 +1,7 @@
 import type { EditorSnapshot, IEditor } from "@brr/client";
 import type { KitIndexEntry, KitLibrary as KitLibraryName } from "@brr/schema/world";
 import { memo, useRef, type ChangeEvent } from "react";
-import { askToConfirm } from "./confirm-dialog.tsx";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 
 const KIT_FIELDS = ["kits", "readOnly", "status", "storageError"] as const satisfies ReadonlyArray<
@@ -50,6 +50,7 @@ function sameKitInputs(before: KitLibraryProps, after: KitLibraryProps): boolean
 }
 
 export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibraryProps) {
+  const confirmations = useConfirmations();
   const input = useRef<HTMLInputElement>(null);
   const { kits, readOnly } = snapshot;
   const stored = snapshot.status === "ready" && snapshot.storageError === null;
@@ -72,13 +73,15 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
     });
   };
   const onRemove = (kit: KitIndexEntry): void => {
-    void askToConfirm({
-      title: `Remove the kit "${kit.name}"?`,
-      detail: "This can't be undone.",
-      action: "Remove",
-    }).then((confirmed) => {
-      if (confirmed) void editor.removeKit(kit.id);
-    });
+    void confirmations
+      .ask({
+        title: `Remove the kit "${kit.name}"?`,
+        detail: "This can't be undone.",
+        action: "Remove",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.removeKit(kit.id);
+      });
   };
   return (
     <details className="kit-library" aria-label="Kits">

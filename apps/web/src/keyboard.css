@@ -23,7 +23,7 @@
   z-index: var(--layer-overlay);
   display: grid;
   place-items: center;
-  padding: var(--space-8);
+  padding: var(--dialog-inset);
   background: var(--surface-scrim);
 }
 
@@ -75,8 +75,8 @@
 .confirm-dialog {
   display: grid;
   gap: var(--space-4);
-  width: min(400px, 100%);
-  max-height: calc(100vh - 48px);
+  width: min(var(--dialog-width-narrow), 100%);
+  max-height: calc(100vh - 2 * var(--dialog-inset));
   box-sizing: border-box;
   overflow-y: auto;
   padding: var(--space-6) var(--space-7) var(--space-7);

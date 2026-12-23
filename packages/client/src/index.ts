@@ -390,6 +390,7 @@ export {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   SCALE_BAR,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
@@ -554,6 +555,7 @@ export {
   type OutcomeSurface,
   type ReportedOutcome,
 } from "./outcomes/outcome-channel.ts";
+export type { ConfirmRequest, IConfirmations } from "./outcomes/confirmations.ts";
 export {
   actionLabel,
   outcomeText,

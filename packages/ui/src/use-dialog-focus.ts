@@ -21,15 +21,35 @@ function topmostDialog(): Element | undefined {
   return [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
 }
 
-function returnFocus(opener: Element | null, closed: HTMLElement | null): void {
+function keepFocusIn(dialog: HTMLElement, opener: HTMLElement): void {
+  const stop = (): void => {
+    observer.disconnect();
+    document.removeEventListener("focusin", stop, true);
+  };
+  const observer = new MutationObserver(() => {
+    if (!dialog.isConnected) {
+      stop();
+      return;
+    }
+    if (opener.isConnected) return;
+    stop();
+    const active = document.activeElement;
+    if (active === null || active === document.body) dialog.focus({ preventScroll: true });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", stop, true);
+}
+
+function returnFocus(opener: Element | null, closed: HTMLElement): void {
+  const under = [...document.querySelectorAll('[aria-modal="true"]')]
+    .filter((open) => open !== closed)
+    .at(-1);
   const usable = opener instanceof HTMLElement && opener.isConnected && opener !== document.body;
-  if (usable && (!focusedByPointer(opener) || (closed && opener.closest('[aria-modal="true"]')))) {
+  if (usable && (!focusedByPointer(opener) || under?.contains(opener) === true)) {
     opener.focus({ preventScroll: true });
+    if (under instanceof HTMLElement && under.contains(opener)) keepFocusIn(under, opener);
     return;
   }
-  const under = closed
-    ? [...document.querySelectorAll('[aria-modal="true"]')].filter((open) => open !== closed).at(-1)
-    : undefined;
   if (under instanceof HTMLElement) {
     under.focus({ preventScroll: true });
     return;
@@ -40,7 +60,6 @@ function returnFocus(opener: Element | null, closed: HTMLElement | null): void {
 export function useDialogFocus(
   dialog: RefObject<HTMLElement | null>,
   initial: RefObject<HTMLElement | null> | null = null,
-  overDialogs = false,
 ): void {
   const [opener] = useState(() => document.activeElement);
   useEffect(() => {
@@ -70,7 +89,7 @@ export function useDialogFocus(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      returnFocus(opener, overDialogs ? root : null);
+      returnFocus(opener, root);
     };
-  }, [dialog, initial, opener, overDialogs]);
+  }, [dialog, initial, opener]);
 }

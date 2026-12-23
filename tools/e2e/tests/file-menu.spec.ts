@@ -126,6 +126,7 @@ test("deleting a saved world asks in the editor's own confirmation, keeps it on 
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await expect(confirmation).toHaveCount(0);
   await expect(row).toHaveCount(1);
+  await expect(row.getByRole("button", { name: "Delete" })).toBeFocused();
 
   await row.getByRole("button", { name: "Delete" }).click();
   await expect(confirmation).toBeVisible();
@@ -143,5 +144,6 @@ test("deleting a saved world asks in the editor's own confirmation, keeps it on 
   await expect(confirmation).toHaveCount(0);
   await expect(row).toHaveCount(0);
   await expect(worlds).toBeVisible();
+  await expect(worlds).toBeFocused();
   expect(browserDialogs).toEqual([]);
 });
