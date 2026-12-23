@@ -35075,13 +35075,13 @@ describe("worlds the round-2 critic hand-edited", () => {
     started.editor.removeUnloaded(earlier?.id ?? "");
     if (!(started.editor instanceof Editor)) throw new Error("the editor is not the Editor class");
     await started.editor.addArrived(manifest.name, null);
-    started.editor.removeUnloaded(named?.id ?? "");
+    started.editor.removeUnloaded(later?.id ?? "");
 
     expect({
       imported,
       listed: [earlier, named, later].every((train) => train !== undefined),
       left: trains().map(({ label }) => label),
-    }).toEqual({ imported: true, listed: true, left: [later?.label] });
+    }).toEqual({ imported: true, listed: true, left: [named?.label] });
   }, 240_000);
 
   it("opens the world whose locomotive is in a colour no catalog has, keeps the train in the world file off the rails, lists it, and names the colour rather than the set", async () => {
