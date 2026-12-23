@@ -568,7 +568,17 @@ function EditorShell({
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
-      <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
+      <HotbarDock
+        snapshot={snapshot}
+        hotbar={hotbar}
+        outcomes={outcomes}
+        shellMode={mode}
+        driving={
+          deferred.status === "loaded" && playSnapshot.status === "running" ? (
+            <deferred.panels.PlayConsole play={play} />
+          ) : null
+        }
+      />
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>

@@ -231,6 +231,60 @@ it("reads quoted phrases, minus to exclude, and # for numbers only", () => {
   expect(keys("32x32 -#3811")).toEqual(["ldraw:44336p03"]);
 });
 
+function shelved(
+  id: string,
+  label: string,
+  shelf: CatalogItemView["shelf"],
+  theme?: ReadonlyArray<string>,
+): CatalogItemView {
+  return {
+    ...trackSiding,
+    id,
+    group: id,
+    label,
+    shortLabel: label,
+    groupLabel: label,
+    shelf,
+    ...(theme === undefined ? {} : { theme }),
+  };
+}
+
+it("finds a model by the shelf it is filed on and by its set's theme, and puts shelf matches ahead of items whose title only names the word", () => {
+  const trains = { id: "trains", label: "Trains" };
+  const stations = { id: "stations", label: "Stations" };
+  const modular = { id: 'theme:["Modular Buildings"]', label: "Modular Buildings" };
+  const yours = { id: "yours", label: "Your models" };
+  const filed = new PaletteIndex([
+    shelved("omr:2150-1", "2150-1 Train Station (1996)", stations, ["Train", "9V"]),
+    shelved("omr:7936-1", "7936-1 Level Crossing (2010)", stations, ["City", "Trains"]),
+    shelved("omr:10014-1", "10014-1 Caboose (2001)", trains, ["Train", "9V"]),
+    shelved("omr:4555-1", "4555-1 Cargo Station (1995)", trains, ["Train", "9V"]),
+    shelved("omr:10264-1", "10264-1 Corner Garage (2019)", modular, ["Modular Buildings"]),
+    shelved("import:0123", "my-corner-shop", yours, ["Modular Buildings"]),
+    shelved("import:4567", "club-diorama.ldr", yours),
+    shelved("track:ldraw:74747", "74747 Train Track 9V Curved", null),
+  ]);
+  const found = (query: string) =>
+    filed
+      .search(LibraryQuery.parse(query), "all")
+      .map((hit) => `${hit.entry.key} ${hit.quality === "filed" ? "filed" : "named"}`);
+
+  expect(found("train")).toEqual([
+    "omr:10014-1 filed",
+    "omr:4555-1 filed",
+    "omr:2150-1 named",
+    "omr:7936-1 named",
+    "track:ldraw:74747 named",
+  ]);
+  expect(found("trains")).toEqual(found("train"));
+  expect(found("modular")).toEqual(["omr:10264-1 filed", "import:0123 named"]);
+  expect(found('"modular buildings"')).toEqual(["omr:10264-1 filed", "import:0123 named"]);
+  expect(found("station")).toEqual(["omr:2150-1 filed", "omr:7936-1 filed", "omr:4555-1 named"]);
+  expect(found("city")).toEqual(["omr:7936-1 named"]);
+  expect(found("your")).toEqual(["import:0123 filed", "import:4567 filed"]);
+  expect(found("station -train")).toEqual([]);
+});
+
 it("searches only the chosen category", () => {
   expect(keys("32", "road")).toEqual(["ldraw:44336p03"]);
   expect(keys("straight", "baseplates")).toEqual([]);

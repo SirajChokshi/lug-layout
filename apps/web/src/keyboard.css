@@ -350,6 +350,10 @@
   font-weight: var(--weight-medium);
 }
 
+.tool-hud[data-tone="idle"] .tool-detail {
+  color: var(--text-muted);
+}
+
 .tool-speech {
   position: absolute;
   width: 1px;
