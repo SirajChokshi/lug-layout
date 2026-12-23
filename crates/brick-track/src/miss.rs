@@ -21,6 +21,20 @@ pub enum EndMiss {
     Short(i64),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EndGap {
+    pub along: i64,
+    pub aside: i64,
+    pub plates: i64,
+}
+
+impl EndGap {
+    pub fn nearer_than(self, other: EndGap) -> bool {
+        let plan = |gap: EndGap| i128::from(gap.along).pow(2) + i128::from(gap.aside).pow(2);
+        (plan(self), self.plates.abs()) < (plan(other), other.plates.abs())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FitMiss {
     pub aside: i64,
@@ -45,21 +59,35 @@ pub fn end_miss(end: &EndAt, open: &EndAt) -> Option<EndMiss> {
     if turned != 0 {
         return None;
     }
-    let offset = rotate(&subtract(&open.position, &end.position), -end.heading);
-    if offset[ALONG + 1..]
-        .iter()
-        .any(|&coefficient| coefficient != 0)
-    {
+    let gap = end_gap(end, open)?;
+    if gap.aside != 0 {
         return None;
     }
-    let along = i64::try_from(offset[ALONG]).ok()?;
-    let rise = open.plates - end.plates;
-    match (along, rise) {
+    match (gap.along, gap.plates) {
         (0, rise) if rise > 0 => Some(EndMiss::Higher(rise)),
         (0, rise) if rise < 0 => Some(EndMiss::Lower(-rise)),
         (along, 0) if along > 0 => Some(EndMiss::Short(along)),
         _ => None,
     }
+}
+
+pub fn end_gap(end: &EndAt, open: &EndAt) -> Option<EndGap> {
+    if normalize_heading(open.heading - end.heading - HALF_TURN) != 0 {
+        return None;
+    }
+    let offset = rotate(&subtract(&open.position, &end.position), -end.heading);
+    if offset
+        .iter()
+        .enumerate()
+        .any(|(power, &coefficient)| power != ALONG && power != ASIDE && coefficient != 0)
+    {
+        return None;
+    }
+    Some(EndGap {
+        along: i64::try_from(offset[ALONG]).ok()?,
+        aside: i64::try_from(offset[ASIDE]).ok()?,
+        plates: open.plates - end.plates,
+    })
 }
 
 pub fn fit_miss(

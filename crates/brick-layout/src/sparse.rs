@@ -84,6 +84,16 @@ pub struct MateRow {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeamPair {
+    pub owner: i32,
+    pub class: u32,
+    pub partner_class: u32,
+    pub axis: u8,
+    pub at: [i32; 3],
+    pub partner_at: [i32; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartnerFilter {
     pub owner: Option<i32>,
     pub instance: Option<i32>,
@@ -1195,6 +1205,96 @@ impl SparseFinder {
         let result = self.joins_part_with(&turned, pose, instance, partner);
         self.turned = Some((part, turned));
         Ok(result)
+    }
+
+    pub fn seam(
+        &mut self,
+        part: PartKey,
+        pose: SparsePose,
+        except: Option<i32>,
+        out: &mut Vec<SeamPair>,
+    ) -> Result<(), SparseError> {
+        let turned = self.take_turned(part)?;
+        self.seam_with(&turned, pose, except, out);
+        self.turned = Some((part, turned));
+        Ok(())
+    }
+
+    fn seam_with(
+        &mut self,
+        turned: &Turned,
+        pose: SparsePose,
+        except: Option<i32>,
+        out: &mut Vec<SeamPair>,
+    ) {
+        out.clear();
+        if turned.count == 0 {
+            return;
+        }
+        let rot = usize::from(pose.rot);
+        let reach = self.model_travel(turned);
+        let b = turned.bounds[rot];
+        let base = [
+            pose.x * SIXTEENTHS_PER_LDU,
+            pose.y_plates * PLATE_SIXTEENTHS,
+            pose.z * SIXTEENTHS_PER_LDU,
+        ];
+        let low = [0, 1, 2].map(|d| base[d] + b[d]);
+        let high = [0, 1, 2].map(|d| base[d] + b[d + 3]);
+        let mut near = std::mem::take(&mut self.nearby);
+        near.clear();
+        for rx in cell_of(low[0] - reach, REGION)..=cell_of(high[0] + reach, REGION) {
+            for ry in cell_of(low[Y], REGION)..=cell_of(high[Y], REGION) {
+                for rz in cell_of(low[2] - reach, REGION)..=cell_of(high[2] + reach, REGION) {
+                    let mut slot = self.regions.get(&[rx, ry, rz]).copied().unwrap_or(NO_SLOT);
+                    while slot != NO_SLOT {
+                        let here = &self.slots[slot as usize];
+                        let within = (0..DIMENSIONS).all(|d| {
+                            let margin = if d == Y { 0 } else { reach };
+                            here.at[d] >= low[d] - margin && here.at[d] <= high[d] + margin
+                        });
+                        if within && !vertical(here.axis) && Some(here.owner) != except {
+                            near.push(slot);
+                        }
+                        slot = here.region_next;
+                    }
+                }
+            }
+        }
+        for i in 0..turned.count {
+            let axis = turned.axis[rot * turned.count + i];
+            if vertical(axis) {
+                continue;
+            }
+            let class = turned.connector_class[i];
+            let at = Self::placed_at(turned, rot, i, pose);
+            let along = dimension(axis);
+            let aside = DIMENSIONS - 1 - along;
+            for &slot in &near {
+                let here = &self.slots[slot as usize];
+                if here.axis != opposite(axis)
+                    || here.at[Y] != at[Y]
+                    || here.at[aside] < low[aside]
+                    || here.at[aside] > high[aside]
+                    || !self.engages_at(
+                        class,
+                        here.class,
+                        (here.at[along] - at[along]) * sign(axis),
+                    )
+                {
+                    continue;
+                }
+                out.push(SeamPair {
+                    owner: here.owner,
+                    class,
+                    partner_class: here.class,
+                    axis,
+                    at,
+                    partner_at: here.at,
+                });
+            }
+        }
+        self.nearby = near;
     }
 
     fn joins_part_with(
