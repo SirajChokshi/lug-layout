@@ -232,6 +232,13 @@ interface MapContent {
   readonly catalog: ReadonlyMap<string, CatalogItemView>;
 }
 
+function usePlacedCount(plans: IPlanService): number {
+  return useSyncExternalStore(
+    (listener) => plans.subscribe(listener),
+    () => plans.placementCount(),
+  );
+}
+
 function usePlanMap(editor: IEditor, plans: IPlanService): PlanMap {
   const cached = useRef<PlanMap | null>(null);
   return useSyncExternalStore(
@@ -274,12 +281,14 @@ function minimapOpenByDefault(mode: ShellMode, playOpens: boolean): boolean {
   }
 }
 
-export function Minimap({ editor, camera, plans, panels, mode, snapshot }: MinimapProps) {
+function MinimapCanvas({
+  editor,
+  camera,
+  plans,
+  snapshot,
+}: Pick<MinimapProps, "editor" | "camera" | "plans" | "snapshot">) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [playOpens] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
-  const open = usePanelLayout(panels).minimap ?? minimapOpenByDefault(mode, playOpens);
-  const { overview, placed, routes } = usePlanMap(editor, plans);
-  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
+  const { overview, routes } = usePlanMap(editor, plans);
 
   const catalog = useMemo(
     () => new Map(snapshot.catalog.map((item) => [item.id, item])),
@@ -423,6 +432,14 @@ export function Minimap({ editor, camera, plans, panels, mode, snapshot }: Minim
     };
   }, [camera, plans]);
 
+  return <canvas ref={canvasRef} title="Click or drag to move the view" />;
+}
+
+export function Minimap({ editor, camera, plans, panels, mode, snapshot }: MinimapProps) {
+  const [playOpens] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
+  const open = usePanelLayout(panels).minimap ?? minimapOpenByDefault(mode, playOpens);
+  const placed = usePlacedCount(plans);
+  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
   return (
     <details
       className="minimap"
@@ -437,7 +454,9 @@ export function Minimap({ editor, camera, plans, panels, mode, snapshot }: Minim
         <h2>Minimap</h2>
         <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
-      <canvas ref={canvasRef} title="Click or drag to move the view" />
+      {open ? (
+        <MinimapCanvas editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
+      ) : null}
     </details>
   );
 }
