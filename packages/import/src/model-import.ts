@@ -901,7 +901,7 @@ export class ModelImportEngine {
       const { report, ...shape } = assembled.result;
       onPlaced({
         ...narrowed(seatedShape(keptPositions(shape, placement.keptAuthored), placement), piece),
-        pierCourses: await pierPromise(),
+        pierCourses: NO_PIER_COURSES,
         lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,

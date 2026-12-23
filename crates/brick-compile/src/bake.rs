@@ -18,6 +18,7 @@ use crate::vehicle::{
 use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
+use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
@@ -290,7 +291,10 @@ impl KeptParts {
     }
 
     pub fn built(&self, reference: &str) -> Option<KeptPart<'_>> {
-        let slot = *self.index.get(reference)?;
+        let slot = *self
+            .index
+            .get(reference)
+            .or_else(|| self.index.get(&normalize_reference(reference)))?;
         let source = self.sources.get(slot)?;
         Some(KeptPart {
             mesh: source.mesh(),

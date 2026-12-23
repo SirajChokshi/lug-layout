@@ -139,6 +139,45 @@ pub fn handles(query: &Value) -> bool {
     lug_engine::part_facts().is_ok_and(|facts| facts.iter().any(|extension| extension.op() == op))
 }
 
+struct AlreadyBuilt<'a> {
+    mesh: &'a brick_solid::mesh::Mesh,
+    studs: &'a [brick_ldraw::flatten::StudReference],
+    top_surface: Option<&'a brick_solid::top_surface::TopSurface>,
+}
+
+fn already_built<'a>(
+    admission: Admission,
+    reference: &str,
+    baked: &'a RecordShelf,
+    kept: Option<&'a KeptParts>,
+) -> Option<AlreadyBuilt<'a>> {
+    if admission == Admission::Refused {
+        return None;
+    }
+    if admission == Admission::Mesh {
+        if let Some(record) = baked.get(reference) {
+            return Some(AlreadyBuilt {
+                mesh: &record.mesh,
+                studs: &record.studs,
+                top_surface: None,
+            });
+        }
+    }
+    let built = kept?.built(reference)?;
+    if admission == Admission::TopSurface && built.top_surface.is_none() {
+        return None;
+    }
+    Some(AlreadyBuilt {
+        mesh: built.mesh,
+        studs: built.studs,
+        top_surface: if admission == Admission::TopSurface {
+            built.top_surface.flatten()
+        } else {
+            None
+        },
+    })
+}
+
 pub fn measure(
     query: &Value,
     library: &TrackingLibrary,
@@ -161,13 +200,38 @@ pub fn measure(
         rolling_mode: RollingMode::Skip,
     };
     let mut ledger = extension.ledger(&parsed.known)?;
+    let kept =
+        kept.filter(|kept| kept.measures(&options.stud_primitives, &options.unofficial_allowlist));
     let mut refused: Vec<Value> = Vec::new();
     let mut resolved: Vec<(FactsRequest, String)> = Vec::new();
     for part in parsed.parts {
         if let Some(screen) = &part.screen {
-            if ledger.admits(&screen.records()?) == Admission::Refused {
+            let records = screen.records()?;
+            let admission = ledger.admits(&records);
+            if admission == Admission::Refused {
                 continue;
             }
+            if let Some(built) = already_built(admission, &part.reference, baked, kept) {
+                ledger.note(FactsPart {
+                    id: &part.id,
+                    records,
+                    mesh: built.mesh,
+                    studs: built.studs,
+                    top_surface: built.top_surface,
+                });
+                continue;
+            }
+        }
+        let reference = brick_ldraw::ldraw::normalize_reference(&part.reference);
+        if ![
+            format!("parts/{reference}"),
+            format!("p/{reference}"),
+            reference,
+        ]
+        .iter()
+        .any(|path| library.holds(path))
+        {
+            continue;
         }
         match resolve_reference(library, Lod::Standard, &part.reference) {
             Some(path) => resolved.push((part, path)),
@@ -194,37 +258,20 @@ pub fn measure(
                 .ok_or_else(|| format!("{} has no connector records", part.reference))?,
         });
     }
-    let kept =
-        kept.filter(|kept| kept.measures(&options.stud_primitives, &options.unofficial_allowlist));
     for ((part, _), records) in resolved.into_iter().zip(records) {
-        match ledger.admits(&records) {
+        let admission = ledger.admits(&records);
+        if let Some(built) = already_built(admission, &part.reference, baked, kept) {
+            ledger.note(FactsPart {
+                id: &part.id,
+                records,
+                mesh: built.mesh,
+                studs: built.studs,
+                top_surface: built.top_surface,
+            });
+            continue;
+        }
+        match admission {
             Admission::Refused => {}
-            Admission::Mesh if baked.contains_key(&part.reference) => {
-                let record = &baked[&part.reference];
-                ledger.note(FactsPart {
-                    id: &part.id,
-                    records,
-                    mesh: &record.mesh,
-                    studs: &record.studs,
-                    top_surface: None,
-                });
-            }
-            admission
-                if let Some(built) = kept.and_then(|kept| kept.built(&part.reference))
-                    && (admission == Admission::Mesh || built.top_surface.is_some()) =>
-            {
-                ledger.note(FactsPart {
-                    id: &part.id,
-                    records,
-                    mesh: built.mesh,
-                    studs: built.studs,
-                    top_surface: if admission == Admission::TopSurface {
-                        built.top_surface.flatten()
-                    } else {
-                        None
-                    },
-                });
-            }
             Admission::Mesh | Admission::TopSurface => {
                 match compile_part(library, &part.reference, &options) {
                     Ok(CompiledPart {
