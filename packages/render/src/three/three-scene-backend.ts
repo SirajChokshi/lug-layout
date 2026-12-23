@@ -2461,6 +2461,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.chunkList.copyWithin(at, at + 1);
       this.chunkList.length--;
     }
+    existing.group.visible = true;
     if (this.spareRecords.length < SPARE_CHUNK_RECORDS) this.spareRecords.push(existing);
     this.sceneBounds.invalidate();
     this.shadowFitStale = true;
@@ -3040,6 +3041,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (preview) {
       preview.group.visible = shown;
       this.plan.setPartPage(CROSSING_RAMP_PREVIEW_CHUNK, shown ? preview.page : null);
+      this.staleShadows();
     }
     this.plan.showOverlays(shown);
     this.configureGround();

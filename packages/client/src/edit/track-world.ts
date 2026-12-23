@@ -254,6 +254,7 @@ export interface ITrackWorld extends PlanTrackSource {
   refreshCrossings(): void;
   crossings(): ReadonlyArray<SuggestedCrossing>;
   crossingViews(): ReadonlyArray<CrossingView>;
+  crossingTrackLayer(placement: number): number | null;
   crossingOutlines(): ReadonlyArray<PlacedOutline>;
   crossingRampPart(part: string): RampPartFacts | null;
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
@@ -993,6 +994,13 @@ export class TrackWorld implements ITrackWorld {
       railTopLdu: high ?? null,
       frame: crossingFrame(crossing, this.crossingInputs?.pieces ?? []),
     };
+  }
+
+  crossingTrackLayer(placement: number): number | null {
+    const track = this.track;
+    if (!track) return null;
+    if (placement < track.pieceCount) return track.pieceLayer(placement);
+    return this.carrierOf(placement)?.handle.layer ?? null;
   }
 
   crossingOutlines(): ReadonlyArray<PlacedOutline> {

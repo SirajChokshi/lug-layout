@@ -475,7 +475,9 @@ import {
   type RebuildReport,
   type StudTotals,
   type ViewUpdate,
+  type LayerVisibility,
 } from "./placed-chunks.ts";
+import { crossingRampPreview } from "./crossing-ramp-preview.ts";
 import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
 import {
   childKey,
@@ -2128,7 +2130,7 @@ interface KeptRoadSnap {
 
 interface RampPreview {
   readonly crossings: ReadonlyArray<SuggestedCrossing>;
-  readonly loaded: number;
+  readonly layers: LayerVisibility;
 }
 
 interface MetRoads {
@@ -3968,8 +3970,6 @@ export class Editor implements IEditor, IEditedWorld {
   private metRoads: MetRoads | null = null;
   private rampPreview: RampPreview | null = null;
   private rampPreviewParts = 0;
-  private readonly rampRefs = new Map<string, string>();
-  private readonly rampLoads = new Set<string>();
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
@@ -4286,6 +4286,8 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     this.placed.showLayers(table);
     this.trackWorld.showLayers(table);
+    this.rampPreview = null;
+    this.showMarkers();
   }
 
   private dropGoneFilterLayer(): void {
@@ -5892,11 +5894,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async rampRef(part: string): Promise<number | null> {
-    const item = await this.rampItem(part, "quiet");
-    return item === null ? null : this.catalog.itemRefId(item);
-  }
-
-  private async rampItem(part: string, notice: ModelImportNotice): Promise<string | null> {
     const facts = this.trackWorld.crossingRampPart(part);
     if (!facts) return null;
     const name = this.catalog.colors().nameOfCode(facts.colorCode) ?? String(facts.colorCode);
@@ -5904,10 +5901,10 @@ export class Editor implements IEditor, IEditedWorld {
       { id: part.replace(/^ldraw:/u, ""), title: facts.title },
       { code: facts.colorCode, name, rgb: "" },
     );
-    const added = await this.session.addModelFile(file, notice);
+    const added = await this.session.addModelFile(file, "quiet");
     if (added.kind === "refused") return null;
     await (this.studsLanding.get(added.item) ?? Promise.resolve());
-    return added.item;
+    return this.catalog.itemRefId(added.item);
   }
 
   private pushUnsupported(): void {
@@ -11115,44 +11112,35 @@ export class Editor implements IEditor, IEditedWorld {
     this.showRampPreview();
   }
 
-  private loadRamp(part: string): void {
-    if (this.rampLoads.has(part)) return;
-    this.rampLoads.add(part);
-    const settled = (item: string | null): void => {
-      if (item === null) {
-        this.rampLoads.delete(part);
-        return;
-      }
-      this.rampRefs.set(part, item);
-      this.showMarkers();
-    };
-    this.rampItem(part, "offer").then(settled, () => settled(null));
+  private crossingShown({ crossing, trackPlacements }: SuggestedCrossing): boolean {
+    const layers = this.layers.table();
+    if (
+      trackPlacements.some((placement) => {
+        const layer = this.trackWorld.crossingTrackLayer(placement);
+        return layer !== null && layers.isHidden(layer);
+      })
+    )
+      return false;
+    return !crossing.roads.some((id) => {
+      const road = this.liveRoads.modelOf(id);
+      return road !== undefined && layers.isHidden(road.handle.layer);
+    });
   }
 
   private showRampPreview(): void {
     const crossings = this.playView ? [] : this.trackWorld.crossings();
+    const layers = this.layers.table();
     const last = this.rampPreview;
-    if (last?.crossings === crossings && last.loaded === this.rampRefs.size) return;
-    const members: GhostMember[] = [];
-    for (const { ramps } of crossings) {
-      for (const ramp of ramps) {
-        const item = this.rampRefs.get(ramp.part);
-        const refId = item === undefined ? null : this.catalog.itemRefId(item);
-        if (refId === null) {
-          if (item !== undefined) {
-            this.rampRefs.delete(ramp.part);
-            this.rampLoads.delete(ramp.part);
-          }
-          this.loadRamp(ramp.part);
-          continue;
-        }
-        const placeable = this.catalog.placeables()[refId];
-        const pose = placeable ? rampPose(placeable, refId, ramp) : null;
-        if (placeable && pose) members.push({ placeable, pose });
-      }
-    }
-    this.rampPreview = { crossings, loaded: this.rampRefs.size };
-    const preview = members.length === 0 ? null : groupGhost(members, WORLD_FRAME);
+    if (last?.crossings === crossings && last.layers === layers) return;
+    this.rampPreview = { crossings, layers };
+    const preview = crossingRampPreview(
+      crossings.flatMap((suggested) => (this.crossingShown(suggested) ? suggested.ramps : [])),
+      {
+        parts: this.catalog.parts(),
+        colors: this.catalog.colors(),
+        rampPart: (part) => this.trackWorld.crossingRampPart(part),
+      },
+    );
     this.rampPreviewParts = preview?.count ?? 0;
     if (preview) this.backend.setChunk(CROSSING_RAMP_PREVIEW_CHUNK, preview);
     else this.backend.deleteChunk(CROSSING_RAMP_PREVIEW_CHUNK);
