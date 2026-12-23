@@ -52,7 +52,7 @@ export function CrossingSummary({ crossing, index }: { crossing: CrossingView; i
               ? ""
               : `Flush with the rail top ${length(crossing.railTopLdu)} above the road. `}
             {crossing.suggested > 0
-              ? `${integer.format(crossing.suggested)} still to build, shown on the table, gripping ${integer.format(crossing.studMates)} road studs.`
+              ? `${integer.format(crossing.suggested)} still to build, shown on the table, gripping ${integer.format(crossing.studMates)} ${crossing.studMates === 1 ? "stud" : "studs"}.`
               : "Every ramp is placed."}
           </p>
         </>
