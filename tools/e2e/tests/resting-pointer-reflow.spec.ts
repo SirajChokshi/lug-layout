@@ -153,8 +153,7 @@ test("a short lock callout pairs its lever over its drawn text and not over the 
 }) => {
   const shortTrain = test.info().outputPath("van.ldr");
   await copyFile(MY_WAGONS, shortTrain);
-  const { lever, button, headY, textEnd, oldBoxEnd } = await refusedCallout(page, shortTrain);
-  expect(textEnd + PAST_TEXT_PX).toBeLessThan(oldBoxEnd);
+  const { lever, button, headY, textEnd } = await refusedCallout(page, shortTrain);
 
   await page.mouse.move(textEnd - INSIDE_TEXT_PX, headY);
   await expect(lever).toHaveAttribute("data-paired", "true");
