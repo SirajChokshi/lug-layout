@@ -12,6 +12,7 @@ interface WorkerFetchEvent extends LifetimeEvent {
 
 interface WorkerMessageEvent extends LifetimeEvent {
   readonly data: unknown;
+  readonly ports: readonly MessagePort[];
 }
 
 interface ShellManifest {
@@ -117,38 +118,50 @@ function trackDataWrite(url: string, write: Promise<void>): Promise<void> {
   return settled;
 }
 
+type DataClaim = { readonly kept: Response } | { readonly written: () => void };
+
+async function claimDataWrite(url: string): Promise<DataClaim> {
+  for (;;) {
+    const pending = dataWrites.get(url);
+    if (pending !== undefined) {
+      await pending;
+      continue;
+    }
+    const kept = await keptFile(DATA_CACHE, url);
+    if (kept !== undefined) return { kept };
+    if (!dataWrites.has(url)) {
+      const written = Promise.withResolvers<void>();
+      trackDataWrite(url, written.promise);
+      return { written: written.resolve };
+    }
+  }
+}
+
+async function writesSettled(): Promise<void> {
+  while (dataWrites.size > 0) await Promise.all(dataWrites.values());
+  await ledgerWrites;
+}
+
 async function cacheFirst(
   request: Request,
   cacheName: string,
   event: LifetimeEvent,
 ): Promise<Response> {
   const cache = await caches.open(cacheName);
-  if (cacheName === DATA_CACHE) await dataWrites.get(request.url);
-  const kept = await keptFile(cacheName, request.url);
-  if (kept !== undefined) {
-    if (cacheName === DATA_CACHE) event.waitUntil(noteReads([request.url]));
-    return kept;
-  }
-  if (cacheName === DATA_CACHE) {
-    const pending = dataWrites.get(request.url);
-    if (pending !== undefined) {
-      await pending;
-      const landed = await keptFile(cacheName, request.url);
-      if (landed !== undefined) {
-        event.waitUntil(noteReads([request.url]));
-        return landed;
-      }
-    }
-  }
-  const fetching = readable(request);
   if (cacheName !== DATA_CACHE) {
-    const response = await fetching;
+    const kept = await keptFile(cacheName, request.url);
+    if (kept !== undefined) return kept;
+    const response = await readable(request);
     if (response.ok)
       event.waitUntil(cache.put(request.url, response.clone()).catch(() => undefined));
     return response;
   }
-  const written = Promise.withResolvers<void>();
-  trackDataWrite(request.url, written.promise);
+  const claim = await claimDataWrite(request.url);
+  if ("kept" in claim) {
+    event.waitUntil(noteReads([request.url]));
+    return claim.kept;
+  }
+  const fetching = readable(request);
   try {
     const response = await fetching;
     if (response.ok) {
@@ -157,14 +170,14 @@ async function cacheFirst(
           .put(request.url, response.clone())
           .then(() => noteReads([request.url]))
           .catch(() => undefined)
-          .finally(written.resolve),
+          .finally(claim.written),
       );
     } else {
-      written.resolve();
+      claim.written();
     }
     return response;
   } catch (error) {
-    written.resolve();
+    claim.written();
     throw error;
   }
 }
@@ -203,19 +216,17 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
   const cache = await caches.open(DATA_CACHE);
   await Promise.all(
     data.map(async (url) => {
-      await dataWrites.get(url);
-      if ((await cache.match(url)) !== undefined) return;
-      await dataWrites.get(url);
-      if ((await cache.match(url)) !== undefined) return;
+      const claim = await claimDataWrite(url);
+      if ("kept" in claim) return;
       const sameOrigin = new URL(url).origin === origin;
-      const write = (async () => {
+      try {
         const response = sameOrigin ? await fetch(url) : await keptRead(url);
         if (response.ok) await cache.put(url, response);
-      })();
-      await trackDataWrite(
-        url,
-        write.catch(() => undefined),
-      );
+      } catch {
+        return;
+      } finally {
+        claim.written();
+      }
     }),
   )
     .then(() => noteReads(data))
@@ -288,5 +299,9 @@ addEventListener("fetch", (raw) => {
 
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
-  event.waitUntil(keepSeen(seenList(event.data)));
+  const [reply] = event.ports;
+  const kept = keepSeen(seenList(event.data));
+  event.waitUntil(
+    reply === undefined ? kept : kept.then(writesSettled).then(() => reply.postMessage(true, [])),
+  );
 });

@@ -6,7 +6,6 @@ const GARDEN = fileURLToPath(
   new URL("../../../packages/test-fixtures/user-files/my-friends-garden.ldr", import.meta.url),
 );
 const KEPT_TIMEOUT_MS = 60_000;
-const KEPT_QUIET_MS = 3_000;
 const REGISTRATION_WAIT_MS = 10_000;
 
 async function keptForOffline(page: Page): Promise<void> {
@@ -36,67 +35,21 @@ async function keptForOffline(page: Page): Promise<void> {
     .toBe(true);
 }
 
-async function keptCount(page: Page): Promise<number> {
-  return page.evaluate(async () => {
-    const cached = (
-      await Promise.all((await caches.keys()).map(async (name) => (await caches.open(name)).keys()))
-    ).flat().length;
-    const stored = await Promise.all(
-      (await indexedDB.databases()).flatMap(({ name }) => {
-        if (name === undefined) return [];
-        return [
-          new Promise<number>((resolve) => {
-            const opening = indexedDB.open(name);
-            opening.addEventListener("error", () => resolve(0));
-            opening.addEventListener("success", () => {
-              const db = opening.result;
-              const stores = [...db.objectStoreNames];
-              if (stores.length === 0) {
-                db.close();
-                resolve(0);
-                return;
-              }
-              const tx = db.transaction(stores, "readonly");
-              let total = 0;
-              for (const store of stores) {
-                const counting = tx.objectStore(store).count();
-                counting.onsuccess = () => {
-                  total += counting.result;
-                };
-              }
-              tx.addEventListener("complete", () => {
-                db.close();
-                resolve(total);
-              });
-              tx.addEventListener("error", () => {
-                db.close();
-                resolve(0);
-              });
-            });
-          }),
-        ];
-      }),
-    );
-    return cached + stored.reduce((sum, count) => sum + count, 0);
-  });
-}
-
 async function keptSettled(page: Page): Promise<void> {
-  let last = -1;
-  let quietSince = Date.now();
-  await expect
-    .poll(
-      async () => {
-        const now = await keptCount(page);
-        if (now !== last) {
-          last = now;
-          quietSince = Date.now();
-        }
-        return Date.now() - quietSince;
-      },
-      { timeout: KEPT_TIMEOUT_MS, intervals: [500] },
-    )
-    .toBeGreaterThanOrEqual(KEPT_QUIET_MS);
+  const settled = await page.evaluate(async (waitMs) => {
+    const controller = navigator.serviceWorker.controller;
+    if (controller === null) return false;
+    const urls = performance.getEntriesByType("resource").map((entry) => entry.name);
+    const channel = new MessageChannel();
+    const replied = new Promise<boolean>((resolve) => {
+      channel.port1.addEventListener("message", () => resolve(true), { once: true });
+      channel.port1.start();
+    });
+    controller.postMessage(urls, [channel.port2]);
+    const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), waitMs));
+    return Promise.race([replied, timeout]);
+  }, KEPT_TIMEOUT_MS);
+  expect(settled, "the offline worker settles every kept write before the network goes").toBe(true);
 }
 
 async function brokenThumbnails(page: Page): Promise<number> {
