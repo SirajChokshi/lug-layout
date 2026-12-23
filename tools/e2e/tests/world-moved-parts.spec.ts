@@ -51,6 +51,22 @@ function withOlderNumbers(
   ];
 }
 
+function noticesWhenWorldChanges(page: Page, open: string): Promise<ReadonlyArray<string>> {
+  return page.evaluate(
+    (shown) =>
+      new Promise<ReadonlyArray<string>>((resolve) => {
+        const editor = document.querySelector(".editor");
+        if (editor === null) throw new Error("the editor isn't on the page");
+        new MutationObserver((_records, observer) => {
+          if (editor.getAttribute("data-world") === shown) return;
+          observer.disconnect();
+          resolve([...document.querySelectorAll(".toast p")].map((p) => p.textContent ?? ""));
+        }).observe(editor, { attributes: true, attributeFilter: ["data-world"] });
+      }),
+    open,
+  );
+}
+
 test("a world file saved when the baseplate and the 9V straight had their older LDraw numbers opens with both, following the library's own ~Moved to, and says so", async ({
   page,
 }) => {
@@ -69,11 +85,13 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   const root = page.locator(".editor");
   const open = (await root.getAttribute("data-world")) ?? "";
 
+  const noticesWhenShown = noticesWhenWorldChanges(page, open);
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
   await expect(root).not.toHaveAttribute("data-world", open);
+  expect((await noticesWhenShown).filter((text) => text.startsWith("Exported"))).toEqual([]);
   const imported = await page.locator(".world-title-name").textContent();
-  await expect(page.locator(".toast p")).toHaveText(
+  await expect(page.locator(".toast p", { hasText: "Imported world" })).toHaveText(
     `Imported world "${imported}": Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
   );
   expect(await editor.poses()).toEqual(placed);

@@ -235,6 +235,7 @@ export class NoticeService implements INotices {
   private serial = 0;
   private modelImport: ModelImportView | null = null;
   private openingFile: WorldFileOpeningView | null = null;
+  private shownWorld: string | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
@@ -340,6 +341,14 @@ export class NoticeService implements INotices {
       this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
     }
     this.smartTrack = smartTrack;
+    const shownWorld = snapshot.world?.id ?? null;
+    if (shownWorld !== this.shownWorld) {
+      this.shownWorld = shownWorld;
+      if (openingFile !== null) {
+        this.errorBeforeImport = false;
+        this.show("outcome", null);
+      }
+    }
     if (openingFile !== this.openingFile) {
       this.openingFile = openingFile;
       this.show(
