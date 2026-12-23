@@ -51,6 +51,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type ModelErratum,
   type RealSetMatch,
   type NotDrawnSection,
   type Vec3,
@@ -300,6 +301,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
+  pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
@@ -1131,6 +1133,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const framed = { pinned, offsetSixteenths };
     const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
     return sameBytes(wrapped, copy.bytes) ? framed : null;
+  }
+
+  async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {
+    return (await this.loader.importContext(this.lod)).omrErrata?.files ?? {};
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {

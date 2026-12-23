@@ -2458,6 +2458,42 @@ it("credits an imported pinned set's file as Modified from OMR in the exported w
   });
 }, 240_000);
 
+it("credits the pieces a layout import takes from a pinned OMR file as Modified from OMR in the exported world", async () => {
+  const station = "2150-1";
+  const pinned = new Uint8Array(await readFile(new URL(`${station}.mpd`, PINNED_OMR_FILES)));
+  const { editor, backend, container } = await startEditor(
+    [station],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  expect(await editor.importLayoutFile({ name: `${station}.mpd`, bytes: pinned })).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(4000, 2000);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBeGreaterThan(0), {
+    timeout: 60_000,
+  });
+  editor.chooseItem(null);
+  const world = await container
+    .get(WORLD_REPOSITORY)
+    .readArchive((await editor.exportWorld()).bytes);
+  const imported = world.ok ? credited(world.value.credits).imported : [];
+  expect(imported.some((line) => line.includes("(sha256 "))).toBe(true);
+  expect(
+    imported.filter((line) => line.startsWith("    Modified from OMR, line ")).length,
+  ).toBeGreaterThan(0);
+}, 240_000);
+
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],

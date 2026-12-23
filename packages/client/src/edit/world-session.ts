@@ -154,6 +154,7 @@ import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
+import { omrErrataOf, omrSourceOf, withOmrSource } from "../catalog/recorded-corrections.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
@@ -2869,7 +2870,7 @@ export class WorldSession implements IWorldSession {
       sha256: model.sha256,
       authors: [...new Set(model.credit.sections.map((section) => section.author))],
       licenses: [...new Set(model.credit.sections.flatMap((section) => section.license ?? []))],
-      errata: credits.pinnedOmrErrata[model.sha256] ?? [],
+      errata: omrErrataOf(this.loadedImport(model.sha256), credits.pinnedOmrErrata),
       parts:
         model.parts === null
           ? null
@@ -3639,7 +3640,13 @@ export class WorldSession implements IWorldSession {
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }
-    return this.addModelFile(frameVariantFile(source, frame, offsetSixteenths), "quiet");
+    const variant = frameVariantFile(source, frame, offsetSixteenths);
+    const pinned = (await this.loadCredits()).pinnedOmrErrata;
+    const omr = omrSourceOf(source, pinned);
+    return this.addModelFile(
+      omr === null ? variant : { ...variant, bytes: withOmrSource(variant.bytes, omr) },
+      "quiet",
+    );
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {
