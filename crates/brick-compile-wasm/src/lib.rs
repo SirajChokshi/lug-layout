@@ -11,6 +11,7 @@ mod facts {
         _: &serde_json::Value,
         _: &crate::tracking::TrackingLibrary,
         _: &brick_compile::bake::RecordShelf,
+        _: Option<&brick_compile::bake::KeptParts>,
     ) -> Result<serde_json::Value, String> {
         Err("this compiler ships no part facts".to_string())
     }
