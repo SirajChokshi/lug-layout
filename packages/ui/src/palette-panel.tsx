@@ -14,6 +14,7 @@ import {
   CATEGORY_LABEL,
   PALETTE_TABS,
   sizeText,
+  tableDepthText,
   TRACK_BLUEPRINT_GROUP,
   TRACK_PIECE_GROUP,
   catalogItemOf,
@@ -265,8 +266,13 @@ function PaintedRow({
   );
 }
 
+function blueprintMeta(item: CatalogItemView): string {
+  const depth = tableDepthText(item.size);
+  return depth === "" ? "blueprint" : `${sizeText(item.size, "short")} · ${depth}`;
+}
+
 function itemMeta(item: CatalogItemView): string {
-  if (item.group === TRACK_BLUEPRINT_GROUP) return "blueprint";
+  if (item.group === TRACK_BLUEPRINT_GROUP) return blueprintMeta(item);
   const counted = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   const parts =
     item.customParts > 0 ? `${counted} (${integer.format(item.customParts)} custom)` : counted;
@@ -452,7 +458,7 @@ function TrackSection({
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">{blueprintMeta(item)}</span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>

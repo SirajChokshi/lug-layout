@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { EditorPage, STUD, byPosition, type Box, type PlanFootprint } from "./editor-page.ts";
+import {
+  EditorPage,
+  STUD,
+  TRACK_ITEM,
+  byPosition,
+  type Box,
+  type PlanFootprint,
+} from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const GROCER = "omr:10185-1";
@@ -13,7 +20,7 @@ function boxOf(footprints: ReadonlyArray<PlanFootprint>, ref: string): Box {
   return footprint.box;
 }
 
-test("sets seat one baseplate apart on the stud lattice and a caboose sits on the baseplate", async ({
+test("sets seat one baseplate apart on the stud lattice and a caboose stands on track laid on the baseplate", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -24,14 +31,18 @@ test("sets seat one baseplate apart on the stud lattice and a caboose sits on th
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.placeAt(GROCER, { x: side, z: 0 });
   await editor.placeAt(FIRE_BRIGADE, { x: -side, z: 0 });
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -300, z: 0 }, { x: 300, z: 0 });
+  await editor.escape();
   await editor.placeAt(CABOOSE, { x: 0, z: 0 });
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
 
   const poses = await editor.poses();
   expect(poses).toEqual(
     [
       { item: FIRE_BRIGADE, x: -side, z: 0, yPlates: 0, rot: 0 },
       { item: BASEPLATE, x: 0, z: 0, yPlates: 0, rot: 0 },
-      { item: CABOOSE, x: 0, z: 0, yPlates: 0, rot: 0 },
       { item: GROCER, x: side, z: 0, yPlates: 0, rot: 0 },
     ].toSorted(byPosition),
   );
@@ -49,15 +60,20 @@ test("sets seat one baseplate apart on the stud lattice and a caboose sits on th
 
   const tableTop = await editor.tableTopY();
   expect(baseplate.minY, "the baseplate lies on the table").toBe(tableTop);
-  const caboose = boxOf(footprints, CABOOSE);
-  expect(caboose.minY, "the caboose sits on the baseplate's top face").toBe(baseplate.maxY);
-  expect(caboose.minY - tableTop, "raised off the table by the baseplate").toBe(
-    baseplate.maxY - baseplate.minY,
-  );
-  expect(caboose.minX).toBeGreaterThanOrEqual(baseplate.minX);
-  expect(caboose.maxX).toBeLessThanOrEqual(baseplate.maxX);
-  expect(caboose.minZ).toBeGreaterThanOrEqual(baseplate.minZ);
-  expect(caboose.maxZ).toBeLessThanOrEqual(baseplate.maxZ);
+  const track = await editor.laidTrack();
+  expect(track.length).toBeGreaterThan(0);
+  expect(
+    track.map(({ yPlates }) => yPlates),
+    "the track under the caboose sits on the baseplate's top face",
+  ).toEqual(track.map(() => 0));
+  for (const { position } of track) {
+    const x = Number(position[0]) * STUD;
+    const z = Number(position[4]) * STUD;
+    expect(x).toBeGreaterThanOrEqual(baseplate.minX);
+    expect(x).toBeLessThanOrEqual(baseplate.maxX);
+    expect(z).toBeGreaterThanOrEqual(baseplate.minZ);
+    expect(z).toBeLessThanOrEqual(baseplate.maxZ);
+  }
 
   await editor.waitForFarTierAndMeshesSettled();
   await page.screenshot({ path: test.info().outputPath("sets-on-baseplates.png") });
