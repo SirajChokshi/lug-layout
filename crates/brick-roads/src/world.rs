@@ -88,8 +88,7 @@ pub struct RoadWorld {
     views: Vec<Option<View>>,
     scratch: SnapScratch,
     held: Option<Rc<RoadSurface>>,
-    held_unsized: bool,
-    sized_roads: usize,
+    snaps_sized: bool,
     meeting: RoadMeeting,
     lift: LiftCover,
     refill: LiftRefill,
@@ -175,7 +174,7 @@ impl RoadWorld {
 
     pub fn hold(&mut self, surface: &Rc<RoadSurface>) {
         self.widen_held(surface);
-        if self.held_unsized {
+        if !self.snaps_sized {
             self.size_snaps();
         }
     }
@@ -188,21 +187,12 @@ impl RoadWorld {
             .map_or(0, |held| held.columns.saturating_mul(held.rows));
         if area > held {
             self.held = Some(Rc::clone(surface));
-            self.held_unsized = true;
-        }
-    }
-
-    fn roads_changed(&mut self) {
-        let count = self.live.len();
-        if count == 0 || count >= self.sized_roads.saturating_mul(2) || count * 2 < self.sized_roads
-        {
-            self.size_snaps();
+            self.snaps_sized = false;
         }
     }
 
     fn size_snaps(&mut self) {
-        self.sized_roads = self.live.len();
-        self.held_unsized = false;
+        self.snaps_sized = true;
         let mut roads = &self.live;
         for view in self.views.iter().flatten() {
             if view.roads.placements.len() > roads.len() {
@@ -224,11 +214,7 @@ impl RoadWorld {
         self.widen_held(surface);
         self.live.push(placement);
         self.live_roads = None;
-        if self.held_unsized {
-            self.size_snaps();
-        } else {
-            self.roads_changed();
-        }
+        self.snaps_sized = false;
         Ok(())
     }
 
@@ -240,7 +226,7 @@ impl RoadWorld {
             self.live.remove(rank);
         }
         self.live_roads = None;
-        self.roads_changed();
+        self.snaps_sized = false;
         Ok(())
     }
 
@@ -248,7 +234,7 @@ impl RoadWorld {
         self.network.clear();
         self.live.clear();
         self.live_roads = None;
-        self.size_snaps();
+        self.snaps_sized = false;
     }
 
     pub fn network_touch(
@@ -263,9 +249,6 @@ impl RoadWorld {
     }
 
     pub fn network_report(&mut self) -> RoadReport {
-        if self.sized_roads != self.live.len() {
-            self.size_snaps();
-        }
         let surroundings: &dyn Surroundings = &self.tops;
         self.network.report(Some(surroundings))
     }
@@ -585,21 +568,30 @@ mod tests {
         Rc::new(RoadSurface::new(id, 0, 0, studs, studs, cells).unwrap())
     }
 
+    fn block(id: i32, across: i32) -> Pose {
+        Pose {
+            x: (id % across) * 640,
+            z: (id / across) * 640,
+            y_ldu: 0,
+            rot: 0,
+        }
+    }
+
+    fn laid_block(straight: &Rc<RoadSurface>, count: i32) -> RoadWorld {
+        let mut world = RoadWorld::new();
+        for id in 0..count {
+            world.network_add(id, straight, &block(id, 6)).unwrap();
+            world.network_report();
+        }
+        world
+    }
+
     #[test]
     fn sizes_the_snap_memo_when_a_road_is_held_and_not_when_its_surface_arrives_or_a_view_opens() {
-        let mut world = RoadWorld::new();
-        assert_eq!(world.scratch.memo_slots(), 0);
         let straight = road(1, 32);
-        for id in 0..36 {
-            let pose = Pose {
-                x: (id % 6) * 640,
-                z: (id / 6) * 640,
-                y_ldu: 0,
-                rot: 0,
-            };
-            world.network_add(id, &straight, &pose).unwrap();
-        }
-        world.network_report();
+        let mut world = laid_block(&straight, 36);
+        assert_eq!(world.scratch.memo_slots(), 0);
+        world.hold(&straight);
         let placed = world.scratch.memo_slots();
         assert!(placed > 0);
 
@@ -619,5 +611,72 @@ mod tests {
         let view = world.view_new(&[1], 0.0);
         world.view_drop(view);
         assert_eq!(world.scratch.memo_slots(), held);
+    }
+
+    #[test]
+    fn leaves_the_snap_memo_as_sized_while_roads_are_laid_and_taken_up_after_a_wide_layout_loads() {
+        let straight = road(1, 32);
+        let mut world = laid_block(&straight, 36);
+        world.hold(&straight);
+        let sized = world.scratch.memo_slots();
+        assert!(sized > 0);
+
+        world.note_surface(&road(2, 192));
+        for id in 0..36 {
+            world.network_remove(id).unwrap();
+            world.network_report();
+            assert_eq!(world.scratch.memo_slots(), sized);
+        }
+        for id in 0..36 {
+            world.network_add(id, &straight, &block(id, 6)).unwrap();
+            world.network_report();
+            assert_eq!(world.scratch.memo_slots(), sized);
+        }
+        world.network_clear();
+        world.network_report();
+        assert_eq!(world.scratch.memo_slots(), sized);
+    }
+
+    #[test]
+    fn sizes_the_snap_memo_for_the_roads_laid_since_at_the_next_pick_up() {
+        let straight = road(1, 32);
+        let mut world = RoadWorld::new();
+        for (id, at) in [(0, 0), (1, 1)] {
+            world.network_add(id, &straight, &block(at, 6)).unwrap();
+        }
+        world.hold(&straight);
+        let few = world.scratch.memo_slots();
+        assert!(few > 0);
+
+        for id in 2..38 {
+            world
+                .network_add(id, &straight, &block(id + 60, 6))
+                .unwrap();
+            world.network_report();
+        }
+        assert_eq!(world.scratch.memo_slots(), few);
+
+        world.hold(&straight);
+        let many = world.scratch.memo_slots();
+        assert_ne!(many, few);
+        let mut laid_at_once = RoadWorld::new();
+        for (id, at) in [(0, 0), (1, 1)]
+            .into_iter()
+            .chain((2..38).map(|id| (id, id + 60)))
+        {
+            laid_at_once
+                .network_add(id, &straight, &block(at, 6))
+                .unwrap();
+        }
+        laid_at_once.hold(&straight);
+        assert_eq!(laid_at_once.scratch.memo_slots(), many);
+
+        for id in 2..38 {
+            world.network_remove(id).unwrap();
+            world.network_report();
+        }
+        assert_eq!(world.scratch.memo_slots(), many);
+        world.hold(&straight);
+        assert_eq!(world.scratch.memo_slots(), few);
     }
 }
