@@ -1349,6 +1349,7 @@ export async function turnedAwayCheck(
         );
   await path.hold(heldItem, 0);
   const flushBeside =
+    studs === -ONE_STUD_SHORT.across &&
     past?.hover !== undefined &&
     past.hover !== null &&
     !past.hover.accepted &&
