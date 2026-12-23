@@ -235,6 +235,29 @@ class WorldDeleted extends Error {
   }
 }
 
+class UnopenedWorldDeleted extends Error {
+  constructor(name: string) {
+    super(`${name} was deleted.`);
+  }
+}
+
+class NextWorldUnopened extends Error {
+  constructor(name: string, error: unknown) {
+    super(
+      `${name} was deleted, but the next world couldn't open (${errorText(error)}). Open another world, or export a .brr.zip to keep what's here.`,
+    );
+  }
+}
+
+function toldAsIs(error: unknown, fallback: string): string {
+  return error instanceof NextWorldUnopened ||
+    error instanceof WorldDeleted ||
+    error instanceof UnopenedWorldDeleted ||
+    error instanceof WorldGone
+    ? error.message
+    : fallback;
+}
+
 class WorldGone extends Error {
   constructor(name: string | undefined, kept: string | null) {
     const gone = `${name === undefined ? "That world" : `"${name}"`} is no longer in this browser. If you exported it, bring it back with File > Import a world (.brr.zip).`;
@@ -1739,6 +1762,7 @@ export class WorldSession implements IWorldSession {
       const cleared = !check.listed || !check.manifest;
       if (cleared && (await this.deletedWorld(id))) {
         this.stopWatchingStoredCopy();
+        this.unlistWorld(id);
         this.copyLost = false;
         this.syncUnsaved();
         const deleted = this.deletedWorldError(id, current.name).message;
@@ -1842,6 +1866,11 @@ export class WorldSession implements IWorldSession {
     const lease = await this.locks.hold(id);
     try {
       if (!lease.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+      if (await this.deletedForGood(id)) {
+        await this.repository.remove(id).catch(() => undefined);
+        this.unlistWorld(id);
+        return false;
+      }
       await this.repository.remove(id);
     } finally {
       lease.release();
@@ -2005,6 +2034,14 @@ export class WorldSession implements IWorldSession {
           const name = this.current?.name ?? "";
           this.releaseLease();
           this.update({ readOnly: false });
+          if (await this.deletedForGood(id)) {
+            this.stopWatchingStoredCopy();
+            await this.leaveDeleted(id, name).then(
+              () => this.refreshWorlds(),
+              (failure: unknown) => this.failed("reopen", toldAsIs(failure, errorText(failure))),
+            );
+            return;
+          }
           await this.openLatestOrNew();
           this.failed(
             "reopen",
@@ -2049,6 +2086,32 @@ export class WorldSession implements IWorldSession {
     const [next] = await this.repository.list();
     if (next) await this.openStored(next.id);
     else await this.createWorld(FIRST_WORLD_NAME);
+  }
+
+  private async deletedForGood(id: string): Promise<boolean> {
+    if (await this.ownCopyStored(id).catch(() => true)) return false;
+    if (!(await this.repository.tombstoned(id).catch(() => this.deletedWorlds.has(id)))) {
+      return false;
+    }
+    this.deletedWorlds.add(id);
+    return true;
+  }
+
+  private unlistWorld(id: string): void {
+    this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
+  }
+
+  private async leaveDeleted(id: string, name: string): Promise<void> {
+    this.unlistWorld(id);
+    this.copyLost = false;
+    this.releaseLease();
+    this.syncUnsaved();
+    try {
+      await this.openLatestOrNew();
+    } catch (error) {
+      await this.refreshWorlds().catch(() => undefined);
+      throw new NextWorldUnopened(name, error);
+    }
   }
 
   private openStored(id: string): Promise<void> {
@@ -2513,7 +2576,10 @@ export class WorldSession implements IWorldSession {
   }
 
   private async restoreClearedWorld(current: OpenWorld, id: string) {
-    if (await this.deletedWorld(id)) throw this.deletedWorldError(id, current.name);
+    if (await this.deletedWorld(id)) {
+      this.unlistWorld(id);
+      throw this.deletedWorldError(id, current.name);
+    }
     const whole = this.wholeWorld();
     await this.repository.putImportedFiles(this.loadedImports(whole.shards, whole.consists));
     const summary = await this.repository.restore(
@@ -2614,9 +2680,12 @@ export class WorldSession implements IWorldSession {
     savesFirst = true,
     failureText: (error: unknown) => string = (error) => {
       const reason = reasonOfError(error);
-      return reason === null
-        ? `${action} failed: ${errorText(error)}`
-        : `${FILE_ACTIONS[action].name}: ${reasonText(reason)}`;
+      return toldAsIs(
+        error,
+        reason === null
+          ? `${action} failed: ${errorText(error)}`
+          : `${FILE_ACTIONS[action].name}: ${reasonText(reason)}`,
+      );
     },
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
@@ -2724,7 +2793,6 @@ export class WorldSession implements IWorldSession {
       },
       false,
       true,
-      (error) => (error instanceof WorldGone ? error.message : `open failed: ${errorText(error)}`),
     );
     await this.modelsIn;
     return opened;
@@ -2737,21 +2805,24 @@ export class WorldSession implements IWorldSession {
         if (this.state.storageError !== null) throw new Error("storage is unavailable");
         await this.lastSheetSetWrite;
         const current = this.current?.id === id;
-        const name = this.state.worlds.find((world) => world.id === id)?.name ?? "";
+        const name =
+          (current ? this.current?.name : undefined) ??
+          this.state.worlds.find((world) => world.id === id)?.name ??
+          "";
         if (current) {
           const lease = this.lease;
-          if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+          const unheld = this.state.readOnly || !lease?.exclusive;
+          if (unheld && !(await this.deletedForGood(id))) throw new Error(OPEN_IN_ANOTHER_TAB);
           this.stopWatchingStoredCopy();
           try {
-            await this.forgetWorld(id);
+            if (!unheld) await this.forgetWorld(id);
+            else if (!(await this.removeUnopened(id))) throw this.deletedWorldError(id, name);
           } catch (error) {
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
+            this.syncUnsaved();
             throw error;
           }
-          this.copyLost = false;
-          this.releaseLease();
-          this.syncUnsaved();
-          await this.openLatestOrNew();
+          await this.leaveDeleted(id, name);
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
@@ -2777,6 +2848,7 @@ export class WorldSession implements IWorldSession {
     this.deletedHere.add(id);
     try {
       await this.repository.remove(id);
+      this.unlistWorld(id);
     } catch (error) {
       if (
         (await this.ownCopyStored(id).catch(() => false)) &&
@@ -2787,6 +2859,11 @@ export class WorldSession implements IWorldSession {
       ) {
         this.deletedWorlds.delete(id);
         this.deletedHere.delete(id);
+      } else if (await this.deletedForGood(id)) {
+        const listed = this.state.worlds.find((world) => world.id === id)?.name;
+        this.unlistWorld(id);
+        if (this.current?.id === id) throw this.deletedWorldError(id, this.current.name);
+        throw new UnopenedWorldDeleted(listed ?? "That world");
       }
       throw error;
     }
