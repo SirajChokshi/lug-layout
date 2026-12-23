@@ -117,6 +117,14 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await page.locator('[data-action="save-plan"]').click();
   const file = await download;
   expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
+  const event = page.locator("details.event-panel");
+  await event.locator("summary").click();
+  await event.getByLabel("Title").fill("Spring Train Show");
+  await event.getByRole("button", { name: "Apply" }).click();
+  await editor.saved();
+  const titled = page.waitForEvent("download");
+  await page.locator('[data-action="save-plan"]').click();
+  expect((await titled).suggestedFilename()).toBe("Spring-Train-Show.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
   await file.saveAs(planFile);
   const zip = await readZip(new Uint8Array(await readFile(planFile)));

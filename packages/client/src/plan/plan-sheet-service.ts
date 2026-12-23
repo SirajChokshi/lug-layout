@@ -72,6 +72,7 @@ export interface IPlanSheetSource extends IBomSource {
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
+  exportName(): string;
 }
 
 export type SheetDownload =
@@ -256,7 +257,7 @@ export class PlanSheetService implements IPlanSheetService {
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
     await this.nextTask();
-    const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
+    const base = sheetFileBase(source.exportName(), sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
@@ -294,7 +295,7 @@ export class PlanSheetService implements IPlanSheetService {
     };
     const file = await this.writer(format).write(
       document,
-      sheetSetFileBase(source.worldName(), sheet.name),
+      sheetSetFileBase(source.exportName(), sheet.name),
     );
     return { ok: true, file };
   }

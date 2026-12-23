@@ -680,7 +680,7 @@ import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
-import { exportFileStem } from "./export-file-name.ts";
+import { exportFileStem, exportOwnerName } from "./export-file-name.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
@@ -11975,6 +11975,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.state.world?.name ?? "";
   }
 
+  exportName(): string {
+    return exportOwnerName(this.worldName(), this.events.event()?.title);
+  }
+
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
     return this.annotations.records().flatMap((note): SheetNote[] => {
@@ -12353,7 +12357,7 @@ export class Editor implements IEditor, IEditedWorld {
     const scope = region
       ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
       : [];
-    return { name: exportFileStem(this.worldName(), ...scope), placements, tables: null };
+    return { name: exportFileStem(this.exportName(), ...scope), placements, tables: null };
   }
 
   private builderBom(
@@ -12392,7 +12396,7 @@ export class Editor implements IEditor, IEditedWorld {
     const stem =
       builder === null ? UNOWNED_STEM : (this.roster.contributor(builder)?.name ?? String(builder));
     return {
-      name: exportFileStem(this.worldName(), stem),
+      name: exportFileStem(this.exportName(), stem),
       placements,
       tables: null,
       brought: [...brought.values()].toSorted((a, b) =>
@@ -12434,7 +12438,7 @@ export class Editor implements IEditor, IEditedWorld {
       placements += this.countTrain(handle, counter, contents);
     }
     return {
-      name: exportFileStem(this.worldName(), plan.name),
+      name: exportFileStem(this.exportName(), plan.name),
       placements,
       tables: tableNeeds(plan, this.plans.tableTypes()),
     };
@@ -12466,7 +12470,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (only === undefined) throw new Error("nothing is selected");
     const scope = second === undefined ? `selection-${only}` : `selection-${items.length}-items`;
     return {
-      name: exportFileStem(this.worldName(), scope),
+      name: exportFileStem(this.exportName(), scope),
       placements: placementCount,
       tables: null,
     };
