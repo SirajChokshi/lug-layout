@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 29;
+export const LAYOUT_PROTOCOL = 30;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -409,6 +409,7 @@ export interface LayoutExports {
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
+  readonly brr_layout_tip_held: Call;
   readonly brr_layout_clearance_new: Call;
   readonly brr_layout_clearance_drop: Call;
   readonly brr_layout_clearance_count: Call;
@@ -562,6 +563,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose",
   "brr_layout_propose_held",
   "brr_layout_count_held",
+  "brr_layout_tip_held",
   "brr_layout_clearance_new",
   "brr_layout_clearance_drop",
   "brr_layout_clearance_count",
@@ -739,6 +741,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_tip_held: take("brr_layout_tip_held"),
     brr_layout_clearance_new: take("brr_layout_clearance_new"),
     brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
     brr_layout_clearance_count: take("brr_layout_clearance_count"),
@@ -1507,6 +1510,23 @@ export class LayoutKernel {
     if (completions === UNKNOWN_PART) return "unknown-part";
     if (completions < 0) throw this.failure(completions);
     return this.proposals(completions);
+  }
+
+  tipHeld(part: number, onto: number, near: KernelRegion): number | null | "unknown-part" {
+    const found = this.exports.brr_layout_tip_held(
+      lowHalf(part),
+      highHalf(part),
+      onto,
+      near.min[0],
+      near.min[1],
+      near.min[2],
+      near.max[0],
+      near.max[1],
+      near.max[2],
+    );
+    if (found === UNKNOWN_PART) return "unknown-part";
+    if (found < 0) throw this.failure(found);
+    return found === 0 ? null : found - 1;
   }
 
   countHeld(held: KernelHeld, near: KernelRegion): number | "unknown-part" {
