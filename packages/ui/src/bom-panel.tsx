@@ -412,7 +412,7 @@ export function BomPanel({
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
-  const revision = `${source.bomRevision()} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
+  const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
   const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0} ${source.exportName()}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(

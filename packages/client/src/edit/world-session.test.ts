@@ -309,8 +309,8 @@ class BaseplateWorld implements IEditedWorld {
     throw new Error("this test counts no parts");
   }
 
-  bomRevision(): number {
-    return 0;
+  bomRevision(): string {
+    return "0";
   }
 
   bomWorld(): number {

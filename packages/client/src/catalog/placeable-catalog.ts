@@ -37,6 +37,7 @@ import type {
   ModelBake,
   PlacedImport,
   PlacementBake,
+  ImportProgressListener,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -143,6 +144,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -296,7 +298,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   cancelImports(): void;
-  addImported(file: LibraryImport): Promise<ImportOutcome>;
+  addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -430,6 +432,7 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+  readonly progress: ImportProgressRelay;
 }
 
 class AdoptionCancelled extends ImportCancelled {}
@@ -1066,12 +1069,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (failed !== null) throw new Error(`the mesh of ${failed} didn't load`);
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+    onProgress: ImportProgressListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
-      return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
+      return this.importer.importStudio(
+        file.name,
+        file.bytes.slice(),
+        this.lod,
+        onPlaced,
+        onProgress,
+      );
     }
     const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1252,7 +1265,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
-    return { placement, imported: this.importedResult(file, (placed) => announce?.(placed)) };
+    const progress = new ImportProgressRelay();
+    const imported = this.importedResult(file, (placed) => announce?.(placed), progress.report);
+    return { placement, imported, progress };
   }
 
   private takePrepared(file: ImportedFile): StartedImport {
@@ -1262,10 +1277,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return prepared;
   }
 
-  async addImported(file: LibraryImport): Promise<ImportOutcome> {
+  async addImported(
+    file: LibraryImport,
+    onProgress?: ImportProgressWatcher,
+  ): Promise<ImportOutcome> {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const started = this.takePrepared(file);
+    if (onProgress !== undefined) started.progress.watch(onProgress);
     started.imported.then(
       () => this.finishedImports.add(started),
       () => undefined,
