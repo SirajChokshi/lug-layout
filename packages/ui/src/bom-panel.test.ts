@@ -1,4 +1,11 @@
-import { BOM_SERVICE, EDITOR, mainThreadModules, OWNED_PARTS, PLAN_SERVICE } from "@brr/client";
+import {
+  BOM_SERVICE,
+  CONTRIBUTOR_ROSTER,
+  EDITOR,
+  mainThreadModules,
+  OWNED_PARTS,
+  PLAN_SERVICE,
+} from "@brr/client";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -36,6 +43,7 @@ it("counts the parts list only after the next frame has been shown", async () =>
       selectionLabel: null,
       plans: container.get(PLAN_SERVICE),
       thumbnails: null,
+      roster: container.get(CONTRIBUTOR_ROSTER),
     }),
   );
   const beforeFrame = counted.mock.calls.length;
@@ -61,6 +69,7 @@ it("groups the parts list's scope choices under one name", () => {
       service: container.get(BOM_SERVICE),
       ownedParts: container.get(OWNED_PARTS),
       source: container.get(EDITOR),
+      roster: container.get(CONTRIBUTOR_ROSTER),
       selectionLabel: null,
       plans,
       thumbnails: null,

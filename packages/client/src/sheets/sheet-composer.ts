@@ -6,7 +6,13 @@ import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PLAN_DRAWING, SHEET_TILER, SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
 import { group, IDENTITY, translation, type Box, type DrawItem, type Point } from "./draw-list.ts";
-import { ISO_SCALE_DENOMINATORS, largestFittingScale, scaleText } from "./drawing-scale.ts";
+import {
+  ISO_SCALE_DENOMINATORS,
+  largestFittingScale,
+  scaleText,
+  studGridSteps,
+  studGridText,
+} from "./drawing-scale.ts";
 import {
   orientationsFor,
   pageSize,
@@ -17,6 +23,7 @@ import {
 } from "./paper.ts";
 import {
   GEOMETRY_LAYERS,
+  drawsStudGrid,
   segmentLayer,
   type DrawingOptions,
   type IPlanDrawing,
@@ -205,6 +212,11 @@ function tileLine(grid: TileGrid, column: number, row: number, page: string): st
   return `tile ${grid.name(column, row)} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · ${page}`;
 }
 
+function tileGridNote(job: SheetJob, denominator: number): string {
+  const grid = drawsStudGrid(job.sheet, job.layers) ? studGridText(denominator) : null;
+  return grid === null ? "" : `; ${grid}`;
+}
+
 function joinsLine(grid: TileGrid, column: number, row: number): string {
   const neighbours = grid.neighbours(column, row);
   const sides = [
@@ -240,6 +252,9 @@ interface KeyRegion {
 type TitleFor = (denominator: number) => TitleContent;
 
 const LONGEST_SCALE = ISO_SCALE_DENOMINATORS.at(-1) ?? 1;
+const GRID_SCALES = ISO_SCALE_DENOMINATORS.filter(
+  (denominator) => studGridSteps(denominator) !== null,
+);
 
 interface BodyPage {
   readonly draft: PageDraft;
@@ -788,7 +803,7 @@ export class SheetComposer implements ISheetComposer {
       below: [
         ...(plan.tileBeside ? [] : [tile]),
         ...(plan.joinsBeside ? [] : [joins]),
-        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}${tileGridNote(job, denominator)}`,
         job.sheet.disclaimer,
         SHEET_CREDIT,
       ],
@@ -813,7 +828,11 @@ export class SheetComposer implements ISheetComposer {
     title: TitleFor,
     arrangement: Arrangement = "legend-beside",
   ): Box {
-    const titleHeight = job.blocks.title(title(LONGEST_SCALE), page.content.width).height;
+    const titleHeight = Math.max(
+      ...[LONGEST_SCALE, ...GRID_SCALES].map(
+        (denominator) => job.blocks.title(title(denominator), page.content.width).height,
+      ),
+    );
     const { content } = page;
     const height = content.height - titleHeight - job.footerMm - GAP_MM;
     return arrangement === "legend-beside"
@@ -1231,6 +1250,7 @@ export class SheetComposer implements ISheetComposer {
       name: job.title,
       summary,
       denominator,
+      studGrid: drawsStudGrid(sheet, job.layers),
       lines: [
         ...(event === null ? [] : [{ text: event, bold: true }]),
         ...eventLines(sheet),
