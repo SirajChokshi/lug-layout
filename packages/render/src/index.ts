@@ -9,6 +9,7 @@ export type {
   GhostGlyphs,
   GhostSideMarks,
   GhostSprite,
+  GhostStreetSide,
   GhostVerdict,
   GraphicsApi,
   GroundRect,

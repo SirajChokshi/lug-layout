@@ -810,6 +810,36 @@ describe("the plan scene", () => {
       ...DECK_POINTS.flatMap(() => toneColors(0, 1).fill),
     ]);
   });
+  it("leaves a held modular's street side to the held glyph's own arrow in the 2D plan, hiding the 3D ghost's arrow there, and shows it again in 3D", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      glyph: glyph([BLUE], [[SAMPLES, 0]]),
+      inheritedColor: RED,
+      shiftX: 0,
+      shiftZ: 0,
+    });
+    const street = { x: 320, yLdu: 8, z: 0, outwardX: 1, outwardZ: 0, halfLength: 300 };
+    backend.setGhost(chunkWithStuds(0, []), 0, null, {
+      count: 0,
+      x: new Float64Array(0),
+      z: new Float64Array(0),
+      outwardX: new Int8Array(0),
+      outwardZ: new Int8Array(0),
+      kind: new Uint8Array(0),
+      streets: [street],
+    });
+    backend.placeGhost(0, 0, 0, 0);
+    const arrow: Mesh | null = backend["ghostStreets"];
+    showThePlan(backend);
+    showPlanLayers(backend);
+    const inPlan = { drawsHeld: backend.plan.drawsHeld(), arrowShown: arrow?.visible };
+    backend["showLayersFor"](false);
+
+    expect({ inPlan, arrowShownIn3d: arrow?.visible }).toEqual({
+      inPlan: { drawsHeld: true, arrowShown: false },
+      arrowShownIn3d: true,
+    });
+  });
 
   it("draws a moved ghost from glyphs only once every member has one, and shows none while any is missing so the 3D ghost alone stands in", () => {
     const backend = backendWithPalette();
