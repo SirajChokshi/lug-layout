@@ -101,7 +101,7 @@ test("Build opens with the minimap folded, one click on its heading opens it, an
   const heading = minimap.locator(":scope > summary");
   await expect(minimap).toBeVisible();
   await expect(minimap).not.toHaveAttribute("open", "");
-  await expect(minimap.locator("canvas")).toBeHidden();
+  await expect(minimap.locator("canvas")).toHaveCount(0);
 
   await heading.click();
   await expect(minimap.locator("canvas")).toBeVisible();
