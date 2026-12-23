@@ -209,6 +209,21 @@ fn tread_of(
     })
 }
 
+fn flange_stands_above(flange_end: &BandStep, flange_radius: &BandStep, tread: &SideBand) -> bool {
+    let flank_drop = RadicalSum::of(flange_radius).sub(&RadicalSum::of(&tread.inner_radius));
+    let tread_change =
+        RadicalSum::of(&tread.outer_radius).sub(&RadicalSum::of(&tread.inner_radius));
+    let tread_fall = if tread_change.sign() == Ordering::Less {
+        tread_change.neg()
+    } else {
+        tread_change
+    };
+    flank_drop
+        .scale(tread.outer.sub(&tread.inner).rational())
+        .compare(&tread_fall.scale(tread.inner.sub(flange_end).rational()))
+        == Ordering::Greater
+}
+
 fn wheel_on_run(
     members: &[SideBand],
     run_start: &BandStep,
@@ -243,6 +258,9 @@ fn wheel_on_run(
         .map(SideBand::widest_radius)
         .fold(axle_radius, BandStep::max);
     let tread = tread_of(members, &flange[1], &flange_radius, &axle_radius)?;
+    if !flange_stands_above(&flange[1], &flange_radius, &tread) {
+        return None;
+    }
     Some(SideWheel {
         tread: [tread.inner, tread.outer],
         tread_radii: [tread.inner_radius, tread.outer_radius],
@@ -543,5 +561,22 @@ mod tests {
         assert_eq!(wheelsets(&lopsided), Vec::new());
         assert_eq!(wheelsets(&outboard_flanges), Vec::new());
         assert_eq!(wheelsets(&lone_tyre), Vec::new());
+    }
+
+    #[test]
+    fn a_body_whose_ends_round_off_is_no_wheelset_though_its_rounding_rises_and_falls_like_a_flange_and_tread(
+    ) {
+        let body = band(-320, 320, [64, 64]);
+        let rounded_ends = [
+            mirrored(&[
+                band(320, 324, [96, 94]),
+                band(324, 330, [94, 84]),
+                band(330, 333, [84, 70]),
+            ]),
+            vec![body],
+        ]
+        .concat();
+
+        assert_eq!(wheelsets(&rounded_ends), Vec::new());
     }
 }
