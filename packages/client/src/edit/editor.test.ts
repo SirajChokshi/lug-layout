@@ -4956,6 +4956,7 @@ describe("groups", () => {
     };
     hoverAt([0, 0]);
     const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    await Promise.resolve();
     const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
       for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
     });
@@ -21355,7 +21356,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
     plateOverIt: {
       placements: 13,
       refusedClicks: 1,
-      reason: "Overlaps 4187 Baseplate 8 × 32, Green at stud -16, -12",
+      reason: "Overlaps my-module",
     },
     undone: table,
   });
@@ -21665,8 +21666,6 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = PLATE_HIT;
-
 it.each([
   {
     what: "a brick stands only on one of them, outside its own footprint",
@@ -21689,10 +21688,10 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 40, -60);
     },
-    refusal: PLATE_REFUSAL,
+    refusal: "Overlaps brick-2x4",
   },
 ])(
-  "my own module isn't offered the plates under it while $what, and is refused naming what a lift would strand, or else the plate it hits",
+  "my own module isn't offered the plates under it while $what, and is refused naming what stops the lift",
   async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
@@ -21757,7 +21756,10 @@ it("my own capped brick held over the end of my own track-container module's tra
   expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
     emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
     standing: [CABOOSE_NAME],
-    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+    trainOnTheTrack: {
+      lifts: [],
+      refusal: "10014-1 Caboose (2001) stands on this track",
+    },
   });
 }, 120_000);
 
@@ -22042,7 +22044,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
     joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
     below:
-      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+      "Precise · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
@@ -22165,14 +22167,80 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
   });
 }, 120_000);
 
-function startPinEditor() {
+function startPinEditor(
+  loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
+) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    const loader = bound.get(PART_BUNDLE_LOADER);
+    const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
   });
+}
+
+async function groupBesideHoleModule(editor: IEditor, backend: HeadlessBackend) {
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const grip = await importUserFile(
+    editor,
+    "my-grip-brick.ldr",
+    usersBricks("my-grip-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  return { module, grip };
+}
+
+function pinsIn(poses: ReadonlyArray<string>, module: string, grip: string): number {
+  return poses.filter((line) => !line.startsWith(module) && !line.startsWith(grip)).length;
+}
+
+class HeldConnectors extends ModelSubsetLoader {
+  private holding = false;
+  private failure: Error | null = null;
+  private refusal: { readonly partId: string; readonly reason: string } | null = null;
+  private waiting: Array<() => void> = [];
+  private unlisted: string | null = null;
+
+  hold(): void {
+    this.holding = true;
+  }
+
+  unlist(partId: string): void {
+    this.unlisted = partId;
+  }
+
+  release(): void {
+    this.holding = false;
+    for (const resume of this.waiting.splice(0)) resume();
+  }
+
+  fail(reason: string): void {
+    this.failure = new Error(reason);
+    this.release();
+  }
+
+  refuse(partId: string, reason: string): void {
+    this.refusal = { partId, reason };
+    this.release();
+  }
+
+  override async readPartConnectors(lod: BundleLod, partId: string): Promise<ConnectorLoad> {
+    if (this.holding) await new Promise<void>((resume) => this.waiting.push(resume));
+    if (this.failure) throw this.failure;
+    if (this.unlisted === partId) return { kind: "unlisted" };
+    if (this.refusal?.partId === partId) return { kind: "refused", reason: this.refusal.reason };
+    return super.readPartConnectors(lod, partId);
+  }
 }
 
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -22485,6 +22553,71 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
+it("a group of my own models dragged by one without holes, beside a placed module whose empty Technic holes line up with another of them, offers the pins that fit those holes, and dropping the group adds them in the same undo step", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  const selected = selectedItems(editor);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  const hint = await vi.waitFor(
+    async () => {
+      await frame();
+      const shown = shownHint(editor.snapshot()).detail ?? "";
+      expect(shown).toMatch(/Adds 6 × .+ to join /u);
+      return shown;
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = posesOf(editor);
+  const moved = editor.snapshot().history.undoDepth;
+  const afterDrop = selectedItems(editor);
+  editor.undo(0);
+  const undone = posesOf(editor);
+  const afterUndo = selectedItems(editor);
+  editor.redo(0);
+  const afterRedo = selectedItems(editor);
+
+  const pin = dropped
+    .find((line) => !line.startsWith(module) && !line.startsWith(grip))
+    ?.split(" ")[0];
+  expect({ selected, afterDrop, afterUndo, afterRedo, hint, dropped, moved, undone }).toEqual({
+    selected: [grip, module].toSorted(),
+    afterDrop: [grip, module].toSorted(),
+    afterUndo: [grip, module].toSorted(),
+    afterRedo: [grip, module].toSorted(),
+    hint: expect.stringContaining(`to join ${PIN_HOLE_MODULE}`),
+    dropped: [
+      `${module} 0,0 y0`,
+      `${module} 640,0 y0`,
+      `${grip} 640,600 y0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0`),
+    ].toSorted(),
+    moved: depth + 1,
+    undone: [`${module} 0,0 y0`, `${module} 2000,0 y0`, `${grip} 2000,600 y0`].toSorted(),
+  });
+}, 120_000);
+
 async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
   const library = await container.get(LIBRARY_PART_CATALOG).load();
   if (!library) throw new Error("the bundle ships no library parts file");
@@ -22504,6 +22637,334 @@ function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<Readonl
   });
   return runs.filter((run) => run.length > 1);
 }
+
+it("a group drop that waits for a laid track's shape replays with the pins its lined-up holes take, in the same undo step as the move", async () => {
+  const straight = await straightMeshPath();
+  const holder: { held: HeldPartMeshLoader | null } = { held: null };
+  const { editor, backend, frame } = await startPinEditor(
+    (loader) => (holder.held = new HeldPartMeshLoader(loader, [])),
+  );
+  const { module, grip } = await groupBesideHoleModule(editor, backend);
+  trackDrawer(editor, backend)([-800, -1200], [1600, -1200]);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  holder.held?.close((path) => path === straight);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  await frame();
+  editor.selectDragEnd(0, 0, 0);
+  const queued = {
+    pins: pinsIn(posesOf(editor), module, grip),
+    stillAway: posesOf(editor).includes(`${grip} 2000,600 y0`),
+  };
+  holder.held?.open();
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(pinsIn(posesOf(editor), module, grip)).toBe(PIN_COLUMNS.length);
+    },
+    { timeout: 30_000 },
+  );
+  const dropped = posesOf(editor);
+  const moved = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+  const undone = posesOf(editor);
+
+  expect({
+    queued,
+    landed: dropped.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+    moved,
+    undone: undone.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+    undonePins: pinsIn(undone, module, grip),
+  }).toEqual({
+    queued: { pins: 0, stillAway: true },
+    landed: [`${module} 0,0 y0`, `${module} 640,0 y0`, `${grip} 640,600 y0`].toSorted(),
+    moved: depth + 1,
+    undone: [`${module} 0,0 y0`, `${module} 2000,0 y0`, `${grip} 2000,600 y0`].toSorted(),
+    undonePins: 0,
+  });
+}, 120_000);
+
+it.each(["lands", "fails"] as const)(
+  "a moved group keeps finding pins while the bundle's connector reads are held (%s), and the drop adds the pins only when those reads load",
+  async (outcome) => {
+    const holder: { held: HeldConnectors | null } = { held: null };
+    const { editor, backend, frame } = await startPinEditor((loader) => {
+      holder.held = new HeldConnectors(loader, []);
+      return holder.held;
+    });
+    const connectors = holder.held;
+    if (!connectors) throw new Error("the editor didn't take the held connector loader");
+    const { module, grip } = await groupBesideHoleModule(editor, backend);
+    connectors.hold();
+    const depth = editor.snapshot().history.undoDepth;
+    backend.aim(2000, 600);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(660, 600);
+    editor.selectDragMove(0, 0);
+    const whileHeld = await vi.waitFor(
+      async () => {
+        await frame();
+        const shown = shownHint(editor.snapshot()).detail ?? "";
+        expect(shown).toContain(`Finding pins to join ${PIN_HOLE_MODULE}`);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    if (outcome === "lands") connectors.release();
+    else connectors.fail("the bundle's connectors didn't load");
+    const settled = await vi.waitFor(
+      async () => {
+        await frame();
+        const shown = shownHint(editor.snapshot()).detail ?? "";
+        expect(shown).not.toContain("Finding pins");
+        expect(shown).toContain(`pin-hole-module.ldr`);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    editor.selectDragEnd(0, 0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(editor.snapshot().gesture).toBeNull();
+        expect(editor.snapshot().history.undoDepth).toBe(depth + 1);
+      },
+      { timeout: 30_000 },
+    );
+    const dropped = posesOf(editor);
+
+    expect({
+      whileHeld: /Adds \d+ × /u.test(whileHeld),
+      settled: /Adds 6 × /u.test(settled),
+      pins: pinsIn(dropped, module, grip),
+      grip: dropped.includes(`${grip} 640,600 y0`),
+    }).toEqual({
+      whileHeld: false,
+      settled: outcome === "lands",
+      pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
+      grip: true,
+    });
+  },
+  120_000,
+);
+
+async function pasteWithUnreadGrip(outcome: "lands" | "fails" | "throws") {
+  const holder: { held: HeldConnectors | null; imports: HeldConnectors | null } = {
+    held: null,
+    imports: null,
+  };
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const open = new ModelSubsetLoader(bound.get(PART_BUNDLE_LOADER), []);
+      holder.held = new HeldConnectors(bound.get(PART_BUNDLE_LOADER), []);
+      holder.imports = new HeldConnectors(open, []);
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(holder.held);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(holder.imports, servedConnectors(holder.imports)),
+        );
+      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+    },
+  );
+  const held = holder.held;
+  const imports = holder.imports;
+  if (!held || !imports) throw new Error("the editor has no bundle loader");
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT.replaceAll("3701.dat", "3702.dat")),
+  );
+  const layout = [
+    "0 FILE my-layout.ldr",
+    "0 A user's layout",
+    "0 Author: Brick Railroad tests",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 set-module.ldr",
+    "1 16 0 0 600 1 0 0 0 1 0 0 0 1 set-grip.ldr",
+    "0 FILE set-grip.ldr",
+    "1 2 0 0 -600 1 0 0 0 1 0 0 0 1 3811.dat",
+    "1 0 310 -24 -840 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 310 -24 -360 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 -310 -24 -840 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "1 0 -310 -24 -360 0 0 1 0 1 0 -1 0 0 3701.dat",
+    "0 FILE set-module.ldr",
+    "1 4 0 -24 600 1 0 0 0 1 0 0 0 1 3001.dat",
+    "",
+  ].join("\n");
+  const set = await importUserFile(
+    editor,
+    "my-module-and-grip.ldr",
+    new TextEncoder().encode(
+      layout
+        .replace("0 FILE my-layout.ldr", "0 FILE my-module-and-grip.ldr")
+        .replace("1 4 0 -24 0", "1 4 0 0 0")
+        .replaceAll("3701.dat", "3702.dat"),
+    ),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  editor.chooseItem(null);
+  if (outcome !== "lands") imports.unlist("ldraw:3701");
+  const parts = await container.get(MODEL_IMPORTER).layoutParts("my-layout.ldr", layout);
+  const modulePart = parts.find((part) => part.name === "set-module.ldr");
+  const gripPart = parts.find((part) => part.name === "set-grip.ldr");
+  if (!modulePart || !gripPart) throw new Error("the layout has no module and grip");
+  await importUserFile(editor, modulePart.name, new TextEncoder().encode(modulePart.text));
+  editor.chooseItem(null);
+  held.hold();
+  await editor.pickSetPiece(set, "set-grip.ldr");
+  editor.chooseItem(null);
+  const gripBytes = new TextEncoder().encode(gripPart.text);
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const adopting = editor.addImportedModel(
+    {
+      sha256: await contentSha256(gripBytes),
+      name: gripPart.name,
+      bytes: gripBytes,
+      number: 1,
+    },
+    "quiet",
+  );
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const tables = container.get(CONNECTOR_TABLES);
+  const grip = await vi.waitFor(
+    async () => {
+      await frame();
+      const found = catalog
+        .placeables()
+        .find((placeable) => placeable?.label.startsWith("set-grip.ldr"));
+      if (!found) throw new Error("the layout's grip is not in the library");
+      return found;
+    },
+    { timeout: 30_000 },
+  );
+  await editor.importLayoutFile({
+    name: "my-layout.ldr",
+    bytes: new TextEncoder().encode(layout),
+  });
+  return {
+    editor,
+    backend,
+    frame,
+    container,
+    held,
+    imports,
+    module,
+    catalog,
+    tables,
+    grip,
+    adopting,
+  };
+}
+
+it.each(["lands", "fails"] as const)(
+  "a group whose member's connectors are unread at drag start keeps finding pins (%s), and the drop adds the pins only when those reads load",
+  async (outcome) => {
+    const { editor, backend, frame, held, module, catalog, tables, grip, adopting } =
+      await pasteWithUnreadGrip(outcome);
+    expect(tables.loaded(grip)).toBeNull();
+    expect(editor.snapshot().gesture?.kind).toBe("paste");
+    const depth = editor.snapshot().history.undoDepth;
+    const aim = async () => {
+      backend.aim(660, -140);
+      editor.pointerMove(0, 0);
+      await frame();
+      return shownHint(editor.snapshot()).detail ?? "";
+    };
+    const whileHeld = await vi.waitFor(
+      async () => {
+        const shown = await aim();
+        expect(shown).toContain(`Finding pins to join ${PIN_HOLE_MODULE}`);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    expect(tables.loaded(grip)).toBeNull();
+    if (outcome === "lands") held.release();
+    else held.refuse("ldraw:3701", "the bundle's connectors didn't load");
+    await adopting;
+    const settled = await vi.waitFor(
+      async () => {
+        const shown = await aim();
+        expect(outcome === "fails" || tables.loaded(grip) !== null).toBe(true);
+        expect(shown).not.toContain("Finding pins");
+        expect(outcome === "fails" || shown.includes(PIN_HOLE_MODULE)).toBe(true);
+        return shown;
+      },
+      { timeout: 30_000 },
+    );
+    const catalogNotice = editor.snapshot().catalogError;
+    backend.aim(660, -140);
+    editor.click(0, 0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(editor.snapshot().gesture === null).toBe(outcome === "lands");
+        expect(editor.snapshot().history.undoDepth).toBe(depth + (outcome === "lands" ? 1 : 0));
+      },
+      { timeout: 30_000 },
+    );
+    const dropped = posesOf(editor);
+    const layoutModule = catalog
+      .placeables()
+      .find((placeable) => placeable?.label.startsWith("set-module.ldr"));
+    expect({
+      whileHeld: /Adds \d+ × /u.test(whileHeld),
+      settled: /Adds 6 × /u.test(settled),
+      pins: dropped.filter(
+        (line) =>
+          !line.startsWith(module) &&
+          !line.startsWith(grip.id) &&
+          !line.startsWith(`${layoutModule?.id} `),
+      ).length,
+      grip: dropped.some((line) => line.startsWith(`${grip.id} `)),
+      catalogNotice,
+    }).toEqual({
+      whileHeld: false,
+      settled: outcome === "lands",
+      pins: outcome === "lands" ? PIN_COLUMNS.length : 0,
+      grip: outcome === "lands",
+      catalogNotice: outcome === "lands" ? null : "the bundle's connectors didn't load",
+    });
+  },
+  120_000,
+);
+
+it("a held group whose member's connector reads throw in both the import and the bundle is refused with the one catalog notice that reports it, and aiming it throws nothing", async () => {
+  const rejections: string[] = [];
+  const caught = (reason: unknown) => rejections.push(String(reason));
+  process.on("unhandledRejection", caught);
+  try {
+    const { editor, backend, frame, container, held, imports, adopting } =
+      await pasteWithUnreadGrip("throws");
+    const notices = container.get(NOTICES);
+    const failure = "the bundle's connectors didn't load";
+    imports.fail(failure);
+    held.fail(failure);
+    await adopting.catch(() => undefined);
+    for (let step = 0; step < 4; step++) {
+      backend.aim(660 - step * STUD_LDU, -140);
+      editor.pointerMove(0, 0);
+      await frame();
+    }
+    const gesture = editor.snapshot().gesture;
+    expect({
+      rejections,
+      refusal: gesture?.kind === "paste" ? gesture.refusal : null,
+      catalogError: editor.snapshot().catalogError,
+      notices: notices.notices().filter((notice) => notice.text === failure).length,
+    }).toEqual({ rejections: [], refusal: failure, catalogError: failure, notices: 1 });
+  } finally {
+    process.off("unhandledRejection", caught);
+  }
+}, 120_000);
 
 it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
@@ -23152,6 +23613,117 @@ it("counts my MILS straight modules joined at the seam their pins cross, and joi
   });
 }, 120_000);
 
+it("a group of my own models, one of them stopped from replacing the plates under it by my own post, still replaces the plates under the others", async () => {
+  const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+  editor.setPlacementMode("precise");
+  const arm = await importUserFile(
+    editor,
+    "my-arm.ldr",
+    moduleFile("my-arm.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+      "1 4 330 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    ]),
+  );
+  const block = await importUserFile(
+    editor,
+    "my-block.ldr",
+    moduleFile("my-block.ldr", [
+      "1 1 -20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const post = await importUserFile(
+    editor,
+    "my-post.ldr",
+    moduleFile("my-post.ldr", [
+      "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 14 0 -8 0 1 0 0 0 1 0 0 0 1 3020.dat",
+    ]),
+  );
+  await place(post, 340, 0);
+  await place(arm, 3000, 0);
+  await place(block, 3400, 0);
+  await place(module, 3000, 340);
+  await place(module, 3000, -340);
+  const before = posesOf(editor);
+  selectAt(editor, backend, 3000, 0);
+  for (const [x, z] of [
+    [3400, 0],
+    [3000, 340],
+    [3000, -340],
+  ] as const) {
+    backend.aim(x, z);
+    editor.toggleSelected(0, 0);
+  }
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(3000, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+  const after = posesOf(editor);
+  editor.undo(0);
+
+  expect({ selected, held, after, undone: posesOf(editor) }).toEqual({
+    selected: 4,
+    held: { refusal: null, lifts: 5 },
+    after: [
+      `${module} 0,-340 y0`,
+      `${module} 0,340 y0`,
+      `${arm} 0,0 y0`,
+      `${block} 400,0 y0`,
+    ].toSorted(),
+    undone: before,
+  });
+}, 120_000);
+
+it("a group of my own modules held over plates on a locked layer is refused naming the locked plate after its overlap", async () => {
+  const { editor, backend, frame, module, place, container } = await myModuleOverFourPlates();
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Locked", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  layers.setActiveLayer(created.value);
+  await place(BASEPLATE, -1280, 0);
+  await place(BASEPLATE, -1920, 0);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  await place(module, MODULE_AWAY_X, 0);
+  await place(module, MODULE_AWAY_X - 640, 0);
+  layers.setLocked(created.value, true);
+  const before = posesOf(editor);
+  selectAt(editor, backend, MODULE_AWAY_X, 0);
+  backend.aim(MODULE_AWAY_X - 640, 0);
+  editor.toggleSelected(0, 0);
+  const selected = editor.snapshot().selection?.members.length;
+  backend.aim(MODULE_AWAY_X, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(-1280, 0);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held =
+    gesture?.kind === "move"
+      ? { refusal: gesture.refusal, lifts: gesture.placement?.lifts.length ?? null }
+      : null;
+  editor.selectDragEnd(0, 0, 0);
+
+  expect({ selected, held, after: posesOf(editor) }).toEqual({
+    selected: 2,
+    held: {
+      refusal:
+        'my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -96, 0 · 3811 Baseplate 32 × 32, Green is on locked layer "Locked", so it can\'t be replaced',
+      lifts: 0,
+    },
+    after: before,
+  });
+}, 120_000);
+
 it("my own module won't lift plates on a locked layer and is refused naming the plate, is refused on a locked active layer, and once both are unlocked lifts the plates onto the active layer as one undo step, laying the plates around it on the lifted plates' layer", async () => {
   const { editor, module, place, hintAtCentre, container } = await myModuleOverFourPlates();
   const layers = container.get(LAYER_SERVICE);
@@ -23182,11 +23754,15 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
     placed,
     undone: itemsOnLayers(editor),
   }).toEqual({
-    lockedPlatesHint: expect.stringContaining(PLATE_HIT),
+    lockedPlatesHint: expect.stringContaining(
+      '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+    ),
     lockedPlates: {
       placements: 4,
       refusedClicks: 1,
-      reason: expect.stringContaining(PLATE_HIT),
+      reason: expect.stringContaining(
+        '3811 Baseplate 32 × 32, Green is on locked layer "Parts", so it can\'t be replaced',
+      ),
     },
     lockedActiveHint: expect.stringContaining(
       'Layer "Modules" is locked, so nothing can be added to it',
@@ -42084,7 +42660,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     expect(shown).toEqual([expected, expected, expected]);
   }, 180_000);
 
-  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the lower one, with its real part title and the same cell", async () => {
+  it("names the same model in a precise overlap refusal whether the world was built or reopened: of a 1x1 brick and the 1x1 brick on it under a held tower's first cell, the upper one, which stops the tower from replacing the lower one, with its real part title and the same cell", async () => {
     const repository = new MemoryRepository();
     const bricks = ["my-first-brick.ldr", "my-second-brick.ldr"]
       .map((name) => ({ name, bytes: userRoadFile(name, ONE_BY_ONE_BRICK) }))
@@ -42134,7 +42710,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `Overlaps ${lower.name.replace(/\.ldr$/u, "")}`,
+      refusal: `Overlaps ${upper.name.replace(/\.ldr$/u, "")}`,
       part: "Brick 1 x 1",
       cell: [30, 30],
     };
@@ -47432,7 +48008,10 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: await heldBesideThePinnedBrick(brickHangs),
   }).toEqual({
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
-    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+    brickHangs: {
+      lifts: [],
+      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+    },
   });
 }, 180_000);
 
