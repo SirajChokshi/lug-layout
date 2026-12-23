@@ -38,7 +38,7 @@ impl FromNode for Color {
 
 impl FromNode for Font {
     fn from_node(node: &Node<'_>, format: Format) -> Result<Font, BlueBrickError> {
-        let style = if format.has_font_style() {
+        let style = if format.version() >= 6 {
             let style = node.required("Style")?;
             font_style(style.text())
                 .ok_or_else(|| style.malformed(format!("{:?} isn't a font style", style.text())))?

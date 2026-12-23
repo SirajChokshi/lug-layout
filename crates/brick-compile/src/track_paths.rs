@@ -80,16 +80,6 @@ pub fn wrap_angle(angle: f64) -> f64 {
     atan2(sin(angle), cos(angle))
 }
 
-fn js_sign(value: f64) -> f64 {
-    if value > 0.0 {
-        1.0
-    } else if value < 0.0 {
-        -1.0
-    } else {
-        value
-    }
-}
-
 pub fn segment_length(segment: &Segment) -> f64 {
     match *segment {
         Segment::Straight { length_ldu } => length_ldu,
@@ -111,7 +101,11 @@ fn advance(pose: RoutePose, segment: &Segment, distance: f64) -> RoutePose {
             radius_ldu,
             sweep_radians,
         } => {
-            let curvature = js_sign(sweep_radians) / radius_ldu;
+            let curvature = if sweep_radians == 0.0 {
+                0.0
+            } else {
+                sweep_radians.signum()
+            } / radius_ldu;
             let heading = pose.heading + curvature * distance;
             RoutePose {
                 x: pose.x + (sin(heading) - sin(pose.heading)) / curvature,
@@ -143,6 +137,14 @@ pub fn sample_path(start: RoutePose, segments: &[Segment], step: f64) -> Vec<Rou
     }
     samples.push(pose);
     samples
+}
+
+fn worse(coverage: &[ExactRational; 2]) -> ExactRational {
+    if coverage[0].compare(&coverage[1]) != Ordering::Greater {
+        coverage[0].clone()
+    } else {
+        coverage[1].clone()
+    }
 }
 
 fn arc(radius: f64, sweep: f64) -> Segment {
@@ -256,14 +258,6 @@ fn rail_coverage(
     covered.map(|hits| ExactRational::ratio(hits, count).expect("a path has samples"))
 }
 
-fn worse(coverage: &[ExactRational; 2]) -> ExactRational {
-    if coverage[0].compare(&coverage[1]) != Ordering::Greater {
-        coverage[0].clone()
-    } else {
-        coverage[1].clone()
-    }
-}
-
 pub fn fit_route_path(
     heads: &RailHeads,
     to_part: &dyn Fn(FloatPoint) -> FloatPoint,
@@ -313,14 +307,29 @@ pub fn fit_route_path(
         .collect();
     scored.sort_by(|p, q| worse(&q.1).compare(&worse(&p.1)));
     let minimum = ExactRational::ratio(4, 5).expect("five is not zero");
-    let acceptable = scored
-        .first()
-        .is_some_and(|(_, coverage)| worse(coverage).compare(&minimum) != Ordering::Less);
+    let acceptable = scored.first().is_some_and(|(_, coverage)| {
+        if coverage[0].compare(&coverage[1]) != Ordering::Greater {
+            coverage[0].clone()
+        } else {
+            coverage[1].clone()
+        }
+        .compare(&minimum)
+            != Ordering::Less
+    });
     if !acceptable {
         return Err(NoPath {
             scored: scored
                 .iter()
-                .map(|(candidate, coverage)| (candidate.family, worse(coverage)))
+                .map(|(candidate, coverage)| {
+                    (
+                        candidate.family,
+                        if coverage[0].compare(&coverage[1]) != Ordering::Greater {
+                            coverage[0].clone()
+                        } else {
+                            coverage[1].clone()
+                        },
+                    )
+                })
                 .collect(),
         });
     }

@@ -1583,7 +1583,6 @@ async function bundleCommand(): Promise<void> {
     {
       pin: await readOmrLibrary(),
       palette: palette.models,
-      errata: (await readOmrErrata(omrErrataPath)).errata,
       ...(await readSetCatalog(catalog, catalogRoot)),
     },
     catalogSources(catalog, ["sets"]),

@@ -31,11 +31,9 @@ use brick_solid::coaxial::{
     across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, Piece,
     RollingSurface, Spindle,
 };
+use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     corners, enclose, identified_pose, inverse, triangle_bounds, world_bounds,
-};
-use brick_solid::surface::{
-    component, enclosing, lies_within, plan_overlap_area, shared_box, stands_on, take_resting, UP,
 };
 
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -414,36 +412,6 @@ impl From<FlattenError> for VehicleError {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum GeometryError {
-    Flatten(FlattenError),
-    Malformed { findings: Vec<MalformedGeometry> },
-}
-
-impl From<FlattenError> for GeometryError {
-    fn from(error: FlattenError) -> Self {
-        GeometryError::Flatten(error)
-    }
-}
-
-impl From<GeometryError> for VehicleError {
-    fn from(error: GeometryError) -> Self {
-        match error {
-            GeometryError::Flatten(error) => VehicleError::Flatten(error),
-            GeometryError::Malformed { findings } => VehicleError::Malformed { findings },
-        }
-    }
-}
-
-impl From<GeometryError> for CompileError {
-    fn from(error: GeometryError) -> Self {
-        match error {
-            GeometryError::Flatten(error) => CompileError::Flatten(error),
-            GeometryError::Malformed { findings } => CompileError::Malformed { findings },
-        }
-    }
-}
-
 impl From<CompileError> for VehicleError {
     fn from(error: CompileError) -> Self {
         VehicleError::Compile(error)
@@ -452,7 +420,20 @@ impl From<CompileError> for VehicleError {
 
 type Bounds = [Vec3; 2];
 
-pub use brick_solid::surface::PartSurface;
+pub struct PartSurface<'s> {
+    pub body: &'s PartSolid,
+    pub studs: Vec<(&'s PartSolid, &'s Affine)>,
+}
+
+impl PartSurface<'_> {
+    fn within(&self, matrix: &Affine, within: Bounds) -> bool {
+        self.body.has_surface_within(matrix, within)
+            || self
+                .studs
+                .iter()
+                .any(|(stud, at)| stud.has_surface_within(&matrix.then(at), within))
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownParts {
@@ -696,15 +677,6 @@ pub fn wheelset_rides(
 }
 
 #[derive(Deserialize)]
-struct SurfaceText {
-    axis: usize,
-    at: [i32; 2],
-    from: i32,
-    to: i32,
-    radii: [i32; 2],
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RationalText {
     numerator: String,
@@ -720,13 +692,6 @@ impl RationalText {
             )
         })
     }
-}
-
-fn rational_text(value: &ExactRational) -> Value {
-    json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
 }
 
 #[derive(Deserialize)]
@@ -745,50 +710,33 @@ struct HeadText {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RidesRequest {
-    surfaces: Vec<SurfaceText>,
+    surfaces: Value,
     heads: Vec<HeadText>,
 }
 
-fn read_surfaces(texts: &[SurfaceText]) -> Result<Vec<RollingSurface>, String> {
-    texts
+pub fn surfaces_from_json(value: &Value) -> Result<Vec<RollingSurface>, String> {
+    value
+        .as_array()
+        .ok_or("rolling surfaces: not a list")?
         .iter()
         .map(|surface| {
-            if surface.axis >= LATTICE_AXES {
-                return Err(format!(
-                    "a rolling surface's axis {} isn't 0, 1 or 2",
-                    surface.axis
-                ));
-            }
-            Ok(RollingSurface {
-                axis: surface.axis,
-                at: surface.at,
-                from: surface.from,
-                to: surface.to,
-                radii: surface.radii,
-            })
-        })
-        .collect()
-}
-
-fn read_heads(texts: &[HeadText]) -> Result<Vec<Vec<(ExactRational, ExactRational)>>, String> {
-    texts
-        .iter()
-        .enumerate()
-        .map(|(index, head)| {
-            if head.bands.is_empty() {
-                return Err(format!("head {index} has no bands"));
-            }
-            head.bands
-                .iter()
-                .map(|band| {
-                    RailHeadBand::from_rationals(
-                        &format!("head {index}"),
-                        band.inner.read()?,
-                        band.outer.read()?,
-                    )
-                    .map(|checked| checked.head)
+            let (axis, at, from, to, radii) = serde_json::from_value(json!([
+                surface["axis"],
+                surface["at"],
+                surface["from"],
+                surface["to"],
+                surface["radii"]
+            ]))
+            .map_err(|e| format!("rolling surfaces: {e}"))?;
+            (axis < LATTICE_AXES)
+                .then_some(RollingSurface {
+                    axis,
+                    at,
+                    from,
+                    to,
+                    radii,
                 })
-                .collect()
+                .ok_or_else(|| format!("a rolling surface's axis {axis} isn't 0, 1 or 2"))
         })
         .collect()
 }
@@ -797,13 +745,19 @@ fn rides_reply(
     surfaces: &[RollingSurface],
     heads: &[Vec<(ExactRational, ExactRational)>],
 ) -> Value {
+    let rational = |value: &ExactRational| {
+        json!({
+            "numerator": value.numerator().to_string(),
+            "denominator": value.denominator().to_string(),
+        })
+    };
     let wheelsets: Vec<Value> = wheelset_rides(surfaces, heads)
         .iter()
         .map(|riding| {
             let contacts: Vec<Value> = riding
                 .contacts
                 .iter()
-                .map(|contact| contact.as_ref().map_or(Value::Null, rational_text))
+                .map(|contact| contact.as_ref().map_or(Value::Null, rational))
                 .collect();
             json!({ "wheelset": riding.profile.to_json(), "contacts": contacts })
         })
@@ -811,35 +765,48 @@ fn rides_reply(
     json!({ "wheelsets": wheelsets })
 }
 
-pub fn surfaces_from_json(value: &Value) -> Result<Vec<RollingSurface>, String> {
-    let texts: Vec<SurfaceText> =
-        serde_json::from_value(value.clone()).map_err(|e| format!("rolling surfaces: {e}"))?;
-    read_surfaces(&texts)
-}
-
-fn rides_request(request: Value) -> Result<RidesRequest, String> {
-    serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))
-}
-
 pub fn wheelset_rides_json(request: Value) -> Result<Value, String> {
-    let request = rides_request(request)?;
-    Ok(rides_reply(
-        &read_surfaces(&request.surfaces)?,
-        &read_heads(&request.heads)?,
-    ))
+    rides_on(request, None)
 }
 
 pub fn wheelset_rides_on_rails_json(
     request: Value,
     rails: &[RailHeadBand],
 ) -> Result<Value, String> {
-    let request = rides_request(request)?;
-    if !request.heads.is_empty() {
+    rides_on(request, Some(rails))
+}
+
+fn rides_on(request: Value, rails: Option<&[RailHeadBand]>) -> Result<Value, String> {
+    let request: RidesRequest =
+        serde_json::from_value(request).map_err(|e| format!("a rides request: {e}"))?;
+    let heads = if rails.is_none() {
+        request
+            .heads
+            .iter()
+            .enumerate()
+            .map(|(index, head)| {
+                if head.bands.is_empty() {
+                    return Err(format!("head {index} has no bands"));
+                }
+                head.bands
+                    .iter()
+                    .map(|band| {
+                        RailHeadBand::from_rationals(
+                            &format!("head {index}"),
+                            band.inner.read()?,
+                            band.outer.read()?,
+                        )
+                        .map(|checked| checked.head)
+                    })
+                    .collect()
+            })
+            .collect::<Result<Vec<Vec<_>>, String>>()?
+    } else if let Some(rails) = rails.filter(|_| request.heads.is_empty()) {
+        rails.iter().map(|rail| vec![rail.head.clone()]).collect()
+    } else {
         return Err("a request ridden on the bake's rails names no heads of its own".into());
-    }
-    let heads: Vec<Vec<(ExactRational, ExactRational)>> =
-        rails.iter().map(|rail| vec![rail.head.clone()]).collect();
-    Ok(rides_reply(&read_surfaces(&request.surfaces)?, &heads))
+    };
+    Ok(rides_reply(&surfaces_from_json(&request.surfaces)?, &heads))
 }
 
 fn sixteenths_to_ldu(contact: &ExactRational) -> f64 {
@@ -863,10 +830,6 @@ fn axle_lines(surfaces: &[RollingSurface], rails: &[RailHeadBand]) -> Vec<AxleLi
             })
         })
         .collect()
-}
-
-fn horizontal(matrix: &Affine, axis: usize) -> bool {
-    rotate(matrix, axis_unit(axis))[1] == 0.0
 }
 
 fn y_up_triangles(triangles: &[Triangle]) -> Vec<Triangle> {
@@ -919,20 +882,20 @@ impl<'a, L: Library> Geometry<'a, L> {
             })
     }
 
-    fn flatten(&self, part: &str, targets: &[String]) -> Result<Flattened, GeometryError> {
+    fn flatten(&self, part: &str, targets: &[String]) -> Result<Flattened, VehicleError> {
         let path = self.path(part)?;
         let mut flattener = Flattener::new(self.library, Lod::Standard, targets);
         let flattened = flattener.flatten(&path)?;
         if flattener.malformed().is_empty() {
             Ok(flattened)
         } else {
-            Err(GeometryError::Malformed {
+            Err(VehicleError::Malformed {
                 findings: flattener.malformed().to_vec(),
             })
         }
     }
 
-    fn triangles(&mut self, part: &str) -> Result<&[Triangle], GeometryError> {
+    fn triangles(&mut self, part: &str) -> Result<&[Triangle], VehicleError> {
         if !self.triangles.contains_key(part) {
             let flattened = self.flatten(part, &[])?;
             self.triangles.insert(part.to_string(), flattened.triangles);
@@ -953,7 +916,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         assembled_pieces(&matrices, assembly, |i| self.pieces(&instances[i].part))
     }
 
-    fn bounds(&mut self, part: &str) -> Result<Bounds, GeometryError> {
+    fn bounds(&mut self, part: &str) -> Result<Bounds, VehicleError> {
         if let Some(bounds) = self.bounds.get(part) {
             return Ok(*bounds);
         }
@@ -962,7 +925,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         Ok(bounds)
     }
 
-    fn obsolete_sources(&self, part: &str) -> Result<Vec<String>, GeometryError> {
+    fn obsolete_sources(&self, part: &str) -> Result<Vec<String>, VehicleError> {
         Ok(self
             .flatten(part, &[])?
             .files
@@ -991,7 +954,8 @@ impl<'a, L: Library> Geometry<'a, L> {
             return false;
         };
         (0..3).any(|axis| {
-            horizontal(&placed.matrix, axis) && bounds[1][axis] - bounds[0][axis] > 2.0 * narrowest
+            rotate(&placed.matrix, axis_unit(axis))[UP] == 0.0
+                && bounds[1][axis] - bounds[0][axis] > 2.0 * narrowest
         })
     }
 
@@ -1027,7 +991,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         };
         Ok(lines
             .iter()
-            .filter(|line| horizontal(&placed.matrix, line.axis))
+            .filter(|line| rotate(&placed.matrix, axis_unit(line.axis))[UP] == 0.0)
             .copied()
             .collect())
     }
@@ -1069,7 +1033,7 @@ impl<'a, L: Library> Geometry<'a, L> {
     }
 }
 
-pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], GeometryError> {
+pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], VehicleError> {
     let gear = RunningGear {
         rails: &[],
         stud_primitives: &[],
@@ -1090,6 +1054,104 @@ fn plan_axes(matrix: &Affine) -> Option<[Vec3; 2]> {
 
 fn heading_bounds(heading: [Vec3; 2], matrix: &Affine, local: Bounds) -> Bounds {
     enclose(corners(matrix, local).map(|p| [dot(p, heading[0]), p[UP], dot(p, heading[1])]))
+}
+
+const PLAN_AXES: [usize; 2] = [0, 2];
+const UP: usize = 1;
+
+fn overlap_along(a: &Bounds, b: &Bounds, axis: usize) -> f64 {
+    a[1][axis].min(b[1][axis]) - a[0][axis].max(b[0][axis])
+}
+
+fn rests_on(part: &Bounds, under: &Bounds) -> bool {
+    part[0][UP] == under[1][UP]
+        && PLAN_AXES
+            .iter()
+            .all(|&axis| overlap_along(part, under, axis) > 0.0)
+}
+
+fn take_resting(vehicles: &mut [Vec<usize>], loose: &mut Vec<Vec<usize>>, bounds: &[Bounds]) {
+    loop {
+        let before = loose.len();
+        loose.retain(|group| {
+            let carrier = vehicles
+                .iter()
+                .enumerate()
+                .filter(|(_, members)| {
+                    group
+                        .iter()
+                        .any(|&part| members.iter().any(|&m| rests_on(&bounds[part], &bounds[m])))
+                })
+                .map(|(v, members)| {
+                    let area =
+                        plan_overlap_area(&enclosing(group, bounds), &enclosing(members, bounds));
+                    (v, area)
+                })
+                .reduce(|best, next| if next.1 > best.1 { next } else { best });
+            match carrier {
+                Some((v, _)) => {
+                    vehicles[v].extend(group);
+                    false
+                }
+                None => true,
+            }
+        });
+        if loose.len() == before {
+            return;
+        }
+    }
+}
+
+fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
+    (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
+}
+
+fn plan_overlap_area(a: &Bounds, b: &Bounds) -> f64 {
+    PLAN_AXES
+        .iter()
+        .map(|&axis| overlap_along(a, b, axis).max(0.0))
+        .product()
+}
+
+fn shared_box(a: &Bounds, b: &Bounds) -> Bounds {
+    [
+        [0, 1, 2].map(|axis| a[0][axis].max(b[0][axis])),
+        [0, 1, 2].map(|axis| a[1][axis].min(b[1][axis])),
+    ]
+}
+
+fn component(
+    seed: usize,
+    neighbours: &[Vec<usize>],
+    admit: impl Fn(usize) -> bool,
+    seen: &mut [bool],
+) -> Vec<usize> {
+    let mut members = vec![seed];
+    let mut queue = VecDeque::from([seed]);
+    seen[seed] = true;
+    while let Some(current) = queue.pop_front() {
+        for &next in &neighbours[current] {
+            if !seen[next] && admit(next) {
+                seen[next] = true;
+                members.push(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    members.sort_unstable();
+    members
+}
+
+fn enclosing(members: &[usize], bounds: &[Bounds]) -> Bounds {
+    members.iter().fold(
+        [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+        |[min, max], &i| {
+            [
+                [0, 1, 2].map(|axis| min[axis].min(bounds[i][0][axis])),
+                [0, 1, 2].map(|axis| max[axis].max(bounds[i][1][axis])),
+            ]
+        },
+    )
 }
 
 struct PartBoxes<'a> {
@@ -1359,7 +1421,6 @@ fn measure_axle<L: Library>(
 struct PlacedFace<'f> {
     face: &'f PartFace,
     direction: Option<u8>,
-    shape: Option<SnapShape>,
 }
 
 impl PlacedFace<'_> {
@@ -1375,7 +1436,6 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
             face,
             direction: direction_unit(face.direction)
                 .and_then(|unit| lattice_direction(rotate(&placed.matrix, unit))),
-            shape: face.shape(),
         })
         .collect()
 }
@@ -1782,31 +1842,23 @@ fn plate_top<L: Library>(
         .fold(f64::NEG_INFINITY, f64::max))
 }
 
-fn points_level(placed: &ModelInstance, face: &PartFace) -> bool {
-    direction_unit(face.direction).is_some_and(|unit| rotate(&placed.matrix, unit)[UP] == 0.0)
-}
-
 fn coupling_slots<'a>(placed: &'a ModelInstance, faces: &'a [PlacedFace<'a>]) -> Vec<&'a PartFace> {
     faces
         .iter()
         .filter(move |male| {
             male.face.gender == Gender::Male
                 && male.face.touches_only()
-                && points_level(placed, male.face)
+                && direction_unit(male.face.direction).is_some_and(|unit| rotate(&placed.matrix, unit)[UP] == 0.0)
                 && faces.iter().any(|female| {
                     female.face.gender == Gender::Female
                         && female.face.touches_only()
                         && female.face.origin == male.face.origin
                         && female.face.direction == male.face.direction
-                        && matches!((&male.shape, &female.shape), (Some(m), Some(f)) if Mate::new(m, f).offsets().contains(SEATED_SIXTEENTHS))
+                        && matches!((male.face.shape(), female.face.shape()), (Some(m), Some(f)) if Mate::new(&m, &f).offsets().contains(SEATED_SIXTEENTHS))
                 })
         })
         .map(|male| male.face)
         .collect()
-}
-
-fn couples(placed: &ModelInstance, faces: &[PlacedFace]) -> bool {
-    !coupling_slots(placed, faces).is_empty()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1842,20 +1894,12 @@ struct GuidePoint {
     at: Vec3,
 }
 
-fn plan_apart(a: Vec3, b: Vec3) -> f64 {
-    planar_length(a[0] - b[0], a[2] - b[2])
-}
-
-fn ahead_of(a: Vec3, b: Vec3) -> bool {
-    (a[0], a[2]) >= (b[0], b[2])
-}
-
 fn distinct_points(points: &[GuidePoint]) -> usize {
     let mut distinct: Vec<Vec3> = Vec::new();
     for point in points {
         if distinct
             .iter()
-            .all(|&seen| plan_apart(seen, point.at) > 0.0)
+            .all(|&seen| planar_length(seen[0] - point.at[0], seen[2] - point.at[2]) > 0.0)
         {
             distinct.push(point.at);
         }
@@ -1961,18 +2005,12 @@ struct Running {
     vehicles: Vec<Vec<usize>>,
 }
 
-#[derive(Clone, Copy)]
-enum StandingGroups<'s> {
-    SplitBySurfaces(&'s [&'s PartSurface<'s>]),
-    ListMembers,
-}
-
 fn rolls(members: &[usize], surfaces: &[Option<f64>], bounds: &[Bounds]) -> Option<bool> {
     let lowest = members
         .iter()
         .filter_map(|&i| surfaces[i])
         .reduce(f64::min)?;
-    Some(!members.iter().any(|&i| stands_on(Some(lowest), &bounds[i])))
+    Some(!members.iter().any(|&i| bounds[i][1][UP] <= lowest))
 }
 
 fn touching_groups(
@@ -2011,10 +2049,11 @@ fn coupler_instances(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<
         .iter()
         .enumerate()
         .filter(|&(i, placed)| {
-            couples(
+            !coupling_slots(
                 placed,
                 &placed_faces(placed, faces.get(i).copied().unwrap_or_default()),
             )
+            .is_empty()
         })
         .map(|(i, _)| i)
         .collect()
@@ -2024,7 +2063,7 @@ fn running<L: Library>(
     geometry: &mut Geometry<L>,
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
-    standing_groups: StandingGroups,
+    parts: &[&PartSurface],
 ) -> Result<Running, VehicleError> {
     let mut local_bounds = Vec::with_capacity(instances.len());
     let mut bounds = Vec::with_capacity(instances.len());
@@ -2081,10 +2120,10 @@ fn running<L: Library>(
             continue;
         }
         let members = component(seed, &neighbours, |_| true, &mut seen);
-        match (rolls(&members, &surfaces, &bounds), standing_groups) {
-            (None, _) | (Some(false), StandingGroups::ListMembers) => loose.push(members),
-            (Some(true), _) => vehicles.push(members),
-            (Some(false), StandingGroups::SplitBySurfaces(parts)) => {
+        match rolls(&members, &surfaces, &bounds) {
+            None => loose.push(members),
+            Some(true) => vehicles.push(members),
+            Some(false) => {
                 for group in joined_assemblies(
                     touching_groups(parts, instances, &bounds, &neighbours, &members),
                     &assemblies,
@@ -2131,7 +2170,7 @@ fn assemble<L: Library>(
             read => read?,
         };
         if let Some(found) = spindle(i, &surfaces) {
-            if horizontal(&placed.matrix, found.axis) {
+            if rotate(&placed.matrix, axis_unit(found.axis))[UP] == 0.0 {
                 held.push((found, surfaces));
             }
         }
@@ -2195,13 +2234,18 @@ pub fn measured_members<L: Library>(
     known: KnownParts,
 ) -> Result<Vec<usize>, VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let running = running(&mut geometry, instances, faces, StandingGroups::ListMembers)?;
+    let mut lines = Vec::with_capacity(instances.len());
+    for placed in instances {
+        let local = geometry.bounds(&placed.part)?;
+        lines.push(geometry.axle_lines(placed, &local)?);
+    }
+    assemble(&mut geometry, instances, &mut lines)?;
     let mut measured: Vec<usize> = (0..instances.len())
         .filter(|&i| {
             let own = placed_faces(&instances[i], faces.get(i).copied().unwrap_or_default());
-            !running.lines[i].is_empty()
+            !lines[i].is_empty()
                 || pivot_of(&instances[i], &own).is_some()
-                || couples(&instances[i], &own)
+                || !coupling_slots(&instances[i], &own).is_empty()
         })
         .collect();
     measured.sort_unstable();
@@ -2218,12 +2262,7 @@ pub fn detect_vehicles<L: Library>(
     known: KnownParts,
 ) -> Result<(Vec<Vehicle>, Option<String>), VehicleError> {
     let mut geometry = Geometry::new(library, gear, known);
-    let running = running(
-        &mut geometry,
-        instances,
-        faces,
-        StandingGroups::SplitBySurfaces(surfaces),
-    )?;
+    let running = running(&mut geometry, instances, faces, surfaces)?;
     let mut vehicles = Vec::with_capacity(running.vehicles.len());
     let mut issues: Vec<String> = Vec::new();
     let mut refused: Option<VehicleError> = None;
@@ -2246,7 +2285,13 @@ pub fn detect_vehicles<L: Library>(
                 for &i in members {
                     carried[i] = true;
                 }
-                let reason = explained(reason, instances, faces, &running, members);
+                let reason =
+                    near_miss(instances, faces, &running, members).map_or(reason.clone(), |miss| {
+                        VehicleError::Misjoined {
+                            reason: Box::new(reason),
+                            miss,
+                        }
+                    });
                 issues.push(format!("a car in it won't run on the rails: {reason}"));
                 refused.get_or_insert(reason);
             }
@@ -2289,41 +2334,50 @@ fn lost_parts(
             group
                 .iter()
                 .all(|&i| {
-                    !couples(&instances[i], &placed_faces(&instances[i], face(i)))
+                    coupling_slots(&instances[i], &placed_faces(&instances[i], face(i))).is_empty()
                         && running.lines[i].is_empty()
                 })
                 .then_some(group)
         })
         .collect();
-    let placed: Vec<_> = instances
-        .iter()
-        .enumerate()
-        .map(|(i, instance)| (surfaces[i], &instance.matrix, &bounds[i]))
-        .collect();
-    brick_solid::surface::attach_held(
-        &placed,
-        UP,
-        vehicles,
-        &mut loose,
-        carried,
-        |vehicle| {
-            let members: Vec<usize> = vehicle
-                .body
-                .iter()
-                .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
-                .copied()
-                .collect();
-            let rails = members
-                .iter()
-                .filter_map(|&m| running_surface(&instances[m], &running.lines[m]))
-                .reduce(f64::min);
-            (members, rails)
-        },
-        |vehicle, group| {
+    loop {
+        let before = loose.len();
+        loose.retain(|group| {
+            let carrier = vehicles.iter_mut().find(|vehicle| {
+                let members = || {
+                    vehicle
+                        .body
+                        .iter()
+                        .chain(vehicle.bogies.iter().flat_map(|bogie| &bogie.instances))
+                        .copied()
+                };
+                let rails = members()
+                    .filter_map(|m| running_surface(&instances[m], &running.lines[m]))
+                    .reduce(f64::min);
+                group
+                    .iter()
+                    .all(|&part| rails.is_none_or(|rails| bounds[part][0][UP] > rails))
+                    && group.iter().any(|&part| {
+                        members().any(|m| {
+                            let within = shared_box(&bounds[part], &bounds[m]);
+                            (0..3).all(|axis| within[0][axis] <= within[1][axis])
+                                && surfaces[part].within(&instances[part].matrix, within)
+                                && surfaces[m].within(&instances[m].matrix, within)
+                        })
+                    })
+            });
+            let Some(vehicle) = carrier else {
+                return true;
+            };
             vehicle.body.extend(group);
             vehicle.body.sort_unstable();
-        },
-    );
+            group.iter().for_each(|&part| carried[part] = true);
+            false
+        });
+        if loose.len() == before {
+            break;
+        }
+    }
     let mut issues = Vec::new();
     let mut seen = carried.to_vec();
     for seed in 0..instances.len() {
@@ -2332,7 +2386,7 @@ fn lost_parts(
         }
         let group = component(seed, &neighbours, |_| true, &mut seen);
         let group_box = enclosing(&group, bounds);
-        let beside = running.vehicles.iter().any(|members| {
+        if !running.vehicles.iter().any(|members| {
             let car = enclosing(members, bounds);
             let rails = members
                 .iter()
@@ -2341,20 +2395,22 @@ fn lost_parts(
             (0..3).all(|axis| {
                 group_box[0][axis] <= car[1][axis] && car[0][axis] <= group_box[1][axis]
             }) && rails.is_none_or(|rails| group_box[0][UP] > rails)
-        });
-        if !beside {
+        }) {
             continue;
         }
         let couplers: Vec<usize> = group
             .iter()
             .copied()
-            .filter(|&i| couples(&instances[i], &placed_faces(&instances[i], face(i))))
+            .filter(|&i| {
+                !coupling_slots(&instances[i], &placed_faces(&instances[i], face(i))).is_empty()
+            })
             .collect();
-        let own_assembly = group.iter().any(|&i| {
-            (0..instances.len())
-                .any(|m| carried[m] && instances[m].submodel == instances[i].submodel)
-        });
-        if couplers.is_empty() && own_assembly {
+        if couplers.is_empty()
+            && group.iter().any(|&i| {
+                (0..instances.len())
+                    .any(|m| carried[m] && instances[m].submodel == instances[i].submodel)
+            })
+        {
             let mut names: Vec<&str> = group.iter().map(|&i| instances[i].part.as_str()).collect();
             names.sort_unstable();
             names.dedup();
@@ -2398,25 +2454,6 @@ fn refuses_running_gear(reason: &VehicleError) -> bool {
             | VehicleError::OffTheRails(_)
             | VehicleError::RunningGearCannotCarry { .. }
     )
-}
-
-fn explained(
-    reason: VehicleError,
-    instances: &[ModelInstance],
-    faces: &[&[PartFace]],
-    running: &Running,
-    members: &[usize],
-) -> VehicleError {
-    if !refuses_running_gear(&reason) {
-        return reason;
-    }
-    match near_miss(instances, faces, running, members) {
-        Some(miss) => VehicleError::Misjoined {
-            reason: Box::new(reason),
-            miss,
-        },
-        None => reason,
-    }
 }
 
 fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
@@ -3023,11 +3060,14 @@ fn guide_points(
     let mut best: Option<([usize; 2], Fit, f64)> = None;
     for a in 0..points.len() {
         for b in (a + 1)..points.len() {
-            let apart = plan_apart(points[a].at, points[b].at);
+            let apart = planar_length(
+                points[a].at[0] - points[b].at[0],
+                points[a].at[2] - points[b].at[2],
+            );
             if apart == 0.0 || joints.iter().any(|joint| *joint != a && *joint != b) {
                 continue;
             }
-            let pair = if ahead_of(points[a].at, points[b].at) {
+            let pair = if (points[a].at[0], points[a].at[2]) >= (points[b].at[0], points[b].at[2]) {
                 [a, b]
             } else {
                 [b, a]
@@ -3153,7 +3193,7 @@ fn analyse<L: Library>(
     let local = members
         .iter()
         .map(|&i| geometry.bounds(&instances[i].part))
-        .collect::<Result<Vec<Bounds>, GeometryError>>()?;
+        .collect::<Result<Vec<Bounds>, VehicleError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
     let joins = Joins::new(instances, members, &placed);
     let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
@@ -3279,7 +3319,7 @@ fn analyse<L: Library>(
         for &i in &drawn {
             let coupling = placed
                 .get(&i)
-                .is_some_and(|own| couples(&instances[i], own));
+                .is_some_and(|own| !coupling_slots(&instances[i], own).is_empty());
             if !coupling {
                 continue;
             }

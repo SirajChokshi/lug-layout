@@ -71,7 +71,7 @@ impl BlueBrickReader {
                 });
                 continue;
             };
-            let id = if format.has_layer_ids() {
+            let id = if format.version() >= 6 {
                 Some(layer.id_attribute()?)
             } else {
                 None
@@ -79,7 +79,7 @@ impl BlueBrickReader {
             let name = layer.string("Name")?;
             let visible = layer.boolean("Visible")?;
             let opacity = read_opacity(&layer, format)?;
-            let hull = if format.has_hulls() {
+            let hull = if format.version() >= 9 {
                 Some(layer.read("HullProperties", format)?)
             } else {
                 None
@@ -117,7 +117,7 @@ fn read_properties(map: &Node<'_>, format: Format) -> Result<MapProperties, Blue
         lug: map.string("LUG")?,
         event: map.required_any(&EVENT_ELEMENTS)?.text().to_string(),
         date: map.read("Date", format)?,
-        comment: if format.has_comment() {
+        comment: if format.version() >= 1 {
             map.string("Comment")?
         } else {
             String::new()
@@ -131,7 +131,7 @@ fn read_properties(map: &Node<'_>, format: Format) -> Result<MapProperties, Blue
 
 fn read_opacity(layer: &Node<'_>, format: Format) -> Result<i32, BlueBrickError> {
     let Some(transparency) = layer.child("Transparency") else {
-        return if format.has_layer_opacity() {
+        return if format.version() >= 5 {
             Err(layer.malformed("has no <Transparency>"))
         } else {
             Ok(OPAQUE_PERCENT)

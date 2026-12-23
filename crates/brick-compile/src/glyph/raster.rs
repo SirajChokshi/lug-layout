@@ -57,12 +57,6 @@ fn sixteenths(value: f64) -> Result<i64, GlyphError> {
     }
 }
 
-fn faces_up([a, b, c]: &[Point; 3]) -> bool {
-    let u = [i128::from(b[X] - a[X]), i128::from(b[Z] - a[Z])];
-    let v = [i128::from(c[X] - a[X]), i128::from(c[Z] - a[Z])];
-    u[1] * v[0] - u[0] * v[1] > 0
-}
-
 impl<'a> PlanTriangles<'a> {
     pub(super) fn new(colours: &'a ColourTable) -> Self {
         PlanTriangles {
@@ -100,7 +94,11 @@ impl<'a> PlanTriangles<'a> {
                 Layer::Opaque
             };
             let corners = corners.map(|index| points[index as usize]);
-            if faces_up(&corners) {
+            let [a, b, c] = corners;
+            if i128::from(b[Z] - a[Z]) * i128::from(c[X] - a[X])
+                - i128::from(b[X] - a[X]) * i128::from(c[Z] - a[Z])
+                > 0
+            {
                 self.triangles.push(PlanTriangle {
                     key: key(order),
                     corners,
@@ -133,18 +131,11 @@ impl SampleRect {
     }
 }
 
-fn ceil_div(value: i64, divisor: i64) -> i64 {
-    -(-value).div_euclid(divisor)
-}
-
-fn sample_centre(index: i64) -> i64 {
-    index * SAMPLE_SIXTEENTHS + SAMPLE_CENTRE_SIXTEENTHS
-}
-
 fn sample_span(corners: &[Point; 3]) -> SampleRect {
     let low = |axis: usize| corners.iter().map(|p| p[axis]).min().unwrap_or_default();
     let high = |axis: usize| corners.iter().map(|p| p[axis]).max().unwrap_or_default();
-    let first = |axis: usize| ceil_div(low(axis) - SAMPLE_CENTRE_SIXTEENTHS, SAMPLE_SIXTEENTHS);
+    let first =
+        |axis: usize| (-(SAMPLE_CENTRE_SIXTEENTHS - low(axis))).div_euclid(SAMPLE_SIXTEENTHS);
     let last = |axis: usize| (high(axis) - SAMPLE_CENTRE_SIXTEENTHS).div_euclid(SAMPLE_SIXTEENTHS);
     SampleRect {
         x0: first(X),
@@ -331,14 +322,14 @@ impl Tile {
             Layer::Clear => &mut self.clear,
         };
         for sz in span.z0..=span.z1 {
-            let cz = sample_centre(sz);
-            let first = sample_centre(span.x0);
+            let cz = sz * SAMPLE_SIXTEENTHS + SAMPLE_CENTRE_SIXTEENTHS;
+            let first = span.x0 * SAMPLE_SIXTEENTHS + SAMPLE_CENTRE_SIXTEENTHS;
             let mut weights = edges.each_ref().map(|edge| edge.at(first, cz));
             for sx in span.x0..=span.x1 {
                 if weights.iter().all(|&weight| weight >= 0) {
                     top.offer(
                         Tile::index(&rect, sx, sz),
-                        plane.scaled_height(sample_centre(sx), cz),
+                        plane.scaled_height(sx * SAMPLE_SIXTEENTHS + SAMPLE_CENTRE_SIXTEENTHS, cz),
                         plane.normal[Y],
                         triangle.color,
                         face,
@@ -476,8 +467,8 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     }
     let extent = Extent::of(&triangles)?;
     let samples = extent.samples();
-    let tiles_wide = ceil_div(samples.x1 + 1, TILE_SAMPLES);
-    let tiles_deep = ceil_div(samples.z1 + 1, TILE_SAMPLES);
+    let tiles_wide = (-samples.x1 - 1).div_euclid(TILE_SAMPLES);
+    let tiles_deep = (-samples.z1 - 1).div_euclid(TILE_SAMPLES);
     let mut bins: Vec<Vec<u32>> = vec![Vec::new(); (tiles_wide * tiles_deep) as usize];
     for (index, triangle) in triangles.iter_mut().enumerate() {
         for corner in &mut triangle.corners {

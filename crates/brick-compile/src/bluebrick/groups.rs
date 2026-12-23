@@ -33,7 +33,7 @@ impl GroupTable {
             index: FxHashMap::default(),
             issues: Vec::new(),
         };
-        if !context.format.has_groups() {
+        if context.format.version() < 5 {
             return Ok(table);
         }
         for group in layer.required("Groups")?.each("Group") {
@@ -58,7 +58,7 @@ impl GroupTable {
     }
 
     pub fn membership(&mut self, item: &Node<'_>) -> Result<Option<usize>, BlueBrickError> {
-        if !self.context.format.has_groups() {
+        if self.context.format.version() < 5 {
             return Ok(None);
         }
         Ok(item.reference("MyGroup")?.map(|id| self.entry(id)))

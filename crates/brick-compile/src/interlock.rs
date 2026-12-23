@@ -64,20 +64,8 @@ pub struct PublishedEnd {
     pub bands: Vec<Interval>,
 }
 
-fn rational(value: &Exact) -> ExactRational {
-    ExactRational::from_exact(value)
-}
-
-fn zero() -> ExactRational {
-    ExactRational::integer(0)
-}
-
-fn half() -> ExactRational {
-    ExactRational::ratio(1, 2).expect("a half is a ratio")
-}
-
 fn column(matrix: &[Exact; 12], axis: usize) -> [ExactRational; AXES] {
-    std::array::from_fn(|row| rational(&matrix[row * ROW_STRIDE + axis]))
+    std::array::from_fn(|row| ExactRational::from_exact(&matrix[row * ROW_STRIDE + axis]))
 }
 
 fn in_holder(tree: &PlacementTree, polygon: usize, holder: usize) -> Vec<[ExactRational; AXES]> {
@@ -94,17 +82,17 @@ fn in_holder(tree: &PlacementTree, polygon: usize, holder: usize) -> Vec<[ExactR
                     .parent
                     .expect("a face polygon lies below its holder");
             }
-            point.map(|coordinate| rational(&coordinate))
+            point.map(|coordinate| ExactRational::from_exact(&coordinate))
         })
         .collect()
 }
 
 fn horizontal(axis: &[ExactRational; AXES]) -> bool {
-    axis[Y_AXIS] == zero()
+    axis[Y_AXIS] == ExactRational::integer(0)
 }
 
 fn vertical(axis: &[ExactRational; AXES]) -> bool {
-    axis[X_AXIS] == zero() && axis[Z_AXIS] == zero()
+    axis[X_AXIS] == ExactRational::integer(0) && axis[Z_AXIS] == ExactRational::integer(0)
 }
 
 fn face_region(tree: &PlacementTree, end: &FaceEnd) -> Result<Vec<FaceTriangle>, FaceRefusal> {
@@ -145,13 +133,20 @@ fn face_region(tree: &PlacementTree, end: &FaceEnd) -> Result<Vec<FaceTriangle>,
     let all: Vec<ExactRational> = locals.iter().flatten().map(&across).collect();
     let low = least(&all);
     let high = greatest(&all);
-    let centre = low.add(&high).mul(&half());
+    let centre = low
+        .add(&high)
+        .mul(&ExactRational::ratio(1, 2).expect("a half is a ratio"));
     let mut triangles = Vec::new();
     for (polygon, local) in end.polygons.iter().zip(&locals) {
         let points: Vec<FacePoint> = local
             .iter()
             .zip(&tree.polygons[*polygon].vertices)
-            .map(|(vertex, placed)| (across(vertex).sub(&centre), rational(&placed[Y_AXIS])))
+            .map(|(vertex, placed)| {
+                (
+                    across(vertex).sub(&centre),
+                    ExactRational::from_exact(&placed[Y_AXIS]),
+                )
+            })
             .collect();
         for k in 1..points.len().saturating_sub(1) {
             triangles.push([points[0].clone(), points[k].clone(), points[k + 1].clone()]);
@@ -174,7 +169,7 @@ fn least(values: &[ExactRational]) -> ExactRational {
         .iter()
         .min_by(|a, b| a.compare(b))
         .cloned()
-        .unwrap_or_else(zero)
+        .unwrap_or_else(|| ExactRational::integer(0))
 }
 
 fn greatest(values: &[ExactRational]) -> ExactRational {
@@ -182,7 +177,7 @@ fn greatest(values: &[ExactRational]) -> ExactRational {
         .iter()
         .max_by(|a, b| a.compare(b))
         .cloned()
-        .unwrap_or_else(zero)
+        .unwrap_or_else(|| ExactRational::integer(0))
 }
 
 type Edge = (FacePoint, FacePoint);
@@ -265,7 +260,9 @@ fn section(
 fn covered_length(spans: &[(ExactRational, ExactRational)]) -> ExactRational {
     spans
         .iter()
-        .fold(zero(), |sum, (low, high)| sum.add(&high.sub(low)))
+        .fold(ExactRational::integer(0), |sum, (low, high)| {
+            sum.add(&high.sub(low))
+        })
 }
 
 fn differing_length(
@@ -284,14 +281,18 @@ fn differing_length(
             low.compare(at) == Ordering::Less && high.compare(at) == Ordering::Greater
         })
     };
-    breaks.windows(2).fold(zero(), |sum, pair| {
-        let middle = pair[0].add(&pair[1]).mul(&half());
-        if inside(first, &middle) == inside(second, &middle) {
-            sum
-        } else {
-            sum.add(&pair[1].sub(&pair[0]))
-        }
-    })
+    breaks
+        .windows(2)
+        .fold(ExactRational::integer(0), |sum, pair| {
+            let middle = pair[0]
+                .add(&pair[1])
+                .mul(&ExactRational::ratio(1, 2).expect("a half is a ratio"));
+            if inside(first, &middle) == inside(second, &middle) {
+                sum
+            } else {
+                sum.add(&pair[1].sub(&pair[0]))
+            }
+        })
 }
 
 fn slab_breaks(first: &[FaceTriangle], second: &[FaceTriangle]) -> Vec<ExactRational> {
@@ -327,11 +328,15 @@ fn integrate(
     let two_thirds = ExactRational::ratio(2, 3).expect("two thirds is a ratio");
     slab_breaks(first, second)
         .windows(2)
-        .fold(zero(), |sum, pair| {
+        .fold(ExactRational::integer(0), |sum, pair| {
             let width = pair[1].sub(&pair[0]);
             let near = length_at(&pair[0].add(&width.mul(&third)));
             let far = length_at(&pair[0].add(&width.mul(&two_thirds)));
-            sum.add(&width.mul(&near.add(&far)).mul(&half()))
+            sum.add(
+                &width
+                    .mul(&near.add(&far))
+                    .mul(&ExactRational::ratio(1, 2).expect("a half is a ratio")),
+            )
         })
 }
 
@@ -395,9 +400,9 @@ pub fn interlock_classes(pieces: &[Vec<EndShape>]) -> InterlockClasses {
                 row.push(None);
                 continue;
             };
-            let known = representatives
-                .iter()
-                .position(|representative| region_difference(representative, face) == zero());
+            let known = representatives.iter().position(|representative| {
+                region_difference(representative, face) == ExactRational::integer(0)
+            });
             let index = known.unwrap_or_else(|| {
                 representatives.push(face);
                 shapes.push(FaceShape {
@@ -506,7 +511,9 @@ pub fn interlocking_system(
         faces
             .iter()
             .enumerate()
-            .filter(|(_, published_face)| region_difference(face, published_face) == zero())
+            .filter(|(_, published_face)| {
+                region_difference(face, published_face) == ExactRational::integer(0)
+            })
             .find_map(|(index, _)| {
                 published
                     .iter()

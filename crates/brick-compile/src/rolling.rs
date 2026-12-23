@@ -8,6 +8,7 @@ use brick_math::affine::Vec3;
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_math::vec3::{axis_unit, dot, norm, sub};
 
 const AXES: [usize; 3] = [0, 1, 2];
 
@@ -444,14 +445,6 @@ fn key(p: Vec3) -> Key {
     p.map(|v| (v + 0.0).to_bits())
 }
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -460,19 +453,9 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
-fn length(v: Vec3) -> f64 {
-    dot(v, v).sqrt()
-}
-
 fn unit(v: Vec3) -> Option<Vec3> {
-    let l = length(v);
+    let l = norm(v);
     (l > 0.0).then(|| v.map(|c| c / l))
-}
-
-fn axis_direction(axis: usize) -> Vec3 {
-    let mut direction = [0.0; 3];
-    direction[axis] = 1.0;
-    direction
 }
 
 fn centroid(points: &[Vec3; 3]) -> Vec3 {
@@ -931,7 +914,7 @@ impl<'a> Mesh<'a> {
         });
         let size = corners
             .iter()
-            .map(|p| length(sub(*p, middle)))
+            .map(|p| norm(sub(*p, middle)))
             .fold(0.0, f64::max);
         let mut points: Vec<(f64, [f64; 2])> = corners
             .iter()
@@ -1077,7 +1060,7 @@ fn revolution_axis(normals: &[Vec3], turn_cosine: f64) -> Option<(Vec3, f64)> {
         .min_by(|a, b| dot(*a, first).total_cmp(&dot(*b, first)))?;
     let spread = sub(far, first);
     let third = normals.iter().copied().max_by(|a, b| {
-        length(cross(spread, sub(*a, first))).total_cmp(&length(cross(spread, sub(*b, first))))
+        norm(cross(spread, sub(*a, first))).total_cmp(&norm(cross(spread, sub(*b, first))))
     })?;
     let turned_apart = |a: Vec3, b: Vec3| dot(a, b) <= turn_cosine;
     if !(turned_apart(first, far) && turned_apart(first, third) && turned_apart(far, third)) {
@@ -1107,7 +1090,7 @@ fn plane_basis(direction: Vec3) -> [Vec3; 2] {
         .iter()
         .copied()
         .min_by(|&a, &b| direction[a].abs().total_cmp(&direction[b].abs()))
-        .map(axis_direction)
+        .map(axis_unit)
         .unwrap_or([1.0, 0.0, 0.0]);
     let u = unit(cross(direction, seed)).unwrap_or([1.0, 0.0, 0.0]);
     [u, cross(direction, u)]

@@ -106,7 +106,7 @@ impl LayerReader for BrickLayerReader {
 
     fn read(&self, layer: &Node<'_>, context: LayerContext) -> Result<LayerRead, BlueBrickError> {
         let format = context.format;
-        let show_elevation = if format.has_elevation_display() {
+        let show_elevation = if format.version() >= 9 {
             layer.boolean("DisplayBrickElevation")?
         } else {
             false
@@ -115,7 +115,7 @@ impl LayerReader for BrickLayerReader {
         let mut references = Vec::new();
         let mut bricks = Vec::new();
         for (index, brick) in layer.required("Bricks")?.each("Brick").enumerate() {
-            let id = if format.has_brick_ids() {
+            let id = if format.version() >= 7 {
                 Some(brick.id_attribute()?)
             } else {
                 None
@@ -146,7 +146,7 @@ impl LayerReader for BrickLayerReader {
                 part: brick.string("PartNumber")?,
                 area,
                 orientation: brick.decimal("Orientation")?,
-                altitude: if format.has_altitude() {
+                altitude: if format.version() >= 3 {
                     brick.decimal("Altitude")?
                 } else {
                     DecimalText::zero()

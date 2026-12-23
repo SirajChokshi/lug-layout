@@ -85,10 +85,6 @@ pub fn js_hypot(values: &[f64]) -> f64 {
     sum.sqrt() * max
 }
 
-fn hypot2(a: f64, b: f64) -> f64 {
-    js_hypot(&[a, b])
-}
-
 type PlanKey = (u64, u64);
 
 fn plan_key(x: f64, z: f64) -> PlanKey {
@@ -101,7 +97,7 @@ fn vertical_face(vertices: &[[f64; 3]]) -> Option<Face> {
     let mut farthest = 0.0;
     for a in vertices {
         for b in vertices {
-            let distance = hypot2(b[0] - a[0], b[2] - a[2]);
+            let distance = js_hypot(&[b[0] - a[0], b[2] - a[2]]);
             if distance > farthest {
                 farthest = distance;
                 ends = Some((Point { x: a[0], z: a[2] }, Point { x: b[0], z: b[2] }));
@@ -151,21 +147,6 @@ fn apply(m: &[f64; 12], p: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn numbers(tokens: &[&str]) -> Vec<f64> {
-    tokens
-        .iter()
-        .map(|token| token.parse().unwrap_or(f64::NAN))
-        .collect()
-}
-
-fn source<'a, L: Library>(library: &'a L, reference: &str) -> Option<&'a str> {
-    SEARCH_FOLDERS
-        .iter()
-        .map(|folder| format!("{folder}/{reference}"))
-        .chain(std::iter::once(reference.to_string()))
-        .find_map(|path| library.source(&path))
-}
-
 fn walk<L: Library>(
     library: &L,
     name: &str,
@@ -173,7 +154,12 @@ fn walk<L: Library>(
     missing: &mut Vec<String>,
     polygon: &mut dyn FnMut(Vec<[f64; 3]>),
 ) {
-    let Some(text) = source(library, name) else {
+    let Some(text) = SEARCH_FOLDERS
+        .iter()
+        .map(|folder| format!("{folder}/{name}"))
+        .chain(std::iter::once(name.to_string()))
+        .find_map(|path| library.source(&path))
+    else {
         if !missing.iter().any(|known| known == name) {
             missing.push(name.to_string());
         }
@@ -191,7 +177,12 @@ fn walk<L: Library>(
         match kind {
             "3" | "4" => {
                 let count = if kind == "3" { 3 } else { 4 };
-                let values = numbers(rest.get(1..1 + count * 3).unwrap_or(&[]));
+                let values = rest
+                    .get(1..1 + count * 3)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|token| token.parse().unwrap_or(f64::NAN))
+                    .collect::<Vec<f64>>();
                 let vertices = values
                     .chunks(3)
                     .filter(|chunk| chunk.len() == 3)
@@ -200,7 +191,10 @@ fn walk<L: Library>(
                 polygon(vertices);
             }
             "1" if rest.len() > 13 => {
-                let n = numbers(&rest[1..13]);
+                let n = rest[1..13]
+                    .iter()
+                    .map(|token| token.parse().unwrap_or(f64::NAN))
+                    .collect::<Vec<f64>>();
                 let local = [
                     n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[0], n[1], n[2],
                 ];
@@ -247,7 +241,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
                     x: next[0],
                     z: next[2],
                 };
-                if hypot2(b.x - a.x, b.z - a.z) < LONG_EDGE_LDU {
+                if js_hypot(&[b.x - a.x, b.z - a.z]) < LONG_EDGE_LDU {
                     continue;
                 }
                 let (ka, kb) = (plan_key(a.x, a.z), plan_key(b.x, b.z));
@@ -270,7 +264,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
     let bisectors = edge_order
         .iter()
         .map(|(a, b)| {
-            let length = hypot2(b.x - a.x, b.z - a.z);
+            let length = js_hypot(&[b.x - a.x, b.z - a.z]);
             let dx = (b.x - a.x) / length;
             let dz = (b.z - a.z) / length;
             [dx, dz, (dx * (a.x + b.x)) / 2.0 + (dz * (a.z + b.z)) / 2.0]
@@ -391,7 +385,7 @@ fn clean_rings(geometry: &PartGeometry, centre: Point) -> Rings {
         .xs
         .iter()
         .zip(&geometry.zs)
-        .map(|(x, z)| hypot2(x - centre.x, z - centre.z))
+        .map(|(x, z)| js_hypot(&[x - centre.x, z - centre.z]))
         .collect();
     let angle = relative_angles(geometry, centre);
     let span = max_of(&angle) - min_of(&angle);
@@ -508,8 +502,8 @@ fn radial_faces(faces: &[Face], centre: Point, axis: f64) -> Vec<RadialFace> {
         .filter_map(|face| {
             let mid_x = (face.from.x + face.to.x) / 2.0 - centre.x;
             let mid_z = (face.from.z + face.to.z) / 2.0 - centre.z;
-            let distance = hypot2(mid_x, mid_z);
-            let length = hypot2(face.to.x - face.from.x, face.to.z - face.from.z);
+            let distance = js_hypot(&[mid_x, mid_z]);
+            let length = js_hypot(&[face.to.x - face.from.x, face.to.z - face.from.z]);
             let mut tx = (face.to.x - face.from.x) / length;
             let mut tz = (face.to.z - face.from.z) / length;
             if tx * mid_x + tz * mid_z < 0.0 {
