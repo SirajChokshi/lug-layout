@@ -30,7 +30,8 @@ export type BomScope =
   | { readonly kind: "world" }
   | { readonly kind: "region"; readonly region: PlacementRegion }
   | { readonly kind: "selection" }
-  | { readonly kind: "plan"; readonly planId: string };
+  | { readonly kind: "plan"; readonly planId: string }
+  | { readonly kind: "builder"; readonly builder: number | null };
 
 export interface LsynthInput {
   readonly sourceId: string;
@@ -112,8 +113,16 @@ export function groupedLeftOut(pieces: Iterable<LeftOutPiece>): ReadonlyArray<Le
   return [...lines.values()];
 }
 
+export interface BroughtModel {
+  readonly name: string;
+  readonly model: string;
+  readonly quantity: number;
+}
+
 export interface BomInput {
   readonly name: string;
+  readonly brought?: ReadonlyArray<BroughtModel>;
+  readonly layout?: string;
   readonly lod: BundleLod;
   readonly placements: number;
   readonly vehicles: number;
@@ -207,6 +216,7 @@ export function notDrawnItems(
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(): number;
+  bomWorld(): number;
 }
 
 export interface BomFiles {
@@ -223,6 +233,9 @@ export interface BomTotals {
 export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
+  readonly brought: ReadonlyArray<BroughtModel>;
+  readonly layout: string;
+  readonly disclaimer: string;
   readonly lod: BundleLod;
   readonly placements: number;
   readonly vehicles: number;
@@ -284,6 +297,7 @@ export interface IBomService {
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
+const NOTHING_BROUGHT: ReadonlyArray<BroughtModel> = [];
 
 function lineKey(part: string, ldrawColor: number): string {
   return `${part}\u0000${ldrawColor}`;
@@ -477,6 +491,9 @@ export class BomService implements IBomService {
     return {
       name: input.name,
       scope,
+      brought: input.brought ?? NOTHING_BROUGHT,
+      layout: input.layout ?? input.name,
+      disclaimer,
       lod: input.lod,
       placements: input.placements,
       vehicles: input.vehicles,

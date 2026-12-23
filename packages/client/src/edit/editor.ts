@@ -29,6 +29,9 @@ import {
   BomCounter,
   WORLD_TRACK_FRAME,
   countPlacements,
+  SLOT_LIVE,
+  ownerAt,
+  groupAt,
   PlacedCounts,
   EditHistory,
   GroupTable,
@@ -264,6 +267,7 @@ import {
   groupedLeftOut,
   lsynthInputs,
   notDrawnItems,
+  type BroughtModel,
   type LeftOutLine,
   type UnloadedLine,
   type BomInput,
@@ -271,6 +275,7 @@ import {
   type IBomSource,
   type PartNames,
 } from "../bom/bom-service.ts";
+import { builderOf } from "../bom/builders.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
@@ -714,7 +719,12 @@ import type {
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
-import { chosenFileKind, type ChosenFile, type ImportedFiles } from "./chosen-files.ts";
+import {
+  BLUEBRICK_MAP_FILE,
+  chosenFileKind,
+  type ChosenFile,
+  type ImportedFiles,
+} from "./chosen-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -1511,7 +1521,10 @@ interface ScopedBom {
   readonly name: string;
   readonly placements: number;
   readonly tables: TableNeeds | null;
+  readonly brought?: ReadonlyArray<BroughtModel>;
 }
+
+const UNOWNED_STEM = "no-owner";
 
 interface PlacementCheck {
   aim: RailAim | null;
@@ -2455,7 +2468,8 @@ class MemberHit {
   }
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
-const BLUEBRICK_EXTENSION = /\.bbm$/iu;
+const FOLDER_DROPPED =
+  "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
 
 interface ImportBatch {
   cancelled: boolean;
@@ -2501,6 +2515,7 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
+const TRAINS_NOT_COPIED = "trains on the rails aren't copied yet";
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -3087,6 +3102,10 @@ function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBega
   return worldsLoaded === 1 ? "load" : "open";
 }
 
+function blueBrickAction(file: string): OutcomeAction {
+  return { name: `Import ${file} as a world`, done: `"${file}" opened as a world`, object: "" };
+}
+
 function layoutAction(file: string): OutcomeAction {
   return { name: `Import ${file} as a layout`, done: `Holding ${file} as a layout:` };
 }
@@ -3628,6 +3647,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private worldsForgotten = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
@@ -5416,6 +5436,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private forgetLayout(): void {
     this.partsRevision++;
+    this.worldsForgotten++;
     this.pushUnsupported();
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
@@ -6016,6 +6037,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async importChosen(file: ChosenFile): Promise<StartedImport> {
+    if (file.folder === true) {
+      const result = {
+        kind: "refused",
+        file: file.name,
+        reason: FOLDER_DROPPED,
+        retry: false,
+        skips: NO_SKIPS,
+      } as const;
+      return { chosen: null, offered: false, result: Promise.resolve(result) };
+    }
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
@@ -6243,11 +6274,27 @@ export class Editor implements IEditor, IEditedWorld {
     } as const;
     this.update({ modelImport: { ...shown, status: "importing", reason: null } });
     const opened = await this.openedBlueBrick(file).catch(errorText);
+    const action = blueBrickAction(file.name);
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
+      reportRefused(this.outcomes, action, explained(opened), "document");
       return false;
     }
     this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
+    this.outcomes.report(
+      action,
+      settleOutcome(
+        [
+          {
+            kind: "added",
+            subject: { kind: SUBJECT.world, id: this.state.world?.id ?? file.name },
+          },
+        ],
+        opened.reason === null ? [] : [explained(opened.reason)],
+        "refused",
+      ),
+      "document",
+    );
     return true;
   }
 
@@ -6255,7 +6302,7 @@ export class Editor implements IEditor, IEditedWorld {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
     await this.refuseBlueBrickAhead(file, layout);
-    const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
+    const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     const previous = this.state.world?.id ?? null;
     if (!(await this.newWorld(name))) {
@@ -10950,6 +10997,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.apply(delta);
     }
     if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    if (edit.groups !== null && documentOnly) this.partsRevision++;
     if (!documentOnly) {
       if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();
       this.layoutChanged();
@@ -11311,7 +11359,20 @@ export class Editor implements IEditor, IEditedWorld {
     const armed = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     if (!armed) return null;
     const type = this.plans.tableTypes().find((t) => t.id === armed.typeId);
-    return type ? { ...armed, name: type.name, ...tableTypeSize(type, armed.turn) } : null;
+    if (!type) return null;
+    const { widthMm, depthMm } = tableTypeSize(type, armed.turn);
+    const shown = this.state.armedTable;
+    if (
+      shown !== null &&
+      shown.typeId === armed.typeId &&
+      shown.turn === armed.turn &&
+      shown.name === type.name &&
+      shown.widthMm === widthMm &&
+      shown.depthMm === depthMm
+    ) {
+      return shown;
+    }
+    return { typeId: armed.typeId, turn: armed.turn, name: type.name, widthMm, depthMm };
   }
 
   clearRulers(): void {
@@ -12023,6 +12084,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.partsRevision;
   }
 
+  bomWorld(): number {
+    return this.worldsForgotten;
+  }
+
   bomInput(scope: BomScope): BomInput {
     const colors = this.bundleColors;
     if (!colors) throw new Error("the editor has not loaded");
@@ -12054,13 +12119,15 @@ export class Editor implements IEditor, IEditedWorld {
         track.countPiece(counter, placement);
       },
     };
-    const { name, placements, tables } = this.scopedBom(scope, counter, contents);
+    const { name, placements, tables, brought } = this.scopedBom(scope, counter, contents);
     this.addCountedParts(counter, placeables, placedCounts, "the world holds");
     this.addCountedParts(counter, placeables, stockCounts, "a train holds");
     let vehicles = 0;
     for (const count of stockCounts.values()) vehicles += count;
     return {
       name,
+      layout: this.worldName(),
+      ...(brought === undefined ? {} : { brought }),
       lod: "standard",
       placements,
       vehicles,
@@ -12105,6 +12172,11 @@ export class Editor implements IEditor, IEditedWorld {
     const lines = new Map<string, UnloadedLine>();
     for (const record of this.unresolved) {
       if (!this.scopeHolds(scope, record.x, record.z)) continue;
+      if (
+        scope.kind === "builder" &&
+        builderOf(record.owner, record.group, this.groupTable) !== scope.builder
+      )
+        continue;
       const key = `${record.ref} ${record.color}`;
       const known = lines.get(key);
       lines.set(key, {
@@ -12129,6 +12201,8 @@ export class Editor implements IEditor, IEditedWorld {
         return false;
       case "plan":
         return pointInRoom(this.plans.regionView(scope.planId).room, x, z);
+      case "builder":
+        return true;
       default: {
         const unhandled: never = scope;
         throw new Error(`unhandled scope ${String(unhandled)}`);
@@ -12160,6 +12234,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
+    if (scope.kind === "builder" && scope.builder !== null) return [];
     return groupedLeftOut(this.leftOut.filter(({ x, z }) => this.scopeHolds(scope, x, z)));
   }
 
@@ -12187,6 +12262,8 @@ export class Editor implements IEditor, IEditedWorld {
         return this.selectionBom(counter, contents);
       case "plan":
         return this.planBom(scope.planId, counter, contents);
+      case "builder":
+        return this.builderBom(scope.builder, counter, contents);
       default: {
         const unhandled: never = scope;
         throw new Error(`unhandled scope ${String(unhandled)}`);
@@ -12250,6 +12327,51 @@ export class Editor implements IEditor, IEditedWorld {
       ? [`region_${region.minX}_${region.minZ}_${region.maxX}_${region.maxZ}`]
       : [];
     return { name: exportFileStem(this.worldName(), ...scope), placements, tables: null };
+  }
+
+  private builderBom(
+    builder: number | null,
+    counter: BomCounter,
+    contents: BomContents,
+  ): ScopedBom {
+    const brought = new Map<string, BroughtModel>();
+    let placements = 0;
+    for (const chunk of this.world.chunks()) {
+      const nameAt = this.world.nameIn(chunk);
+      for (let slot = 0; slot < chunk.count; slot++) {
+        if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+        if (builderOf(ownerAt(chunk, slot), groupAt(chunk, slot), this.groupTable) !== builder)
+          continue;
+        const refId = chunk.refId[slot] ?? 0;
+        contents.addTo(counter, refId, chunk.colorId[slot] ?? 0);
+        placements++;
+        const name = nameAt(slot);
+        if (name === null) continue;
+        const model = this.placeableAt(refId).label;
+        const key = `${name}\u0000${model}`;
+        const sofar = brought.get(key)?.quantity ?? 0;
+        brought.set(key, { name, model, quantity: sofar + 1 });
+      }
+    }
+    if (builder === null) {
+      for (const piece of this.trackWorld.drawing()?.piecesIn(null) ?? []) {
+        contents.addPiece(piece);
+        placements++;
+      }
+      for (const handle of this.consists.consists()) {
+        placements += this.countTrain(handle, counter, contents);
+      }
+    }
+    const stem =
+      builder === null ? UNOWNED_STEM : (this.roster.contributor(builder)?.name ?? String(builder));
+    return {
+      name: exportFileStem(this.worldName(), stem),
+      placements,
+      tables: null,
+      brought: [...brought.values()].toSorted((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      ),
+    };
   }
 
   private planBom(planId: string, counter: BomCounter, contents: BomContents): ScopedBom {
@@ -12785,20 +12907,51 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: this.pieceMembers(this.selection.pieces).map((piece) => ({ ...piece, index: null })),
       pivot: latticeCentre(unionBox(this.selection.boxes(this.views))),
     };
-    const copied = this.selection.members.length;
-    this.update({ clipboard: copied, selectionRefusal: null, selectionNote: `Copied ${copied}` });
-    this.reportCopied();
+    const copied = this.copied.models.length + this.copied.pieces.length;
+    const trainsLeft = this.trainsLeftOutOfCopy();
+    this.update({
+      clipboard: copied,
+      selectionRefusal: null,
+      selectionNote:
+        trainsLeft === 0 ? `Copied ${copied}` : `Copied ${copied}: ${TRAINS_NOT_COPIED}`,
+    });
+    this.reportCopied(trainsLeft);
   }
 
-  private reportCopied(): void {
-    const subjects = this.selection.members.map((member, index) => ({
-      kind: SUBJECT.selection,
-      id: String(index),
-      ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
-    }));
+  private trainsLeftOutOfCopy(): number {
+    const chosen = this.selection.trains;
+    const models = this.selection.models;
+    const pieces = this.pieceMembers(this.selection.pieces);
+    const laid = this.trackWorld.pieceCount;
+    const carries = (placement: number): boolean =>
+      movingPieceMember(pieces, placement) !== null ||
+      this.carrierMember(models, laid, placement) !== null;
+    return this.railYard.trains().filter(({ handle }) => {
+      if (chosen.includes(handle)) return true;
+      const seat = this.railYard.seatOf(handle);
+      return seat !== null && [...seat.pieces].some(carries);
+    }).length;
+  }
+
+  private reportCopied(trainsLeft: number): void {
+    const subjects = this.selection.members.flatMap((member, index) =>
+      member.kind === "train"
+        ? []
+        : [
+            {
+              kind: SUBJECT.selection,
+              id: String(index),
+              ...(member.kind === "model" ? { name: member.model.placeable.label } : {}),
+            },
+          ],
+    );
     this.outcomes.report(
       { name: "Copy", done: "Copied" },
-      settleOutcome([{ kind: "extension", code: CHANGE.copied, subjects }], [], "no-change"),
+      settleOutcome(
+        [{ kind: "extension", code: CHANGE.copied, subjects }],
+        trainsLeft === 0 ? [] : [explained(TRAINS_NOT_COPIED)],
+        "no-change",
+      ),
     );
   }
 
