@@ -15298,6 +15298,20 @@ it("frames the active plan's room with only the placements inside it on Fit all 
   };
   const buildAgain = fittedInBuild();
 
+  const bareTable = { minX: 0, minZ: 1_280, maxX: 640, maxZ: 1_920 };
+  plans.drawTable(bareTable);
+  fitAll("orbit", false);
+  const buildWithBareTable = {
+    tableInView: [
+      [bareTable.minX, bareTable.minZ],
+      [bareTable.maxX, bareTable.minZ],
+      [bareTable.maxX, bareTable.maxZ],
+      [bareTable.minX, bareTable.maxZ],
+    ].every(([x, z]) => inView([x ?? 0, z ?? 0])),
+    roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+  };
+  editor.undo(0);
+
   const sideRoomX = 60 * CHUNK_LDU;
   const side = plans.createPlan({
     name: "Side hall",
@@ -15327,12 +15341,14 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    buildWithBareTable,
     sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    buildWithBareTable: { tableInView: true, roomCornersBeyondItInView: 0 },
     sideHall: {
       target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
       otherPlanInView: false,
@@ -15340,6 +15356,49 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
+}, 120_000);
+
+it("frames only the tables on Fit all in Build when an enlarged room holds tables and nothing is placed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const hall = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: 640, minZ: 0, maxX: 1_280, maxZ: 640 });
+  const fitted = (): SavedViewV1 => {
+    camera.setMode("orbit");
+    camera.setFitsPlan(false);
+    camera.fitAll();
+    camera.frame(0);
+    camera.frame(1_000);
+    return camera.savedView();
+  };
+  const tablesOnly = fitted();
+  camera.setFitsPlan(true);
+  camera.fitAll();
+  camera.frame(2_000);
+  camera.frame(3_000);
+  const roomInPlan = camera.savedView();
+  const crate = await importUserFile(
+    editor,
+    "my-crate.ldr",
+    userRoadFile("my-crate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(crate, 320, 320);
+  editor.chooseItem(null);
+  const withCrate = fitted();
+
+  expect(plans.regionView(hall).tables).toHaveLength(2);
+  expect(tablesOnly.targetX).toBeCloseTo(640, 6);
+  expect(withCrate.targetX).toBeCloseTo(640, 6);
+  expect(tablesOnly.distance).toBeLessThan(roomInPlan.distance / 4);
+  expect(withCrate.distance / tablesOnly.distance).toBeLessThan(1.05);
 }, 120_000);
 
 it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
