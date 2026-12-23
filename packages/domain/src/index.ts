@@ -349,7 +349,14 @@ export {
   TRACK_SEGMENT,
   placementLabel,
 } from "./plan/plan-rows.ts";
-export { PlanDelta, RUN_ALONE, RUN_SELECTED, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export {
+  CURVE_OUTLINES,
+  PlanDelta,
+  RUN_ALONE,
+  RUN_SELECTED,
+  WRITE_ADD,
+  WRITE_UPDATE,
+} from "./plan/plan-delta.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,

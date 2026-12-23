@@ -67,6 +67,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import { CURVE_OUTLINES } from "./plan-delta.ts";
 
 export type PlanRuleId =
   | "footprint"
@@ -1368,6 +1369,7 @@ interface MovingBody {
   readonly outlines: ReadonlyArray<TrackOutline>;
   readonly footing: Float64Array | null;
   readonly keepsConnections: KeepsConnections | null;
+  readonly curveRemedy?: string;
   readonly scope?: string;
 }
 
@@ -1636,31 +1638,32 @@ function studsText(studs: number): string {
   return `${studs} ${studs === 1 ? "stud" : "studs"}`;
 }
 
+const REDRAW_ON_SEAM = ". Redraw the curve so a joint sits on the seam";
+const REPLACE_ON_SEAM = ". Replace the model or change its file so a joint sits on the seam";
 const RUN_SCOPES = ["only this run ", "the selected track "] as const;
 
-interface SeamMove {
-  readonly studs: number;
-  readonly table: string;
-}
-
-function noMoveText(lines: number, offTables: boolean, disconnects: boolean): string {
-  if (disconnects && offTables) {
-    return "no move of the model alone keeps its connections and track on the tables";
-  }
+function noMoveText({ offTables, disconnects }: NearestMoves, track: string, none: string): string {
+  if (disconnects && offTables)
+    return `no move of the model alone keeps its connections and ${track}`;
   if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps track on the tables";
-  return lines > 1
-    ? "no single move lands joints on every seam"
-    : "no move lands a joint on the seam";
+  return offTables ? `no move ${track}` : none;
 }
 
 function movesText(
-  [nearest, other]: ReadonlyArray<SeamMove>,
-  { lines, offTables, disconnects }: AxisMoves,
-  scope: string,
+  verb: string,
+  moves: NearestMoves,
+  sides: SeamSides,
+  none: string,
+  scope = "",
 ): string {
-  if (nearest === undefined) return noMoveText(lines, offTables, disconnects);
-  const first = `move ${scope}${studsText(nearest.studs)} toward "${nearest.table}"`;
+  const [nearest, other] = [
+    { studs: -moves.towardLow / STUD_LDU, table: sides.low },
+    { studs: moves.towardHigh / STUD_LDU, table: sides.high },
+  ]
+    .filter((move) => Number.isFinite(move.studs))
+    .toSorted((a, b) => a.studs - b.studs);
+  if (nearest === undefined) return none;
+  const first = `${verb} ${scope}${studsText(nearest.studs)} toward "${nearest.table}"`;
   if (other === undefined) return first;
   const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
   return `${first} or ${studs} toward "${other.table}"`;
@@ -1671,15 +1674,6 @@ function apartText({ under, apartStuds, pitchStuds }: AxisMoves): string {
   return `no single move puts joints on ${seams} ${apartStuds} studs apart, and its joints are every ${pitchStuds}`;
 }
 
-function modelNoMoveText({ offTables, disconnects }: NearestMoves): string {
-  if (disconnects && offTables) {
-    return "no move of the model alone keeps its connections and keeps it on the tables";
-  }
-  if (disconnects) return "no move of the model alone keeps its connections";
-  if (offTables) return "no move keeps it on the tables";
-  return "no single move clears every seam";
-}
-
 function modelMoveClause(
   ctx: PlanRegionContext,
   seam: number,
@@ -1687,17 +1681,12 @@ function modelMoveClause(
   sides: SeamSides,
 ): string {
   const moves = footingMoves(ctx, ctx.seams.edges[seam + EDGE_AXIS] ?? ALONG_X, body);
-  const [nearest, other] = [
-    { studs: -moves.towardLow / STUD_LDU, table: sides.low },
-    { studs: moves.towardHigh / STUD_LDU, table: sides.high },
-  ]
-    .filter((move) => Number.isFinite(move.studs))
-    .toSorted((a, b) => a.studs - b.studs);
-  if (nearest === undefined) return modelNoMoveText(moves);
-  const first = `move it ${studsText(nearest.studs)} toward "${nearest.table}"`;
-  if (other === undefined) return first;
-  const studs = nearest.studs === 1 ? studsText(other.studs) : `${other.studs}`;
-  return `${first} or ${studs} toward "${other.table}"`;
+  return movesText(
+    "move it",
+    moves,
+    sides,
+    noMoveText(moves, "keeps it on the tables", "no single move clears every seam"),
+  );
 }
 
 function seamMoveClause(
@@ -1705,27 +1694,31 @@ function seamMoveClause(
   seam: number,
   body: MovingBody,
   sides: SeamSides,
+  outlines: ReadonlyArray<TrackOutline>,
+  curveRemedy: string,
 ): string {
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  const onGrid = (edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU === 0;
+  const remedy =
+    onGrid && outlines.some((o) => CURVE_OUTLINES.has(o) && outlineCrossesSeam(edges, seam, o))
+      ? curveRemedy
+      : "";
   if (moves.square === 0) {
-    return "no move puts a joint on the seam: none of its ends faces straight across it";
+    return `no move puts a joint on the seam: none of its ends faces straight across it${remedy}`;
   }
-  if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
+  if (!onGrid) {
     return "no move of whole studs puts a joint on the seam: the seam is off the stud grid";
   }
   if (moves.onGrid === 0) {
-    return "no move of whole studs puts a joint on the seam: its ends across it are off the stud grid";
+    return `no move of whole studs puts a joint on the seam: its ends across it are off the stud grid${remedy}`;
   }
-  if (moves.apartStuds > 0) return apartText(moves);
+  if (moves.apartStuds > 0) return `${apartText(moves)}${remedy}`;
   return movesText(
-    [
-      { studs: -moves.towardLow / STUD_LDU, table: sides.low },
-      { studs: moves.towardHigh / STUD_LDU, table: sides.high },
-    ]
-      .filter((move) => Number.isFinite(move.studs))
-      .toSorted((a, b) => a.studs - b.studs),
+    "move",
     moves,
+    sides,
+    `${noMoveText(moves, "keeps track on the tables", moves.lines > 1 ? "no single move lands joints on every seam" : "no move lands a joint on the seam")}${remedy}`,
     body.scope ?? "",
   );
 }
@@ -1784,7 +1777,7 @@ function outlineSeamIssue(
     key,
     subject,
     (seam) => outlines.some((outline) => outlineCrossesSeam(edges, seam, outline)),
-    (seam, sides) => seamMoveClause(ctx, seam, body, sides),
+    (seam, sides) => seamMoveClause(ctx, seam, body, sides, outlines, body.curveRemedy ?? ""),
   );
 }
 
@@ -1923,6 +1916,7 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
+    curveRemedy: REDRAW_ON_SEAM,
     scope: RUN_SCOPES[placement.runScope ?? 0] ?? "",
   });
 }
@@ -2015,6 +2009,7 @@ export function placementIssues(
         outlines: carried.outlines,
         footing: standingFloats(standingOf(placement, shape, anchor)),
         keepsConnections,
+        curveRemedy: REPLACE_ON_SEAM,
       });
       if (crossing) out.push(crossing);
     }

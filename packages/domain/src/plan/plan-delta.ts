@@ -9,6 +9,7 @@ import type { CarriedTrack } from "./plan-rules.ts";
 
 export const WRITE_ADD = 0;
 export const WRITE_UPDATE = 1;
+export const CURVE_OUTLINES = new WeakSet<TrackOutline>();
 
 const INITIAL_ENTRIES = 16;
 
