@@ -2,15 +2,7 @@ import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import type { Subject } from "@brr/schema/outcome";
 import { modelSubject, sameSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import { BOX_FLOATS } from "./local-box.ts";
-import {
-  posedBox,
-  posedPartBoxes,
-  posedStudAt,
-  writeFlatTopsAt,
-  type PlacedModel,
-  type StudSet,
-} from "./placed-chunks.ts";
-import type { Placeable } from "./placeable.ts";
+import type { PlacedModel, StudSet } from "./placed-chunks.ts";
 
 const CELL_KEY_STRIDE = 2 ** 26;
 const CELL_KEY_OFFSET = 2 ** 25;
@@ -24,23 +16,6 @@ export type SupportModel = Pick<
   "placeable" | "box" | "studAt" | "flatTopsAt" | "worldPartBoxes"
 > &
   Partial<Pick<PlacedModel, "handle">>;
-
-export function supportModelAt(
-  placeable: Placeable,
-  x: number,
-  z: number,
-  yLdu: number,
-  rot: number,
-): SupportModel {
-  return {
-    placeable,
-    box: posedBox(placeable.box, x, z, yLdu, rot),
-    studAt: (cellX, cellZ, baseLdu, studs) =>
-      posedStudAt(placeable, x, z, rot, yLdu, cellX, cellZ, baseLdu, studs),
-    flatTopsAt: (baseLdu, out) => writeFlatTopsAt(placeable, x, z, rot, yLdu, baseLdu, out),
-    worldPartBoxes: () => posedPartBoxes(placeable.partBoxes, x, z, yLdu, rot),
-  };
-}
 
 export interface StudSeats {
   has(cellKey: number): boolean;

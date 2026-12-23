@@ -172,7 +172,7 @@ pub struct LdrawFile {
     pub lines: Vec<Line>,
     pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
-    pub unparsed: usize,
+    pub unparsed: Vec<usize>,
     pub foreign: usize,
     pub synth: Vec<SynthMark>,
     pub lsynth: LsynthMeta,
@@ -180,6 +180,16 @@ pub struct LdrawFile {
 
 pub fn normalize_reference(reference: &str) -> String {
     reference.trim().replace('\\', "/").to_lowercase()
+}
+
+const PARTS_DIRECTORY: &str = "parts/";
+
+pub fn normalize_file_name(name: &str) -> String {
+    let name = normalize_reference(name);
+    match name.strip_prefix(PARTS_DIRECTORY) {
+        Some(in_parts) if !in_parts.is_empty() => in_parts.to_string(),
+        _ => name,
+    }
 }
 
 pub(crate) fn parse_color(token: &str) -> Option<u32> {
@@ -391,7 +401,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut lines = Vec::new();
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
-    let mut unparsed = 0;
+    let mut unparsed = Vec::new();
     let mut foreign = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
@@ -437,7 +447,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
                 lines.push(line);
                 source_lines.push(index);
             }
-            None if GEOMETRY_KINDS.contains(kind) => unparsed += 1,
+            None if GEOMETRY_KINDS.contains(kind) => unparsed.push(index),
             None if !LINE_KINDS.contains(kind) => foreign += 1,
             None => {}
         }
@@ -494,7 +504,7 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
         color,
         matrix: Affine::from_ldraw([numbers[0], numbers[1], numbers[2]], rotation),
         printed_translation: [rest[1], rest[2], rest[3]].map(PrintedDecimal::parse),
-        reference: normalize_reference(&reference),
+        reference: normalize_file_name(&reference),
     })
 }
 

@@ -1,5 +1,6 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
+import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -9,6 +10,7 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  framedLayoutParts,
   layoutParts,
   PartFileCount,
   type BlueBrickLayout,
@@ -21,6 +23,9 @@ import {
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
@@ -482,6 +487,8 @@ export class InThreadModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   private readonly listings = new Map<string, PinnedLibraryListing>();
 
   cancelImports(): void {
@@ -585,7 +592,7 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      this.cancellable(this.imported(fileName, ldrawFileText(bytes), lod, job)),
       fileName,
       this.recordFailure,
     );
@@ -685,6 +692,7 @@ export class InThreadModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
@@ -710,7 +718,16 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+    const compiler = await this.compiler();
+    return framedLayoutParts(compiler, layoutParts(compiler, fileName, text));
+  }
+
+  async writeLayout(layout: LayoutFileInput): Promise<string> {
+    return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
