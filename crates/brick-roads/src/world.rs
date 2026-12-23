@@ -88,6 +88,7 @@ pub struct RoadWorld {
     views: Vec<Option<View>>,
     scratch: SnapScratch,
     held: Option<Rc<RoadSurface>>,
+    held_unsized: bool,
     sized_roads: usize,
     meeting: RoadMeeting,
     lift: LiftCover,
@@ -169,12 +170,17 @@ impl RoadWorld {
     }
 
     pub fn note_surface(&mut self, surface: &Rc<RoadSurface>) {
-        if self.widen_held(surface) {
+        self.widen_held(surface);
+    }
+
+    pub fn hold(&mut self, surface: &Rc<RoadSurface>) {
+        self.widen_held(surface);
+        if self.held_unsized {
             self.size_snaps();
         }
     }
 
-    fn widen_held(&mut self, surface: &Rc<RoadSurface>) -> bool {
+    fn widen_held(&mut self, surface: &Rc<RoadSurface>) {
         let area = surface.columns.saturating_mul(surface.rows);
         let held = self
             .held
@@ -182,9 +188,7 @@ impl RoadWorld {
             .map_or(0, |held| held.columns.saturating_mul(held.rows));
         if area > held {
             self.held = Some(Rc::clone(surface));
-            true
-        } else {
-            false
+            self.held_unsized = true;
         }
     }
 
@@ -198,6 +202,7 @@ impl RoadWorld {
 
     fn size_snaps(&mut self) {
         self.sized_roads = self.live.len();
+        self.held_unsized = false;
         let mut roads = &self.live;
         for view in self.views.iter().flatten() {
             if view.roads.placements.len() > roads.len() {
@@ -216,10 +221,10 @@ impl RoadWorld {
     ) -> Result<(), WorldError> {
         let placement = Self::placement(id, surface, pose)?;
         self.network.add(&placement)?;
-        let widened = self.widen_held(surface);
+        self.widen_held(surface);
         self.live.push(placement);
         self.live_roads = None;
-        if widened {
+        if self.held_unsized {
             self.size_snaps();
         } else {
             self.roads_changed();
@@ -258,7 +263,7 @@ impl RoadWorld {
     }
 
     pub fn network_report(&mut self) -> RoadReport {
-        if self.sized_roads != self.live.len() {
+        if self.sized_roads != self.live.len() || self.held_unsized {
             self.size_snaps();
         }
         let surroundings: &dyn Surroundings = &self.tops;
@@ -335,7 +340,6 @@ impl RoadWorld {
             }
         };
         self.views[slot] = Some(view);
-        self.size_snaps();
         slot as u32 + 1
     }
 
@@ -345,7 +349,6 @@ impl RoadWorld {
             .and_then(|slot| self.views.get_mut(slot))
         {
             *slot = None;
-            self.size_snaps();
         }
     }
 
@@ -553,5 +556,66 @@ impl RoadWorld {
             refill.plate(plate, cells, shape);
         }
         Ok(refill.search(steps).map(|step| (step, refill.tiles())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::{SurfaceCells, NO_STUD};
+
+    fn road(id: u32, studs: usize) -> Rc<RoadSurface> {
+        let n = studs * studs;
+        let mut cells = SurfaceCells {
+            top: vec![0; n],
+            stud: vec![NO_STUD; n],
+            road: vec![0u8; n],
+            occupied: vec![1u8; n],
+        };
+        for r in 0..studs {
+            for c in 0..studs {
+                let i = r * studs + c;
+                if (r % 32) >= 13 && (r % 32) < 19 {
+                    cells.road[i] = 1;
+                } else {
+                    cells.stud[i] = 0;
+                }
+            }
+        }
+        Rc::new(RoadSurface::new(id, 0, 0, studs, studs, cells).unwrap())
+    }
+
+    #[test]
+    fn sizes_the_snap_memo_when_a_road_is_held_and_not_when_its_surface_arrives_or_a_view_opens() {
+        let mut world = RoadWorld::new();
+        assert_eq!(world.scratch.memo_slots(), 0);
+        let straight = road(1, 32);
+        for id in 0..36 {
+            let pose = Pose {
+                x: (id % 6) * 640,
+                z: (id / 6) * 640,
+                y_ldu: 0,
+                rot: 0,
+            };
+            world.network_add(id, &straight, &pose).unwrap();
+        }
+        world.network_report();
+        let placed = world.scratch.memo_slots();
+        assert!(placed > 0);
+
+        let layout = road(2, 192);
+        world.note_surface(&layout);
+        assert_eq!(world.scratch.memo_slots(), placed);
+        let view = world.view_new(&[0], 0.0);
+        assert_eq!(world.scratch.memo_slots(), placed);
+        world.view_drop(view);
+        assert_eq!(world.scratch.memo_slots(), placed);
+
+        world.hold(&layout);
+        let held = world.scratch.memo_slots();
+        assert!(held > placed);
+        let view = world.view_new(&[1], 0.0);
+        world.view_drop(view);
+        assert_eq!(world.scratch.memo_slots(), held);
     }
 }

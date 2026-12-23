@@ -205,6 +205,11 @@ impl FitSource for Counted {
 }
 
 impl SnapScratch {
+    #[cfg(test)]
+    pub fn memo_slots(&self) -> usize {
+        self.tried.slots.len()
+    }
+
     pub fn size_memo(&mut self, roads: &PlacedRoads, held: Option<&Rc<RoadSurface>>) {
         let Some(held) =
             held.filter(|held| !roads.placements.is_empty() && held.columns > 0 && held.rows > 0)

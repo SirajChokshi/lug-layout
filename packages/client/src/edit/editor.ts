@@ -4657,6 +4657,7 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     this.kernelRoads.useKernel(kernel, this.placed.models());
+    if (this.active) this.kernelRoads.hold(this.active);
     return true;
   }
 
@@ -6957,6 +6958,7 @@ export class Editor implements IEditor, IEditedWorld {
         : null;
     this.trainAim = null;
     this.ghostOnRails = false;
+    if (placeable) this.kernelRoads.hold(placeable);
     if (placeable) this.showHeldGhost(placeable);
     else this.backend.setGhost(null);
     if (placeable) this.select([]);
@@ -8454,6 +8456,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdChecked(checked: Placeable): void {
     this.active = checked;
+    this.kernelRoads.hold(checked);
     if (!this.ghostOnRails && !this.fillTool?.previewing) this.showHeldGhost(checked);
   }
 

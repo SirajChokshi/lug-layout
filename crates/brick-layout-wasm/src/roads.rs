@@ -367,6 +367,20 @@ impl State {
         }
     }
 
+    pub fn roads_hold(&mut self, handle: u32, surface: u64) -> i32 {
+        let surface = match self.road_surface(surface) {
+            Ok(surface) => surface,
+            Err(error) => return error,
+        };
+        match self.road_world(handle) {
+            Ok(world) => {
+                world.hold(&surface);
+                0
+            }
+            Err(error) => error,
+        }
+    }
+
     pub fn roads_report(&mut self, handle: u32) -> i32 {
         let Some(world) = self
             .roads
@@ -914,6 +928,13 @@ pub extern "C" fn brr_layout_roads_touch(
     STATE.with_borrow_mut(|state| {
         state.roads_touch(handle, [min_cell_x, min_cell_z, max_cell_x, max_cell_z])
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_hold(handle: u32, key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_hold(handle, key))
 }
 
 #[allow(unsafe_code)]

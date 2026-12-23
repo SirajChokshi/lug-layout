@@ -240,6 +240,11 @@ export class KernelRoadWorld {
     this.kernel.roadsTouch(this.handle, minCellX, minCellZ, maxCellX, maxCellZ);
   }
 
+  hold(surface: RoadSurface): void {
+    const key = this.surfaceKey(surface);
+    this.kernel.roadsHold(this.handle, key);
+  }
+
   report(): RoadJoinReport {
     this.kernel.roadsReport(this.handle);
     const words = this.kernel.outSignedWords();
