@@ -16045,7 +16045,9 @@ export class Editor implements IEditor, IEditedWorld {
       const known = vehicles.every(({ ref, color }) => this.catalog.resolveRef(ref, color));
       const piece = this.pieceRef(record.track);
       if (!known || !piece) {
-        unresolvedConsists.push(this.currentConsist(record));
+        const current = this.currentConsist(record);
+        this.unloadedIds.set(current, this.unloadedId("train", record));
+        unresolvedConsists.push(current);
         return;
       }
       const target = this.trainVehicle(record, path, issues);

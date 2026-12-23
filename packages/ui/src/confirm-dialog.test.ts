@@ -82,4 +82,32 @@ describe("confirmation dialog", () => {
       focusInWorlds: true,
     });
   });
+
+  it("cancels from the backdrop only once the click ends, and keeps the key that opened it from repeating underneath", async () => {
+    mountOverWorlds();
+    const opener = screen.getByRole("button", { name: "Delete world" });
+    opener.focus();
+    fireEvent.keyDown(opener, { key: "Enter", code: "Enter" });
+    const answer = ask();
+    const backdrop = screen.getByRole("alertdialog").parentElement;
+    if (!backdrop) throw new Error("the confirmation has no backdrop");
+    fireEvent.pointerDown(backdrop);
+    const openAfterPress = screen.queryByRole("alertdialog") !== null;
+    fireEvent.pointerUp(backdrop);
+    fireEvent.click(backdrop);
+    const reached: string[] = [];
+    const onKey = (event: KeyboardEvent): void => {
+      reached.push(event.key);
+    };
+    window.addEventListener("keydown", onKey);
+    fireEvent.keyDown(opener, { key: "Enter", code: "Enter", repeat: true });
+    fireEvent.keyUp(opener, { key: "Enter", code: "Enter" });
+    window.removeEventListener("keydown", onKey);
+
+    expect({ openAfterPress, answer: await answer, reached }).toEqual({
+      openAfterPress: true,
+      answer: false,
+      reached: [],
+    });
+  });
 });

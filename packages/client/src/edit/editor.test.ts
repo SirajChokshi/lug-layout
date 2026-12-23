@@ -35000,6 +35000,37 @@ describe("worlds the round-2 critic hand-edited", () => {
     });
   }, 240_000);
 
+  it("deletes the unloaded train it listed after parts arrive and leave that train still unloaded", async () => {
+    const started = await trainLoopEditor(new IDBFactory());
+    const repository = started.container.get(WORLD_REPOSITORY);
+    const source = await repository.readArchive(
+      await handEditedWorld("club-unknown-track.brr.zip"),
+    );
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const manifest = {
+      ...source.value.manifest,
+      consists: (source.value.manifest.consists ?? []).map((consist) => ({
+        ...consist,
+        track: { ...consist.track, ref: "ldraw:2859c01x" },
+      })),
+    };
+    const imported = await started.editor.importWorld(
+      repository.packArchive({ ...source.value, manifest }),
+    );
+    const listed = started.editor.snapshot().unloaded.find(({ at }) => at === null);
+    if (!(started.editor instanceof Editor)) throw new Error("the editor is not the Editor class");
+    await started.editor.addArrived(manifest.name, null);
+    const afterArrival = started.editor.snapshot().unloaded.find(({ at }) => at === null);
+    started.editor.removeUnloaded(listed?.id ?? "");
+
+    expect({
+      imported,
+      listed: listed !== undefined,
+      sameId: afterArrival?.id === listed?.id,
+      left: started.editor.snapshot().unloaded.some(({ at }) => at === null),
+    }).toEqual({ imported: true, listed: true, sameId: true, left: false });
+  }, 240_000);
+
   it("opens the world whose locomotive is in a colour no catalog has, keeps the train in the world file off the rails, lists it, and names the colour rather than the set", async () => {
     const opened = await openedHandEdited(new IDBFactory(), "club-unknown-loco-colour.brr.zip");
     const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
