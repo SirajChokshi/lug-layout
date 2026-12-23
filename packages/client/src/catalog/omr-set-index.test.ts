@@ -59,6 +59,41 @@ function variants(index: OmrSetIndex, text: string, inCatalog: ReadonlySet<strin
 describe("OmrSetIndex", () => {
   const index = new OmrSetIndex(FILE);
 
+  it("keeps every set with a model within a limit smaller than the matches when sets without one outnumber and outscore them, and counts every match", () => {
+    const crowded = new OmrSetIndex({
+      ...FILE,
+      sets: {
+        number: ["1-1", "2-1", "3-1", "4-1", "5-1"],
+        name: ["Station", "Station", "Station", "Stationary Crane", "Stationary Engine"],
+        year: [2000, 2000, 2000, 2000, 2000],
+        theme: [0, 0, 0, 0, 0],
+        parts: [10, 10, 10, 10, 10],
+      },
+      models: {
+        file: ["4-1.mpd", "5-1.mpd"],
+        variant: ["", ""],
+        sha256: [sha("a"), sha("b")],
+        bytes: [100, 100],
+        set: [3, 4],
+      },
+    });
+    const limit = 3;
+    const { hits, total } = crowded.search(
+      LibraryQuery.parse("station"),
+      limit,
+      NOTHING_IN_CATALOG,
+    );
+
+    expect(hits.length).toBeLessThanOrEqual(limit);
+    expect(
+      hits
+        .filter((set) => set.models.length > 0)
+        .map((set) => set.number)
+        .toSorted(),
+    ).toEqual(["4-1", "5-1"]);
+    expect(total).toBe(5);
+  });
+
   const browsed = (theme: ReadonlyArray<string>, modelledOnly = false) => {
     const { hits, total, withoutModel } = index.browse(
       { modelledOnly, theme },

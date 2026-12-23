@@ -1,3 +1,4 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { EditHistory, World, type PlacementRef } from "@brr/domain";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
@@ -96,6 +97,7 @@ it("removes, in one edit, two placements whose columns share a chunk", async () 
   const color = part?.producedColor;
   if (!part || color === undefined) throw new Error(`${BASEPLATE} has no produced colour`);
   const placeable = partPlaceable(
+    testRoads,
     part,
     index,
     color,
@@ -152,6 +154,7 @@ it("draws a placed set's parts from one chunk, so each part type is drawn once, 
     .get(PART_BUNDLE_LOADER)
     .loadModel("standard", GREEN_GROCER);
   const placeable = modelPlaceable(
+    testRoads,
     `${entry.origin}:${GREEN_GROCER}`,
     GREEN_GROCER,
     GREEN_GROCER,

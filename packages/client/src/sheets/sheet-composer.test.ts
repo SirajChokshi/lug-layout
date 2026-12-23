@@ -917,7 +917,7 @@ describe("a sheet fitted to one page", () => {
     });
 
     expect(labels).toEqual([
-      "1:20 this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20",
+      "1:20 this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20; stud grid every 8 studs",
       "1:100 this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
     ]);
   });
@@ -1324,7 +1324,7 @@ describe("an image", () => {
       })),
     );
     expect(eight && titleLines(eight)).toContain(
-      "this bar is 256 px at 4 px per mm: 32 studs · 25.6 cm",
+      "this bar is 256 px at 4 px per mm: 32 studs · 25.6 cm; stud grid every 2 studs, heavy every 8 studs",
     );
   });
 
@@ -2238,5 +2238,182 @@ describe("table setup sheets", () => {
       a4Smallest: Math.min(...a4) >= 3.5,
       a3Larger: Math.min(...a3) > Math.min(...a4) && Math.max(...a3) > Math.max(...a4),
     }).toEqual({ a4Smallest: true, a3Larger: true });
+  });
+});
+
+describe("stud grid on printed sheets", () => {
+  const yard: SheetPlacement = {
+    ...MY_MODULE,
+    colours: [{ srgb: 0x237841, alpha: 255, rings: MY_MODULE.rings }],
+  };
+  const offTable: SheetPlacement = {
+    ...MY_COTTAGE,
+    rings: square(6000, 2600, 640),
+  };
+
+  function gridOf(denominator: number) {
+    const sheet = sheetWith([yard, offTable, MY_STRAIGHT]);
+    const pages = composer.compose(
+      sheet,
+      denominator === 1
+        ? { kind: "whole" }
+        : { kind: "tiled", paper: "a3", orientation: "auto", denominator, overlapMm: 10 },
+      WHOLE_PLAN_SELECTION,
+    ).pages;
+    const drawn = pages.flatMap((page) => walk(page.items));
+    const lines = drawn.flatMap(({ item }) =>
+      item.kind === "line" && item.role === "stud grid" ? [item] : [],
+    );
+    return { sheet, drawn, lines };
+  }
+
+  it("prints the stud lattice over every table and over a user's own model off the table, a line on each stud edge at 1:1 and heavier every 8 studs, under the track and over the model's colour", () => {
+    const { sheet, drawn, lines } = gridOf(1);
+    const upright = lines.filter((line) => line.from[0] === line.to[0]);
+    const flat = lines.filter((line) => line.from[1] === line.to[1]);
+    const yardBox = { minX: 540, maxX: 1820, minZ: 500, maxZ: 1140 };
+    const acrossYard = upright.filter(
+      (line) => line.from[0] > yardBox.minX && line.from[0] < yardBox.maxX,
+    );
+    const xs = [...new Set(acrossYard.map((line) => line.from[0]))].toSorted((a, b) => a - b);
+    const heavy = new Set(
+      acrossYard.filter((line) => line.paint.strokeMm > 0.2).map((line) => line.from[0]),
+    );
+    const offBox = { minX: 6000, maxX: 6640 };
+    const colourAt = drawn.findIndex(({ item }) => item.kind === "path" && item.role === "colour");
+    const gridAt = drawn.findIndex(({ item }) => item.kind === "line" && item.role === "stud grid");
+    const trackAt = drawn.findIndex(
+      ({ item }) => item.kind === "path" && item.role.startsWith("track"),
+    );
+
+    expect({
+      studEdges: xs,
+      heavyEveryEight: [...heavy].toSorted((a, b) => a - b),
+      flatOnStudEdges: flat.every((line) => line.from[1] % STUD_LDU === 0),
+      insideTablesOrModels: lines.every(
+        (line) =>
+          [...sheet.tables.map((table) => table.surface), yardBox].some(
+            (area) =>
+              Math.min(line.from[0], line.to[0]) >= area.minX &&
+              Math.max(line.from[0], line.to[0]) <= area.maxX &&
+              Math.min(line.from[1], line.to[1]) >= area.minZ &&
+              Math.max(line.from[1], line.to[1]) <= area.maxZ,
+          ) ||
+          (Math.min(line.from[0], line.to[0]) >= offBox.minX &&
+            Math.max(line.from[0], line.to[0]) <= offBox.maxX &&
+            Math.min(line.from[1], line.to[1]) >= 2600 &&
+            Math.max(line.from[1], line.to[1]) <= 3240),
+      ),
+      offTableGridded: upright.some(
+        (line) => line.from[0] === 6020 && line.from[1] === 2600 && line.to[1] === 3240,
+      ),
+      overColourUnderTrack: colourAt >= 0 && colourAt < gridAt && gridAt < trackAt,
+    }).toEqual({
+      studEdges: Array.from({ length: 63 }, (_, i) => 540 + (i + 1) * STUD_LDU),
+      heavyEveryEight: Array.from({ length: 8 }, (_, i) => 640 + i * 160),
+      flatOnStudEdges: true,
+      insideTablesOrModels: true,
+      offTableGridded: true,
+      overColourUnderTrack: true,
+    });
+  });
+
+  it("keeps the grid over the roadway and under the track when the models layer is hidden", () => {
+    const sheet: PlanSheet = {
+      ...sheetWith([yard, MY_STRAIGHT]),
+      roadway: [{ minX: 540, minZ: 500, maxX: 1820, maxZ: 1140 }],
+    };
+    const [page] = composer.compose(
+      sheet,
+      { kind: "whole" },
+      {
+        ...WHOLE_PLAN_SELECTION,
+        layers: WHOLE_PLAN_SELECTION.layers.filter((layer) => layer !== "models"),
+      },
+    ).pages;
+    const drawn = walk(page?.items ?? []).filter(({ roles }) =>
+      roles.some((role) => role.startsWith("layer-")),
+    );
+    const lastRoadway = drawn.findLastIndex(({ item }) => item.role === "roadway");
+    const firstGrid = drawn.findIndex(
+      ({ item }) => item.kind === "line" && item.role === "stud grid",
+    );
+    const lastGrid = drawn.findLastIndex(
+      ({ item }) => item.kind === "line" && item.role === "stud grid",
+    );
+    const firstTrack = drawn.findIndex(
+      ({ item }) => item.kind === "path" && item.role.startsWith("track"),
+    );
+
+    expect({
+      colourShown: drawn.some(({ item }) => item.kind === "path" && item.role === "colour"),
+      overRoadwayUnderTrack: lastRoadway >= 0 && lastRoadway < firstGrid && lastGrid < firstTrack,
+    }).toEqual({ colourShown: false, overRoadwayUnderTrack: true });
+  });
+
+  it("spaces the grid wider on smaller scales and leaves it off a sheet too small to read it", () => {
+    const steps = [2, 5, 10, 20, 50].map((denominator) => {
+      const { lines } = gridOf(denominator);
+      const xs = [
+        ...new Set(
+          lines
+            .filter(
+              (line) => line.from[0] === line.to[0] && line.from[0] > 540 && line.from[0] < 1820,
+            )
+            .map((line) => line.from[0]),
+        ),
+      ].toSorted((a, b) => a - b);
+      return xs.length < 2 ? 0 : ((xs[1] ?? 0) - (xs[0] ?? 0)) / STUD_LDU;
+    });
+
+    expect(steps).toEqual([1, 2, 4, 8, 0]);
+  });
+});
+
+const TITLE_CLEARANCE_MM = 2;
+
+describe("a title block that names the stud grid", () => {
+  it("keeps the drawing, legend and key clear of the title block on fitted and tiled pages of every paper", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const small: PlanSheet = {
+      ...sheetWith([]),
+      room: at(0, 0, 600, 300),
+      tables: [{ ...(tableTops(REGION)[0] as TableTop), surface: at(50, 50, 500, 200) }],
+    };
+    const overlapping: string[] = [];
+    for (const [name, sheet] of [
+      ["room", sheetWith([MY_MODULE, MY_STRAIGHT])],
+      ["small", small],
+    ] as const) {
+      for (const paper of ["a4", "letter", "a3"] as const) {
+        for (const orientation of ["portrait", "landscape", "auto"] as const) {
+          for (const layout of [
+            { kind: "fit", paper, orientation },
+            { kind: "tiled", paper, orientation, denominator: 1, overlapMm: 10 },
+            { kind: "tiled", paper, orientation, denominator: 5, overlapMm: 10 },
+          ] as const) {
+            for (const page of composer.compose(sheet, layout, WHOLE_PLAN_SELECTION).pages) {
+              const titled = page.items.find((item) => item.role === "title-block");
+              if (titled?.kind !== "group") continue;
+              const rules = walk(titled.items, titled.transform).flatMap(({ item, transform }) =>
+                item.kind === "line" && item.role === "rule"
+                  ? [onPage(item.from, transform)[1]]
+                  : [],
+              );
+              const rule = Math.max(...rules);
+              for (const item of page.items) {
+                if (!["drawing", "legend", "key"].includes(item.role)) continue;
+                const box = bounds.boxOf(item);
+                if (box && box.y - rule < TITLE_CLEARANCE_MM) {
+                  overlapping.push(`${name} ${paper} ${orientation} ${layout.kind} ${item.role}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(overlapping).toEqual([]);
   });
 });
