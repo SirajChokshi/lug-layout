@@ -409,7 +409,7 @@ function planGlance(active: PlanRegion | null, plans: IPlanService): string | nu
 }
 
 const STAGE_NOTE =
-  "The slate under the layout is a display stage, not a planned table. Check this layout or Draw a table plans real ones, and they stand on the stage.";
+  "The ground under the layout is a display stage, not a planned table. Check this layout or Draw a table plans real ones, and they stand on the stage.";
 
 function NewPlanForm({
   camera,
