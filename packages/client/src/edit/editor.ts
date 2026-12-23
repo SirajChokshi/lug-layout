@@ -4304,6 +4304,7 @@ export class Editor implements IEditor, IEditedWorld {
     risePlates: 0,
     targetPlacement: NO_TARGET,
     target: NO_TARGET,
+    screen: null,
   };
   private readonly carriedSpot: LatticeSpot = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private carriedJoin: LatticePose | null = null;
@@ -7832,13 +7833,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverX = nearestStudAt(this.groundScratch, 0);
     this.hoverZ = nearestStudAt(this.groundScratch, 1);
     drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
-    this.writeSnapScreen(this.hitX, planeY, this.hitZ);
+    if (drawing) this.writeSnapScreen(drawing.snapScreen, this.hitX, planeY, this.hitZ);
     return true;
   }
 
-  private writeSnapScreen(x: number, planeY: number, z: number): void {
-    const screen = this.layoutKernel.kernel?.snapScreen;
-    if (!screen) return;
+  private writeSnapScreen(screen: Float64Array, x: number, planeY: number, z: number): void {
     const widthPx = this.canvas?.clientWidth ?? 0;
     const heightPx = this.canvas?.clientHeight ?? 0;
     if (widthPx <= 0 || heightPx <= 0) {
@@ -9881,7 +9880,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverX = nearestStud(x);
     this.hoverZ = nearestStud(z);
     drawing?.setEndReach(this.screenReachLdu(TRACK_END_PICK_PX, planeY));
-    this.writeSnapScreen(x, planeY, z);
+    if (drawing) this.writeSnapScreen(drawing.snapScreen, x, planeY, z);
     return true;
   }
 

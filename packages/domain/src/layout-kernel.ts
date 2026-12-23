@@ -1389,10 +1389,11 @@ export interface SnapAim {
   riseSixteenths: number;
   targetPlacement: number;
   target: number;
+  screen: Float64Array | null;
 }
 
 export const SCREEN_REACH = { xToX: 0, zToX: 1, xToY: 2, zToY: 3, px: 4 } as const;
-const SCREEN_FLOATS = 5;
+export const SCREEN_FLOATS = 5;
 const UNLIMITED_SNAP_SIXTEENTHS = 2 ** 30 - 1;
 
 function checkWindow(window: KernelSnapWindow): void {
@@ -1622,12 +1623,12 @@ export class LayoutKernel {
     if (status !== LOADED) throw this.failure(status);
   }
 
-  readonly snapScreen = new Float64Array(SCREEN_FLOATS);
-
   snap(aim: SnapAim): number {
-    const screen = this.snapScreen;
+    const screen = aim.screen;
     const onScreen =
-      (screen[SCREEN_REACH.px] ?? 0) > 0 && aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
+      screen !== null &&
+      (screen[SCREEN_REACH.px] ?? 0) > 0 &&
+      aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
     if (onScreen) {
       const at = this.stageFloats(SCREEN_FLOATS);
       for (let i = 0; i < SCREEN_REACH.px; i++) {
