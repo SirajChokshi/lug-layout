@@ -87,7 +87,6 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
-  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -517,9 +516,18 @@ class CountingImporter implements IModelImporter {
 
   constructor(private readonly importer: IModelImporter) {}
 
-  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+  importText(
+    name: string,
+    text: string,
+    ...rest: [
+      lod?: BundleLod,
+      onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      onProgress?: Parameters<IModelImporter["importText"]>[4],
+      sourceSha256?: string,
+    ]
+  ): Promise<ImportResult> {
     this.files.push({ name, text });
-    return this.importer.importText(name, text, lod);
+    return this.importer.importText(name, text, ...rest);
   }
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
@@ -539,8 +547,12 @@ class CountingImporter implements IModelImporter {
     return this.importer.rollingDiagnostics([]);
   }
 
-  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.importer.layoutParts(name, text);
+  layoutParts(
+    name: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text, sourceSha256);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -2112,7 +2124,6 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 

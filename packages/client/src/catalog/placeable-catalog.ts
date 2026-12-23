@@ -52,6 +52,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type ModelErratum,
   type RealSetMatch,
   type NotDrawnSection,
   type Vec3,
@@ -68,7 +69,7 @@ import {
   type PieceOfFile,
   type PieceSpec,
 } from "@brr/schema/world";
-import type { LibraryImport } from "@brr/storage";
+import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
@@ -121,7 +122,6 @@ import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
-import { withRecordedErrata } from "./recorded-corrections.ts";
 import {
   assemblyFromSetLabel,
   assemblyItemId,
@@ -133,6 +133,8 @@ import { RequestOrder } from "./request-order.ts";
 import {
   correctedCopyText,
   framedCopyText,
+  ldrawText,
+  pinnedOmrText,
   type FramedPinnedFile,
   type RecordedCorrections,
 } from "./recorded-corrections.ts";
@@ -303,6 +305,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   cancelImports(): void;
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
+  pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
@@ -1097,23 +1100,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         onProgress,
       );
     }
-    const text = new TextDecoder().decode(file.bytes);
-    return this.loader.loadOmrSets(OMR_SETS_LOD).then(
-      (sets) => {
-        const pinned = sets === null ? null : pinnedOmrModel(sets, file.sha256);
-        const errata = pinned?.model.errata ?? [];
-        const corrected =
-          pinned === null || errata.length === 0
-            ? text
-            : withRecordedErrata(text, {
-                model: pinned.set.number,
-                errata,
-                identification: undefined,
-                framed: null,
-              });
-        return this.importer.importText(file.name, corrected, this.lod, onPlaced, onProgress);
-      },
-      () => this.importer.importText(file.name, text, this.lod, onPlaced, onProgress),
+    return this.importer.importText(
+      file.name,
+      ldrawText(file.bytes),
+      this.lod,
+      onPlaced,
+      onProgress,
+      file.sha256,
     );
   }
 
@@ -1169,12 +1162,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
+  async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {
+    return (await this.loader.importContext(this.lod)).omrErrata?.files ?? {};
+  }
+
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+    return this.importer.layoutParts(name, ldrawText(bytes), await contentSha256(bytes));
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -1204,7 +1201,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return { text, customFiles: [] };
     }
     if (!STUDIO_FILE.test(file.name)) {
-      return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
+      const text = new TextDecoder().decode(file.bytes);
+      return {
+        text: pinnedOmrText(file, text, (await this.loader.importContext(this.lod)).omrErrata),
+        customFiles: [],
+      };
     }
     const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
     return { text: studio.ldraw, customFiles: studio.customFiles };

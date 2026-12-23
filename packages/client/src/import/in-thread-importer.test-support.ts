@@ -1,4 +1,6 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { contentSha256 } from "@brr/storage";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
   blueBrickLayout,
@@ -9,6 +11,8 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  correctedPinnedOmr,
+  withoutByteOrderMark,
   layoutParts,
   PartFileCount,
   type BlueBrickLayout,
@@ -343,15 +347,9 @@ export function declareOutsideParts(file: string, parts: ReadonlyArray<string>):
   return file;
 }
 
-export const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+export const UNCORRECTED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "2150-1": ["ldraw:73435"],
-  "10264-1": ["ldraw:30041", "ldraw:64798"],
-  "10218-1": ["ldraw:3852a"],
 };
-
-export function declarePinnedSetParts(set: string): void {
-  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
-}
 
 function declaredOutsideParts(): ReadonlyArray<OutsidePart> {
   return testDeclarations()?.declared ?? [];
@@ -475,7 +473,7 @@ interface CompiledImport {
   readonly dropped: ReadonlySet<string>;
 }
 
-type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
+type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification" | "sourceSha256">;
 
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
@@ -585,7 +583,11 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      this.cancellable(
+        contentSha256(bytes).then((sourceSha256) =>
+          this.imported(fileName, ldrawText(bytes), lod, { ...job, sourceSha256 }),
+        ),
+      ),
       fileName,
       this.recordFailure,
     );
@@ -597,9 +599,18 @@ export class InThreadModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     _onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, text, lod, {}, onProgress)),
+      this.cancellable(
+        this.imported(
+          fileName,
+          text,
+          lod,
+          sourceSha256 === undefined ? {} : { sourceSha256 },
+          onProgress,
+        ),
+      ),
       fileName,
       this.recordFailure,
     );
@@ -692,6 +703,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      omrErrata: context.omrErrata,
       ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
@@ -709,8 +721,18 @@ export class InThreadModelImporter implements IModelImporter {
     return {};
   }
 
-  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+  async layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    const context = await this.loader.importContext("standard");
+    const corrected = await correctedPinnedOmr(text, context.omrErrata, sourceSha256);
+    return layoutParts(
+      await this.compiler(),
+      fileName,
+      corrected?.text ?? withoutByteOrderMark(text),
+    );
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -735,10 +757,13 @@ export class InThreadModelImporter implements IModelImporter {
   }
 }
 
-export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+export function wholeLibraryImporter(
+  loader: IPartBundleLoader,
+  connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
+): InThreadModelImporter {
   return new InThreadModelImporter(
     loader,
-    NO_CONNECTOR_RECORDS,
+    connectors,
     pinnedMirror,
     bundleFiles,
     pinnedArchive,

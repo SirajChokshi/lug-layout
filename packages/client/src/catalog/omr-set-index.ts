@@ -1,4 +1,4 @@
-import type { BundleLod, ModelErratum, OmrSetsFile } from "@brr/schema/bundle";
+import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import {
@@ -20,7 +20,6 @@ export interface OmrModelView {
   readonly sha256: string;
   readonly bytes: number;
   readonly url: string;
-  readonly errata?: ReadonlyArray<ModelErratum>;
 }
 
 export interface OmrSetView {
@@ -103,7 +102,6 @@ function modelView(file: OmrSetsFile, index: number): OmrModelView {
     sha256,
     bytes: file.models.bytes[index] ?? 0,
     url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
-    ...(file.models.errata?.[index]?.length ? { errata: file.models.errata[index] } : {}),
   };
 }
 

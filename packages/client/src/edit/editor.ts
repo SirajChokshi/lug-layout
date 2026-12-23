@@ -376,6 +376,8 @@ import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import { HeldStreetFacing, type StreetFacing } from "./street-facing.ts";
 import type { FrameSource } from "./frame-variant.ts";
+import { contentSha256 } from "@brr/storage";
+import { derivedOmrSource, withOmrSource } from "../catalog/recorded-corrections.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
@@ -6370,8 +6372,12 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const pieces: LayoutPiece[] = [];
     const unplaced: UnplacedPiece[] = [];
+    const omr = await derivedOmrSource(
+      { sha256: await contentSha256(file.bytes), name: file.name, bytes: file.bytes },
+      await this.catalog.pinnedOmrErrata(),
+    );
     for (const part of read.parts) {
-      const piece = await this.layoutPiece(part);
+      const piece = await this.layoutPiece(part, omr);
       if ("reason" in piece) unplaced.push(piece);
       else pieces.push(piece);
     }
@@ -6669,8 +6675,12 @@ export class Editor implements IEditor, IEditedWorld {
     return { refId, placeable: this.placeableAt(refId) };
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
-    const bytes = new TextEncoder().encode(part.text);
+  private async layoutPiece(
+    part: LayoutPart,
+    omr: string | null,
+  ): Promise<LayoutPiece | UnplacedPiece> {
+    const written = new TextEncoder().encode(part.text);
+    const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
       { name: part.name, bytes },
       "quiet",

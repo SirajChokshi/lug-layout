@@ -729,6 +729,12 @@ export const ModelErratum = v.object({
 });
 export type ModelErratum = v.InferOutput<typeof ModelErratum>;
 
+export const PinnedOmrErrataFile = v.strictObject({
+  files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
+});
+export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
+
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
 
@@ -1576,6 +1582,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  omrErrata: v.optional(HashedFileRef),
   realSetInputs: v.optional(FileRef),
   realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
@@ -1808,7 +1815,6 @@ export const OmrSetsFile = v.pipe(
       sha256: v.array(Sha256Hex),
       bytes: v.array(v.pipe(Count, v.minValue(1))),
       set: v.array(Count),
-      errata: v.optional(v.array(v.array(ModelErratum))),
     }),
   }),
   v.check(({ themes, sets, models }) => {
@@ -1816,7 +1822,7 @@ export const OmrSetsFile = v.pipe(
     const modelCount = models.file.length;
     return (
       [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
-      [models.variant, models.sha256, models.bytes, models.set, models.errata ?? models.file].every(
+      [models.variant, models.sha256, models.bytes, models.set].every(
         (c) => c.length === modelCount,
       ) &&
       sets.theme.every((theme) => theme < themes.length) &&

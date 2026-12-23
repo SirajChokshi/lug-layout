@@ -5,6 +5,8 @@ import {
   type IPartBundleLoader,
 } from "@brr/catalog";
 import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import { contentSha256 } from "@brr/storage";
+import { ldrawText } from "../catalog/recorded-corrections.ts";
 import type {
   BlueBrickBundle,
   BlueBrickLayout,
@@ -38,6 +40,7 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -57,7 +60,11 @@ export interface IModelImporter {
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
@@ -112,8 +119,13 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const job = { ...(await this.job(fileName, lod)), text };
+    const job = {
+      ...(await this.job(fileName, lod)),
+      text,
+      ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
+    };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress);
   }
 
@@ -134,7 +146,8 @@ export class WorkerModelImporter implements IModelImporter {
     }
     const job = {
       ...(await this.job(fileName, lod)),
-      text: new TextDecoder().decode(bytes),
+      text: ldrawText(bytes),
+      sourceSha256: await contentSha256(bytes),
       piece,
       ...recordedJob(recorded),
     };
@@ -168,8 +181,18 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.workers.layoutParts({ fileName, text });
+  async layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    const context = await this.loader.importContext(BLUEBRICK_LOD);
+    return this.workers.layoutParts({
+      fileName,
+      text,
+      omrErrata: context.omrErrata,
+      ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
+    });
   }
 
   async studioSource(
@@ -244,6 +267,7 @@ export class WorkerModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      omrErrata: context.omrErrata,
     };
   }
 
