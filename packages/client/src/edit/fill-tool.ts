@@ -210,6 +210,14 @@ export class FillTool {
     return this.tileZ[tile] ?? 0;
   }
 
+  yAt(tile: number): number {
+    return this.tileY[tile] ?? 0;
+  }
+
+  places(tile: number): boolean {
+    return (this.stateAt[tile] ?? FREE_TILE) === FREE_TILE;
+  }
+
   begin(
     footprint: FillFootprint,
     rot: number,

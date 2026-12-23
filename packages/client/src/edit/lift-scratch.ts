@@ -66,6 +66,10 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
     this.count = 0;
   }
 
+  truncate(count: number): void {
+    this.count = Math.min(this.count, count);
+  }
+
   set(owner: number, model: PlacedModel): void {
     for (let i = 0; i < this.count; i++) {
       if (this.ownerList[i] !== owner) continue;
