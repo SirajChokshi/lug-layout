@@ -579,7 +579,7 @@ function EditorShell({
       </EditorCanvas>
       <NoteTexts notes={notes} />
       <LiveSnapshot editor={editor}>
-        {(live) => <SceneLabels editor={editor} snapshot={live} />}
+        {(live) => <SceneLabels editor={editor} notes={notes} snapshot={live} />}
       </LiveSnapshot>
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />

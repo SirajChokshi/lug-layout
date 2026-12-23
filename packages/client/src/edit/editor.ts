@@ -12292,7 +12292,9 @@ export class Editor implements IEditor, IEditedWorld {
           ];
         }
         case "legend":
-          return [];
+          return [
+            { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries },
+          ];
         default: {
           const unhandled: never = note;
           throw new Error(`unhandled note ${String(unhandled)}`);
