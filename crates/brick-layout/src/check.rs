@@ -6,7 +6,7 @@ use crate::bodies::{BodyError, BodyWorld, CellScan, HeldBody};
 use crate::bridge::Proposals;
 use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
-use crate::mate_zones::{Engagement, MateRow};
+use crate::mate_zones::{Engagement, MateRow, ANY_INSTANCE};
 use crate::placed::Region;
 use crate::plugin::LayoutPlugins;
 use crate::pose::LatticePose;
@@ -184,8 +184,10 @@ impl Joints {
         partner_instance: i32,
         engaged: Option<&Engagement>,
     ) -> u32 {
-        let identified =
-            partner != NO_PARTNER && instance != NO_INSTANCE && partner_instance != NO_INSTANCE;
+        let identified = partner != NO_PARTNER
+            && instance != NO_INSTANCE
+            && partner_instance != NO_INSTANCE
+            && partner_instance != ANY_INSTANCE;
         let Some(engaged) = engaged.filter(|_| identified) else {
             return self.fresh();
         };
@@ -562,11 +564,21 @@ impl Checker {
             query.pose,
             which,
             |_, run, classes| match run {
-                MateRun::Studs(studs) => mates.extend(studs.iter().map(|stud| Mate {
-                    connector: stud.connector,
-                    partner: stud.partner.0 as i32,
-                    partner_instance: NO_INSTANCE,
-                    spanned: None,
+                MateRun::Studs(studs) => mates.extend(studs.iter().map(|stud| {
+                    Mate {
+                        connector: stud.connector,
+                        partner: stud.partner.0 as i32,
+                        partner_instance: ANY_INSTANCE,
+                        spanned: Some(Spanned {
+                            partner_shape: classes
+                                .member(stud.partner_class)
+                                .map_or(u32::MAX, |(shape, _)| shape),
+                            offset: stud.offset,
+                            axis: stud.axis.code(),
+                            at: stud.at,
+                            partner_at: stud.partner_at,
+                        }),
+                    }
                 })),
                 MateRun::Sparse(rows) => mates.extend(rows.iter().map(|row| {
                     Mate {
@@ -595,7 +607,7 @@ impl Checker {
         query: &CheckQuery<'_>,
         held: HeldBody,
     ) -> Result<usize, CheckError> {
-        self.gather(worlds.solver, query, Mates::NamingParts)?;
+        self.gather(worlds.solver, query, Mates::All)?;
         let part = query.solver_part;
         let facts = worlds.solver.facts(part).unwrap_or_default();
         self.rows.clear();

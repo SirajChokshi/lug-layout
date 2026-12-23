@@ -82,7 +82,10 @@ export type PaletteLevel = "detailed" | "far";
 export interface NeededMeshListener {
   hold(detailedIndices: Uint32Array, farIndices: Uint32Array): void;
   release(detailedIndices: Uint32Array, farIndices: Uint32Array): void;
+  setWaiting?(waiting: boolean): void;
 }
+
+export const STUD_OF_UNOWNED_PART = 0x80000000;
 
 export interface PartMeshUpdate {
   readonly index: number;
@@ -119,6 +122,8 @@ export interface ChunkInstances {
   readonly matrices: Float32Array;
   readonly studs: StudInstances;
   readonly voxelized?: Uint8Array;
+  readonly owners?: Uint32Array;
+  readonly studOwners?: Uint32Array;
 }
 
 export type ChunkTier = "near" | "mid" | "far";
@@ -224,6 +229,8 @@ export interface TrackEndMarker {
   readonly kind: TrackEndKind;
   readonly widthLdu: number | null;
 }
+
+export type TrackJoinMarker = Omit<TrackEndMarker, "kind">;
 
 export const RAY_FLOATS = 6;
 export const RAY_NDC_X = 0;
@@ -352,8 +359,11 @@ export interface ISceneBackend {
   setPalette(palette: PartPalette): void;
   addParts(parts: ReadonlyArray<PartAsset>): void;
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
+  settleMissingMesh?(index: number, level: PaletteLevel): void;
+  expectMesh?(index: number, level: PaletteLevel): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
+  settleMissingFarModel?(modelIndex: number): void;
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
@@ -369,7 +379,10 @@ export interface ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins?: ReadonlyArray<TrackJoinMarker>,
+  ): void;
   setGround(ground: GroundSettings | null): void;
   setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
