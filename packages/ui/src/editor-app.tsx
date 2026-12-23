@@ -97,7 +97,7 @@ import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
-import { useEditorSnapshot, useShellSnapshot } from "./use-editor.ts";
+import { useEditorSnapshot, useShellSnapshot, useChromeSnapshot } from "./use-editor.ts";
 import { focusLayoutSoon, useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -311,6 +311,16 @@ function LiveSnapshot({
   readonly children: (snapshot: EditorSnapshot) => ReactNode;
 }) {
   return children(useEditorSnapshot(editor));
+}
+
+function ChromeSnapshot({
+  editor,
+  children,
+}: {
+  readonly editor: IEditor;
+  readonly children: (snapshot: EditorSnapshot) => ReactNode;
+}) {
+  return children(useChromeSnapshot(editor));
 }
 
 function usePointerAttributes(editor: IEditor, root: HTMLDivElement | null): void {
@@ -609,7 +619,7 @@ function EditorShell({
           {narrow && (
             <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
           )}
-          <LiveSnapshot editor={editor}>
+          <ChromeSnapshot editor={editor}>
             {(live) => (
               <PlacementToolbar
                 editor={editor}
@@ -620,7 +630,7 @@ function EditorShell({
                 onShellCommand={runShellCommand}
               />
             )}
-          </LiveSnapshot>
+          </ChromeSnapshot>
           <ViewControls
             editor={editor}
             camera={camera}
@@ -661,7 +671,7 @@ function EditorShell({
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}
-          <LiveSnapshot editor={editor}>
+          <ChromeSnapshot editor={editor}>
             {(live) => (
               <SelectionPanel
                 editor={editor}
@@ -671,7 +681,7 @@ function EditorShell({
                 onEditorAction={runAction}
               />
             )}
-          </LiveSnapshot>
+          </ChromeSnapshot>
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
@@ -752,6 +762,7 @@ function EditorShell({
               service={bomService}
               ownedParts={ownedParts}
               source={editor}
+              roster={roster}
               selectionLabel={selectionLabel(snapshot.selection)}
               plans={plans}
               thumbnails={palette.thumbnails}

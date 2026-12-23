@@ -701,6 +701,7 @@ export type { Lever } from "./edit/track-pieces.ts";
 export type {
   BillOfMaterials,
   BomFiles,
+  BroughtModel,
   BomInput,
   BomScope,
   BomTotals,
@@ -716,6 +717,7 @@ export type {
   UnloadedLine,
 } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
+export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
 export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
