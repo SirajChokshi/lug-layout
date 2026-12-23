@@ -78,6 +78,7 @@ import {
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
+  WORLD_DELETIONS,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
@@ -88,6 +89,7 @@ import {
   type IPersistenceRequests,
   type IImportCompactor,
   type ImportCompaction,
+  type IWorldDeletions,
   type IWorldLocks,
   type PersistentStorage,
   type IWorldRepository,
@@ -1116,6 +1118,7 @@ export class WorldSession implements IWorldSession {
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
     @inject(WORLD_LOCKS) private readonly locks: IWorldLocks,
     @inject(WORLD_SAVES) private readonly saves: IWorldSaves,
+    @inject(WORLD_DELETIONS) private readonly deletions: IWorldDeletions,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(CREDITS) private readonly credits: ICredits,
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
@@ -1141,6 +1144,12 @@ export class WorldSession implements IWorldSession {
     >,
   ) {
     roster.onEdit(() => this.documentEdited());
+    deletions.listen((id) => this.deletedElsewhere(id));
+  }
+
+  private deletedElsewhere(id: string): void {
+    if (this.current?.id === id || !this.state.worlds.some((world) => world.id === id)) return;
+    this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
   }
 
   private reportDone(
@@ -2766,11 +2775,14 @@ export class WorldSession implements IWorldSession {
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
             throw error;
           }
+          this.deletions.announce(id);
           this.copyLost = false;
           this.releaseLease();
           this.syncUnsaved();
           await this.openLatestOrNew();
-        } else if (!(await this.removeUnopened(id))) {
+        } else if (await this.removeUnopened(id)) {
+          this.deletions.announce(id);
+        } else {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
         await this.refreshWorlds();

@@ -918,6 +918,46 @@ describe("unsaved edits after a failed save", () => {
     });
   });
 
+  it.each([
+    ["the deleting tab's open world", true],
+    ["a world the deleting tab hasn't open", false],
+  ])(
+    "drops %s from the Worlds list of every other open tab once it's deleted, without listing again",
+    async (_world, openInDeletingTab) => {
+      const origin = new IDBFactory();
+      const deleting = await sessionOnIndexedDb({ origin });
+      deleting.session.placementsEdited(deleting.edited.place(0));
+      await vi.waitFor(() => expect(deleting.session.view().unsavedEdits).toBe(false));
+      const doomed = deleting.session.view().world?.id ?? "";
+      expect(await deleting.session.newWorld("Second")).toBe(true);
+      const kept = deleting.session.view().world?.id ?? "";
+      const others = [await sessionOnIndexedDb({ origin }), await sessionOnIndexedDb({ origin })];
+      for (const other of others) expect(await other.session.openWorld(kept)).toBe(true);
+      const onDoomed = openInDeletingTab ? await deleting.session.openWorld(doomed) : true;
+      const before = others.map(listedWorldNames);
+
+      expect(await deleting.session.deleteWorld(doomed)).toBe(true);
+      await vi.waitFor(() => {
+        for (const other of others) expect(listedWorldNames(other)).toEqual(["Second"]);
+      });
+
+      expect({
+        onDoomed,
+        before,
+        after: others.map(listedWorldNames),
+        deleting: listedWorldNames(deleting),
+      }).toEqual({
+        onDoomed: true,
+        before: [
+          ["Second", "World 1"],
+          ["Second", "World 1"],
+        ],
+        after: [["Second"], ["Second"]],
+        deleting: ["Second"],
+      });
+    },
+  );
+
   it("refuses to discard, saying this tab deleted the world, when the tab's own delete left it on that world because the next world failed to open, and keeps its edits without storing the world again", async () => {
     const origin = new IDBFactory();
     const { session, repository, edited } = await sessionOnIndexedDb({ origin });
@@ -2872,6 +2912,13 @@ describe("the watch on the open world's stored copy", () => {
 
 const WORLD_1_STORED_AGAIN =
   "This browser cleared the saved copy of World 1. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.";
+
+function listedWorldNames(tab: { readonly session: IWorldSession }): string[] {
+  return tab.session
+    .view()
+    .worlds.map((world) => world.name)
+    .toSorted();
+}
 
 const DELETED_WORLD_TOLD =
   "World 1 was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
