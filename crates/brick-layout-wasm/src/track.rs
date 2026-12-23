@@ -16,8 +16,8 @@ use lug_engine::track::{
     BranchEnd, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart, EndAt, EndRail,
     Entry, Exchange, Frame, InsertionEnd, InsertionPlacement, Insertions, KitFrames, LaidAt,
     LaidTrackPiece, ModelAt, Outcome, OuterChoice, OuterLoopKit, OuterLoops, OuterRefusal,
-    PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery, Turnout,
-    WidePose, DESCENT_CANDIDATES, HEADINGS,
+    PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery,
+    Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -134,6 +134,7 @@ pub(crate) fn taken<T>(
 pub const INSERTIONS_PREPARE: u32 = 0;
 pub const INSERTIONS_QUERY: u32 = 1;
 pub const INSERTIONS_STRAIGHT: u32 = 2;
+pub const INSERTIONS_MODEL_QUERY: u32 = 3;
 const NO_OFF_JOINT: u32 = u32::MAX;
 
 pub(crate) fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
@@ -895,9 +896,11 @@ fn insertion_layout(staged: &mut Staged<'_>) -> Option<Insertions> {
             .map(|_| {
                 let pose = staged.pose()?;
                 let partner = staged.word()? as u32 as i32;
+                let fit = insertion_fit(staged)?;
                 Some(InsertionEnd {
                     pose,
                     partner: i64::from(partner),
+                    fit,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -920,10 +923,23 @@ fn insertion_layout(staged: &mut Staged<'_>) -> Option<Insertions> {
     Some(Insertions::new(placements))
 }
 
-fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
-    let ends = (0..staged.word()?)
-        .map(|_| staged.pose())
-        .collect::<Option<Vec<_>>>()?;
+fn insertion_fit(staged: &mut Staged<'_>) -> Option<RailFit> {
+    Some(RailFit {
+        system: staged.word()? as u32,
+        rail: staged.word()? as u32,
+    })
+}
+
+fn insertion_arrangement(staged: &mut Staged<'_>, model: bool) -> Option<Arrangement> {
+    let count = staged.word()?;
+    let mut ends = Vec::new();
+    let mut fits = Vec::new();
+    for _ in 0..count {
+        ends.push(staged.pose()?);
+        if model {
+            fits.push(insertion_fit(staged)?);
+        }
+    }
     let pieces = (0..staged.word()?)
         .map(|_| {
             Some(ArrangedPiece {
@@ -932,7 +948,11 @@ fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(Arrangement { ends, pieces })
+    Some(Arrangement {
+        ends,
+        pieces,
+        model_fits: model.then_some(fits),
+    })
 }
 
 impl State {
@@ -1127,10 +1147,11 @@ impl State {
             self.out.extend([4, kind, bits as u32, (bits >> 32) as u32]);
             return 0;
         }
-        if mode != INSERTIONS_QUERY {
+        if mode != INSERTIONS_QUERY && mode != INSERTIONS_MODEL_QUERY {
             return BAD_TRACK_STAGING;
         }
-        let Some(arrangement) = insertion_arrangement(&mut staged) else {
+        let Some(arrangement) = insertion_arrangement(&mut staged, mode == INSERTIONS_MODEL_QUERY)
+        else {
             return BAD_TRACK_STAGING;
         };
         let found = insertions.insertions(liftable as usize, through as usize, &arrangement);
