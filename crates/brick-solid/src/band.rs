@@ -31,10 +31,6 @@ impl BandStep {
         }
     }
 
-    pub fn meets(&self, other: &BandStep) -> bool {
-        self <= other || self.sub(other) < 1
-    }
-
     pub fn identified(self) -> BandStep {
         let nearest = self.to_f64().round();
         let Ok(grid) = i32::try_from(nearest as i64) else {

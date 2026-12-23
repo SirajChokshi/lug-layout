@@ -155,7 +155,7 @@ fn merged(mut spans: Vec<[BandStep; 2]>) -> Vec<[BandStep; 2]> {
     let mut runs: Vec<[BandStep; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match runs.last_mut() {
-            Some(last) if from.meets(&last[1]) => last[1] = last[1].clone().max(to),
+            Some(last) if from <= last[1] => last[1] = last[1].clone().max(to),
             _ => runs.push([from, to]),
         }
     }
@@ -200,7 +200,7 @@ fn tread_of(
     let (&first, &last) = (tied.first()?, tied.last()?);
     let contiguous = tied
         .windows(2)
-        .all(|pair| pair[1] == pair[0] + 1 && chains[pair[1]].inner.meets(&chains[pair[0]].outer));
+        .all(|pair| pair[1] == pair[0] + 1 && chains[pair[1]].inner <= chains[pair[0]].outer);
     contiguous.then(|| SideBand {
         inner: chains[first].inner.clone(),
         outer: chains[last].outer.clone(),
