@@ -287,7 +287,7 @@ function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
 
-export type SaveState = "saved" | "saving" | "failed" | "off";
+export type SaveState = "saved" | "saving" | "failed" | "off" | "deleted";
 
 export interface WorldFileView {
   readonly id: string | null;
@@ -1918,18 +1918,24 @@ export class WorldSession implements IWorldSession {
 
   private setWorldView(current: OpenWorld, patch: Partial<WorldFileView>): void {
     const previous = this.state.world?.id === current.id ? this.state.world : null;
+    const world = {
+      id: current.id,
+      name: current.name,
+      placements: previous?.placements ?? 0,
+      track: previous?.track ?? 0,
+      shards: previous?.shards ?? 0,
+      save: previous?.save ?? "saved",
+      pinnedBundleVersion: current.pinnedBundleVersion,
+      openMs: current.openMs,
+      ...patch,
+    };
     this.update({
-      world: {
-        id: current.id,
-        name: current.name,
-        placements: previous?.placements ?? 0,
-        track: previous?.track ?? 0,
-        shards: previous?.shards ?? 0,
-        save: previous?.save ?? "saved",
-        pinnedBundleVersion: current.pinnedBundleVersion,
-        openMs: current.openMs,
-        ...patch,
-      },
+      world:
+        current.id !== null &&
+        this.deletedWorlds.has(current.id) &&
+        !this.state.worlds.some((listed) => listed.id === current.id)
+          ? { ...world, save: "deleted" }
+          : world,
     });
   }
 
@@ -2099,6 +2105,7 @@ export class WorldSession implements IWorldSession {
 
   private unlistWorld(id: string): void {
     this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
+    if (this.current?.id === id) this.setWorldView(this.current, {});
   }
 
   private async leaveDeleted(id: string, name: string): Promise<void> {
