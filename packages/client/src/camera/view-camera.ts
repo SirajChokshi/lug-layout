@@ -27,6 +27,7 @@ const PLAN_EYE_HEIGHT_LDU = 40_000;
 const INITIAL_DISTANCE_LDU = 2_600;
 const INITIAL_YAW = NORTH_UP_YAW;
 const INITIAL_PITCH = 0.75;
+const READABLE_PITCH = 0.5;
 export const FRAME_MARGIN = 1.12;
 const TWEEN_MS = 420;
 const ZOOM_GLIDE_TIME_CONSTANT_MS = 70;
@@ -108,6 +109,7 @@ export interface CapturedView {
   readonly pose: SavedViewV1;
   readonly orbitYaw: number;
   readonly orbitPitch: number;
+  readonly orbitTargetY: number;
 }
 
 function requireFiniteTarget(x: number, z: number): void {
@@ -497,6 +499,7 @@ export class ViewCamera {
       pose: { targetX, targetY, targetZ, distance, yaw, pitch },
       orbitYaw: orbit.yaw,
       orbitPitch: orbit.pitch,
+      orbitTargetY: orbit.targetY,
     };
   }
 
@@ -511,6 +514,7 @@ export class ViewCamera {
     this.to.pitch = pose.pitch;
     this.orbitAngles.yaw = view.orbitYaw;
     this.orbitAngles.pitch = view.orbitPitch;
+    this.orbitAngles.targetY = view.orbitTargetY;
     if (view.mode === "orbit") this.orthographic = false;
     this.mode = view.mode;
     this.startTween();
@@ -604,6 +608,17 @@ export class ViewCamera {
 
   frame(box: WorldBox): void {
     this.frameBoxes(boxFloats(box));
+  }
+
+  fitAll(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
+    if (!this.tweening) this.to.copy(this.pose);
+    const orbit = this.mode === "plan" ? this.orbitAngles : this.to;
+    if (orbit.pitch < READABLE_PITCH) orbit.pitch = INITIAL_PITCH;
+    if (this.mode === "plan") this.orbitAngles.targetY = 0;
+    this.aimAt(boxes, this.to);
+    this.startTween();
+    this.framing = boxes;
   }
 
   frameBoxes(boxes: Float64Array): void {

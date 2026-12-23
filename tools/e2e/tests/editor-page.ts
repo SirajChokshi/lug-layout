@@ -988,7 +988,7 @@ export class EditorPage {
   }
 
   async throwSelectedSwitch(): Promise<void> {
-    await this.page.locator('section.selection-panel [data-action="throw-switch"]').click();
+    await this.page.locator('.selection-panel [data-action="throw-switch"]').click();
     await this.settle();
   }
 

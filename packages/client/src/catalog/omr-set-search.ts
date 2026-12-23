@@ -1,6 +1,7 @@
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
+import { nextTask } from "../sheets/next-task.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
 import {
@@ -37,6 +38,8 @@ export interface IOmrSetSearch {
 const OMR_SET_RESULT_LIMIT = 500;
 const NO_THEMES: ReadonlyArray<OmrThemeChoice> = [];
 const MIN_QUERY_LENGTH = 2;
+const SEARCH_INDEX_SLICE = 64;
+const SEARCH_INDEX_BUDGET_MS = 8;
 const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
 
 @injectable()
@@ -113,6 +116,7 @@ export class OmrSetSearch implements IOmrSetSearch {
         }
         this.index = new OmrSetIndex(file);
         this.set(this.searched());
+        void this.indexForSearch(this.index);
       },
       (error: unknown) => {
         this.loading = null;
@@ -126,6 +130,16 @@ export class OmrSetSearch implements IOmrSetSearch {
       },
     );
     return this.loading;
+  }
+
+  private async indexForSearch(index: OmrSetIndex): Promise<void> {
+    while (!index.searchable) {
+      await nextTask();
+      const started = performance.now();
+      do index.indexForSearch(SEARCH_INDEX_SLICE);
+      while (!index.searchable && performance.now() - started < SEARCH_INDEX_BUDGET_MS);
+    }
+    if (this.state.status === "loading") this.set(this.searched());
   }
 
   private searched(): OmrSetSearchView {
@@ -143,6 +157,7 @@ export class OmrSetSearch implements IOmrSetSearch {
     const idle = { query: text, status: "idle", hits: [], total: 0, withoutModel: 0 } as const;
     if (index === null) return { ...idle, ...known, browsing: false };
     if (text.length >= MIN_QUERY_LENGTH) {
+      if (!index.searchable) return { ...idle, ...known, status: "loading", browsing: false };
       const found = index.search(this.query, OMR_SET_RESULT_LIMIT, this.inCatalog, filter);
       return { query: text, status: "ready", ...found, ...known, browsing: false };
     }
