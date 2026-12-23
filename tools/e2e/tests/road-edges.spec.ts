@@ -73,14 +73,15 @@ test("9V track drawn across a road plate lists a level crossing whose suggested 
     .getByRole("list", { name: "Level crossings" })
     .getByRole("listitem")
     .first();
-  await expect(crossing).toContainText("more suggested");
+  await expect(crossing).toContainText("Ramps on both sides of the track");
+  await expect(crossing).toContainText("flush with the rail top");
   const suggested = Number(await crossing.getAttribute("data-suggested"));
   expect(suggested).toBeGreaterThan(0);
   const before = (await editor.poses()).length;
   await crossing.getByRole("button", { name: /^Place \d+ ramps?$/u }).click();
   await expect(crossing).toHaveAttribute("data-placed", String(suggested));
   await expect(crossing).toHaveAttribute("data-suggested", "0");
-  await expect(crossing).toContainText(`all ${suggested} placed`);
+  await expect(crossing).toContainText("Every ramp is placed.");
   expect((await editor.poses()).length).toBe(before + suggested);
   await page.screenshot({ path: test.info().outputPath("crossing-ramps-placed.png") });
 

@@ -110,6 +110,8 @@ export interface FarModelPlacement {
   readonly chunkKeys: ReadonlyArray<number>;
 }
 
+export const CROSSING_RAMP_PREVIEW_CHUNK = -1;
+
 export interface ChunkInstances {
   readonly originX: number;
   readonly originZ: number;

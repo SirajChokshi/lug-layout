@@ -2626,6 +2626,32 @@ footer a {
   margin: 0 0 var(--space-2);
 }
 
+.crossing-summary ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.crossing-summary p {
+  margin: 0 0 var(--space-2);
+}
+
+.crossing-detail {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-small);
+}
+
+.track-crossings {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .road-crossing-actions {
   display: flex;
   gap: var(--space-2);

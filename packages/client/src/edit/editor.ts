@@ -200,6 +200,7 @@ import {
   type LookSettings,
   type ISceneBackend,
   type WorldBox,
+  CROSSING_RAMP_PREVIEW_CHUNK,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
 import {
@@ -1187,6 +1188,7 @@ export interface EditorDump {
   readonly roads: RoadJoinReport;
   readonly crossings: ReadonlyArray<CrossingDump>;
   readonly studs: StudTotals;
+  readonly rampPreviewParts: number;
   readonly studChecks: number;
 }
 
@@ -2124,29 +2126,9 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
-interface RampOutlines {
+interface RampPreview {
   readonly crossings: ReadonlyArray<SuggestedCrossing>;
-  readonly markers: ReadonlyArray<EdgeMarker>;
-}
-
-const RAMP_OUTLINE_LDU = 4;
-const RAMP_OUTLINE_LIFT_LDU = 5;
-const RAMP_OUTLINE_HEIGHT_LDU = 2;
-
-function rampOutlineMarkers({ rect, undersideLdu }: SeatedRamp): ReadonlyArray<EdgeMarker> {
-  const minY = undersideLdu + RAMP_OUTLINE_LIFT_LDU;
-  const maxY = minY + RAMP_OUTLINE_HEIGHT_LDU;
-  const { minX, minZ, maxX, maxZ } = rect;
-  const edge = (x0: number, z0: number, x1: number, z1: number): EdgeMarker => ({
-    kind: "ramp",
-    box: { minX: x0, minY, minZ: z0, maxX: x1, maxY, maxZ: z1 },
-  });
-  return [
-    edge(minX, minZ, maxX, minZ + RAMP_OUTLINE_LDU),
-    edge(minX, maxZ - RAMP_OUTLINE_LDU, maxX, maxZ),
-    edge(minX, minZ, minX + RAMP_OUTLINE_LDU, maxZ),
-    edge(maxX - RAMP_OUTLINE_LDU, minZ, maxX, maxZ),
-  ];
+  readonly loaded: number;
 }
 
 interface MetRoads {
@@ -3984,7 +3966,10 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
-  private rampOutlines: RampOutlines | null = null;
+  private rampPreview: RampPreview | null = null;
+  private rampPreviewParts = 0;
+  private readonly rampRefs = new Map<string, number | null>();
+  private readonly rampLoads = new Set<string>();
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
@@ -11121,19 +11106,50 @@ export class Editor implements IEditor, IEditedWorld {
       this.state.showJoins && !this.playView
         ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
         : [];
-    const ramps = this.playView ? [] : this.rampMarkers();
-    this.backend.setMarkers(ramps.length === 0 ? joins : [...joins, ...ramps]);
+    this.backend.setMarkers(joins);
+    this.showRampPreview();
   }
 
-  private rampMarkers(): ReadonlyArray<EdgeMarker> {
-    const crossings = this.trackWorld.crossings();
-    if (this.rampOutlines?.crossings !== crossings) {
-      this.rampOutlines = {
-        crossings,
-        markers: crossings.flatMap(({ ramps }) => ramps.flatMap(rampOutlineMarkers)),
-      };
+  private loadRamp(part: string): void {
+    if (this.rampLoads.has(part)) return;
+    this.rampLoads.add(part);
+    void this.rampRef(part).then((refId) => {
+      this.rampRefs.set(part, refId);
+      this.showMarkers();
+    });
+  }
+
+  private showRampPreview(): void {
+    const crossings = this.playView ? [] : this.trackWorld.crossings();
+    const last = this.rampPreview;
+    if (last?.crossings === crossings && last.loaded === this.rampRefs.size) return;
+    const members: GhostMember[] = [];
+    for (const { ramps } of crossings) {
+      for (const ramp of ramps) {
+        if (!this.rampRefs.has(ramp.part)) {
+          this.loadRamp(ramp.part);
+          continue;
+        }
+        const refId = this.rampRefs.get(ramp.part) ?? null;
+        const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
+        const pose = refId !== null && placeable ? rampPose(placeable, refId, ramp) : null;
+        if (!placeable || !pose) continue;
+        const layered = this.asNewPlacement(pose);
+        const check: ModelCheck = {
+          models: [{ model: null, placeable, pose: layered, component: 0 }],
+          exempt: NO_MODELS,
+          placedRoads: this.placedRoads,
+          trackSkip: NO_TRACK_SKIP,
+          riding: NO_RIDING_TRAINS,
+        };
+        if (this.modelRefusal(check, [layered]) === null) members.push({ placeable, pose });
+      }
     }
-    return this.rampOutlines.markers;
+    this.rampPreview = { crossings, loaded: this.rampRefs.size };
+    const preview = members.length === 0 ? null : groupGhost(members, WORLD_FRAME);
+    this.rampPreviewParts = preview?.count ?? 0;
+    if (preview) this.backend.setChunk(CROSSING_RAMP_PREVIEW_CHUNK, preview);
+    else this.backend.deleteChunk(CROSSING_RAMP_PREVIEW_CHUNK);
   }
 
   private joinMarkerOf(segment: RoadEdgeSegment): EdgeMarker {
@@ -16605,6 +16621,7 @@ export class Editor implements IEditor, IEditedWorld {
         })),
       })),
       studs: this.placed.studTotals(),
+      rampPreviewParts: this.rampPreviewParts,
       studChecks: this.studChecks.size,
     };
   }
