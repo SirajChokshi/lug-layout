@@ -944,6 +944,10 @@ fn extended(line: &mut Centreline, before: f64, after: f64) {
 }
 
 impl LdcadPath {
+    pub fn skin_colors(&self) -> Vec<u32> {
+        self.skins.iter().map(|skin| skin.color).collect()
+    }
+
     fn cap_fallback(&self, reference: &PathReference) -> bool {
         let at = origin(&reference.matrix);
         self.caps

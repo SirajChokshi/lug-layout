@@ -272,7 +272,8 @@ fn a_path_part_keeps_the_colours_its_section_defines() {
     let sources = path_sources(&path_model(STRAIGHT, ""), &donors());
     let source = &sources["my-path.ldr"];
     assert!(source.contains("0 !COLOUR Mine CODE 300 VALUE #123456 EDGE #000000"));
-    assert!(source.lines().any(|line| line.starts_with("1 300 ")));
+    assert!(source.lines().any(|line| line.starts_with("1 0x2123456 ")));
+    assert!(!source.lines().any(|line| line.starts_with("1 300 ")));
 }
 
 #[test]

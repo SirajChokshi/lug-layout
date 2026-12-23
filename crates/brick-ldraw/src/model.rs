@@ -868,8 +868,30 @@ fn path_part_text(section: &Section, lines: &[Line]) -> String {
     out.push_str(PATH_PART_META);
     out.push('\n');
     out.push_str("0 BFC CERTIFY CCW\n");
+    let direct = |code: u32| {
+        section
+            .colours
+            .iter()
+            .rev()
+            .find(|definition| definition.colour.code == code)
+            .filter(|definition| definition.colour.draws_as_direct_colour())
+            .map_or(code, |definition| definition.colour.direct_code())
+    };
     for line in lines {
-        out.push_str(&line_text(line));
+        let mut line = line.clone();
+        match &mut line {
+            Line::Subfile { color, .. }
+            | Line::Triangle { color, .. }
+            | Line::Quad { color, .. } => {
+                *color = direct(*color);
+            }
+            Line::Certify(_)
+            | Line::NoCertify
+            | Line::SetWinding(_)
+            | Line::InvertNext
+            | Line::Edge { .. } => {}
+        }
+        out.push_str(&line_text(&line));
         out.push('\n');
     }
     out
@@ -1503,12 +1525,40 @@ impl Walk<'_> {
 }
 
 fn path_paint(model: &Walk, section: usize, path: &PathRebuild, placement: Paint) -> Paint {
+    let current = &model.sections[section];
     let defined = |code: u32| {
-        model.sections[section]
+        current
             .colours
             .iter()
             .any(|definition| definition.colour.code == code)
     };
+    let skin = current.ldcad_path.as_ref().and_then(|ldcad| {
+        ldcad
+            .skin_colors()
+            .into_iter()
+            .find(|&code| code != INHERIT_COLOR)
+    });
+    if let Some(code) = skin {
+        if let Some(index) = current
+            .colours
+            .iter()
+            .rposition(|definition| definition.colour.code == code)
+        {
+            let colour = &current.colours[index].colour;
+            return Paint {
+                code: if colour.draws_as_direct_colour() {
+                    colour.direct_code()
+                } else {
+                    code
+                },
+                defined_at: Some((section, index)),
+            };
+        }
+        return Paint {
+            code,
+            defined_at: None,
+        };
+    }
     path.pieces
         .iter()
         .map(|piece| piece.color)
