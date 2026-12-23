@@ -93,6 +93,7 @@ import {
 } from "@brr/domain";
 import {
   decodeCatalogPack,
+  decodePlanGlyph,
   encodeCatalogPack,
   isCustomPartId,
   LevelCrossingFacts,
@@ -120,6 +121,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
@@ -183,6 +185,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
 import { sizeText } from "./size-labels.ts";
+import { inheritedColorOf, type FileColored } from "../scene/file-colors.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -13558,6 +13561,85 @@ it("turns a placed road plate into a mismatch with its neighbour without refusin
   expect(roadJoin.length).toBeGreaterThan(0);
   expect(roadJoin.every((issue) => issue.severity === "error")).toBe(true);
 }, 120_000);
+
+const PALETTE_IDENTITY_FIELDS: ReadonlySet<string> = new Set([
+  "id",
+  "label",
+  "group",
+  "groupLabel",
+  "kind",
+  "credit",
+  "worldColor",
+  "inheritedColor",
+]);
+
+function comparable(value: unknown): unknown {
+  if (typeof value === "number") return value === 0 ? 0 : value;
+  if (value === null || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value))
+    return Array.from(value as unknown as ArrayLike<number>, comparable);
+  if (Array.isArray(value)) return value.map(comparable);
+  if (value instanceof Map)
+    return [...value].map(([key, entry]) => [comparable(key), comparable(entry)]);
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .map(([key, entry]) => [key, comparable(entry)]),
+  );
+}
+
+function placeableField(placeable: Placeable & FileColored, field: string): unknown {
+  if (field === "partTransforms") {
+    const { submodels, ...transforms } = placeable.partTransforms;
+    return comparable(submodels && submodels.count > 0 ? placeable.partTransforms : transforms);
+  }
+  if (field === "glyph") {
+    if (placeable.glyph === null) return null;
+    const drawn = decodePlanGlyph(placeable.glyph);
+    if (!drawn.ok) return placeable.glyph;
+    const { colors, colorIndex, ...shape } = drawn.value;
+    const tint = inheritedColorOf(placeable);
+    const pixelColors = Array.from(colorIndex, (index) => {
+      const code = colors[index];
+      return code === INHERIT_COLOR ? tint : code;
+    });
+    return comparable({ ...shape, pixelColors });
+  }
+  return comparable((placeable as unknown as Record<string, unknown>)[field]);
+}
+
+it("builds every palette baseplate and road plate, in each colour it offers, exactly as the same part builds from a user's one-line file: every placeable field but its name, shelf, credit and colour id matches, and its plan glyph draws the same samples, outline and per-pixel colours", async () => {
+  const { editor, container } = await startSeatingEditor(new MemoryRepository());
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const placeableOf = (item: string): (Placeable & FileColored) | null => {
+    const refId = catalog.itemRefId(item);
+    return refId === null ? null : (catalog.placeables()[refId] ?? null);
+  };
+  let compared = 0;
+  const differences: Array<{ readonly part: string; readonly fields: ReadonlyArray<string> }> = [];
+  for (const item of editor.snapshot().catalog) {
+    if (item.kind !== "baseplate" && item.kind !== "road-plate") continue;
+    const palette = placeableOf(item.id);
+    if (!palette) throw new Error(`${item.id} has no placeable`);
+    compared++;
+    const part = palette.group.replace("ldraw:", "");
+    const file = `my-${part}-${palette.worldColor}.ldr`;
+    const line = `1 ${palette.worldColor} 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat`;
+    const mine = placeableOf(await importUserFile(editor, file, userRoadFile(file, [line])));
+    if (!mine) throw new Error(`${file} has no placeable`);
+    const fields = new Set([...Object.keys(palette), ...Object.keys(mine)]);
+    const differing = [...fields]
+      .filter((field) => !PALETTE_IDENTITY_FIELDS.has(field))
+      .filter(
+        (field) => !isDeepStrictEqual(placeableField(palette, field), placeableField(mine, field)),
+      );
+    if (differing.length > 0)
+      differences.push({ part: `${part} in ${palette.worldColor}`, fields: differing });
+  }
+
+  expect(compared).toBeGreaterThan(0);
+  expect(differences).toEqual([]);
+}, 600_000);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
