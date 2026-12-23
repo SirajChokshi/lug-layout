@@ -40,10 +40,10 @@ impl TrackingLibrary {
     pub fn rebuild_paths(&mut self, donors: &brick_ldraw::ldcad_path::FlexibleDonors) {
         let mut model = String::new();
         let mut names: Vec<(String, String)> = Vec::new();
+        if !self.files.values().any(|text| text.contains("!LDCAD")) {
+            return;
+        }
         for (path, text) in &self.files {
-            if !text.contains("!LDCAD") {
-                continue;
-            }
             let name = path
                 .strip_prefix("parts/")
                 .or_else(|| path.strip_prefix("p/"))
