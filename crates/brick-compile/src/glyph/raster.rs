@@ -467,8 +467,8 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     }
     let extent = Extent::of(&triangles)?;
     let samples = extent.samples();
-    let tiles_wide = (-samples.x1 - 1).div_euclid(TILE_SAMPLES);
-    let tiles_deep = (-samples.z1 - 1).div_euclid(TILE_SAMPLES);
+    let tiles_wide = -(-samples.x1 - 1).div_euclid(TILE_SAMPLES);
+    let tiles_deep = -(-samples.z1 - 1).div_euclid(TILE_SAMPLES);
     let mut bins: Vec<Vec<u32>> = vec![Vec::new(); (tiles_wide * tiles_deep) as usize];
     for (index, triangle) in triangles.iter_mut().enumerate() {
         for corner in &mut triangle.corners {
