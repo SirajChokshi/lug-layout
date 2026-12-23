@@ -1,43 +1,44 @@
 use core::cmp::Ordering;
 
-use brick_math::exact::{Exact, ExactRational};
+use brick_math::exact::{Decimal, Exact};
 use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{add, normalize_heading, rotate, COEFFICIENTS, HALF_TURN, ORDER};
 
 use crate::wide::{Position, WidePose};
 
 const OUTLINE_UNITS_PER_LDU: i64 = 1_000_000;
+const OUTLINE_UNIT_LDU: &str = "0.000001";
 const QUARTER_TURN: i64 = ORDER / 4;
 
 pub const CLEAR: f64 = 0.0;
 pub const FAULT: f64 = 1.0;
 pub const UNDECIDED: f64 = 2.0;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Field {
-    a: ExactRational,
-    b: ExactRational,
-    c: ExactRational,
-    d: ExactRational,
+    a: Exact,
+    b: Exact,
+    c: Exact,
+    d: Exact,
 }
 
-fn rational(value: f64) -> ExactRational {
-    ExactRational::from_exact(&Exact::from_f64(value))
+fn rational(value: f64) -> Exact {
+    Exact::from_f64(value)
 }
 
-fn integer(value: i64) -> ExactRational {
-    ExactRational::integer(value)
+fn integer(value: i64) -> Exact {
+    Exact::integer(value)
 }
 
-fn zero() -> ExactRational {
-    ExactRational::integer(0)
+fn zero() -> Exact {
+    Exact::integer(0)
 }
 
-fn half() -> ExactRational {
-    ExactRational::ratio(1, 2).unwrap_or_else(zero)
+fn half() -> Exact {
+    Exact::from_f64(0.5)
 }
 
-fn quadrant_sign(p: &ExactRational, q: &ExactRational) -> Ordering {
+fn quadrant_sign(p: &Exact, q: &Exact) -> Ordering {
     let sp = p.sign();
     let sq = q.sign();
     if sq == Ordering::Equal {
@@ -56,7 +57,7 @@ fn quadrant_sign(p: &ExactRational, q: &ExactRational) -> Ordering {
 }
 
 impl Field {
-    fn of(value: ExactRational) -> Field {
+    fn of(value: Exact) -> Field {
         Field {
             a: value,
             b: zero(),
@@ -305,7 +306,7 @@ struct Outline {
 }
 
 fn field_of_position(position: &Position, shift: &Point) -> Point {
-    let unit = ExactRational::ratio(1, OUTLINE_UNITS_PER_LDU).unwrap_or_else(zero);
+    let unit = Decimal::parse(OUTLINE_UNIT_LDU).map_or_else(zero, |unit| unit.exact());
     let at = |k: usize| big(position[k]).mul(&unit);
     let c = [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)];
     Point {
@@ -326,7 +327,7 @@ fn field_of_position(position: &Position, shift: &Point) -> Point {
     }
 }
 
-fn big(value: i128) -> ExactRational {
+fn big(value: i128) -> Exact {
     let high = i64::try_from(value >> 32).unwrap_or(0);
     let low = i64::try_from(value & 0xffff_ffff).unwrap_or(0);
     integer(high).mul(&integer(1 << 32)).add(&integer(low))
@@ -391,6 +392,19 @@ impl Outline {
             }
         }
         self.holds_middle(rect)
+    }
+
+    fn lies_behind(&self, end: usize, way: i64, across: Axis) -> bool {
+        let face = self.ends[end].at.on(across);
+        let behind = if way > 0 {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+        self.ends
+            .iter()
+            .enumerate()
+            .all(|(k, rest)| k == end || rest.at.on(across).compare(face) == behind)
     }
 
     fn holds_middle(&self, rect: &Rect) -> bool {
@@ -573,17 +587,6 @@ fn moved_shift(shift: &Shift, axis: Axis, by: f64) -> Shift {
 }
 
 fn seam_verdict(outline: &Outline, shift: &Shift, seam: &Seam) -> Verdict {
-    let mut excuse = Seat::Never;
-    for end in &outline.ends {
-        if facing(end, seam.across).is_none() {
-            continue;
-        }
-        match seat(end, shift, seam.across, &seam.line, &seam.from, &seam.to) {
-            Seat::Always => return Verdict::Clear,
-            Seat::Sometimes => excuse = Seat::Sometimes,
-            Seat::Never => {}
-        }
-    }
     let along = other(seam.across);
     let swept_low = outline
         .bounds
@@ -593,12 +596,30 @@ fn seam_verdict(outline: &Outline, shift: &Shift, seam: &Seam) -> Verdict {
         .bounds
         .max(seam.across)
         .add(&Field::of(rational(shift.on(seam.across).high)));
+    if swept_low.compare(&seam.line) != Ordering::Less
+        || swept_high.compare(&seam.line) != Ordering::Greater
+    {
+        return Verdict::Clear;
+    }
     let margin = Field::of(integer(2));
     let low_side = side(seam, along, swept_low.sub(&margin), seam.line.clone());
     let high_side = side(seam, along, seam.line.clone(), swept_high.add(&margin));
     let maybe = outline.meets(&shift.grown(&low_side)) && outline.meets(&shift.grown(&high_side));
     if !maybe {
         return Verdict::Clear;
+    }
+    let mut excuse = Seat::Never;
+    for (k, end) in outline.ends.iter().enumerate() {
+        let joins =
+            facing(end, seam.across).is_some_and(|way| outline.lies_behind(k, way, seam.across));
+        if !joins {
+            continue;
+        }
+        match seat(end, shift, seam.across, &seam.line, &seam.from, &seam.to) {
+            Seat::Always => return Verdict::Clear,
+            Seat::Sometimes => excuse = Seat::Sometimes,
+            Seat::Never => {}
+        }
     }
     let sure = outline.meets(&shift.shrunk(&low_side)) && outline.meets(&shift.shrunk(&high_side));
     if sure && excuse == Seat::Never {
@@ -691,32 +712,12 @@ fn tabs(outline: &Outline, shift: &Shift, edges: &[Seam]) -> Tabs {
                 continue;
             };
             let seated = seat(end, shift, edge.across, &edge.line, &edge.from, &edge.to);
-            if seated == Seat::Never {
-                continue;
-            }
-            let span = shift.on(edge.across);
-            let mut all_behind = true;
-            let mut maybe_behind = true;
-            for (m, rest) in outline.ends.iter().enumerate() {
-                if m == k {
-                    continue;
-                }
-                let low = rest.at.on(edge.across).add(&Field::of(rational(span.low)));
-                let high = rest.at.on(edge.across).add(&Field::of(rational(span.high)));
-                if way > 0 {
-                    all_behind &= high.compare(&edge.line) == Ordering::Less;
-                    maybe_behind &= low.compare(&edge.line) == Ordering::Less;
-                } else {
-                    all_behind &= low.compare(&edge.line) == Ordering::Greater;
-                    maybe_behind &= high.compare(&edge.line) == Ordering::Greater;
-                }
-            }
-            if !maybe_behind {
+            if seated == Seat::Never || !outline.lies_behind(k, way, edge.across) {
                 continue;
             }
             let at = slot(edge.across, way > 0);
             tighten(&mut found.maybe[at], &edge.line, way > 0);
-            if seated == Seat::Always && all_behind {
+            if seated == Seat::Always {
                 tighten(&mut found.sure[at], &edge.line, way > 0);
             } else {
                 found.unsettled = true;
@@ -864,64 +865,59 @@ fn reaches_tables(outline: &Outline, shift: &Shift, scene: &Scene) -> bool {
         .any(|table| outline.meets(&shift.grown(table)))
 }
 
-fn crossed(runs: &[Run], seam: &Seam) -> bool {
-    runs.iter().any(|run| {
-        run.outlines
-            .iter()
-            .any(|outline| seam_verdict(outline, &run.shift, seam) != Verdict::Clear)
-    })
+fn leading(rect: &Rect, axis: Axis, way: f64) -> f64 {
+    if way > 0.0 {
+        rect.max(axis).approx()
+    } else {
+        -rect.min(axis).approx()
+    }
 }
 
-fn clearing(runs: &[Run], seams: &[Seam], seam: &Seam) -> (f64, f64) {
-    let stud = f64::from(STUD_LDU);
-    let mut lowest = seam.line.approx();
-    let mut highest = lowest;
-    for other_seam in seams
+fn shortest_move(
+    runs: &[Run],
+    body: &Body,
+    scene: &Scene,
+    edges: &[Seam],
+    axis: Axis,
+    way: f64,
+) -> Option<f64> {
+    let last_table = scene
+        .tables
         .iter()
-        .filter(|other_seam| other_seam.across == seam.across)
-    {
-        if crossed(runs, other_seam) {
-            lowest = lowest.min(other_seam.line.approx());
-            highest = highest.max(other_seam.line.approx());
-        }
-    }
-    let mut low_extent = f64::NEG_INFINITY;
-    let mut high_extent = f64::INFINITY;
-    for run in runs {
-        let span = run.shift.on(seam.across);
-        for outline in &run.outlines {
-            low_extent = low_extent.max(outline.bounds.max(seam.across).approx() + span.high);
-            high_extent = high_extent.min(outline.bounds.min(seam.across).approx() + span.low);
-        }
-    }
-    let toward_low = -((low_extent - lowest) / stud).ceil().max(1.0) * stud;
-    let toward_high = ((highest - high_extent) / stud).ceil().max(1.0) * stud;
-    (toward_low, toward_high)
+        .map(|table| leading(table, axis, way))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let trailing = runs
+        .iter()
+        .flat_map(|run| &run.outlines)
+        .map(|outline| leading(&outline.bounds, axis, -way))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let to_leave_tables = last_table + scene.reach.approx() + trailing;
+    (1..=(to_leave_tables / f64::from(STUD_LDU)).ceil() as usize)
+        .map(|studs| way * studs as f64 * f64::from(STUD_LDU))
+        .find(|&by| {
+            clears_seams(runs, &scene.seams, axis, by)
+                && body_keeps(body, scene, edges, axis, by)
+                && stays(runs, scene, edges, axis, by)
+        })
 }
 
-fn clears_line(runs: &[Run], seams: &[Seam], seam: &Seam, by: f64) -> bool {
-    for other_seam in seams {
-        if other_seam.across != seam.across {
-            continue;
-        }
-        for run in runs {
-            let moved = moved_shift(&run.shift, seam.across, by);
-            for outline in &run.outlines {
-                if seam_verdict(outline, &moved, other_seam) != Verdict::Clear {
-                    return false;
-                }
-            }
-        }
-    }
-    true
+fn clears_seams(runs: &[Run], seams: &[Seam], axis: Axis, by: f64) -> bool {
+    seams.iter().filter(|seam| seam.across == axis).all(|seam| {
+        runs.iter().all(|run| {
+            let moved = moved_shift(&run.shift, axis, by);
+            run.outlines
+                .iter()
+                .all(|outline| seam_verdict(outline, &moved, seam) == Verdict::Clear)
+        })
+    })
 }
 
 fn stays(runs: &[Run], scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -> bool {
     for run in runs {
         let moved = moved_shift(&run.shift, axis, by);
         for outline in &run.outlines {
-            if table_verdict(outline, &run.shift, scene, edges) == Verdict::Clear
-                && table_verdict(outline, &moved, scene, edges) != Verdict::Clear
+            if table_verdict(outline, &moved, scene, edges) != Verdict::Clear
+                && table_verdict(outline, &run.shift, scene, edges) == Verdict::Clear
             {
                 return false;
             }
@@ -1096,7 +1092,6 @@ pub fn judge(input: &[f64]) -> Option<Vec<f64>> {
 struct Body {
     outlines: Vec<Outline>,
     footing: Option<Vec<Rect>>,
-    disconnected: Vec<(Axis, f64)>,
 }
 
 fn decode_body(reader: &mut Reader<'_>) -> Option<Option<Body>> {
@@ -1131,16 +1126,7 @@ fn decode_body(reader: &mut Reader<'_>) -> Option<Option<Body>> {
         }
         Some(rects)
     };
-    let disconnected_count = reader.count()?;
-    let mut disconnected = Vec::with_capacity(disconnected_count);
-    for _ in 0..disconnected_count {
-        disconnected.push((axis_of(reader.next()?)?, reader.next()?));
-    }
-    Some(Some(Body {
-        outlines,
-        footing,
-        disconnected,
-    }))
+    Some(Some(Body { outlines, footing }))
 }
 
 fn moved_rect(rect: &Rect, axis: Axis, by: f64) -> Rect {
@@ -1190,13 +1176,6 @@ fn footing_crosses(footing: &[Rect], seam: &Seam, by: f64) -> bool {
 }
 
 fn body_keeps(body: &Body, scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -> bool {
-    if body
-        .disconnected
-        .iter()
-        .any(|&(refused, at)| refused == axis && at == by)
-    {
-        return false;
-    }
     let still = Shift {
         x: Span {
             low: 0.0,
@@ -1209,8 +1188,8 @@ fn body_keeps(body: &Body, scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -
     };
     let moved = moved_shift(&still, axis, by);
     for outline in &body.outlines {
-        if table_verdict(outline, &still, scene, edges) == Verdict::Clear
-            && table_verdict(outline, &moved, scene, edges) != Verdict::Clear
+        if table_verdict(outline, &moved, scene, edges) != Verdict::Clear
+            && table_verdict(outline, &still, scene, edges) == Verdict::Clear
         {
             return false;
         }
@@ -1221,8 +1200,8 @@ fn body_keeps(body: &Body, scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -
         }
     }
     if let Some(footing) = &body.footing {
-        if !footing_off_tables(footing, scene, axis, 0.0)
-            && footing_off_tables(footing, scene, axis, by)
+        if footing_off_tables(footing, scene, axis, by)
+            && !footing_off_tables(footing, scene, axis, 0.0)
         {
             return false;
         }
@@ -1285,18 +1264,13 @@ fn answer(scene: &Scene, runs: &[Run], body: Option<&Body>, moves: &[(Axis, f64)
                 verdict = verdict.join(seam_verdict(outline, &run.shift, seam));
             }
         }
-        let (toward_low, toward_high) = clearing(runs, &scene.seams, seam);
-        let kept =
-            |by: f64| body.is_some_and(|body| body_keeps(body, scene, &edges, seam.across, by));
-        let low_ok = clears_line(runs, &scene.seams, seam, toward_low)
-            && stays(runs, scene, &edges, seam.across, toward_low)
-            && kept(toward_low);
-        let high_ok = clears_line(runs, &scene.seams, seam, toward_high)
-            && stays(runs, scene, &edges, seam.across, toward_high)
-            && kept(toward_high);
         out.push(verdict.code());
-        out.push(if low_ok { toward_low } else { f64::NAN });
-        out.push(if high_ok { toward_high } else { f64::NAN });
+        for way in [-1.0, 1.0] {
+            let offered = body
+                .filter(|_| verdict == Verdict::Fault)
+                .and_then(|body| shortest_move(runs, body, scene, &edges, seam.across, way));
+            out.push(offered.unwrap_or(f64::NAN));
+        }
     }
     out.push(moves.len() as f64);
     for &(axis, by) in moves {
@@ -1345,7 +1319,7 @@ mod tests {
         judge(&input).unwrap()
     }
 
-    const EMPTY_BODY: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
+    const EMPTY_BODY: [f64; 3] = [1.0, 0.0, 0.0];
 
     #[test]
     fn a_run_ending_on_the_seam_is_excused_only_when_every_allowed_shift_keeps_its_end_there() {
@@ -1382,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_frame_move_is_refused_when_the_body_would_leave_the_tables_or_disconnect() {
+    fn a_run_frame_move_is_refused_when_the_body_would_leave_the_tables() {
         let mut input = vec![
             2.0, -800.0, -400.0, 0.0, 400.0, 0.0, -400.0, 800.0, 400.0, 0.0, 1.0, 1.0, 0.0, -400.0,
             400.0, 0.0,
@@ -1391,17 +1365,51 @@ mod tests {
         input.extend([1.0, -0.0001, -0.0001, 0.0001, 0.0001, 1.0]);
         input.extend(line(0));
         let mut footed = input.clone();
-        footed.extend([1.0, 0.0, 1.0, 1.0, 700.0, -100.0, 800.0, 100.0, 0.0]);
+        footed.extend([1.0, 0.0, 1.0, 1.0, 700.0, -100.0, 800.0, 100.0]);
         let out = judge(&footed).unwrap();
         assert_eq!(out[4], -100.0);
         assert!(out[5].is_nan());
-        let mut cut = input.clone();
-        cut.extend([1.0, 0.0, 0.0, 1.0, 1.0, -100.0]);
-        let out = judge(&cut).unwrap();
-        assert!(out[4].is_nan());
-        assert_eq!(out[5], 260.0);
         let out = judge(&input).unwrap();
         assert!(out[4].is_nan() && out[5].is_nan());
+    }
+
+    fn judge_on_two_tables(frame_x: f64, pieces: &[Vec<f64>], footing: &[f64]) -> Vec<f64> {
+        let mut input = vec![
+            2.0, -800.0, -400.0, 0.0, 400.0, 0.0, -400.0, 800.0, 400.0, 0.0, 1.0, 1.0, 0.0, -400.0,
+            400.0, 0.0,
+        ];
+        input.extend([frame_x, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        input.extend([1.0, -0.0001, -0.0001, 0.0001, 0.0001]);
+        input.push(pieces.len() as f64);
+        input.extend(pieces.iter().flatten());
+        input.extend([1.0, 0.0, 1.0, (footing.len() / 4) as f64]);
+        input.extend(footing);
+        judge(&input).unwrap()
+    }
+
+    #[test]
+    fn a_run_on_a_wider_baseplate_is_offered_the_move_that_clears_the_baseplate_too() {
+        let out = judge_on_two_tables(0.0, &[line(0)], &[-320.0, -320.0, 320.0, 320.0]);
+        assert_eq!(out[3..6], [FAULT, -320.0, 320.0]);
+    }
+
+    #[test]
+    fn a_piece_standing_clear_of_the_seam_doesnt_lengthen_the_move() {
+        let mut clear = line(0);
+        clear[0] = 20.0;
+        let out = judge_on_two_tables(0.0, &[line(0), clear], &[]);
+        assert_eq!(out[3..6], [FAULT, -180.0, 180.0]);
+    }
+
+    #[test]
+    fn an_end_on_the_seam_excuses_only_a_piece_whose_other_ends_lie_behind_it() {
+        let ends_at = line(0).len() - 19;
+        let mut switch = line(0);
+        switch[ends_at] = 3.0;
+        switch.extend([-8.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 7.0]);
+        assert_eq!(judge_on_two_tables(8.0, &[line(0)], &[])[3], UNDECIDED);
+        let out = judge_on_two_tables(8.0, &[switch], &[]);
+        assert_eq!(out[3..6], [FAULT, -340.0, 20.0]);
     }
 
     #[test]
