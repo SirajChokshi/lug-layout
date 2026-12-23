@@ -55,7 +55,7 @@ test("the menubar and the toolstrip share the banner, the tool HUD's hotbar sits
   const banner = page.getByRole("banner");
   await expect(banner.getByRole("group", { name: "Mode" })).toBeVisible();
   await expect(banner.getByRole("button", { name: "Fit all" })).toBeVisible();
-  await editor.choose(BASEPLATE);
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await expect(
     page.getByRole("region", { name: "Tool", exact: true }).getByRole("list", { name: "Hotbar" }),
   ).toBeVisible();

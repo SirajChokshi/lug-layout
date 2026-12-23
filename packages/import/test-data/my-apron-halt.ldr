@@ -1,0 +1,14 @@
+0 My apron halt
+0 Name: my-apron-halt.ldr
+0 Author: Brick Railroad tests, a user's own halt module with a one-stud apron on its right edge
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat
+1 72 160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat
+1 19 320 -8 -280 0 0 1 0 1 0 -1 0 0 3020.dat
+1 19 320 -8 -200 0 0 1 0 1 0 -1 0 0 3020.dat
+1 19 320 -8 -120 0 0 1 0 1 0 -1 0 0 3020.dat
+1 19 320 -8 120 0 0 1 0 1 0 -1 0 0 3020.dat
+1 19 320 -8 200 0 0 1 0 1 0 -1 0 0 3020.dat
+1 19 320 -8 280 0 0 1 0 1 0 -1 0 0 3020.dat

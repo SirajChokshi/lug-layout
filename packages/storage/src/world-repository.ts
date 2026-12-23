@@ -510,19 +510,50 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const values = await this.withIndex((db) =>
       requestResult(db.transaction(WORLD_INDEX_STORE).objectStore(WORLD_INDEX_STORE).getAll()),
     );
-    return indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const listed = indexEntries(values).toSorted((a, b) => b.savedAt - a.savedAt);
+    const tombstoned = await this.tombstonedIds().catch(() => new Set<string>());
+    const leftovers = new Set<string>();
+    for (const world of listed) {
+      if (tombstoned.has(world.id) && !(await this.copyStored(world.id).catch(() => true))) {
+        leftovers.add(world.id);
+      }
+    }
+    return leftovers.size === 0 ? listed : listed.filter((world) => !leftovers.has(world.id));
   }
 
-  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
-    const listed = await this.listed(id);
-    const manifest =
+  private async tombstonedIds(): Promise<Set<string>> {
+    const db = await openExistingDatabase(
+      this.factory,
+      DELETED_WORLDS_DATABASE,
+      [{ name: DELETED_WORLDS_STORE, keyPath: "id" }],
+      1,
+    );
+    if (db === null) return new Set();
+    try {
+      const keys = await requestResult(
+        db.transaction(DELETED_WORLDS_STORE).objectStore(DELETED_WORLDS_STORE).getAllKeys(),
+      );
+      return new Set(keys.map(String));
+    } finally {
+      db.close();
+    }
+  }
+
+  private async copyStored(id: string): Promise<boolean> {
+    return (
       (await this.withExistingWorld(
         id,
         async (db) =>
           (await requestResult(
             db.transaction(MANIFEST_STORE).objectStore(MANIFEST_STORE).count(MANIFEST_KEY),
           )) > 0,
-      )) ?? false;
+      )) ?? false
+    );
+  }
+
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const listed = await this.listed(id);
+    const manifest = await this.copyStored(id);
     const wanted = [...new Set(imports)];
     const missingImports =
       wanted.length === 0

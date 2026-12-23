@@ -52,13 +52,23 @@ function statsOfLast(solves: ReadonlyArray<number>): TrackSolveStats {
   return { samples: count, medianMs: at(MEDIAN), p95Ms: at(P95), maxMs: last[count - 1] ?? 0 };
 }
 
+function copied(live: TrackSolveStats | null): TrackSolveStats | null {
+  if (live === null) return null;
+  return {
+    samples: live.samples,
+    medianMs: live.medianMs,
+    p95Ms: live.p95Ms,
+    maxMs: live.maxMs,
+  };
+}
+
 it("reports the median, p95 and max of every solve up to 1,024, then of the last 1,024", () => {
   const samples = new SolveSamples();
-  expect(samples.stats()).toBeNull();
+  expect(samples.live()).toBeNull();
   const after = new Map<number, unknown>();
   for (let i = 0; i < 1500; i++) {
     samples.push(solveMs(i));
-    if (i === 4 || i === 1023 || i === 1499) after.set(i + 1, samples.stats());
+    if (i === 4 || i === 1023 || i === 1499) after.set(i + 1, copied(samples.live()));
   }
   expect(after.get(5)).toEqual({ samples: 5, medianMs: 74.25, p95Ms: 148.5, maxMs: 148.5 });
   expect(after.get(1024)).toEqual({
@@ -85,7 +95,7 @@ it("reports what sorting the last 1,024 solves afresh reports, after each of 6,0
   for (const ms of tieHeavyMs(TIE_SOLVES)) {
     samples.push(ms);
     solves.push(ms);
-    const kept = samples.stats();
+    const kept = copied(samples.live());
     const sorted = statsOfLast(solves);
     if (JSON.stringify(kept) !== JSON.stringify(sorted)) {
       differing.push({ solve: solves.length, kept, sorted });
