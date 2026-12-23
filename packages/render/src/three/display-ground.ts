@@ -37,6 +37,7 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
 import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
 import {
   FLOOR_RENDER_ORDER,
@@ -192,8 +193,8 @@ export class DisplayGround {
   private readonly table: Mesh;
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
+  private readonly planView = uniform(0);
   private readonly carriesPlanTables = uniform(0);
-  private readonly floorGridShown = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
@@ -214,9 +215,7 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      gridded(FLOOR_COLOR, this.floorGridShown.mul(this.gridFade())).mul(
-        this.floorShade(positionWorld.xz),
-      ),
+      linearRgb(FLOOR_COLOR).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -270,7 +269,10 @@ export class DisplayGround {
     );
     const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
     const stageGrid = this.gridShown.mul(this.gridFade());
-    const top = vec4(gridded(TABLE_TOP_COLOR, stageGrid), 1);
+    const top = vec4(
+      mix(gridded(TABLE_TOP_COLOR, stageGrid), gridded(PLAN_GROUND_SRGB, stageGrid), this.planView),
+      1,
+    );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
     return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
@@ -290,7 +292,9 @@ export class DisplayGround {
   }
 
   planTableShadow(): Node<"vec3"> {
-    return linearRgb(TABLE_TOP_COLOR).mul(PLAN_TABLE_SHADOW_SHARE);
+    return mix(linearRgb(TABLE_TOP_COLOR), linearRgb(PLAN_GROUND_SRGB), this.planView).mul(
+      PLAN_TABLE_SHADOW_SHARE,
+    );
   }
 
   carryPlanTables(carries: boolean): void {
@@ -364,7 +368,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
     fogRange.y = fogEnd;
-    this.floorGridShown.value = 0;
+    this.planView.value = 0;
     aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
     this.placeFloor();
   }
@@ -376,7 +380,7 @@ export class DisplayGround {
     const fogRange = this.fogRange.value;
     fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
     fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
-    this.floorGridShown.value = this.gridShown.value;
+    this.planView.value = 1;
     aim[GROUND_REACH] =
       Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
       ORTHOGRAPHIC_REACH_MARGIN;
