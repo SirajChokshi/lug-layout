@@ -17,7 +17,7 @@ const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
-const UNLOCK_LAYER = "untick Locked for it in Layers to unlock it";
+const UNLOCK_LAYER = "click its lock in Layers to unlock it";
 
 test("a locked switch says why it is locked and how to unlock it: a user's own train standing on it in Build, a locked layer, and in Play a train on it or about to reach it", async ({
   page,
@@ -63,19 +63,24 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
   );
   expect(await switchRef()).toBe(before);
 
-  const layers = page.locator("details.layers-panel");
-  if ((await layers.getAttribute("open")) === null) await layers.locator("> summary").click();
-  const lock = layers.getByRole("checkbox", { name: "Lock Parts", exact: true });
-  await lock.check();
+  const layers = page.locator(".side-panel .layers-panel");
+  if (!(await layers.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await layers.locator(":scope > summary").click();
+  }
+  const lock = layers.getByRole("button", { name: "Lock Parts", exact: true });
+  await lock.click();
+  await expect(lock).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Select", exact: true }).click();
   await editor.clickAt(middle);
   await expect.poll(() => editor.toolHint()).toContain(`Layer "Parts" is locked · ${UNLOCK_LAYER}`);
   expect(await switchRef()).toBe(before);
-  await lock.uncheck();
+  await lock.click();
+  await expect(lock).toHaveAttribute("aria-pressed", "false");
 
   await chooseShellMode(page, "play");
   const panel = page.locator("section.play-panel");
   await expect(panel).toHaveAttribute("data-play-status", "running");
+  const driving = page.locator(".play-console");
   const lever = page.locator(".switch-lever");
   const callout = page.locator(".switch-lever-callout tspan");
   await expect(lever).toHaveAttribute("data-locked", "true");
@@ -84,19 +89,19 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
     `Locked: ${WAGONS} is on it`,
     `Drive ${WAGONS} off this switch to unlock it`,
   ]);
-  await expect(panel.locator(".play-error")).toHaveText(
+  await expect(driving.locator(".play-error")).toHaveText(
     `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is on it. Drive ${WAGONS} off this switch to unlock it.`,
   );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
-  const stop = panel.locator("button.play-stop");
-  await panel.getByRole("button", { name: "Back", exact: true }).click();
+  const stop = driving.locator("button.play-stop");
+  await driving.locator('[data-action="drive-back"]').click();
   await expect(lever).toHaveAttribute("data-locked", "false");
   await stop.click();
   await expect(panel).toHaveAttribute("data-speed", "0.0");
   await expect(callout).toHaveCount(0);
 
-  const throttle = panel.locator('input[type="range"]');
+  const throttle = driving.locator('input[type="range"]');
   const creep = Number(await throttle.getAttribute("step"));
   await throttle.fill(String(creep));
   await expect(lever).toHaveAttribute("data-locked", "true", { timeout: 120_000 });
@@ -107,12 +112,12 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
     `Locked: ${WAGONS} is about to reach it`,
     `Use Back to move ${WAGONS} away and unlock it`,
   ]);
-  await expect(panel.locator(".play-error")).toHaveText(
+  await expect(driving.locator(".play-error")).toHaveText(
     `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
   );
   await expect(panel).toHaveAttribute("data-switches", "s");
 
-  await panel.getByRole("button", { name: "Back", exact: true }).click();
+  await driving.locator('[data-action="drive-back"]').click();
   await expect(lever).toHaveAttribute("data-locked", "false");
   await stop.click();
   await expect(lever).toHaveAttribute("data-refused", "false");

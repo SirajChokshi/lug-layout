@@ -101,7 +101,7 @@ it.each<[Reason, string]>([
     reason(REASON.trackLocked, [cottages], {
       remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
     }),
-    'The track there is on locked layer "Cottages" · untick Locked for it in Layers to unlock it',
+    'The track there is on locked layer "Cottages" · click its lock in Layers to unlock it',
   ],
   [
     reason(RAIL_REASON.cutsTrain, [train], {

@@ -455,7 +455,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
-  [REMEDY.unlockLayer]: () => "untick Locked for it in Layers to unlock it",
+  [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 

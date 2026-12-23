@@ -3953,10 +3953,10 @@ describe("layers", () => {
       hidden: { picked: BASEPLATE, boxed: [BASEPLATE] },
       lockedClick: {
         picked: null,
-        refusal: 'Layer "Cottages" is locked · untick Locked for it in Layers to unlock it',
+        refusal: 'Layer "Cottages" is locked · click its lock in Layers to unlock it',
         hint: {
           tone: "warn",
-          detail: 'Layer "Cottages" is locked · untick Locked for it in Layers to unlock it',
+          detail: 'Layer "Cottages" is locked · click its lock in Layers to unlock it',
         },
       },
       lockedBox: { boxed: [BASEPLATE], refusal: "2 parts on locked layers left out." },
@@ -4037,12 +4037,12 @@ describe("layers", () => {
       hidden: { picked: null, refusal: null },
       locked: {
         picked: null,
-        refusal: 'Layer "Main line" is locked · untick Locked for it in Layers to unlock it',
+        refusal: 'Layer "Main line" is locked · click its lock in Layers to unlock it',
       },
       lockedThrow: {
         lever: before,
         reason:
-          'The track there is on locked layer "Main line" · untick Locked for it in Layers to unlock it',
+          'The track there is on locked layer "Main line" · click its lock in Layers to unlock it',
       },
       laidLayers: new Set([line]),
     });
@@ -4078,7 +4078,7 @@ describe("layers", () => {
       },
       runRefusal: `${onSpur} ${onSpur === 1 ? "part" : "parts"} on locked layers left out.`,
       lockedPiece: { took: true, tally: null, items: [], primary: undefined },
-      lockedRefusal: 'Layer "Spur" is locked · untick Locked for it in Layers to unlock it',
+      lockedRefusal: 'Layer "Spur" is locked · click its lock in Layers to unlock it',
     });
   }, 240_000);
 
@@ -4104,7 +4104,7 @@ describe("layers", () => {
       locked: {
         refusedClicks: expect.any(Number),
         reason:
-          'Train Track 9V Switch Right Straight: the track there is on locked layer "Parts" · untick Locked for it in Layers to unlock it',
+          'Train Track 9V Switch Right Straight: the track there is on locked layer "Parts" · click its lock in Layers to unlock it',
         pieces: laid.length,
       },
       dropped: expect.objectContaining({ pieces: laid.length - 1 }),
