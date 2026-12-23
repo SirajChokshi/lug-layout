@@ -2197,7 +2197,6 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 | 4533-1 | 3 | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/4533-1.mpd (retrieved 2026-12-07) |
 | 7819-1 | 7 | Robert Paciorek [bercik] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/7819-1.mpd (retrieved 2026-12-07) |
 | my-flatbed-wagon | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand (retrieved 2026-12-03) |
-| my-separate-wheel-flatbed | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, each running gear built from a 2878 holder, a 70720 axle and two 2879 wheels, and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand (retrieved 2026-12-22) |
 | my-articulated-turntable-train | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand (retrieved 2026-12-07) |
 
 ### Modified from OMR
@@ -2372,7 +2371,6 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-finishes.ldr` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-finishes.mpd` | `my-panel.dat` | Siraj Chokshi (rendering pass) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
-| `packages/import/test-data/my-separate-wheel-flatbed.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-flatbed-wagon.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `my-fraction-yard.mpd` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `base.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2401,6 +2399,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-separate-wheel-flatbed.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `my-signal-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3031, 3022 and 3005, after screener six's yard |
 | `packages/import/test-data/my-signal-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
