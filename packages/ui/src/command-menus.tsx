@@ -19,7 +19,7 @@ const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
     "add-to-world",
     "import-world",
   ],
-  ["export-world", "save-picture", "save-picture-2x"],
+  ["export-world", "print-sheets", "save-picture", "save-picture-2x"],
 ];
 
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
