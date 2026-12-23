@@ -7951,6 +7951,57 @@ function startModuleEditor() {
   });
 }
 
+async function replacementSupportQueries(crowd: number) {
+  const { editor, backend, container } = await startModuleEditor();
+  const post = await importUserFile(
+    editor,
+    "my-post.ldr",
+    usersBricks("my-post.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const old = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const rider = await importUserFile(
+    editor,
+    "my-rider.ldr",
+    usersBricks("my-rider.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+      "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 0, 0);
+  await place(post, 0, 0);
+  await place(old, 0, 0);
+  await place(old, 0, 0);
+  await place(rider, 0, 0);
+  for (let n = 0; n < crowd; n++) {
+    const column = n % 12;
+    const row = Math.floor(n / 12);
+    await place(post, -300 + column * 50, 100 + row * 50);
+  }
+  editor.chooseItem(null);
+  const placed = posesOf(editor).length;
+  const updated = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", ["1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat"]),
+  );
+  const search = container.get(PLACEMENT_SEARCH);
+  const spies = [
+    vi.spyOn(search, "holdingMates"),
+    vi.spyOn(search, "matedPartners"),
+    vi.spyOn(search, "restingOn"),
+  ];
+  editor.replacePlacedCopies(updated, 0);
+  const queries = spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+  for (const spy of spies) spy.mockRestore();
+  return { placed, queries, replaced: editor.snapshot().modelImport?.replaced?.replaced };
+}
+
 describe("replacing an updated module", () => {
   it("offers to replace the placed copies of a newly imported file with the same name and author, never another author's file of that name, replaces each copy the new file can stand in at its pose as one undo step, keeps and names a copy whose rider it would leave floating, even a rider bridging it to a copy it doesn't touch, or overlap, and says when no author is stated", async () => {
     const { editor, backend, catalog } = await startModuleEditor();
@@ -8326,6 +8377,14 @@ describe("replacing an updated module", () => {
     });
     expect(posesOf(editor)).toEqual(before);
   }, 240_000);
+
+  it("checks a replaced stack's support without walking the rest of a large layout on the same baseplate", async () => {
+    const small = await replacementSupportQueries(12);
+    const large = await replacementSupportQueries(120);
+    expect({ small: small.replaced, large: large.replaced }).toEqual({ small: 0, large: 0 });
+    expect(large.placed - small.placed).toBe(108);
+    expect(large.queries).toBeLessThanOrEqual(small.queries * 2);
+  }, 600_000);
 
   it("lets go of the imported file's seating copy, which the editor held in its place over a builder's own post, when its placed copies are replaced", async () => {
     const { editor, backend } = await startModuleEditor();
