@@ -1194,6 +1194,7 @@ export interface EditorOptions {
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
+  dispose(): void;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
@@ -4630,6 +4631,11 @@ export class Editor implements IEditor, IEditedWorld {
     } catch (error) {
       this.update({ status: "error", error: String(error), startNotice: null });
     }
+  }
+
+  dispose(): void {
+    this.session.dispose();
+    this.link.close?.();
   }
 
   retryStart(): void {

@@ -678,7 +678,16 @@ class ModelSubsetLoader implements IPartBundleLoader {
   }
 }
 
+const startedEditors: IEditor[] = [];
+
+function startedEditor(container: Container): IEditor {
+  const editor = container.get(EDITOR);
+  startedEditors.push(editor);
+  return editor;
+}
+
 afterEach(() => {
+  for (const editor of startedEditors.splice(0)) editor.dispose();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -747,7 +756,7 @@ async function startEditor(
   const shippedEngine = { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
   container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(shippedEngine);
   rebind(container);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -13711,7 +13720,7 @@ it("offers none of the world's editing commands in a world another tab holds, an
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   const locks = new HeldElsewhereLocks();
   container.rebind(WORLD_LOCKS).toConstantValue(locks);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -15286,7 +15295,7 @@ it("saves the world without a track run once it is undone, and with it again onc
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -15464,7 +15473,7 @@ it.each([
     container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
     const record = await realLoader.loadModelRecord("standard", PLACEABLE_SET);
     container.rebind(MODEL_IMPORTER).toConstantValue(new RefusingModelImporter(refused(record)));
-    const editor = container.get(EDITOR);
+    const editor = startedEditor(container);
     const canvas = {
       clientWidth: 640,
       clientHeight: 480,
@@ -19600,7 +19609,7 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
   container.rebind(MODEL_IMPORTER).toConstantValue(new BakedRecordImporter(record));
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -19658,7 +19667,7 @@ it("shows only the world that is open: no studs or far models after New World, t
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -27262,7 +27271,7 @@ async function startStreamingEditor({
   const backend = new StreamingBackend(three);
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -27582,7 +27591,7 @@ it("loads and applies a placed set's far model once, however often the set is pl
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
   const backend = new FarModelRecordingBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const editor = container.get(EDITOR);
+  const editor = startedEditor(container);
   const canvas = {
     clientWidth: 640,
     clientHeight: 480,
@@ -46055,3 +46064,35 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+class CountingBroadcastChannel extends EventTarget {
+  static opened = 0;
+  static closed = 0;
+  private isClosed = false;
+
+  constructor(readonly name: string) {
+    super();
+    CountingBroadcastChannel.opened += 1;
+  }
+
+  postMessage(): void {}
+
+  close(): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    CountingBroadcastChannel.closed += 1;
+  }
+}
+
+it("closes every broadcast channel an editor opened once the editor is disposed", async () => {
+  CountingBroadcastChannel.opened = 0;
+  CountingBroadcastChannel.closed = 0;
+  vi.stubGlobal("BroadcastChannel", CountingBroadcastChannel);
+  const { editor } = await startEditor([], new BundleDirectoryFetcher());
+  const opened = CountingBroadcastChannel.opened;
+  editor.dispose();
+  expect({ opened: opened > 0, closed: CountingBroadcastChannel.closed }).toEqual({
+    opened: true,
+    closed: opened,
+  });
+});

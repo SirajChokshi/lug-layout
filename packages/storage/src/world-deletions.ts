@@ -3,6 +3,7 @@ import { injectable } from "inversify";
 export interface IWorldDeletions {
   announce(id: string): void;
   listen(deleted: (id: string) => void): () => void;
+  close?(): void;
 }
 
 interface WorldDeletedChannel {
@@ -27,6 +28,11 @@ export class BroadcastWorldDeletions implements IWorldDeletions {
   announce(id: string): void {
     if (this.sender === undefined) this.sender = openChannel();
     this.sender?.postMessage(id);
+  }
+
+  close(): void {
+    this.sender?.close();
+    this.sender = undefined;
   }
 
   listen(deleted: (id: string) => void): () => void {

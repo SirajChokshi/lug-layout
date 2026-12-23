@@ -537,6 +537,18 @@ class ViewRecordingRepository extends FailingSaveRepository {
   }
 }
 
+const startedSessions: Pick<IWorldSession, "dispose">[] = [];
+
+function startedSession(container: Container): IWorldSession {
+  const session = container.get(WORLD_SESSION);
+  startedSessions.push(session);
+  return session;
+}
+
+afterEach(() => {
+  for (const session of startedSessions.splice(0)) session.dispose();
+});
+
 async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -544,7 +556,7 @@ async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plai
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   const repository = new FailingSaveRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   expect(session.view().world?.save).toBe("saved");
@@ -592,7 +604,7 @@ async function sessionWithFullStorage(
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   container.rebind(ASSET_CACHE).toConstantValue(assets);
   container.rebind(BAKE_CACHE).toConstantValue(bakes);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   repository.storageFullSaves = refusals;
@@ -1102,7 +1114,7 @@ async function sessionWithHeldSheetSets() {
   container.rebind(WORLD_SAVES).toConstantValue(saves);
   const assets = new CountingAssetCache();
   container.rebind(ASSET_CACHE).toConstantValue(assets);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
   expect(session.view().unsavedEdits).toBe(false);
@@ -2974,7 +2986,7 @@ describe("camera saving", () => {
     container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
     const repository = new ViewRecordingRepository();
     container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-    const session = container.get(WORLD_SESSION);
+    const session = startedSession(container);
     const camera = container.get(EDITOR_CAMERA);
     await session.start(new BaseplateWorld(), "test");
     const saves = (): number => repository.savedViews.length;
@@ -3037,7 +3049,7 @@ describe("camera saving", () => {
     container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
     const repository = new ViewRecordingRepository();
     container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-    const session = container.get(WORLD_SESSION);
+    const session = startedSession(container);
     const camera = container.get(EDITOR_CAMERA);
     await session.start(new BaseplateWorld(), "test");
     const saves = (): number => repository.savedViews.length;
@@ -3113,7 +3125,7 @@ it("compacts the user's model files stored as whole archives in idle time after 
   const shed = { sha256: await contentSha256(bytes), name: "my-shed.ldr", bytes, number: 1 };
   await repository.putImportedFiles([shed]);
   await storeTheOldWay(factory, shed);
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
 
   await session.start(new BaseplateWorld(), "test");
   const whenOpened = session.view().importCompaction.status;
@@ -3161,7 +3173,7 @@ function sessionAsking(storage: PersistentStorage) {
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(PERSISTENT_STORAGE).toConstantValue(storage);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  return { session: container.get(WORLD_SESSION), repository: container.get(WORLD_REPOSITORY) };
+  return { session: startedSession(container), repository: container.get(WORLD_REPOSITORY) };
 }
 
 it.each([
@@ -3246,7 +3258,7 @@ async function sessionOnIndexedDb({
     const faulty = storage(container.get(WORLD_REPOSITORY));
     container.rebind(WORLD_REPOSITORY).toConstantValue(faulty);
   }
-  const session = container.get(WORLD_SESSION);
+  const session = startedSession(container);
   const repository = container.get(WORLD_REPOSITORY);
   const layers = container.get(LAYER_SERVICE);
   await session.start(edited, "test");
@@ -3636,6 +3648,7 @@ describe("schema v2 document data", () => {
   it("saves an event edit as one undo step, saves the details each undo and redo restores, and brings them back when the world reopens", async () => {
     const { session, repository, container } = await sessionOnIndexedDb();
     const editor = container.get(EDITOR);
+    startedSessions.push(editor);
     const events = container.get(EVENT_DETAILS);
     expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
     const id = session.view().world?.id ?? "";

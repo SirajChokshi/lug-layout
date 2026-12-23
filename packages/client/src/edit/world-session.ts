@@ -471,6 +471,7 @@ export interface IWorldSession extends IWorldFiles {
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
+  dispose(): void;
   placementsEdited(edit: AppliedEdit): void;
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
@@ -1084,6 +1085,7 @@ export class WorldSession implements IWorldSession {
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
+  private readonly stopHearingDeletes: () => void;
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
@@ -1144,7 +1146,16 @@ export class WorldSession implements IWorldSession {
     >,
   ) {
     roster.onEdit(() => this.documentEdited());
-    deletions.listen((id) => this.deletedElsewhere(id));
+    this.stopHearingDeletes = deletions.listen((id) => this.deletedElsewhere(id));
+  }
+
+  dispose(): void {
+    this.stopHearingDeletes();
+    this.releaseLease();
+    this.stopFollowingSaves();
+    this.stopFollowingSaves = NOT_FOLLOWING;
+    this.deletions.close?.();
+    this.saves.close?.();
   }
 
   private deletedElsewhere(id: string): void {
