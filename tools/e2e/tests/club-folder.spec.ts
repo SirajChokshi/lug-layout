@@ -14,6 +14,8 @@ function ldraw(name: string, author: string, lines: ReadonlyArray<string>): stri
   ].join("\n");
 }
 
+const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
+
 const SHED = ldraw("goods-shed.ldr", "Alice Moreno", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 ..\\Shared\\module-base.ldr",
   "1 4 -40 -32 -20 1 0 0 0 1 0 0 0 1 3001.dat",
@@ -57,7 +59,7 @@ async function openClubFolder(page: Page, folder: string): Promise<void> {
   await expect(page.locator(".club-library")).toBeVisible();
 }
 
-test("a club folder opens as a Club section of the library, its model built from the submodels beside it is placed, and reading the folder again marks it updated so the editor's update offer swaps the placed copy", async ({
+test("a club folder opens as a Club section of the library, its model built from the submodels beside it is placed, and reading the folder again marks it updated so the editor's update offer swaps the placed copy, and a row picked with Enter holds its model at the keyboard cursor", async ({
   page,
 }) => {
   const root = test.info().outputPath("club");
@@ -106,6 +108,16 @@ test("a club folder opens as a Club section of the library, its model built from
   await editor.reload();
   await expect(page.locator(".club-library")).toBeVisible();
   await expect(page.locator(".club-library .club-row")).toHaveCount(4);
+
+  await page
+    .locator('.club-library [data-club-path="Bob/signal-cabin.ldr"] [data-club-item]')
+    .focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", IMPORT_REF, {
+    timeout: 120_000,
+  });
+  await expect(page.locator("#layout")).toBeFocused();
+  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
 
   await page.locator('button[aria-label="Close Club Library"]').click();
   await expect(page.locator(".club-library")).toHaveCount(0);
