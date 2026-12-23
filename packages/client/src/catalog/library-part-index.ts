@@ -23,6 +23,7 @@ export interface LibraryPartView {
   readonly uses: number;
   readonly rebrickable: string;
   readonly colors: ReadonlyArray<CatalogColorView>;
+  readonly unplaceable?: true;
 }
 
 export interface LibraryPartShelf {
@@ -81,7 +82,11 @@ function termLength(term: QueryTerm): number {
 }
 
 function byUses(a: LibraryPartView, b: LibraryPartView): number {
-  return b.uses - a.uses || a.title.localeCompare(b.title, SHELF_LOCALE);
+  return (
+    Number(a.unplaceable === true) - Number(b.unplaceable === true) ||
+    b.uses - a.uses ||
+    a.title.localeCompare(b.title, SHELF_LOCALE)
+  );
 }
 
 function byShelfName(a: LibraryPartShelf, b: LibraryPartShelf): number {
@@ -112,6 +117,7 @@ class LibraryPartRows {
   readonly colorText = new Map<number, ColorText>();
   readonly byId = new Map<string, number>();
   private readonly colorViews = new Map<number, CatalogColorView>();
+  private readonly unplaceable: ReadonlySet<string>;
   private colorAt = 0;
 
   static filled(list: LibraryPartList): LibraryPartRows {
@@ -130,6 +136,7 @@ class LibraryPartRows {
       });
     }
     this.titleWords = new Uint16Array(this.count);
+    this.unplaceable = new Set(list.file.unplaceable ?? []);
   }
 
   get count(): number {
@@ -157,6 +164,7 @@ class LibraryPartRows {
       uses: uses[i] ?? 0,
       rebrickable: rebrickable[i] ?? "",
       colors: produced,
+      ...(this.unplaceable.has(id[i] ?? "") ? { unplaceable: true as const } : {}),
     };
     const ownTitle = searchWords(part.title);
     const ownKeywords = keywords[i] ?? [];
@@ -254,8 +262,11 @@ export class LibraryPartIndex {
       const match = this.match(i, part, query.terms);
       if (match !== null) ranked.push(match);
     }
+    const unplaceable = ({ part }: Ranked): number =>
+      Number(this.parts[part]?.unplaceable === true);
     ranked.sort(
       (a, b) =>
+        unplaceable(a) - unplaceable(b) ||
         b.score - a.score ||
         (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
