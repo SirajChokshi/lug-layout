@@ -24,6 +24,10 @@ export function chunkEdgeSlot(originX: number, originZ: number): number {
   );
 }
 
+export function previewEdgeSlot(chunkSlot: number): number {
+  return (chunkSlot + 1) % (CHUNK_EDGE_SLOT_SPAN * CHUNK_EDGE_SLOT_SPAN);
+}
+
 export function vehicleEdgeSlot(vehicle: number): number {
   return FIRST_VEHICLE_EDGE_SLOT + positiveMod(vehicle, VEHICLE_EDGE_SLOTS);
 }

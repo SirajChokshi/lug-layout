@@ -171,7 +171,13 @@ import {
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
 } from "../design-tokens.ts";
-import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
+import {
+  GHOST_EDGE_SLOT,
+  chunkEdgeSlot,
+  previewEdgeSlot,
+  vehicleEdgeSlot,
+  writeEdgeId,
+} from "./edge-ids.ts";
 import { fitInstancedSphere, RowBounds } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
@@ -2256,7 +2262,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         NO_NEEDS,
       );
     record.key = key;
-    record.edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
+    record.edgeSlot = isCrossingRampPreviewChunk(key) ? previewEdgeSlot(edgeSlot) : edgeSlot;
     record.tier = TIER_UNSET;
     record.needsRebuild = false;
     this.chunks.set(key, record);
