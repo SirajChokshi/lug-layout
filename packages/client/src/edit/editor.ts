@@ -8278,12 +8278,44 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private readonly flatOwners: number[] = [];
+
   private prepareLiftCover(placeable: Placeable, connected: Connected): void {
     const tops = partTopsLdu(placeable);
     const baseTopLdu = tops[BASE_TOP] ?? 0;
-    if (this.pick.cells === 0 || (tops[HIGHEST_TOP] ?? 0) <= baseTopLdu) return;
+    if (!this.layoutLink.deferred) return;
     try {
       this.measureLiftCover(placeable, connected, this.pick, this.pick, baseTopLdu);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
+    const cover = this.flatCover;
+    cover.begin();
+    this.flatOwners.length = 0;
+    const yLdu = this.pick.yPlates * PLATE_LDU;
+    const box = writePosedWorldBox(
+      placeable.box,
+      this.pick.x,
+      this.pick.z,
+      yLdu,
+      this.pick.rot,
+      this.liftQueryBox,
+    );
+    const touching = this.placed.touchingInto(box, this.liftNearby);
+    let kept = 0;
+    for (let n = 0; n < touching; n++) {
+      const model = this.liftNearby[n];
+      if (!model || !liesUnder(model, yLdu + baseTopLdu)) continue;
+      const { x, z, rot } = model.handle;
+      cover.footprint(this.volumesOf(model.placeable), x, z, rot);
+      this.flatOwners.push(this.searchIds.get(model.id) ?? -1);
+      kept++;
+    }
+    if (kept === 0) return;
+    cover.step(0, 0);
+    this.layoutLink.flatOwners(this.flatOwners);
+    try {
+      cover.judge(connected.volumes, this.pick.x, this.pick.z, this.pick.rot);
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
     }

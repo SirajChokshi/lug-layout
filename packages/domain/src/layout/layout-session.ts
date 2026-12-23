@@ -967,13 +967,25 @@ export class LayoutSession {
       this.settledAim(generation, aim, aimCount, this.hoverChoice, args);
       const templateCount = args[aimCount + 8] ?? 0;
       if (templateCount > 0) {
-        this.roadLiftAt(
-          generation,
-          args.slice(aimCount + 9, aimCount + 9 + templateCount),
-          this.hoverChoice,
-        );
+        const template = args.slice(aimCount + 9, aimCount + 9 + templateCount);
+        this.roadLiftAt(generation, template.slice(), this.hoverChoice);
+        this.roadLiftTemplate = template;
+        const ownersAt = aimCount + 9 + templateCount;
+        const ownerCount = args[ownersAt] ?? 0;
+        this.flatOwnerIds = Array.from(args.slice(ownersAt + 1, ownersAt + 1 + ownerCount));
+      } else {
+        this.roadLiftTemplate = null;
+        this.flatOwnerIds = [];
       }
       const chosen = this.hoverChoice;
+      if (this.roadLiftTemplate) {
+        const cursorChoice = registeredSearch().choice();
+        cursorChoice.x = cursorX;
+        cursorChoice.z = cursorZ;
+        cursorChoice.yPlates = aim[prefix + 3] ?? cursorY;
+        cursorChoice.rot = cursorRot;
+        this.roadLiftAt(generation, this.roadLiftTemplate.slice(), cursorChoice);
+      }
       this.followPose(
         generation,
         args,
@@ -1052,6 +1064,46 @@ export class LayoutSession {
       shapes,
       lifted: this.liftedOwners.slice(),
     });
+  }
+
+  private roadLiftTemplate: Float64Array | null = null;
+  private flatOwnerIds: number[] = [];
+
+  private flatCoverOfLifted(
+    generation: number,
+    lifted: ReadonlyArray<number>,
+    choice: PlacementChoice,
+  ): void {
+    const template = this.roadLiftTemplate;
+    const owners = this.flatOwnerIds;
+    if (!template || owners.length === 0 || lifted.length === 0) return;
+    const withdrawn = template[0] ?? 0;
+    const laidAt = 1 + withdrawn;
+    const prefix = laidAt + 1 + (template[laidAt] ?? 0);
+    const countAt = prefix + 5;
+    const footprintCount = template[countAt] ?? 0;
+    if (footprintCount !== owners.length) return;
+    const kept: number[] = [];
+    for (const owner of lifted) {
+      const at = owners.indexOf(owner);
+      if (at < 0) return;
+      kept.push(at);
+    }
+    const footprintsAt = countAt + 1;
+    const restAt = footprintsAt + footprintCount * 4;
+    const next = new Float64Array(
+      restAt - footprintCount * 4 + kept.length * 4 + (template.length - restAt),
+    );
+    next.set(template.subarray(0, countAt), 0);
+    next[countAt] = kept.length;
+    kept.forEach((at, k) => {
+      next.set(
+        template.subarray(footprintsAt + at * 4, footprintsAt + at * 4 + 4),
+        footprintsAt + k * 4,
+      );
+    });
+    next.set(template.subarray(restAt), footprintsAt + kept.length * 4);
+    this.roadLiftAt(generation, next, choice);
   }
 
   private roadLiftAt(generation: number, template: Float64Array, choice: PlacementChoice): void {
@@ -1257,7 +1309,14 @@ export class LayoutSession {
       stranded.words.slice(0, stranded.count),
       stranded.count,
     );
-    return this.lastCollected()[0] === ABSENT;
+    const strandedAnswer = this.lastCollected();
+    const choice = registeredSearch().choice();
+    choice.x = x;
+    choice.z = z;
+    choice.yPlates = y;
+    choice.rot = rot;
+    this.flatCoverOfLifted(generation, lifted, choice);
+    return strandedAnswer[0] === ABSENT;
   }
 
   private aim(): void {

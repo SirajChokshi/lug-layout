@@ -72,7 +72,7 @@ export type LayoutModuleStatus =
 export type LayoutWorkerFactory = () => RpcPort;
 
 const NO_BUDGET = -1;
-const HOVER_PLAN_WORDS = 9;
+const HOVER_PLAN_WORDS = 10;
 
 interface HoverAim {
   readonly generation: number;
@@ -574,6 +574,16 @@ export class LayoutLink {
 
   release(): void {
     this.holding = false;
+    const endpoint = this.endpoint;
+    if (endpoint && this.heldPosts.length > 0) {
+      this.sending++;
+      try {
+        for (const request of this.heldPosts) endpoint.post(request);
+      } finally {
+        this.sending--;
+        this.heldPosts.length = 0;
+      }
+    }
     this.flush();
   }
 
@@ -587,6 +597,11 @@ export class LayoutLink {
 
   private laterResting: Float64Array | null = null;
   private roadLiftTemplate: Float64Array | null = null;
+  private flatOwnerIds: number[] = [];
+
+  flatOwners(owners: ReadonlyArray<number>): void {
+    this.flatOwnerIds = owners.slice();
+  }
 
   rememberRoadLift(): void {
     const words = this.requestWords;
@@ -609,6 +624,10 @@ export class LayoutLink {
   }
 
   private sendBatch(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
+    if (this.heldPosts.length > 0) {
+      const held = this.heldPosts.splice(0);
+      for (const request of held) endpoint.post(request);
+    }
     const batch = this.batchWords;
     if (batch.count === 0) return;
     const request = this.batchRequest;
@@ -786,6 +805,10 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (this.holding) {
+      this.heldPosts.push(structuredClone(request));
+      return;
+    }
     this.sending++;
     try {
       this.sendBatch(endpoint);
@@ -794,6 +817,8 @@ export class LayoutLink {
       this.sending--;
     }
   }
+
+  private readonly heldPosts: LayoutRequest[] = [];
 
   onClosureStep(listener: (step: ClosureStepped) => void): void {
     this.closureListener = listener;
@@ -1042,6 +1067,9 @@ export class LayoutLink {
         const lift = this.roadLiftTemplate;
         batch.push(lift?.length ?? 0);
         if (lift) batch.copy(lift, 0, lift.length);
+        batch.push(this.flatOwnerIds.length);
+        for (const owner of this.flatOwnerIds) batch.push(owner);
+        this.flatOwnerIds = [];
         batch.words[countAt] = batch.count - countAt - 1;
         this.hoverPending = slot;
         this.owedReplies++;
