@@ -142,7 +142,7 @@ async function refusedCallout(page: Page, trainFile: string) {
   return {
     lever,
     button: page.locator(".play-console .play-switch"),
-    headY: base.y + base.height / 2,
+    headY: text.y + text.height / 2,
     textEnd: text.x + text.width,
     oldBoxEnd: base.x + base.width / 2 + CALLOUT_GAP_PX + OLD_CALLOUT_WIDTH_PX,
   };
