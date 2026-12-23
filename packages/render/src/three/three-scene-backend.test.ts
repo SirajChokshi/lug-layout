@@ -1611,8 +1611,12 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   const floor: Object3D = backend["ground"]["floor"];
   const table: Object3D = backend["ground"]["table"];
   const extent: Object3D = backend["ground"]["extent"];
+  const walls: Object3D = backend["ground"]["walls"];
+  const roomEdges: Object3D = backend["ground"]["roomEdges"];
   const labels = new Map<Object3D, number | string>([
     [floor, "floor"],
+    [walls, "room walls"],
+    [roomEdges, "room edges"],
     [table, "table"],
     [extent, "extent"],
   ]);
@@ -1727,7 +1731,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 410", "at x 510"],
       ["at x 710"],
       ["at x 1280", "at x 0"],
-      ["floor", "table", "extent"],
+      ["floor", "room walls", "room edges", "table", "extent"],
     ],
     [
       [],
@@ -1739,7 +1743,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["at x 410", "at x 510"],
       ["at x 710"],
       ["at x 1280", "at x 0"],
-      ["floor", "table", "extent"],
+      ["floor", "room walls", "room edges", "table", "extent"],
     ],
   ]);
 });
