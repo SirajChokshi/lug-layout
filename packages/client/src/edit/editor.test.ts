@@ -1965,6 +1965,116 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
   });
 }, 120_000);
 
+it("throws a switch in Play once for each throw when two throws come before the first lands, so a quick double throw leaves it as it was", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const sent: number[] = [];
+  const command = sim.command.bind(sim);
+  vi.spyOn(sim, "command").mockImplementation((asked) => {
+    if (asked.kind === "switch") sent.push(asked.state);
+    return command(asked);
+  });
+  await play.start();
+  const asLaid = play.snapshot().switches[0]?.diverging;
+
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  const afterDouble = [...sent];
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  play.throwSwitch(0);
+  const afterTriple = [...sent];
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(!asLaid));
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(asLaid));
+  play.stop();
+
+  const laid = asLaid ? 1 : 0;
+  const turned = 1 - laid;
+  expect({ afterDouble, afterTriple, settled: sent }).toEqual({
+    afterDouble: [turned, laid],
+    afterTriple: [turned, laid, turned, laid, turned],
+    settled: [turned, laid, turned, laid, turned, laid],
+  });
+}, 120_000);
+
+it("marks a switch set by a train when a train trailing through it reverses a settled throw before any frame shows it, and throws from the switch's actual state next", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  drawOval(editor, backend, TRACK_ITEM_ID, 800);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const far = curveFarthestFrom(editor, [{ x: 0, z: 0 }]);
+  await placer(editor, backend)(LOCOMOTIVE, far.x, far.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const asLaid = play.snapshot().switches[0]?.diverging === true;
+  const laid = asLaid ? 1 : 0;
+  const turned = 1 - laid;
+  const shown = sim.latestFrame();
+  if (!shown) throw new Error("no sim frame");
+  const stale = { ...shown, data: shown.data.slice() };
+  let frozen = true;
+  const real = sim.latestFrame.bind(sim);
+  vi.spyOn(sim, "latestFrame").mockImplementation(() => (frozen ? stale : real()));
+  const command = sim.command.bind(sim);
+  const sent: number[] = [];
+  vi.spyOn(sim, "command").mockImplementation((asked) => {
+    if (asked.kind === "switch") sent.push(asked.state);
+    return command(asked);
+  });
+  const simSwitch = () => {
+    const frame = real();
+    return frame ? frame.data[sim.frameLayout().switchStart] : undefined;
+  };
+
+  play.throwSwitch(0);
+  await vi.waitFor(() => expect(simSwitch()).toBe(turned));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  play.drive(-160);
+  for (let i = 0; i < 200 && simSwitch() !== laid; i++) sim.advance(10);
+  const trailed = simSwitch();
+  frozen = false;
+  play.chooseDriven(0);
+  const reversed = play.snapshot().switches[0];
+  play.throwSwitch(0);
+  play.stop();
+
+  expect({
+    trailed,
+    diverging: reversed?.diverging,
+    setByTrain: reversed?.setByTrain,
+    next: sent[1],
+  }).toEqual({ trailed: laid, diverging: asLaid, setByTrain: true, next: turned });
+}, 120_000);
+
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
   const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -5794,6 +5904,10 @@ class MemoryStarterFiles implements IStarterFiles {
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
+  }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
   }
 }
 
@@ -15237,6 +15351,20 @@ it("frames the active plan's room with only the placements inside it on Fit all 
   };
   const buildAgain = fittedInBuild();
 
+  const bareTable = { minX: 0, minZ: 1_280, maxX: 640, maxZ: 1_920 };
+  plans.drawTable(bareTable);
+  fitAll("orbit", false);
+  const buildWithBareTable = {
+    tableInView: [
+      [bareTable.minX, bareTable.minZ],
+      [bareTable.maxX, bareTable.minZ],
+      [bareTable.maxX, bareTable.maxZ],
+      [bareTable.minX, bareTable.maxZ],
+    ].every(([x, z]) => inView([x ?? 0, z ?? 0])),
+    roomCornersBeyondItInView: roomCorners.slice(1).filter(inView).length,
+  };
+  editor.undo(0);
+
   const sideRoomX = 60 * CHUNK_LDU;
   const side = plans.createPlan({
     name: "Side hall",
@@ -15266,12 +15394,14 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    buildWithBareTable,
     sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    buildWithBareTable: { tableInView: true, roomCornersBeyondItInView: 0 },
     sideHall: {
       target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
       otherPlanInView: false,
@@ -15279,6 +15409,49 @@ it("frames the active plan's room with only the placements inside it on Fit all 
     },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
+}, 120_000);
+
+it("frames only the tables on Fit all in Build when an enlarged room holds tables and nothing is placed", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const hall = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: 640, minZ: 0, maxX: 1_280, maxZ: 640 });
+  const fitted = (): SavedViewV1 => {
+    camera.setMode("orbit");
+    camera.setFitsPlan(false);
+    camera.fitAll();
+    camera.frame(0);
+    camera.frame(1_000);
+    return camera.savedView();
+  };
+  const tablesOnly = fitted();
+  camera.setFitsPlan(true);
+  camera.fitAll();
+  camera.frame(2_000);
+  camera.frame(3_000);
+  const roomInPlan = camera.savedView();
+  const crate = await importUserFile(
+    editor,
+    "my-crate.ldr",
+    userRoadFile("my-crate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(crate, 320, 320);
+  editor.chooseItem(null);
+  const withCrate = fitted();
+
+  expect(plans.regionView(hall).tables).toHaveLength(2);
+  expect(tablesOnly.targetX).toBeCloseTo(640, 6);
+  expect(withCrate.targetX).toBeCloseTo(640, 6);
+  expect(tablesOnly.distance).toBeLessThan(roomInPlan.distance / 4);
+  expect(withCrate.distance / tablesOnly.distance).toBeLessThan(1.05);
 }, 120_000);
 
 it("tells Follow the user took the view for Frame selection, Go to and View plan, but not for Fit all or when Follow itself moves the camera", async () => {
@@ -37219,6 +37392,10 @@ class ShelvedStarterFiles implements IStarterFiles {
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
+  }
 }
 
 interface LeavingFrom {
@@ -46270,6 +46447,67 @@ it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the
     0,
   ]);
 }, 180_000);
+
+const SHORT_LEGS = ["1 2 0 -24 0 1 0 0 0 1 0 0 0 1 41879a.dat"];
+const HOLED_SHORT_LEGS = ["1 7 0 -24 0 0 0 -1 0 1 0 1 0 0 41879b.dat"];
+const BARE_TORSO_AS_WRITTEN = ["1 1 0 -32 0 1 0 0 0 1 0 0 0 1 973.dat"];
+const TORSO_WITH_ARMS_AND_HANDS = [
+  "1 1 0 -32 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 1 0 -24 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -24 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -6.13 23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -6.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+];
+const SHORT_FIGURE_GAP = 4 * STUD;
+
+it.each([
+  ["my-short-legs.ldr", SHORT_LEGS, "ldraw:41879a", BARE_TORSO_AS_WRITTEN],
+  ["my-holed-short-legs.ldr", HOLED_SHORT_LEGS, "ldraw:41879b", TORSO_WITH_ARMS_AND_HANDS],
+])(
+  "seats a user's own torso on both hip pegs of the user's own short legs %s standing on a 3811, whose hip pegs stand in the middle of their stud cells",
+  async (legsName, legsLines, legsPart, torsoLines) => {
+    const { editor, backend, frame } = await userModelEditor();
+    const legs = await importUserFile(editor, legsName, userRoadFile(legsName, legsLines));
+    const torso = await importUserFile(
+      editor,
+      "my-short-figure-torso.ldr",
+      userRoadFile("my-short-figure-torso.ldr", torsoLines),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+    const legsX = FIGURE_X + SHORT_FIGURE_GAP;
+    expect((await place(legs, legsX, FIGURE_Z)).reason).toBeNull();
+    const [placedLegs] = drawnTranslations(backend, legsPart);
+    if (!placedLegs) throw new Error("the short legs are drawn");
+
+    await chosen(editor, torso);
+    backend.aim(placedLegs[0] ?? legsX, placedLegs[2] ?? FIGURE_Z);
+    const seated = await vi.waitFor(
+      async () => {
+        editor.pointerMove(0, 0);
+        const hover = await settledHover(editor, frame);
+        const onTheLegs = hover?.placement?.restsOn.some((placed) => placed.item === legs);
+        if (!hover?.placement?.accepted || !onTheLegs) {
+          throw new Error(hover?.refusal ?? "unseated");
+        }
+        return hover;
+      },
+      { timeout: 60_000, interval: 20 },
+    );
+    expect(seated?.placement?.joints).toBe(HIP_PEGS_OF_A_FIGURE);
+    editor.click(0, 0, 0);
+    await queueSettled(editor);
+    const [drawnTorso] = drawnTranslations(backend, "ldraw:973");
+    const [drawnLegs] = drawnTranslations(backend, legsPart);
+    if (!drawnTorso || !drawnLegs) throw new Error("the torso and the short legs are drawn");
+    expect(drawnTorso.map((value, k) => value - (drawnLegs[k] ?? Number.NaN))).toEqual([
+      0,
+      TORSO_ABOVE_HIPS_ORIGIN,
+      0,
+    ]);
+  },
+  180_000,
+);
 
 const MINIFIG_TORSO_FRAMED_BY_ITS_ORIGIN = [
   "0 !BRR FRAME ORIGIN",

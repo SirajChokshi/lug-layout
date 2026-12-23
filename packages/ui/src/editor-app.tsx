@@ -711,7 +711,14 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
-          <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
+          <Minimap
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            panels={panels}
+            mode={mode}
+            snapshot={snapshot}
+          />
         </ShellSection>
         <ShellSection mode={mode} modes={PLAYING}>
           {deferred.status === "loaded" ? (

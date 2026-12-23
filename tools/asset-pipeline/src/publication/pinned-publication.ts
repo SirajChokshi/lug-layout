@@ -1,4 +1,4 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { access, appendFile, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -67,19 +67,55 @@ async function runAll<T>(items: ReadonlyArray<T>, work: (item: T) => Promise<voi
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 }
 
+export type PinnedIndexCheck =
+  | { readonly kind: "matches"; readonly index: Uint8Array }
+  | { readonly kind: "missing"; readonly indexPath: string }
+  | {
+      readonly kind: "differs";
+      readonly indexPath: string;
+      readonly sha256: string;
+      readonly pinned: string;
+    };
+
+export async function checkPinnedIndex<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  pin: TPin,
+): Promise<PinnedIndexCheck> {
+  const indexPath = join(root, publication.indexFile);
+  const index = await readFile(indexPath).catch(() => null);
+  if (index === null) return { kind: "missing", indexPath };
+  const sha256 = sha256Hex(index);
+  const pinned = publication.pinnedIndex(pin).sha256;
+  return sha256 === pinned
+    ? { kind: "matches", index }
+    : { kind: "differs", indexPath, sha256, pinned };
+}
+
 async function publicationFiles<TPin>(
   publication: Publication<TPin>,
   root: string,
   pin: TPin,
 ): Promise<{ readonly index: Uint8Array; readonly files: ReadonlyArray<string> }> {
-  const indexPath = join(root, publication.indexFile);
-  const index = await readFile(indexPath);
-  const pinned = publication.pinnedIndex(pin).sha256;
-  if (sha256Hex(index) !== pinned) {
+  const checked = await checkPinnedIndex(publication, root, pin);
+  if (checked.kind === "missing") {
+    throw new Error(`${checked.indexPath} is missing; run ${publication.rebuildCommand}`);
+  }
+  if (checked.kind === "differs") {
     throw new Error(
-      `${indexPath} is not the pinned index ${pinned}; run ${publication.rebuildCommand}`,
+      `${checked.indexPath} is not the pinned index ${checked.pinned}; run ${publication.rebuildCommand}`,
     );
   }
+  const { index } = checked;
+  return { index, files: await publicationFileList(publication, root, index, pin) };
+}
+
+async function publicationFileList<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  index: Uint8Array,
+  pin: TPin,
+): Promise<ReadonlyArray<string>> {
   const files: string[] = [];
   const seen = new Set<string>([publication.indexFile]);
   const descend = async (listing: IndexListing): Promise<void> => {
@@ -92,7 +128,65 @@ async function publicationFiles<TPin>(
     }
   };
   await descend(publication.list(publication.indexFile, index, pin));
-  return { index, files };
+  return files;
+}
+
+function listedOrNull<TPin>(
+  publication: Publication<TPin>,
+  file: string,
+  bytes: Uint8Array,
+  pin: TPin,
+): IndexListing | null {
+  const digest = sha256Hex(bytes);
+  if (!file.endsWith(`.${digest.slice(0, CONTENT_HASH_HEX_DIGITS)}${extname(file)}`)) return null;
+  try {
+    return publication.list(file, bytes, pin);
+  } catch {
+    return null;
+  }
+}
+
+export async function missingPublicationFiles<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  index: Uint8Array,
+  pin: TPin,
+): Promise<ReadonlyArray<string>> {
+  const missing: string[] = [];
+  const seen = new Set<string>([publication.indexFile]);
+  const isPresent = (file: string) =>
+    access(join(root, file)).then(
+      () => true,
+      () => false,
+    );
+  const addressed = contentAddressedName(publication.indexFile, sha256Hex(index));
+  const copy = await readFile(join(root, addressed)).catch(() => null);
+  if (copy === null || sha256Hex(copy) !== sha256Hex(index)) missing.push(addressed);
+  const descend = async (listing: IndexListing): Promise<void> => {
+    const present = await Promise.all(listing.leaves.map(isPresent));
+    missing.push(...listing.leaves.filter((_, at) => !present[at]));
+    for (const { file } of listing.indexes) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const nested = await readFile(join(root, file)).catch(() => null);
+      const nestedListing = nested === null ? null : listedOrNull(publication, file, nested, pin);
+      if (nestedListing === null) missing.push(file);
+      else await descend(nestedListing);
+    }
+  };
+  await descend(publication.list(publication.indexFile, index, pin));
+  return missing;
+}
+
+export async function reusablePublication<TPin>(
+  publication: Publication<TPin>,
+  root: string,
+  pin: TPin,
+): Promise<string | null> {
+  const checked = await checkPinnedIndex(publication, root, pin);
+  if (checked.kind !== "matches") return null;
+  const missing = await missingPublicationFiles(publication, root, checked.index, pin);
+  return missing.length === 0 ? publication.pinnedIndex(pin).sha256 : null;
 }
 
 async function putIfAbsent<TPin>(
