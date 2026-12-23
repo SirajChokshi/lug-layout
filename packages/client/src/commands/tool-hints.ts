@@ -1185,8 +1185,13 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        snapshot.keyboardCursor !== null && snapshot.selection === null
-          ? key("cancel", "hide the cursor")
+        commandEnabled("cancel", snapshot)
+          ? key(
+              "cancel",
+              snapshot.keyboardCursor !== null && snapshot.selection === null
+                ? "hide the cursor"
+                : "cancel",
+            )
           : key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
