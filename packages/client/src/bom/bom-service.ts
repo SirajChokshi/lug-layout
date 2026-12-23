@@ -216,7 +216,7 @@ export interface PlacedParts {
 
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
-  bomRevision(): number;
+  bomRevision(kind: BomScope["kind"]): string;
   placedPartsRevision(): number;
   placedParts(): PlacedParts;
   itemParts(itemId: string): Promise<ItemParts | null>;

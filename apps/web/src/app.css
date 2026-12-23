@@ -130,6 +130,7 @@ footer {
   left: 0;
   z-index: var(--layer-overlay);
   min-width: 232px;
+  max-width: min(440px, calc(100dvw - 4 * var(--space-2)));
   max-height: calc(100dvh - var(--menubar-height) - 4 * var(--space-2));
   margin: 0;
   overflow-y: auto;
@@ -161,6 +162,9 @@ footer {
 
 .menu-item-label {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .menu-list:has([role="menuitemradio"]) .menu-item {
@@ -237,6 +241,7 @@ footer {
 }
 
 .menu-item-keys {
+  flex-shrink: 0;
   color: var(--text-muted);
 }
 
@@ -2375,6 +2380,42 @@ button.plan-issue:hover {
   stroke-opacity: 0.85;
 }
 
+.note-legend {
+  font-family: var(--font-ui);
+}
+
+.note-legend-card {
+  fill: var(--surface-panel-solid);
+  stroke: var(--border-control);
+  stroke-width: 6px;
+}
+
+.note-legend-swatch {
+  stroke: var(--border-control);
+  stroke-width: 4px;
+}
+
+.note-legend-title {
+  fill: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
+.note-legend-label {
+  fill: var(--text-primary);
+}
+
+.note-legend-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.legend-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
 .note-panel .selection-field select {
   box-sizing: border-box;
   width: 100%;
@@ -3553,10 +3594,22 @@ footer a {
   stroke-linejoin: round;
 }
 
-.train-tag[data-driven="true"] .train-tag-text {
+.train-tag[data-driven="true"] .train-tag-hit {
   fill: var(--accent);
+  stroke: var(--route-halo);
+  stroke-width: 2;
+}
+
+.train-tag-pointer {
+  fill: var(--accent);
+}
+
+.train-tag[data-driven="true"] .train-tag-text,
+.train-tag[data-driven="true"]:hover .train-tag-text {
+  fill: var(--text-on-accent);
   font-size: var(--text-heading);
   font-weight: var(--weight-strong);
+  stroke: none;
 }
 
 .train-tag:hover .train-tag-text {
@@ -3817,4 +3870,39 @@ footer a {
   margin: var(--space-2) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+}
+
+.play-train-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.play-train-list .play-train-row > button:first-child {
+  flex: 1 1 0;
+  width: auto;
+}
+
+.train-rename,
+.play-train-list .train-rename,
+.play-train-list .train-rename-form button {
+  flex: none;
+  width: auto;
+}
+
+.train-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.train-rename-form input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.train-rename-form button {
+  width: auto;
 }

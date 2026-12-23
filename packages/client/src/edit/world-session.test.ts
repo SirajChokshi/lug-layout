@@ -314,15 +314,15 @@ class BaseplateWorld implements IEditedWorld {
   }
 
   placedPartsRevision(): number {
-    return this.bomRevision();
+    return 0;
   }
 
   placedParts(): PlacedParts {
     throw new Error("this test counts no parts");
   }
 
-  bomRevision(): number {
-    return 0;
+  bomRevision(): string {
+    return "0";
   }
 
   bomWorld(): number {
