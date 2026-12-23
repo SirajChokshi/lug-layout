@@ -14781,7 +14781,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   });
 }, 120_000);
 
-it("frames the active plan's room with the placements on Fit all in Plan mode, and the placements alone in Build", async () => {
+it("frames the active plan's room with only the placements inside it on Fit all in Plan mode, an overhanging one included, and the placements alone in Build", async () => {
   const { editor, backend, container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
@@ -14852,16 +14852,46 @@ it("frames the active plan's room with the placements on Fit all in Plan mode, a
   };
   const buildAgain = fittedInBuild();
 
+  const sideRoomX = 60 * CHUNK_LDU;
+  const side = plans.createPlan({
+    name: "Side hall",
+    roomWidthMm: 3200,
+    roomDepthMm: 2240,
+    originChunkX: 60,
+    originChunkZ: 0,
+  });
+  const sideRoom = {
+    minX: sideRoomX,
+    minZ: 0,
+    maxX: sideRoomX + lduFromMm(3200),
+    maxZ: lduFromMm(2240),
+  };
+  await placer(editor, backend)(BASEPLATE, sideRoom.maxX, 320);
+  editor.chooseItem(null);
+  plans.activatePlan(side);
+  fitAll("plan", true);
+  const sideHall = {
+    target: camera.target(),
+    otherPlanInView: baseplateCorners.some(inView),
+    overhangInView: inView([sideRoom.maxX + 320, 320]),
+  };
+
   expect({
     build,
     planIn3d,
     plan: { target: plan.target, roomInView: plan.roomInView },
     buildAgain,
+    sideHall,
   }).toEqual({
     build: { baseplateInView: true, roomCornersBeyondItInView: 0 },
     planIn3d: { roomInView: true },
     plan: { target: { x: room.maxX / 2, z: room.maxZ / 2 }, roomInView: true },
     buildAgain: { baseplateInView: true, roomCornersBeyondItInView: 0 },
+    sideHall: {
+      target: { x: (sideRoom.minX + sideRoom.maxX + 320) / 2, z: sideRoom.maxZ / 2 },
+      otherPlanInView: false,
+      overhangInView: true,
+    },
   });
   expect(plan.fill).toBeCloseTo(1 / FRAME_MARGIN, 9);
 }, 120_000);
