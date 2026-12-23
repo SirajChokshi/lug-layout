@@ -4418,7 +4418,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   layoutWaiting(): boolean {
-    return this.waitingNow;
+    return this.waitingNow && this.state.status !== "error";
   }
 
   subscribeLayoutWaiting(listener: () => void): () => void {

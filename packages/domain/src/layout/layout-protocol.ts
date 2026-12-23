@@ -279,6 +279,7 @@ export type LayoutReply =
       readonly answerCount: number;
     }
   | Hovered
+  | { readonly kind: "alive" }
   | ClosureStepped
   | EnvelopeReply
   | EngineReply;

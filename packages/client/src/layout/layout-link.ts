@@ -73,6 +73,7 @@ export type LayoutWorkerFactory = () => RpcPort;
 
 const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
+const SILENT_WORKER_MS = 15_000;
 
 interface HoverAim {
   readonly generation: number;
@@ -452,7 +453,19 @@ export class LayoutLink {
     this.failureListener = listener;
   }
 
+  private aliveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private watchAlive(): void {
+    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
+    this.aliveTimer = setTimeout(() => {
+      this.aliveTimer = null;
+      this.workerFailed("the layout worker stopped answering");
+    }, SILENT_WORKER_MS);
+  }
+
   private readonly workerFailed = (reason: string): void => {
+    if (this.aliveTimer !== null) clearTimeout(this.aliveTimer);
+    this.aliveTimer = null;
     const failed: LayoutReply = { kind: "failed", reason };
     const settle = this.settleStart;
     this.settleStart = null;
@@ -464,6 +477,7 @@ export class LayoutLink {
   };
 
   private loaded(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
+    if (this.current.state === "failed") throw LAYOUT_PENDING;
     if (this.current.state !== "loaded" || !this.endpoint) {
       throw new Error("the layout engine isn't installed, so nothing can be placed or checked");
     }
@@ -476,7 +490,11 @@ export class LayoutLink {
 
   private readonly receive = (reply: LayoutReply): void => {
     switch (reply.kind) {
+      case "alive":
+        this.watchAlive();
+        return;
       case "ready": {
+        if (this.asynchronous) this.watchAlive();
         const settle = this.settleStart;
         this.settleStart = null;
         if (settle) settle(reply);

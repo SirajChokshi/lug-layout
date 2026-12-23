@@ -14,6 +14,7 @@ export interface ILayoutClock {
 }
 
 const SLICE_MS = 4;
+const ALIVE_MS = 1000;
 const BACKGROUND_IDLE_MS = 30;
 
 function reasonOf(error: unknown): string {
@@ -50,6 +51,7 @@ export class LayoutWorkerHost {
       session.deferBackground();
       this.session = session;
       this.endpoint.post(session.ready);
+      setInterval(() => this.endpoint.post({ kind: "alive" }), ALIVE_MS);
     } catch (error) {
       this.endpoint.post({ kind: "failed", reason: reasonOf(error) });
     }
