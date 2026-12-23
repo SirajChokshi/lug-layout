@@ -330,6 +330,7 @@ export class HolePins implements IHolePins {
   private liftingKernel: LayoutKernel | null = null;
   private liftingNear: KernelRegion = this.staleRegion;
   private readonly refs = new Map<string, number>();
+  private readonly pairsFound = new Map<string, MutablePair>();
   private readonly refused = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
   private readonly near = emptyRegion();
@@ -566,7 +567,8 @@ export class HolePins implements IHolePins {
     const proposals = this.proposalsFor(model, pose, HELD_PLACEMENT);
     if (!proposals) return NO_PAIRS;
     const held = this.held.placement;
-    const pairs = new Map<string, MutablePair>();
+    const pairs = this.pairsFound;
+    pairs.clear();
     const pairOf = (joins: readonly [KernelJoin, KernelJoin]): MutablePair | null => {
       const partner = joinedHeld(joins, held);
       if (partner === null) return null;

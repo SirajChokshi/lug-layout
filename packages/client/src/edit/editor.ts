@@ -3884,6 +3884,7 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsPreview: ReadonlyArray<LabelView> = NO_LABELS;
   private lastLabels: ReadonlyArray<LabelView> = NO_LABELS;
   private readonly searchIds = new Map<number, number>();
+  private readonly liftedWithheldIds = new Set<number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly importsInFlight = new Map<string, Promise<ModelFileOutcome>>();
   private readonly connected = new Map<string, Connected>();
@@ -9567,7 +9568,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { lifts } = placement;
     const exempt =
       lifts && lifts.length > 0
-        ? this.searchIdsOf(new Set([...held.exempt, ...lifts]))
+        ? this.liftedSearchIds(held.exempt, lifts)
         : this.heldSearchIds(held.exempt);
     const pairs = this.search.withdrawn(exempt, () => {
       this.carryGroup(held);
@@ -13993,6 +13994,19 @@ export class Editor implements IEditor, IEditedWorld {
     const kept = this.heldWithheld;
     if (kept !== null && kept.exempt === exempt) return kept.ids;
     return this.searchIdsInto(exempt, this.refusalIds);
+  }
+
+  private liftedSearchIds(
+    exempt: ReadonlySet<PlacedModel>,
+    lifts: ReadonlyArray<PlacedModel>,
+  ): ReadonlySet<number> {
+    const ids = this.liftedWithheldIds;
+    this.searchIdsInto(exempt, ids);
+    for (const model of lifts) {
+      const id = this.searchIds.get(model.id);
+      if (id !== undefined) ids.add(id);
+    }
+    return ids;
   }
 
   private heldSearchIds(exempt: ReadonlySet<PlacedModel>): ReadonlySet<number> {
