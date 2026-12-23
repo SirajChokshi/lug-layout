@@ -1169,6 +1169,7 @@ export class WorldSession implements IWorldSession {
 
   dispose(): void {
     this.stopHearingDeletes();
+    this.stopWatchingStoredCopy();
     this.releaseLease();
     this.stopFollowingSaves();
     this.stopFollowingSaves = NOT_FOLLOWING;

@@ -691,6 +691,12 @@ function startedEditor(container: Container): IEditor {
   return editor;
 }
 
+function disposeStarted(editor: IEditor): void {
+  const index = startedEditors.indexOf(editor);
+  if (index !== -1) startedEditors.splice(index, 1);
+  editor.dispose();
+}
+
 afterEach(() => {
   for (const editor of startedEditors.splice(0)) editor.dispose();
   vi.useRealTimers();
@@ -40378,10 +40384,19 @@ async function freshlyComputed(
 ) {
   await savedIn(editor);
   const fresh = await sessionEditor(repository);
-  await vi.waitFor(() =>
-    expect(fresh.editor.snapshot().placements).toBe(editor.snapshot().placements),
-  );
-  return supportObserved(fresh.editor, fresh.backend, fresh.container.get(PLAN_SERVICE), samples);
+  try {
+    await vi.waitFor(() =>
+      expect(fresh.editor.snapshot().placements).toBe(editor.snapshot().placements),
+    );
+    return await supportObserved(
+      fresh.editor,
+      fresh.backend,
+      fresh.container.get(PLAN_SERVICE),
+      samples,
+    );
+  } finally {
+    disposeStarted(fresh.editor);
+  }
 }
 
 it("keeps track support, clearance, blocking and the trains after every edit of a seeded session exactly as a fresh editor computes them from the saved world, through an official baseplate, a user's platform, brick and off-lattice run, a standing train, raised and ground strokes, switch lays and throws, model moves and removals, undo, redo and reloads", async () => {
@@ -40594,6 +40609,7 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
       }
       case "a fresh editor continues":
         await savedIn(editor);
+        disposeStarted(session.editor);
         session = await sessionEditor(repository);
         seen.freshEditors++;
         break;
@@ -46247,20 +46263,37 @@ class CountingBroadcastChannel extends EventTarget {
   }
 }
 
-it("closes every broadcast channel an editor opened once the editor is disposed", async () => {
+it("closes every broadcast channel and stored-copy watcher an editor opened once the editor is disposed", async () => {
   CountingBroadcastChannel.opened = 0;
   CountingBroadcastChannel.closed = 0;
   vi.stubGlobal("BroadcastChannel", CountingBroadcastChannel);
+  const watchers = { opened: 0, live: 0 };
   const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    const repository = bound.get(WORLD_REPOSITORY);
+    const watch = repository.watchStored.bind(repository);
+    vi.spyOn(repository, "watchStored").mockImplementation((id, lost) => {
+      const stop = watch(id, lost);
+      let watching = true;
+      watchers.opened += 1;
+      watchers.live += 1;
+      return () => {
+        if (watching) watchers.live -= 1;
+        watching = false;
+        stop();
+      };
+    });
   });
   expect(await container.get(WORLD_SESSION).newWorld("Disposed")).toBe(true);
   const opened = CountingBroadcastChannel.opened;
+  const watched = watchers.opened;
   editor.dispose();
-  expect({ opened: opened > 0, closed: CountingBroadcastChannel.closed }).toEqual({
-    opened: true,
-    closed: opened,
-  });
+  expect({
+    opened: opened > 0,
+    closed: CountingBroadcastChannel.closed,
+    watched: watched > 0,
+    watchers: watchers.live,
+  }).toEqual({ opened: true, closed: opened, watched: true, watchers: 0 });
 });
 
 const SESSIONS_OPENED = 6;
