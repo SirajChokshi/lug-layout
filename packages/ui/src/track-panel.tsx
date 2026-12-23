@@ -88,7 +88,10 @@ function closureText(drag: TrackDragView): string {
       if (drag.blocked && drag.pieces === 0) {
         return `the first piece ${reasonText(drag.blocked)}: release lays nothing`;
       }
-      if (drag.blocked) return `stops short: the next piece ${reasonText(drag.blocked)}`;
+      if (drag.blocked) {
+        const stops = `stops short: the next piece ${reasonText(drag.blocked)}`;
+        return drag.noFit === null ? stops : `${stops}; ${noFitText(drag.noFit)}`;
+      }
       return drag.pieces === 0
         ? "drag away from the start"
         : `ends ${drag.missStuds.toFixed(1)} studs from the cursor`;
@@ -153,9 +156,9 @@ function laidText(track: TrackView): string {
   const withheld = withheldText(track);
   if (withheld) return withheld;
   if (track.lastCommit === "joined") return "laid and joined exactly";
-  return track.lastBlock
-    ? `laid, stopped short: the next piece ${reasonText(track.lastBlock)}`
-    : "laid with an open end";
+  if (!track.lastBlock) return "laid with an open end";
+  const stopped = `laid, stopped short: the next piece ${reasonText(track.lastBlock)}`;
+  return track.lastNoFit === null ? stopped : `${stopped}; ${noFitText(track.lastNoFit)}`;
 }
 
 function unsupportedText(track: TrackView): string {
