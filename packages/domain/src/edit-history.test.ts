@@ -20,7 +20,8 @@ import {
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
 import { ConsistLayout } from "./rail/consist-layout.ts";
-import { SLOT_LIVE, World, groupAt, ownerAt, type PlacementHandle } from "./world.ts";
+import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
+import type { PlacementHandle } from "./world.ts";
 
 function livePlacements(world: World): string[] {
   const rows: string[] = [];

@@ -544,21 +544,21 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
   }
 }
 
-class ViewRecordingRepository extends FailingSaveRepository {
-  readonly savedViews: SavedViewV1[] = [];
-
-  override async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    this.savedViews.push(change.header.view);
-    return super.save(id, change);
-  }
-}
-
 class HistoryRecordingRepository extends ViewRecordingRepository {
   readonly keptHistories: unknown[] = [];
 
   override async putUndoHistory(id: string, history: unknown): Promise<void> {
     this.keptHistories.push(history);
     return super.putUndoHistory(id, history);
+  }
+}
+
+class ViewRecordingRepository extends FailingSaveRepository {
+  readonly savedViews: SavedViewV1[] = [];
+
+  override async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    this.savedViews.push(change.header.view);
+    return super.save(id, change);
   }
 }
 
