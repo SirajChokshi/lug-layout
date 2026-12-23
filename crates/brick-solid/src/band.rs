@@ -204,6 +204,26 @@ impl PartialOrd<i32> for BandStep {
     }
 }
 
+pub fn steeper(
+    first: [&BandStep; 2],
+    first_width: &BandStep,
+    second: [&BandStep; 2],
+    second_width: &BandStep,
+) -> bool {
+    let change = |[from, to]: [&BandStep; 2]| {
+        let change = RadicalSum::of(to).sub(&RadicalSum::of(from));
+        if change.sign() == Ordering::Less {
+            change.neg()
+        } else {
+            change
+        }
+    };
+    change(first)
+        .scale(second_width.rational())
+        .compare(&change(second).scale(first_width.rational()))
+        == Ordering::Greater
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RadicalSum {
     terms: Vec<(ExactRational, ExactRational)>,

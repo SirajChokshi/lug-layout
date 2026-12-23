@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use crate::rolling::step_json;
-use brick_solid::coaxial::{BandStep, RadicalSum, RollingSurface};
+use brick_solid::coaxial::{steeper, BandStep, RadicalSum, RollingSurface};
 
 const HALVES: i64 = 2;
 
@@ -209,21 +209,6 @@ fn tread_of(
     })
 }
 
-fn flange_stands_above(flange_end: &BandStep, flange_radius: &BandStep, tread: &SideBand) -> bool {
-    let flank_drop = RadicalSum::of(flange_radius).sub(&RadicalSum::of(&tread.inner_radius));
-    let tread_change =
-        RadicalSum::of(&tread.outer_radius).sub(&RadicalSum::of(&tread.inner_radius));
-    let tread_fall = if tread_change.sign() == Ordering::Less {
-        tread_change.neg()
-    } else {
-        tread_change
-    };
-    flank_drop
-        .scale(tread.outer.sub(&tread.inner).rational())
-        .compare(&tread_fall.scale(tread.inner.sub(flange_end).rational()))
-        == Ordering::Greater
-}
-
 fn wheel_on_run(
     members: &[SideBand],
     run_start: &BandStep,
@@ -258,7 +243,10 @@ fn wheel_on_run(
         .map(SideBand::widest_radius)
         .fold(axle_radius, BandStep::max);
     let tread = tread_of(members, &flange[1], &flange_radius, &axle_radius)?;
-    if !flange_stands_above(&flange[1], &flange_radius, &tread) {
+    let flank = [&flange_radius, &tread.inner_radius];
+    let along = [&tread.inner_radius, &tread.outer_radius];
+    let widths = [tread.inner.sub(&flange[1]), tread.outer.sub(&tread.inner)];
+    if !steeper(flank, &widths[0], along, &widths[1]) {
         return None;
     }
     Some(SideWheel {
@@ -318,10 +306,7 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
             wheel_on_run(&on_run, &start, axle)
         })
         .collect();
-    match <[SideWheel; 1]>::try_from(wheels) {
-        Ok([wheel]) => Some(wheel),
-        Err(_) => None,
-    }
+    <[SideWheel; 1]>::try_from(wheels).ok().map(|[wheel]| wheel)
 }
 
 fn placed(wheel: SideWheel, centre: i64, side: Side) -> Option<Wheel> {
@@ -395,10 +380,9 @@ pub fn wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
                 .into_iter()
                 .filter_map(|centre| about(axis, at, &bands, centre))
                 .collect();
-            match <[WheelsetProfile; 1]>::try_from(found) {
-                Ok([profile]) => Some(profile),
-                Err(_) => None,
-            }
+            <[WheelsetProfile; 1]>::try_from(found)
+                .ok()
+                .map(|[profile]| profile)
         })
         .collect()
 }

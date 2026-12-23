@@ -10,7 +10,7 @@ use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::vec3::{axis_unit, dot};
 
-pub use crate::band::{BandStep, RadicalSum};
+pub use crate::band::{steeper, BandStep, RadicalSum};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RollingSurface {
