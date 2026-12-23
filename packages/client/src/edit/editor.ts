@@ -475,7 +475,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
-import { crossingRampPreview } from "./crossing-ramp-preview.ts";
+import { crossingRampPreview, rampPreviewTicks } from "./crossing-ramp-preview.ts";
 import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
 import {
   childKey,
@@ -2128,6 +2128,7 @@ interface KeptRoadSnap {
 
 const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
 const NO_RAMP_PREVIEW: ReadonlyMap<number, ChunkInstances> = new Map();
+const NO_RAMP_TICKS: ReadonlyArray<EdgeMarker> = [];
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -3967,6 +3968,7 @@ export class Editor implements IEditor, IEditedWorld {
   private rampPreview: ReadonlyArray<SuggestedCrossing> | null = null;
   private rampPreviewParts = 0;
   private rampPreviewChunks: ReadonlyArray<number> = [];
+  private rampTicks: ReadonlyArray<EdgeMarker> = NO_RAMP_TICKS;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
@@ -11103,15 +11105,24 @@ export class Editor implements IEditor, IEditedWorld {
       this.state.showJoins && !this.playView
         ? this.liveRoads.report.segments.map((segment) => this.joinMarkerOf(segment))
         : [];
-    this.backend.setMarkers(joins);
     this.showRampPreview();
+    const ticks = this.rampTicks;
+    this.backend.setMarkers(ticks.length === 0 ? joins : [...joins, ...ticks]);
   }
 
   private showRampPreview(): void {
     const crossings = this.playView ? NO_CROSSINGS : this.trackWorld.crossings();
     if (this.rampPreview === crossings) return;
     this.rampPreview = crossings;
-    const ramps = crossings.flatMap((suggested) => suggested.ramps);
+    const suggested = crossings.flatMap((crossing) => crossing.ramps);
+    this.rampTicks =
+      suggested.length === 0
+        ? NO_RAMP_TICKS
+        : rampPreviewTicks(suggested, (ramp) => {
+            const part = this.catalog.parts().find((asset) => asset.id === ramp.part);
+            return ramp.y + (part?.boundsMax[1] ?? 0);
+          });
+    const ramps = suggested;
     const preview =
       ramps.length === 0
         ? NO_RAMP_PREVIEW

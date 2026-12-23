@@ -5,9 +5,16 @@ const BARE: CanvasKeySource = {
   mode: "select",
   showJoins: true,
   roads: { joinedCells: 0, flushCells: 0, openCells: 0, mismatchedCells: 0 },
-  track: { openEnds: 0, gaps: [], held: null },
+  track: { openEnds: 0, gaps: [], held: null, crossings: [] },
   hover: null,
 };
+
+function crossing(suggested: number): CanvasKeySource {
+  return {
+    ...BARE,
+    track: { openEnds: 0, gaps: [], held: null, crossings: [{ suggested: 0 }, { suggested }] },
+  };
+}
 
 function cues(source: CanvasKeySource, shellMode: "build" | "plan" | "play" = "build"): string[] {
   return canvasKey(source, shellMode).flatMap((group) =>
@@ -28,7 +35,7 @@ describe("canvas key", () => {
     const withEnds = {
       ...BARE,
       mode: "place" as const,
-      track: { openEnds: 2, gaps: [], held: null },
+      track: { openEnds: 2, gaps: [], held: null, crossings: [] },
     };
     const holding = (trackJoins: number) => ({ ...withEnds, hover: { placement: { trackJoins } } });
 
@@ -41,7 +48,7 @@ describe("canvas key", () => {
         holding(1),
         holding(0),
         { ...holding(1), mode: "select" as const },
-        { ...holding(1), track: { openEnds: 2, gaps: [], held: {} } },
+        { ...holding(1), track: { openEnds: 2, gaps: [], held: {}, crossings: [] } },
       ].map(heldModelJoin),
     }).toEqual({
       joining: ["Track ends: end-open", "Track ends: end-target"],
@@ -53,18 +60,18 @@ describe("canvas key", () => {
   });
 
   it("names only the open end while browsing, every track-end mark while laying track or holding a piece, and gaps whenever a gap is drawn", () => {
-    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null } };
+    const withEnds = { ...BARE, track: { openEnds: 2, gaps: [], held: null, crossings: [] } };
 
     expect({
       browsing: cues(withEnds),
       laying: cues({ ...withEnds, mode: "track" }),
       holdingAPiece: cues({
         ...withEnds,
-        track: { openEnds: 2, gaps: [], held: {} },
+        track: { openEnds: 2, gaps: [], held: {}, crossings: [] },
       }),
       browsingAGap: cues({
         ...withEnds,
-        track: { openEnds: 2, gaps: [{}], held: null },
+        track: { openEnds: 2, gaps: [{}], held: null, crossings: [] },
       }),
     }).toEqual({
       browsing: ["Track ends: end-open"],
@@ -99,6 +106,20 @@ describe("canvas key", () => {
       shown: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       inPlan: ["Edges: edge-joined", "Edges: edge-flush", "Edges: edge-open"],
       marksOff: [],
+      inPlay: [],
+    });
+  });
+
+  it("names the suggested ramp corners while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
+    expect({
+      suggested: cues(crossing(4)),
+      marksOff: cues({ ...crossing(4), showJoins: false }),
+      allPlaced: cues(crossing(0)),
+      inPlay: cues(crossing(4), "play"),
+    }).toEqual({
+      suggested: ["Level crossings: ramp-suggested"],
+      marksOff: ["Level crossings: ramp-suggested"],
+      allPlaced: [],
       inPlay: [],
     });
   });

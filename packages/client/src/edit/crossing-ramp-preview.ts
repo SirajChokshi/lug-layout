@@ -1,6 +1,11 @@
 import type { PartShapeAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf, rot90Cos, rot90Sin } from "@brr/math";
-import { INSTANCE_MATRIX_FLOATS, crossingRampPreviewChunk, type ChunkInstances } from "@brr/render";
+import {
+  INSTANCE_MATRIX_FLOATS,
+  crossingRampPreviewChunk,
+  type ChunkInstances,
+  type EdgeMarker,
+} from "@brr/render";
 import { withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { RampPartFacts, SeatedRamp } from "./crossing-ramps.ts";
@@ -9,6 +14,35 @@ export interface RampPreviewSource {
   readonly parts: ReadonlyArray<PartShapeAsset>;
   readonly colors: ColorTable;
   readonly rampPart: (part: string) => RampPartFacts | null;
+}
+
+const TICK_LDU = 4;
+const TICK_LENGTH_LDU = 20;
+const TICK_HEIGHT_LDU = 2;
+
+export function rampPreviewTicks(
+  ramps: ReadonlyArray<SeatedRamp>,
+  topOf: (ramp: SeatedRamp) => number,
+): EdgeMarker[] {
+  return ramps.flatMap((ramp) => {
+    const { minX, minZ, maxX, maxZ } = ramp.rect;
+    const minY = topOf(ramp);
+    const maxY = minY + TICK_HEIGHT_LDU;
+    const tick = (x0: number, z0: number, x1: number, z1: number): EdgeMarker => ({
+      kind: "ramp",
+      box: { minX: x0, minY, minZ: z0, maxX: x1, maxY, maxZ: z1 },
+    });
+    return [
+      tick(minX, minZ, minX + TICK_LENGTH_LDU, minZ + TICK_LDU),
+      tick(minX, minZ, minX + TICK_LDU, minZ + TICK_LENGTH_LDU),
+      tick(maxX - TICK_LENGTH_LDU, minZ, maxX, minZ + TICK_LDU),
+      tick(maxX - TICK_LDU, minZ, maxX, minZ + TICK_LENGTH_LDU),
+      tick(minX, maxZ - TICK_LDU, minX + TICK_LENGTH_LDU, maxZ),
+      tick(minX, maxZ - TICK_LENGTH_LDU, minX + TICK_LDU, maxZ),
+      tick(maxX - TICK_LENGTH_LDU, maxZ - TICK_LDU, maxX, maxZ),
+      tick(maxX - TICK_LDU, maxZ - TICK_LENGTH_LDU, maxX, maxZ),
+    ];
+  });
 }
 
 const X_ROW = 0;
