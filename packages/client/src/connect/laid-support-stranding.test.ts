@@ -11,7 +11,7 @@ import {
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { engineSearchIn } from "../layout/layout-module.test-support.ts";
+import { bindTestLayoutLoader, engineSearchIn } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
 
@@ -28,6 +28,7 @@ it(
   async () => {
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    bindTestLayoutLoader(container);
     const search = await engineSearchIn(container);
     const solver = search["solver"];
     container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());

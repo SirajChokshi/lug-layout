@@ -22,6 +22,7 @@ import {
   type TrackEnd,
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
+import type { CarriedModel } from "../edit/hole-pins.ts";
 import { LAYOUT_LINK, SNAP_MATING } from "../tokens.ts";
 import { HOVER_PLAN, type HoverPlan, type LayoutLink } from "./layout-link.ts";
 
@@ -81,6 +82,8 @@ export interface IPlacementSearch {
     out: number[],
   ): number;
   bridgesChanged(): void;
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void;
+  uncarry(): void;
   strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   settleWithdrawn(): void;
@@ -111,6 +114,7 @@ export interface IPlacementSearch {
 }
 
 const NO_MOVING = -1;
+const NO_CARRIED = -1;
 const ABSENT = -1;
 const SETTLED = 1;
 const STRANDED: { kind: "stranded"; placement: number }[] = [];
@@ -153,6 +157,9 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private aimGeneration = -1;
   private aimGenerationB = -1;
   private aimed = SETTLED_AT_ONCE;
+  private aimCarried: CarriedModel | null = null;
+  private carriedAnchor: CarriedModel | null = null;
+  private carriedMembers: ReadonlyArray<CarriedModel> = [];
   private readonly owners: number[] = [];
   private readonly asked: number[] = [];
   private readonly coverage: number[] = [];
@@ -291,6 +298,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     words.push(moving ?? NO_MOVING);
     const walk = this.walkFor(words);
     words.push(walk);
+    this.pushCarried(words);
     const answer =
       this.hovering && this.link.deferred
         ? this.link.hover(this.hoverPlan)
@@ -345,7 +353,10 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     same &&= this.aimGenerationB === generationB;
     same &&= aim.length >= words.count;
     for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
-    if (same && this.aimCount === words.count) return this.aimed;
+    if (same && this.aimCount === words.count && this.aimCarried === this.carriedAnchor) {
+      return this.aimed;
+    }
+    this.aimCarried = this.carriedAnchor;
     if (this.hovering && this.turnWalk !== 0 && this.isTurnAim(words)) {
       const walk = this.turnWalk;
       this.turnWalk = 0;
@@ -368,6 +379,31 @@ export class LayoutPlacementSearch implements IPlacementSearch {
       this.hoverPlan.turnWalk = this.turnWalk;
     }
     return this.aimed;
+  }
+
+  carry(anchor: CarriedModel, members: ReadonlyArray<CarriedModel>): void {
+    this.carriedAnchor = anchor;
+    this.carriedMembers = members;
+  }
+
+  uncarry(): void {
+    this.carriedAnchor = null;
+  }
+
+  private pushCarried(words: LayoutWords): void {
+    const anchor = this.carriedAnchor;
+    if (anchor === null) {
+      words.push(NO_CARRIED);
+      return;
+    }
+    const members = this.carriedMembers;
+    words.push(members.length);
+    words.push(this.modelId(anchor.model));
+    words.pose(anchor.pose);
+    for (const member of members) {
+      words.push(this.modelId(member.model));
+      words.pose(member.pose);
+    }
   }
 
   private isTurnAim(words: LayoutWords): boolean {

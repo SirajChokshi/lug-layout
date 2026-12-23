@@ -95,6 +95,7 @@ import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
+  bindTestLayoutLoader,
   engineSearchOn,
   layoutExportsOf,
   type EngineSearch,
@@ -173,6 +174,7 @@ const searches = new WeakMap<Container, EngineSearch>();
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   const search = engineSearchOn(freshLayoutKernel(), container.get(SNAP_MATING));
   searches.set(container, search);
   return container;

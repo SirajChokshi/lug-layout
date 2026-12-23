@@ -34,6 +34,8 @@ const FIRST_KEY = 1;
 const PLACED_TAG = -4;
 const ADDED_TAG = -5;
 const SIDES = ["minX", "maxX", "minZ", "maxZ"] as const;
+const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
+const streetSidesOf = new WeakMap<RoadSurface, ReadonlyArray<StreetSide>>();
 const STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const RECENT_VIEWS = 8;
 
@@ -370,6 +372,8 @@ export class LayoutRoadWorld implements RoadWorld {
   }
 
   streetSides(surface: RoadSurface): ReadonlyArray<StreetSide> {
+    const known = streetSidesOf.get(surface);
+    if (known !== undefined) return known;
     const words = this.link.request();
     words.push(this.surfaceKey(surface));
     const answer = this.link.ask(LAYOUT_ASK.roadStreetSides);
@@ -388,7 +392,9 @@ export class LayoutRoadWorld implements RoadWorld {
         cells: answer.next(),
       });
     }
-    return sides;
+    const found = sides.length > 0 ? sides : NO_STREET_SIDES;
+    streetSidesOf.set(surface, found);
+    return found;
   }
 
   resting(x: number, z: number, tablePlates: number): number {

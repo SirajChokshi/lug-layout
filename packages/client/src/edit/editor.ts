@@ -10871,6 +10871,7 @@ export class Editor implements IEditor, IEditedWorld {
     const frame = held?.frameModel === null ? undefined : held?.models[held.frameModel];
     if (!held || !frame || !this.heldTablesLoaded(held)) {
       this.holePins.uncarry();
+      this.search.uncarry();
       return;
     }
     let kept = this.carriedGroup;
@@ -10888,6 +10889,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.carriedGroup = kept;
     }
     this.holePins.carry(kept.anchor, kept.members);
+    this.search.carry(kept.anchor, kept.members);
   }
 
   private failedTablesGroup(

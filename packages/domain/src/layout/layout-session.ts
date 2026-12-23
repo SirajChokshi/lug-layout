@@ -25,7 +25,7 @@ import {
 import type { RoadCellVolumes } from "../layout-kernel.ts";
 import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
-import type { KernelHoleWorld } from "./kernel-hole-world.ts";
+import type { CarriedModel, KernelHoleWorld } from "./kernel-hole-world.ts";
 import {
   KernelSearchWorld,
   SETTLED_AT_ONCE,
@@ -107,11 +107,17 @@ interface MutableWindow {
   firstTurn: number;
 }
 
+interface CarriedGroup {
+  readonly anchor: CarriedModel;
+  readonly members: ReadonlyArray<CarriedModel>;
+}
+
 interface Walk {
   id: number;
   ticket: number;
   readonly withdrawn: Set<number>;
   readonly laid: Set<number>;
+  carried: CarriedGroup | null;
   readonly out: PlacementChoice;
 }
 
@@ -131,6 +137,13 @@ function emptyShapes(): MutableShapes {
 
 function freshPose(): { x: number; z: number; yPlates: number; rot: number } {
   return { x: 0, z: 0, yPlates: 0, rot: 0 };
+}
+
+const CARRIED_MODEL_WORDS = 5;
+
+function carriedWordCount(args: Float64Array, at: number): number {
+  const members = args[at] ?? NO_CARRIED;
+  return members < 0 ? 1 : 1 + CARRIED_MODEL_WORDS * (members + 1);
 }
 
 export class LayoutSession {
@@ -186,6 +199,7 @@ export class LayoutSession {
     ticket: SETTLED_AT_ONCE,
     withdrawn: new Set(),
     laid: new Set(),
+    carried: null,
     out: placementChoice(),
   };
   private askOp: LayoutAskOp = LAYOUT_ASK.check;
@@ -435,9 +449,15 @@ export class LayoutSession {
   }
 
   private advanceWalk(walk: Walk, deadlineMs: number, budget: number): string {
-    return budget === NO_BUDGET
-      ? this.search.advance(walk.ticket, deadlineMs)
-      : this.search.step(walk.ticket, budget);
+    const carried = walk.carried;
+    if (carried !== null) this.holes.carry(carried.anchor, carried.members);
+    try {
+      return budget === NO_BUDGET
+        ? this.search.advance(walk.ticket, deadlineMs)
+        : this.search.step(walk.ticket, budget);
+    } finally {
+      if (carried !== null) this.holes.uncarry();
+    }
   }
 
   private define(facts: LayoutFacts): void {
@@ -824,19 +844,9 @@ export class LayoutSession {
       case LAYOUT_ASK.holeProposals: {
         const model = this.model(cursor.next());
         const pose = cursor.pose(freshPose());
-        const carried = cursor.next();
-        if (carried < 0) this.holes.uncarry();
-        else {
-          const anchor = { model: this.model(cursor.next()), pose: cursor.pose(freshPose()) };
-          const members = [];
-          for (let k = 0; k < carried; k++) {
-            members.push({
-              model: this.model(cursor.next()),
-              pose: cursor.pose(freshPose()),
-            });
-          }
-          this.holes.carry(anchor, members);
-        }
+        const carried = this.carriedOf(cursor);
+        if (carried === null) this.holes.uncarry();
+        else this.holes.carry(carried.anchor, carried.members);
         this.proposals(this.holes.proposals(model, pose));
         this.holes.uncarry();
         return;
@@ -1132,7 +1142,7 @@ export class LayoutSession {
       const cursorY = args[prefix + 3] ?? 0;
       const cursorRot = args[prefix + 4] ?? 0;
       const table = args[prefix + 10] ?? 0;
-      const aimCount = prefix + 13;
+      const aimCount = prefix + 13 + carriedWordCount(args, prefix + 13);
       const model = args[aimCount] ?? ABSENT;
       const volumes = args[aimCount + 1] ?? ABSENT;
       const baseTop = args[aimCount + 2] ?? 0;
@@ -1701,6 +1711,7 @@ export class LayoutSession {
     const table = cursor.next();
     const moving = cursor.next();
     walk.id = cursor.next();
+    walk.carried = this.carriedOf(cursor);
     copySet(this.withdrawn, walk.withdrawn);
     copySet(this.laidOut, walk.laid);
     this.aimed.body = body;
@@ -1725,8 +1736,25 @@ export class LayoutSession {
   private readonly beginWalk = (): number => {
     const { body, table, moving } = this.aimed;
     if (body === null) throw new Error("a walk began with no body aimed");
-    return this.search.begin(body, this.window, table, moving, this.walk.out);
+    const carried = this.walk.carried;
+    if (carried !== null) this.holes.carry(carried.anchor, carried.members);
+    try {
+      return this.search.begin(body, this.window, table, moving, this.walk.out);
+    } finally {
+      if (carried !== null) this.holes.uncarry();
+    }
   };
+
+  private carriedOf(cursor: LayoutCursor): CarriedGroup | null {
+    const members = cursor.next();
+    if (members < 0) return null;
+    const anchor = { model: this.model(cursor.next()), pose: cursor.pose(freshPose()) };
+    const carried: CarriedModel[] = [];
+    for (let k = 0; k < members; k++) {
+      carried.push({ model: this.model(cursor.next()), pose: cursor.pose(freshPose()) });
+    }
+    return { anchor, members: carried };
+  }
 
   private stranded(): void {
     const cursor = this.cursor;

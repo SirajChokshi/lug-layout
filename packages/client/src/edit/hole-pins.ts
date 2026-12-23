@@ -307,6 +307,8 @@ export class HolePins implements IHolePins {
     known: boolean;
   } = { model: null, onto: 0, x: 0, y: 0, z: 0, revision: -1, tip: null, known: false };
 
+  private readonly pairsFound = new Map<string, MutablePair>();
+
   pairs(model: ModelConnectors, pose: LatticePose): ReadonlyArray<HolePair> {
     if (!this.open) return NO_PAIRS;
     const carried = this.carried;
@@ -333,7 +335,8 @@ export class HolePins implements IHolePins {
     const answer = this.link.ask(LAYOUT_ASK.holeProposals);
     const completions = answer.next();
     if (completions === ABSENT_PROPOSALS) return NO_PAIRS;
-    const pairs = new Map<string, MutablePair>();
+    const pairs = this.pairsFound;
+    pairs.clear();
     const pairOf = (joins: Joins): MutablePair | null => {
       const partner = joinedHeld(joins, held);
       if (partner === null) return null;

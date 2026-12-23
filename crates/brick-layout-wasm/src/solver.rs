@@ -5,7 +5,7 @@ use brick_layout::solver::{
 };
 use brick_layout::sparse::{PartnerFilter, WalkProgress};
 use brick_layout::stud_lattice::MateClasses;
-use brick_layout::{Gender, LatticePose, PartKey};
+use brick_layout::{Gender, LatticePose, PartKey, PlacementId};
 
 use crate::lattice::{BAD_POSE, BAD_STAGING};
 use crate::mate::{gender, partner, unknown_shape};
@@ -630,16 +630,8 @@ impl State {
                 if !meets {
                     continue;
                 }
-                let Some((other_part, other_pose)) =
-                    self.solvers.get(solver).and_then(|s| s.owner_pose(other))
-                else {
-                    continue;
-                };
                 let mut owners = Vec::new();
-                let rests_on = self
-                    .rests
-                    .index_mut(rests)
-                    .and_then(|index| index.rests(other_part, other_pose, None, &mut owners).ok());
+                let rests_on = self.rests_of(rests, other, &mut owners);
                 if rests_on == Some(brick_layout::Rest::Rests)
                     && owners.iter().any(|owner| owner.0 as i32 == removed_owner)
                 {
@@ -670,10 +662,7 @@ impl State {
                 continue;
             }
             let mut owners = Vec::new();
-            let verdict = self
-                .rests
-                .index_mut(rests)
-                .and_then(|index| index.rests(part, pose, None, &mut owners).ok());
+            let verdict = self.rests_of(rests, other, &mut owners);
             let resting = verdict == Some(brick_layout::Rest::Rests);
             if resting
                 && !owners
@@ -690,8 +679,17 @@ impl State {
             }
             kept.push(other);
         }
+        let mut withdrawn_rests = Vec::new();
         if rests_on_removed > 0 {
             for &removed_owner in &removed {
+                let id = PlacementId(removed_owner as u32);
+                if let Some(entry) = self
+                    .rests
+                    .index_mut(rests)
+                    .and_then(|index| index.placed(id))
+                {
+                    withdrawn_rests.push((id, entry));
+                }
                 self.rest_remove(rests, removed_owner as u32);
             }
         }
@@ -714,43 +712,31 @@ impl State {
                 continue;
             }
             if rests_on_removed > 0 {
-                let Some((part, _)) = self.solvers.get(solver).and_then(|s| s.owner_pose(other))
-                else {
-                    continue;
-                };
                 let mut owners = Vec::new();
-                let verdict = self
-                    .rests
-                    .index_mut(rests)
-                    .and_then(|index| index.rests(part, placed, None, &mut owners).ok());
-                if verdict == Some(brick_layout::Rest::Rests) {
+                if self.rests_of(rests, other, &mut owners) == Some(brick_layout::Rest::Rests) {
                     continue;
                 }
             }
             stranded = Some(other);
         }
-        if rests_on_removed > 0 {
-            for &removed_owner in &removed {
-                if let Some((part, pose)) = self
-                    .solvers
-                    .get(solver)
-                    .and_then(|s| s.owner_pose(removed_owner))
-                {
-                    self.rest_insert(
-                        rests,
-                        removed_owner as u32,
-                        crate::lattice::At::of(
-                            part,
-                            pose.x,
-                            pose.z,
-                            pose.y_plates,
-                            pose.turn as u32,
-                        ),
-                    );
-                }
+        if let Some(index) = self.rests.index_mut(rests) {
+            for (id, (part, pose)) in withdrawn_rests {
+                let _ = index.insert(id, part, pose);
             }
         }
         stranded.map_or(0, |owner| owner.saturating_add(1))
+    }
+
+    fn rests_of(
+        &mut self,
+        rests: u32,
+        owner: i32,
+        owners: &mut Vec<PlacementId>,
+    ) -> Option<brick_layout::Rest> {
+        let index = self.rests.index_mut(rests)?;
+        let id = PlacementId(owner as u32);
+        let (part, pose) = index.placed(id)?;
+        index.rests(part, pose, Some(id), owners).ok()
     }
 
     pub fn solver_holding_mates(&mut self, handle: u32, aim: Aim) -> i32 {
