@@ -1,23 +1,44 @@
-import type { ChosenFile, ClubFolderFile, IClubLibrary, IEditor, ImportedFiles } from "@brr/client";
+import {
+  BLUEBRICK_MAP_FILE,
+  type ChosenFile,
+  type ClubFolderFile,
+  type IClubLibrary,
+  type IEditor,
+  type ImportedFiles,
+} from "@brr/client";
 
 export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 
 export const BLUEBRICK_FILE_ACCEPT = ".bbm";
-const BLUEBRICK_FILE = /\.bbm$/iu;
 
-function chosenFiles(files: Iterable<File>): ChosenFile[] {
-  return [...files].map((file) => ({
+function chosenFile(file: File, folder: boolean): ChosenFile {
+  return {
     name: file.name,
     read: async () => new Uint8Array(await file.arrayBuffer()),
-  }));
+    ...(folder ? { folder } : {}),
+  };
 }
 
 export function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<ImportedFiles> {
-  return editor.importModelFiles(chosenFiles(files));
+  return editor.importModelFiles([...files].map((file) => chosenFile(file, false)));
+}
+
+function isDirectory(item: DataTransferItem | undefined): boolean {
+  return item?.kind === "file" && item.webkitGetAsEntry()?.isDirectory === true;
+}
+
+export function droppedFiles(
+  transfer: DataTransfer,
+): ReadonlyArray<{ readonly file: File; readonly chosen: ChosenFile }> {
+  const items = [...transfer.items].filter((item) => item.kind === "file");
+  return [...transfer.files].map((file, at) => ({
+    file,
+    chosen: chosenFile(file, isDirectory(items[at])),
+  }));
 }
 
 export function blueBrickFile(files: Iterable<File>): File | null {
-  return [...files].find((file) => BLUEBRICK_FILE.test(file.name)) ?? null;
+  return [...files].find((file) => BLUEBRICK_MAP_FILE.test(file.name)) ?? null;
 }
 
 export async function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
@@ -75,7 +96,7 @@ function entryFile(entry: FileSystemFileEntry): Promise<File> {
   return new Promise((resolve, reject) => entry.file(resolve, reject));
 }
 
-function isDirectory(entry: FileSystemEntry): entry is FileSystemDirectoryEntry {
+function isDirectoryEntry(entry: FileSystemEntry): entry is FileSystemDirectoryEntry {
   return "createReader" in entry;
 }
 
@@ -90,7 +111,7 @@ async function walked(
   const found: ClubFolderFile[] = [];
   for (const entry of await children(directory)) {
     const path = `${prefix}${entry.name}`;
-    if (isDirectory(entry)) found.push(...(await walked(entry, `${path}/`)));
+    if (isDirectoryEntry(entry)) found.push(...(await walked(entry, `${path}/`)));
     else if (isFile(entry)) found.push(clubFile(path, () => entryFile(entry)));
   }
   return found;
@@ -108,7 +129,7 @@ export function droppedFolder(event: globalThis.DragEvent): DroppedFolder | null
   for (const item of event.dataTransfer?.items ?? []) {
     if (item.kind !== "file") continue;
     const entry = item.webkitGetAsEntry();
-    if (entry !== null && isDirectory(entry)) folders.push(entry);
+    if (entry !== null && isDirectoryEntry(entry)) folders.push(entry);
     else {
       const file = item.getAsFile();
       if (file !== null) loose.push(file);

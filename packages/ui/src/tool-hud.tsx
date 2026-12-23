@@ -17,7 +17,7 @@ import {
   type ToolSpeech,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
@@ -38,6 +38,7 @@ interface HotbarDockProps {
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
+  readonly driving: ReactNode;
 }
 
 interface HotbarSlotsProps {
@@ -329,7 +330,7 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
   );
 }
 
-export function HotbarDock({ snapshot, hotbar, outcomes, shellMode }: HotbarDockProps) {
+export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
@@ -338,8 +339,12 @@ export function HotbarDock({ snapshot, hotbar, outcomes, shellMode }: HotbarDock
   return (
     <section aria-label="Tool">
       <OutcomeLine outcomes={outcomes} />
-      <div className="hotbar-dock" hidden={shellMode === "play" || slots.length === 0}>
-        <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+      <div className="hotbar-dock" hidden={shellMode === "play" ? !driving : slots.length === 0}>
+        {shellMode === "play" ? (
+          driving
+        ) : (
+          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+        )}
       </div>
     </section>
   );
