@@ -20,10 +20,33 @@ export interface SeamSides {
   readonly high: string;
 }
 
+export type RectsCrossSeam = (
+  seam: Float64Array,
+  seamAt: number,
+  rects: Float64Array,
+  count: number,
+) => boolean;
+
 export interface TableSeams {
   readonly edges: Float64Array;
   readonly pairs: ReadonlyArray<string>;
   readonly sides: ReadonlyArray<SeamSides>;
+}
+
+let seamEngine: RectsCrossSeam | null = null;
+
+export function useSeamEngine(engine: RectsCrossSeam): void {
+  seamEngine = engine;
+}
+
+export function rectsCrossSeam(
+  seam: Float64Array,
+  seamAt: number,
+  rects: Float64Array,
+  count: number,
+): boolean {
+  if (seamEngine === null) throw new Error("the layout module is not loaded");
+  return seamEngine(seam, seamAt, rects, count);
 }
 
 type Interval = readonly [number, number];

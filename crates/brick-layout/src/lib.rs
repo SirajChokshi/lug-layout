@@ -36,6 +36,7 @@ pub mod stud_plane;
 pub mod stud_rest;
 pub mod support;
 pub mod surface_contact;
+pub mod table_seam;
 pub mod technic_fit;
 pub mod tiling;
 pub mod tip;
