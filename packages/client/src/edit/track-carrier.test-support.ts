@@ -7,6 +7,7 @@ export function carrierAtOrigin(held: number): TrackCarrier {
       placeable: { label: "Carrier" },
       box: { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
     },
+    layer: 0,
     held,
     unverified: [],
     unidentified: [],

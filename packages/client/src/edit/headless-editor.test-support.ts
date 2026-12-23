@@ -17,6 +17,7 @@ import type {
   PartPalette,
   RebaseEvent,
   TrackEndMarker,
+  TrackJoinMarker,
   WorldBox,
 } from "@brr/render";
 import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
@@ -197,7 +198,12 @@ export class HeadlessBackend implements ISceneBackend {
   }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
+  trackJoins: ReadonlyArray<TrackJoinMarker> = [];
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins: ReadonlyArray<TrackJoinMarker> = [],
+  ): void {
+    this.trackJoins = joins.map((join) => ({ ...join }));
     if (markers === this.heldTrackEnds) return;
     this.heldTrackEnds = markers;
     this.trackEnds = markers.map((marker) => ({ ...marker }));
