@@ -3830,6 +3830,16 @@ footer a {
   color: var(--text-primary);
 }
 
+.starter-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+}
+
 .starter-name {
   font-size: var(--text-heading);
 }
