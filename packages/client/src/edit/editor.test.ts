@@ -39462,6 +39462,72 @@ it("refuses a group moved onto the top of a user's own part on another level, an
   expect(ontoTable).toMatchObject({ kind: "move", models: 2, refusal: null });
 }, 180_000);
 
+it("refuses a deck brick moved onto a covered column whose top brick is on another level, as it refuses the same brick held there", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const place = settledPlacer(editor, backend);
+  const brick = await importUserFile(
+    editor,
+    "my-held-brick.ldr",
+    brickStackFile("my-held-brick.ldr", 1),
+  );
+  const floor = await importUserFile(editor, "my-floor.ldr", brickStackFile("my-floor.ldr", 2));
+  const step = await importUserFile(
+    editor,
+    "my-step.ldr",
+    userRoadFile("my-step.ldr", [
+      ...[1, 2, 3, 4].map((k) => `1 4 0 ${-PLATE_LDU * k} 0 1 0 0 0 1 0 0 0 1 3020.dat`),
+      `1 4 0 ${-PLATE_LDU * 4 - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  const column = await importUserFile(
+    editor,
+    "my-column.ldr",
+    userRoadFile("my-column.ldr", [
+      `1 4 0 ${-BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+      `1 4 0 ${-BRICK_LDU * 2 - PLATE_LDU * 2} 0 1 0 0 0 1 0 0 0 1 3020.dat`,
+      `1 2 0 ${-NEXT_PLATES * PLATE_LDU - BRICK_LDU} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await place(floor, 0, 0);
+  await place(brick, 0, 0);
+  await place(step, 0, 10 * STUD);
+  await place(brick, 0, 10 * STUD);
+  await place(column, 80 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 40 * STUD], [16 * STUD, 40 * STUD]);
+  editor.raiseTrack(NEXT_PLATES - MIDDLE_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 60 * STUD], [16 * STUD, 60 * STUD]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  editor.setPlacementMode("assist");
+  await chosen(editor, brick);
+  backend.aim(80 * STUD, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  const held = { y: hover?.placement?.pose.yPlates ?? null, refusal: hover?.refusal ?? null };
+  editor.chooseItem(null);
+  boxSelect(editor, backend, [-3 * STUD, -2 * STUD], [3 * STUD, 2 * STUD]);
+  backend.aim(0, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(80 * STUD, 0);
+  editor.selectDragMove(0, 0);
+  const moved = editor.snapshot().gesture;
+  editor.cancelGesture();
+  editor.selectDragEnd(0, 0, 0);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(held.refusal).not.toBeNull();
+  expect(moved).toMatchObject({
+    kind: "move",
+    models: 1,
+    refusal: `Nothing on ${level} under the pointer`,
+  });
+}, 180_000);
+
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
   const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
     LOCOMOTIVE.slice(4),

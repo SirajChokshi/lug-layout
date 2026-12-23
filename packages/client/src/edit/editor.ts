@@ -7439,11 +7439,10 @@ export class Editor implements IEditor, IEditedWorld {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
     const holds = this.levelHold();
-    const floorLdu = this.raisedFloorLdu();
     for (let k = 0; k < count; k++) {
       const placed = this.framePlaced[k];
       if (!placed) continue;
-      placed.rayHitRange(this.ray, this.boxHit, holds, floorLdu);
+      placed.rayHitRange(this.ray, this.boxHit, holds);
       const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
       if (boxEntry < entry) {
         entry = boxEntry;
@@ -10156,7 +10155,11 @@ export class Editor implements IEditor, IEditedWorld {
     return this.modelTrackBlock(placeable, x, z, rot, yPlates, skip, exempt);
   }
 
-  private levelSupportRefusal(placeable: Placeable, pose: LatticePose): Reason | null {
+  private levelSupportRefusal(
+    placeable: Placeable,
+    pose: LatticePose,
+    exempt: ReadonlySet<PlacedModel> = NO_MODELS,
+  ): Reason | null {
     const level = this.raisedChoice();
     if (level === null) return this.tableLevelRefusal(placeable, pose);
     if (pose.yPlates >= level.plates) {
@@ -10164,11 +10167,15 @@ export class Editor implements IEditor, IEditedWorld {
       const owners = this.levelOwners;
       const count = this.search.restingOnInto(volumes, pose, null, owners);
       const held = this.heldUnderside(placeable, pose);
+      let outside = 0;
       for (let i = 0; i < count; i++) {
         const owner = this.searchModels.get(owners[i] ?? -1);
+        if (owner !== undefined && exempt.has(owner)) continue;
+        outside++;
         if (owner === undefined || owner.bearsOnLevel(held, this.holdsLevel, this.raisedFloorLdu()))
           return null;
       }
+      if (outside === 0 && count > 0) return null;
     }
     return level.refusal;
   }
@@ -13460,13 +13467,30 @@ export class Editor implements IEditor, IEditedWorld {
   private heldOnLevel(held: HeldGroup, placement: GroupPlacement): GroupPlacement {
     const level = this.raisedChoice();
     if (level === null) return this.groupOnTableLevel(held, placement);
-    if (placement.waits || placement.refusal !== null || this.aimedOnLevel) return placement;
+    if (placement.waits || placement.refusal !== null) return placement;
+    if (this.aimedOnLevel) return this.liftedOnLevel(held, placement, level.plates);
     if (this.groupRestsOnLevel(held, placement, level.plates)) return placement;
     const at = placement.modelPoses[0] ?? held.frame;
     const track = this.trackWorld.drawing();
     const item = held.models[0]?.placeable.id ?? (track ? trackToolId(track.activeTool) : null);
     if (item === null) return placement;
     return { ...placement, refusal: this.refusedFor(item, at, level.refusal) };
+  }
+
+  private liftedOnLevel(
+    held: HeldGroup,
+    placement: GroupPlacement,
+    plates: number,
+  ): GroupPlacement {
+    for (let i = 0; i < held.models.length; i++) {
+      const member = held.models[i];
+      const pose = placement.modelPoses[i];
+      if (member === undefined || pose === undefined || pose.yPlates <= plates) continue;
+      const refusal = this.levelSupportRefusal(member.placeable, pose, held.exempt);
+      if (refusal !== null)
+        return { ...placement, refusal: this.refusedFor(member.placeable.id, pose, refusal) };
+    }
+    return placement;
   }
 
   private groupOnTableLevel(held: HeldGroup, placement: GroupPlacement): GroupPlacement {

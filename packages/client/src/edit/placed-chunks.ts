@@ -98,12 +98,7 @@ export interface PlacedModel {
     floorLdu: number,
   ): boolean;
   rayHitPart(ray: Float64Array, holds?: LevelHold | null): number;
-  rayHitRange(
-    ray: Float64Array,
-    out: Float64Array,
-    holds?: LevelHold | null,
-    floorLdu?: number,
-  ): void;
+  rayHitRange(ray: Float64Array, out: Float64Array, holds?: LevelHold | null): void;
   aimedTop(
     ray: Float64Array,
     ground: Float64Array,
@@ -1186,20 +1181,14 @@ class PlacedEntry implements PlacedModel {
     return false;
   }
 
-  rayHitRange(
-    ray: Float64Array,
-    out: Float64Array,
-    holds: LevelHold | null = null,
-    floorLdu = Number.NaN,
-  ): void {
-    this.nearestPartOnRay(ray, out, holds, floorLdu);
+  rayHitRange(ray: Float64Array, out: Float64Array, holds: LevelHold | null = null): void {
+    this.nearestPartOnRay(ray, out, holds);
   }
 
   private nearestPartOnRay(
     ray: Float64Array,
     out: Float64Array,
     holds: LevelHold | null = null,
-    floorLdu = Number.NaN,
   ): number {
     out[0] = Number.POSITIVE_INFINITY;
     out[1] = Number.POSITIVE_INFINITY;
@@ -1215,12 +1204,7 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
-      if (
-        holds !== null &&
-        !holds(this.yLdu + (boxes[b + 1] ?? 0)) &&
-        this.yLdu + this.restTop(boxes[b + 4] ?? 0) !== floorLdu
-      )
-        continue;
+      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;
