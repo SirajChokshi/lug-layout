@@ -4,6 +4,7 @@ import type {
   BlueBrickLayout,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  ImportProgressListener,
   ImportResult,
   LayoutPart,
   PlacementListener,
@@ -74,14 +75,15 @@ class RestCopyImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
     sourceSha256?: string,
   ): Promise<ImportResult> {
     if (!fileName.startsWith(COPY_PREFIX))
-      return this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
+      return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
     this.copyImports++;
     switch (this.copy) {
       case "builds":
-        return this.inner.importText(fileName, text, lod, onPlaced, sourceSha256);
+        return this.inner.importText(fileName, text, lod, onPlaced, onProgress, sourceSha256);
       case "refused":
         return Promise.reject(new Error(`${fileName}: this test refuses the rest copy`));
       case "neverFinishes":

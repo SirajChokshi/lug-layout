@@ -522,6 +522,7 @@ class CountingImporter implements IModelImporter {
     ...rest: [
       lod?: BundleLod,
       onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      onProgress?: Parameters<IModelImporter["importText"]>[4],
       sourceSha256?: string,
     ]
   ): Promise<ImportResult> {

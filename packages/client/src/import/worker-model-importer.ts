@@ -15,6 +15,7 @@ import type {
   ImportInput,
   ImportJob,
   ImportResult,
+  ImportProgressListener,
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
@@ -38,6 +39,7 @@ export interface IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
     sourceSha256?: string,
   ): Promise<ImportResult>;
   importStudio(
@@ -45,6 +47,7 @@ export interface IModelImporter {
     bytes: Uint8Array,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult>;
   importPiece(
     fileName: string,
@@ -115,6 +118,7 @@ export class WorkerModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
     sourceSha256?: string,
   ): Promise<ImportResult> {
     const job = {
@@ -122,7 +126,7 @@ export class WorkerModelImporter implements IModelImporter {
       text,
       ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
     };
-    return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
+    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress);
   }
 
   async importPiece(
@@ -155,13 +159,14 @@ export class WorkerModelImporter implements IModelImporter {
     bytes: Uint8Array,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const [job, bricklinkParts] = await Promise.all([
       this.job(fileName, lod),
       this.loader.loadBricklinkParts(lod),
     ]);
     const input = { kind: "studio", job, bytes, bricklinkParts } as const;
-    return this.request(lod, input, [bytes.buffer], onPlaced);
+    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress);
   }
 
   async rollingDiagnostics(
@@ -271,6 +276,7 @@ export class WorkerModelImporter implements IModelImporter {
     input: ImportInput,
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const context = await this.loader.importContext(lod);
     return this.workers.run(
@@ -298,6 +304,7 @@ export class WorkerModelImporter implements IModelImporter {
       },
       transfer,
       onPlaced,
+      onProgress,
     );
   }
 }

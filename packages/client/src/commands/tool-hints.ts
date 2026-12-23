@@ -889,12 +889,14 @@ const NOTE_TOOL_TITLES: Readonly<Record<NoteToolKind, string>> = {
   zone: "Drawing zones",
   text: "Placing labels",
   ruler: "Drawing rulers",
+  legend: "Placing a legend",
 };
 
 const NOTE_TOOL_COMMANDS: Readonly<Record<NoteToolKind, CommandId>> = {
   zone: "zone-tool",
   text: "label-tool",
   ruler: "ruler-tool",
+  legend: "legend-tool",
 };
 
 function noteHints(noteTool: NoteToolView): ToolHint[] {
@@ -922,6 +924,14 @@ function noteHints(noteTool: NoteToolView): ToolHint[] {
         gesture("Click", "place or select"),
         gesture("Drag a label", "move it"),
         key("rotate", "turn"),
+        key("delete", "delete"),
+        key("cancel", "deselect"),
+        done,
+      ];
+    case "legend":
+      return [
+        gesture("Click", "place or select"),
+        gesture("Drag a legend", "move it"),
         key("delete", "delete"),
         key("cancel", "deselect"),
         done,
@@ -1239,6 +1249,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     case "zone":
     case "text":
     case "ruler":
+    case "legend":
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
