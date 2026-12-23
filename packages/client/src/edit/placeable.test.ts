@@ -1,3 +1,4 @@
+import { testRoads } from "../layout/layout-module.test-support.ts";
 import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
@@ -19,6 +20,7 @@ async function studsOnLatticeShiftedBy(shiftLdu: number) {
       (partTransforms[i * MATRIX_FLOATS + X_TRANSLATION] ?? 0) + shiftLdu;
   }
   const { onLattice } = modelPlaceable(
+    testRoads,
     `fixture:${MODEL}`,
     MODEL,
     MODEL,

@@ -1,3 +1,4 @@
+import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   AssetResponseError,
@@ -105,6 +106,7 @@ async function catalogOverHeldRecords(ids: ReadonlyArray<string>) {
   const fetcher = new HeldRecordFetcher();
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   const index = await container.get(PART_BUNDLE_LOADER).loadIndex(LOD);

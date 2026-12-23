@@ -35,6 +35,16 @@ const ROAD_MODULE = [
   "",
 ].join("\n");
 
+const WALL_MODULE = [
+  "0 My wall module",
+  "0 Name: my-wall-module.ldr",
+  "0 Author: Brick Railroad e2e",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 0 -24 -20 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "1 4 0 -48 -20 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "",
+].join("\n");
+
 function signalBoxModule(): Uint8Array {
   const name = "my-signal-box-module.io";
   const header = [
@@ -91,8 +101,10 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
 }) => {
   const io = test.info().outputPath("my-signal-box-module.io");
   const road = test.info().outputPath("my-road-module.ldr");
+  const wall = test.info().outputPath("my-wall-module.ldr");
   await writeFile(io, signalBoxModule());
   await writeFile(road, ROAD_MODULE);
+  await writeFile(wall, WALL_MODULE);
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await page.getByRole("button", { name: "2D plan" }).click();
@@ -137,4 +149,11 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   expect(overRoadway.shown).toContain(
     "Can't replace the 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   );
+
+  const wallModule = await editor.importModel(wall);
+  expect(wallModule.status, wallModule.text).toBe("placeable");
+  const throughWall = await heldOffer(editor, wallModule.item, at(320));
+  expect(throughWall.lifts).toEqual([]);
+  expect(throughWall.shown).toContain("Crosses the Train Track 9V Straight laid there");
+  expect(throughWall.shown).not.toContain("Overlaps 3811");
 });

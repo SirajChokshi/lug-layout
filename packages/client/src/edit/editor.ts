@@ -406,6 +406,7 @@ import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import {
   colourSubject,
+  layerSubject,
   layoutPieceSubject,
   ledBy,
   memberSubject,
@@ -418,6 +419,7 @@ import {
 } from "../outcomes/reason-subjects.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import { placementBefore } from "../connect/placement-order.ts";
 import { MemberRanking } from "./member-ranking.ts";
@@ -754,6 +756,11 @@ export type {
   TrainSelectionView,
   VehicleSelectionView,
 } from "./selection.ts";
+import {
+  ImportFileTally,
+  type ImportProgress,
+  type ImportProgressWatcher,
+} from "../catalog/import-progress-relay.ts";
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
@@ -1016,6 +1023,7 @@ export interface NoReplaceView {
 export interface ModelImportView {
   readonly file: string;
   readonly status: ModelImportStatus;
+  readonly progress?: ImportProgress;
   readonly item: string | null;
   readonly reason: string | null;
   readonly report: ImportReport | null;
@@ -1081,6 +1089,8 @@ export interface EditorSnapshot
   readonly history: HistoryView;
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
+  readonly holdSerial: number;
+  readonly holdFromKeyboard: boolean;
   readonly latencies: ReadonlyArray<LatencySample>;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
@@ -1221,6 +1231,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameOwed(): boolean;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
+  followKeyboardPicks(keyboardPicks: () => boolean): void;
+  keyboardPickNow(): boolean;
   chooseTrackBrush(brush: string): void;
   pointerMove(ndcX: number, ndcY: number): void;
   pointerLeave(): void;
@@ -1293,8 +1305,11 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementMode(mode: PlacementMode): void;
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
-  importModelFile(file: ModelFileInput): Promise<boolean>;
-  importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles>;
+  importModelFile(file: ModelFileInput, fromKeyboard?: boolean): Promise<boolean>;
+  importModelFiles(
+    files: ReadonlyArray<ChosenFile>,
+    fromKeyboard?: boolean,
+  ): Promise<ImportedFiles>;
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
@@ -2315,10 +2330,14 @@ const TRACK_KEPT: SupportAfter = { kind: "kept" };
 
 type LiftUnder =
   | { readonly kind: "lifts"; readonly lifted: LiftedModels }
-  | { readonly kind: "withheld"; readonly reason: Reason }
+  | { readonly kind: "withheld"; readonly reason: Reason; readonly endsGroup: boolean }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
+
+function withheldLift(reason: Reason, endsGroup = false): LiftUnder {
+  return { kind: "withheld", reason, endsGroup };
+}
 const NO_SEARCH_IDS: ReadonlySet<number> = new Set();
 
 class LiftUnderScratch {
@@ -2499,6 +2518,7 @@ const FOLDER_DROPPED =
 
 interface ImportBatch {
   cancelled: boolean;
+  readonly fromKeyboard: boolean;
 }
 
 interface PendingCheck {
@@ -3400,7 +3420,7 @@ function footprintMeetsBox(vehicle: VehicleFootprint, box: WorldBox): boolean {
 function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boolean {
   if (next.mode !== previous.mode || next.selection !== previous.selection) return true;
   if (next.unloaded !== previous.unloaded) return true;
-  if (next.mode === "track" && next.track !== previous.track) return true;
+  if (next.track !== previous.track) return true;
   return (
     next.mode === "place" &&
     (!sameHover(next.hover, previous.hover) ||
@@ -3576,6 +3596,8 @@ export class Editor implements IEditor, IEditedWorld {
     },
     lastLatency: null,
     lastUse: null,
+    holdSerial: 0,
+    holdFromKeyboard: false,
     latencies: [],
     studs: null,
     tier: null,
@@ -3662,6 +3684,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly placedCounts = new PlacedCounts();
   private partsRevision = 0;
+  private selectionRevision = 0;
   private worldsForgotten = 0;
   private history: EditHistory;
   private groupTable = GroupTable.empty;
@@ -3808,6 +3831,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly cursorLift = new LiftUnderScratch();
   private readonly stepLift = new LiftUnderScratch();
   private readonly liftStrandIds = new LiftedModels();
+  private readonly liftStrandOne = new LiftedModels();
   private readonly liftStepPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly liftQueryBox: MutableWorldBox = {
     minX: 0,
@@ -3866,6 +3890,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refusalEdit: GroupEdit | null = null;
   private refusalTargets: GroupTargets | null = null;
   private readonly groupLifted = new Set<PlacedModel>();
+  private groupLiftStopped: Reason | null = null;
   private readonly groupLiftUnder = new LiftUnderScratch();
   private readonly groupLiftExempt = new Set<PlacedModel>();
   private solidBoxes = new Float64Array(0);
@@ -3944,6 +3969,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly searchIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly importsInFlight = new Map<string, Promise<ModelFileOutcome>>();
+  private layoutFiles: ImportFileTally | null = null;
   private readonly connected = new Map<string, Connected>();
   private groupTrack: GroupTrack | null = null;
   private readonly groupJoinPoses = new CandidatePoses();
@@ -4372,12 +4398,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverStale = true;
     this.showLayers();
     this.dropGoneFilterLayer();
+    this.update({ labels: this.labelsOf(this.state) });
   }
 
   private showLayers(): void {
     const table = this.layers.table();
     this.placed.showLayers(table);
     this.trackWorld.showLayers(table);
+    this.tracks.layersChanged();
   }
 
   private dropGoneFilterLayer(): void {
@@ -4557,7 +4585,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { selection } = state;
     const track = this.trackWorld.drawing();
     const drawn = state.mode === "track" ? track : null;
-    const heights = drawn ? drawn.heightLabels() : NO_LABELS;
+    const heights = drawn ? drawn.heightLabels() : (track?.raisedRunLabels() ?? NO_LABELS);
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     const { unloaded } = state;
@@ -4808,6 +4836,7 @@ export class Editor implements IEditor, IEditedWorld {
     file: LibraryImport,
     notice: ModelImportNotice,
     forPlacement = true,
+    onFiles?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome> {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
@@ -4842,12 +4871,19 @@ export class Editor implements IEditor, IEditedWorld {
       return outcome;
     }
     if (announced) this.update({ modelImport: importing });
-    const adopting = this.adoptImport(file, importing, notice, forPlacement);
+    let shown: ModelImportView = importing;
+    const onProgress = (progress: ImportProgress): void => {
+      if (this.state.modelImport !== shown) return;
+      shown = { ...importing, progress };
+      this.update({ modelImport: shown });
+    };
+    const watch = announced ? onProgress : onFiles;
+    const adopting = this.adoptImport(file, importing, notice, forPlacement, watch);
     this.importsInFlight.set(id, adopting);
     try {
       return await adopting;
     } catch (error) {
-      if (this.state.modelImport === importing) {
+      if (this.state.modelImport === shown) {
         this.update({
           modelImport:
             error instanceof ImportCancelled
@@ -4909,9 +4945,10 @@ export class Editor implements IEditor, IEditedWorld {
     importing: ModelImportView,
     notice: ModelImportNotice,
     forPlacement: boolean,
+    onProgress: ImportProgressWatcher | undefined,
   ): Promise<ModelFileOutcome> {
     const announced = notice === "announce";
-    const outcome = await this.catalog.addImported(file);
+    const outcome = await this.catalog.addImported(file, onProgress);
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
@@ -6035,16 +6072,23 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  async importModelFile(file: ModelFileInput): Promise<boolean> {
-    const imported = await this.importModelFiles([
-      { name: file.name, read: () => Promise.resolve(file.bytes) },
-    ]);
+  async importModelFile(
+    file: ModelFileInput,
+    fromKeyboard = this.keyboardPickNow(),
+  ): Promise<boolean> {
+    const imported = await this.importModelFiles(
+      [{ name: file.name, read: () => Promise.resolve(file.bytes) }],
+      fromKeyboard,
+    );
     if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
-  async importModelFiles(files: ReadonlyArray<ChosenFile>): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false };
+  async importModelFiles(
+    files: ReadonlyArray<ChosenFile>,
+    fromKeyboard = this.keyboardPickNow(),
+  ): Promise<ImportedFiles> {
+    const batch: ImportBatch = { cancelled: false, fromKeyboard };
     this.importBatches.add(batch);
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
@@ -6061,7 +6105,9 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
+      started.push(
+        batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch.fromKeyboard),
+      );
     }
     const offered = started.filter((start) => start.offered).length;
     if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
@@ -6118,7 +6164,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
     if (file.folder === true) {
       const result = {
         kind: "refused",
@@ -6162,7 +6208,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItem(chosen);
+    if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -6192,12 +6238,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.keyboardPickNow();
     const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
+    if (added.kind === "added" && !this.state.readOnly)
+      this.chooseItemFrom(added.item, fromKeyboard);
     return added;
   }
 
   async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.keyboardPickNow();
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -6215,7 +6264,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly) this.chooseItem(piece.placeable.id);
+    if (!this.state.readOnly) this.chooseItemFrom(piece.placeable.id, fromKeyboard);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -6257,7 +6306,32 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: null,
     } as const;
-    this.update({ modelImport: { ...layout, status: "importing", reason: null } });
+    return this.countingFiles({ ...layout, status: "importing", reason: null }, () =>
+      this.layOutFile(file, layout),
+    );
+  }
+
+  private async countingFiles<T>(importing: ModelImportView, work: () => Promise<T>): Promise<T> {
+    let shown = importing;
+    this.update({ modelImport: shown });
+    const outer = this.layoutFiles;
+    this.layoutFiles = new ImportFileTally((progress) => {
+      if (this.state.modelImport !== shown) return;
+      shown = { ...importing, progress };
+      this.update({ modelImport: shown });
+    });
+    try {
+      return await work();
+    } finally {
+      this.layoutFiles = outer;
+    }
+  }
+
+  private async layOutFile(
+    file: ModelFileInput,
+    layout: Omit<ModelImportView, "status" | "reason">,
+  ): Promise<boolean> {
+    const action = layoutAction(file.name);
     const read = await this.catalog.layoutParts(file.name, file.bytes).then(
       (parts) => ({ parts, refused: null }),
       (error: unknown) => ({
@@ -6350,8 +6424,10 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: null,
     } as const;
-    this.update({ modelImport: { ...shown, status: "importing", reason: null } });
-    const opened = await this.openedBlueBrick(file).catch(errorText);
+    const importing = { ...shown, status: "importing", reason: null } as const;
+    const opened = await this.countingFiles(importing, () => this.openedBlueBrick(file)).catch(
+      errorText,
+    );
     const action = blueBrickAction(file.name);
     if (typeof opened === "string") {
       this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
@@ -6561,6 +6637,7 @@ export class Editor implements IEditor, IEditedWorld {
         bytes: libraryPartBytes(outcome.part, outcome.color),
       },
       "quiet",
+      this.layoutFiles?.piece(),
     );
     if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
     await this.studsLanding.get(added.item);
@@ -6571,7 +6648,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
     const bytes = new TextEncoder().encode(part.text);
-    const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
+    const added = await this.session.addModelFile(
+      { name: part.name, bytes },
+      "quiet",
+      this.layoutFiles?.piece(),
+    );
     if (added.kind === "refused") {
       return {
         part,
@@ -7057,10 +7138,40 @@ export class Editor implements IEditor, IEditedWorld {
       this.settleQueuedClick();
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.chooseItem(id));
+      const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
+      this.afterQueuedClick.push(() => {
+        if (id === null) this.chooseItem(null);
+        else this.chooseItemFrom(id, fromKeyboard);
+      });
       return;
     }
     this.holdItem(id);
+    if (id !== null) {
+      this.update({
+        holdSerial: this.state.holdSerial + 1,
+        holdFromKeyboard: this.heldFromKeyboard ?? this.keyboardPicks(),
+      });
+    }
+  }
+
+  followKeyboardPicks(keyboardPicks: () => boolean): void {
+    this.keyboardPicks = keyboardPicks;
+  }
+
+  private keyboardPicks: () => boolean = () => false;
+  private heldFromKeyboard: boolean | null = null;
+
+  keyboardPickNow(): boolean {
+    return this.keyboardPicks();
+  }
+
+  private chooseItemFrom(id: string, fromKeyboard: boolean): void {
+    this.heldFromKeyboard = fromKeyboard;
+    try {
+      this.chooseItem(id);
+    } finally {
+      this.heldFromKeyboard = null;
+    }
   }
 
   private holdItem(id: string | null): void {
@@ -7184,7 +7295,7 @@ export class Editor implements IEditor, IEditedWorld {
         () => {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
-          this.holdItem(id);
+          this.continueHold(id);
           if (queued?.item === id) this.replayQueued(queued);
         },
         (error: unknown) => {
@@ -7214,7 +7325,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdFrameVariant(variant: string): void {
     this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
-    this.holdItem(variant);
+    this.continueHold(variant);
+  }
+
+  private continueHold(id: string): void {
+    const cursor = this.state.keyboardCursor;
+    this.holdItem(id);
+    if (cursor === null || this.state.keyboardCursor !== null) return;
+    if (this.state.mode !== "place" || this.state.activeItem === null) return;
+    this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
   }
 
   private replayFrameClick(queued: QueuedClick): void {
@@ -8299,7 +8418,9 @@ export class Editor implements IEditor, IEditedWorld {
         this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
         if (this.liftAccepted) break;
         const blocker = this.searchModels.get(choice.overlap.owner);
-        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
+        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) {
+          return this.stoppedLift(placeable, pose, lifted, blocker);
+        }
         lifted.set(choice.overlap.owner, blocker);
       }
     } finally {
@@ -8309,23 +8430,24 @@ export class Editor implements IEditor, IEditedWorld {
     if (
       !this.liftAccepted ||
       lifted.size === 0 ||
-      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted)) ||
-      this.anyLiftLocked(lifted) ||
-      this.heldPoseRefusal(placeable, pose, lifted) !== null
+      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted))
     ) {
       return NO_LIFT;
     }
+    const blocked = this.lockedLift(lifted) ?? this.heldPoseRefusal(placeable, pose, lifted);
+    if (blocked !== null) return withheldLift(blocked);
     const support = (this.liftHeldSupport ??= new HeldSupport(placeable));
     const held = support.at(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
     const seats = this.seatsAfterLift(held, lifted);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return {
-        kind: "withheld",
-        reason: liftStrandsReason(modelSubject(seats.model), this.plateSubject(seats.plate)),
-      };
+      return withheldLift(
+        liftStrandsReason(modelSubject(seats.model), this.plateSubject(seats.plate)),
+        true,
+      );
     }
-    if (this.liftBlocked(lifted)) return NO_LIFT;
+    const stranded = this.liftBlocked(lifted);
+    if (stranded !== null) return withheldLift(stranded);
     const track = this.trackAfterLift(held, lifted);
     switch (track.kind) {
       case "kept":
@@ -8333,13 +8455,12 @@ export class Editor implements IEditor, IEditedWorld {
       case "pending":
         return NO_LIFT;
       case "lost":
-        return {
-          kind: "withheld",
-          reason:
-            "plate" in track
-              ? liftStrandsReason(this.pieceSubject(track.piece), this.plateSubject(track.plate))
-              : liftStrandsReason(this.pieceSubject(track.piece)),
-        };
+        return withheldLift(
+          "plate" in track
+            ? liftStrandsReason(this.pieceSubject(track.piece), this.plateSubject(track.plate))
+            : liftStrandsReason(this.pieceSubject(track.piece)),
+          true,
+        );
       default: {
         const exhaustive: never = track;
         throw new Error(`unhandled support verdict ${String(exhaustive)}`);
@@ -8359,16 +8480,34 @@ export class Editor implements IEditor, IEditedWorld {
     return withdrawn;
   }
 
-  private anyLiftLocked(lifted: LiftedModels): boolean {
-    for (let i = 0; i < lifted.size; i++) {
-      const lift = lifted.modelAt(i);
-      if (lift && this.layers.isLocked(lift.handle.layer)) return true;
-    }
-    return false;
+  private stoppedLift(
+    placeable: Placeable,
+    pose: LatticePose,
+    lifted: LiftedModels,
+    blocker: PlacedModel | undefined,
+  ): LiftUnder {
+    if (lifted.size === 0) return NO_LIFT;
+    const reason = blocker
+      ? hitReason(this.refusalHit(this.liftChoice.overlap), pose.yPlates)
+      : this.heldPoseRefusal(placeable, pose, lifted);
+    return reason === null ? NO_LIFT : withheldLift(reason);
   }
 
-  private liftBlocked(lifted: LiftedModels): boolean {
-    if (lifted.size === 0) return false;
+  private lockedLift(lifted: LiftedModels): Reason | null {
+    for (let i = 0; i < lifted.size; i++) {
+      const lift = lifted.modelAt(i);
+      if (!lift || !this.layers.isLocked(lift.handle.layer)) continue;
+      const id = lift.handle.layer;
+      return reasonFor(REASON.replaceLocked, [
+        modelSubject(lift),
+        layerSubject(id, this.layers.table().layer(id)?.name ?? ""),
+      ]);
+    }
+    return null;
+  }
+
+  private liftBlocked(lifted: LiftedModels): Reason | null {
+    if (lifted.size === 0) return null;
     const ids = this.liftStrandIds;
     ids.clear();
     for (let i = 0; i < lifted.size; i++) {
@@ -8376,27 +8515,45 @@ export class Editor implements IEditor, IEditedWorld {
       const id = model && this.searchIds.get(model.id);
       if (model && id !== undefined) ids.set(id, model);
     }
-    if (
-      ids.size > 0 &&
-      this.search.strandedByRemoval(ids.owners, this.restsOnTable).kind !== "none"
-    ) {
-      return true;
+    if (ids.size > 0) {
+      const stranding = this.search.strandedByRemoval(ids.owners, this.restsOnTable);
+      if (stranding.kind === "stranded") {
+        const rider = modelSubject(this.searchModel(stranding.placement));
+        let plate: PlacedModel | undefined;
+        for (let i = 0; i < lifted.size; i++) {
+          const model = lifted.modelAt(i);
+          const id = model && this.searchIds.get(model.id);
+          if (!model || id === undefined) continue;
+          this.liftStrandOne.clear();
+          this.liftStrandOne.add(id, model);
+          const alone = this.search.strandedByRemoval(this.liftStrandOne.owners, this.restsOnTable);
+          if (alone.kind === "stranded" && alone.placement === stranding.placement) {
+            plate = model;
+            break;
+          }
+        }
+        return plate
+          ? liftStrandsReason(rider, this.plateSubject(plate))
+          : liftStrandsReason(rider);
+      }
     }
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
-      if (model && this.trainStandsOnTrackOf(model)) return true;
+      const train = model ? this.trainOnTrackOf(model) : null;
+      if (train !== null) return reasonFor(TRACK_REASON.trainOnPiece, [trainSubject(train)]);
     }
-    return false;
+    return null;
   }
 
-  private trainStandsOnTrackOf(model: PlacedModel): boolean {
+  private trainOnTrackOf(model: PlacedModel): string | null {
     const range = this.trackWorld.carriedRange(model);
-    if (!range) return false;
+    if (!range) return null;
     const laid = this.trackWorld.pieceCount;
     for (let p = laid + range[0]; p < laid + range[1]; p++) {
-      if (this.railYard.standingOn(p)) return true;
+      const standing = this.railYard.standingOn(p);
+      if (standing) return this.catalog.placeables()[standing.pose.refId]?.label ?? "A train";
     }
-    return false;
+    return null;
   }
 
   private swapsForCoveredPlates(
@@ -12325,7 +12482,9 @@ export class Editor implements IEditor, IEditedWorld {
           ];
         }
         case "legend":
-          return [];
+          return [
+            { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries },
+          ];
         default: {
           const unhandled: never = note;
           throw new Error(`unhandled note ${String(unhandled)}`);
@@ -12412,8 +12571,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  bomRevision(): number {
-    return this.partsRevision;
+  bomRevision(kind: BomScope["kind"]): string {
+    return kind === "selection"
+      ? `${this.partsRevision} ${this.selectionRevision}`
+      : `${this.partsRevision}`;
   }
 
   bomWorld(): number {
@@ -12785,7 +12946,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showSelection(): void {
-    this.partsRevision++;
+    this.selectionRevision++;
     const selection = this.selection.view(this.views);
     this.backend.setSelectionBoxes(selection?.members.map((member) => member.box) ?? []);
     this.judgeSelectionAsOneBody();
@@ -14257,7 +14418,15 @@ export class Editor implements IEditor, IEditedWorld {
   ): GroupPlacement {
     const { refusal } = placed;
     if (refusal === null) return placed;
+    this.groupLiftStopped = null;
     const lift = this.liftedGroup(held, targets);
+    const stopped = this.groupLiftStopped;
+    if (lift.kind === "none" && stopped !== null) {
+      return {
+        ...placed,
+        refusal: { ...refusal, reason: `${refusal.reason} · ${reasonText(stopped)}` },
+      };
+    }
     switch (lift.kind) {
       case "lifted":
         return lift.placement;
@@ -14294,7 +14463,8 @@ export class Editor implements IEditor, IEditedWorld {
         this.groupLiftUnder,
         withheld,
       );
-      if (lift.kind === "withheld") return lift;
+      if (lift.kind === "withheld" && lift.endsGroup) return lift;
+      if (lift.kind === "withheld") this.groupLiftStopped ??= lift.reason;
       if (lift.kind !== "lifts") continue;
       if (held.models.length === 1 && held.pieces.length === 0) {
         const laid = this.refillAt(connected, target, lift.lifted);

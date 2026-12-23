@@ -243,7 +243,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noTrack]: "no track is laid",
   [REASON.noTrain]:
     "no train is on the rails: hold a train over the track and click to set it down",
-  [REASON.trainStopped]: "the train is already stopped",
   [REASON.topSpeed]: "the train is already at top speed that way",
   [REASON.nothingSelected]: "nothing is selected",
   [REASON.mixedSelection]: "the selection mixes different items: copy and paste instead",
@@ -306,6 +305,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
+  [REASON.replaceLocked]: ({ subjects }) =>
+    `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
   [REASON.replaceStrands]: ({ subjects }) => {
     const [stranded, plate] = subjects;
     const track = stranded?.kind === SUBJECT.trackPiece;
