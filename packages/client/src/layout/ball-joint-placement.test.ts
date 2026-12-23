@@ -116,7 +116,7 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
   expect(ballsAt({ x: 60, z: -20, yPlates: 0, rot: 1 })).toEqual({ balls: 1, accepted: true });
 });
 
-it("seats a user's own upright 8mm CV joint male in the user's own CV joint socket at every quarter turn", async () => {
+it("reports axis code 7 for a user's own upright CV joint socket when a turned male seats in it", async () => {
   declareOutsideParts("my-upright-cv-socket.mpd", ["ldraw:4192"]);
   declareOutsideParts("my-upright-cv-male.mpd", ["ldraw:77590"]);
   const { search, shapes, bodyOf } = await scene();
