@@ -263,7 +263,7 @@ impl RoadWorld {
     }
 
     pub fn network_report(&mut self) -> RoadReport {
-        if self.sized_roads != self.live.len() || self.held_unsized {
+        if self.sized_roads != self.live.len() {
             self.size_snaps();
         }
         let surroundings: &dyn Surroundings = &self.tops;
@@ -605,6 +605,8 @@ mod tests {
 
         let layout = road(2, 192);
         world.note_surface(&layout);
+        assert_eq!(world.scratch.memo_slots(), placed);
+        world.network_report();
         assert_eq!(world.scratch.memo_slots(), placed);
         let view = world.view_new(&[0], 0.0);
         assert_eq!(world.scratch.memo_slots(), placed);
