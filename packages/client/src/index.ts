@@ -144,6 +144,7 @@ export {
   type WorldRetryView,
 } from "./edit/world-session.ts";
 export {
+  BLUEBRICK_MAP_FILE,
   chosenFileKind,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
