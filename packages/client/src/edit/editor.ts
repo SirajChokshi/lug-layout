@@ -689,6 +689,7 @@ import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
+  type FillTileState,
   DEFAULT_FILL_GRID_STUDS,
   MAX_FILL_TILES,
   nextFillGrid,
@@ -2157,6 +2158,36 @@ const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
 const CURSOR_LIFT_STEP = 0;
 const NO_HELD_SUPPORTS: ReadonlyArray<HeldSupport> = [];
+const LIFT_TRACK_REACH_LDU = 4 * 640;
+const FILL_STAGED_PLACEMENT = -1_000_000;
+
+class FillTileMemo {
+  placeable: Placeable | null = null;
+  tile = 0;
+  x = 0;
+  z = 0;
+  rot = 0;
+  yPlates = 0;
+  state: FillTileState = "free";
+  revision = -1;
+  trackRevision = -1;
+  earlier = 0;
+  earlierSpan = 0;
+  earlierKey = 0;
+  reason: string | null = null;
+  cause: Reason | null = null;
+  readonly lifted = new LiftedModels();
+  readonly refills: PlacementRequest[] = [];
+  span: FillLiftSpan | null = null;
+}
+
+function fillChunkKey(x: number, z: number): string {
+  return `${x},${z}`;
+}
+
+function fillMemoKey(x: number, z: number): string {
+  return `${x},${z}`;
+}
 
 interface FillLiftSpan {
   readonly tile: number;
@@ -2165,6 +2196,7 @@ interface FillLiftSpan {
   readonly refillFrom: number;
   readonly refillTo: number;
   readonly held: HeldSupport;
+  readonly heldRot: number;
 }
 const NO_ROAD_SNAP = -1;
 const TABLE_ROAD_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
@@ -3835,6 +3867,50 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly fillHeld: HeldSupport[] = [];
   private readonly fillAlsoHeld: HeldSupport[] = [];
   private readonly fillSpans: FillLiftSpan[] = [];
+  private readonly fillStaged: number[] = [];
+  private readonly fillSpanTiles = new Set<number>();
+  private readonly fillTileMemo = new Map<string, FillTileMemo>();
+  private fillEarlierKey = 0;
+  private fillEarlierKeyBefore = 0;
+  private readonly fillSeenSpans = new Set<number>();
+  private readonly fillSpanChunks = new Map<string, FillLiftSpan[]>();
+  private readonly fillRebuiltLifts = new LiftedModels();
+  private readonly fillRebuiltRefills: PlacementRequest[] = [];
+  private fillFreeHeld: HeldSupport | null = null;
+  private fillLiftReason: Reason | null = null;
+  private fillRefillBody: Connected | null = null;
+  private fillRefillAt: LatticePose | null = null;
+  private fillRefillAccepted = false;
+  private readonly fillRefillPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private readonly fillHeldBox: MutableWorldBox = {
+    minX: 0,
+    minY: 0,
+    minZ: 0,
+    maxX: 0,
+    maxY: 0,
+    maxZ: 0,
+  };
+  private readonly checkFillRefill = (): void => {
+    const connected = this.fillRefillBody;
+    const pose = this.fillRefillAt;
+    if (!connected || !pose) return;
+    this.fillRefillAccepted = this.search.accepts(
+      connected,
+      pose,
+      RESTS_ON_TABLE_Y_PLATES,
+      this.fillRefillChoice.overlap,
+    );
+  };
+  private readonly fillRefillChoice = placementChoice();
+  private readonly liftTrackStaying: PlacedModel[] = [];
+  private readonly liftTrackBox: MutableWorldBox = {
+    minX: 0,
+    minY: 0,
+    minZ: 0,
+    maxX: 0,
+    maxY: 0,
+    maxZ: 0,
+  };
   private fillReplaces = false;
   private readonly liftStrandIds = new LiftedModels();
   private readonly liftStepPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -8408,6 +8484,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose: LatticePose,
     into: LiftUnderScratch,
     withheld: ReadonlySet<number> = NO_SEARCH_IDS,
+    earlier: LiftedModels | null = null,
   ): LiftUnder {
     const tops = partTopsLdu(placeable);
     const baseTopLdu = tops[BASE_TOP] ?? 0;
@@ -8422,6 +8499,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
         if (this.liftAccepted) break;
         const blocker = this.searchModels.get(choice.overlap.owner);
+        if (blocker && earlier?.has(blocker)) return NO_LIFT;
         if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
         lifted.set(choice.overlap.owner, blocker);
       }
@@ -8433,23 +8511,23 @@ export class Editor implements IEditor, IEditedWorld {
       !this.liftAccepted ||
       lifted.size === 0 ||
       (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted)) ||
-      this.anyLiftLocked(lifted) ||
-      this.heldPoseRefusal(placeable, pose, lifted) !== null
+      this.anyLiftLocked(lifted)
     ) {
       return NO_LIFT;
     }
     const support = (this.liftHeldSupport ??= new HeldSupport(placeable));
     const held = support.at(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
-    const seats = this.seatsAfterLift(held, lifted);
+    const alsoHeld = earlier ? this.fillAlsoHeld : NO_HELD_SUPPORTS;
+    const seats = this.seatsAfterLift(held, lifted, alsoHeld, earlier);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
       return { kind: "withheld", reason: liftStrandsReason(modelSubject(seats.model)) };
     }
-    if (this.liftBlocked(lifted)) return NO_LIFT;
-    const track = this.trackAfterLift(held, lifted);
+    if (this.liftBlocked(lifted, earlier)) return NO_LIFT;
+    const track = this.trackAfterLift(held, lifted, alsoHeld, earlier);
     switch (track.kind) {
       case "kept":
-        return into.lifts;
+        return this.heldPoseRefusal(placeable, pose, lifted) === null ? into.lifts : NO_LIFT;
       case "pending":
         return NO_LIFT;
       case "lost":
@@ -8484,7 +8562,7 @@ export class Editor implements IEditor, IEditedWorld {
     return false;
   }
 
-  private liftBlocked(lifted: LiftedModels): boolean {
+  private liftBlocked(lifted: LiftedModels, earlier: LiftedModels | null = null): boolean {
     if (lifted.size === 0) return false;
     const ids = this.liftStrandIds;
     ids.clear();
@@ -8492,6 +8570,16 @@ export class Editor implements IEditor, IEditedWorld {
       const model = lifted.modelAt(i);
       const id = model && this.searchIds.get(model.id);
       if (model && id !== undefined) ids.set(id, model);
+    }
+    if (earlier) {
+      const box = this.liftReachBox(lifted);
+      const count = this.placed.touchingInto(box, this.liftTrackStaying);
+      for (let i = 0; i < count; i++) {
+        const model = this.liftTrackStaying[i];
+        if (!model || !earlier.has(model)) continue;
+        const id = this.searchIds.get(model.id);
+        if (id !== undefined) ids.set(id, model);
+      }
     }
     if (
       ids.size > 0 &&
@@ -8543,6 +8631,7 @@ export class Editor implements IEditor, IEditedWorld {
     held: LiftSupport,
     lifted: LiftedModels,
     alsoHeld: ReadonlyArray<LiftSupport> = NO_HELD_SUPPORTS,
+    earlier: LiftedModels | null = null,
   ): SeatsAfter {
     for (let i = 0; i < lifted.size; i++) {
       const plate = lifted.modelAt(i);
@@ -8551,11 +8640,11 @@ export class Editor implements IEditor, IEditedWorld {
       const neighbours = this.placed.touchingInto(plate.box, this.liftNeighbours);
       for (let n = 0; n < neighbours; n++) {
         const model = this.liftNeighbours[n];
-        if (!model || lifted.has(model)) continue;
+        if (!model || lifted.has(model) || earlier?.has(model)) continue;
         const parts = this.posedPartBoxesOf(model, "part");
         for (let b = 0; b < parts.length; b += BOX_FLOATS) {
           if (!restsOnTopOf(parts, b, plateBoxes)) continue;
-          const seat = this.seatAfter(parts, b, held, lifted, alsoHeld);
+          const seat = this.seatAfter(parts, b, held, lifted, alsoHeld, earlier);
           if (seat === "pending") return SEATS_UNKNOWN;
           if (seat === "lost") return { kind: "lost", model };
         }
@@ -8570,6 +8659,7 @@ export class Editor implements IEditor, IEditedWorld {
     held: LiftSupport,
     lifted: LiftedModels,
     alsoHeld: ReadonlyArray<LiftSupport>,
+    earlier: LiftedModels | null,
   ): "kept" | "lost" | "pending" {
     const x0 = parts[b] ?? 0;
     const bottom = parts[b + 1] ?? 0;
@@ -8588,7 +8678,7 @@ export class Editor implements IEditor, IEditedWorld {
     let count = 0;
     for (let t = 0; t < touching; t++) {
       const model = this.liftSupports[t];
-      if (model && !lifted.has(model)) supports[count++] = model;
+      if (model && !lifted.has(model) && !earlier?.has(model)) supports[count++] = model;
     }
     supports[count++] = held;
     for (let h = 0; h < alsoHeld.length; h++) {
@@ -8632,6 +8722,7 @@ export class Editor implements IEditor, IEditedWorld {
     held: SupportModel,
     lifted: LiftedModels,
     alsoHeld: ReadonlyArray<SupportModel> = NO_HELD_SUPPORTS,
+    earlier: LiftedModels | null = null,
   ): SupportAfter {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
@@ -8650,8 +8741,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (count === 0) return TRACK_KEPT;
     const pieces = found.slice(0, count);
-    const staying = this.placed.models().filter((model) => !lifted.has(model));
-    const vacated = [...lifted];
+    const staying = earlier
+      ? this.stayingNear(lifted, earlier)
+      : this.placed.models().filter((model) => !lifted.has(model));
+    const vacated = earlier ? this.vacatedNear(lifted, earlier) : [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
     return track.supportAfter(pieces, (range, reach) => {
@@ -8673,6 +8766,47 @@ export class Editor implements IEditor, IEditedWorld {
   private assistReachLdu(): number {
     this.assistReachInto(this.reachScratch, REACH_RESULT);
     return this.reachScratch[REACH_RESULT] ?? 0;
+  }
+
+  private stayingNear(lifted: LiftedModels, earlier: LiftedModels): PlacedModel[] {
+    const staying: PlacedModel[] = [];
+    const box = this.liftReachBox(lifted);
+    const count = this.placed.touchingInto(box, this.liftTrackStaying);
+    for (let i = 0; i < count; i++) {
+      const model = this.liftTrackStaying[i];
+      if (model && !lifted.has(model) && !earlier.has(model)) staying.push(model);
+    }
+    return staying;
+  }
+
+  private vacatedNear(lifted: LiftedModels, earlier: LiftedModels): PlacedModel[] {
+    const vacated: PlacedModel[] = [...lifted];
+    const box = this.liftReachBox(lifted);
+    const count = this.placed.touchingInto(box, this.liftTrackStaying);
+    for (let i = 0; i < count; i++) {
+      const model = this.liftTrackStaying[i];
+      if (model && earlier.has(model)) vacated.push(model);
+    }
+    return vacated;
+  }
+
+  private liftReachBox(lifted: LiftedModels): MutableWorldBox {
+    const box = this.liftTrackBox;
+    box.minX = Number.POSITIVE_INFINITY;
+    box.minY = Number.NEGATIVE_INFINITY;
+    box.minZ = Number.POSITIVE_INFINITY;
+    box.maxX = Number.NEGATIVE_INFINITY;
+    box.maxY = Number.POSITIVE_INFINITY;
+    box.maxZ = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (!model) continue;
+      box.minX = Math.min(box.minX, model.box.minX - LIFT_TRACK_REACH_LDU);
+      box.minZ = Math.min(box.minZ, model.box.minZ - LIFT_TRACK_REACH_LDU);
+      box.maxX = Math.max(box.maxX, model.box.maxX + LIFT_TRACK_REACH_LDU);
+      box.maxZ = Math.max(box.maxZ, model.box.maxZ + LIFT_TRACK_REACH_LDU);
+    }
+    return box;
   }
 
   private assistReachInto(out: Float64Array, at: number): void {
@@ -12100,6 +12234,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.fillLifted.clear();
     this.fillRefills.length = 0;
     this.fillSpans.length = 0;
+    this.fillSpanTiles.clear();
+    this.fillEarlierKey = 0;
+    this.clearFillSpanChunks();
     fill.replacing(0);
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
@@ -12108,15 +12245,29 @@ export class Editor implements IEditor, IEditedWorld {
         fill.settle(tile, copyYPlates, "already-there");
         continue;
       }
+      this.fillEarlierKeyBefore = this.fillEarlierKey;
+      const memo = this.fillReplaces ? this.memoizedFillTile(tile, placeable, x, z, rot) : null;
+      if (memo) {
+        this.replayFillTile(fill, memo);
+        if (memo.reason !== null && reason === null) {
+          cause = memo.cause;
+          reason = memo.reason;
+        }
+        continue;
+      }
+      const liftedBefore = this.fillLifted.size;
+      const refillBefore = this.fillRefills.length;
+      const spansBefore = this.fillSpans.length;
       const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
       const there =
         placementRefused(check, "refused") && this.alreadyPlacedAt(placeable, x, z, rot);
+      this.fillLiftReason = null;
       const refused =
         placementRefused(check, "refused") &&
         !there &&
         !(this.fillReplaces && this.fillReplacesUnder(placeable, tile, x, z, rot, check.yPlates));
-      if (refused && !there && reason === null) {
-        const refusal = placementRefusal(check, "refused");
+      if (refused && !there && (reason === null || this.fillLiftReason !== null)) {
+        const refusal = this.fillLiftReason ?? placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
           cause = ledBy(refusal, memberSubject(placeable.label));
           reason = reasonText(cause);
@@ -12124,16 +12275,204 @@ export class Editor implements IEditor, IEditedWorld {
           reason = refusal;
         }
       }
-      fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
-    }
-    if (this.fillReplaces) {
-      const stranded = this.settleFillLifts(fill, placeable, rot);
-      if (stranded !== null && reason === null) {
-        cause = ledBy(stranded, memberSubject(placeable.label));
-        reason = reasonText(cause);
+      const state = there ? "already-there" : refused ? "refused" : "free";
+      fill.settle(tile, check.yPlates, state);
+      this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + x * 7 + z + 1) | 0;
+      if (this.fillReplaces) {
+        this.rememberFillTile(
+          tile,
+          placeable,
+          x,
+          z,
+          rot,
+          check.yPlates,
+          state,
+          liftedBefore,
+          refillBefore,
+          spansBefore,
+          refused && !there ? reason : null,
+          refused && !there ? cause : null,
+        );
       }
     }
+    if (this.fillReplaces) this.dropOverlappingFillRefills(fill, placeable);
+    fill.replacing(this.fillLifted.size);
     return { text: reason, cause };
+  }
+
+  private dropOverlappingFillRefills(fill: FillTool, placeable: Placeable): void {
+    if (this.fillRefills.length === 0) return;
+    let kept = 0;
+    for (let s = 0; s < this.fillSpans.length; s++) {
+      const span = this.fillSpans[s];
+      if (!span) continue;
+      if (this.fillRefillsFit(fill, span, placeable)) {
+        this.fillSpans[kept++] = span;
+        continue;
+      }
+      this.fillSpanTiles.delete(span.tile);
+      fill.settle(span.tile, fill.yAt(span.tile), "refused");
+      const memo = this.fillTileMemo.get(fillMemoKey(fill.xAt(span.tile), fill.zAt(span.tile)));
+      if (memo) {
+        memo.state = "refused";
+        memo.span = null;
+        memo.lifted.clear();
+        memo.refills.length = 0;
+      }
+    }
+    if (kept === this.fillSpans.length) return;
+    this.fillSpans.length = kept;
+    this.rebuildFillLifts();
+  }
+
+  private rebuildFillLifts(): void {
+    const lifted = this.fillRebuiltLifts;
+    lifted.clear();
+    const refills = this.fillRebuiltRefills;
+    refills.length = 0;
+    for (let s = 0; s < this.fillSpans.length; s++) {
+      const span = this.fillSpans[s];
+      if (!span) continue;
+      const liftedFrom = lifted.size;
+      const refillFrom = refills.length;
+      for (let i = span.liftedFrom; i < span.liftedTo; i++) {
+        const model = this.fillLifted.modelAt(i);
+        if (model) lifted.add(this.fillLifted.ownerAt(i), model);
+      }
+      for (let r = span.refillFrom; r < span.refillTo; r++) {
+        const refill = this.fillRefills[r];
+        if (refill) refills.push(refill);
+      }
+      this.fillSpans[s] = {
+        tile: span.tile,
+        liftedFrom,
+        liftedTo: lifted.size,
+        refillFrom,
+        refillTo: refills.length,
+        held: span.held,
+        heldRot: span.heldRot,
+      };
+    }
+    this.fillLifted.copyFrom(lifted);
+    this.clearFillSpanChunks();
+    for (let s = 0; s < this.fillSpans.length; s++) {
+      const span = this.fillSpans[s];
+      if (span) this.indexFillSpan(span);
+    }
+    this.fillRefills.length = 0;
+    for (let r = 0; r < refills.length; r++) {
+      const refill = refills[r];
+      if (refill) this.fillRefills.push(refill);
+    }
+  }
+
+  private memoizedFillTile(
+    tile: number,
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+  ): FillTileMemo | null {
+    const memo = this.fillTileMemo.get(fillMemoKey(x, z));
+    if (
+      !memo ||
+      memo.placeable !== placeable ||
+      memo.x !== x ||
+      memo.z !== z ||
+      memo.rot !== rot ||
+      memo.revision !== this.search.revision() ||
+      memo.trackRevision !==
+        (this.trackWorld.drawing()?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION) ||
+      memo.earlier !== this.fillLifted.size ||
+      memo.earlierSpan !== this.fillSpans.length ||
+      memo.earlierKey !== this.fillEarlierKey
+    ) {
+      return null;
+    }
+    memo.tile = tile;
+    return memo;
+  }
+
+  private rememberFillTile(
+    tile: number,
+    placeable: Placeable,
+    x: number,
+    z: number,
+    rot: number,
+    yPlates: number,
+    state: FillTileState,
+    liftedFrom: number,
+    refillFrom: number,
+    spansFrom: number,
+    reason: string | null,
+    cause: Reason | null,
+  ): void {
+    const key = fillMemoKey(x, z);
+    let memo = this.fillTileMemo.get(key);
+    if (!memo) {
+      if (this.fillTileMemo.size >= MAX_FILL_TILES * 2) this.fillTileMemo.clear();
+      memo = new FillTileMemo();
+      this.fillTileMemo.set(key, memo);
+    }
+    memo.placeable = placeable;
+    memo.tile = tile;
+    memo.x = x;
+    memo.z = z;
+    memo.rot = rot;
+    memo.yPlates = yPlates;
+    memo.state = state;
+    memo.revision = this.search.revision();
+    memo.trackRevision = this.trackWorld.drawing()?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION;
+    memo.earlier = liftedFrom;
+    memo.earlierSpan = spansFrom;
+    memo.earlierKey = this.fillEarlierKeyBefore;
+    memo.reason = reason;
+    memo.cause = cause;
+    memo.lifted.clear();
+    for (let i = liftedFrom; i < this.fillLifted.size; i++) {
+      const model = this.fillLifted.modelAt(i);
+      if (model) memo.lifted.add(this.fillLifted.ownerAt(i), model);
+    }
+    memo.refills.length = 0;
+    for (let r = refillFrom; r < this.fillRefills.length; r++) {
+      const refill = this.fillRefills[r];
+      if (refill) memo.refills.push(refill);
+    }
+    memo.span = this.fillSpans.length > spansFrom ? (this.fillSpans[spansFrom] ?? null) : null;
+  }
+
+  private replayFillTile(fill: FillTool, memo: FillTileMemo): void {
+    const liftedFrom = this.fillLifted.size;
+    const refillFrom = this.fillRefills.length;
+    for (let i = 0; i < memo.lifted.size; i++) {
+      const model = memo.lifted.modelAt(i);
+      if (model) this.fillLifted.add(memo.lifted.ownerAt(i), model);
+    }
+    for (let r = 0; r < memo.refills.length; r++) {
+      const refill = memo.refills[r];
+      if (refill) this.fillRefills.push(refill);
+    }
+    const span = memo.span;
+    if (span) {
+      const held = (this.fillHeld[this.fillSpans.length] ??= new HeldSupport(
+        span.held.placeable,
+      )).at(span.held.placeable, memo.x, memo.z, memo.yPlates * PLATE_LDU, memo.rot);
+      const replayed: FillLiftSpan = {
+        tile: memo.tile,
+        liftedFrom,
+        liftedTo: this.fillLifted.size,
+        refillFrom,
+        refillTo: this.fillRefills.length,
+        held,
+        heldRot: memo.rot,
+      };
+      this.fillSpans.push(replayed);
+      this.fillSpanTiles.add(memo.tile);
+      this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + memo.x + memo.z + 1) | 0;
+      this.indexFillSpan(replayed);
+    }
+    fill.settle(memo.tile, memo.yPlates, memo.state);
+    this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + memo.x * 7 + memo.z + 1) | 0;
   }
 
   private fillReplacesUnder(
@@ -12150,7 +12489,19 @@ export class Editor implements IEditor, IEditedWorld {
     pose.z = z;
     pose.rot = rot;
     pose.yPlates = yPlates;
-    const lift = this.liftUnder(placeable, connected, pose, this.stepLift);
+    this.nearbyFillHeld(placeable, pose);
+    const lift = this.liftUnder(
+      placeable,
+      connected,
+      pose,
+      this.stepLift,
+      NO_SEARCH_IDS,
+      this.fillLifted,
+    );
+    if (lift.kind === "withheld") {
+      this.fillLiftReason = lift.reason;
+      return false;
+    }
     if (lift.kind !== "lifts") return false;
     const lifted = lift.lifted;
     for (let i = 0; i < lifted.size; i++) {
@@ -12187,97 +12538,172 @@ export class Editor implements IEditor, IEditedWorld {
       yPlates * PLATE_LDU,
       rot,
     );
-    this.fillSpans.push({
+    const span: FillLiftSpan = {
       tile,
       liftedFrom,
       liftedTo: this.fillLifted.size,
       refillFrom,
       refillTo: this.fillRefills.length,
       held,
-    });
+      heldRot: rot,
+    };
+    this.fillSpans.push(span);
+    this.fillSpanTiles.add(tile);
+    this.fillEarlierKey = (Math.imul(this.fillEarlierKey, 31) + x + z + 1) | 0;
+    this.indexFillSpan(span);
     this.fillTool?.replacing(this.fillLifted.size);
     return true;
   }
 
-  private settleFillLifts(fill: FillTool, placeable: Placeable, rot: number): Reason | null {
-    let stranded: Reason | null = null;
-    while (this.fillSpans.length > 0) {
-      const verdict = this.combinedFillLift(fill, placeable, rot);
-      if (verdict === null) break;
-      stranded = verdict;
-      const span = this.fillSpans.pop();
-      if (!span) break;
-      this.dropFillSpan(fill, span);
+  private nearbyFillHeld(placeable: Placeable, pose: LatticePose): void {
+    const also = this.fillAlsoHeld;
+    also.length = 0;
+    const box = writePosedWorldBox(
+      placeable.box,
+      pose.x,
+      pose.z,
+      pose.yPlates * PLATE_LDU,
+      pose.rot,
+      this.fillHeldBox,
+    );
+    const seen = this.fillSeenSpans;
+    seen.clear();
+    const x0 = Math.floor((box.minX - LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+    const x1 = Math.floor((box.maxX + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+    const z0 = Math.floor((box.minZ - LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+    const z1 = Math.floor((box.maxZ + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const spans = this.fillSpanChunks.get(fillChunkKey(cx, cz));
+        if (!spans) continue;
+        for (let s = 0; s < spans.length; s++) {
+          const span = spans[s];
+          if (!span || seen.has(span.tile)) continue;
+          seen.add(span.tile);
+          if (this.nearFill(box, span.held.box)) also.push(span.held);
+        }
+      }
     }
-    fill.replacing(this.fillLifted.size);
-    return stranded;
   }
 
-  private combinedFillLift(fill: FillTool, placeable: Placeable, rot: number): Reason | null {
-    const last = this.fillSpans[this.fillSpans.length - 1];
-    if (!last) return null;
-    const held = last.held;
-    const alsoHeld = this.fillAlsoHeld;
-    alsoHeld.length = 0;
-    for (let s = 0; s < this.fillSpans.length - 1; s++) {
-      const span = this.fillSpans[s];
-      if (span) alsoHeld.push(span.held);
+  private indexFillSpan(span: FillLiftSpan): void {
+    const box = span.held.box;
+    const x0 = Math.floor(box.minX / CHUNK_LDU);
+    const x1 = Math.floor(box.maxX / CHUNK_LDU);
+    const z0 = Math.floor(box.minZ / CHUNK_LDU);
+    const z1 = Math.floor(box.maxZ / CHUNK_LDU);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = fillChunkKey(cx, cz);
+        let spans = this.fillSpanChunks.get(key);
+        if (!spans) {
+          spans = [];
+          this.fillSpanChunks.set(key, spans);
+        }
+        spans.push(span);
+      }
     }
-    const seats = this.seatsAfterLift(held, this.fillLifted, alsoHeld);
-    if (seats.kind === "pending") return explained("it doesn't fit there");
-    if (seats.kind === "lost") return liftStrandsReason(modelSubject(seats.model));
-    if (this.liftBlocked(this.fillLifted)) return explained("it doesn't fit there");
-    const track = this.trackAfterLift(held, this.fillLifted, alsoHeld);
-    if (track.kind === "pending") return explained("it doesn't fit there");
-    if (track.kind === "lost") return liftStrandsReason(this.pieceSubject(track.piece));
-    return this.fillRefillOverlap(fill, placeable, rot);
   }
 
-  private fillRefillOverlap(fill: FillTool, placeable: Placeable, rot: number): Reason | null {
-    for (let s = 0; s < this.fillSpans.length; s++) {
-      const span = this.fillSpans[s];
-      if (!span) continue;
+  private clearFillSpanChunks(): void {
+    for (const spans of this.fillSpanChunks.values()) spans.length = 0;
+  }
+
+  private fillRefillsFit(fill: FillTool, span: FillLiftSpan, placeable: Placeable): boolean {
+    if (span.refillFrom === span.refillTo) return true;
+    const staged = this.fillStaged;
+    staged.length = 0;
+    try {
+      this.stageFillTile(staged, placeable, span.held);
+      const seen = this.fillSeenSpans;
+      seen.clear();
+      const box = span.held.box;
+      const x0 = Math.floor((box.minX - LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+      const x1 = Math.floor((box.maxX + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+      const z0 = Math.floor((box.minZ - LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+      const z1 = Math.floor((box.maxZ + LIFT_TRACK_REACH_LDU) / CHUNK_LDU);
+      for (let cx = x0; cx <= x1; cx++) {
+        for (let cz = z0; cz <= z1; cz++) {
+          const spans = this.fillSpanChunks.get(fillChunkKey(cx, cz));
+          if (!spans) continue;
+          for (let s = 0; s < spans.length; s++) {
+            const other = spans[s];
+            if (!other || other === span || seen.has(other.tile)) continue;
+            seen.add(other.tile);
+            if (!this.nearFill(box, other.held.box)) continue;
+            this.stageFillTile(staged, placeable, other.held);
+            for (let r = other.refillFrom; r < other.refillTo; r++) {
+              const refill = this.fillRefills[r]?.to;
+              if (refill) this.stageFillRefill(staged, refill);
+            }
+          }
+        }
+      }
+      for (let tile = 0; tile < fill.laid; tile++) {
+        if (tile === span.tile || !fill.places(tile) || this.fillSpanAt(tile)) continue;
+        const x = fill.xAt(tile);
+        const z = fill.zAt(tile);
+        const yPlates = fill.yAt(tile);
+        const held = (this.fillFreeHeld ??= new HeldSupport(placeable)).at(
+          placeable,
+          x,
+          z,
+          yPlates * PLATE_LDU,
+          span.heldRot,
+        );
+        if (!this.nearFill(span.held.box, held.box)) continue;
+        this.stageFillTile(staged, placeable, held);
+      }
       for (let r = span.refillFrom; r < span.refillTo; r++) {
         const refill = this.fillRefills[r]?.to;
         if (!refill) continue;
         const plate = this.catalog.placeables()[refill.refId];
-        if (!plate) continue;
-        const refillBox = posedBox(
-          plate.box,
-          refill.x,
-          refill.z,
-          refill.yPlates * PLATE_LDU,
-          refill.rot,
-        );
-        for (let tile = 0; tile < fill.laid; tile++) {
-          if (tile === span.tile || !fill.places(tile)) continue;
-          const tileBox = posedBox(
-            placeable.box,
-            fill.xAt(tile),
-            fill.zAt(tile),
-            fill.yAt(tile) * PLATE_LDU,
-            rot,
-          );
-          if (
-            refillBox.minX < tileBox.maxX &&
-            tileBox.minX < refillBox.maxX &&
-            refillBox.minZ < tileBox.maxZ &&
-            tileBox.minZ < refillBox.maxZ &&
-            refillBox.minY < tileBox.maxY &&
-            tileBox.minY < refillBox.maxY
-          ) {
-            return explained("it doesn't fit there");
-          }
-        }
+        if (!plate) return false;
+        const connected = this.connectedOf(plate);
+        const pose = this.fillRefillPose;
+        pose.x = refill.x;
+        pose.z = refill.z;
+        pose.yPlates = refill.yPlates;
+        pose.rot = refill.rot;
+        this.fillRefillBody = connected;
+        this.fillRefillAt = pose;
+        this.search.withdrawn(this.fillLifted.owners, this.checkFillRefill);
+        if (!this.fillRefillAccepted) return false;
+      }
+      return true;
+    } finally {
+      for (let i = 0; i < staged.length; i++) {
+        const id = staged[i];
+        if (id !== undefined) this.search.remove(id);
       }
     }
-    return null;
   }
 
-  private dropFillSpan(fill: FillTool, span: FillLiftSpan): void {
-    fill.settle(span.tile, fill.yAt(span.tile), "refused");
-    this.fillLifted.truncate(span.liftedFrom);
-    this.fillRefills.length = span.refillFrom;
+  private nearFill(a: WorldBox, b: WorldBox): boolean {
+    return (
+      a.minX - LIFT_TRACK_REACH_LDU <= b.maxX &&
+      b.minX <= a.maxX + LIFT_TRACK_REACH_LDU &&
+      a.minZ - LIFT_TRACK_REACH_LDU <= b.maxZ &&
+      b.minZ <= a.maxZ + LIFT_TRACK_REACH_LDU
+    );
+  }
+
+  private fillSpanAt(tile: number): boolean {
+    return this.fillSpanTiles.has(tile);
+  }
+
+  private stageFillTile(staged: number[], placeable: Placeable, held: HeldSupport): void {
+    const id = FILL_STAGED_PLACEMENT - staged.length;
+    this.search.add(id, this.connectedOf(placeable), held.pose, placeable.id);
+    staged.push(id);
+  }
+
+  private stageFillRefill(staged: number[], refill: NonNullable<PlacementRequest["to"]>): void {
+    const plate = this.catalog.placeables()[refill.refId];
+    if (!plate) return;
+    const id = FILL_STAGED_PLACEMENT - staged.length;
+    this.search.add(id, this.connectedOf(plate), refill, plate.id);
+    staged.push(id);
   }
 
   private fillReplacements(): PlacementRequest[] {

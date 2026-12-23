@@ -1,3 +1,4 @@
+import { PLATE_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import {
   posedPartBoxes,
@@ -56,6 +57,8 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   readonly owners: ReadonlySet<number> = new LiftedOwners(this);
   private readonly ownerList: number[] = [];
   private readonly modelList: PlacedModel[] = [];
+  private readonly ownerIndex = new Map<number, number>();
+  private readonly modelIndex = new Set<PlacedModel>();
   private count = 0;
 
   get size(): number {
@@ -63,17 +66,26 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   }
 
   clear(): void {
-    this.count = 0;
+    this.truncate(0);
   }
 
   truncate(count: number): void {
-    this.count = Math.min(this.count, count);
+    const next = Math.min(this.count, count);
+    for (let i = next; i < this.count; i++) {
+      const model = this.modelList[i];
+      this.ownerIndex.delete(this.ownerList[i] ?? -1);
+      if (model) this.modelIndex.delete(model);
+    }
+    this.count = next;
   }
 
   set(owner: number, model: PlacedModel): void {
-    for (let i = 0; i < this.count; i++) {
-      if (this.ownerList[i] !== owner) continue;
-      this.modelList[i] = model;
+    const at = this.ownerIndex.get(owner);
+    if (at !== undefined) {
+      const was = this.modelList[at];
+      if (was) this.modelIndex.delete(was);
+      this.modelList[at] = model;
+      this.modelIndex.add(model);
       return;
     }
     this.add(owner, model);
@@ -82,6 +94,8 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   add(owner: number, model: PlacedModel): void {
     this.ownerList[this.count] = owner;
     this.modelList[this.count] = model;
+    this.ownerIndex.set(owner, this.count);
+    this.modelIndex.add(model);
     this.count++;
   }
 
@@ -94,17 +108,15 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   }
 
   hasOwner(owner: number): boolean {
-    for (let i = 0; i < this.count; i++) if (this.ownerList[i] === owner) return true;
-    return false;
+    return this.ownerIndex.has(owner);
   }
 
   has(model: PlacedModel): boolean {
-    for (let i = 0; i < this.count; i++) if (this.modelList[i] === model) return true;
-    return false;
+    return this.modelIndex.has(model);
   }
 
   copyFrom(other: LiftedModels): void {
-    this.count = 0;
+    this.clear();
     for (let i = 0; i < other.size; i++) {
       const model = other.modelAt(i);
       if (model) this.add(other.ownerAt(i), model);
@@ -155,6 +167,7 @@ export class HeldSupport implements SupportModel {
     maxY: 0,
     maxZ: 0,
   };
+  private readonly posedPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
   constructor(placeable: Placeable) {
     this.placeable = placeable;
@@ -164,12 +177,25 @@ export class HeldSupport implements SupportModel {
     return this.posed;
   }
 
+  get pose(): {
+    readonly x: number;
+    readonly z: number;
+    readonly yPlates: number;
+    readonly rot: number;
+  } {
+    return this.posedPose;
+  }
+
   at(placeable: Placeable, x: number, z: number, yLdu: number, rot: number): this {
     this.placeable = placeable;
     this.x = x;
     this.z = z;
     this.yLdu = yLdu;
     this.rot = rot;
+    this.posedPose.x = x;
+    this.posedPose.z = z;
+    this.posedPose.yPlates = yLdu / PLATE_LDU;
+    this.posedPose.rot = rot;
     writePosedWorldBox(placeable.box, x, z, yLdu, rot, this.posed);
     return this;
   }

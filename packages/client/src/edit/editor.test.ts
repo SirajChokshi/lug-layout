@@ -29266,6 +29266,77 @@ it("dragging to fill a row of a builder's own imported road plates across a fill
   });
 }, 240_000);
 
+it.each([
+  {
+    rider: "a builder's own brick",
+    stand: async ({ place, editor }: FillRiderTable) => {
+      const brick = await importUserFile(
+        editor,
+        "my-seam-brick.ldr",
+        userRoadFile("my-seam-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+      );
+      await place(brick, 320, 160);
+      return brick;
+    },
+    reason: "my-seam-brick would be left without support",
+  },
+  {
+    rider: "a builder's own track-set file",
+    stand: async ({ place, editor }: FillRiderTable) => {
+      const set = await importUserFile(
+        editor,
+        "my-track-set.ldr",
+        userRoadFile("my-track-set.ldr", [
+          "1 0 0 0 0 0 0 1 0 1 0 -1 0 0 74746.dat",
+          "1 15 0 -8 0 0 0 1 0 1 0 -1 0 0 3034.dat",
+        ]),
+      );
+      await place(set, 320, 0);
+      return set;
+    },
+    reason: "my-track-set would be left without support",
+  },
+  {
+    rider: "laid 9V track",
+    stand: async ({ editor, backend }: FillRiderTable) => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [320, -160], [320, 480]);
+      return "track";
+    },
+    reason: "Train Track 9V Straight would be left without support",
+  },
+])(
+  "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
+  async ({ stand, reason }) => {
+    const { editor, backend } = await startImportingEditor();
+    const place = placer(editor, backend);
+    for (const x of [0, 640, 1280, 1920]) await place(BASEPLATE, x, 0);
+    await stand({ editor, backend, place });
+    const road = await importUserFile(
+      editor,
+      "my-road-row.ldr",
+      userRoadFile("my-road-row.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+    );
+    await chosen(editor, road);
+    editor.rotate(0);
+    dragFill(editor, backend, [0, 0], [1920, 0]);
+    const last = editor.snapshot().lastFill;
+
+    expect({ placed: last?.placed, refused: last?.refused, reason: last?.reason }).toEqual({
+      placed: 3,
+      refused: 1,
+      reason: expect.stringContaining(reason),
+    });
+  },
+  240_000,
+);
+
+type FillRiderTable = {
+  readonly editor: IEditor;
+  readonly backend: AimedBackend;
+  readonly place: ReturnType<typeof placer>;
+};
+
 it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
