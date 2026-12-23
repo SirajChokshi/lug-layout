@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::bake::RecordShelf;
+use brick_compile::bake::{KeptParts, RecordShelf};
 use brick_compile::compile::RollingMode;
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_connect::{constants, FaceSection, Gender, MatingFace, Source, Status, Unreadable};
@@ -143,6 +143,7 @@ pub fn measure(
     query: &Value,
     library: &TrackingLibrary,
     baked: &RecordShelf,
+    kept: Option<&KeptParts>,
 ) -> Result<Value, String> {
     let facts = lug_engine::part_facts().map_err(|error| error.to_string())?;
     let parsed: FactsQuery =
@@ -193,6 +194,8 @@ pub fn measure(
                 .ok_or_else(|| format!("{} has no connector records", part.reference))?,
         });
     }
+    let kept =
+        kept.filter(|kept| kept.measures(&options.stud_primitives, &options.unofficial_allowlist));
     for ((part, _), records) in resolved.into_iter().zip(records) {
         match ledger.admits(&records) {
             Admission::Refused => {}
@@ -204,6 +207,22 @@ pub fn measure(
                     mesh: &record.mesh,
                     studs: &record.studs,
                     top_surface: None,
+                });
+            }
+            admission
+                if let Some(built) = kept.and_then(|kept| kept.built(&part.reference))
+                    && (admission == Admission::Mesh || built.top_surface.is_some()) =>
+            {
+                ledger.note(FactsPart {
+                    id: &part.id,
+                    records,
+                    mesh: built.mesh,
+                    studs: built.studs,
+                    top_surface: if admission == Admission::TopSurface {
+                        built.top_surface.flatten()
+                    } else {
+                        None
+                    },
                 });
             }
             Admission::Mesh | Admission::TopSurface => {

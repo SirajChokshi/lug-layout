@@ -221,7 +221,12 @@ impl Session {
                 } else {
                     &NO_RECORDS
                 };
-                let result = crate::facts::measure(query, &self.library, baked);
+                let kept = self
+                    .kept
+                    .as_ref()
+                    .filter(|kept| kept.library == self.library.key())
+                    .map(|kept| &kept.parts);
+                let result = crate::facts::measure(query, &self.library, baked, kept);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
                     return Ok(Reply::Need { paths });
