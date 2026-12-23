@@ -14,6 +14,7 @@ export const TOOL_TIP_TEXTS: Readonly<Record<ToolTipId, string>> = {
   zone: "Drag a zone, or click its corners.",
   text: "Click to add a label.",
   ruler: "Drag to lay a ruler.",
+  legend: "Click to place a legend.",
   play: "Choose a train to drive it.",
 };
 

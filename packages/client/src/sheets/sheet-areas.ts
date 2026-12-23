@@ -1,6 +1,6 @@
 import type { LduRect, TableTop } from "@brr/domain";
 import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
-import { drawableRings, noteBounds, ringsBounds } from "./plan-drawing.ts";
+import { drawableRings, legendOutline, noteBounds, ringsBounds } from "./plan-drawing.ts";
 
 export type SheetArea =
   | { readonly kind: "room" }
@@ -180,6 +180,8 @@ function overlapsInside(note: SheetNote, rect: LduRect): boolean {
       return zoneOverlapsInside(note.outline, rect);
     case "text":
       return strictlyInside([note.x, note.z], rect);
+    case "legend":
+      return zoneOverlapsInside(legendOutline(note), rect);
     case "ruler":
       return rulerOverlapsInside(note.from, note.to, rect);
     default: {
@@ -196,6 +198,7 @@ function anchorOf(note: SheetNote): Spot {
       return [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
     }
     case "text":
+    case "legend":
       return [note.x, note.z];
     case "ruler":
       return [(note.from[0] + note.to[0]) / 2, (note.from[1] + note.to[1]) / 2];

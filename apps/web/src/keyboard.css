@@ -563,9 +563,9 @@
 
 .hotbar {
   display: flex;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin: 0;
-  padding: var(--space-4) var(--space-2) var(--space-1) var(--space-4);
+  padding: var(--space-5) var(--space-3) var(--space-1) var(--space-4);
   overflow-x: auto;
   scroll-padding-inline: 8px 4px;
   list-style: none;
@@ -647,21 +647,25 @@
 
 .hotbar-pin {
   position: absolute;
-  top: -7px;
-  right: 2px;
+  top: calc(-1 * var(--space-4));
+  right: var(--space-3);
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: var(--target-min);
+  height: var(--target-min);
   padding: 0;
   border-color: var(--border-strong);
   border-radius: var(--radius-xs);
+  background: var(--surface-panel-solid);
 }
 
-@media (hover: hover) {
-  .hotbar li[data-pinned="false"]:not(:hover, :focus-within) .hotbar-pin {
-    opacity: 0;
-  }
+.hotbar li[data-pinned="false"] .hotbar-pin {
+  color: var(--text-muted);
+}
+
+.hotbar li[data-pinned="true"] .hotbar-pin {
+  color: var(--tone);
 }
 
 .placement-chip {
@@ -737,7 +741,9 @@
 }
 
 .placement-chip-line[data-line="road-issue"],
-.placement-chip-line[data-line="plan"] {
+.placement-chip-line[data-line="plan"],
+.placement-chip-line[data-line="seam"],
+.placement-chip-line[data-line="track-miss"] {
   color: var(--status-warn);
   font-weight: var(--weight-strong);
 }
