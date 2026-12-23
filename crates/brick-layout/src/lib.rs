@@ -36,8 +36,8 @@ pub mod world;
 
 pub use axis::Axis;
 pub use bridge::{
-    Bridge, Collide, Completion, HeldView, PartFrame, Proposals, Support, UnmetJoin, Verdict,
-    WorldView,
+    group_member, is_carried, is_grouped, Bridge, CarriedView, Collide, Completion, HeldView,
+    PartFrame, Proposals, Support, UnmetJoin, Verdict, WorldView, GROUP_FRAME, GROUP_HELD,
 };
 pub use connector::{Connector, ConnectorKind, Turns};
 pub use exact_pose::Pose;
