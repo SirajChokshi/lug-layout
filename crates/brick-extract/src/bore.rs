@@ -541,21 +541,9 @@ impl CircleLattice {
         axis: &BoreAxis,
         radius: f64,
     ) -> Option<Tessellation> {
-        let rings = self.rings(radius);
-        rings
+        self.rings(radius)
             .iter()
-            .filter_map(|ring| {
-                let locate = |p: Vec3| {
-                    ring.corner(p, axis).or_else(|| {
-                        rings
-                            .iter()
-                            .filter(|other| other.positions.len() == ring.positions.len())
-                            .find_map(|other| other.corner(p, axis))
-                            .and_then(|found| ring.nearest(found, axis))
-                    })
-                };
-                tessellation_of(faces, locate, same_direction)
-            })
+            .filter_map(|ring| tessellation_of(faces, |p| ring.corner(p, axis), same_direction))
             .max_by_key(|t| t.drawn.iter().filter(|&&d| d).count())
     }
 
@@ -659,22 +647,6 @@ impl Ring {
                 index,
                 sides: self.positions.len(),
             })
-    }
-
-    fn nearest(&self, found: Corner, axis: &BoreAxis) -> Option<Corner> {
-        let sides = self.positions.len();
-        let start = *self.positions.first()?;
-        let bearing = atan2(
-            dot(cross(start, found.direction), axis.direction),
-            dot(start, found.direction),
-        );
-        let step = 2.0 * PI / sides as f64;
-        let index = (bearing / step).round().rem_euclid(sides as f64) as usize % sides;
-        Some(Corner {
-            direction: found.direction,
-            index,
-            sides,
-        })
     }
 }
 
