@@ -38,38 +38,52 @@ struct Candidate {
     order: u32,
 }
 
-const TRIED_SLOTS: usize = 1 << 13;
+const FEWEST_TRIED_SLOTS: usize = 1 << 6;
+const MOST_TRIED_SLOTS: usize = 1 << 16;
+const FIT_MET: u8 = 1;
+const CONTACT_JUDGED: u8 = 2;
+const CONTACT_MET: u8 = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Contact {
-    Unjudged,
-    Missed,
-    Met(RoadFit),
-}
+const NO_FIT: RoadFit = RoadFit {
+    met_cells: 0,
+    equal_cells: 0,
+    joined_cells: 0,
+    joined_road_cells: 0,
+    mismatched_cells: 0,
+    overlapping_cells: 0,
+};
 
 #[derive(Clone, Copy)]
 struct Tried {
     generation: u32,
     x: i32,
     z: i32,
-    rot: u8,
     y_ldu: i32,
-    fit: Option<RoadFit>,
-    contact: Contact,
+    rot: u8,
+    judged: u8,
+    fit: RoadFit,
+}
+
+impl Tried {
+    fn fitted(&self) -> Option<RoadFit> {
+        (self.judged & FIT_MET != 0).then_some(self.fit)
+    }
 }
 
 struct TriedMemo {
     generation: u32,
     slots: Vec<Tried>,
     used: usize,
+    full: bool,
 }
 
 impl Default for TriedMemo {
     fn default() -> TriedMemo {
         TriedMemo {
             generation: 1,
-            slots: vec![TRIED_EMPTY; TRIED_SLOTS],
+            slots: Vec::new(),
             used: 0,
+            full: true,
         }
     }
 }
@@ -78,10 +92,10 @@ const TRIED_EMPTY: Tried = Tried {
     generation: 0,
     x: 0,
     z: 0,
-    rot: 0,
     y_ldu: 0,
-    fit: None,
-    contact: Contact::Unjudged,
+    rot: 0,
+    judged: 0,
+    fit: NO_FIT,
 };
 
 fn tried_slot(x: i32, z: i32, rot: u8, slots: usize) -> usize {
@@ -93,6 +107,24 @@ fn tried_slot(x: i32, z: i32, rot: u8, slots: usize) -> usize {
 }
 
 impl TriedMemo {
+    fn size_for(&mut self, entries: usize) {
+        let wanted = if entries == 0 {
+            0
+        } else {
+            entries
+                .saturating_mul(2)
+                .next_power_of_two()
+                .clamp(FEWEST_TRIED_SLOTS, MOST_TRIED_SLOTS)
+        };
+        if wanted == self.slots.len() {
+            return;
+        }
+        self.slots = vec![TRIED_EMPTY; wanted];
+        self.generation = 1;
+        self.used = 0;
+        self.full = wanted == 0;
+    }
+
     fn next_query(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
@@ -100,6 +132,7 @@ impl TriedMemo {
             self.generation = 1;
         }
         self.used = 0;
+        self.full = self.slots.is_empty();
     }
 
     fn find(&self, x: i32, z: i32, rot: u8) -> usize {
@@ -120,13 +153,12 @@ impl TriedMemo {
         self.slots[at].generation == self.generation
     }
 
-    fn insert(&mut self, at: usize, tried: Tried) -> bool {
-        if (self.used + 1) * 2 > self.slots.len() {
-            return false;
-        }
+    fn insert(&mut self, at: usize, tried: Tried) {
         self.slots[at] = tried;
         self.used += 1;
-        true
+        if (self.used + 1) * 2 > self.slots.len() {
+            self.full = true;
+        }
     }
 }
 
@@ -139,7 +171,75 @@ pub(crate) struct SnapScratch {
     stamp: u32,
     candidates: Vec<Candidate>,
     tried: TriedMemo,
+    measuring: bool,
     pub snaps: Vec<RoadSnap>,
+}
+
+const MEASURED_CURSORS: usize = 24;
+
+struct Counted;
+impl RestingHeights for Counted {
+    fn resting_y_ldu(&self, _: i32, _: i32) -> i32 {
+        0
+    }
+}
+
+impl FitSource for Counted {
+    fn fit(&mut self, _: &RoadPlacement) -> Result<RoadFit, PoseError> {
+        Ok(NO_FIT)
+    }
+    fn clean_fit(&mut self, _: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        Ok(None)
+    }
+    fn clean_contact(&mut self, _: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        Ok(None)
+    }
+    fn describe(
+        &mut self,
+        _: &RoadPlacement,
+        _: Option<&dyn crate::meeting::Surroundings>,
+        _: &mut crate::meeting::RoadMeeting,
+    ) -> Result<(), PoseError> {
+        Ok(())
+    }
+}
+
+impl SnapScratch {
+    pub fn size_memo(&mut self, roads: &PlacedRoads, held: Option<&Rc<RoadSurface>>) {
+        let Some(held) =
+            held.filter(|held| !roads.placements.is_empty() && held.columns > 0 && held.rows > 0)
+        else {
+            self.tried.size_for(0);
+            return;
+        };
+        let mut measure = SnapScratch {
+            measuring: true,
+            ..SnapScratch::default()
+        };
+        measure.tried.size_for(MOST_TRIED_SLOTS);
+        let mut most = 0usize;
+        let samples = roads.placements.len().min(MEASURED_CURSORS);
+        for sample in 0..samples {
+            let extent = &roads.extents[sample * roads.placements.len() / samples];
+            if !extent.is_finite() {
+                continue;
+            }
+            let cursor_x = ((extent.min_x + extent.max_x) / 2.0 / STUD_F).round() * STUD_F;
+            let cursor_z = ((extent.min_z + extent.max_z) / 2.0 / STUD_F).round() * STUD_F;
+            let query = SnapQuery {
+                surface: held,
+                preferred_rot: 0,
+                direction: 1,
+                cursor_x,
+                cursor_z,
+                turns: ANY_TURN,
+            };
+            if road_snaps_near(roads, &mut Counted, &Counted, &query, &mut measure).is_ok() {
+                most = most.max(measure.tried.used);
+            }
+        }
+        self.tried.size_for(most.saturating_add(most / 4));
+    }
 }
 
 pub(crate) fn plane_hypot(dx: f64, dz: f64) -> f64 {
@@ -370,9 +470,29 @@ fn consider(
     };
     let contact = contact_with
         .is_some_and(|placed| keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z));
-    let at = scratch.tried.find(at_x, at_z, *rot);
-    let mut remembered = scratch.tried.holds(at);
-    let tried = if remembered {
+    let remembered = !scratch.tried.full;
+    if scratch.measuring {
+        if remembered {
+            let at = scratch.tried.find(at_x, at_z, *rot);
+            if !scratch.tried.holds(at) {
+                let counted = Tried {
+                    generation: scratch.tried.generation,
+                    x: at_x,
+                    z: at_z,
+                    rot: *rot,
+                    ..TRIED_EMPTY
+                };
+                scratch.tried.insert(at, counted);
+            }
+        }
+        return Ok(());
+    }
+    let at = if remembered {
+        scratch.tried.find(at_x, at_z, *rot)
+    } else {
+        0
+    };
+    let tried = if remembered && scratch.tried.holds(at) {
         scratch.tried.slots[at]
     } else {
         let y_ldu = heights.resting_y_ldu(at_x, at_z);
@@ -389,36 +509,42 @@ fn consider(
             generation: scratch.tried.generation,
             x: at_x,
             z: at_z,
-            rot: *rot,
             y_ldu,
-            fit,
-            contact: Contact::Unjudged,
+            rot: *rot,
+            judged: if fit.is_some() { FIT_MET } else { 0 },
+            fit: fit.unwrap_or(NO_FIT),
         };
-        remembered = scratch.tried.insert(at, judged);
+        if remembered {
+            scratch.tried.insert(at, judged);
+        }
         judged
     };
     let y_ldu = tried.y_ldu;
-    let fit = match tried.fit {
+    let fit = match tried.fitted() {
         Some(fit) => Some(fit),
-        None if contact => match tried.contact {
-            Contact::Met(fit) => Some(fit),
-            Contact::Missed => None,
-            Contact::Unjudged => {
-                let probe = RoadPlacement {
-                    id: -1,
-                    x: at_x,
-                    z: at_z,
-                    y_ldu,
-                    rot: *rot,
-                    surface: Rc::clone(query.surface),
-                };
-                let met = network.clean_contact(&probe)?;
-                if remembered {
-                    scratch.tried.slots[at].contact = met.map_or(Contact::Missed, Contact::Met);
+        None if contact && tried.judged & CONTACT_JUDGED != 0 => {
+            (tried.judged & CONTACT_MET != 0).then_some(tried.fit)
+        }
+        None if contact => {
+            let probe = RoadPlacement {
+                id: -1,
+                x: at_x,
+                z: at_z,
+                y_ldu,
+                rot: *rot,
+                surface: Rc::clone(query.surface),
+            };
+            let met = network.clean_contact(&probe)?;
+            if remembered {
+                let slot = &mut scratch.tried.slots[at];
+                slot.judged |= CONTACT_JUDGED;
+                if let Some(met) = met {
+                    slot.judged |= CONTACT_MET;
+                    slot.fit = met;
                 }
-                met
             }
-        },
+            met
+        }
         None => None,
     };
     let Some(fit) = fit else {
@@ -677,4 +803,137 @@ pub(crate) fn overlapping_road_cells(
         }
     }
     overlapping
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::RoadNetwork;
+    use crate::surface::{SurfaceCells, NO_STUD};
+
+    const PLATE_STUDS: usize = 32;
+
+    struct Flat;
+    impl RestingHeights for Flat {
+        fn resting_y_ldu(&self, _: i32, _: i32) -> i32 {
+            0
+        }
+    }
+
+    fn layout(
+        id: u32,
+        wide: usize,
+        deep: usize,
+        present: impl Fn(usize, usize) -> bool,
+    ) -> Rc<RoadSurface> {
+        let (columns, rows) = (wide * PLATE_STUDS, deep * PLATE_STUDS);
+        let n = columns * rows;
+        let mut cells = SurfaceCells {
+            top: vec![0; n],
+            stud: vec![NO_STUD; n],
+            road: vec![0u8; n],
+            occupied: vec![0u8; n],
+        };
+        for r in 0..rows {
+            for c in 0..columns {
+                let i = r * columns + c;
+                if !present(c / PLATE_STUDS, r / PLATE_STUDS) {
+                    cells.top[i] = NO_TOP;
+                    continue;
+                }
+                cells.occupied[i] = 1;
+                let lane = (r % PLATE_STUDS, c % PLATE_STUDS);
+                if (13..19).contains(&lane.0) || (13..19).contains(&lane.1) {
+                    cells.road[i] = 1;
+                } else {
+                    cells.stud[i] = 0;
+                }
+            }
+        }
+        Rc::new(
+            RoadSurface::new(
+                id,
+                -(columns as i32) * HALF_STUD as i32,
+                -(rows as i32) * HALF_STUD as i32,
+                columns,
+                rows,
+                cells,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn snaps_over(
+        roads: &PlacedRoads,
+        network: &mut RoadNetwork,
+        held: &Rc<RoadSurface>,
+        scratch: &mut SnapScratch,
+        cursors: &[(i32, i32)],
+    ) -> Vec<Vec<RoadSnap>> {
+        let mut all = Vec::new();
+        for &(x, z) in cursors {
+            for preferred_rot in 0..QUARTER_TURNS {
+                let query = SnapQuery {
+                    surface: held,
+                    preferred_rot,
+                    direction: 1,
+                    cursor_x: f64::from(x),
+                    cursor_z: f64::from(z),
+                    turns: ANY_TURN,
+                };
+                road_snaps_near(roads, network, &Flat, &query, scratch).unwrap();
+                all.push(scratch.snaps.clone());
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn finds_the_same_snaps_for_a_builder_layout_when_its_search_is_larger_than_the_remembered_poses(
+    ) {
+        let crossing = layout(1, 1, 1, |_, _| true);
+        let held = layout(2, 6, 5, |c, r| r == 1 || c == 4 || (c == 0 && r > 1));
+        let speck = layout(3, 1, 1, |c, r| c == 0 && r == 0);
+        let mut placements = Vec::new();
+        let mut id = 0;
+        for row in -7..7 {
+            for column in -7..7 {
+                if (row + column) % 5 == 0 {
+                    continue;
+                }
+                id += 1;
+                placements.push(RoadPlacement {
+                    id,
+                    x: column * 640,
+                    z: row * 640,
+                    y_ldu: 0,
+                    rot: (id % 4) as u8,
+                    surface: Rc::clone(&crossing),
+                });
+            }
+        }
+        let mut network = RoadNetwork::new();
+        for placement in &placements {
+            network.add(placement).unwrap();
+        }
+        let roads = PlacedRoads::of(placements);
+        let mut roomy = SnapScratch::default();
+        roomy.size_memo(&roads, Some(&held));
+        let mut cramped = SnapScratch::default();
+        cramped.size_memo(&roads, Some(&speck));
+        assert!(cramped.tried.slots.len() < roomy.tried.slots.len());
+        let cursors = [(0, 0), (320, -640), (-1280, 960), (700, 300), (4100, -3900)];
+        let expected = snaps_over(&roads, &mut network, &held, &mut roomy, &cursors);
+        let found = snaps_over(&roads, &mut network, &held, &mut cramped, &cursors);
+        assert!(expected.iter().any(|snaps| !snaps.is_empty()));
+        assert_eq!(found, expected);
+        let unremembered = snaps_over(
+            &roads,
+            &mut network,
+            &held,
+            &mut SnapScratch::default(),
+            &cursors,
+        );
+        assert_eq!(unremembered, expected);
+    }
 }

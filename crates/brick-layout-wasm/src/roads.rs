@@ -32,6 +32,7 @@ const FIXED_HEIGHT: u32 = 1;
 pub struct Roads {
     worlds: Vec<Option<RoadWorld>>,
     surfaces: BTreeMap<u64, Rc<RoadSurface>>,
+    widest_surface: Option<(usize, Rc<RoadSurface>)>,
     next_surface: u32,
     footprints: Vec<Footprint>,
     plates: Vec<u64>,
@@ -119,6 +120,11 @@ impl State {
     }
 
     pub fn roads_new(&mut self) -> i32 {
+        let widest = self
+            .roads
+            .widest_surface
+            .as_ref()
+            .map(|(_, surface)| Rc::clone(surface));
         let worlds = &mut self.roads.worlds;
         let slot = match worlds.iter().position(Option::is_none) {
             Some(slot) => slot,
@@ -127,7 +133,11 @@ impl State {
                 worlds.len() - 1
             }
         };
-        worlds[slot] = Some(RoadWorld::new());
+        let mut world = RoadWorld::new();
+        if let Some(surface) = &widest {
+            world.note_surface(surface);
+        }
+        worlds[slot] = Some(world);
         slot as i32
     }
 
@@ -188,7 +198,16 @@ impl State {
             return BAD_ROAD_STAGING;
         };
         roads.next_surface = roads.next_surface.wrapping_add(1);
-        roads.surfaces.insert(surface, Rc::new(built));
+        let built = Rc::new(built);
+        roads.surfaces.insert(surface, Rc::clone(&built));
+        let widest = roads.widest_surface.as_ref().map_or(0, |(area, _)| *area);
+        let area = columns.saturating_mul(rows);
+        if area > widest {
+            for world in roads.worlds.iter_mut().flatten() {
+                world.note_surface(&built);
+            }
+            roads.widest_surface = Some((area, built));
+        }
         0
     }
 

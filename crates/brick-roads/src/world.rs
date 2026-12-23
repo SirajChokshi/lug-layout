@@ -87,6 +87,8 @@ pub struct RoadWorld {
     live_roads: Option<PlacedRoads>,
     views: Vec<Option<View>>,
     scratch: SnapScratch,
+    held: Option<Rc<RoadSurface>>,
+    sized_roads: usize,
     meeting: RoadMeeting,
     lift: LiftCover,
     refill: LiftRefill,
@@ -166,6 +168,46 @@ impl RoadWorld {
         })
     }
 
+    pub fn note_surface(&mut self, surface: &Rc<RoadSurface>) {
+        if self.widen_held(surface) {
+            self.size_snaps();
+        }
+    }
+
+    fn widen_held(&mut self, surface: &Rc<RoadSurface>) -> bool {
+        let area = surface.columns.saturating_mul(surface.rows);
+        let held = self
+            .held
+            .as_ref()
+            .map_or(0, |held| held.columns.saturating_mul(held.rows));
+        if area > held {
+            self.held = Some(Rc::clone(surface));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn roads_changed(&mut self) {
+        let count = self.live.len();
+        if count == 0 || count >= self.sized_roads.saturating_mul(2) || count * 2 < self.sized_roads
+        {
+            self.size_snaps();
+        }
+    }
+
+    fn size_snaps(&mut self) {
+        self.sized_roads = self.live.len();
+        let mut roads = &self.live;
+        for view in self.views.iter().flatten() {
+            if view.roads.placements.len() > roads.len() {
+                roads = &view.roads.placements;
+            }
+        }
+        let placed = PlacedRoads::of(roads.clone());
+        self.scratch.size_memo(&placed, self.held.as_ref());
+    }
+
     pub fn network_add(
         &mut self,
         id: i32,
@@ -174,8 +216,14 @@ impl RoadWorld {
     ) -> Result<(), WorldError> {
         let placement = Self::placement(id, surface, pose)?;
         self.network.add(&placement)?;
+        let widened = self.widen_held(surface);
         self.live.push(placement);
         self.live_roads = None;
+        if widened {
+            self.size_snaps();
+        } else {
+            self.roads_changed();
+        }
         Ok(())
     }
 
@@ -187,6 +235,7 @@ impl RoadWorld {
             self.live.remove(rank);
         }
         self.live_roads = None;
+        self.roads_changed();
         Ok(())
     }
 
@@ -194,6 +243,7 @@ impl RoadWorld {
         self.network.clear();
         self.live.clear();
         self.live_roads = None;
+        self.size_snaps();
     }
 
     pub fn network_touch(
@@ -208,6 +258,9 @@ impl RoadWorld {
     }
 
     pub fn network_report(&mut self) -> RoadReport {
+        if self.sized_roads != self.live.len() {
+            self.size_snaps();
+        }
         let surroundings: &dyn Surroundings = &self.tops;
         self.network.report(Some(surroundings))
     }
@@ -254,6 +307,15 @@ impl RoadWorld {
                 .max(extent.max_x - extent.min_x)
                 .max(extent.max_z - extent.min_z);
         }
+        let carried: Vec<Rc<RoadSurface>> = self
+            .live
+            .iter()
+            .filter(|placement| exempt.contains(&placement.id))
+            .map(|placement| Rc::clone(&placement.surface))
+            .collect();
+        for surface in &carried {
+            self.widen_held(surface);
+        }
         let origin_span = (max_x - min_x).max(max_z - min_z);
         let placements = self
             .live
@@ -273,6 +335,7 @@ impl RoadWorld {
             }
         };
         self.views[slot] = Some(view);
+        self.size_snaps();
         slot as u32 + 1
     }
 
@@ -282,6 +345,7 @@ impl RoadWorld {
             .and_then(|slot| self.views.get_mut(slot))
         {
             *slot = None;
+            self.size_snaps();
         }
     }
 
