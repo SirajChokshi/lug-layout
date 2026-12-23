@@ -49,6 +49,8 @@ export {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   GUIDE_GRID_STUDS,
+  crossingRampPreviewChunk,
+  isCrossingRampPreviewChunk,
   INSTANCE_MATRIX_FLOATS,
   LOOK_FEATURES,
   PROJECTED_IN_VIEW,
