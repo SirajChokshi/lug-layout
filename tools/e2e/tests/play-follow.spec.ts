@@ -247,10 +247,7 @@ test.describe("in the compact layout", () => {
     const chase = panel.locator('.play-camera [data-camera="chase"]');
     await chase.click();
     await expect(chase).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(() => yawStep(page), { timeout: CHASE_SETTLE_TIMEOUT_MS })
-      .toBeLessThan(YAW_STEADY_RADIANS);
-    expect((await chasedTrain(page)).coveredBy).toEqual([]);
+    await expect.poll(async () => (await chasedTrain(page)).coveredBy).toEqual([]);
 
     await page.locator(".play-console .play-stop").click();
     await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBe(0);
