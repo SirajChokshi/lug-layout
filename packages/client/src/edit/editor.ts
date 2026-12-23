@@ -12161,7 +12161,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const counts of [placed, stock]) {
       for (const [refId, count] of counts) {
         for (const [kind, each] of this.trackWorld.modelTrackKinds(this.placeableAt(refId))) {
-          shopping.addTrackKind(kind, each * count);
+          shopping.addModelTrackKind(kind, each * count);
         }
       }
     }
@@ -12169,7 +12169,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { piece, color, count } of pieces.values()) {
       if (!track) throw new Error(`track piece ${piece} is listed with no track laid`);
       const part = track.pieceByIndex(piece);
-      shopping.addTrackKind(part.piece.kind, count);
+      shopping.addLaidTrackKind(part.piece.kind, count);
       const colorIndex = color === null ? part.color : this.catalog.colors().indexOfCode(color);
       shopping.addTrack(part.partIndex, colorIndex, track.pieceSet.element(piece), count);
     }

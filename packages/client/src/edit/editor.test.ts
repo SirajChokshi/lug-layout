@@ -11746,6 +11746,14 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     "my-brick.ldr",
     userRoadFile("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
   );
+  const tee = await importUserFile(
+    editor,
+    "my-tee-yard.mpd",
+    new Uint8Array(
+      await readFile(new URL("../../../import/test-data/my-tee-yard.mpd", import.meta.url)),
+    ),
+  );
+  await place(tee, 0, 6_400);
   const yard = await importUserFile(
     editor,
     "my-yard.ldr",
@@ -11781,21 +11789,27 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
       ],
     ],
   ];
-  const yardParts = editor.snapshot().catalog.find((item) => item.id === yard)?.parts;
+  const partsOf = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.parts;
   const models = [
     "models",
     [
       ["my-cottage.ldr", 1, 11],
-      ["my-yard.ldr", 1, yardParts],
+      ["my-tee-yard.mpd", 1, partsOf(tee)],
+      ["my-yard.ldr", 1, partsOf(yard)],
     ],
   ];
-  expect(editor.snapshot().placements).toBe(7);
-  expect(bom.shopping?.trackKinds).toEqual([
-    { kind: "straight", quantity: 7 },
-    { kind: "curve", quantity: 1 },
-    { kind: "switch", quantity: 1 },
-    { kind: "crossing", quantity: 1 },
-  ]);
+  expect(editor.snapshot().placements).toBe(8);
+  expect(bom.shopping?.trackNeeded).toEqual({
+    kinds: [
+      { kind: "straight", quantity: 7 },
+      { kind: "curve", quantity: 1 },
+      { kind: "switch", quantity: 1 },
+      { kind: "crossing", quantity: 1 },
+    ],
+    total: 10,
+    inModels: 7,
+    unknown: 1,
+  });
   expect(shoppingLines(bom.shopping?.asSets)).toEqual([
     ["track", [laidRun]],
     baseplates,

@@ -2385,6 +2385,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-luggage-yard.mpd` | `luggage.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-railed-oval.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-straight.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-straight.dat` | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |

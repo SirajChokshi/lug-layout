@@ -75,11 +75,18 @@ export interface TrackKindCount {
   readonly quantity: number;
 }
 
+export interface TrackNeeded {
+  readonly kinds: ReadonlyArray<TrackKindCount>;
+  readonly total: number;
+  readonly inModels: number;
+  readonly unknown: number;
+}
+
 export interface ShoppingList {
   readonly asSets: ReadonlyArray<ShoppingGroup>;
   readonly asParts: ReadonlyArray<ShoppingGroup>;
   readonly splitsSets: boolean;
-  readonly trackKinds: ReadonlyArray<TrackKindCount>;
+  readonly trackNeeded: TrackNeeded | null;
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
@@ -120,6 +127,9 @@ export class ShoppingListBuilder {
   private readonly asParts = new LineTally();
   private splitsSets = false;
   private readonly trackKinds = new Map<PieceKind, number>();
+  private trackTotal = 0;
+  private trackInModels = 0;
+  private trackUnknown = 0;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
   private readonly colorName: (ldrawColor: number) => string;
@@ -148,19 +158,37 @@ export class ShoppingListBuilder {
     this.addToBoth(this.partLine(partIndex, colorIndex, quantity, piece));
   }
 
-  addTrackKind(kind: PieceKind, quantity: number): void {
+  addLaidTrackKind(kind: PieceKind, quantity: number): void {
     this.trackKinds.set(kind, (this.trackKinds.get(kind) ?? 0) + quantity);
+    this.trackTotal += quantity;
+  }
+
+  addModelTrackKind(kind: PieceKind | "unknown", quantity: number): void {
+    if (kind === "unknown") {
+      this.trackUnknown += quantity;
+      return;
+    }
+    this.addLaidTrackKind(kind, quantity);
+    this.trackInModels += quantity;
   }
 
   list(): ShoppingList {
-    const tracked = [...this.trackKinds.values()].some((quantity) => quantity > 0);
+    const tracked = this.trackTotal > 0 || this.trackUnknown > 0;
     return {
       asSets: this.asSets.groups(),
       asParts: this.asParts.groups(),
       splitsSets: this.splitsSets,
-      trackKinds: tracked
-        ? PieceKind.options.map((kind) => ({ kind, quantity: this.trackKinds.get(kind) ?? 0 }))
-        : [],
+      trackNeeded: tracked
+        ? {
+            kinds: PieceKind.options.map((kind) => ({
+              kind,
+              quantity: this.trackKinds.get(kind) ?? 0,
+            })),
+            total: this.trackTotal,
+            inModels: this.trackInModels,
+            unknown: this.trackUnknown,
+          }
+        : null,
     };
   }
 

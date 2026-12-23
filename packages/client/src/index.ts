@@ -723,6 +723,7 @@ export type {
   ShoppingList,
   ShoppingSection,
   TrackKindCount,
+  TrackNeeded,
 } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
