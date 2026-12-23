@@ -281,6 +281,7 @@ async function pick(
   let color = requestedColor;
   if ((await well.count()) > 0) {
     await well.click();
+    await row.locator("[data-library-item]").first().waitFor();
     const requested = row.locator(`[data-library-item="${part}@${requestedColor}"]`);
     swatch = (await requested.count()) > 0 ? requested : row.locator("[data-library-item]").first();
     color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);

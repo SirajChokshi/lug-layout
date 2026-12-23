@@ -116,8 +116,18 @@ test("a parts shelf's one colour choice sets the colour its rows place, and a ro
   await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${RED}`);
 
   await row.locator(".part-color .color-choice-button").click();
+  await expect(row.locator("[data-library-item]").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row.locator("[data-library-item]")).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${RED}`);
+
+  await row.locator(".part-color .color-choice-button").click();
   await row.locator(`[data-library-item="${BRICK_2_X_4.number}@${BLUE}"]`).click();
   await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${BLUE}`);
+  await expect(row.locator(".part-color .color-choice-button")).toHaveAttribute(
+    "aria-label",
+    /colours, Red$/,
+  );
   await expect(shelf.locator(".section-color [data-color-name]")).toHaveAttribute(
     "data-color-name",
     String(RED),

@@ -183,8 +183,8 @@ function Swatches({
   readonly chosen: CatalogItemView;
 }) {
   const colored = entry.items.filter((item) => item.color !== null);
-  const held = colored.find((item) => item.id === snapshot.activeItem);
-  const shown = held ?? chosen;
+  const shown = chosen;
+  const held = snapshot.activeItem === chosen.id;
   if (!shown.color) return null;
   if (colored.length < 2) {
     return (
@@ -194,12 +194,7 @@ function Swatches({
     );
   }
   return (
-    <PartColor
-      title={entry.title}
-      current={shown.color}
-      disabled={snapshot.readOnly}
-      held={held !== undefined}
-    >
+    <PartColor title={entry.title} current={shown.color} disabled={snapshot.readOnly} held={held}>
       {(menu) =>
         colored.map((item) => (
           <button
@@ -1024,9 +1019,9 @@ export const PalettePanel = memo(function PalettePanel({
         ? ranked.flatMap((row): ReadonlyArray<ReadonlyArray<CatalogColorView | null>> => {
             switch (row.kind) {
               case "item":
-                return [row.row.entry.items.map((item) => item.color)];
+                return [row.row.items.map((item) => item.color)];
               case "part":
-                return [row.hit.part.colors];
+                return [row.hit.colors];
               case "unplaceable":
               case "assembly":
               case "set":
@@ -1037,7 +1032,7 @@ export const PalettePanel = memo(function PalettePanel({
               }
             }
           })
-        : hits.map((row) => row.entry.items.map((item) => item.color)),
+        : hits.map((row) => row.items.map((item) => item.color)),
     [ranking, ranked, hits],
   );
   useEffect(() => {

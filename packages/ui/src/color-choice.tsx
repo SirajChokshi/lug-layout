@@ -19,7 +19,17 @@ function ColorMenu({
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
-    <span className={`color-choice ${className}`}>
+    <span
+      className={`color-choice ${className}`}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const root = event.currentTarget;
+        root.querySelector<HTMLElement>(".color-choice-menu")?.hidePopover();
+        root.querySelector<HTMLElement>(".color-choice-button")?.focus();
+      }}
+    >
       <button
         type="button"
         className="color-choice-button"

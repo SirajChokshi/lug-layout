@@ -93,7 +93,8 @@ export function LibraryPartRow({
   const prepare = usePrepareOnHover(placer, part);
   const isHeld = (color: HitColor | undefined): boolean =>
     color !== undefined && held === libraryPartItem(part.id, color.code);
-  const shown = part.colors.find(isHeld) ?? chosen;
+  const shown = chosen;
+  const heldColor = part.colors.find(isHeld);
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
@@ -106,7 +107,7 @@ export function LibraryPartRow({
       ref={rowRef}
       className="palette-result library-part"
       data-library-part={part.id}
-      data-library-held={shown && isHeld(shown) ? `${part.id}@${shown.code}` : undefined}
+      data-library-held={heldColor ? `${part.id}@${heldColor.code}` : undefined}
       data-highlighted={highlighted}
       aria-selected={highlighted}
       role="option"
@@ -116,7 +117,7 @@ export function LibraryPartRow({
         className="palette-result-main"
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
-        aria-pressed={hit.colors.some(isHeld)}
+        aria-pressed={isHeld(chosen)}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}
@@ -209,7 +210,8 @@ export function PartSectionColor({
 }) {
   const choices = useMemo(() => producedColorChoices(parts), [parts]);
   if (choices.length === 0) return null;
-  return <SectionColor colors={{ choices, current }} noun={noun} onChoose={onChoose} />;
+  const offered = choices.some((choice) => choice.color.code === current) ? current : null;
+  return <SectionColor colors={{ choices, current: offered }} noun={noun} onChoose={onChoose} />;
 }
 
 function PartShelf({
