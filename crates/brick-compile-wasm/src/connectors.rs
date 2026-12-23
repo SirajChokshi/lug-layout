@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 
 use brick_extract::{
-    record_json, verified_patch_paths, ConnectorExtractor, InferredFeatures, PartRecords,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
-    CONNECTIVITY_LICENSE,
+    record_json, verified_patch_paths, ConnectorExtractor, GeometryCopy, InferredFeatures,
+    PartRecords, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches,
+    ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::Library;
 use serde_json::Value;
@@ -34,6 +34,7 @@ pub struct ConnectorInference<'r> {
     vocabulary: SectionVocabulary,
     cavity_probe: &'r str,
     verified_patches: Option<HashSet<String>>,
+    copies: Vec<GeometryCopy>,
 }
 
 fn published(part: &str, license: &str, record: &TierRecord) -> Option<Value> {
@@ -51,6 +52,11 @@ impl<'r> ConnectorInference<'r> {
                 .shadow_patch_manifest
                 .as_ref()
                 .map(verified_patch_paths),
+            copies: inputs
+                .shadow_patch_manifest
+                .as_ref()
+                .map(GeometryCopy::of_manifest)
+                .unwrap_or_default(),
         })
     }
 
@@ -79,6 +85,7 @@ impl<'r> ConnectorInference<'r> {
             ShadowSnaps::new(library, &shadow).patched(ShadowPatches {
                 files: &patches,
                 verified,
+                copies: &self.copies,
             }),
             PrimitiveConnectors::new(library, PrimitiveTable::from_json(primitives)?),
             InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?,

@@ -13,6 +13,7 @@ import type {
   ImportInput,
   ImportJob,
   ImportResult,
+  ImportProgressListener,
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
@@ -38,12 +39,14 @@ export interface IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
     bytes: Uint8Array,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult>;
   importPiece(
     fileName: string,
@@ -114,9 +117,10 @@ export class WorkerModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const job = { ...(await this.job(fileName, lod)), text };
-    return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
+    return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress);
   }
 
   async importPiece(
@@ -148,13 +152,14 @@ export class WorkerModelImporter implements IModelImporter {
     bytes: Uint8Array,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const [job, bricklinkParts] = await Promise.all([
       this.job(fileName, lod),
       this.loader.loadBricklinkParts(lod),
     ]);
     const input = { kind: "studio", job, bytes, bricklinkParts } as const;
-    return this.request(lod, input, [bytes.buffer], onPlaced);
+    return this.request(lod, input, [bytes.buffer], onPlaced, onProgress);
   }
 
   async rollingDiagnostics(
@@ -254,12 +259,13 @@ export class WorkerModelImporter implements IModelImporter {
     input: ImportInput,
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
     const turn = this.queued.then(() => {
       if (cancels !== this.cancels) throw new ImportCancelled();
-      return this.send(context, input, transfer, onPlaced);
+      return this.send(context, input, transfer, onPlaced, onProgress);
     });
     this.queued = turn.catch(() => undefined);
     return turn;
@@ -270,6 +276,7 @@ export class WorkerModelImporter implements IModelImporter {
     input: ImportInput,
     transfer: Transferable[],
     onPlaced: PlacementListener | undefined,
+    onProgress: ImportProgressListener | undefined,
   ): Promise<ImportResult> {
     const track = this.piers.track(input.job.track);
     const result = await this.workers.run(
@@ -304,6 +311,7 @@ export class WorkerModelImporter implements IModelImporter {
           this.piers.learn(placed.pierCourses);
           onPlaced(placed);
         }),
+      onProgress,
     );
     this.piers.learn(result.pierCourses);
     return result;

@@ -9,6 +9,8 @@ A starter is an ordinary saved world: an unpacked `.brr.zip` in the world format
 ```
 apps/web/starters/
   starters.json            the shelf: which starters the card offers, in order, with a one-line summary each
+  pictures/<name>.webp     the picture on that starter's welcome tile, drawn from the starter
+  pictures/pictures.json   the SHA-256 of the starter files each picture was drawn from
   <name>/manifest.json     world format v1 or v2; v1 files are migrated to v2 as they're read
   <name>/shards/*.json
   <name>/notes/*.json      only in a v2 world with notes
@@ -26,6 +28,7 @@ The card's title and counts come from each starter's `manifest.json`; only the s
 3. Turn the view to the angle the starter should open at, then **File > Export the world (.brr.zip)**. A starter opens framed at that angle the way Fit all frames it, on any screen.
 4. Unzip the export into `apps/web/starters/<name>/` without `CREDITS.txt` (`unzip -o <file>.brr.zip -x CREDITS.txt -d apps/web/starters/<name>`), replacing the old files, run `pnpm format` so each record sits on its own line for review (any JSON layout reads the same), and add or update its entry in `starters.json`.
 5. If the starter places imported files, run `pnpm --filter @brr/asset-pipeline starter-inputs fetch` and commit the updated `tools/asset-pipeline/starter-inputs.json` (see below).
+6. Build the app, then run `pnpm --filter @brr/e2e starter-pictures`. It opens every starter in the built editor, saves the showcase view's picture at the angle the starter opens at, crops it to the layout and writes `pictures/`. `tools/e2e/src/starter-picture-source.test.ts` fails while a picture was drawn from older starter files.
 
 Keep starters small: everything a starter places is fetched the first time it opens.
 

@@ -3,7 +3,11 @@ name: CI
 on:
   pull_request:
   push:
-    branches: ["**"]
+    branches:
+      - main
+      - "siraj/queue-tail-**"
+      - "siraj/*carry-preview*"
+      - "siraj/preview-*"
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -116,6 +120,7 @@ jobs:
       - name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
       - run: pnpm lint:boundaries
+      - run: pnpm check:strip-only
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
@@ -150,7 +155,7 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false' }}
-        run: pnpm --filter @brr/asset-pipeline shadow-library --check
+        run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false' }}
@@ -221,7 +226,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ env.SAVE_CACHES == 'true' }}
@@ -356,7 +361,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
@@ -415,7 +420,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
@@ -504,7 +509,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
@@ -573,7 +578,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:

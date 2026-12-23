@@ -2,7 +2,7 @@ import { catalogView } from "../catalog/catalog-listing.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { sizeText, type ItemSize } from "../edit/size-labels.ts";
-import { canPin, type Hotbar } from "./hotbar.ts";
+import { canPin, hotbarInCatalog, type Hotbar } from "./hotbar.ts";
 
 export interface HotbarFootprint {
   readonly studsWide: number;
@@ -77,9 +77,10 @@ function slotItem(
 }
 
 export function hotbarView(
-  hotbar: Hotbar,
+  kept: Hotbar,
   catalog: ReadonlyArray<CatalogItemView>,
 ): ReadonlyArray<HotbarSlotView> {
+  const hotbar = hotbarInCatalog(kept, catalog);
   const items = hotbar.slots.map((slot) => slotItem(slot, catalog));
   const longest = Math.max(0, ...items.map((item) => (item?.sketch ? 0 : longestSide(item))));
   const pinsLeft = canPin(hotbar);
