@@ -129,6 +129,17 @@ async function cacheFirst(
     if (cacheName === DATA_CACHE) event.waitUntil(noteReads([request.url]));
     return kept;
   }
+  if (cacheName === DATA_CACHE) {
+    const pending = dataWrites.get(request.url);
+    if (pending !== undefined) {
+      await pending;
+      const landed = await keptFile(cacheName, request.url);
+      if (landed !== undefined) {
+        event.waitUntil(noteReads([request.url]));
+        return landed;
+      }
+    }
+  }
   const fetching = readable(request);
   if (cacheName !== DATA_CACHE) {
     const response = await fetching;
@@ -192,9 +203,10 @@ async function keepSeen(urls: readonly string[]): Promise<void> {
   const cache = await caches.open(DATA_CACHE);
   await Promise.all(
     data.map(async (url) => {
-      if (dataWrites.has(url)) return;
+      await dataWrites.get(url);
       if ((await cache.match(url)) !== undefined) return;
-      if (dataWrites.has(url)) return;
+      await dataWrites.get(url);
+      if ((await cache.match(url)) !== undefined) return;
       const sameOrigin = new URL(url).origin === origin;
       const write = (async () => {
         const response = sameOrigin ? await fetch(url) : await keptRead(url);
