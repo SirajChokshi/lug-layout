@@ -72,8 +72,9 @@ function standing(row: CatalogRow): number {
   switch (row.kind) {
     case "item":
     case "assembly":
-    case "part":
       return PLACEABLE_NOW;
+    case "part":
+      return row.hit.part.unplaceable === true ? NO_MODEL : PLACEABLE_NOW;
     case "set":
       return row.set.models.length > 0 ? DOWNLOADED_ON_PICK : NO_MODEL;
     case "unplaceable":
@@ -83,6 +84,10 @@ function standing(row: CatalogRow): number {
       throw new Error(`unhandled catalog row ${String(unhandled)}`);
     }
   }
+}
+
+function notPlaceable(row: CatalogRow): number {
+  return standing(row) === NO_MODEL ? 1 : 0;
 }
 
 export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
@@ -121,6 +126,7 @@ export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
   const position = new Map(rows.map((row, at) => [row, at]));
   return rows.toSorted(
     (a, b) =>
+      notPlaceable(a) - notPlaceable(b) ||
       qualityRank(b.quality) - qualityRank(a.quality) ||
       standing(a) - standing(b) ||
       SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] ||
