@@ -23300,6 +23300,80 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   expect({ ...state(), redo: editor.snapshot().history.redo }).toEqual({ ...removed, redo: null });
 }, 120_000);
 
+it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const board = { widthMm: 1280, depthMm: 640, heightMm: 750, color: "#c8a165", owned: 2 };
+  const add = (name: string) => {
+    const added = plans.addTableType({ ...board, name });
+    if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+    return added.value;
+  };
+  const club = add("Club board");
+  const twin = add("Club board");
+  const square = add("Square board");
+  plans.updateTableType(square, { depthMm: 1280 });
+  let cursor = 0;
+  const move = () => {
+    cursor += 800;
+    backend.aim(cursor, cursor);
+    editor.pointerMove(0, 0);
+  };
+  const armed = () => editor.snapshot().armedTable;
+
+  editor.armTableType(club);
+  move();
+  const first = armed();
+  const movesKept: boolean[] = [];
+  for (let step = 0; step < 3; step++) {
+    move();
+    movesKept.push(armed() === first);
+  }
+
+  const edits: ReadonlyArray<readonly [string, () => void]> = [
+    ["turn", () => editor.rotate(0)],
+    ["rename", () => plans.updateTableType(club, { name: "Hall board" })],
+    ["widen", () => plans.updateTableType(club, { widthMm: 1600 })],
+    ["deepen", () => plans.updateTableType(club, { depthMm: 800 })],
+    ["unshown", () => plans.updateTableType(club, { color: "#3d6b9e", heightMm: 800, owned: 5 })],
+    ["turn back", () => editor.rotate(0)],
+    [
+      "same-looking type",
+      () => {
+        plans.updateTableType(twin, { name: "Hall board", widthMm: 1600, depthMm: 800 });
+        editor.armTableType(twin);
+      },
+    ],
+    ["square", () => editor.armTableType(square)],
+    ["turn square", () => editor.rotate(0)],
+  ];
+  const afterEdits = edits.map(([edit, apply]) => {
+    const before = armed();
+    apply();
+    move();
+    const after = armed();
+    move();
+    const nextMoveKept = armed() === after;
+    const view = after && [after.typeId, after.turn, after.name, after.widthMm, after.depthMm];
+    return [edit, after === before ? "kept" : "renewed", nextMoveKept ? "kept" : "renewed", view];
+  });
+  editor.armTableType(null);
+
+  expect(movesKept).toEqual([true, true, true]);
+  expect(afterEdits).toEqual([
+    ["turn", "renewed", "kept", [club, 1, "Club board", 640, 1280]],
+    ["rename", "renewed", "kept", [club, 1, "Hall board", 640, 1280]],
+    ["widen", "renewed", "kept", [club, 1, "Hall board", 640, 1600]],
+    ["deepen", "renewed", "kept", [club, 1, "Hall board", 800, 1600]],
+    ["unshown", "kept", "kept", [club, 1, "Hall board", 800, 1600]],
+    ["turn back", "renewed", "kept", [club, 0, "Hall board", 1600, 800]],
+    ["same-looking type", "renewed", "kept", [twin, 0, "Hall board", 1600, 800]],
+    ["square", "renewed", "kept", [square, 0, "Square board", 1280, 1280]],
+    ["turn square", "renewed", "kept", [square, 1, "Square board", 1280, 1280]],
+  ]);
+  expect(armed()).toBeNull();
+}, 120_000);
+
 it("places library tables a quarter turn at a time with their corner on the 8-stud grid, numbered and counted against those owned, checks a user's model across their seam, and resizes and removes them with their type, each one undo step", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
