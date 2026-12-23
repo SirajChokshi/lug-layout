@@ -466,6 +466,7 @@ export class TrackWorld implements ITrackWorld {
     const before = this.visibility;
     this.visibility = visibility;
     if (!track) return NOTHING_REBUILT;
+    this.showTrackLabelLayers(track);
     for (let piece = 0; piece < track.pieceCount; piece++) {
       const layer = track.pieceLayer(piece);
       if (before.isHidden(layer) !== visibility.isHidden(layer)) {
@@ -473,6 +474,16 @@ export class TrackWorld implements ITrackWorld {
       }
     }
     return NOTHING_REBUILT;
+  }
+
+  private showTrackLabelLayers(track: TrackDrawing): void {
+    let held = 0;
+    for (const [, end] of this.heldRanges.values()) held = Math.max(held, end);
+    const hiddenHeld = new Uint8Array(held);
+    for (const [model, [first, end]] of this.heldRanges) {
+      if (this.visibility.isHidden(model.handle.layer)) hiddenHeld.fill(1, first, end);
+    }
+    track.showLabelLayers(this.visibility, hiddenHeld);
   }
 
   private redraw(track: TrackDrawing, keys: ReadonlyArray<number>): RebuildReport {
@@ -560,6 +571,7 @@ export class TrackWorld implements ITrackWorld {
       });
     }
     drawing.syncHeld(held, carriers);
+    this.showTrackLabelLayers(drawing);
     return true;
   }
 
@@ -988,7 +1000,10 @@ export class TrackWorld implements ITrackWorld {
     this.modelBands.clear();
     for (const key of this.track?.chunkKeys() ?? []) this.backend.deleteChunk(key);
     this.track = track;
-    if (track) this.joinWorldNetwork(track);
+    if (track) {
+      this.joinWorldNetwork(track);
+      this.showTrackLabelLayers(track);
+    }
     this.syncLaidTrack();
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
     for (const key of track?.chunkKeys() ?? []) {

@@ -3400,7 +3400,7 @@ function footprintMeetsBox(vehicle: VehicleFootprint, box: WorldBox): boolean {
 function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boolean {
   if (next.mode !== previous.mode || next.selection !== previous.selection) return true;
   if (next.unloaded !== previous.unloaded) return true;
-  if (next.mode === "track" && next.track !== previous.track) return true;
+  if (next.track !== previous.track) return true;
   return (
     next.mode === "place" &&
     (!sameHover(next.hover, previous.hover) ||
@@ -4367,6 +4367,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverStale = true;
     this.showLayers();
     this.dropGoneFilterLayer();
+    this.update({ labels: this.labelsOf(this.state) });
   }
 
   private showLayers(): void {
@@ -4552,7 +4553,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { selection } = state;
     const track = this.trackWorld.drawing();
     const drawn = state.mode === "track" ? track : null;
-    const heights = drawn ? drawn.heightLabels() : NO_LABELS;
+    const heights = drawn ? drawn.heightLabels() : (track?.raisedRunLabels() ?? NO_LABELS);
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     const { unloaded } = state;
@@ -12291,7 +12292,9 @@ export class Editor implements IEditor, IEditedWorld {
           ];
         }
         case "legend":
-          return [];
+          return [
+            { kind: "legend", title: note.title, x: note.x, z: note.z, entries: note.entries },
+          ];
         default: {
           const unhandled: never = note;
           throw new Error(`unhandled note ${String(unhandled)}`);
