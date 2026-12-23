@@ -19,6 +19,7 @@ export interface VehicleCouplers {
 export interface ConsistVehicle {
   readonly model: string;
   readonly vehicle: number;
+  readonly part?: PartVehicle;
   readonly reversed: boolean;
   readonly spec: VehicleSpec;
   readonly couplers: VehicleCouplers;
@@ -306,11 +307,14 @@ export function standingVehicle(
   const min = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
   const max = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
   for (let i = 0; i < model.instanceCount; i++) {
+    const b = i * BOX_FLOATS;
+    if (!(instanceBoxes[b + 3] >= instanceBoxes[b])) continue;
     for (let axis = 0; axis < 3; axis++) {
-      min[axis] = Math.min(min[axis] ?? 0, instanceBoxes[i * BOX_FLOATS + axis] ?? 0);
-      max[axis] = Math.max(max[axis] ?? 0, instanceBoxes[i * BOX_FLOATS + 3 + axis] ?? 0);
+      min[axis] = Math.min(min[axis] ?? 0, instanceBoxes[b + axis] ?? 0);
+      max[axis] = Math.max(max[axis] ?? 0, instanceBoxes[b + 3 + axis] ?? 0);
     }
   }
+  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return null;
   const [minX = 0, minY = 0, minZ = 0] = min;
   const [maxX = 0, , maxZ = 0] = max;
   const alongX = maxX - minX >= maxZ - minZ;
@@ -384,6 +388,7 @@ export function consistVehicles(
     return {
       model: name,
       vehicle: index,
+      part: vehicle,
       reversed,
       spec: vehicleSpec(vehicle, reversed),
       couplers: couplersOf(orientation),

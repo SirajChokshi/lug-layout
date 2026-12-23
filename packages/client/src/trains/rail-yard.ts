@@ -385,7 +385,7 @@ export function vehicleBoxes(
   const boxes = new Float64Array(vehicles.length * BOX_FLOATS);
   const source = model.gear.instanceBoxes;
   vehicles.forEach((consistVehicle, v) => {
-    const vehicle = model.model.vehicles[consistVehicle.vehicle];
+    const vehicle = consistVehicle.part ?? model.model.vehicles[consistVehicle.vehicle];
     const o = v * BOX_FLOATS;
     boxes.fill(Number.POSITIVE_INFINITY, o, o + 3);
     boxes.fill(Number.NEGATIVE_INFINITY, o + 3, o + BOX_FLOATS);
@@ -1217,7 +1217,12 @@ export class RailYard implements IRailYard {
           tops.push(model.vehicleTops[vehicle.vehicle] ?? Number.NEGATIVE_INFINITY);
         }
         boxes.push(vehicleBoxes(model, own));
-        const remainder = standingRemainder(model.model, own, gear, model.gear.instanceBoxes);
+        const remainder = standingRemainder(
+          model.model,
+          own,
+          own.flatMap((vehicle) => (vehicle.part ? [vehicle.part] : [])),
+          model.gear.instanceBoxes,
+        );
         if (remainder) remainders.push({ ...remainder, vehicle: first + remainder.vehicle });
       }
       const geometry = new Float64Array(vehicles.length * GEOMETRY_FIELDS);

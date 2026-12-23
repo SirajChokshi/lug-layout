@@ -7,7 +7,7 @@ import type { CapturedView, IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { PlayModel } from "./play-models.ts";
-import { consistVehicles, type ConsistVehicle } from "../sim/consist.ts";
+import { consistVehicles, standingVehicle, type ConsistVehicle } from "../sim/consist.ts";
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
@@ -366,13 +366,19 @@ export class TrainPlay implements ITrainPlay {
       const heights: number[] = [];
       for (const { model, reversed } of train.members) {
         const gear = this.runningGear.effectiveVehicles(model.name);
-        const memberVehicles = consistVehicles(
-          model.model,
-          model.name,
-          reversed,
-          rails.railPart,
-          gear,
-        );
+        const standing =
+          gear.length === 0
+            ? standingVehicle(
+                model.model,
+                model.name,
+                reversed,
+                rails.railPart,
+                model.gear.instanceBoxes,
+              )
+            : null;
+        const memberVehicles = standing
+          ? [standing]
+          : consistVehicles(model.model, model.name, reversed, rails.railPart, gear);
         const boxes = vehicleBoxes(model, memberVehicles);
         memberVehicles.forEach((vehicle, v) => {
           vehicles.push(vehicle);

@@ -1345,7 +1345,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(
       file,
       placedModel(first),
-      first,
+      { ...first, vehicleIssue: first.bake.vehicleIssue },
       await adoption.until(naming),
       adoption,
     );
