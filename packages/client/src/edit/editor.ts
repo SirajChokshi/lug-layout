@@ -2127,6 +2127,7 @@ interface KeptRoadSnap {
 }
 
 const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
+const NO_RAMP_PREVIEW: ReadonlyMap<number, ChunkInstances> = new Map();
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -11110,14 +11111,15 @@ export class Editor implements IEditor, IEditedWorld {
     const crossings = this.playView ? NO_CROSSINGS : this.trackWorld.crossings();
     if (this.rampPreview === crossings) return;
     this.rampPreview = crossings;
-    const preview = crossingRampPreview(
-      crossings.flatMap((suggested) => suggested.ramps),
-      {
-        parts: this.catalog.parts(),
-        colors: this.catalog.colors(),
-        rampPart: (part) => this.trackWorld.crossingRampPart(part),
-      },
-    );
+    const ramps = crossings.flatMap((suggested) => suggested.ramps);
+    const preview =
+      ramps.length === 0
+        ? NO_RAMP_PREVIEW
+        : crossingRampPreview(ramps, {
+            parts: this.catalog.parts(),
+            colors: this.catalog.colors(),
+            rampPart: (part) => this.trackWorld.crossingRampPart(part),
+          });
     for (const key of this.rampPreviewChunks) {
       if (!preview.has(key)) this.backend.deleteChunk(key);
     }
