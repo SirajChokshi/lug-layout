@@ -185,8 +185,14 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
   if (placement) {
     const hover = { refusal: group.refusal, placement };
     const placed = placementTone(hover);
-    if (placed === "pending")
-      return { tone: placed, mode: placement.mode, lines: [line("pending", FINDING_A_FIT)] };
+    if (placed === "pending") {
+      const pinLines = bridgeLines(placement.bridges.filter((bridge) => bridge.waiting));
+      return {
+        tone: placed,
+        mode: placement.mode,
+        lines: [...pinLines, line("pending", FINDING_A_FIT)],
+      };
+    }
     const lines = placementLines(hover, placement);
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
