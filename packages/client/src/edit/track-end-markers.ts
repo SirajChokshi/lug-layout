@@ -1,7 +1,21 @@
 import { ZETA16_ORDER } from "@brr/math";
-import type { TrackEndKind, TrackEndMarker } from "@brr/render";
+import type { TrackEndKind, TrackEndMarker, TrackJoinMarker } from "@brr/render";
+import type { LayerTable } from "@brr/domain";
 import type { TrackDrawing, TrackEndView } from "./track-drawing.ts";
 import { sameNumbers } from "./track-obstacles.ts";
+
+type LayerVisibility = Pick<LayerTable, "isHidden">;
+
+function onShownLayer(
+  track: TrackDrawing,
+  placements: readonly [number, number],
+  visibility: LayerVisibility,
+): boolean {
+  return (
+    !visibility.isHidden(track.placementLayer(placements[0])) ||
+    !visibility.isHidden(track.placementLayer(placements[1]))
+  );
+}
 
 const TRACK_HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const KIND_SLOTS: Readonly<Record<TrackEndKind, number>> = {
@@ -45,6 +59,9 @@ function kindOf(
 export class TrackEndMarkers {
   private drawing: TrackDrawing | null = null;
   private version = -1;
+  private joins: ReadonlyArray<TrackJoinMarker> = [];
+  private allJoins: TrackJoinMarker[] = [];
+  private visibility: LayerVisibility | null = null;
   private byKind: Array<TrackEndMarker | null> = [];
   private shown = noEndsShown();
   private spare = noEndsShown();
@@ -62,6 +79,22 @@ export class TrackEndMarkers {
     if (track !== this.drawing || track.version !== this.version) {
       this.drawing = track;
       this.version = track.version;
+      const joins = track.trackJoins();
+      const all: TrackJoinMarker[] = [];
+      for (let j = 0; j < joins.length; j++) {
+        const join = joins[j];
+        if (!join) continue;
+        all.push({
+          xLdu: join.xLdu,
+          yLdu: track.bandBottomLdu(join.yPlates),
+          zLdu: join.zLdu,
+          headingRadians: join.headingRadians,
+          widthLdu: join.widthLdu,
+        });
+      }
+      this.allJoins = all;
+      this.joins = all;
+      this.showJoinsOn(track);
       this.byKind = Array.from(
         { length: track.openEnds().length * KINDS_PER_END },
         (): TrackEndMarker | null => null,
@@ -75,6 +108,54 @@ export class TrackEndMarkers {
       this.fill(next, track, targets, misses, joinables);
     }
     return next.markers;
+  }
+
+  shownJoins(): ReadonlyArray<TrackJoinMarker> {
+    return this.joins;
+  }
+
+  shownEnds(): ReadonlyArray<TrackEndMarker> {
+    return this.shown.markers;
+  }
+
+  setLayers(visibility: LayerVisibility): void {
+    this.visibility = visibility;
+  }
+
+  layersChanged(track: TrackDrawing, visibility: LayerVisibility): boolean {
+    this.visibility = visibility;
+    if (track !== this.drawing || track.version !== this.version) return false;
+    this.showJoinsOn(track);
+    return true;
+  }
+
+  private showJoinsOn(track: TrackDrawing): void {
+    const visibility = this.visibility;
+    if (visibility === null) return;
+    const joins = track.trackJoins();
+    const all = this.allJoins;
+    const current = this.joins;
+    let same = true;
+    let kept = 0;
+    for (let j = 0; j < all.length; j++) {
+      const join = joins[j];
+      if (!join || !onShownLayer(track, join.placements, visibility)) continue;
+      if (current[kept] !== all[j]) same = false;
+      kept++;
+    }
+    if (same && kept === current.length) return;
+    if (kept === all.length) {
+      this.joins = all;
+      return;
+    }
+    const shown: TrackJoinMarker[] = [];
+    for (let j = 0; j < all.length; j++) {
+      const join = joins[j];
+      const marker = all[j];
+      if (!join || !marker || !onShownLayer(track, join.placements, visibility)) continue;
+      shown.push(marker);
+    }
+    this.joins = shown;
   }
 
   private holds(

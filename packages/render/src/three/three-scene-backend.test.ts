@@ -14,6 +14,7 @@ import {
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
+  type MeshBasicNodeMaterial,
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
@@ -48,6 +49,8 @@ import type {
   EdgeMarker,
   FarModelPlacement,
   FrameStats,
+  GhostSideMarks,
+  GhostStreetSide,
   GhostVerdict,
   GuideSegment,
   LookSettings,
@@ -249,6 +252,29 @@ function tieredBackend(): { backend: ThreeSceneBackend; listener: RecordingListe
   backend.setFarStuds([]);
   return { backend, listener };
 }
+
+it("asks for no part meshes while the 2D plan is shown, and asks for them once the 3D view is shown again", () => {
+  const { backend, listener } = tieredBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend["renderer"] = {} as unknown as WebGPURenderer;
+  viewDownOn(backend, 0);
+  backend.forceTier("near");
+  backend.setChunk(1, MIXED);
+  const in3D = listener.take();
+  showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const enteredPlan = listener.take();
+  backend.setChunk(2, GROWN);
+  const placedInPlan = listener.take();
+  viewDownOn(backend, 0);
+  const backIn3D = listener.take();
+
+  expect({ in3D, enteredPlan, placedInPlan, backIn3D }).toEqual({
+    in3D: [hold(MIXED_NEAR)],
+    enteredPlan: [release(MIXED_NEAR)],
+    placedInPlan: [],
+    backIn3D: [hold(MIXED_NEAR), hold({ detailed: [0, 1, 4], far: [] })],
+  });
+});
 
 it("has each chunk hold the part meshes its tier draws, claiming the new lists before releasing the old", () => {
   const { backend, listener } = tieredBackend();
@@ -933,6 +959,57 @@ it("leaves a placed ghost where it is, asking for no frame, when placed at the s
   expect(ghost?.position.x).toBe(80);
 });
 
+function streetMarks(streets: ReadonlyArray<GhostStreetSide>): GhostSideMarks {
+  return {
+    count: 0,
+    x: new Float64Array(0),
+    z: new Float64Array(0),
+    outwardX: new Int8Array(0),
+    outwardZ: new Int8Array(0),
+    kind: new Uint8Array(0),
+    streets,
+  };
+}
+
+function isStreetArrow(child: Object3D): child is Mesh {
+  return child instanceof Mesh && !(child instanceof InstancedMesh);
+}
+
+function farthestPoint(mesh: Mesh, outwardX: number, outwardZ: number): ReadonlyArray<number> {
+  const positions = mesh.geometry.getAttribute("position");
+  const point = new Vector3();
+  let best: Vector3 | null = null;
+  for (let k = 0; k < positions.count; k++) {
+    point.fromBufferAttribute(positions, k).applyMatrix4(mesh.matrixWorld);
+    const reach = point.x * outwardX + point.z * outwardZ;
+    if (best === null || reach > best.x * outwardX + best.z * outwardZ) best = point.clone();
+  }
+  return best ? [best.x, best.y, best.z].map((value) => Math.round(value)) : [];
+}
+
+it("draws a held model's street side as a flat arrow on the ghost, pointing out of that side at the walkway's height wherever the ghost is placed and turned, and drops it with a ghost that has none", () => {
+  const { backend } = tieredBackend();
+  const street = { x: 320, yLdu: 8, z: 0, outwardX: 1, outwardZ: 0, halfLength: 300 };
+  backend.setGhost(chunkOf(0), null, null, streetMarks([street]));
+  backend.placeGhost(40, 8, 60, 1);
+  const ghost: Object3D | undefined = backend["ghost"];
+  const arrow = ghost?.children.find(isStreetArrow);
+  const [tipX, tipY, tipZ] = arrow ? farthestPoint(arrow, 0, -1) : [];
+  const walkwayEdgeZ = 60 - street.x;
+  backend.setGhost(chunkOf(1), null, null, streetMarks([]));
+  const after: Object3D | undefined = backend["ghost"];
+
+  expect({
+    tipOnCentreLine: [tipX, tipY],
+    tipBeyondWalkway: (tipZ ?? 0) < walkwayEdgeZ,
+    arrowsAfter: after?.children.filter(isStreetArrow).length,
+  }).toEqual({
+    tipOnCentreLine: [40, 17],
+    tipBeyondWalkway: true,
+    arrowsAfter: 0,
+  });
+});
+
 const CHUNK = 640;
 const OPAQUE = 255;
 const TRANSLUCENT = 128;
@@ -1593,6 +1670,99 @@ function room(minX: number): PlanOverlay {
     active: true,
   };
 }
+
+function planMeshes(backend: ThreeSceneBackend): Mesh[] {
+  const group: Object3D = backend["planOverlayGroup"];
+  const meshes: Mesh[] = [];
+  group.traverse((child) => {
+    if (child instanceof Mesh) meshes.push(child);
+  });
+  return meshes;
+}
+
+function rowOfTables(count: number, colors: number): PlanOverlay {
+  const tables = Array.from({ length: count }, (_, at) => ({
+    ...worldBox(at * 640 + (at % 2) * 7, (at % 3) * 11, 640),
+    srgb: [0xb58b5a, 0x6a8f4e, 0x8a4b6b][at % colors] ?? null,
+  }));
+  return { ...room(0), floors: [], tables };
+}
+
+it("draws a plan's tables in one body, one shadow, one rim and one top per table colour, however many tables it has", () => {
+  const backend = edgeBackend();
+  backend.setPlanOverlays([{ ...room(0), floors: [], tables: [] }]);
+  const without = planMeshes(backend).length;
+  const counts = [
+    rowOfTables(1, 1),
+    rowOfTables(40, 1),
+    rowOfTables(40, 2),
+    rowOfTables(17, 3),
+  ].map((overlay) => {
+    backend.setPlanOverlays([overlay]);
+    return planMeshes(backend).length - without;
+  });
+  expect(counts).toEqual([4, 4, 5, 6]);
+});
+
+it("shades the stage only beside a plan table, never under the table or a table next to it", () => {
+  const backend = edgeBackend();
+  const overlay = rowOfTables(9, 2);
+  backend.setPlanOverlays([overlay]);
+  const shadow = planMeshes(backend).find((mesh) => {
+    const material = mesh.material;
+    return !Array.isArray(material) && material.depthTest && !material.depthWrite;
+  });
+  const shadowMaterial = shadow && !Array.isArray(shadow.material) ? shadow.material : null;
+  const position = shadow?.geometry.getAttribute("position");
+  const inside: string[] = [];
+  const index = shadow?.geometry.getIndex();
+  const corners = index ? index.count : (position?.count ?? 0);
+  if (position && shadow) {
+    for (let c = 0; c < corners; c += 3) {
+      const at = (k: number) => (index ? index.getX(c + k) : c + k);
+      const xs = [0, 1, 2].map((k) => position.getX(at(k)) + overlay.room.minX);
+      const zs = [0, 1, 2].map((k) => position.getZ(at(k)) + overlay.room.minZ);
+      const mx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const mz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      for (const table of overlay.tables)
+        if (mx > table.minX && mx < table.maxX && mz > table.minZ && mz < table.maxZ)
+          inside.push(`${mx},${mz}`);
+    }
+  }
+  expect({
+    shaded: corners > 0,
+    depthTest: shadowMaterial?.depthTest ?? null,
+    depthWrite: shadowMaterial?.depthWrite ?? null,
+    transparent: shadowMaterial?.transparent ?? null,
+    followsGround: (shadowMaterial as MeshBasicNodeMaterial | null)?.colorNode != null,
+    inside,
+  }).toEqual({
+    shaded: true,
+    depthTest: true,
+    depthWrite: false,
+    transparent: false,
+    followsGround: true,
+    inside: [],
+  });
+});
+
+it("leaves out the outline along an edge two plan tables share", () => {
+  const backend = edgeBackend();
+  const shared = (gap: number) => {
+    const left = { ...worldBox(0, 0, 640), srgb: null };
+    const right = { ...worldBox(640 + gap, 0, 640), srgb: null };
+    backend.setPlanOverlays([{ ...room(0), floors: [], tables: [left, right] }]);
+    let segments = 0;
+    const group: Object3D = backend["planOverlayGroup"];
+    group.traverse((child) => {
+      if (child.type === "LineSegments" && child.renderOrder > 0) {
+        segments += (child as LineSegments).geometry.getAttribute("position").count / 2;
+      }
+    });
+    return segments;
+  };
+  expect([shared(0), shared(40)]).toEqual([6, 8]);
+});
 
 const FAR_MODEL: FarModelPlacement = {
   modelIndex: 0,

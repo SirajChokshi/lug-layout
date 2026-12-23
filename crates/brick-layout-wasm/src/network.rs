@@ -25,7 +25,7 @@ const AMONG_OWNER: u32 = 0;
 
 pub struct Network {
     pub(crate) index: TrackNetwork,
-    held: Option<HeldTrack>,
+    pub(crate) held: Option<HeldTrack>,
     held_ends: Vec<HeldEnd>,
     owned: std::collections::HashMap<u32, HeldTrack>,
     generation: u32,
