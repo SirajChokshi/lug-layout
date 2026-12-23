@@ -18,7 +18,10 @@ import { AimedBackend, NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { Editor } from "../edit/editor.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { layoutEngine, layoutKernelOf } from "./layout-module.test-support.ts";
 
@@ -174,7 +177,7 @@ export async function settle(wires: Wire[]): Promise<void> {
   for (const one of wires) one.pump();
 }
 
-export async function editorOn(wires: Wire[]) {
+export async function editorOn(wires: Wire[], libraryRecords = false) {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const backend = new AimedBackend();
   const container = new Container();
@@ -195,9 +198,14 @@ export async function editorOn(wires: Wire[]) {
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const loader = container.get(PART_BUNDLE_LOADER);
   container
     .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
+    .toConstantValue(
+      libraryRecords
+        ? new InThreadModelImporter(loader, servedConnectors(loader))
+        : new InThreadModelImporter(loader),
+    );
   const editor = container.get(EDITOR);
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const canvas = {

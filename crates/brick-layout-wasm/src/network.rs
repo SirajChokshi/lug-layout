@@ -665,6 +665,10 @@ mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         })
     }
 

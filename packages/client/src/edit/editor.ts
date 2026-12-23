@@ -4196,6 +4196,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pendingChecks = new Map<string, PendingCheck>();
   private readonly offeredItems = new Map<string, OfferedItem>();
   private nextSearchId = 1;
+  private pinProbeFirst = 0;
+  private pinProbeCount = 0;
   private readonly stagedSearchIds: number[] = [];
   private readonly trialSearchIds: number[] = [];
   private readonly facts: PlanFacts;
@@ -6530,6 +6532,7 @@ export class Editor implements IEditor, IEditedWorld {
     const offered = started.filter((start) => start.offered).length;
     if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItemNow(null);
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
+    if (chosen !== null) await this.whenLayoutAnswers(() => undefined);
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
       this.offerRetry(files.filter((_, at) => retriesImport(results[at] ?? null)));
@@ -11055,6 +11058,15 @@ export class Editor implements IEditor, IEditedWorld {
       : NO_PIN_OFFERS;
   }
 
+  private pinProbes(count: number): number {
+    if (count > this.pinProbeCount) {
+      this.pinProbeFirst = this.nextSearchId;
+      this.nextSearchId += count;
+      this.pinProbeCount = count;
+    }
+    return this.pinProbeFirst;
+  }
+
   private gatedPins(
     placeable: Placeable,
     members: ReadonlyArray<PinHolder>,
@@ -11065,8 +11077,7 @@ export class Editor implements IEditor, IEditedWorld {
     const waitingTally: PinPartnerCount = { holes: 0, partners: new Map() };
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
-    const held = this.nextSearchId;
-    this.nextSearchId += members.length;
+    const held = this.pinProbes(members.length);
     members.forEach((member, index) =>
       this.search.add(held + index, this.connectedOf(member.placeable), member.pose, true),
     );
@@ -11161,6 +11172,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pinOffersMemo.clear();
     this.pinOfferMemo.offers = null;
     this.groupPinMemo = null;
+    this.query.bridgesSettled();
     this.replayOrRehover();
   }
 

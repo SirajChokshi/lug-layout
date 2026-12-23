@@ -271,12 +271,14 @@ export class EditorPath {
         throw new Error(`${item} didn't load within ${LOAD_TIMEOUT_MS} ms`);
       await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
     }
+    await this.answered();
     for (
       let press = 0;
       press < QUARTER_TURNS && this.editor.snapshot().ghostRot !== turns;
       press++
     ) {
       this.editor.rotate(NO_TIME);
+      await this.answered();
     }
   }
 

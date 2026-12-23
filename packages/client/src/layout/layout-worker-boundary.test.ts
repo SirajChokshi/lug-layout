@@ -1,7 +1,11 @@
 import { type LayoutRequest } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
 import type { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
+import { chosen } from "../edit/editor-choice.test-support.ts";
+import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
+import type { IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
 import {
@@ -425,3 +429,150 @@ it("moves hover traffic across the worker boundary as transferred buffers", asyn
     state: container.get(LAYOUT_LINK)["current"].state,
   }).toEqual({ batches: true, transferred: true, recycled: true, state: "loaded" });
 }, 120_000);
+
+const MILS_FIXTURES = new URL("../../../test-fixtures/mils/", import.meta.url);
+const PINNED_MODULE = "mils-module-528882929.mpd";
+const HOLED_PARTNER = "mils-partner-528882929.mpd";
+const PARTNER_FLUSH_Z = -640;
+const SEAM_MATE = { x: STUD_LDU, z: PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
+const SEAM_MATE_JOINTS = 2;
+const MILS_STRAIGHT = "my-mils-straight.ldr";
+const UNPINNED_STRAIGHT = "my-mils-unpinned.ldr";
+const MILS_DECK_PLATE = "ldraw:91405";
+const PIN_LINE = /2780\.dat\s*$/u;
+const MODULE_LDU = 32 * STUD_LDU;
+const PIN_HOLES = 6;
+const SETTLE_ROUNDS = 400;
+
+async function pumped<T>(wires: Wire[], pending: Promise<T>): Promise<T> {
+  const done = { value: false };
+  const finish = () => {
+    done.value = true;
+  };
+  void pending.then(finish, finish);
+  while (!done.value) await settle(wires);
+  return pending;
+}
+
+async function importedOn(
+  wires: Wire[],
+  editor: IEditor,
+  name: string,
+  bytes: Uint8Array,
+): Promise<string> {
+  expect(await pumped(wires, editor.importModelFile({ name, bytes }))).toBe(true);
+  for (let k = 0; k < SETTLE_ROUNDS && editor.snapshot().studChecks > 0; k++) await settle(wires);
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${name} didn't import`);
+  return item;
+}
+
+function milsFixture(name: string): Promise<Uint8Array> {
+  return readFile(new URL(name, MILS_FIXTURES)).then((bytes) => new Uint8Array(bytes));
+}
+
+async function settledHover(wires: Wire[], editor: IEditor) {
+  for (let k = 0; k < SETTLE_ROUNDS; k++) {
+    await settle(wires);
+    const placement = editor.snapshot().hover?.placement;
+    if (placement?.settled && !placement.bridges.some((bridge) => bridge.waiting)) return placement;
+  }
+  return editor.snapshot().hover?.placement;
+}
+
+async function heldInAssistBeside(
+  wires: Wire[],
+  opened: Awaited<ReturnType<typeof editorOn>>,
+  placed: string,
+  held: string,
+  x: number,
+  z: number,
+) {
+  const { editor, backend } = opened;
+  await pumped(wires, chosen(editor, placed));
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(wires, editor);
+  editor.click(0, 0, 0);
+  for (let k = 0; k < SETTLE_ROUNDS && editor.snapshot().placements === 0; k++) {
+    await settle(wires);
+  }
+  editor.setPlacementMode("assist");
+  await pumped(wires, chosen(editor, held));
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  const placement = await settledHover(wires, editor);
+  return { placed: editor.snapshot().placements, placement };
+}
+
+it("snaps a held generated MILS partner onto its pinned module's seam mate through the layout worker, as the search on the main thread does", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const pinned = await importedOn(
+    wires,
+    opened.editor,
+    PINNED_MODULE,
+    await milsFixture(PINNED_MODULE),
+  );
+  const partner = await importedOn(
+    wires,
+    opened.editor,
+    HOLED_PARTNER,
+    await milsFixture(HOLED_PARTNER),
+  );
+  const { placed, placement } = await heldInAssistBeside(
+    wires,
+    opened,
+    pinned,
+    partner,
+    3 * STUD_LDU,
+    PARTNER_FLUSH_Z,
+  );
+
+  expect({
+    placed,
+    pose: placement?.pose,
+    accepted: placement?.accepted,
+    joints: placement?.joints,
+  }).toEqual({ placed: 1, pose: SEAM_MATE, accepted: true, joints: SEAM_MATE_JOINTS });
+}, 240_000);
+
+it("snaps a held MILS straight without its pins flush beside a placed copy through the layout worker, and once the pins load offers the ones its click adds", async () => {
+  const wires: Wire[] = [];
+  const opened = await editorOn(wires, true);
+  const straight = new TextDecoder().decode(await milsFixture(MILS_STRAIGHT));
+  const unpinned = straight
+    .split("\n")
+    .filter((line) => !PIN_LINE.test(line))
+    .join("\n");
+  const item = await importedOn(
+    wires,
+    opened.editor,
+    declareOutsideParts(UNPINNED_STRAIGHT, [MILS_DECK_PLATE]),
+    new TextEncoder().encode(unpinned),
+  );
+  const { placed, placement } = await heldInAssistBeside(
+    wires,
+    opened,
+    item,
+    item,
+    MODULE_LDU + 2 * STUD_LDU,
+    0,
+  );
+
+  expect({
+    placed,
+    pose: placement?.pose,
+    accepted: placement?.accepted,
+    bridges: placement?.bridges.map((bridge) => ({
+      pinned: bridge.pin !== null,
+      holes: bridge.holes,
+      waiting: bridge.waiting,
+    })),
+  }).toEqual({
+    placed: 1,
+    pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
+    accepted: true,
+    bridges: [{ pinned: true, holes: PIN_HOLES, waiting: false }],
+  });
+}, 240_000);
