@@ -564,6 +564,7 @@ export class TrackWorld implements ITrackWorld {
       }
       carriers.push({
         model,
+        layer: model.handle.layer,
         held: held.length - first,
         unverified: track.unverified,
         unidentified: track.unidentified,

@@ -33769,8 +33769,9 @@ it("gives every stud of a track drag's preview its own piece's mark, so the piec
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
-it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
-  const { editor, backend } = await startImportingEditor();
+it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, marks each join of the laid track on shown layers and none of the held straight's, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const layers = container.get(LAYER_SERVICE);
   const run = await importUserFile(
     editor,
     "my-9v-run.ldr",
@@ -33797,10 +33798,18 @@ it("marks every open end, a user's own track file's among them, while a straight
         .filter(({ kind }) => kind === "joinable")
         .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
       widths: [...new Set(backend.trackEnds.map(({ widthLdu }) => widthLdu))],
+      joins: joinsShown(),
     };
   };
+  const joinsShown = () =>
+    backend.trackJoins
+      .map(({ xLdu, zLdu, widthLdu }) => [xLdu, zLdu, widthLdu])
+      .toSorted((a, b) => Number(a[0]) - Number(b[0]));
 
   editor.chooseItem(straight);
+  backend.aim(ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  const heldOnTheEnd = joinsShown();
   const onTheFile = shown();
   backend.aim(ONE_STRAIGHT_LDU, 0);
   editor.pointerMove(0, 0);
@@ -33809,13 +33818,55 @@ it("marks every open end, a user's own track file's among them, while a straight
   await place(brick, BRICK_AHEAD_LDU, 0);
   editor.chooseItem(straight);
   const blocked = shown();
+  const created = layers.create("Upper", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  const upper = created.value;
+  layers.setActiveLayer(upper);
+  editor.chooseItem(straight);
+  backend.aim(-2 * ONE_STRAIGHT_LDU, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const onUpper = joinsShown();
+  layers.setVisible(BASE_LAYER_ID, false);
+  const baseHidden = joinsShown();
+  layers.setVisible(upper, false);
+  const allHidden = joinsShown();
+  layers.setVisible(BASE_LAYER_ID, true);
+  layers.setVisible(upper, true);
+  const shownAgain = joinsShown();
 
   const [width] = onTheFile.widths;
   expect(width).toBeGreaterThan(0);
-  expect({ onTheFile, afterLaying, blocked }).toEqual({
-    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]], widths: [width] },
-    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
-    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
+  const oneJoin = [[0, 0, width]];
+  const twoJoins = [...oneJoin, [ONE_STRAIGHT_LDU, 0, width]];
+  const upperJoin = [-ONE_STRAIGHT_LDU, 0, width];
+  const threeJoins = [upperJoin, ...twoJoins];
+  expect({ onUpper, baseHidden, allHidden, shownAgain }).toEqual({
+    onUpper: threeJoins,
+    baseHidden: [upperJoin],
+    allHidden: [],
+    shownAgain: threeJoins,
+  });
+  expect({ heldOnTheEnd, onTheFile, afterLaying, blocked }).toEqual({
+    heldOnTheEnd: oneJoin,
+    onTheFile: {
+      everyEnd: true,
+      joinable: [[ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: oneJoin,
+    },
+    afterLaying: {
+      everyEnd: true,
+      joinable: [[2 * ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: twoJoins,
+    },
+    blocked: {
+      everyEnd: true,
+      joinable: [[-ONE_STRAIGHT_LDU, 0]],
+      widths: [width],
+      joins: twoJoins,
+    },
   });
 }, 120_000);
 
