@@ -475,7 +475,6 @@ import {
   type RebuildReport,
   type StudTotals,
   type ViewUpdate,
-  type LayerVisibility,
 } from "./placed-chunks.ts";
 import { crossingRampPreview } from "./crossing-ramp-preview.ts";
 import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
@@ -2128,10 +2127,7 @@ interface KeptRoadSnap {
   readonly view: RoadSnapView;
 }
 
-interface RampPreview {
-  readonly crossings: ReadonlyArray<SuggestedCrossing>;
-  readonly layers: LayerVisibility;
-}
+const NO_CROSSINGS: ReadonlyArray<SuggestedCrossing> = [];
 
 interface MetRoads {
   readonly surface: RoadSurface;
@@ -3968,7 +3964,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
-  private rampPreview: RampPreview | null = null;
+  private rampPreview: ReadonlyArray<SuggestedCrossing> | null = null;
   private rampPreviewParts = 0;
   private readonly noteNeighbours: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
@@ -4286,8 +4282,6 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     this.placed.showLayers(table);
     this.trackWorld.showLayers(table);
-    this.rampPreview = null;
-    this.showMarkers();
   }
 
   private dropGoneFilterLayer(): void {
@@ -11112,29 +11106,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.showRampPreview();
   }
 
-  private rampShown(suggested: SuggestedCrossing, ramp: SeatedRamp): boolean {
-    const layers = this.layers.table();
-    if (this.trackWorld.rampLayers(suggested, ramp).some((layer) => layers.isHidden(layer)))
-      return false;
-    const { minX, minZ, maxX, maxZ } = ramp.rect;
-    return !suggested.crossing.roads.some((id) => {
-      const road = this.liveRoads.modelOf(id);
-      if (!road || !layers.isHidden(road.handle.layer)) return false;
-      const { box } = road;
-      return box.minX < maxX && minX < box.maxX && box.minZ < maxZ && minZ < box.maxZ;
-    });
-  }
-
   private showRampPreview(): void {
-    const crossings = this.playView ? [] : this.trackWorld.crossings();
-    const layers = this.layers.table();
-    const last = this.rampPreview;
-    if (last?.crossings === crossings && last.layers === layers) return;
-    this.rampPreview = { crossings, layers };
+    const crossings = this.playView ? NO_CROSSINGS : this.trackWorld.crossings();
+    if (this.rampPreview === crossings) return;
+    this.rampPreview = crossings;
     const preview = crossingRampPreview(
-      crossings.flatMap((suggested) =>
-        suggested.ramps.filter((ramp) => this.rampShown(suggested, ramp)),
-      ),
+      crossings.flatMap((suggested) => suggested.ramps),
       {
         parts: this.catalog.parts(),
         colors: this.catalog.colors(),
