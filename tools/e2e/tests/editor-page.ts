@@ -252,6 +252,7 @@ interface EditState {
     readonly trackEnds: ReadonlyArray<TrackEnd>;
     readonly bakes: ReadonlyArray<ModelBake>;
     readonly studChecks: number;
+    readonly rampPreviewParts: number;
     readonly crossings: ReadonlyArray<LevelCrossing>;
   };
   readonly routes: ReadonlyArray<TrackRoute>;
@@ -351,6 +352,14 @@ export async function openWorldSection(page: Page): Promise<Locator> {
 export async function chooseShellMode(page: Page, mode: ShellMode): Promise<void> {
   await page.locator(`.mode-switch [data-action="${mode}-mode"]`).click();
   await expect(page.locator(".editor")).toHaveAttribute("data-shell-mode", mode);
+}
+
+export async function openMinimap(page: Page): Promise<void> {
+  const minimap = page.locator(".minimap");
+  if ((await minimap.getAttribute("open")) === null) {
+    await minimap.locator(":scope > summary").click();
+  }
+  await expect(minimap).toHaveAttribute("open", "");
 }
 
 export type DrawerToggle = "toggle-library" | "toggle-side-drawer";
@@ -1425,6 +1434,10 @@ export class EditorPage {
 
   async crossings(): Promise<ReadonlyArray<LevelCrossing>> {
     return (await this.editState()).world.crossings;
+  }
+
+  async rampPreviewParts(): Promise<number> {
+    return (await this.editState()).world.rampPreviewParts;
   }
 
   async unsupportedTrack(): Promise<number> {

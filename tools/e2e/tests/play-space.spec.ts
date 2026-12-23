@@ -78,3 +78,79 @@ test("in Play, Space stops a user's own train without pressing the camera button
   });
   await expect(throttle).toHaveValue("0");
 });
+
+test("in Play, Space starts a user's own train from rest, stops it after Forward is clicked, starts it again at the speed it had after Back is clicked and Space stops it, and types a space in Find's search without driving", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  await editor.escape();
+  const train = await editor.importModel(MY_LOG_TRAIN);
+  expect(train.status, train.text).toBe("placeable");
+  await editor.placeAt(train.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.startPlay();
+  const panel = page.locator("section.play-panel");
+  const throttle = page.locator(".play-throttle input");
+  const forward = page.locator('[data-action="drive-forward"]');
+  const back = page.locator('[data-action="drive-back"]');
+  const stop = page.locator(".play-console .play-stop");
+  const target = async () => Number(await throttle.inputValue());
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+
+  await page.keyboard.press(" ");
+  await expect.poll(target).toBeGreaterThan(0);
+  const started = await target();
+
+  await forward.click();
+  await expect.poll(target).toBe(started);
+  await expect(stop).toBeEnabled();
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await stop.evaluate((button: HTMLButtonElement) => {
+    const playPanel = document.querySelector("section.play-panel");
+    const throttleInput = document.querySelector<HTMLInputElement>(".play-throttle input");
+    if (!playPanel || !throttleInput) throw new Error("Play has no panel or throttle");
+    const seen = new Set<string>();
+    button.dataset["whileBraking"] = "none";
+    const record = () => {
+      if (throttleInput.value !== "0" || Number(playPanel.getAttribute("data-speed")) <= 0) return;
+      seen.add(button.disabled ? "off" : "on");
+      button.dataset["whileBraking"] = [...seen].join(",");
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    observer.observe(playPanel, { attributes: true, attributeFilter: ["data-speed"] });
+    observer.observe(throttleInput, { attributes: true });
+    throttleInput.addEventListener("input", record);
+    throttleInput.addEventListener("change", record);
+  });
+  await page.keyboard.press(" ");
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await expect(stop).not.toHaveAttribute("data-while-braking", /(^|,)on(,|$)/u);
+  await expect(stop).toBeDisabled();
+
+  await back.click();
+  await expect.poll(target).toBeLessThan(0);
+  const backward = await target();
+  await page.keyboard.press(" ");
+  await expect.poll(target).toBe(0);
+  await expect(panel).toHaveAttribute("data-speed", "0.0");
+  await page.keyboard.press(" ");
+  await expect.poll(target).toBe(backward);
+  await page.keyboard.press(" ");
+  await expect.poll(target).toBe(0);
+
+  await page.keyboard.press("Control+k");
+  const find = page.locator(".cmdk-input");
+  await find.pressSequentially("lo g");
+  await expect(find).toHaveValue("lo g");
+  expect(await target()).toBe(0);
+});
