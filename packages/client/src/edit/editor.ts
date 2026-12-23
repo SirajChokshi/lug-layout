@@ -16684,8 +16684,9 @@ export class Editor implements IEditor, IEditedWorld {
       landed?.document ?? null,
     );
     const view = this.show(applied, eventTimeMs);
+    const pinsFrom = lifts.length + moves.length;
     const seatedPins = new Set(
-      applied.changes.slice(applied.changes.length - pins.length).map((seated) => seated.placement),
+      applied.changes.slice(pinsFrom, pinsFrom + pins.length).map((seated) => seated.placement),
     );
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =

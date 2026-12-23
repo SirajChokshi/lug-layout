@@ -23267,6 +23267,55 @@ it("moving my own pinned group to another layer takes the hole-pin bridges its d
   });
 }, 180_000);
 
+it("dragging my own pin-hole module alone onto two table plates beside a placed copy lifts them, lays the refill plates and seats the 6 pins in one step, and selects the module with its refill plates but none of the pins, after undo and redo too", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 640, 0);
+  for (const z of [-320, 320]) await place(BASEPLATE, -320, z);
+  await place(module, -2000, 0);
+  selectAt(editor, backend, -2000, 0);
+  backend.aim(-2000, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  const hint = await vi.waitFor(
+    async () => {
+      await frame();
+      const shown = shownHint(editor.snapshot()).detail ?? "";
+      expect(shown).toMatch(/lays 4 plates around it .+Adds 6 × /u);
+      return shown;
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = posesOf(editor);
+  const afterDrop = selectedItems(editor);
+  editor.undo(0);
+  editor.redo(0);
+  const afterRedo = selectedItems(editor);
+
+  const pin = dropped
+    .find((line) => line.startsWith("import:") && !line.startsWith(module))
+    ?.split(" ")[0];
+  const refills = dropped.filter((line) => line.startsWith("ldraw:"));
+  const moduleWithRefills = [module, ...refills.map((line) => line.split(" ")[0] ?? "")].toSorted();
+  expect({ hint, pins: dropped.filter((line) => pin && line.startsWith(pin)).length }).toEqual({
+    hint: expect.stringContaining("Click replaces 2 plates"),
+    pins: PIN_COLUMNS.length,
+  });
+  expect({ refills: refills.length, afterDrop, afterRedo }).toEqual({
+    refills: 4,
+    afterDrop: moduleWithRefills,
+    afterRedo: moduleWithRefills,
+  });
+}, 180_000);
+
 it("a group drop that waits for a laid track's shape replays with the pins its lined-up holes take, in the same undo step as the move", async () => {
   const straight = await straightMeshPath();
   const holder: { held: HeldPartMeshLoader | null } = { held: null };
