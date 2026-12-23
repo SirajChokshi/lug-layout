@@ -14,6 +14,7 @@ export type {
   GraphicsApi,
   GroundRect,
   GroundSettings,
+  GroundUnderlay,
   GuideKind,
   GuideSegment,
   ISceneBackend,

@@ -283,12 +283,22 @@ export interface GroundRect {
   readonly maxZ: number;
 }
 
+export interface GroundUnderlay {
+  readonly image: Blob;
+  readonly cornerX: number;
+  readonly cornerZ: number;
+  readonly lduPerPixel: number;
+  readonly opacity: number;
+  readonly undrawn: () => void;
+}
+
 export interface GroundSettings {
   readonly topYLdu: number;
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
   readonly skirtSrgb?: number;
+  readonly underlay?: GroundUnderlay;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";

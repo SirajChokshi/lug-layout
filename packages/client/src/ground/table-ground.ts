@@ -4,6 +4,7 @@ import {
   SCENE_BACKEND,
   type GroundRect,
   type GroundSettings,
+  type GroundUnderlay,
   type ISceneBackend,
 } from "@brr/render";
 import type { TablePlane } from "@brr/schema/bundle";
@@ -29,6 +30,7 @@ export interface ITableGround {
   lay(tablePlane: TablePlane): void;
   setShowGrid(show: boolean): void;
   setDisplay(display: DisplayStyle): void;
+  setUnderlay(underlay: GroundUnderlay | null): void;
   topHit(ray: Float64Array): number;
   stage(): GroundRect | null;
 }
@@ -82,6 +84,7 @@ function sameSettings(a: GroundSettings, b: GroundSettings | null): boolean {
     a.topYLdu === b.topYLdu &&
     a.floorYLdu === b.floorYLdu &&
     a.grid === b.grid &&
+    a.underlay === b.underlay &&
     sameRect(a.table, b.table) &&
     a.skirtSrgb === b.skirtSrgb
   );
@@ -94,6 +97,7 @@ export class TableGround implements ITableGround {
   private topYLdu: number | null = null;
   private shown: GroundSettings | null = null;
   private stageRectShown: GroundRect | null = null;
+  private underlay: GroundUnderlay | null = null;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: Pick<ISceneBackend, "setGround">,
@@ -129,6 +133,11 @@ export class TableGround implements ITableGround {
     this.state = { ...this.state, showGrid: show };
     this.draw();
     for (const listener of this.listeners) listener();
+  }
+
+  setUnderlay(underlay: GroundUnderlay | null): void {
+    this.underlay = underlay;
+    this.draw();
   }
 
   topHit(ray: Float64Array): number {
@@ -180,13 +189,15 @@ export class TableGround implements ITableGround {
     const stage = this.stageRect();
     this.stageRectShown = stage;
     const { display } = this.state;
-    const settings: GroundSettings = {
+    const ground: GroundSettings = {
       topYLdu,
       floorYLdu: topYLdu - lduFromMm(this.planTableHeightMm() ?? DEFAULT_TABLE_HEIGHT_MM),
       grid: this.state.showGrid,
       table: display.showStage ? stage : null,
       ...(display.skirtSrgb === null ? {} : { skirtSrgb: display.skirtSrgb }),
     };
+    const settings: GroundSettings =
+      this.underlay === null ? ground : { ...ground, underlay: this.underlay };
     if (sameSettings(settings, this.shown)) return;
     this.shown = settings;
     this.backend.setGround(settings);
