@@ -1159,19 +1159,16 @@ mod tests {
         assert!(state.roads_lift(world, 20, [380, 380], 0, [2, 3]) > 0);
     }
 
-    #[test]
-    fn answers_road_snaps_fits_meetings_resting_heights_and_lift_cover_allocating_nothing_once_warm(
-    ) {
-        let mut state = State::new(None);
+    fn plates_roads_and_a_carry_view(state: &mut State) -> (u32, u32) {
         let world = state.roads_new() as u32;
         let road_plate = surface_words(false);
-        stage_words(&mut state, &road_plate);
+        stage_words(state, &road_plate);
         assert_eq!(
             state.roads_surface(1, [-PLATE_HALF, -PLATE_HALF], PLATE_CELLS, PLATE_CELLS),
             0
         );
         let sidewalked = surface_words(true);
-        stage_words(&mut state, &sidewalked);
+        stage_words(state, &sidewalked);
         assert_eq!(
             state.roads_surface(2, [-PLATE_HALF, -PLATE_HALF], PLATE_CELLS, PLATE_CELLS),
             0
@@ -1186,36 +1183,69 @@ mod tests {
             assert_eq!(state.roads_add(world, id, surface, &pose), 0);
         }
         let half = f64::from(PLATE_HALF);
-        stage_floats(&mut state, &[-half, -half, half, half, 8.0]);
+        stage_floats(state, &[-half, -half, half, half, 8.0]);
         assert_eq!(state.roads_body(world, 10, 1, true), 0);
-        stage_floats(&mut state, &[-40.0, -40.0, 40.0, 40.0, 96.0]);
+        stage_floats(state, &[-40.0, -40.0, 40.0, 40.0, 96.0]);
         assert_eq!(state.roads_body(world, 11, 1, false), 0);
         for (id, at) in [(1, [0, 0]), (2, [640, 0]), (3, [0, 640])] {
-            place(&mut state, world, id, 10, at, half);
+            place(state, world, id, 10, at, half);
         }
-        place(&mut state, world, 4, 11, [400, 400], 40.0);
+        place(state, world, 4, 11, [400, 400], 40.0);
         let held: Vec<u32> = (0..4u32)
             .flat_map(|x| (0..4u32).flat_map(move |z| [x, z, 0, 24]))
             .collect();
-        stage_words(&mut state, &held);
+        stage_words(state, &held);
         assert_eq!(state.roads_cells(world, 20, 16), 0);
-        stage_words(
-            &mut state,
-            &[0, 0, 0, 8, 1, 0, 0, 8, 0, 1, 0, 8, 1, 1, 0, 8],
-        );
+        stage_words(state, &[0, 0, 0, 8, 1, 0, 0, 8, 0, 1, 0, 8, 1, 1, 0, 8]);
         assert_eq!(state.roads_cells(world, 21, 4), 0);
-        stage_words(&mut state, &[2]);
+        stage_words(state, &[2]);
         let moved = state.roads_view(world, 1, 1280.0);
         assert!(moved > 0);
+        (world, moved as u32)
+    }
+
+    #[test]
+    fn answers_road_snaps_fits_meetings_resting_heights_and_lift_cover_allocating_nothing_once_warm(
+    ) {
+        let mut state = State::new(None);
+        let (world, moved) = plates_roads_and_a_carry_view(&mut state);
         for _ in 0..REPEATS {
             ask_everything(&mut state, world, 0);
-            ask_everything(&mut state, world, moved as u32);
+            ask_everything(&mut state, world, moved);
         }
         let ((), bytes) = bytes_allocated_by(|| {
             for _ in 0..REPEATS {
                 ask_everything(&mut state, world, 0);
-                ask_everything(&mut state, world, moved as u32);
+                ask_everything(&mut state, world, moved);
             }
+        });
+        assert_eq!(bytes, 0);
+    }
+
+    const HOVER_SWEEP_STEPS: i32 = 200;
+    const HOVER_SWEEP_LDU: i32 = 20;
+
+    fn fit_along_a_hover_sweep(state: &mut State, world: u32, steps: std::ops::Range<i32>) {
+        for step in steps {
+            let pose = RoadPose {
+                x: step * HOVER_SWEEP_LDU,
+                z: 320,
+                y: 0,
+                rot: 0,
+            };
+            assert_eq!(state.roads_fit(world, 0, 2, &pose), 0);
+        }
+    }
+
+    #[test]
+    fn fits_a_hover_sweep_on_past_the_roads_at_poses_never_fitted_before_without_allocating_once_it_has_swept_across_them(
+    ) {
+        let mut state = State::new(None);
+        let (world, _) = plates_roads_and_a_carry_view(&mut state);
+        let half = HOVER_SWEEP_STEPS / 2;
+        fit_along_a_hover_sweep(&mut state, world, 0..half);
+        let ((), bytes) = bytes_allocated_by(|| {
+            fit_along_a_hover_sweep(&mut state, world, half..HOVER_SWEEP_STEPS);
         });
         assert_eq!(bytes, 0);
     }
