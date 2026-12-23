@@ -80,10 +80,11 @@ function pose(heading: number, position: ReadonlyArray<number>, height: number) 
 const AT_ORIGIN = [0, 0, 0, 0, 0, 0, 0, 0];
 
 describe("world schema v3", () => {
-  it("keeps stations in their own versioned file, leaves the manifest and notes as they were, and skips a stations file of a newer version", () => {
+  it("keeps stations in their own versioned file, leaves the manifest and notes as they were, and keeps a stations file of a newer version as it was written", () => {
     const stations = {
       format: "brr.stations",
       schemaVersion: 1,
+      nextId: 8,
       stations: [
         {
           id: 7,
@@ -123,9 +124,16 @@ describe("world schema v3", () => {
     back.delete("stations.json");
     expect(back).toEqual(RICH_V3);
 
+    const newerText = JSON.stringify({ ...stations, schemaVersion: 2, platforms: [] }, null, 2);
     const newer = new Map(RICH_V3);
-    newer.set("stations.json", JSON.stringify({ ...stations, schemaVersion: 2 }));
-    expect(readOk(newer).stations).toBeUndefined();
+    newer.set("stations.json", newerText);
+    const newerRead = readOk(newer);
+    expect(newerRead.stations).toEqual({ keptStations: newerText, schemaVersion: 2 });
+    expect(written(newerRead).get("stations.json")).toBe(newerText);
+
+    const reused = new Map(RICH_V3);
+    reused.set("stations.json", JSON.stringify({ ...stations, nextId: 7 }));
+    expect(readWorldFiles(reused).ok).toBe(false);
 
     const dangling = new Map(RICH_V3);
     dangling.set(

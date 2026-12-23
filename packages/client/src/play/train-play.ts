@@ -712,7 +712,7 @@ export class TrainPlay implements ITrainPlay {
     const along = edge === picked ? offset : rails.network.edgeLength(picked) - offset;
     const anchor = rails.stationAnchor(edge, along, this.pieceRefs);
     if (anchor === null) return false;
-    const id = saved.reduce((next, station) => Math.max(next, station.id + 1), 0);
+    const id = this.editor.nextStationId();
     const station: StationRecordV1 = {
       id,
       ...anchor,

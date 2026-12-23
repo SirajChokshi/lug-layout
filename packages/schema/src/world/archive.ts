@@ -17,7 +17,7 @@ import {
   type SuperChunk,
 } from "./fields.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
-import { readStationsFile, type StationsFileV1 } from "./stations.ts";
+import { readStationsFile, stationsText, type StoredStations } from "./stations.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
 import { decodeWorldManifestV3, decodeWorldShardV3, manifestToV3, shardToV3 } from "./v3.ts";
 import {
@@ -190,7 +190,7 @@ export function worldArchiveFiles(archive: Omit<WorldArchive, "imports">): Archi
       name: noteShardPath(shard.superChunk),
       text: canonicalJson(shard),
     })),
-    ...(archive.stations ? [{ name: STATIONS_FILE, text: canonicalJson(archive.stations) }] : []),
+    ...(archive.stations ? [{ name: STATIONS_FILE, text: stationsText(archive.stations) }] : []),
     { name: CREDITS_FILE, text: archive.credits },
   ];
 }
@@ -334,15 +334,15 @@ function readNoteShardFiles(
 }
 
 function readStations(files: ReadonlyMap<string, string>): {
-  readonly file: StationsFileV1 | null;
+  readonly file: StoredStations | null;
   readonly issues: ReadonlyArray<Issue>;
 } {
   const text = files.get(STATIONS_FILE);
   if (text === undefined) return { file: null, issues: [] };
   const json = parseJsonText(text, STATIONS_FILE);
   if (!json.ok) return { file: null, issues: json.issues };
-  const read = readStationsFile(json.value, STATIONS_FILE);
-  return read.ok ? { file: read.value.file, issues: [] } : { file: null, issues: read.issues };
+  const read = readStationsFile(json.value, STATIONS_FILE, text);
+  return read.ok ? { file: read.value, issues: [] } : { file: null, issues: read.issues };
 }
 
 function readWorldFilesV1(

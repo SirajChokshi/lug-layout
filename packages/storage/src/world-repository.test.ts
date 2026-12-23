@@ -801,3 +801,19 @@ it("lists the world saved last first when saves share a millisecond, as New worl
     afterClockSetBack: ["World 1", "Elsewhere", "Fresh"],
   });
 });
+
+it("keeps a newer stations file's stored text byte for byte when the world is saved", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const newerText = '{\n  "format": "brr.stations",\n  "schemaVersion": 2,\n  "stations": []\n}';
+  const newer = { keptStations: newerText, schemaVersion: 2 };
+  const { id } = await worlds.create(HEADER, [], [], newer);
+  const read = await worlds.read(id);
+  await worlds.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES, stations: null });
+  const afterSave = await storedShardTexts(factory, id);
+  const reread = await worlds.read(id);
+
+  expect(read.ok && read.value.stations).toEqual(newer);
+  expect(afterSave.filter((text) => text.includes("brr.stations"))).toEqual([newerText]);
+  expect(reread.ok && reread.value.stations).toEqual(newer);
+});

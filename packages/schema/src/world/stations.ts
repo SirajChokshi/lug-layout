@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { decode, type Decoded } from "../decode/index.ts";
-import { Count, SafeInteger, STATIONS_FORMAT, strictMessage } from "./fields.ts";
+import { canonicalJson, Count, SafeInteger, STATIONS_FORMAT, strictMessage } from "./fields.ts";
 import { ConsistPieceV1 } from "./v1.ts";
 
 export const STATIONS_SCHEMA_VERSION = 1;
@@ -39,7 +39,8 @@ export const StationsFileV1 = v.pipe(
   v.strictObject(
     {
       format: v.literal(STATIONS_FORMAT, `must be "${STATIONS_FORMAT}"`),
-      schemaVersion: v.literal(STATIONS_SCHEMA_VERSION),
+      schemaVersion: v.literal(STATIONS_SCHEMA_VERSION, `must be ${STATIONS_SCHEMA_VERSION}`),
+      nextId: Count,
       stations: v.array(StationRecordV1),
       routes: v.exactOptional(v.array(StationRouteV1)),
     },
@@ -48,6 +49,14 @@ export const StationsFileV1 = v.pipe(
   v.forward(
     v.partialCheck([["stations"]], (file) => uniqueIds(file.stations), "must list each id once"),
     ["stations"],
+  ),
+  v.forward(
+    v.partialCheck(
+      [["nextId"], ["stations"]],
+      (file) => file.stations.every((station) => station.id < file.nextId),
+      "must be past every station id",
+    ),
+    ["nextId"],
   ),
   v.forward(
     v.partialCheck(
@@ -77,28 +86,51 @@ const StationsVersion = v.looseObject({
   schemaVersion: v.pipe(SafeInteger, v.minValue(1)),
 });
 
-export interface StationsRead {
-  readonly file: StationsFileV1 | null;
-  readonly newer: boolean;
+export interface NewerStationsFile {
+  readonly keptStations: string;
+  readonly schemaVersion: number;
 }
 
-export function readStationsFile(value: unknown, path: string): Decoded<StationsRead> {
+export type StoredStations = StationsFileV1 | NewerStationsFile;
+
+export function isNewerStations(
+  stations: StoredStations | null | undefined,
+): stations is NewerStationsFile {
+  return stations !== null && stations !== undefined && "keptStations" in stations;
+}
+
+export function readStationsFile(
+  value: unknown,
+  path: string,
+  text?: string,
+): Decoded<StoredStations> {
   const version = decode(StationsVersion, value, path);
   if (version.ok && version.value.schemaVersion > STATIONS_SCHEMA_VERSION) {
-    return { ok: true, value: { file: null, newer: true } };
+    return {
+      ok: true,
+      value: {
+        keptStations: text ?? JSON.stringify(value),
+        schemaVersion: version.value.schemaVersion,
+      },
+    };
   }
-  const file = decode(StationsFileV1, value, path);
-  return file.ok ? { ok: true, value: { file: file.value, newer: false } } : file;
+  return decode(StationsFileV1, value, path);
+}
+
+export function stationsText(stations: StoredStations): string {
+  return isNewerStations(stations) ? stations.keptStations : canonicalJson(stations);
 }
 
 export function stationsFile(
   stations: ReadonlyArray<StationRecordV1>,
   routes: ReadonlyArray<StationRouteV1>,
+  nextId: number,
 ): StationsFileV1 | null {
-  if (stations.length === 0) return null;
+  if (stations.length === 0 && nextId === 0) return null;
   return {
     format: STATIONS_FORMAT,
     schemaVersion: STATIONS_SCHEMA_VERSION,
+    nextId,
     stations: [...stations],
     ...(routes.length > 0 ? { routes: [...routes] } : {}),
   };

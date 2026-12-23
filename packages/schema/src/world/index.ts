@@ -131,9 +131,12 @@ export {
   StationRecordV1,
   StationRouteV1,
   StationsFileV1,
+  isNewerStations,
   readStationsFile,
   stationsFile,
-  type StationsRead,
+  stationsText,
+  type NewerStationsFile,
+  type StoredStations,
 } from "./stations.ts";
 export {
   LegendEntryV2,

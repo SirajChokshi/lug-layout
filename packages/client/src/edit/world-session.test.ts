@@ -36,7 +36,8 @@ import {
   type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
-  type StationsFileV1,
+  isNewerStations,
+  type StoredStations,
   type PlacementRecordV2,
   type SavedViewV1,
   type WorldArchive,
@@ -225,6 +226,7 @@ class BaseplateWorld implements IEditedWorld {
       leftOut: [],
       stations: [],
       stationRoutes: [],
+      stationNextId: 0,
     };
   }
 
@@ -364,7 +366,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
-  stations?: StationsFileV1 | null;
+  stations?: StoredStations | null;
 }
 
 const UNWATCHED = (): void => undefined;
@@ -429,7 +431,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations: StationsFileV1 | null = null,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
@@ -448,7 +450,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations: StationsFileV1 | null = null,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
@@ -496,7 +498,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
-    if (change.stations !== undefined) world.stations = change.stations;
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }

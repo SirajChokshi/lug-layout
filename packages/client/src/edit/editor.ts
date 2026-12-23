@@ -1206,6 +1206,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   snapshot(): EditorSnapshot;
   stations(): ReadonlyArray<StationRecordV1>;
   stationRoutes(): ReadonlyArray<StationRouteV1>;
+  nextStationId(): number;
   setStations(
     stations: ReadonlyArray<StationRecordV1>,
     routes?: ReadonlyArray<StationRouteV1>,
@@ -3644,6 +3645,7 @@ export class Editor implements IEditor, IEditedWorld {
   private leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT;
   private stationList: ReadonlyArray<StationRecordV1> = NO_STATIONS;
   private stationRouteList: ReadonlyArray<StationRouteV1> = NO_STATION_ROUTES;
+  private stationNextId = 0;
   private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
@@ -10716,6 +10718,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.stationRouteList;
   }
 
+  nextStationId(): number {
+    return this.stationNextId;
+  }
+
   setStations(
     stations: ReadonlyArray<StationRecordV1>,
     routes: ReadonlyArray<StationRouteV1> = this.stationRouteList,
@@ -10723,6 +10729,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.readOnly) return false;
     const after = stations.length === 0 ? NO_STATIONS : [...stations];
     const ids = new Set(after.map((station) => station.id));
+    const reused = after.some(
+      (station) =>
+        station.id < this.stationNextId && !this.stationList.some((kept) => kept.id === station.id),
+    );
+    if (reused) return false;
+    this.stationNextId = after.reduce(
+      (next, station) => Math.max(next, station.id + 1),
+      this.stationNextId,
+    );
     const kept = routes.flatMap((route) => {
       const stops = route.stops.filter((stop) => ids.has(stop));
       return stops.length === 0
@@ -15722,6 +15737,7 @@ export class Editor implements IEditor, IEditedWorld {
       leftOut: this.leftOut,
       stations: this.stationList,
       stationRoutes: this.stationRouteList,
+      stationNextId: this.stationNextId,
     };
   }
 
@@ -16121,6 +16137,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.setUnloaded(this.unloadedPoints());
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.stationList = stored.stations.length === 0 ? NO_STATIONS : stored.stations;
+    this.stationNextId = stored.stationNextId;
     this.stationRouteList =
       stored.stationRoutes.length === 0 ? NO_STATION_ROUTES : stored.stationRoutes;
     this.groupTable = stored.groups;

@@ -19,7 +19,10 @@ import {
   noteShardReferenceIssues,
   parseImportPath,
   parseJsonText,
+  isNewerStations,
   readStationsFile,
+  stationsText,
+  type StoredStations,
   readWorldArchive,
   readWorldFiles,
   referencedImports,
@@ -35,7 +38,6 @@ import {
   type NoteShardEntryV2,
   type PlacedRefs,
   type ShardEntryV1,
-  type StationsFileV1,
   type SuperChunk,
   type WorldArchive,
   type WorldFiles,
@@ -92,7 +94,7 @@ export interface StoredWorld {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
-  readonly stations?: StationsFileV1;
+  readonly stations?: StoredStations;
 }
 
 export interface LibraryImport extends ImportedFile {
@@ -109,7 +111,7 @@ export interface WorldChange {
   readonly drop: ReadonlyArray<SuperChunk>;
   readonly putNotes: ReadonlyArray<NoteShardV2>;
   readonly dropNotes: ReadonlyArray<SuperChunk>;
-  readonly stations?: StationsFileV1 | null;
+  readonly stations?: StoredStations | null;
 }
 
 export class WorldNotStored extends Error {
@@ -132,7 +134,7 @@ export interface IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations?: StationsFileV1 | null,
+    stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   read(id: string): Promise<Decoded<StoredWorld>>;
   save(id: string, change: WorldChange): Promise<WorldIndexEntry>;
@@ -141,7 +143,7 @@ export interface IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations?: StationsFileV1 | null,
+    stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   remove(id: string): Promise<void>;
   tombstone(id: string): Promise<void>;
@@ -264,11 +266,19 @@ interface StoredEntries {
 
 type StoredCopy = "stored" | "fresh";
 
+function keepsNewerStations(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const json = parseJsonText(text, STATIONS_FILE);
+  if (!json.ok) return false;
+  const read = readStationsFile(json.value, STATIONS_FILE, text);
+  return read.ok && isNewerStations(read.value);
+}
+
 function wholeWorld(
   header: WorldHeader,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
-  stations: StationsFileV1 | null,
+  stations: StoredStations | null,
 ): WorldChange {
   return { header, put: shards, drop: [], putNotes: notes, dropNotes: [], stations };
 }
@@ -536,7 +546,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations: StationsFileV1 | null = null,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     return this.write(crypto.randomUUID(), wholeWorld(header, shards, notes, stations), "fresh");
   }
@@ -546,7 +556,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
-    stations: StationsFileV1 | null = null,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const summary = await this.write(id, wholeWorld(header, shards, notes, stations), "fresh");
     await this.untombstone(id).catch(() => undefined);
@@ -578,7 +588,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         noteShardReferenceIssues(index, value, path),
       );
     }
-    if (change.stations) {
+    if (change.stations && !isNewerStations(change.stations)) {
       checkedForSave(readStationsFile(change.stations, STATIONS_FILE), () => []);
     }
     const manifest = await this.withWorldCopy(id, expected, async (db) => {
@@ -619,9 +629,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       for (const shard of change.putNotes) {
         shards.put(canonicalJson(shard), noteShardKey(shard.superChunk));
       }
-      if (change.stations === null) shards.delete(STATIONS_FILE);
-      else if (change.stations !== undefined) {
-        shards.put(canonicalJson(change.stations), STATIONS_FILE);
+      if (change.stations !== undefined) {
+        const storedStations = await requestResult(shards.get(STATIONS_FILE));
+        if (!keepsNewerStations(storedStations)) {
+          if (change.stations === null) shards.delete(STATIONS_FILE);
+          else shards.put(stationsText(change.stations), STATIONS_FILE);
+        }
       }
       manifests.put(canonicalJson(manifestToV3(next)), MANIFEST_KEY);
       await done;
@@ -694,10 +707,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         issues.push(...shard.issues);
       }
     }
-    let stations: StationsFileV1 | null = null;
+    let stations: StoredStations | null = null;
     if (texts.shards.has(STATIONS_FILE)) {
-      const read = storedText(texts.shards, STATIONS_FILE, STATIONS_FILE, readStationsFile);
-      if (read.ok) stations = read.value.file;
+      const text = texts.shards.get(STATIONS_FILE);
+      const read = storedText(texts.shards, STATIONS_FILE, STATIONS_FILE, (value, path) =>
+        readStationsFile(value, path, typeof text === "string" ? text : undefined),
+      );
+      if (read.ok) stations = read.value;
       else issues.push(...read.issues);
     }
     if (issues.length > 0) return { ok: false, issues };

@@ -31,6 +31,7 @@ import {
 import {
   DEFAULT_WORLD_DOCUMENT,
   IMPORT_REF_PREFIX,
+  STATIONS_SCHEMA_VERSION,
   MANIFEST_FILE,
   WORLD_NAME_MAX_LENGTH,
   importedSha256,
@@ -57,7 +58,9 @@ import {
   stationsFile,
   type StationRecordV1,
   type StationRouteV1,
-  type StationsFileV1,
+  isNewerStations,
+  type NewerStationsFile,
+  type StoredStations,
   type NoteRecordV2,
   type KitIndexEntry,
   type KitLibrary,
@@ -162,6 +165,10 @@ import { creditsForExport } from "./world-credits.ts";
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
 const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next change.";
+
+function newerStationsText({ schemaVersion }: NewerStationsFile): string {
+  return `This world's stations file (stations.json) was saved by a newer version of the app (version ${schemaVersion}, newer than version ${STATIONS_SCHEMA_VERSION}, the newest this app reads), so the world is read-only here and that file is kept as it is. Open the world in a newer version of the app to change it.`;
+}
 
 function sheetSetSaveFailure(reason: string): string {
   return `saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
@@ -330,6 +337,7 @@ export interface WorldContents {
   readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
+  readonly stationNextId: number;
 }
 
 export interface StoredContents {
@@ -340,6 +348,8 @@ export interface StoredContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly stations: ReadonlyArray<StationRecordV1>;
   readonly stationRoutes: ReadonlyArray<StationRouteV1>;
+  readonly stationNextId: number;
+  readonly newerStations: NewerStationsFile | null;
   readonly document: WorldDocument;
   readonly plans: PlanState;
   readonly groups: GroupTable;
@@ -715,6 +725,8 @@ const NOTHING_STORED: StoredContents = {
   notes: [],
   stations: [],
   stationRoutes: [],
+  stationNextId: 0,
+  newerStations: null,
   document: DEFAULT_WORLD_DOCUMENT,
   plans: NO_PLANS,
   groups: GroupTable.empty,
@@ -820,10 +832,12 @@ function storedContents(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
-  stations: StationsFileV1 | null,
+  stations: StoredStations | null,
 ): Decoded<StoredContents> {
   const plans = planStateOf(manifest);
   if (!plans.ok) return plans;
+  const newer = isNewerStations(stations) ? stations : null;
+  const kept = stations === null || isNewerStations(stations) ? null : stations;
   return {
     ok: true,
     value: {
@@ -832,8 +846,10 @@ function storedContents(
       models: manifest.models ?? [],
       sheets: manifest.sheets ?? [],
       notes: worldNotes(notes),
-      stations: stations?.stations ?? [],
-      stationRoutes: stations?.routes ?? [],
+      stations: kept?.stations ?? [],
+      stationRoutes: kept?.routes ?? [],
+      stationNextId: kept?.nextId ?? 0,
+      newerStations: newer,
       document: worldDocument(manifest),
       plans: plans.value,
       groups: groupTable(manifest),
@@ -853,7 +869,7 @@ function openable(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
-  stations: StationsFileV1 | null,
+  stations: StoredStations | null,
 ): StoredContents {
   const stored = storedContents(manifest, shards, notes, stations);
   if (!stored.ok) {
@@ -1038,6 +1054,7 @@ interface OpenWorld {
   readonly pinnedBundleVersion: string;
   readonly openMs: number;
   readonly document: WorldDocument;
+  readonly newerStations: NewerStationsFile | null;
 }
 
 class ViewRecord implements SavedViewV1 {
@@ -1245,6 +1262,18 @@ export class WorldSession implements IWorldSession {
 
   private update(patch: Partial<WorldSessionView>): void {
     this.state = { ...this.state, ...patch };
+    const newer = this.current?.newerStations ?? null;
+    if (newer !== null) {
+      const refusal = newerStationsText(newer);
+      this.state = {
+        ...this.state,
+        readOnly: true,
+        fileError: this.state.fileError ?? refusal,
+        storageWarnings: this.state.storageWarnings.includes(refusal)
+          ? this.state.storageWarnings
+          : [...this.state.storageWarnings, refusal],
+      };
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -1532,7 +1561,7 @@ export class WorldSession implements IWorldSession {
         drop: change.drop,
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
-        stations: stationsFile(contents.stations, contents.stationRoutes),
+        stations: this.keptStations(contents),
       };
       const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
         .catch(async (error: unknown) => {
@@ -1952,6 +1981,7 @@ export class WorldSession implements IWorldSession {
       pinnedBundleVersion: this.bundleVersion,
       openMs: 0,
       document: DEFAULT_WORLD_DOCUMENT,
+      newerStations: null,
     };
     await this.loadEditedWorld(current.name, NOTHING_STORED, "opened");
     this.restoreView(null);
@@ -2088,6 +2118,17 @@ export class WorldSession implements IWorldSession {
     this.openingModels = null;
     this.openedWhenIn = null;
     this.update({ fileError: null, opening: null, storageWarnings: [] });
+    if (current.newerStations !== null) {
+      const refusal = newerStationsText(current.newerStations);
+      this.update({ readOnly: true, fileError: refusal });
+      this.warnWhileOpen(refusal);
+      reportRefused(
+        this.outcomes,
+        SAVE,
+        { code: REASON.explained, subjects: [], detail: refusal },
+        "document",
+      );
+    }
     this.syncUnsaved();
     this.watchStoredCopy();
   }
@@ -2195,6 +2236,7 @@ export class WorldSession implements IWorldSession {
         pinnedBundleVersion: this.bundleVersion,
         openMs: performance.now() - started,
         document: DEFAULT_WORLD_DOCUMENT,
+        newerStations: null,
       };
       await this.loadEditedWorld(name, NOTHING_STORED, "opened");
       this.restoreView(null);
@@ -2235,6 +2277,7 @@ export class WorldSession implements IWorldSession {
       pinnedBundleVersion: manifest.bundleVersion,
       openMs: performance.now() - started,
       document: documentTables(worldDocument(manifest)),
+      newerStations: contents.newerStations,
     };
     if (opening === "opened") this.restoreView(manifest.view);
     this.finishOpen(opened, notes, manifest.event ?? null, contents.plans, held);
@@ -2465,6 +2508,13 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private keptStations(contents: WorldContents): StoredStations | null {
+    return (
+      this.current?.newerStations ??
+      stationsFile(contents.stations, contents.stationRoutes, contents.stationNextId)
+    );
+  }
+
   private wholeWorld() {
     const contents = this.editedWorld().contents();
     return {
@@ -2474,7 +2524,7 @@ export class WorldSession implements IWorldSession {
       ),
       notes: noteShards(contents.notes),
       consists: contents.consists,
-      stations: stationsFile(contents.stations, contents.stationRoutes),
+      stations: this.keptStations(contents),
     };
   }
 
@@ -2837,7 +2887,7 @@ export class WorldSession implements IWorldSession {
       await this.sheetSetsLoaded();
       const { contents, shards, notes, manifest } = this.persisted(current);
       const imports = this.loadedImports(shards, contents.consists, manifest.models ?? []);
-      const stations = stationsFile(contents.stations, contents.stationRoutes);
+      const stations = this.keptStations(contents);
       const bytes = this.repository.packArchive({
         manifest,
         shards,
@@ -3318,11 +3368,12 @@ export class WorldSession implements IWorldSession {
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
         }
-        const stations = archive.value.stations?.stations ?? [];
-        if (consists.length > 0 || notes.length > 0 || stations.length > 0) {
+        const stations = archive.value.stations ?? null;
+        const holdsStations = isNewerStations(stations) || (stations?.stations.length ?? 0) > 0;
+        if (consists.length > 0 || notes.length > 0 || holdsStations) {
           const trains = this.editedWorld().trainLabels(consists, imports);
           throw new Error(
-            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0, stations.length > 0)}`,
+            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0, holdsStations)}`,
           );
         }
         const carried = new Map(imports.map((file) => [file.sha256, file]));
