@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use crate::fit::RoadFit;
 use crate::placed::{
     cell_extent, cell_extent_of, CellExtent, FitSource, PlacedRoads, RoadPlacement,
 };
@@ -37,6 +38,120 @@ struct Candidate {
     order: u32,
 }
 
+const FEWEST_TRIED_SLOTS: usize = 1 << 6;
+const FIT_MET: u8 = 1;
+const CONTACT_JUDGED: u8 = 2;
+const CONTACT_MET: u8 = 4;
+
+const NO_FIT: RoadFit = RoadFit {
+    met_cells: 0,
+    equal_cells: 0,
+    joined_cells: 0,
+    joined_road_cells: 0,
+    mismatched_cells: 0,
+    overlapping_cells: 0,
+};
+
+#[derive(Clone, Copy)]
+struct Tried {
+    generation: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u8,
+    judged: u8,
+    fit: RoadFit,
+}
+
+impl Tried {
+    fn fitted(&self) -> Option<RoadFit> {
+        (self.judged & FIT_MET != 0).then_some(self.fit)
+    }
+}
+
+struct TriedMemo {
+    generation: u32,
+    slots: Vec<Tried>,
+    used: usize,
+}
+
+impl Default for TriedMemo {
+    fn default() -> TriedMemo {
+        TriedMemo {
+            generation: 1,
+            slots: Vec::new(),
+            used: 0,
+        }
+    }
+}
+
+const TRIED_EMPTY: Tried = Tried {
+    generation: 0,
+    x: 0,
+    z: 0,
+    y_ldu: 0,
+    rot: 0,
+    judged: 0,
+    fit: NO_FIT,
+};
+
+fn tried_slot(x: i32, z: i32, rot: u8, slots: usize) -> usize {
+    let mut hash = (x as u32).wrapping_mul(0x9e37_79b1);
+    hash ^= (z as u32).wrapping_mul(0x85eb_ca77);
+    hash ^= u32::from(rot).wrapping_mul(0xc2b2_ae3d);
+    hash ^= hash >> 16;
+    hash as usize & (slots - 1)
+}
+
+impl TriedMemo {
+    fn next_query(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill(TRIED_EMPTY);
+            self.generation = 1;
+        }
+        self.used = 0;
+    }
+
+    fn make_room(&mut self) {
+        if (self.used + 1) * 2 <= self.slots.len() {
+            return;
+        }
+        let grown = vec![TRIED_EMPTY; (self.slots.len() * 2).max(FEWEST_TRIED_SLOTS)];
+        let kept = std::mem::replace(&mut self.slots, grown);
+        for tried in kept
+            .into_iter()
+            .filter(|tried| tried.generation == self.generation)
+        {
+            let at = self.find(tried.x, tried.z, tried.rot);
+            self.slots[at] = tried;
+        }
+    }
+
+    fn find(&self, x: i32, z: i32, rot: u8) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut at = tried_slot(x, z, rot, self.slots.len());
+        loop {
+            let tried = &self.slots[at];
+            if tried.generation != self.generation
+                || (tried.x == x && tried.z == z && tried.rot == rot)
+            {
+                return at;
+            }
+            at = (at + 1) & mask;
+        }
+    }
+
+    fn holds(&self, at: usize) -> bool {
+        self.slots[at].generation == self.generation
+    }
+
+    fn insert(&mut self, at: usize, tried: Tried) {
+        self.slots[at] = tried;
+        self.used += 1;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct SnapScratch {
     near: Vec<u32>,
@@ -45,7 +160,24 @@ pub(crate) struct SnapScratch {
     seen: Vec<u32>,
     stamp: u32,
     candidates: Vec<Candidate>,
+    tried: TriedMemo,
     pub snaps: Vec<RoadSnap>,
+}
+
+impl SnapScratch {
+    #[cfg(test)]
+    pub fn memo_slots(&self) -> usize {
+        self.tried.slots.len()
+    }
+
+    #[cfg(test)]
+    pub fn memo_filled(&self) -> usize {
+        self.tried
+            .slots
+            .iter()
+            .filter(|tried| tried.generation != 0)
+            .count()
+    }
 }
 
 pub(crate) fn plane_hypot(dx: f64, dz: f64) -> f64 {
@@ -176,6 +308,7 @@ pub(crate) fn road_snaps_near(
 ) -> Result<(), PoseError> {
     scratch.candidates.clear();
     scratch.snaps.clear();
+    scratch.tried.next_query();
     for turn in 0..query.turns {
         let rot = quarter_turned(query.preferred_rot, query.direction * i64::from(turn));
         let ghost = cell_extent_of(query.surface, 0.0, 0.0, rot);
@@ -273,23 +406,60 @@ fn consider(
     let (Some(at_x), Some(at_z)) = (whole(x), whole(z)) else {
         return Err(PoseError::Lattice);
     };
-    let y_ldu = heights.resting_y_ldu(at_x, at_z);
-    let probe = RoadPlacement {
-        id: -1,
-        x: at_x,
-        z: at_z,
-        y_ldu,
-        rot: *rot,
-        surface: Rc::clone(query.surface),
+    let contact = contact_with
+        .is_some_and(|placed| keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z));
+    scratch.tried.make_room();
+    let at = scratch.tried.find(at_x, at_z, *rot);
+    let tried = if scratch.tried.holds(at) {
+        scratch.tried.slots[at]
+    } else {
+        let y_ldu = heights.resting_y_ldu(at_x, at_z);
+        let probe = RoadPlacement {
+            id: -1,
+            x: at_x,
+            z: at_z,
+            y_ldu,
+            rot: *rot,
+            surface: Rc::clone(query.surface),
+        };
+        let fit = network.clean_fit(&probe)?;
+        let judged = Tried {
+            generation: scratch.tried.generation,
+            x: at_x,
+            z: at_z,
+            y_ldu,
+            rot: *rot,
+            judged: if fit.is_some() { FIT_MET } else { 0 },
+            fit: fit.unwrap_or(NO_FIT),
+        };
+        scratch.tried.insert(at, judged);
+        judged
     };
-    let fit = match network.clean_fit(&probe)? {
+    let y_ldu = tried.y_ldu;
+    let fit = match tried.fitted() {
         Some(fit) => Some(fit),
-        None => match contact_with {
-            Some(placed) if keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z) => {
-                network.clean_contact(&probe)?
+        None if contact && tried.judged & CONTACT_JUDGED != 0 => {
+            (tried.judged & CONTACT_MET != 0).then_some(tried.fit)
+        }
+        None if contact => {
+            let probe = RoadPlacement {
+                id: -1,
+                x: at_x,
+                z: at_z,
+                y_ldu,
+                rot: *rot,
+                surface: Rc::clone(query.surface),
+            };
+            let met = network.clean_contact(&probe)?;
+            let slot = &mut scratch.tried.slots[at];
+            slot.judged |= CONTACT_JUDGED;
+            if let Some(met) = met {
+                slot.judged |= CONTACT_MET;
+                slot.fit = met;
             }
-            _ => None,
-        },
+            met
+        }
+        None => None,
     };
     let Some(fit) = fit else {
         return Ok(());
@@ -547,4 +717,140 @@ pub(crate) fn overlapping_road_cells(
         }
     }
     overlapping
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::RoadNetwork;
+    use crate::surface::{SurfaceCells, NO_STUD};
+
+    const PLATE_STUDS: usize = 32;
+
+    struct Flat;
+    impl RestingHeights for Flat {
+        fn resting_y_ldu(&self, _: i32, _: i32) -> i32 {
+            0
+        }
+    }
+
+    fn layout(
+        id: u32,
+        wide: usize,
+        deep: usize,
+        present: impl Fn(usize, usize) -> bool,
+    ) -> Rc<RoadSurface> {
+        let (columns, rows) = (wide * PLATE_STUDS, deep * PLATE_STUDS);
+        let n = columns * rows;
+        let mut cells = SurfaceCells {
+            top: vec![0; n],
+            stud: vec![NO_STUD; n],
+            road: vec![0u8; n],
+            occupied: vec![0u8; n],
+        };
+        for r in 0..rows {
+            for c in 0..columns {
+                let i = r * columns + c;
+                if !present(c / PLATE_STUDS, r / PLATE_STUDS) {
+                    cells.top[i] = NO_TOP;
+                    continue;
+                }
+                cells.occupied[i] = 1;
+                let lane = (r % PLATE_STUDS, c % PLATE_STUDS);
+                if (13..19).contains(&lane.0) || (13..19).contains(&lane.1) {
+                    cells.road[i] = 1;
+                } else {
+                    cells.stud[i] = 0;
+                }
+            }
+        }
+        Rc::new(
+            RoadSurface::new(
+                id,
+                -(columns as i32) * HALF_STUD as i32,
+                -(rows as i32) * HALF_STUD as i32,
+                columns,
+                rows,
+                cells,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn snaps_over(
+        roads: &PlacedRoads,
+        network: &mut RoadNetwork,
+        held: &Rc<RoadSurface>,
+        scratch: &mut SnapScratch,
+        cursors: &[(i32, i32)],
+    ) -> Vec<Vec<RoadSnap>> {
+        let mut all = Vec::new();
+        for &(x, z) in cursors {
+            for preferred_rot in 0..QUARTER_TURNS {
+                let query = SnapQuery {
+                    surface: held,
+                    preferred_rot,
+                    direction: 1,
+                    cursor_x: f64::from(x),
+                    cursor_z: f64::from(z),
+                    turns: ANY_TURN,
+                };
+                road_snaps_near(roads, network, &Flat, &query, scratch).unwrap();
+                all.push(scratch.snaps.clone());
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn finds_the_same_snaps_for_a_builder_layout_when_its_search_is_larger_than_the_remembered_poses(
+    ) {
+        let crossing = layout(1, 1, 1, |_, _| true);
+        let held = layout(2, 6, 5, |c, r| r == 1 || c == 4 || (c == 0 && r > 1));
+        let mut placements = Vec::new();
+        let mut id = 0;
+        for row in -7..7 {
+            for column in -7..7 {
+                if (row + column) % 5 == 0 {
+                    continue;
+                }
+                id += 1;
+                placements.push(RoadPlacement {
+                    id,
+                    x: column * 640,
+                    z: row * 640,
+                    y_ldu: 0,
+                    rot: (id % 4) as u8,
+                    surface: Rc::clone(&crossing),
+                });
+            }
+        }
+        let mut network = RoadNetwork::new();
+        for placement in &placements {
+            network.add(placement).unwrap();
+        }
+        let roads = PlacedRoads::of(placements);
+        let cursors = [(0, 0), (320, -640), (-1280, 960), (700, 300), (4100, -3900)];
+        let mut warm = SnapScratch::default();
+        snaps_over(&roads, &mut network, &held, &mut warm, &cursors);
+        let room = warm.tried.slots.len();
+        let expected = snaps_over(&roads, &mut network, &held, &mut warm, &cursors);
+        assert_eq!(warm.tried.slots.len(), room);
+        assert!(expected.iter().any(|snaps| !snaps.is_empty()));
+        let mut found = Vec::new();
+        let mut outgrown = 0;
+        for cursor in cursors {
+            let mut cold = SnapScratch::default();
+            found.extend(snaps_over(
+                &roads,
+                &mut network,
+                &held,
+                &mut cold,
+                &[cursor],
+            ));
+            outgrown = outgrown.max(cold.tried.slots.len());
+        }
+        assert!(outgrown > FEWEST_TRIED_SLOTS);
+        assert_eq!(found, expected);
+    }
 }

@@ -4,6 +4,7 @@ import {
   allocationSession,
   allocationWindows,
   measureSteady,
+  MIN_WARM_CALLS,
   type AllocationSession,
   type HeapAllocation,
   type SessionWindow,
@@ -400,6 +401,23 @@ it(
     expect(() => allocationWindows(keepingOneObjectAt(DEEP_CHAIN_TIER_UP_CALLS), shape)).toThrow(
       /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke/,
     );
+  },
+  LONG_MEASUREMENT_TIMEOUT_MS,
+);
+
+it(
+  "refuses one object kept while its windows are still settling, before five matching windows in a row, in allocationWindows and measureSteady",
+  () => {
+    const refused =
+      /^a window of 100 calls with no collection, and no compile that accounts for its bytes, broke a settled reading of 0 bytes that then came back/;
+    const afterWarmUp = 2 * MIN_WARM_CALLS + 3 * WINDOW_CALLS + WINDOW_CALLS / 2;
+
+    expect(() =>
+      allocationWindows(keepingOneObjectAt(afterWarmUp), { ...FIXED_WINDOWS, warmWindows: 40 }),
+    ).toThrow(refused);
+    expect(() =>
+      measureSteady(keepingOneObjectAt(afterWarmUp), { ...STEADY_WINDOWS, warmWindows: 40 }),
+    ).toThrow(refused);
   },
   LONG_MEASUREMENT_TIMEOUT_MS,
 );

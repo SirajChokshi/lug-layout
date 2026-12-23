@@ -4,6 +4,7 @@ import { STARTER_FILE_URLS } from "../tokens.ts";
 export interface IStarterFiles {
   paths(): ReadonlyArray<string>;
   read(path: string): Promise<Uint8Array>;
+  url(path: string): string | null;
 }
 
 @injectable()
@@ -15,10 +16,14 @@ export class FetchedStarterFiles implements IStarterFiles {
   }
 
   async read(path: string): Promise<Uint8Array> {
-    const url = this.urls.get(path);
-    if (url === undefined) throw new Error(`the app ships no starter file ${path}`);
+    const url = this.url(path);
+    if (url === null) throw new Error(`the app ships no starter file ${path}`);
     const response = await fetch(url);
     if (!response.ok) throw new Error(`${path} can't be fetched: HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
+  }
+
+  url(path: string): string | null {
+    return this.urls.get(path) ?? null;
   }
 }
