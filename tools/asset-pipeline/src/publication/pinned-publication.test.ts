@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
+  missingPublicationFiles,
   publicationIndexKey,
+  reusablePublication,
   uploadPublication,
   verifyServedPublication,
   writeOrCheckPin,
@@ -128,6 +130,61 @@ it("reports unserved, tampered and miscounted files and refuses an index that is
   await expect(uploadPublication(shelf, new MemoryStore(), root, other)).rejects.toThrow(
     "run shelf --check",
   );
+});
+
+interface BuiltShelf {
+  readonly root: string;
+  readonly pin: ShelfPin;
+  readonly copy: string;
+  readonly inner: string;
+  readonly leaf: string;
+}
+
+async function completeShelf(): Promise<BuiltShelf> {
+  const { root, pin } = await shelfBuild();
+  const index = await readFile(join(root, "shelf.json"));
+  const copy = await addressed(root, "shelf.json", index);
+  const { shelves } = JSON.parse(new TextDecoder().decode(index)) as { shelves: [string] };
+  const inner = shelves[0];
+  const { items } = JSON.parse(await readFile(join(root, inner), "utf8")) as {
+    items: [string];
+  };
+  return { root, pin, copy, inner, leaf: items[0] };
+}
+
+it.each([
+  {
+    case: "a complete set",
+    damage: async (_built: BuiltShelf) => undefined,
+    missing: (_built: BuiltShelf) => [],
+  },
+  {
+    case: "a deleted content-addressed copy of the index",
+    damage: (built: BuiltShelf) => rm(join(built.root, built.copy)),
+    missing: (built: BuiltShelf) => [built.copy],
+  },
+  {
+    case: "a deleted listed leaf",
+    damage: (built: BuiltShelf) => rm(join(built.root, built.leaf)),
+    missing: (built: BuiltShelf) => [built.leaf],
+  },
+  {
+    case: "a nested index whose bytes don't match its hashed name",
+    damage: async (built: BuiltShelf) => {
+      const nested = await readFile(join(built.root, built.inner), "utf8");
+      await writeFile(join(built.root, built.inner), `${nested}\n`);
+    },
+    missing: (built: BuiltShelf) => [built.inner],
+  },
+])("reuses a built publication only when every file it names is there: $case", async (row) => {
+  const built = await completeShelf();
+  await row.damage(built);
+  const missing = row.missing(built);
+  const index = await readFile(join(built.root, shelf.indexFile));
+  expect({
+    reused: await reusablePublication(shelf, built.root, built.pin),
+    missing: await missingPublicationFiles(shelf, built.root, index, built.pin),
+  }).toEqual({ reused: missing.length === 0 ? built.pin.index.sha256 : null, missing });
 });
 
 it("writes a pin, then reports whether a rebuild matches it", async () => {

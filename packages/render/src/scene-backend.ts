@@ -113,6 +113,16 @@ export interface FarModelPlacement {
   readonly chunkKeys: ReadonlyArray<number>;
 }
 
+const CROSSING_RAMP_PREVIEW_BASE = -(2 ** 48);
+
+export function crossingRampPreviewChunk(chunk: number): number {
+  return CROSSING_RAMP_PREVIEW_BASE - chunk;
+}
+
+export function isCrossingRampPreviewChunk(key: number): boolean {
+  return key <= CROSSING_RAMP_PREVIEW_BASE;
+}
+
 export interface ChunkInstances {
   readonly originX: number;
   readonly originZ: number;
@@ -229,6 +239,8 @@ export interface TrackEndMarker {
   readonly kind: TrackEndKind;
   readonly widthLdu: number | null;
 }
+
+export type TrackJoinMarker = Omit<TrackEndMarker, "kind">;
 
 export const RAY_FLOATS = 6;
 export const RAY_NDC_X = 0;
@@ -377,7 +389,10 @@ export interface ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
+  setTrackEnds(
+    markers: ReadonlyArray<TrackEndMarker>,
+    joins?: ReadonlyArray<TrackJoinMarker>,
+  ): void;
   setGround(ground: GroundSettings | null): void;
   setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;

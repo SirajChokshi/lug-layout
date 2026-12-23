@@ -3,11 +3,9 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
-  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
-  type IEditor,
   type IHotbar,
   type IOutcomes,
   type PlaySnapshot,
@@ -26,7 +24,6 @@ import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolStatusProps {
-  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
@@ -227,30 +224,6 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-function HeldReplaceOffer({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: ShellSnapshot;
-}) {
-  const { modelImport, activeItem, mode, readOnly } = snapshot;
-  const item = modelImport?.item ?? null;
-  const offer = modelImport?.replaces;
-  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
-  return (
-    <button
-      type="button"
-      className="tool-replace"
-      data-action="replace-placed-copies"
-      disabled={readOnly}
-      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
-    >
-      {replaceOfferText(offer)}
-    </button>
-  );
-}
-
 function UnreachableBundle({
   error,
   onTryAgain,
@@ -289,7 +262,7 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
   );
 }
 
-export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
+export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
   const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
@@ -297,7 +270,6 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"

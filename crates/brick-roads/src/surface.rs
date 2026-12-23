@@ -4,6 +4,7 @@ pub const NO_TOP: i32 = -0x4000_0000;
 pub const NO_STUD: i32 = -0x4000_0000;
 
 pub(crate) const STUD: i64 = STUD_LDU as i64;
+const WORD_BITS: usize = 64;
 pub(crate) const HALF_STUD: i64 = STUD / 2;
 pub(crate) const SIDES: u8 = 4;
 pub(crate) const SIDE_DX: [i32; 4] = [-1, 1, 0, 0];
@@ -68,6 +69,7 @@ pub struct RoadSurface {
     pub(crate) open_runs: Vec<OpenRun>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct SurfaceCells {
     pub top: Vec<i32>,
     pub stud: Vec<i32>,
@@ -248,6 +250,7 @@ pub(crate) struct Stamp {
     pub row: Vec<i32>,
     pub top: Vec<i64>,
     pub present: Vec<bool>,
+    pub present_words: Vec<u64>,
     pub covered: Vec<bool>,
     pub stud: Vec<i64>,
     pub road: Vec<u8>,
@@ -318,12 +321,19 @@ impl Stamp {
                 seam_line_end.push(e as u32 + 1);
             }
         }
+        let mut present_words = vec![0u64; cells.len().div_ceil(WORD_BITS) + 1];
+        for (index, cell) in cells.iter().enumerate() {
+            if cell.present {
+                present_words[index / WORD_BITS] |= 1 << (index % WORD_BITS);
+            }
+        }
         Stamp {
             id,
             anchor_x,
             anchor_z,
             width,
             depth,
+            present_words,
             column: cells.iter().map(|cell| cell.column as i32).collect(),
             row: cells.iter().map(|cell| cell.row as i32).collect(),
             top: cells.iter().map(|cell| cell.top).collect(),
@@ -345,6 +355,18 @@ impl Stamp {
 
     pub fn cells(&self) -> usize {
         self.column.len()
+    }
+
+    pub fn present_run(&self, from: usize) -> u32 {
+        let word = from / WORD_BITS;
+        let shift = from % WORD_BITS;
+        let low = self.present_words[word] >> shift;
+        let high = if shift == 0 {
+            0
+        } else {
+            self.present_words[word + 1] << (WORD_BITS - shift)
+        };
+        (low | high) as u32
     }
 
     pub fn owns_cell(&self, column: i64, row: i64) -> bool {

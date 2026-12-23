@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
     is_connectivity, published_faces, record_json, source_code, ConnectorExtractor, Extraction,
-    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
-    TierRecord, CONNECTIVITY_LICENSE,
+    GeometryCopy, InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable,
+    ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
 use brick_ldraw::ldraw::parse;
 use brick_ldraw::Library;
@@ -126,7 +126,9 @@ fn run(args: &Args) -> Result<usize, String> {
     let library = LazyLibrary::new(args.ldraw.clone());
     let shadow = LazyLibrary::new(args.shadow.clone());
     let patch_files = LazyLibrary::new(args.patches.clone());
-    let verified = verified_patch_paths(&read_json(&args.patches.join(PATCH_MANIFEST))?);
+    let patch_manifest = read_json(&args.patches.join(PATCH_MANIFEST))?;
+    let verified = verified_patch_paths(&patch_manifest);
+    let copies = GeometryCopy::of_manifest(&patch_manifest);
     let inferred = read_json(&args.inferred)?;
     let probe_part = inferred["cavityProbe"].as_str().ok_or(format!(
         "{}: cavityProbe must be a part path",
@@ -136,6 +138,7 @@ fn run(args: &Args) -> Result<usize, String> {
         ShadowSnaps::new(&library, &shadow).patched(ShadowPatches {
             files: &patch_files,
             verified: &verified,
+            copies: &copies,
         }),
         PrimitiveConnectors::new(
             &library,

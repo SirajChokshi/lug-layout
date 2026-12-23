@@ -971,13 +971,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 .vocabulary
                 .size(Gender::Female, SectionShape::Round, band.radius)
                 == Some(radius);
-            let Some(length) = self
-                .vocabulary
-                .length(SectionShape::Round, band.to - band.from)
-                .filter(|&length| stud_sized && length >= reach)
-            else {
+            if !stud_sized
+                || self
+                    .vocabulary
+                    .length(SectionShape::Round, band.to - band.from)
+                    .is_none_or(|length| length < reach)
+            {
                 continue;
-            };
+            }
             if !band.arcs.as_deref().is_some_and(holds_half_circle) {
                 continue;
             }
@@ -1015,7 +1016,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 else {
                     continue;
                 };
-                found.push(DrawnReceptor {
+                let bore = WholeBore::of(&prepared.inward_walls, probe, band);
+                let Some(length) = self.vocabulary.length(SectionShape::Round, bore.length) else {
+                    continue;
+                };
+                let drawn = DrawnReceptor {
                     receptor: cylinder(
                         Gender::Female,
                         Caps::One,
@@ -1023,11 +1028,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                         length,
                         ldraw_frame([x, y, z], unit_axis(probe.axis, -probe.inward)),
                         false,
-                        &band.pieces,
+                        &bore.pieces,
                     ),
                     clearance,
-                    walls: band.walls.clone(),
-                });
+                    walls: bore.walls,
+                };
+                if !found.contains(&drawn) {
+                    found.push(drawn);
+                }
             }
         }
         found
@@ -1913,6 +1921,84 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     inference,
                 ),
             }
+        }
+    }
+}
+
+struct WholeBore {
+    length: f64,
+    pieces: Vec<u16>,
+    walls: Vec<DrawnWall>,
+}
+
+impl WholeBore {
+    fn of(walls: &[InwardWall], probe: &Probe, mouth: &Band) -> WholeBore {
+        let (i, j) = plan_axes(probe.axis);
+        let coaxial: Vec<&Band> = walls
+            .iter()
+            .filter(|InwardWall { axis, band }| {
+                *axis == probe.axis
+                    && identifies(band.radius - mouth.radius)
+                    && identifies(band.center[0] - probe.entrance[i])
+                    && identifies(band.center[1] - probe.entrance[j])
+            })
+            .map(|InwardWall { band, .. }| band)
+            .collect();
+        let span = |band: &Band| {
+            let at = probe.entrance[probe.axis];
+            let (a, b) = (
+                (band.from - at) * probe.inward,
+                (band.to - at) * probe.inward,
+            );
+            (a.min(b), a.max(b))
+        };
+        let mut stops: Vec<f64> = coaxial
+            .iter()
+            .flat_map(|band| {
+                let (low, high) = span(band);
+                [low, high]
+            })
+            .filter(|&stop| stop > IDENTIFY_LDU)
+            .collect();
+        stops.sort_by(f64::total_cmp);
+        let mut length = 0.0;
+        let mut pieces = Vec::new();
+        let mut drawn = Vec::new();
+        for stop in stops {
+            if stop <= length + IDENTIFY_LDU {
+                continue;
+            }
+            let middle = (length + stop) / 2.0;
+            let covering: Vec<&Band> = coaxial
+                .iter()
+                .copied()
+                .filter(|band| {
+                    let (low, high) = span(band);
+                    low < middle && middle < high
+                })
+                .collect();
+            let arcs: Option<Vec<ArcSpan>> = covering
+                .iter()
+                .map(|band| band.arcs.as_deref())
+                .collect::<Option<Vec<_>>>()
+                .map(|arcs| arcs.concat());
+            if !arcs.as_deref().is_some_and(holds_half_circle) {
+                break;
+            }
+            for band in covering {
+                pieces = joined_pieces(&pieces, &band.pieces);
+                for wall in &band.walls {
+                    if !drawn.contains(wall) {
+                        drawn.push(wall.clone());
+                    }
+                }
+            }
+            length = stop;
+        }
+        WholeBore {
+            length,
+            pieces,
+            walls: drawn,
         }
     }
 }
