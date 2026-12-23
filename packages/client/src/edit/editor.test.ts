@@ -33046,6 +33046,8 @@ it("drops a passing siding held beside a run laid off a user's own track file in
   expect(switchBeside.after).toEqual(switchBeside.before);
   expect(importedNear.detail).toContain("Click replaces 8 track pieces laid there");
   expect(importedFar.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedNear.detail).toContain("track joins at 2 of 2 ends");
+  expect(importedFar.detail).toContain("track joins at 2 of 2 ends");
   expect({
     nearModels: importedNear.modelsAfter - importedNear.modelsBefore,
     farModels: importedFar.modelsAfter - importedFar.modelsBefore,

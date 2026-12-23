@@ -9288,10 +9288,10 @@ export class Editor implements IEditor, IEditedWorld {
     const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
       this.search.accepts(connected, pose, yPlates, this.tileChoice.overlap),
     );
-    if (block !== null) return { pose, replaces: replaces.length, refusal: block };
+    if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
     if (!accepted) return null;
     this.modelInsert = { pose, replaces };
-    return { pose, replaces: replaces.length, refusal: null };
+    return { pose, replaces: replaces.length, joins: insertion.joins, refusal: null };
   }
 
   private carriedJoinAt(spot: LatticeSpot): LatticePose {

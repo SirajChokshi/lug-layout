@@ -86,6 +86,7 @@ export interface TrackJoinCount {
 export interface ModelInsertion {
   readonly pose: LatticePose;
   readonly replaces: number;
+  readonly joins: number;
   readonly refusal: Reason | null;
 }
 
@@ -595,6 +596,9 @@ export class PlacementQuery<Group> {
     if (joining || inserted) {
       this.search.evaluate(connected.model, pose, this.mates);
       this.host.trackJoins(placeable, pose, track);
+    }
+    if (inserted && inserted.refusal === null) {
+      track.trackJoins = Math.min(inserted.joins, track.trackEnds);
     }
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model);
