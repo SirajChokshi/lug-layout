@@ -23188,6 +23188,85 @@ function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<Readonl
   return runs.filter((run) => run.length > 1);
 }
 
+it("moving my own pinned group to another layer takes the hole-pin bridges its drop seated with it, though they also join a module left on Base, as one undo step, so the group's old layer can then be removed", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const layers = container.get(LAYER_SERVICE);
+  const partsLayer = (name: string) => {
+    const created = layers.create(name, "parts");
+    if (!created.ok) throw new Error(`the ${name} layer wasn't created`);
+    return created.value;
+  };
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const scenery = partsLayer("Scenery");
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  const detail = partsLayer("Detail");
+  layers.setActiveLayer(BASE_LAYER_ID);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(shownHint(editor.snapshot()).detail ?? "").toMatch(/Adds 6 × .+ to join /u);
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = layeredPoses(editor);
+  const depth = editor.snapshot().history.undoDepth;
+
+  editor.moveSelectionToLayer(detail, 0);
+  const moved = {
+    poses: layeredPoses(editor),
+    selected: selectedItems(editor),
+    depth: editor.snapshot().history.undoDepth,
+  };
+  const removal = editor.removeLayer(scenery);
+  const removed = layers.table().layer(scenery) ?? null;
+  editor.undo(0);
+  const restoredLayer = layers.table().layer(scenery)?.name;
+  editor.undo(0);
+  const undone = layeredPoses(editor);
+
+  const pin = dropped
+    .find((line) => !line.startsWith(module) && !line.startsWith(grip))
+    ?.split(" ")[0];
+  const onLayer = (layer: number) => [
+    `${module} 640,0 y0 on ${layer}`,
+    `${grip} 640,600 y0 on ${layer}`,
+    ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0 on ${layer}`),
+  ];
+  expect({ dropped, moved, removal, removed, restoredLayer, undone }).toEqual({
+    dropped: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(scenery)].toSorted(),
+    moved: {
+      poses: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(detail)].toSorted(),
+      selected: [grip, module].toSorted(),
+      depth: depth + 1,
+    },
+    removal: [],
+    removed: null,
+    restoredLayer: "Scenery",
+    undone: dropped,
+  });
+}, 180_000);
+
 it("a group drop that waits for a laid track's shape replays with the pins its lined-up holes take, in the same undo step as the move", async () => {
   const straight = await straightMeshPath();
   const holder: { held: HeldPartMeshLoader | null } = { held: null };

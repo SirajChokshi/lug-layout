@@ -14019,7 +14019,11 @@ export class Editor implements IEditor, IEditedWorld {
           .toSorted((a, b) => a - b)
           .map((placement) => track.laidPiece(placement))
       : [];
-    const edit = this.history.moveToLayer(placements, pieces, layer);
+    const edit = this.history.moveToLayer(
+      [...placements, ...this.seatedPinsJoining(placements)],
+      pieces,
+      layer,
+    );
     if (!edit) {
       reportUnchanged(
         this.outcomes,
@@ -14036,6 +14040,25 @@ export class Editor implements IEditor, IEditedWorld {
         : [explained(`"${target.name}" is hidden, so its parts can't be picked until it's shown`)],
     });
     this.select(keptSelection(members, update), pivot);
+  }
+
+  private seatedPinsJoining(moved: ReadonlyArray<PlacementRef>): ReadonlyArray<PlacementRef> {
+    const movedSet = new Set(moved);
+    const table = this.layers.table();
+    const partners = new Set<number>();
+    return this.placed.models().flatMap((pin) => {
+      if (movedSet.has(pin.placement) || !this.groupPins.has(pin.placement)) return [];
+      if (table.isHidden(pin.handle.layer) || table.isLocked(pin.handle.layer)) return [];
+      const id = this.searchIds.get(pin.id);
+      if (id === undefined) return [];
+      partners.clear();
+      this.search.matedPartners(id, partners);
+      for (const partner of partners) {
+        const mate = this.searchModels.get(partner);
+        if (mate && movedSet.has(mate.placement)) return [pin.placement];
+      }
+      return [];
+    });
   }
 
   private moveToLayerRefusal(
