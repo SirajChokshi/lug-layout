@@ -412,6 +412,36 @@ impl From<FlattenError> for VehicleError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum GeometryError {
+    Flatten(FlattenError),
+    Malformed { findings: Vec<MalformedGeometry> },
+}
+
+impl From<FlattenError> for GeometryError {
+    fn from(error: FlattenError) -> Self {
+        GeometryError::Flatten(error)
+    }
+}
+
+impl From<GeometryError> for VehicleError {
+    fn from(error: GeometryError) -> Self {
+        match error {
+            GeometryError::Flatten(error) => VehicleError::Flatten(error),
+            GeometryError::Malformed { findings } => VehicleError::Malformed { findings },
+        }
+    }
+}
+
+impl From<GeometryError> for CompileError {
+    fn from(error: GeometryError) -> Self {
+        match error {
+            GeometryError::Flatten(error) => CompileError::Flatten(error),
+            GeometryError::Malformed { findings } => CompileError::Malformed { findings },
+        }
+    }
+}
+
 impl From<CompileError> for VehicleError {
     fn from(error: CompileError) -> Self {
         VehicleError::Compile(error)
@@ -882,20 +912,20 @@ impl<'a, L: Library> Geometry<'a, L> {
             })
     }
 
-    fn flatten(&self, part: &str, targets: &[String]) -> Result<Flattened, VehicleError> {
+    fn flatten(&self, part: &str, targets: &[String]) -> Result<Flattened, GeometryError> {
         let path = self.path(part)?;
         let mut flattener = Flattener::new(self.library, Lod::Standard, targets);
         let flattened = flattener.flatten(&path)?;
         if flattener.malformed().is_empty() {
             Ok(flattened)
         } else {
-            Err(VehicleError::Malformed {
+            Err(GeometryError::Malformed {
                 findings: flattener.malformed().to_vec(),
             })
         }
     }
 
-    fn triangles(&mut self, part: &str) -> Result<&[Triangle], VehicleError> {
+    fn triangles(&mut self, part: &str) -> Result<&[Triangle], GeometryError> {
         if !self.triangles.contains_key(part) {
             let flattened = self.flatten(part, &[])?;
             self.triangles.insert(part.to_string(), flattened.triangles);
@@ -916,7 +946,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         assembled_pieces(&matrices, assembly, |i| self.pieces(&instances[i].part))
     }
 
-    fn bounds(&mut self, part: &str) -> Result<Bounds, VehicleError> {
+    fn bounds(&mut self, part: &str) -> Result<Bounds, GeometryError> {
         if let Some(bounds) = self.bounds.get(part) {
             return Ok(*bounds);
         }
@@ -925,7 +955,7 @@ impl<'a, L: Library> Geometry<'a, L> {
         Ok(bounds)
     }
 
-    fn obsolete_sources(&self, part: &str) -> Result<Vec<String>, VehicleError> {
+    fn obsolete_sources(&self, part: &str) -> Result<Vec<String>, GeometryError> {
         Ok(self
             .flatten(part, &[])?
             .files
@@ -1033,7 +1063,7 @@ impl<'a, L: Library> Geometry<'a, L> {
     }
 }
 
-pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], VehicleError> {
+pub fn part_bounds<L: Library>(library: &L, part: &str) -> Result<[Vec3; 2], GeometryError> {
     let gear = RunningGear {
         rails: &[],
         stud_primitives: &[],
@@ -3193,7 +3223,7 @@ fn analyse<L: Library>(
     let local = members
         .iter()
         .map(|&i| geometry.bounds(&instances[i].part))
-        .collect::<Result<Vec<Bounds>, VehicleError>>()?;
+        .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
     let joins = Joins::new(instances, members, &placed);
     let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;

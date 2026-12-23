@@ -36,18 +36,19 @@ impl BlueBrickReader {
 
     pub fn read(&self, bytes: &[u8]) -> Result<BlueBrickMap, BlueBrickError> {
         let root = Element::parse(bytes).map_err(BlueBrickError::NotXml)?;
-        if root.name() != MAP_ELEMENT {
+        if root.name != MAP_ELEMENT {
             return Err(BlueBrickError::NotMap(format!(
                 "its root element is <{}>, not <{MAP_ELEMENT}>",
-                root.name()
+                root.name
             )));
         }
         let map = Node::root(&root);
         let version = map
             .child("Version")
             .ok_or_else(|| BlueBrickError::NotMap("its <Map> has no <Version>".to_string()))?;
-        let version = u32::try_from(version.as_integer()?)
-            .map_err(|_| version.malformed(format!("{:?} isn't a version", version.text())))?;
+        let version = u32::try_from(version.as_integer()?).map_err(|_| {
+            version.malformed(format!("{:?} isn't a version", version.element.text))
+        })?;
         if version > NEWEST_FORMAT {
             return Err(BlueBrickError::NewerVersion { version });
         }
@@ -58,6 +59,7 @@ impl BlueBrickReader {
         let mut issues = Vec::new();
         for (position, layer) in map.required("Layers")?.each("Layer").enumerate() {
             let layer_type = layer
+                .element
                 .attribute("type")
                 .ok_or_else(|| layer.malformed("has no type attribute"))?;
             let Some(reader) = self
@@ -115,7 +117,7 @@ fn read_properties(map: &Node<'_>, format: Format) -> Result<MapProperties, Blue
     Ok(MapProperties {
         author: map.string("Author")?,
         lug: map.string("LUG")?,
-        event: map.required_any(&EVENT_ELEMENTS)?.text().to_string(),
+        event: map.required_any(&EVENT_ELEMENTS)?.element.text.to_string(),
         date: map.read("Date", format)?,
         comment: if format.version() >= 1 {
             map.string("Comment")?
