@@ -1185,7 +1185,6 @@ export interface EditorOptions {
   readonly pixelRatio: number;
   readonly look: LookSettings;
   readonly tier: ChunkTier | null;
-  readonly openingDistanceLdu?: number | null;
 }
 
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
@@ -4574,7 +4573,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.backend.setShadows(shadows);
       this.update({ shadows });
       this.frames.forceTier(options.tier);
-      this.camera.setOpeningDistance(options.openingDistanceLdu ?? null);
       const index = await this.reachIndex(firstIndexLoad);
       if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);

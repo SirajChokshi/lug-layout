@@ -105,6 +105,29 @@ container.load(
 );
 const params = readEditorParams(location.search);
 
+let openingDistanceApplied = false;
+
+function openAtDistance(distanceLdu: number): void {
+  if (openingDistanceApplied) return;
+  openingDistanceApplied = true;
+  const editor = container.get(EDITOR);
+  const applyWhenReady = (): void => {
+    if (editor.snapshot().status !== "ready") return;
+    unsubscribe();
+    const applyOnceFramed = (): void => {
+      if (editor.renderedFrames() === 0) {
+        requestAnimationFrame(applyOnceFramed);
+        return;
+      }
+      editor.setViewDistance(distanceLdu);
+      editor.goTo(0, 0);
+    };
+    requestAnimationFrame(applyOnceFramed);
+  };
+  const unsubscribe = editor.subscribe(applyWhenReady);
+  applyWhenReady();
+}
+
 function root(): ReactNode {
   const page = readSitePage(location.search);
   switch (page) {
@@ -113,6 +136,7 @@ function root(): ReactNode {
     case "about":
       return <AboutPage credits={container.get(CREDITS)} disclaimer={TRADEMARK_DISCLAIMER} />;
     case "app":
+      if (params.openingDistanceLdu !== null) openAtDistance(params.openingDistanceLdu);
       break;
     default: {
       const unhandled: never = page;
@@ -152,7 +176,6 @@ function root(): ReactNode {
         pixelRatio: scenePixelRatio(),
         look: params.look,
         tier: params.tier,
-        openingDistanceLdu: params.openingDistanceLdu,
       }}
       disclaimer={TRADEMARK_DISCLAIMER}
       showState={params.showEditState}
