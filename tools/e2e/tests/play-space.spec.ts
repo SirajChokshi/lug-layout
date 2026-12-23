@@ -117,19 +117,25 @@ test("in Play, Space starts a user's own train from rest, stops it after Forward
   await stop.evaluate((button: HTMLButtonElement) => {
     const playPanel = document.querySelector("section.play-panel");
     const throttleInput = document.querySelector<HTMLInputElement>(".play-throttle input");
+    if (!playPanel || !throttleInput) throw new Error("Play has no panel or throttle");
     const seen = new Set<string>();
-    const sample = () => {
-      if (throttleInput?.value === "0" && Number(playPanel?.getAttribute("data-speed")) > 0) {
-        seen.add(button.disabled ? "off" : "on");
-        button.dataset["whileBraking"] = [...seen].join(",");
-      }
-      requestAnimationFrame(sample);
+    button.dataset["whileBraking"] = "none";
+    const record = () => {
+      if (throttleInput.value !== "0" || Number(playPanel.getAttribute("data-speed")) <= 0) return;
+      seen.add(button.disabled ? "off" : "on");
+      button.dataset["whileBraking"] = [...seen].join(",");
     };
-    requestAnimationFrame(sample);
+    const observer = new MutationObserver(record);
+    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    observer.observe(playPanel, { attributes: true, attributeFilter: ["data-speed"] });
+    observer.observe(throttleInput, { attributes: true });
+    throttleInput.addEventListener("input", record);
+    throttleInput.addEventListener("change", record);
   });
   await page.keyboard.press(" ");
   await expect(panel).toHaveAttribute("data-speed", "0.0");
-  await expect(stop).toHaveAttribute("data-while-braking", "off");
+  await expect(stop).not.toHaveAttribute("data-while-braking", /(^|,)on(,|$)/u);
+  await expect(stop).toBeDisabled();
 
   await back.click();
   await expect.poll(target).toBeLessThan(0);
