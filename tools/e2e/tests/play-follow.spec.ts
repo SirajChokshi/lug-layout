@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { EditorPage, TRACK_ITEM, isCurve, nearestLattice, routeMiddle } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
@@ -6,6 +8,9 @@ const THROTTLE_PRESSES = 3;
 const SAMPLE_MS = 100;
 const LAP_RETURN_SHARE = 1 / 4;
 const STILL_FRAMES = 3;
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
 
 interface CameraView {
   readonly targetX: number;
@@ -140,4 +145,66 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
     recentredWithinALap: true,
     distancesWhileFollowing: [followed.framed],
   });
+});
+
+async function drivenTag(page: Page): Promise<{ x: number; safeCentreX: number; right: number }> {
+  return page.evaluate(() => {
+    const tag = document
+      .querySelector('.train-tags .train-tag[data-driven="true"]')
+      ?.getBoundingClientRect();
+    const side = document.querySelector(".side-panel")?.getBoundingClientRect();
+    const library = document.querySelector(".library")?.getBoundingClientRect();
+    const left = library && library.width > 0 ? library.right : 0;
+    const right = side && side.width > 0 ? side.left : innerWidth;
+    return {
+      x: tag ? tag.left + tag.width / 2 : Number.NaN,
+      safeCentreX: (left + right) / 2,
+      right,
+    };
+  });
+}
+
+test("Chase keeps a builder's own train in the uncovered canvas, clear of the right column", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === 0);
+  const west = ends.find((end) => end.heading === 8);
+  if (!east || !west) throw new Error("a straight run has two ends");
+  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  await editor.escape();
+  const middle = (await editor.trackRoutes()).filter((route) => isCurve(route)).map(routeMiddle)[0];
+  if (!middle) throw new Error("the oval has no curve");
+  const wagons = await editor.importModel(MY_WAGONS);
+  expect(wagons.status, wagons.text).toBe("placeable");
+  await editor.placeAt(wagons.item, middle);
+  await editor.escape();
+  expect(await editor.trainsOnRails()).toBe(1);
+  await editor.startPlay();
+  const panel = page.locator("section.play-panel");
+  for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
+  await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBeGreaterThan(0);
+  await panel.locator('.play-camera [data-camera="chase"]').click();
+  await expect(panel.locator('.play-camera [data-camera="chase"]')).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.waitForTimeout(1500);
+  const readings: { x: number; safeCentreX: number; right: number }[] = [];
+  for (let at = 0; at < 5; at++) {
+    readings.push(await drivenTag(page));
+    await page.waitForTimeout(700);
+  }
+  expect(readings.map(({ x, safeCentreX, right }) => x < safeCentreX && x < right)).toEqual([
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
 });
