@@ -5,7 +5,7 @@ test("each tool shows one short tip in the status bar the first time it is used,
   page,
 }) => {
   const editor = await EditorPage.open(page);
-  const tip = page.locator(".tool-hud [data-tool-tip]");
+  const tip = page.locator(".editor-footer [data-tool-tip]");
   await expect(tip).toContainText("Click a piece, or drag to box several.");
 
   await editor.choose(TRACK_ITEM);
@@ -39,32 +39,34 @@ test.describe("at 1024×768", () => {
   }) => {
     const editor = await EditorPage.open(page);
     await editor.choose(TRACK_ITEM);
-    await expect(page.locator(".tool-hud [data-tool-tip]")).toBeVisible();
+    await expect(page.locator(".editor-footer [data-tool-tip]")).toBeVisible();
     const clipped = await page.evaluate(() => {
-      const hudElement = document.querySelector(".tool-hud");
-      const hud = hudElement?.getBoundingClientRect();
+      const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
       const parts = [
         ...document.querySelectorAll<HTMLElement>(
-          ".tool-hud .tool-title, .tool-first-tip-text, .tool-hints li, .status-legal a",
+          ".tool-hud .tool-title, .tool-first-tip-text, .tool-hints li, .status-legal-text, .status-legal a",
         ),
       ];
       return parts
         .filter((part) => {
           const box = part.getBoundingClientRect();
-          const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
+          const parent = part.parentElement?.getBoundingClientRect();
           return (
-            hud === undefined ||
             footer === undefined ||
+            parent === undefined ||
+            part.scrollWidth > part.clientWidth + 1 ||
             box.top < footer.top ||
             box.bottom > footer.bottom ||
             box.right > footer.right ||
-            (hudElement?.contains(part) === true &&
-              box.right > (part.parentElement?.getBoundingClientRect().right ?? 0) + 0.5)
+            box.right > parent.right + 0.5
           );
         })
         .map((part) => part.textContent ?? "");
     });
     expect(clipped).toEqual([]);
+    await expect(page.locator(".status-legal-text")).toBeVisible();
+    const legal = await page.locator(".status-legal").evaluate((element) => element.textContent);
+    expect(legal).toMatch(/\. Credits/u);
     await expect(page.locator(".tool-hud .tool-hints li")).toHaveCount(3);
   });
 });

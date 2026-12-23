@@ -457,36 +457,13 @@ button.world-flag {
   font-size: var(--text-caption);
 }
 
+.editor-footer:has(> .tool-first-tip) {
+  max-height: none;
+}
+
 .status-legal {
   flex: 0 1 auto;
   margin: 0 0 0 auto;
-}
-
-.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) {
-  flex-wrap: nowrap;
-}
-
-.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) > .tool-hud {
-  flex: 1 1 auto;
-}
-
-.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) > .status-legal {
-  display: flex;
-  flex: 0 1000 auto;
-  align-items: center;
-  min-width: calc(var(--control-min-size) * 4);
-  white-space: nowrap;
-}
-
-.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) .status-legal a {
-  flex: none;
-}
-
-.editor:not([data-layout="narrow"]) > .editor-footer:has(.tool-first-tip) .status-legal-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .status-legal a,
@@ -612,6 +589,7 @@ button.world-flag {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .tool-first-tip,
 .editor[data-layout="narrow"][data-drawer] .hotbar-dock,
 .editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
@@ -2301,6 +2279,7 @@ button.plan-issue:hover {
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
 .editor[data-showcase="on"] > .editor-footer > .tool-hud,
+.editor[data-showcase="on"] > .editor-footer > .tool-first-tip,
 .editor[data-showcase="on"] > section > .hotbar-dock,
 .editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;

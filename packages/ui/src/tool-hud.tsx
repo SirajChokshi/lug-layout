@@ -340,6 +340,16 @@ export function ToolStatus({
   );
   return (
     <>
+      {tip !== null && (
+        <div className="tool-first-tip" data-tool-tip="">
+          <span className="tool-first-tip-text" aria-hidden="true">
+            {tip}
+          </span>
+          <button type="button" className="tool-first-tip-done" onClick={() => toolTips.dismiss()}>
+            Got it
+          </button>
+        </div>
+      )}
       <div className="tool-hud" data-tone={view.tone}>
         <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
@@ -358,20 +368,6 @@ export function ToolStatus({
             <MissingLayoutEngine error={snapshot.error} />
           )}
         </div>
-        {tip !== null && (
-          <span className="tool-first-tip" data-tool-tip="">
-            <span className="tool-first-tip-text" title={tip} aria-hidden="true">
-              {tip}
-            </span>
-            <button
-              type="button"
-              className="tool-first-tip-done"
-              onClick={() => toolTips.dismiss()}
-            >
-              Got it
-            </button>
-          </span>
-        )}
         {view.hints.length > 0 && (
           <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
             {view.hints.map((hint) => (
