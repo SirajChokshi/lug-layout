@@ -52,10 +52,12 @@ function ConfirmDialog({
         pressedBackdrop.current = event.target === event.currentTarget;
       }}
       onPointerUp={(event) => {
-        pressedBackdrop.current = pressedBackdrop.current && event.target === event.currentTarget;
+        pressedBackdrop.current =
+          pressedBackdrop.current &&
+          document.elementFromPoint(event.clientX, event.clientY) === event.currentTarget;
       }}
       onClick={(event) => {
-        if (pressedBackdrop.current && event.target === event.currentTarget)
+        if (pressedBackdrop.current && event.target === event.currentTarget && event.detail < 2)
           confirmations.answer(false);
         pressedBackdrop.current = false;
       }}
@@ -72,7 +74,11 @@ function ConfirmDialog({
         <h2 id={titleId}>{asked.title}</h2>
         <p id={detailId}>{asked.detail}</p>
         <div className="confirm-actions">
-          <button ref={cancel} type="button" onClick={() => confirmations.answer(false)}>
+          <button
+            ref={cancel}
+            type="button"
+            onClick={(event) => event.detail < 2 && confirmations.answer(false)}
+          >
             Cancel
           </button>
           <button

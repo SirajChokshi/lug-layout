@@ -42,19 +42,26 @@ const CLICK_EVENTS = [
 ] as const;
 const REPEAT_CLICK_MS = 500;
 const REPEAT_CLICK_PX = 6;
+const REPEAT_TAP_PX = 48;
 
-function swallowRepeatedClicks(closing: MouseEvent): void {
+function swallowRepeatedClicks(closing: MouseEvent): () => void {
   const until = performance.now() + REPEAT_CLICK_MS;
   let repeating = false;
+  const timer = setTimeout(() => release(), REPEAT_CLICK_MS * 2);
   const release = (): void => {
+    clearTimeout(timer);
     for (const type of CLICK_EVENTS) window.removeEventListener(type, onClick, true);
   };
   const onClick = (event: Event): void => {
     if (!(event instanceof MouseEvent)) return;
     if (event.type === "pointerdown") {
+      const reach =
+        event instanceof PointerEvent && event.pointerType === "touch"
+          ? REPEAT_TAP_PX
+          : REPEAT_CLICK_PX;
       const near =
-        Math.abs(event.clientX - closing.clientX) <= REPEAT_CLICK_PX &&
-        Math.abs(event.clientY - closing.clientY) <= REPEAT_CLICK_PX;
+        Math.abs(event.clientX - closing.clientX) <= reach &&
+        Math.abs(event.clientY - closing.clientY) <= reach;
       if (!near || performance.now() > until) {
         release();
         return;
@@ -64,9 +71,9 @@ function swallowRepeatedClicks(closing: MouseEvent): void {
     if (!repeating) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.type === "click") repeating = false;
   };
   for (const type of CLICK_EVENTS) window.addEventListener(type, onClick, true);
+  return release;
 }
 
 function closePopovers(): void {
@@ -78,6 +85,7 @@ export class Confirmations implements IConfirmations {
   private asked: Asked | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly heldKeys = new Set<string>();
+  private releaseClicks: (() => void) | null = null;
 
   ask(request: ConfirmRequest): Promise<boolean> {
     this.answer(false);
@@ -122,10 +130,14 @@ export class Confirmations implements IConfirmations {
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
       this.heldKeys.clear();
+      this.releaseClicks?.();
+      this.releaseClicks = null;
     };
   }
 
   hold(dialog: HTMLElement, keepFocus: () => void): () => void {
+    this.releaseClicks?.();
+    this.releaseClicks = null;
     closePopovers();
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Tab") return;
@@ -162,7 +174,9 @@ export class Confirmations implements IConfirmations {
       window.removeEventListener("dragover", refuseDrop, true);
       window.removeEventListener("drop", refuseDrop, true);
       this.swallowHeld();
-      if (lastClick !== null && lastClick.detail > 0) swallowRepeatedClicks(lastClick);
+      if (lastClick !== null && lastClick.detail > 0) {
+        this.releaseClicks = swallowRepeatedClicks(lastClick);
+      }
     };
   }
 

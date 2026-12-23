@@ -23,6 +23,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function releaseOn(target: HTMLElement, at: { clientX?: number; clientY?: number } = {}): void {
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => target,
+  });
+  fireEvent.pointerUp(target, at);
+}
+
 const REQUEST = { title: 'Delete "World 1"?', detail: "This can't be undone.", action: "Delete" };
 
 function services() {
@@ -136,7 +144,7 @@ describe("confirmation dialog", () => {
     if (!backdrop) throw new Error("the confirmation has no backdrop");
     fireEvent.pointerDown(backdrop);
     const openAfterPress = screen.queryByRole("alertdialog") !== null;
-    fireEvent.pointerUp(backdrop);
+    releaseOn(backdrop);
     fireEvent.click(backdrop);
     const reached: string[] = [];
     const onKey = (event: KeyboardEvent): void => {
@@ -235,6 +243,43 @@ describe("pointer gestures around the confirmation", () => {
     expect({ answer: await answered, reached }).toEqual({ answer: true, reached: [] });
   });
 
+  it("swallows the double-click event and a second tap that lands a little away", async () => {
+    const { confirmations } = mountOverWorlds();
+    const underneath = screen.getByRole("button", { name: "Delete world" });
+    const reached: string[] = [];
+    for (const type of ["pointerdown", "click", "dblclick"]) {
+      underneath.addEventListener(type, () => reached.push(type));
+    }
+    const answered = ask(confirmations);
+    const action = screen.getByRole("button", { name: "Delete" });
+    fireEvent.pointerDown(action, { clientX: 40, clientY: 40, pointerType: "touch" });
+    fireEvent.click(action, { clientX: 40, clientY: 40, detail: 1 });
+    await act(async () => {});
+    const tap = { clientX: 64, clientY: 52, pointerType: "touch" };
+    fireEvent.pointerDown(underneath, tap);
+    fireEvent.pointerUp(underneath, tap);
+    fireEvent.click(underneath, { ...tap, detail: 2 });
+    fireEvent.dblClick(underneath, { ...tap, detail: 2 });
+
+    expect({ answer: await answered, reached }).toEqual({ answer: true, reached: [] });
+  });
+
+  it("stays open when the second click of the double-click that opened it lands on Cancel or the backdrop", async () => {
+    const { confirmations } = mountOverWorlds();
+    const answered = ask(confirmations);
+    const dialog = screen.getByRole("alertdialog");
+    const backdrop = dialog.parentElement;
+    if (!backdrop) throw new Error("the confirmation has no backdrop");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }), { detail: 2 });
+    fireEvent.pointerDown(backdrop);
+    releaseOn(backdrop);
+    fireEvent.click(backdrop, { detail: 2 });
+    const stillOpen = screen.queryByRole("alertdialog") !== null;
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }), { detail: 1 });
+
+    expect({ stillOpen, answer: await answered }).toEqual({ stillOpen: true, answer: false });
+  });
+
   it("stays open when a press on the backdrop is released inside the dialog", async () => {
     const { confirmations } = mountOverWorlds();
     const answered = ask(confirmations);
@@ -242,11 +287,15 @@ describe("pointer gestures around the confirmation", () => {
     const backdrop = dialog.parentElement;
     if (!backdrop) throw new Error("the confirmation has no backdrop");
     fireEvent.pointerDown(backdrop);
-    fireEvent.pointerUp(dialog);
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => dialog,
+    });
+    fireEvent.pointerUp(backdrop);
     fireEvent.click(backdrop);
     const stillOpen = screen.queryByRole("alertdialog") !== null;
     fireEvent.pointerDown(backdrop, { clientX: 300, clientY: 300 });
-    fireEvent.pointerUp(backdrop, { clientX: 300, clientY: 300 });
+    releaseOn(backdrop, { clientX: 300, clientY: 300 });
     fireEvent.click(backdrop, { clientX: 300, clientY: 300 });
 
     expect({ stillOpen, answer: await answered }).toEqual({ stillOpen: true, answer: false });
