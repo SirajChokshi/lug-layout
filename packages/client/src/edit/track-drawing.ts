@@ -195,6 +195,7 @@ import {
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
   INSTANCE_MATRIX_FLOATS,
+  STUD_OF_UNOWNED_PART,
   type ChunkInstances,
   type GhostGlyphs,
   type WorldBox,
@@ -7697,6 +7698,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       );
     });
     const base: ChunkPartInstances = { originX, originZ, count, partIndex, colorIndex, matrices };
-    return withStuds(base, this.parts, this.colors);
+    const chunk = withStuds(base, this.parts, this.colors);
+    const studOwners = new Uint32Array(chunk.studs.count);
+    let stud = 0;
+    for (let i = 0; i < count; i++) {
+      const part = partIndex[i] ?? 0;
+      const studs = this.parts[part]?.studPrimitiveIndex.length ?? 0;
+      studOwners.fill(
+        (STUD_OF_UNOWNED_PART | part) >>> 0,
+        stud,
+        Math.min(stud + studs, studOwners.length),
+      );
+      stud += studs;
+    }
+    return { ...chunk, studOwners };
   }
 }
