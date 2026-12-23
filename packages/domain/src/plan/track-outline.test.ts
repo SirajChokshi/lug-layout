@@ -1,3 +1,4 @@
+import { attachCoverage } from "../kernel-cover.ts";
 import { pose16, zeta16, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
@@ -48,16 +49,15 @@ function rect(minX: number, minZ: number, maxX: number, maxZ: number): LduRect {
 }
 
 function meets(outline: TrackOutline, r: LduRect): boolean {
-  const coverage = {
-    surfaceEdges: Float64Array.of(r.minX, r.minZ, r.maxX, r.maxZ),
-    reachLdu: 0,
-    kernel: ON_KERNEL,
-  };
+  const coverage = attachCoverage(
+    { surfaceEdges: Float64Array.of(r.minX, r.minZ, r.maxX, r.maxZ), reachLdu: 0 },
+    ON_KERNEL,
+  );
   return (outlinePlanFindings(outline, coverage, new Float64Array(0)) & PLAN_MEETS_TABLE) !== 0;
 }
 
 function jointOnSeam(outline: TrackOutline, edges: Float64Array): boolean {
-  const coverage = { surfaceEdges: new Float64Array(0), reachLdu: 0, kernel: ON_KERNEL };
+  const coverage = attachCoverage({ surfaceEdges: new Float64Array(0), reachLdu: 0 }, ON_KERNEL);
   return ((outlineSeamFindings(outline, coverage, edges)[0] ?? 0) & PLAN_SEAM_JOINED) !== 0;
 }
 

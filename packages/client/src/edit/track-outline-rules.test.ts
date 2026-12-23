@@ -6,6 +6,7 @@ import {
 } from "@brr/catalog";
 import {
   NO_MEETINGS,
+  coverageContext,
   outlinePlanFindings,
   PlanDelta,
   PLAN_MEETS_TABLE,
@@ -608,11 +609,7 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       straight &&
         (outlinePlanFindings(
           straight,
-          {
-            surfaceEdges: Float64Array.of(beyond.minX, beyond.minZ, beyond.maxX, beyond.maxZ),
-            reachLdu: 0,
-            kernel: { kernel },
-          },
+          coverageContext([beyond], 0, { kernel }),
           new Float64Array(0),
         ) &
           PLAN_MEETS_TABLE) !==

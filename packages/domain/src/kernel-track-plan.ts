@@ -1,4 +1,4 @@
-import { CoverageEngineMissing, type CoverageKernel } from "./kernel-cover.ts";
+import { CoverageEngineMissing, coverageKernelOf } from "./kernel-cover.ts";
 import {
   PLAN_ASK_FINDINGS,
   PLAN_ASK_REACH,
@@ -12,7 +12,7 @@ import {
 } from "./layout-kernel.ts";
 import type { TrackOutline } from "./plan/track-outline.ts";
 
-type PlanCoverage = KernelPlanRegion["coverage"] & { readonly kernel: CoverageKernel };
+type PlanCoverage = KernelPlanRegion["coverage"];
 
 const outlines: KernelPlanOutline[] = [];
 const region = {
@@ -25,7 +25,7 @@ const region = {
 const EMPTY = new Float64Array(0);
 const regions: KernelPlanRegion[] = [region];
 function trackPlanEngine(coverage: PlanCoverage): LayoutKernel {
-  const kernel = coverage.kernel.kernel;
+  const kernel = coverageKernelOf(coverage).kernel;
   if (kernel === null) throw new CoverageEngineMissing();
   return kernel;
 }

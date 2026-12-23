@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
+  attachCoverage,
   CoverageScratch,
   emptyFacts,
   outlinePlanFindings,
@@ -903,18 +904,12 @@ function outlineQueries(track: TrackDrawing): ReadonlyArray<OutlineQuery> {
 }
 
 const ON_KERNEL = { kernel };
-const tableCoverage = new Map<
-  Float64Array,
-  { surfaceEdges: Float64Array; reachLdu: number; kernel: typeof ON_KERNEL }
->();
+const tableCoverage = new Map<Float64Array, { surfaceEdges: Float64Array; reachLdu: number }>();
 const NO_SEAM_EDGES = new Float64Array(0);
 
 function outlineMeetsTable(outline: OutlineQuery["outline"], rect: Float64Array): boolean {
-  const coverage = tableCoverage.get(rect) ?? {
-    surfaceEdges: rect,
-    reachLdu: 0,
-    kernel: ON_KERNEL,
-  };
+  const coverage =
+    tableCoverage.get(rect) ?? attachCoverage({ surfaceEdges: rect, reachLdu: 0 }, ON_KERNEL);
   tableCoverage.set(rect, coverage);
   return (outlinePlanFindings(outline, coverage, NO_SEAM_EDGES) & PLAN_MEETS_TABLE) !== 0;
 }
