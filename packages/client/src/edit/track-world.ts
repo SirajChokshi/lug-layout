@@ -375,6 +375,7 @@ export class TrackWorld implements ITrackWorld {
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
     this.placed = placed;
     this.track = this.newDrawing(bundle);
+    this.joinWorldNetwork(this.track);
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
@@ -987,6 +988,7 @@ export class TrackWorld implements ITrackWorld {
     this.modelBands.clear();
     for (const key of this.track?.chunkKeys() ?? []) this.backend.deleteChunk(key);
     this.track = track;
+    if (track) this.joinWorldNetwork(track);
     this.syncLaidTrack();
     if (track && this.trackSupport) track.setSupport(this.trackSupport);
     for (const key of track?.chunkKeys() ?? []) {
@@ -1037,6 +1039,11 @@ export class TrackWorld implements ITrackWorld {
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);
+    if (this.track) drawing.useTool(this.track.activeTool);
+    return drawing;
+  }
+
+  private joinWorldNetwork(drawing: TrackDrawing): void {
     drawing.useWorldNetwork({
       network: this.network,
       syncLaid: (members) => {
@@ -1049,8 +1056,6 @@ export class TrackWorld implements ITrackWorld {
         return model ? this.trackOwnerOf(model) : undefined;
       },
     });
-    if (this.track) drawing.useTool(this.track.activeTool);
-    return drawing;
   }
 
   setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void {
