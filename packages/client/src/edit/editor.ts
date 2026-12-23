@@ -7482,6 +7482,14 @@ export class Editor implements IEditor, IEditedWorld {
         { kind: "pointer", aim: this.pick },
         performance.now(),
       );
+      if (this.query.unanswered) {
+        this.backend.placeGhost(
+          this.pick.x,
+          this.query.yPlates * PLATE_LDU,
+          this.pick.z,
+          this.pick.rot,
+        );
+      }
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
