@@ -1,4 +1,4 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
@@ -91,6 +91,7 @@ pub struct RestFaces {
     footings: FxHashMap<PlacementId, FootingBounds>,
     footing_buckets: FxHashMap<(i32, i32), Vec<PlacementId>>,
     footings_dirty: Vec<PlacementId>,
+    marked: FxHashSet<PlacementId>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
 }
@@ -285,13 +286,19 @@ impl RestFaces {
                 owner: placement,
             });
         }
-        self.footings_dirty.push(placement);
+        self.mark(placement);
         self.placed.insert(placement, (part, pose));
         Ok(())
     }
 
     pub fn placement(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
         self.placed.get(&placement).copied()
+    }
+
+    fn mark(&mut self, placement: PlacementId) {
+        if self.marked.insert(placement) {
+            self.footings_dirty.push(placement);
+        }
     }
 
     fn drop_footings(&mut self, placement: PlacementId) {
@@ -357,6 +364,7 @@ impl RestFaces {
             );
         }
         dirty.clear();
+        self.marked.clear();
         self.footings_dirty = dirty;
     }
 
@@ -439,7 +447,9 @@ impl RestFaces {
                 }
             }
         }
-        self.footings_dirty.push(placement);
+        if self.marked.insert(placement) {
+            self.footings_dirty.push(placement);
+        }
         if shape.released && shape.placed == 0 {
             self.shapes.remove(&part);
         }
@@ -452,6 +462,7 @@ impl RestFaces {
         self.footings.clear();
         self.footing_buckets.clear();
         self.footings_dirty.clear();
+        self.marked.clear();
         self.shapes.retain(|_, shape| !shape.released);
         for shape in self.shapes.values_mut() {
             shape.placed = 0;
@@ -618,6 +629,34 @@ mod tests {
 
     fn pose(x: i32, z: i32, y_plates: i32, turn: QuarterTurn) -> LatticePose {
         LatticePose::new(x, z, y_plates, turn)
+    }
+
+    #[test]
+    fn moving_a_group_many_times_marks_each_placement_once_until_the_next_check() {
+        let mut faces = platform();
+        let group: Vec<PlacementId> = (0..4).map(PlacementId).collect();
+        for (&id, x) in group.iter().zip((0..).step_by(40)) {
+            faces
+                .insert(id, TILE, pose(x, 0, 0, QuarterTurn::R0))
+                .unwrap();
+        }
+        for step in 0..100 {
+            let dx = if step % 2 == 0 { 20 } else { -20 };
+            for &id in &group {
+                let (part, at) = faces.placement(id).unwrap();
+                faces.remove(id).unwrap();
+                faces
+                    .insert(id, part, pose(at.x + dx, at.z, at.y_plates, at.turn))
+                    .unwrap();
+            }
+        }
+        let marked_before_the_check = faces.footings_dirty.len();
+        let mut standing = Vec::new();
+        faces.standing_on(group[0], &mut standing);
+        assert_eq!(
+            (marked_before_the_check, faces.footings_dirty.len()),
+            (group.len(), 0)
+        );
     }
 
     #[test]
