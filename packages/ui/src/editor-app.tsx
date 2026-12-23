@@ -817,7 +817,6 @@ function EditorShell({
         <LiveSnapshot editor={editor}>
           {(live) => (
             <ToolStatus
-              editor={editor}
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}

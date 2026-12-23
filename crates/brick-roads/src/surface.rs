@@ -69,6 +69,7 @@ pub struct RoadSurface {
     pub(crate) open_runs: Vec<OpenRun>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct SurfaceCells {
     pub top: Vec<i32>,
     pub stud: Vec<i32>,
