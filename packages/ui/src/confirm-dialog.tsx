@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useSyncExternalStore,
   type RefObject,
@@ -24,7 +25,7 @@ function useModalHold(
   dialog: RefObject<HTMLElement | null>,
   cancel: RefObject<HTMLButtonElement | null>,
 ): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = dialog.current;
     if (!root) return;
     return confirmations.hold(root, () => cancel.current?.focus());

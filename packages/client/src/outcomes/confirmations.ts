@@ -92,12 +92,16 @@ export class Confirmations implements IConfirmations {
   private readonly heldKeys = new Set<string>();
   private releaseClicks: (() => void) | null = null;
   private lastPointerClick: { readonly event: MouseEvent; readonly at: number } | null = null;
-  private closingClick: { readonly event: MouseEvent; readonly at: number } | null = null;
+  private releaseOpening: (() => void) | null = null;
 
   ask(request: ConfirmRequest): Promise<boolean> {
     this.answer(false);
     return new Promise((resolve) => {
       this.asked = { request, resolve };
+      const opening = this.lastPointerClick;
+      this.releaseOpening?.();
+      this.releaseOpening =
+        opening === null ? null : swallowRepeatedClicks(opening.event, opening.at);
       this.changed();
     });
   }
@@ -110,8 +114,13 @@ export class Confirmations implements IConfirmations {
     const asked = this.asked;
     if (asked === null) return;
     this.asked = null;
+    this.releaseOpening?.();
+    this.releaseOpening = null;
     const click = this.lastPointerClick;
-    this.closingClick = click !== null && click.event.eventPhase !== Event.NONE ? click : null;
+    if (click !== null && click.event.eventPhase !== Event.NONE) {
+      this.releaseClicks?.();
+      this.releaseClicks = swallowRepeatedClicks(click.event, click.at);
+    }
     this.changed();
     asked.resolve(confirmed);
   }
@@ -147,6 +156,8 @@ export class Confirmations implements IConfirmations {
       this.heldKeys.clear();
       this.releaseClicks?.();
       this.releaseClicks = null;
+      this.releaseOpening?.();
+      this.releaseOpening = null;
     };
   }
 
@@ -173,25 +184,16 @@ export class Confirmations implements IConfirmations {
     const onFocusIn = (event: FocusEvent): void => {
       if (event.target instanceof Node && !dialog.contains(event.target)) keepFocus();
     };
-    const opening = this.lastPointerClick;
-    const releaseOpening =
-      opening === null ? null : swallowRepeatedClicks(opening.event, opening.at);
     window.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
     window.addEventListener("dragover", refuseDrop, true);
     window.addEventListener("drop", refuseDrop, true);
     return () => {
-      releaseOpening?.();
       window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("focusin", onFocusIn, true);
       window.removeEventListener("dragover", refuseDrop, true);
       window.removeEventListener("drop", refuseDrop, true);
       this.swallowHeld();
-      const closing = this.closingClick;
-      this.closingClick = null;
-      if (closing !== null) {
-        this.releaseClicks = swallowRepeatedClicks(closing.event, closing.at);
-      }
     };
   }
 
