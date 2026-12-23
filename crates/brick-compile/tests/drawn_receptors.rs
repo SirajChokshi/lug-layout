@@ -8,8 +8,8 @@ use brick_connect::{
     mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
 };
 use brick_extract::{
-    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
-    ShadowPatches, ShadowSnaps,
+    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::bake_model;
@@ -43,12 +43,14 @@ struct Inputs {
     shadow: MemoryLibrary,
     patches: MemoryLibrary,
     verified: HashSet<String>,
+    copies: Vec<GeometryCopy>,
 }
 
 impl Inputs {
     fn committed() -> Inputs {
         Inputs {
             patches: library_at(&repo("tools/asset-pipeline/shadow-patches")),
+            copies: GeometryCopy::of_manifest(&pipeline_json("shadow-patches/manifest.json")),
             ..Inputs::upstream()
         }
     }
@@ -59,6 +61,7 @@ impl Inputs {
             shadow: restored_library("ldcad-shadow-bundle"),
             patches: MemoryLibrary(HashMap::new()),
             verified: HashSet::new(),
+            copies: Vec::new(),
         }
     }
 
@@ -71,6 +74,7 @@ impl Inputs {
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
+                copies: &self.copies,
             }),
             PrimitiveConnectors::new(
                 &self.library,
@@ -264,6 +268,254 @@ fn circle_primitives_draw_one_stud_receptor_on_the_rock_that_no_tier_holds_until
     assert!(patched
         .missing_drawn_receptors(ROCK, &extraction)
         .is_empty());
+}
+
+fn drawn_length(drawn: &brick_extract::DrawnReceptor) -> f64 {
+    match &drawn.receptor.shape {
+        Shape::Cylinder { sections, .. } => sections.iter().map(|s| s.length).sum(),
+        _ => panic!("a round drawn receptor"),
+    }
+}
+
+#[test]
+fn patched_drawn_bores_keep_the_whole_drawn_walls_depth() {
+    let bores: [(&str, [f64; 3], f64); 4] = [
+        (ROCK, [-ROCK_STUD_X, ROCK_UNDERSIDE_Y, 0.0], 28.0),
+        ("parts/6017.dat", [0.0, 0.0, 0.0], 5.0),
+        ("parts/95347.dat", [0.0, -240.0, 0.0], 4.0),
+        ("parts/41749.dat", [-30.0, -24.0, 0.0], 4.0),
+    ];
+    let upstream = Inputs::upstream();
+    let committed = Inputs::committed();
+    for (path, origin, depth) in bores {
+        let mut extractor = upstream.extractor();
+        let extraction = extractor.extract(path);
+        let measured: Vec<f64> = extractor
+            .missing_drawn_receptors(path, &extraction)
+            .iter()
+            .filter(|drawn| {
+                let m = &drawn.receptor.placement.m;
+                identifies(m[3] - origin[0])
+                    && identifies(-m[7] - origin[1])
+                    && identifies(-m[11] - origin[2])
+            })
+            .map(drawn_length)
+            .collect();
+        assert_eq!(measured, [depth], "{path} measured");
+        let patched: Vec<(f64, Source)> = committed
+            .faces(path)
+            .iter()
+            .filter(|face| {
+                face.gender == Gender::Female
+                    && face.axis == DOWN
+                    && (0..3).all(|k| identifies(face.origin[k] - origin[k]))
+            })
+            .map(|face| (face.sections.iter().map(|s| s.length).sum(), face.source))
+            .collect();
+        assert_eq!(patched, [(depth, Source::Patch)], "{path} patched");
+    }
+}
+
+#[test]
+fn a_drawn_bore_stacked_from_two_walls_is_measured_to_its_whole_depth() {
+    let plate = "parts/69958.dat";
+    let upstream = Inputs::upstream();
+    let mut extractor = upstream.extractor();
+    let extraction = extractor.extract(plate);
+    let measured: Vec<f64> = extractor
+        .missing_drawn_receptors(plate, &extraction)
+        .iter()
+        .filter(|drawn| {
+            let m = &drawn.receptor.placement.m;
+            identifies(m[3] + 120.0) && identifies(m[7] - 4.0) && identifies(m[11] + 140.0)
+        })
+        .map(drawn_length)
+        .collect();
+    assert_eq!(measured, [12.0]);
+}
+
+fn embedded_rock(inputs: &mut Inputs, placement: &str) -> String {
+    let rock = inputs.library.0[ROCK]
+        .lines()
+        .map(|line| line.replace("s\\70880s01.dat", "my-rock-half.dat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let half = inputs.library.0["parts/s/70880s01.dat"].clone();
+    inputs
+        .library
+        .0
+        .insert("parts/my-rock-half.dat".to_string(), half);
+    inputs
+        .library
+        .0
+        .insert("parts/my-rock-body.dat".to_string(), format!("{rock}\n"));
+    let path = "parts/my-rock.dat".to_string();
+    inputs.library.0.insert(
+        path.clone(),
+        format!("0 My rock\n0 BFC CERTIFY CCW\n1 16 {placement} my-rock-body.dat\n"),
+    );
+    path
+}
+
+fn rock_ends(faces: &[MatingFace]) -> Vec<([f64; 3], f64, Source)> {
+    let mut found: Vec<([f64; 3], f64, Source)> = faces
+        .iter()
+        .filter(|face| {
+            face.gender == Gender::Female && face.sections.first().is_some_and(|s| s.size == 6.0)
+        })
+        .map(|face| {
+            (
+                face.origin.map(|v| v + 0.0),
+                face.sections.iter().map(|s| s.length).sum(),
+                face.source,
+            )
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite origins"));
+    found
+}
+
+#[test]
+fn a_users_embedded_copy_of_the_rock_takes_its_patched_end_by_geometry() {
+    let mut inputs = Inputs::committed();
+    let path = embedded_rock(&mut inputs, "0 0 0 1 0 0 0 1 0 0 0 1");
+    let ends = rock_ends(&inputs.faces(&path));
+    assert_eq!(
+        ends,
+        [
+            ([-ROCK_STUD_X, ROCK_UNDERSIDE_Y, 0.0], 28.0, Source::Patch),
+            ([ROCK_STUD_X, ROCK_UNDERSIDE_Y, 0.0], 29.0, Source::Inferred),
+        ]
+    );
+    let mut unpatched = Inputs::upstream();
+    let path = embedded_rock(&mut unpatched, "0 0 0 1 0 0 0 1 0 0 0 1");
+    assert_eq!(rock_ends(&unpatched.faces(&path)).len(), 1);
+}
+
+#[test]
+fn a_turned_and_moved_embedded_copy_of_the_rock_takes_its_patched_end_where_it_lies() {
+    let mut inputs = Inputs::committed();
+    let path = embedded_rock(&mut inputs, "100 0 40 0 0 1 0 1 0 -1 0 0");
+    let ends = rock_ends(&inputs.faces(&path));
+    let mut depths: Vec<(f64, Source)> = ends
+        .iter()
+        .map(|(_, depth, source)| (*depth, *source))
+        .collect();
+    depths.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(depths, [(28.0, Source::Patch), (29.0, Source::Inferred)]);
+    let patched = ends
+        .iter()
+        .find(|(_, _, source)| *source == Source::Patch)
+        .expect("the patched end")
+        .0;
+    assert_eq!(patched, [100.0, ROCK_UNDERSIDE_Y, -40.0 - ROCK_STUD_X]);
+}
+
+#[test]
+fn a_changed_embedded_rock_takes_no_patch() {
+    let mut inputs = Inputs::committed();
+    let path = embedded_rock(&mut inputs, "0 0 0 1 0 0 0 1 0 0 0 1");
+    let body = inputs.library.0["parts/my-rock-body.dat"].clone();
+    inputs.library.0.insert(
+        "parts/my-rock-body.dat".to_string(),
+        format!("{body}4 16 -10 -20 -10 -10 -20 10 10 -20 10 10 -20 -10\n"),
+    );
+    assert!(rock_ends(&inputs.faces(&path))
+        .iter()
+        .all(|(_, _, source)| *source != Source::Patch));
+}
+
+const FLOWER: &str = "parts/6017.dat";
+
+fn embedded_copy(inputs: &mut Inputs, path: &str, copies: &mut HashMap<String, String>) -> String {
+    if let Some(copy) = copies.get(path) {
+        return copy.clone();
+    }
+    let copy = format!("parts/my-copy-{}.dat", copies.len());
+    copies.insert(path.to_string(), copy.clone());
+    let text = inputs.library.0[path].clone();
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.first() == Some(&"1") && tokens.len() > 14 {
+            let reference = tokens[14..].join(" ");
+            if let Some(child) = resolve_reference(&inputs.library, Lod::Standard, &reference)
+                .filter(|child| child.starts_with("parts/"))
+            {
+                let renamed = embedded_copy(inputs, &child, copies);
+                let name = renamed.strip_prefix("parts/").unwrap_or(&renamed);
+                lines.push(format!("{} {name}", tokens[..14].join(" ")));
+                continue;
+            }
+        }
+        lines.push(line.to_string());
+    }
+    inputs
+        .library
+        .0
+        .insert(copy.clone(), lines.join("\n") + "\n");
+    copy
+}
+
+fn patched_faces(faces: Vec<MatingFace>) -> Vec<([f64; 3], f64, Status)> {
+    let mut found: Vec<([f64; 3], f64, Status)> = faces
+        .into_iter()
+        .filter(|face| face.source == Source::Patch)
+        .map(|face| {
+            (
+                face.origin.map(|v| v + 0.0),
+                face.sections.iter().map(|s| s.length).sum(),
+                face.status,
+            )
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite origins"));
+    found
+}
+
+#[test]
+fn a_copy_takes_its_patch_unverified_even_when_the_library_patch_is_verified() {
+    let mut inputs = Inputs::committed();
+    inputs.verified.insert(ROCK.to_string());
+    let library = patched_faces(inputs.faces(ROCK));
+    assert!(!library.is_empty());
+    assert!(library
+        .iter()
+        .all(|(_, _, status)| *status == Status::Verified));
+    let path = embedded_rock(&mut inputs, "0 0 0 1 0 0 0 1 0 0 0 1");
+    let copied = patched_faces(inputs.faces(&path));
+    assert_eq!(copied.len(), library.len());
+    assert!(copied
+        .iter()
+        .all(|(_, _, status)| *status == Status::Unverified));
+}
+
+#[test]
+fn an_embedded_copy_of_another_patched_part_takes_its_patch_by_geometry() {
+    let mut inputs = Inputs::committed();
+    let library = patched_faces(inputs.faces(FLOWER));
+    assert!(!library.is_empty());
+    let copy = embedded_copy(&mut inputs, FLOWER, &mut HashMap::new());
+    assert_eq!(patched_faces(inputs.faces(&copy)), library);
+    let faces = brick_extract::faces_path("6017");
+    let recorded = inputs.patches.0[&faces].clone();
+    inputs.patches.0.insert(
+        faces,
+        format!("{}\n", recorded.trim_end().replacen('0', "1", 1)),
+    );
+    assert!(patched_faces(inputs.faces(&copy)).is_empty());
+}
+
+#[test]
+fn a_changed_embedded_copy_of_another_patched_part_takes_no_patch() {
+    let mut inputs = Inputs::committed();
+    let copy = embedded_copy(&mut inputs, FLOWER, &mut HashMap::new());
+    let body = inputs.library.0[&copy].clone();
+    inputs.library.0.insert(
+        copy.clone(),
+        format!("{body}4 16 -10 -20 -10 -10 -20 10 10 -20 10 10 -20 -10\n"),
+    );
+    assert!(patched_faces(inputs.faces(&copy)).is_empty());
 }
 
 #[test]

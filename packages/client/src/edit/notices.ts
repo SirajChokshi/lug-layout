@@ -13,7 +13,7 @@ import type {
   ModelImportStatus,
   ModelImportView,
   ReplacedCopiesView,
-  ReplaceOfferView,
+  ModuleUpdateView,
 } from "./editor.ts";
 import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
@@ -31,6 +31,7 @@ const FAILURES: ReadonlySet<string> = new Set([
 ]);
 export interface NoticeAction {
   readonly label: string;
+  readonly name?: string;
   run(eventTimeMs: number): void;
 }
 
@@ -41,7 +42,14 @@ export interface Notice {
   readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame" | "smart-track";
+type NoticeSource =
+  | "module-update"
+  | "model-import"
+  | "world-open"
+  | "outcome"
+  | "catalog"
+  | "frame"
+  | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -96,24 +104,19 @@ function statusText(view: ModelImportView): string {
 
 const TRY_AGAIN = "Try again";
 
-type OutcomeOffer =
-  | { readonly kind: "replace"; readonly item: string; readonly replaces: ReplaceOfferView }
-  | { readonly kind: "retry-import" }
-  | { readonly kind: "retry-world" };
+type OutcomeOffer = { readonly kind: "retry-import" } | { readonly kind: "retry-world" };
 
 function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
   const { modelImport, importRetry, worldRetry } = snapshot;
   if (worldRetry !== null && worldRetry.outcome === serial) return { kind: "retry-world" };
   if (modelImport?.outcome?.serial !== serial) return null;
   if (importRetry !== null) return { kind: "retry-import" };
-  const { item, replaces } = modelImport;
-  return replaces && item !== null ? { kind: "replace", item, replaces } : null;
+  return null;
 }
 
 function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
   if (a === null || b === null) return a === b;
-  if (a.kind !== b.kind) return false;
-  return a.kind !== "replace" || (b.kind === "replace" && a.replaces === b.replaces);
+  return a.kind === b.kind;
 }
 
 function openingText({ file, model }: WorldFileOpeningView): string {
@@ -160,14 +163,51 @@ function placedCopies(count: number): string {
   return `${count} placed ${count === 1 ? "copy" : "copies"}`;
 }
 
-export function replaceOfferText({ name, copies, authorStated }: ReplaceOfferView): string {
-  return `Replace ${placedCopies(copies)} of ${name}${authorStated ? "" : " (author not stated)"}`;
-}
-
 function updatedFileText(numbered: NumberedName | undefined): string {
   return numbered === undefined
     ? "the updated file"
     : `the updated file, listed as ${numberedText(numbered)}`;
+}
+
+function updatedModuleText(update: ModuleUpdateView): string {
+  const { file, earlierName, earlierAuthor, match } = update;
+  const by = earlierAuthor === "" ? earlierName : `${earlierName} by ${earlierAuthor}`;
+  switch (match) {
+    case "same-file":
+      return `${file} is a new version of ${earlierName}.`;
+    case "renamed":
+      return `${file} is a renamed new version of ${earlierName}.`;
+    case "same-name":
+      return `${file} is a new version of ${by}.`;
+    case "other-author":
+      return `${file} is a renamed new version of ${by}.`;
+    case "same-title":
+      return `${file} has the same title as ${by} on the layout.`;
+    case "same-build":
+      return `${file} is built like ${earlierName} on the layout.`;
+    default: {
+      const unhandled: never = match;
+      throw new Error(`unhandled module match ${String(unhandled)}`);
+    }
+  }
+}
+
+export function moduleUpdateText(update: ModuleUpdateView): string {
+  const { copies, replaced } = update;
+  if (replaced === null) return updatedModuleText(update);
+  const done = `Updated ${placedCopies(replaced.replaced)} of ${update.earlierName}.`;
+  if (replaced.kept.length === 0) return done;
+  const left = replaced.kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const again = copies === 0 ? "" : " Clear the way and update again.";
+  return `${done} Left as ${replaced.kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.${again}`;
+}
+
+export function moduleUpdateAction(update: ModuleUpdateView): string {
+  return `Update ${placedCopies(update.copies)}`;
+}
+
+export function moduleUpdateShown(update: ModuleUpdateView | null): update is ModuleUpdateView {
+  return update !== null && !update.dismissed && update.copies > 0;
 }
 
 function replacedText(
@@ -178,7 +218,7 @@ function replacedText(
   if (kept.length === 0) return done;
   const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
   const them = kept.length === 1 ? "it" : "them";
-  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. Replace stays offered for ${them}.`;
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. The update stays offered for ${them}.`;
 }
 
 export function modelImportWarns(view: ModelImportView): boolean {
@@ -234,6 +274,8 @@ export class NoticeService implements INotices {
   private shown: ReadonlyArray<SourcedNotice> = [];
   private serial = 0;
   private modelImport: ModelImportView | null = null;
+  private moduleUpdate: ModuleUpdateView | null = null;
+  private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
@@ -267,6 +309,7 @@ export class NoticeService implements INotices {
     const dismissed = this.shown.find((notice) => notice.id === id);
     if (dismissed === undefined) return;
     if (dismissed.source === "outcome") this.errorBeforeImport = false;
+    if (dismissed.source === "module-update") this.editor.dismissModuleUpdate();
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -298,13 +341,6 @@ export class NoticeService implements INotices {
     if (offer === null) return {};
     const { editor } = this;
     switch (offer.kind) {
-      case "replace":
-        return {
-          action: {
-            label: replaceOfferText(offer.replaces),
-            run: (eventTimeMs) => editor.replacePlacedCopies(offer.item, eventTimeMs),
-          },
-        };
       case "retry-import":
         return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
       case "retry-world":
@@ -387,7 +423,29 @@ export class NoticeService implements INotices {
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
     this.refreshOffer(snapshot);
+    this.refreshModuleUpdate(snapshot.moduleUpdate, snapshot.readOnly);
     if (this.shown !== before) this.changed();
+  }
+
+  private refreshModuleUpdate(update: ModuleUpdateView | null, readOnly: boolean): void {
+    if (update === this.moduleUpdate && readOnly === this.readOnly) return;
+    this.moduleUpdate = update;
+    this.readOnly = readOnly;
+    const { editor } = this;
+    this.show(
+      "module-update",
+      moduleUpdateShown(update) && !readOnly
+        ? {
+            tone: update.replaced !== null && update.replaced.kept.length > 0 ? "warn" : "note",
+            text: moduleUpdateText(update),
+            action: {
+              label: moduleUpdateAction(update),
+              name: "update-placed-copies",
+              run: (eventTimeMs) => editor.replacePlacedCopies(update.item, eventTimeMs),
+            },
+          }
+        : null,
+    );
   }
 
   private show(source: NoticeSource, notice: Omit<Notice, "id"> | null): void {

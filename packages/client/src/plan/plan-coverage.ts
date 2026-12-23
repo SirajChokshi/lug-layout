@@ -2,7 +2,8 @@ import type { PlanContents, PlanIssue, PlanRuleId } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
 import {
   NOTHING_IN_SCOPE,
-  UNCHECKED_PLAN_RULES,
+  SKIPPED_ROAD_PARTS,
+  uncheckedPlanRules,
   issueTally,
   modelScope,
   planVerdict,
@@ -94,7 +95,14 @@ function modelsAndTrackScope(contents: PlanContents): CoverageScope {
 }
 
 function roadScope(contents: PlanContents): CoverageScope {
+  if (contents.roadCells === 0 && contents.roadPartSkippedModels > 0)
+    return scopeOf(contents.roadPartSkippedModels, "model", "models");
   return scopeOf(contents.roadCells, "road edge cell", "road edge cells");
+}
+
+function skippedRoadGap(contents: PlanContents): Gap {
+  if (contents.roadPartSkippedModels === 0) return NO_GAP;
+  return { count: roadScope(contents).count, why: SKIPPED_ROAD_PARTS };
 }
 
 function notMeasuredYet(contents: PlanContents): Gap {
@@ -159,7 +167,12 @@ const CHECKED_RULES = {
   },
   reach: { label: "Within reach", failing: "Out of reach", scope: placementScope, gap: reachGap },
   overlap: { label: "No overlaps", failing: "Overlaps", scope: modelScope, gap: notMeasuredYet },
-  roadJoin: { label: "Roads join", failing: "Roads that don't join", scope: roadScope },
+  roadJoin: {
+    label: "Roads join",
+    failing: "Roads that don't join",
+    scope: roadScope,
+    gap: skippedRoadGap,
+  },
   bomMapping: {
     label: "Parts have catalog ids",
     failing: "Parts without catalog ids",
@@ -284,7 +297,7 @@ function applies(row: NotMadeRow): boolean {
 }
 
 export function notMadeRows(contents: PlanContents | null): ReadonlyArray<NotMadeRow> {
-  const rows = UNCHECKED_PLAN_RULES.map(({ id, label, detail, scope }) => ({
+  const rows = uncheckedPlanRules(contents).map(({ id, label, detail, scope }) => ({
     id,
     label,
     detail,

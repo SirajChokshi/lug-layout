@@ -110,7 +110,7 @@ describe("canvas key", () => {
     });
   });
 
-  it("names the suggested ramp outline while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
+  it("names the suggested ramp corners while a level crossing still has ramps to place, and not once they're all placed or in Play", () => {
     expect({
       suggested: cues(crossing(4)),
       marksOff: cues({ ...crossing(4), showJoins: false }),
