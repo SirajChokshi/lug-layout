@@ -250,6 +250,28 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           </button>
         </div>
       </div>
+      {snapshot.switches.length > 0 && (
+        <ul className="play-console-switches" aria-label="Switches">
+          {snapshot.switches.map((view) => (
+            <li key={view.index}>
+              <button
+                type="button"
+                className="play-switch"
+                data-switch={view.index}
+                data-locked={view.lockedBy !== null}
+                data-paired={pointed === view.index}
+                aria-pressed={view.diverging}
+                title={switchTitle(view)}
+                onClick={() => play.throwSwitch(view.index)}
+                {...consoleSwitchPointer(view.index)}
+              >
+                <span className="play-switch-number">{view.index + 1}</span>
+                <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="play-console-row play-operations">
         <button
           type="button"
@@ -277,28 +299,6 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
         <p className="play-error" data-stations-notice="">
           {snapshot.stationsNotice}
         </p>
-      )}
-      {snapshot.switches.length > 0 && (
-        <ul className="play-console-switches" aria-label="Switches">
-          {snapshot.switches.map((view) => (
-            <li key={view.index}>
-              <button
-                type="button"
-                className="play-switch"
-                data-switch={view.index}
-                data-locked={view.lockedBy !== null}
-                data-paired={pointed === view.index}
-                aria-pressed={view.diverging}
-                title={switchTitle(view)}
-                onClick={() => play.throwSwitch(view.index)}
-                {...consoleSwitchPointer(view.index)}
-              >
-                <span className="play-switch-number">{view.index + 1}</span>
-                <SwitchLeverGlyph diverging={view.diverging} /> {switchState(view)}
-              </button>
-            </li>
-          ))}
-        </ul>
       )}
     </div>
   );
