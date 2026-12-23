@@ -207,7 +207,6 @@ import {
 } from "../commands/editor-commands.ts";
 import { canvasKey } from "../commands/canvas-key.ts";
 import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
-import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { replaceChoices } from "./replace-choices.ts";
@@ -16581,7 +16580,7 @@ it("puts a batch's one outcome on the World card's import line whichever file a 
   });
 }, 120_000);
 
-it("says which of six models a builder picks at once is held and that the rest are in Your models, which lists all six, though the hotbar keeps only its last four", async () => {
+it("says which of six models a builder picks at once is held and that the rest are in Your models, which lists all six, outside the hotbar until one is placed", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
   const outcomes = container.get(OUTCOMES);
   const walls = [1, 2, 3, 4, 5, 6].map((color) =>
@@ -37571,40 +37570,63 @@ it.each([
   { end: "on the ground, laid at once", plates: 0 },
   { end: "raised on piers prepared ahead, laid at once with its pier", plates: PIER_PLATES },
 ])(
-  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported once every slot is taken takes the least recently used slot and the switch keeps its own",
+  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model placed once the last four are taken takes the least recently used slot and the switch keeps its own",
   async ({ plates }) => {
     const { editor, backend, container } = await raisedEditor([]);
     const hotbar = container.get(HOTBAR);
     const slots = () => hotbar.snapshot().slots.map((slot) => slot.item);
     const rightSwitch = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
-    const otherPlates = editor
+    const otherPlate = editor
       .snapshot()
-      .catalog.filter((item) => item.kind === "baseplate" && item.id !== BASEPLATE)
-      .slice(0, HOTBAR_SLOTS - 4)
-      .map((item) => item.id);
-    editor.chooseItem(rightSwitch);
-    editor.chooseItem(BASEPLATE);
-    for (const plate of otherPlates) editor.chooseItem(plate);
-    editor.chooseItem(ROAD_STRAIGHT);
+      .catalog.find((item) => item.kind === "baseplate" && item.id !== BASEPLATE)?.id;
+    if (otherPlate === undefined) throw new Error("the catalog offers no second baseplate");
+    const place = async (item: string, at: number): Promise<void> => {
+      await chosen(editor, item);
+      backend.aim(-6000 - at * 1600, -6000);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    };
     editor.chooseItem(TRACK_ITEM_ID);
     editor.raiseTrack(plates);
     await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-    const laidBefore = editor.dump().laidTrack.length;
+    await chosen(editor, rightSwitch);
+    await piersPlaced(editor);
+    backend.aim(16 * STUD, 0);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    await piersPlaced(editor);
+    let laidBefore = editor.dump().laidTrack.length;
+    await place(BASEPLATE, 0);
+    await place(ROAD_STRAIGHT, 1);
+    editor.chooseItem(TRACK_ITEM_ID);
+    await layRaised(editor, backend, [-32 * STUD, 0], [-16 * STUD, 0]);
+    backend.aim(-32 * STUD, 0);
+    editor.pointerMove(0, 0);
+    laidBefore = editor.dump().laidTrack.length;
     const before = slots();
     hotbar.pick(before.indexOf(rightSwitch));
     const piering = editor.snapshot().track?.placingPiers;
     await piersPlaced(editor);
+    if (editor.dump().laidTrack.length === laidBefore) {
+      backend.aim(-32 * STUD, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+      await piersPlaced(editor);
+    }
     const laid = editor.dump().laidTrack.length - laidBefore;
-    const held = editor.snapshot().activeItem;
     const imported = await importUserFile(
       editor,
       "my-signal-box.ldr",
       new TextEncoder().encode("0 My signal box\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
     );
 
-    expect(before).toEqual([BASEPLATE, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
-    expect({ piering, laid, held }).toEqual({ piering: false, laid: 1, held: TRACK_ITEM_ID });
-    expect(slots()).toEqual([imported, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect(before).toEqual([TRACK_ITEM_ID, rightSwitch, BASEPLATE, ROAD_STRAIGHT]);
+    expect({ piering, laid }).toEqual({ piering: false, laid: 1 });
+    expect(slots()).toEqual([TRACK_ITEM_ID, rightSwitch, BASEPLATE, ROAD_STRAIGHT]);
+    await place(otherPlate, 2);
+    expect(slots()).toEqual([TRACK_ITEM_ID, rightSwitch, otherPlate, ROAD_STRAIGHT]);
+    await place(imported, 3);
+    expect(slots()).toEqual([TRACK_ITEM_ID, rightSwitch, otherPlate, imported]);
   },
   180_000,
 );
