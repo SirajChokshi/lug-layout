@@ -203,6 +203,7 @@ test("a blueprint found by search shows its parts rendered in the library and it
 
   await expect.poll(() => thumbnail.getAttribute("src")).toMatch(RENDERED_THUMBNAIL);
   await result.locator(".palette-result-main").click();
+  await editor.clickAt({ x: 0, z: 0 });
   const slot = page.locator(`.hotbar .hotbar-slot[data-item="${NINE_VOLT_OVAL}"]`);
   await expect(slot.locator("img.hotbar-sketch")).toHaveAttribute("src", SVG_SKETCH);
 });
