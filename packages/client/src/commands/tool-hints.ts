@@ -1185,7 +1185,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        key("draw-track", "done"),
+        key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {
