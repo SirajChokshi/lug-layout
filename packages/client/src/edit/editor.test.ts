@@ -23208,7 +23208,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
       },
       { lifted: 1, moves: [move] },
       {
-        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · track joins at 0 of 2 ends",
+        held: "Magnetic · 0° · Snapped 1 stud to meet the pin holes · 1 pin hole on my-mils-corner.ldr lines up flush, 1 pin goes in · Pins meet at 1 of 2 places along my-mils-corner.ldr · track joins at 0 of 2 ends",
         placed: 2,
         moves: [none],
       },
@@ -46074,6 +46074,98 @@ async function withFarTrack(
     })),
   );
 }
+
+const MY_BAKERY = new URL("../../../import/test-data/my-bakery-modular.ldr", import.meta.url);
+const MY_APRON_HALT = new URL("../../../import/test-data/my-apron-halt.ldr", import.meta.url);
+const MODULE_WIDTH_LDU = 640;
+const TWELVE_STUDS_LDU = 240;
+const APRON_LDU = 20;
+const HALT_Z_LDU = 3 * MODULE_WIDTH_LDU;
+
+it("grades a held module's seam from the layout module: my own bakery held 12 studs along a placed one meets 1 of its 2 pin places and asks for a look, held flush it meets both and joins, and my own halt held against a placed one's one-stud apron says its track misses and asks for a look", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const bakery = await importUserFile(editor, "my-bakery-modular.ldr", await readFile(MY_BAKERY));
+  const halt = await importUserFile(editor, "my-apron-halt.ldr", await readFile(MY_APRON_HALT));
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(bakery, 0, 0);
+  await place(halt, 0, HALT_Z_LDU);
+  const held = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    const feedback = placementFeedback(editor.snapshot());
+    const lines = (feedback?.lines ?? []).map(lineText);
+    return { tone: feedback?.tone, seam: lines.filter((line) => /^Pins meet|track/u.test(line)) };
+  };
+
+  expect({
+    alongABakery: await held(bakery, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU),
+    flushWithABakery: await held(bakery, 0, MODULE_WIDTH_LDU),
+    againstAnApron: await held(halt, MODULE_WIDTH_LDU + APRON_LDU, HALT_Z_LDU),
+  }).toEqual({
+    alongABakery: {
+      tone: "warns",
+      seam: ["Pins meet at 1 of 2 places along my-bakery-modular.ldr"],
+    },
+    flushWithABakery: { tone: "mates", seam: [] },
+    againstAnApron: {
+      tone: "warns",
+      seam: [
+        "track joins at 0 of 2 ends",
+        "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
+      ],
+    },
+  });
+}, 240_000);
+
+it("grades a moved module's seam against its real neighbour only, never its own placement: my own bakery picked up from 12 studs along a placed one and held over its old spot meets 1 of 2 pin places along the other bakery, a stud off it still grades only against that bakery, and held beside its own old spot, 12 studs along it, it grades against nothing", async () => {
+  const { editor, backend, frame } = await userModelEditor();
+  const bakery = await importUserFile(editor, "my-bakery-modular.ldr", await readFile(MY_BAKERY));
+  const place = settledPlacer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(bakery, 0, 0);
+  await place(bakery, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.chooseItem(null);
+  selectAt(editor, backend, TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  backend.aim(TWELVE_STUDS_LDU, MODULE_WIDTH_LDU);
+  editor.pointerMove(0, 0);
+  editor.selectDragStart(0, 0, false);
+  const heldAt = async (x: number, z = MODULE_WIDTH_LDU) => {
+    backend.aim(x, z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    const { gesture } = editor.snapshot();
+    const placement = gesture?.kind === "move" ? gesture.placement : null;
+    return {
+      pose: placement ? [placement.pose.x, placement.pose.z] : null,
+      seam: (placement?.seam ?? []).map(({ partner, pinsMet, pinPlaces }) => ({
+        partner: partner ? [partner.pose.x, partner.pose.z] : null,
+        pinsMet,
+        pinPlaces,
+      })),
+    };
+  };
+  const oldSpot = await heldAt(TWELVE_STUDS_LDU);
+  const studOff = await heldAt(TWELVE_STUDS_LDU + STUD);
+  const besideItsOldSpot = await heldAt(2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU);
+  editor.cancelGesture();
+
+  expect({
+    oldSpot,
+    studOff,
+    besideItsOldSpot,
+  }).toEqual({
+    oldSpot: {
+      pose: [TWELVE_STUDS_LDU, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 1, pinPlaces: 2 }],
+    },
+    studOff: {
+      pose: [TWELVE_STUDS_LDU + STUD, MODULE_WIDTH_LDU],
+      seam: [{ partner: [0, 0], pinsMet: 0, pinPlaces: 2 }],
+    },
+    besideItsOldSpot: { pose: [2 * TWELVE_STUDS_LDU, 2 * MODULE_WIDTH_LDU], seam: [] },
+  });
+}, 240_000);
 
 const WHITE = 15;
 const ONLY_PLACED_MODEL = 0;

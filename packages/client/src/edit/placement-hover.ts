@@ -76,6 +76,16 @@ export interface TrackMissed {
   readonly trackMiss: Reason;
 }
 
+export interface SeamShortfall {
+  readonly partner: PlacedModelView | null;
+  readonly pinsMet: number;
+  readonly pinPlaces: number;
+  readonly endsMissed: number;
+  readonly missAlongLdu: number;
+  readonly missAsideLdu: number;
+  readonly missPlates: number;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -99,6 +109,7 @@ export interface PlacementHover {
   readonly trackEnds: number;
   readonly trackJoins: number;
   readonly trackMiss?: Reason;
+  readonly seam?: ReadonlyArray<SeamShortfall>;
 }
 
 export interface LeftJoinView {

@@ -132,6 +132,7 @@ import {
   type TrainClearanceGap,
   type PartInstances,
   type TrackEndFinder,
+  type ConnectionSolver,
   rulerSpan,
   type TrackEnd,
   type UnloadedPoint,
@@ -293,6 +294,7 @@ import {
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
   TRACK_END_FINDER,
+  CONNECTION_SOLVER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -368,6 +370,7 @@ import {
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { HeldSeam } from "./held-seam.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
@@ -379,6 +382,7 @@ import {
   type LeftJoinView,
   type PlacedModelView,
   type PlacementHover,
+  type SeamShortfall,
   type PlacementMode,
   type TrackMissed,
 } from "./placement-hover.ts";
@@ -4101,6 +4105,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedPlans: PlanState;
   private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
+  private readonly heldSeam: HeldSeam;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
   private readonly carriedAim: ConnectorAim = {
     xLdu: 0,
@@ -4232,7 +4237,9 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributor">,
+    @inject(CONNECTION_SOLVER) solver: ConnectionSolver,
   ) {
+    this.heldSeam = new HeldSeam(solver, trackEnds);
     this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
@@ -7553,6 +7560,7 @@ export class Editor implements IEditor, IEditedWorld {
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
+      seam: (connected, pose, except) => this.seamShortfalls(connected.model, pose, except),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -8525,6 +8533,31 @@ export class Editor implements IEditor, IEditedWorld {
   private placedConnectorsOf(owner: number): ModelConnectors | null {
     const model = this.searchModels.get(owner);
     return model ? this.connectedOf(model.placeable).model : null;
+  }
+
+  private seamShortfalls(
+    model: ModelConnectors,
+    pose: LatticePose,
+    except: number | null,
+  ): ReadonlyArray<SeamShortfall> {
+    const seam = this.heldSeam.read(model, pose, except);
+    const shortfalls: SeamShortfall[] = [];
+    for (let row = 0; row < seam.count; row++) {
+      const pinsMet = seam.met[row] ?? 0;
+      const pinPlaces = seam.places[row] ?? 0;
+      const endsMissed = seam.endsMissed[row] ?? 0;
+      if (pinsMet >= pinPlaces && endsMissed === 0) continue;
+      shortfalls.push({
+        partner: this.placedViewOf(seam.owner[row] ?? 0),
+        pinsMet,
+        pinPlaces,
+        endsMissed,
+        missAlongLdu: seam.missAlongLdu[row] ?? 0,
+        missAsideLdu: seam.missAsideLdu[row] ?? 0,
+        missPlates: seam.missPlates[row] ?? 0,
+      });
+    }
+    return shortfalls;
   }
 
   private placedViewOf(owner: number): PlacedModelView | null {
