@@ -10,7 +10,16 @@ import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import type { IThumbnailRenderer } from "../catalog/worker-thumbnails.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, THUMBNAIL_RENDERER, WORLD_SESSION } from "../tokens.ts";
+import {
+  CONNECTOR_TABLES,
+  EDITOR,
+  MODEL_IMPORTER,
+  PLACEABLE_CATALOG,
+  THUMBNAIL_RENDERER,
+  WORLD_SESSION,
+} from "../tokens.ts";
+import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import type { IConnectorTables } from "../connect/connector-tables.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -415,5 +424,70 @@ it("draws the picture of the world reopened at startup", async () => {
     async () =>
       expect(storedPicture(await repository.picture(garden.id))?.savedAt).toBe(garden.savedAt),
     { timeout: 30_000 },
+  );
+}, 120_000);
+
+interface RestoringEditor {
+  ensureStoredPlaceables(stored: unknown): Promise<void>;
+  restore(stored: unknown): unknown;
+}
+
+it("reopens a saved world with its models when an imported model's connector tables are still held as restore begins", async () => {
+  const origin = new IDBFactory();
+  const first = await tab(origin);
+  expect(await first.editor.newWorld("Garden")).toBe(true);
+  const cottage = await imported(first.editor, "my-cottage.ldr", COTTAGE);
+  await place(first, "ldraw:3811@2", 0, 0);
+  await place(first, cottage, 400, 0);
+  await saved(first, "Garden");
+  const before = (await first.container.get(WORLD_REPOSITORY).list()).map((world) => world.name);
+  const tables = Object.getPrototypeOf(first.container.get(CONNECTOR_TABLES)) as IConnectorTables;
+  const catalog = Object.getPrototypeOf(
+    first.container.get(PLACEABLE_CATALOG),
+  ) as IPlaceableCatalog;
+  const restoring = Editor.prototype as unknown as RestoringEditor;
+  const load = tables.load;
+  const resolveRef = catalog.resolveRef;
+  const ensure = restoring.ensureStoredPlaceables;
+  const restore = restoring.restore;
+  const restoreBegun = Promise.withResolvers<void>();
+  let ensuring = false;
+  vi.spyOn(tables, "load").mockImplementation(async function (this: IConnectorTables, placeable) {
+    if (placeable.id.startsWith("import:")) await restoreBegun.promise;
+    return load.call(this, placeable);
+  });
+  vi.spyOn(catalog, "resolveRef").mockImplementation(function (
+    this: IPlaceableCatalog,
+    ref: string,
+    color: number,
+  ) {
+    return ensuring && ref.startsWith("import:") ? null : resolveRef.call(this, ref, color);
+  });
+  vi.spyOn(restoring, "ensureStoredPlaceables").mockImplementation(async function (
+    this: RestoringEditor,
+    stored: unknown,
+  ) {
+    ensuring = true;
+    try {
+      await ensure.call(this, stored);
+    } finally {
+      ensuring = false;
+    }
+  });
+  vi.spyOn(restoring, "restore").mockImplementation(function (this: RestoringEditor, stored) {
+    restoreBegun.resolve();
+    return restore.call(this, stored);
+  });
+
+  const second = await tab(origin);
+  restoreBegun.resolve();
+  vi.restoreAllMocks();
+  await vi.waitFor(() => expect(second.editor.snapshot().world?.name).toBe("Garden"), {
+    timeout: 30_000,
+  });
+  expect(second.editor.snapshot().fileError).toBeNull();
+  expect(second.editor.dump().placements.refId.length).toBe(2);
+  expect((await second.container.get(WORLD_REPOSITORY).list()).map((world) => world.name)).toEqual(
+    before,
   );
 }, 120_000);
