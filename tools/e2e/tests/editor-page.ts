@@ -253,6 +253,7 @@ interface EditState {
     readonly trackEnds: ReadonlyArray<TrackEnd>;
     readonly bakes: ReadonlyArray<ModelBake>;
     readonly studChecks: number;
+    readonly rampPreviewParts: number;
     readonly crossings: ReadonlyArray<LevelCrossing>;
   };
   readonly routes: ReadonlyArray<TrackRoute>;
@@ -1456,6 +1457,10 @@ export class EditorPage {
 
   async crossings(): Promise<ReadonlyArray<LevelCrossing>> {
     return (await this.editState()).world.crossings;
+  }
+
+  async rampPreviewParts(): Promise<number> {
+    return (await this.editState()).world.rampPreviewParts;
   }
 
   async unsupportedTrack(): Promise<number> {
