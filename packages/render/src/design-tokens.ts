@@ -1,3 +1,4 @@
+export const PLAN_TABLE_RIM_SRGB = 0xf3e6cc;
 export const ACCENT_SRGB = 0x1d63c9;
 export const CUE_HOVER_SRGB = 0x7aa8ea;
 export const CUE_JOINED_SRGB = 0x1fbf4a;

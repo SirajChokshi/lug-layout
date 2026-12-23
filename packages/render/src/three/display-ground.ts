@@ -53,7 +53,8 @@ const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
 const STAGE_EXTENT_COLOR = 0x00b8ff;
-const PLAN_TABLE_TINT = 0.45;
+const CARRIED_STAGE_GRID = 0.45;
+const PLAN_TABLE_SHADOW_SHARE = 0.31;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
 const SKIRT_APRON_LDU = 2 * BRICK_LDU;
@@ -193,6 +194,7 @@ export class DisplayGround {
   private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
   private readonly planView = uniform(0);
+  private readonly carriesPlanTables = uniform(0);
   readonly aim = new Float64Array(GROUND_AIM_FLOATS);
   private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
@@ -265,13 +267,10 @@ export class DisplayGround {
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
-    const side = vec4(cloth.mul(faceShade()), shown);
+    const side = vec4(cloth.mul(faceShade()), shown.mul(float(1).sub(this.carriesPlanTables)));
+    const stageGrid = this.gridShown.mul(this.gridFade());
     const top = vec4(
-      mix(
-        gridded(TABLE_TOP_COLOR, this.gridShown),
-        gridded(PLAN_GROUND_SRGB, this.gridShown),
-        this.planView,
-      ),
+      mix(gridded(TABLE_TOP_COLOR, stageGrid), gridded(PLAN_GROUND_SRGB, stageGrid), this.planView),
       1,
     );
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
@@ -284,10 +283,22 @@ export class DisplayGround {
     return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
   }
 
+  private gridFade(): Node<"float"> {
+    return mix(float(1), float(CARRIED_STAGE_GRID), this.carriesPlanTables);
+  }
+
   planTableTop(tableSrgb: number): Node<"vec3"> {
-    const stage = (base: number): Node<"vec3"> =>
-      gridded(new Color(base).lerp(new Color(tableSrgb), PLAN_TABLE_TINT).getHex(), this.gridShown);
-    return mix(stage(TABLE_TOP_COLOR), stage(PLAN_GROUND_SRGB), this.planView);
+    return gridded(tableSrgb, this.gridShown);
+  }
+
+  planTableShadow(): Node<"vec3"> {
+    return mix(linearRgb(TABLE_TOP_COLOR), linearRgb(PLAN_GROUND_SRGB), this.planView).mul(
+      PLAN_TABLE_SHADOW_SHARE,
+    );
+  }
+
+  carryPlanTables(carries: boolean): void {
+    this.carriesPlanTables.value = carries ? 1 : 0;
   }
 
   configure(settings: GroundSettings | null): void {
