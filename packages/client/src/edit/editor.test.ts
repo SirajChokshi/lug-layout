@@ -33599,12 +33599,14 @@ it("drops a passing siding held beside a run laid off a user's own track file in
     userRoadFile("my-plastic-run.ldr", MY_OTHER_SYSTEM_RUN),
   );
   const otherSystem = held(plasticRun, beside);
+  const otherSystemOnLine = held(plasticRun, [beside[0], 0]);
   const bentRun = await importUserFile(
     editor,
     "my-bent-run.ldr",
     userRoadFile("my-bent-run.ldr", MY_UNFIT_RUN),
   );
   const noFit = held(bentRun, beside);
+  const noFitOnLine = held(bentRun, [beside[0], 0]);
   const crossover = await importUserFile(
     editor,
     "my-other-switches-siding.ldr",
@@ -33669,6 +33671,22 @@ it("drops a passing siding held beside a run laid off a user's own track file in
       0,
     ],
     otherSwitches: [otherSwitches.detail, 1, -8],
+  });
+  expect({
+    otherSystemOnLine: [
+      otherSystemOnLine.detail,
+      otherSystemOnLine.modelsAfter - otherSystemOnLine.modelsBefore,
+    ],
+    noFitOnLine: [noFitOnLine.detail, noFitOnLine.modelsAfter - noFitOnLine.modelsBefore],
+  }).toEqual({
+    otherSystemOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    noFitOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
   });
   expect(otherSwitches.detail).toContain("Click replaces 8 track pieces laid there");
   expect(otherSwitches.detail).toContain("track joins at 2 of 2 ends");

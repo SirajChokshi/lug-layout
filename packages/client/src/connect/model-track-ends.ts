@@ -39,7 +39,6 @@ import {
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
-
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const LATTICE_X_POWER = 0;
@@ -50,7 +49,6 @@ const PAIRED_ENDS_REACH_STUDS = 2 * RESIDUAL_LIMIT_STUDS;
 const END_FLOATS = 4;
 const NEAR_MISS_RADIUS_STUDS = NEAR_MISS_RADIUS_LDU / STUD_LDU;
 const AGREEING_ANCHORS_OFF_THE_LATTICE = 2;
-
 export interface TrackInstances {
   readonly count: number;
   readonly partIndex: ArrayLike<number>;
@@ -81,7 +79,6 @@ interface TrackRun {
 }
 
 type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
-
 interface UncertifiedPiece {
   readonly partId: string;
   readonly reason: UncertifiedReason;
@@ -173,7 +170,6 @@ function pieceOfPart(catalogIndex: number, piece: TrackCatalog["pieces"][number]
 
 const UNVERIFIED: ReadonlySet<PoseStatus> = new Set(["unverified"]);
 const ANY_STATUS: ReadonlySet<PoseStatus> = new Set(["certified", "unverified"]);
-
 function piecesByPart(catalog: TrackCatalog): Map<string, PieceOfPart | null> {
   const byPart = new Map<string, PieceOfPart | null>();
   catalog.pieces.forEach((piece, catalogIndex) => {
@@ -368,7 +364,6 @@ function certifiedPlacements(candidates: ReadonlyArray<Candidate>, index: EndInd
   const ambiguous = new Uint8Array(candidates.length);
   const overLimit = new Uint8Array(candidates.length);
   const uncorroborated = new Uint8Array(candidates.length);
-
   const implied = (i: number): Pose16[] => {
     const candidate = candidates[i];
     const options: Pose16[] = [];
@@ -396,7 +391,6 @@ function certifiedPlacements(candidates: ReadonlyArray<Candidate>, index: EndInd
     });
     return options;
   };
-
   const spread = (from: number): number[] => {
     const group = [from];
     const queue = [from];
@@ -420,7 +414,6 @@ function certifiedPlacements(candidates: ReadonlyArray<Candidate>, index: EndInd
     }
     return group;
   };
-
   const anchors = candidates.map((candidate, i) => {
     const anchor = anchorOf(candidate);
     if (!anchor || endsMatch(candidate, anchor.pose)) return anchor;
@@ -640,17 +633,23 @@ export function openTrackEnds(
   const held: ModelTrackPiece[] = [];
   for (const piece of pieces) {
     const frame = piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1;
-    for (const pose of piece.ends) {
-      among.push({ pose, yPlates: piece.yPlates, frame });
+    piece.ends.forEach((pose, connector) => {
+      among.push({ pose, yPlates: piece.yPlates, frame, connector });
       held.push(piece);
-    }
+    });
   }
   const { partner } = kernel.networkAmong(among);
   const open: TrackEnd[] = [];
-  among.forEach(({ pose }, k) => {
+  among.forEach(({ pose, connector }, k) => {
     const piece = held[k];
     if (!piece || partner[k] !== NOT_JOINED || piece.run !== WORLD_TRACK_RUN) return;
-    open.push({ pose, yPlates: piece.yPlates, instance: piece.instance, frame: WORLD_TRACK_FRAME });
+    open.push({
+      pose,
+      yPlates: piece.yPlates,
+      instance: piece.instance,
+      ...(connector === undefined ? {} : { connector }),
+      frame: WORLD_TRACK_FRAME,
+    });
   });
   return open;
 }
@@ -869,6 +868,7 @@ export function heldOpenEnds(
   return track.openEnds.map((end) => ({
     pose: composePose16(frame, end.pose),
     yPlates: yPlates + end.yPlates,
+    ...(end.connector === undefined ? {} : { connector: end.connector }),
     frame: WORLD_TRACK_FRAME,
   }));
 }

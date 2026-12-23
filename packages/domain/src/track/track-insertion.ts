@@ -16,9 +16,7 @@ import { NETWORK_POSE_WORDS, writeNetworkPose, type LayoutKernel } from "../layo
 import type { TrackArrangement } from "./track-arrangement.ts";
 import { NO_END, type TrackGraph } from "./track-graph.ts";
 import type { TrackLayout } from "./track-layout.ts";
-
 export type InsertionEnds = readonly [atRunEntry: number, atRunExit: number];
-
 export interface TrackInsertion {
   readonly placement: Pose16;
   readonly yPlates: number;
@@ -30,39 +28,38 @@ export interface TrackInsertion {
   readonly line: Pose16;
   readonly bypass: -1 | 0 | 1;
 }
-
 interface RunLink {
   readonly placement: number;
   readonly entry: number;
   readonly exit: number;
 }
-
 const RUN_REACH = 16;
 const RUN_PIECE_ENDS = 2;
 const PREPARE = 0;
 const QUERY = 1;
 const MODEL_QUERY = 2;
 const FIT_WORDS = 2;
-
-export type EndFitOf = (placement: number, connector: number) => readonly [number, number];
-const fitted = new WeakMap<LayoutKernel, EndFitOf>();
-const NO_FIT: EndFitOf = () => [0, 0];
+export type EndFitOf = (placement: number, connector: number, out: Uint32Array) => void;
+const NO_FIT: EndFitOf = (_placement, _connector, out) => out.fill(0);
+const fitScratch = new Uint32Array(2);
+let layoutWords = new Uint32Array(0);
+let arrangementWords = new Uint32Array(0);
+function scratchWords(words: Uint32Array<ArrayBuffer>, length: number): Uint32Array<ArrayBuffer> {
+  return words.length >= length ? words : new Uint32Array(Math.max(length, words.length * 2));
+}
 const COEFFICIENT_WORDS = 2;
 const ZETA_COEFFICIENTS = 8;
-interface ExactIndex {
-  readonly poses: ReadonlyArray<Pose16>;
-}
-
-const exactIndexes = new WeakMap<TrackGraph, ExactIndex>();
+const exactIndexes = new WeakMap<TrackGraph, { readonly poses: ReadonlyArray<Pose16> }>();
 const prepared = new WeakMap<LayoutKernel, TrackGraph>();
-
 function lineKey(heading: number, position: Zeta16): string {
   const along = normalizeHeading16(heading) % HALF_TURN_16;
   const turned = rotateZeta16(position, -along);
   return `${along}:${subtractZeta16(turned, conjugateZeta16(turned)).join(",")}`;
 }
-
-function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
+function exactIndex(
+  graph: TrackGraph,
+  layout: TrackLayout,
+): { readonly poses: ReadonlyArray<Pose16> } {
   const known = exactIndexes.get(graph);
   if (known) return known;
   const poses: Pose16[] = [];
@@ -73,15 +70,14 @@ function exactIndex(graph: TrackGraph, layout: TrackLayout): ExactIndex {
   exactIndexes.set(graph, index);
   return index;
 }
-
-function stagedLayout(graph: TrackGraph, layout: TrackLayout, fitOf: EndFitOf): Uint32Array {
+function stagedLayout(graph: TrackGraph, layout: TrackLayout, fitOf: EndFitOf): number {
   let ends = 0;
   for (let p = 0; p < layout.count; p++) {
     ends += (graph.endStart[p + 1] ?? 0) - (graph.endStart[p] ?? 0);
   }
-  const words = new Uint32Array(
-    1 + layout.count * (4 + NETWORK_POSE_WORDS) + ends * (NETWORK_POSE_WORDS + 1 + FIT_WORDS),
-  );
+  const length =
+    1 + layout.count * (4 + NETWORK_POSE_WORDS) + ends * (NETWORK_POSE_WORDS + 1 + FIT_WORDS);
+  const words = (layoutWords = scratchWords(layoutWords, length));
   let at = 0;
   words[at++] = layout.count;
   for (let p = 0; p < layout.count; p++) {
@@ -98,36 +94,39 @@ function stagedLayout(graph: TrackGraph, layout: TrackLayout, fitOf: EndFitOf): 
       writeNetworkPose(words, at, layout.connectorPose(p, connector));
       at += NETWORK_POSE_WORDS;
       words[at++] = (graph.endPartner[e] ?? NO_END) >>> 0;
-      const [system, rail] = fitOf(p, connector);
-      words[at++] = system;
-      words[at++] = rail;
+      fitOf(p, connector, fitScratch);
+      words[at++] = fitScratch[0] ?? 0;
+      words[at++] = fitScratch[1] ?? 0;
     }
   }
-  return words;
+  return length;
 }
 
-function stagedArrangement(arrangement: TrackArrangement, fits?: Uint32Array): Uint32Array {
-  const words = new Uint32Array(
+function stagedArrangement(arrangement: TrackArrangement, fits?: Uint32Array): number {
+  const length =
     2 +
-      arrangement.ends.length * (NETWORK_POSE_WORDS + (fits ? FIT_WORDS : 0)) +
-      arrangement.pieces.length * (1 + NETWORK_POSE_WORDS),
-  );
+    arrangement.ends.length * (NETWORK_POSE_WORDS + (fits ? FIT_WORDS : 0)) +
+    arrangement.pieces.length * (1 + NETWORK_POSE_WORDS);
+  const words = (arrangementWords = scratchWords(arrangementWords, length));
   let at = 0;
   words[at++] = arrangement.ends.length;
-  arrangement.ends.forEach((end, e) => {
-    writeNetworkPose(words, at, end);
+  for (let e = 0; e < arrangement.ends.length; e++) {
+    const end = arrangement.ends[e];
+    if (end) writeNetworkPose(words, at, end);
     at += NETWORK_POSE_WORDS;
-    if (!fits) return;
+    if (!fits) continue;
     words[at++] = fits[e * FIT_WORDS] ?? 0;
     words[at++] = fits[e * FIT_WORDS + 1] ?? 0;
-  });
+  }
   words[at++] = arrangement.pieces.length;
-  for (const piece of arrangement.pieces) {
+  for (let p = 0; p < arrangement.pieces.length; p++) {
+    const piece = arrangement.pieces[p];
+    if (!piece) continue;
     words[at++] = piece.piece;
     writeNetworkPose(words, at, piece.placement);
     at += NETWORK_POSE_WORDS;
   }
-  return words;
+  return length;
 }
 
 function readPose(words: Int32Array, at: number): Pose16 {
@@ -153,8 +152,8 @@ export function prepareInsertions(
   fitOf?: EndFitOf,
 ): void {
   exactIndex(graph, layout);
-  if (fitOf) fitted.set(kernel, fitOf);
-  kernel.trackInsertions(PREPARE, 0, 0, stagedLayout(graph, layout, fitted.get(kernel) ?? NO_FIT));
+  const length = stagedLayout(graph, layout, fitOf ?? NO_FIT);
+  kernel.trackInsertions(PREPARE, 0, 0, layoutWords, length);
   prepared.set(kernel, graph);
 }
 
@@ -168,13 +167,14 @@ export function trackInsertions(
   fitOf?: EndFitOf,
   modelFits?: Uint32Array,
 ): ReadonlyArray<TrackInsertion> {
-  if (fitOf) fitted.set(kernel, fitOf);
-  if (prepared.get(kernel) !== graph) prepareInsertions(kernel, graph, layout);
+  if (prepared.get(kernel) !== graph) prepareInsertions(kernel, graph, layout, fitOf);
+  const length = stagedArrangement(arrangement, modelFits);
   const { count, words } = kernel.trackInsertions(
     modelFits ? MODEL_QUERY : QUERY,
     through,
     liftable,
-    stagedArrangement(arrangement, modelFits),
+    arrangementWords,
+    length,
   );
   const found: TrackInsertion[] = [];
   let at = 0;

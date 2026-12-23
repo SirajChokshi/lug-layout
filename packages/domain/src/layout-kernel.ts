@@ -10,7 +10,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 31;
+export const LAYOUT_PROTOCOL = 70;
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
@@ -280,6 +280,7 @@ export interface NetworkAmongEnd {
   readonly pose: Pose16;
   readonly yPlates: number;
   readonly frame: number;
+  readonly connector?: number;
 }
 
 export interface NetworkEndsJoined {
@@ -1838,9 +1839,10 @@ export class LayoutKernel {
     through: number,
     liftable: number,
     words: Uint32Array,
+    staged = words.length,
   ): { readonly count: number; readonly words: Int32Array } {
-    this.stageWords(words);
-    const count = this.exports.brr_layout_track_insertions(mode, through, liftable, words.length);
+    this.stageWords(words, staged);
+    const count = this.exports.brr_layout_track_insertions(mode, through, liftable, staged);
     if (count < 0) throw this.failure(count);
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const ints = this.memoryInts();

@@ -1829,45 +1829,70 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
   private readonly modelArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
   private readonly endFitIds = new Map<string, number>();
-  private heldModelFits: Uint32Array | null = null;
+  private heldModelFits: Uint32Array | undefined = undefined;
+  private readonly modelFits = new WeakMap<ModelTrackEnds, Uint32Array>();
   private modelEndFits(track: ModelTrackEnds): Uint32Array {
+    const known = this.modelFits.get(track);
+    if (known !== undefined) return known;
     const fits = new Uint32Array(track.openEnds.length * 2);
     const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
+    const table = this.catalogEndFits();
     track.openEnds.forEach((end, e) => {
-      for (const held of carried) {
-        if (held.instance !== end.instance) continue;
-        const piece = this.pieces[held.catalogIndex];
-        const connector = piece?.connectors.findIndex((candidate) =>
-          pose16Equals(composePose16(held.placement, candidate.pose), end.pose),
-        );
-        if (piece === undefined || connector === undefined || connector < 0) continue;
-        const [system, rail] = this.endFit(piece, connector);
-        fits[e * 2] = system;
-        fits[e * 2 + 1] = rail;
-        break;
-      }
+      const held = carried.find((piece) => piece.instance === end.instance);
+      if (held === undefined || end.connector === undefined) return;
+      const at = (table.start[held.catalogIndex] ?? 0) + end.connector * 2;
+      fits[e * 2] = table.words[at] ?? 0;
+      fits[e * 2 + 1] = table.words[at + 1] ?? 0;
     });
+    this.modelFits.set(track, fits);
     return fits;
   }
 
-  private readonly endFitOf: EndFitOf = (placement, connector) => {
-    const piece = this.pieces[this.combined.piece(placement)];
-    return this.endFit(piece, connector);
+  private readonly endFitOf: EndFitOf = (placement, connector, out) => {
+    const fits = this.catalogEndFits();
+    const piece = this.combined.piece(placement);
+    const at = (fits.start[piece] ?? 0) + connector * 2;
+    out[0] = fits.words[at] ?? 0;
+    out[1] = fits.words[at + 1] ?? 0;
   };
 
-  private endFit(piece: TrackPiece | undefined, connector: number): readonly [number, number] {
-    const rail = piece?.connectors[connector]?.railPart;
-    if (!piece || !rail) return [0, 0];
-    return [this.endFitId(`system:${piece.system}`), this.endFitId(`rail:${rail}`)];
+  private catalogFits: {
+    readonly start: Uint32Array;
+    readonly words: Uint32Array;
+    readonly pieces: ReadonlyArray<TrackPiece>;
+  } | null = null;
+
+  private catalogEndFits(): { readonly start: Uint32Array; readonly words: Uint32Array } {
+    const known = this.catalogFits;
+    if (known !== null && known.pieces === this.pieces) return known;
+    const ids = new Map<string, number>();
+    const idOf = (name: string): number => {
+      const found = ids.get(name);
+      if (found !== undefined) return found;
+      const id = ids.size + 1;
+      ids.set(name, id);
+      return id;
+    };
+    const start = new Uint32Array(this.pieces.length + 1);
+    let count = 0;
+    this.pieces.forEach((piece, p) => {
+      start[p] = count;
+      count += piece.connectors.length * 2;
+    });
+    start[this.pieces.length] = count;
+    const words = new Uint32Array(count);
+    this.pieces.forEach((piece, p) => {
+      piece.connectors.forEach((connector, c) => {
+        if (!connector.railPart) return;
+        const at = (start[p] ?? 0) + c * 2;
+        words[at] = idOf(`system:${piece.system}`);
+        words[at + 1] = idOf(`rail:${connector.railPart}`);
+      });
+    });
+    this.catalogFits = { start, words, pieces: this.pieces };
+    return this.catalogFits;
   }
 
-  private endFitId(name: string): number {
-    const known = this.endFitIds.get(name);
-    if (known !== undefined) return known;
-    const id = this.endFitIds.size + 1;
-    this.endFitIds.set(name, id);
-    return id;
-  }
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
@@ -5812,7 +5837,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     try {
       return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
     } finally {
-      this.heldModelFits = null;
+      this.heldModelFits = undefined;
     }
   }
 
@@ -6356,7 +6381,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       through,
       arrangement,
       this.endFitOf,
-      this.heldModelFits ?? undefined,
+      this.heldModelFits,
     ).map((insertion): ScoredInsertion => {
       const { placement, yPlates, replaces } = insertion;
       const centre = this.arrangementCentre(arrangement, placement);
