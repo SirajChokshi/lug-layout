@@ -228,20 +228,28 @@ it("the 2D plan looks straight down at true scale with +x to the right and +z do
   expect((right[0] - centre[0]) / (centre[1] - top[1])).toBeCloseTo(WIDTH_PX / HEIGHT_PX, 6);
 });
 
-it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
+it("leaving the 2D plan returns to the 3D angle and target height it was entered from", () => {
   const camera = settledCamera("orbit");
   camera.orbit(140, -60);
+  camera.zoomByRatioAbout(Float64Array.of(120, 240, -80), 2);
   const before = ray(camera, 0, 0).slice(3);
+  const entered = camera.savedView();
+  expect(entered.targetY).toBeGreaterThan(0);
 
   camera.setMode("plan");
   camera.step(SETTLED_MS + 1);
   camera.step(SETTLED_MS * 2);
-  camera.setMode("orbit");
+  expect(camera.savedView().targetY).toBe(0);
+  const captured = camera.capture();
+  camera.resume(captured);
   camera.step(SETTLED_MS * 2 + 1);
+  camera.setMode("orbit");
+  camera.step(SETTLED_MS * 2 + 2);
   camera.step(SETTLED_MS * 3);
 
   const after = ray(camera, 0, 0).slice(3);
   after.forEach((component, i) => expect(component).toBeCloseTo(before[i] ?? Number.NaN, 9));
+  expect(camera.savedView().targetY).toBeCloseTo(entered.targetY, LDU_TOLERANCE_DIGITS);
 });
 
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
@@ -727,3 +735,33 @@ it("sends the view to its target only when the eye, target or projection changes
     zoomChangesHalfHeight: true,
   });
 });
+
+it.each<ViewMode>(["orbit", "plan"])(
+  "opening a saved view from the %s view keeps that view, and leaving the plan returns to the saved 3D angle",
+  (mode) => {
+    const camera = settledCamera(mode);
+    const saved = {
+      targetX: 400,
+      targetY: 96,
+      targetZ: -200,
+      distance: 1800,
+      yaw: 0.7,
+      pitch: 0.45,
+    };
+    const expected = settledCamera("orbit");
+    expected.restore(saved);
+    camera.restore(saved);
+    camera.step(SETTLED_MS * 2);
+
+    expect(camera.capture().mode).toBe(mode);
+    const stored = camera.storedView();
+    expect(stored.yaw).toBeCloseTo(expected.savedView().yaw, 9);
+    expect(stored.pitch).toBeCloseTo(expected.savedView().pitch, 9);
+    expect(stored.targetY).toBe(expected.savedView().targetY);
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    expect(camera.savedView().yaw).toBeCloseTo(expected.savedView().yaw, 9);
+    expect(camera.savedView().pitch).toBeCloseTo(expected.savedView().pitch, 9);
+  },
+);

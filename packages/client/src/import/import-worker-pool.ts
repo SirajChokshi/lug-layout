@@ -5,7 +5,9 @@ import type {
   BlueBrickPartsRequest,
   FlushBakesRequest,
   ImportResult,
+  ImportProgressListener,
   ImportWorkerPlaced,
+  ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
   LayoutPart,
@@ -56,6 +58,7 @@ export interface IImportWorkerPool {
     request: ImportRun,
     transfer: Transferable[],
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult>;
   rollingDiagnostics(
     libraryBake: LibraryBakeSource,
@@ -85,7 +88,7 @@ interface Primary {
     | UseCompilerRequest
     | FlushBakesRequest
     | BakeHelperHandoff,
-    ImportWorkerResponse | ImportWorkerPlaced
+    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress
   >;
   readonly lost: Promise<never>;
   lose(reason: Error): void;
@@ -105,6 +108,7 @@ type PrimaryRequest =
 interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
+  readonly onProgress: ImportProgressListener | undefined;
 }
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
@@ -133,12 +137,13 @@ export class ImportWorkerPool implements IImportWorkerPool {
     request: ImportRun,
     transfer: Transferable[],
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
   ): Promise<ImportResult> {
     this.waiting++;
     const generation = this.generation;
     const result = this.queue.then(() =>
       generation === this.generation
-        ? this.runAlone(request, transfer, onPlaced)
+        ? this.runAlone(request, transfer, { onPlaced, onProgress })
         : Promise.reject(new ImportCancelled()),
     );
     const settled = (): void => this.importSettled();
@@ -170,21 +175,21 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary: Primary,
     request: PrimaryRequest,
     transfer: Transferable[],
-  ): Promise<ImportWorkerResponse | ImportWorkerPlaced> {
+  ): Promise<ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress> {
     return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
   }
 
   private async runAlone(
     request: ImportRun,
     transfer: Transferable[],
-    onPlaced: PlacementListener | undefined,
+    listeners: Omit<Listening, "ticket">,
   ): Promise<ImportResult> {
     this.cancelIdleRelease();
     const { primary, compiler } = await this.withCompiler();
     if (this.helperFailed) this.releaseHelpers();
     if (this.helpers.length < this.helperCount) this.startHelpers(primary, compiler);
     const ticket = this.nextTicket++;
-    this.listening = { ticket, onPlaced };
+    this.listening = { ticket, ...listeners };
     try {
       const response = await this.ask(primary, { ...request, kind: "import", ticket }, transfer);
       switch (response.kind) {
@@ -194,7 +199,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
         case "failed":
           throw failureFrom(response);
         case "placed":
-          throw new Error("the import worker replied with a placement instead of a result");
+        case "progress":
+          throw new Error(
+            `the import worker replied with a ${response.kind} notice instead of a result`,
+          );
         case "rollingDiagnostics":
         case "layoutParts":
         case "studioSource":
@@ -231,6 +239,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "layoutParts":
       case "studioSource":
       case "blueBrickLayout":
@@ -257,6 +266,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "studioSource":
       case "blueBrickLayout":
@@ -281,6 +291,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "layoutParts":
       case "blueBrickLayout":
@@ -305,6 +316,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
@@ -331,6 +343,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
@@ -361,6 +374,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw failureFrom(response);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
@@ -389,6 +403,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         throw new Error(response.message);
       case "imported":
       case "placed":
+      case "progress":
       case "rollingDiagnostics":
       case "layoutParts":
       case "studioSource":
@@ -439,10 +454,16 @@ export class ImportWorkerPool implements IImportWorkerPool {
     return { module, key };
   }
 
-  private placed(message: ImportWorkerResponse | ImportWorkerPlaced): void {
-    if (message.kind !== "placed") return;
+  private notified(
+    message: ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress,
+  ): void {
     const listening = this.listening;
-    if (listening?.ticket === message.ticket) listening.onPlaced?.(message.placed);
+    if (message.kind === "placed" && listening?.ticket === message.ticket) {
+      listening.onPlaced?.(message.placed);
+    }
+    if (message.kind === "progress" && listening?.ticket === message.ticket) {
+      listening.onProgress?.(message.resolved, message.total);
+    }
   }
 
   private startPrimary(): Primary {
@@ -459,7 +480,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     worker.addEventListener("error", (event) => {
       if (this.primary === primary) this.retire(primary, new Error(event.message));
     });
-    primary.endpoint.listen((message) => this.placed(message));
+    primary.endpoint.listen((message) => this.notified(message));
     this.primary = primary;
     return primary;
   }

@@ -67,6 +67,12 @@ export {
 } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 export {
+  countingFetch,
+  PartFileCount,
+  UNCOUNTED_FILES,
+  type ImportProgressListener,
+} from "./import-progress.ts";
+export {
   LibraryListing,
   type ILibraryListing,
   type LibraryFilesSource,
@@ -143,6 +149,7 @@ export {
   type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
+  type ImportWorkerProgress,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type BlueBrickLayoutRequest,
