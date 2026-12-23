@@ -21,6 +21,7 @@ import {
   type ListedFiles,
   type LayoutPart,
   type ModelPiece,
+  type PlacementListener,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
@@ -37,6 +38,7 @@ import {
 } from "./ldraw-library-archive.test-support.ts";
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
+import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -784,4 +786,88 @@ export function starterImporter(
     DECLARED_CLOSURE,
     starterLibraries,
   );
+}
+
+export class RetiringWorkerPool implements IImportWorkerPool {
+  private compiler: BrickCompiler | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private running: ((reason: ImportCancelled) => void) | null = null;
+  retired = 0;
+  held: string | null = null;
+  readonly known: Array<ReadonlyArray<string>> = [];
+
+  constructor(
+    private readonly loader: IPartBundleLoader,
+    private readonly connectors: PartConnectorSource,
+  ) {}
+
+  run(
+    request: ImportRun,
+    _transfer: Transferable[],
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const turn = this.queue.then(() => this.alone(request, onPlaced));
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  cancelImports(): void {
+    const running = this.running;
+    if (running === null) return;
+    this.running = null;
+    this.compiler = null;
+    this.retired += 1;
+    running(new ImportCancelled());
+  }
+
+  private async alone(
+    request: ImportRun,
+    onPlaced: PlacementListener | undefined,
+  ): Promise<ImportResult> {
+    const { input } = request;
+    if (input.kind !== "ldraw") throw new Error("this pool imports LDraw files only");
+    const context = await this.loader.importContext(input.job.lod);
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    const engine = new ModelImportEngine(
+      this.compiler,
+      new LdrawMirror(context.source, pinnedMirror),
+      this.connectors,
+      null,
+      () => 0,
+      [],
+      servedShadow(context),
+    );
+    this.known.push(input.job.track?.pierCourses?.courses.map((course) => course.part) ?? []);
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.running = reject;
+    try {
+      const work = engine.importText(input.job, onPlaced);
+      return await Promise.race([
+        input.job.fileName === this.held ? work.then(() => cancelled) : work,
+        cancelled,
+      ]);
+    } finally {
+      this.running = null;
+    }
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return Promise.reject(new Error("unused"));
+  }
+  layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
+    return Promise.reject(new Error("unused"));
+  }
+  studioSource(): Promise<StudioSource> {
+    return Promise.reject(new Error("unused"));
+  }
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("unused"));
+  }
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("unused"));
+  }
+  thumbnail(): Promise<string> {
+    return Promise.reject(new Error("unused"));
+  }
+  warmCompiler(): void {}
 }

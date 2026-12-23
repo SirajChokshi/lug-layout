@@ -176,9 +176,23 @@ pub fn measure(
             })),
         }
     }
-    let paths: Vec<&str> = resolved.iter().map(|(_, path)| path.as_str()).collect();
-    let records: Vec<PartRecords> =
-        ConnectorInference::new(&parsed.connectors)?.parts(library, &paths)?;
+    let paths: Vec<&str> = resolved
+        .iter()
+        .filter(|(part, _)| part.screen.is_none())
+        .map(|(_, path)| path.as_str())
+        .collect();
+    let mut inferred = ConnectorInference::new(&parsed.connectors)?
+        .parts(library, &paths)?
+        .into_iter();
+    let mut records: Vec<PartRecords> = Vec::with_capacity(resolved.len());
+    for (part, _) in &resolved {
+        records.push(match &part.screen {
+            Some(screen) => screen.records()?,
+            None => inferred
+                .next()
+                .ok_or_else(|| format!("{} has no connector records", part.reference))?,
+        });
+    }
     for ((part, _), records) in resolved.into_iter().zip(records) {
         match ledger.admits(&records) {
             Admission::Refused => {}

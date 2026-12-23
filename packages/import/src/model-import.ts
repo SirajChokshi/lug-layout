@@ -1011,7 +1011,11 @@ export class ModelImportEngine {
         embedded: closure ? [...closure.files].map(([name, text]) => ({ name, text })) : [],
       });
     }
-    if (candidates.size === 0 && known.courses.length === 0) return NO_PIER_COURSES;
+    const bundled = new Set(job.bundlePartIds);
+    const learnedKnown = [...known.courses, ...known.caps].filter(
+      (course) => !bundled.has(course.part),
+    ).length;
+    if (candidates.size === 0 && learnedKnown < 2) return NO_PIER_COURSES;
     const inference = await this.connectorInference(job, spent);
     if (inference.kind !== "inferred") return NO_PIER_COURSES;
     const screens = new Map<string, PierScreen>();

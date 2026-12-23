@@ -9,18 +9,22 @@ import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import {
   InThreadModelImporter,
+  RetiringWorkerPool,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import {
   CONNECTOR_TABLES,
   EDITOR,
+  IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   TRACK_PIERS,
 } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { pierGeometry } from "./pier-sites.ts";
+import { PierKitBook } from "./learned-piers.ts";
+import { pierFile, type PierKit } from "./pier-kit.ts";
 import type { Placeable } from "./placeable.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
@@ -176,26 +180,25 @@ const TALL_BRICK_LDU = PIER_PLATES * PLATE_LDU;
 const BOX_FLOATS = 6;
 const HELD_BLOCK = Int32Array.from([0, 1, 2, 3].flatMap((x) => [0, 1].flatMap((z) => [x, z])));
 
-it("builds a raised run's pier from a builder's own tall brick once their model brings it in, one brick where the bundle's courses take three", async () => {
+async function pierEditor(worker: boolean) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(
     ...mainThreadModules({
-      bundleBaseUrl: "unused",
+      bundleBaseUrl: worker ? "https://bundle.test/" : "unused",
       disclaimer: "unused",
       engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(
-      new InThreadModelImporter(
-        container.get(PART_BUNDLE_LOADER),
-        servedConnectors(container.get(PART_BUNDLE_LOADER)),
-      ),
-    );
+  const loader = container.get(PART_BUNDLE_LOADER);
+  const pool = new RetiringWorkerPool(loader, servedConnectors(loader));
+  if (worker) container.rebind(IMPORT_WORKER_POOL).toConstantValue(pool);
+  else
+    container
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
   const editor = container.get(EDITOR);
   const canvas = {
     clientWidth: 640,
@@ -260,6 +263,11 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     ).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   };
+  return { container, editor, catalog, pier, tall, extendedTall, importTall, pool };
+}
+
+it("builds a raised run's pier from a builder's own tall brick once their model brings it in, one brick where the bundle's courses take three", async () => {
+  const { editor, catalog, pier, tall, importTall } = await pierEditor(false);
   const before = await pier();
   await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
   const importedCourses = catalog.pierCourses().courses.map((course) => course.part);
@@ -317,15 +325,63 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
     },
   ]);
   expect(catalog.pierCourses().courses.map((course) => course.part)).toEqual(learned);
-  const overlapping = [PIER_PLATES + 2 * BRICK_PLATES, PIER_PLATES + 3 * BRICK_PLATES].map(
-    (plates) =>
-      editor.importModelFile({
-        name: `my-overlap-${plates}.mpd`,
-        bytes: new TextEncoder().encode(extendedTall(`my-overlap-${plates}.dat`, plates)),
-      }),
-  );
-  expect(await Promise.all(overlapping)).toEqual([true, true]);
+}, 120_000);
+
+it("stacks own bricks from separate imports after a cancelled import retires the import worker", async () => {
+  const { editor, catalog, pier, tall, extendedTall, importTall, pool } = await pierEditor(true);
+  await importTall("my-tall-bricks.mpd", "my-tall-brick.dat");
+  pool.held = "my-abandoned-brick.mpd";
+  const abandoned = editor.importModelFile({
+    name: "my-abandoned-brick.mpd",
+    bytes: new TextEncoder().encode(tall.replaceAll("my-tall-brick.dat", "my-abandoned-brick.dat")),
+  });
+  await vi.waitFor(() => expect(pool.known).toHaveLength(2));
+  catalog.cancelImports();
+  await abandoned.catch(() => false);
+  expect(pool.retired).toBe(1);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  expect(
+    await editor.importModelFile({
+      name: "my-taller-bricks.mpd",
+      bytes: new TextEncoder().encode(
+        extendedTall("my-taller-brick.dat", PIER_PLATES + BRICK_PLATES),
+      ),
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const learned = catalog.pierCourses();
+  const lower = learned.courses.find((course) => course.part.endsWith("/my-tall-brick.dat"))?.part;
+  const upper = learned.courses.find((course) =>
+    course.part.endsWith("/my-taller-brick.dat"),
+  )?.part;
+  expect(pool.known.at(-1)).toContain(lower);
+  expect(learned.stacks.has(`${lower}\u0000${upper}`)).toBe(true);
+  const stacked = 2 * PIER_PLATES + BRICK_PLATES;
+  expect(await pier(stacked)).toEqual([
+    {
+      label: `Track pier 2 x 4, ${stacked} plates`,
+      parts: 2,
+      heights: [TALL_BRICK_LDU, TALL_BRICK_LDU + BRICK_LDU],
+    },
+  ]);
+}, 120_000);
+
+it("pairs own bricks that two overlapping imports bring in", async () => {
+  const { editor, catalog, pier, extendedTall, pool } = await pierEditor(true);
+  const plates = [PIER_PLATES + 2 * BRICK_PLATES, PIER_PLATES + 3 * BRICK_PLATES];
+  const files = plates.map((height) => ({
+    name: `my-overlap-${height}.mpd`,
+    bytes: new TextEncoder().encode(extendedTall(`my-overlap-${height}.dat`, height)),
+  }));
+  for (const file of files) editor.prepareModelFile(file);
+  const imported = await Promise.all(files.map((file) => editor.importModelFile(file)));
+  expect(imported).toEqual([true, true]);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const learned = catalog.pierCourses();
+  const [lower, upper] = learned.courses.map((course) => course.part);
+  expect(learned.courses).toHaveLength(2);
+  expect(pool.known[1]).toContain(lower);
+  expect(learned.stacks.has(`${lower}\u0000${upper}`)).toBe(true);
   const overlapped = 2 * PIER_PLATES + 5 * BRICK_PLATES;
   expect(await pier(overlapped)).toEqual([
     {
@@ -334,4 +390,59 @@ it("builds a raised run's pier from a builder's own tall brick once their model 
       heights: [TALL_BRICK_LDU + 2 * BRICK_LDU, TALL_BRICK_LDU + 3 * BRICK_LDU],
     },
   ]);
+}, 120_000);
+
+it("writes a pier whose library 3001.dat sits beside the builder's own embedded 3001.dat", async () => {
+  const { container, catalog, importTall } = await pierEditor(false);
+  await importTall("my-library-named-brick.mpd", "3001.dat");
+  const own = catalog.pierCourses().courses.find((course) => course.part.endsWith("/3001.dat"));
+  expect(own).toBeDefined();
+  if (own === undefined) return;
+  const book = new PierKitBook<null>(
+    container.get(PART_BUNDLE_LOADER),
+    () => catalog.pierCourses(),
+    () => null,
+    () => undefined,
+  );
+  await book.ready();
+  const course = (part: string, plates: number): PierCourse => ({
+    part,
+    plates,
+    columns: own.columns,
+    rows: own.rows,
+    centreX: own.centreX,
+    centreZ: own.centreZ,
+    topSixteenths: own.topSixteenths,
+    bottomSixteenths: own.bottomSixteenths,
+    producedColors: [72],
+  });
+  const kit: PierKit = {
+    footprint: { narrow: 2, wide: 4 },
+    courses: [],
+    stacking: new Uint8Array(),
+    caps: [],
+    capStacking: new Uint8Array(),
+  };
+  const file = book.file(
+    kit,
+    [course(own.part, own.plates), course("ldraw:3001", BRICK_PLATES)],
+    [72, 72],
+    pierFile,
+  );
+  expect(file).not.toBeNull();
+  const sections = new Set(
+    (file?.text ?? "")
+      .split("\n")
+      .filter((line) => line.startsWith("0 FILE "))
+      .map((line) => line.slice("0 FILE ".length)),
+  );
+  const references = (file?.text ?? "")
+    .split("\n")
+    .filter((line) => line.startsWith("1 "))
+    .map((line) => line.split(" ").slice(14).join(" "));
+  expect(references).toContain("3001.dat");
+  expect(references).toContain(own.reference);
+  expect(sections.has("3001.dat")).toBe(false);
+  expect(sections.has(own.reference)).toBe(true);
+  expect(own.reference).toMatch(/^brr-custom\/[0-9a-f]{12}\/3001\.dat$/u);
 }, 120_000);
