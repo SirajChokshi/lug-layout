@@ -2407,7 +2407,7 @@ function foundBefore(found: ReadonlyArray<number>, count: number, value: number)
 
 type SeatsAfter =
   | { readonly kind: "kept" }
-  | { readonly kind: "lost"; readonly model: PlacedModel }
+  | { readonly kind: "lost"; readonly model: PlacedModel; readonly plate: PlacedModel }
   | { readonly kind: "pending" };
 
 const SEATS_KEPT: SeatsAfter = { kind: "kept" };
@@ -3800,6 +3800,7 @@ export class Editor implements IEditor, IEditedWorld {
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
   private readonly liftPieces: number[] = [];
+  private readonly liftPiecePlates: PlacedModel[] = [];
   private readonly cursorLift = new LiftUnderScratch();
   private readonly stepLift = new LiftUnderScratch();
   private readonly liftStrandIds = new LiftedModels();
@@ -8315,7 +8316,10 @@ export class Editor implements IEditor, IEditedWorld {
     const seats = this.seatsAfterLift(held, lifted);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
-      return { kind: "withheld", reason: liftStrandsReason(modelSubject(seats.model)) };
+      return {
+        kind: "withheld",
+        reason: liftStrandsReason(modelSubject(seats.model), this.plateSubject(seats.plate)),
+      };
     }
     if (this.liftBlocked(lifted)) return NO_LIFT;
     const track = this.trackAfterLift(held, lifted);
@@ -8327,7 +8331,10 @@ export class Editor implements IEditor, IEditedWorld {
       case "lost":
         return {
           kind: "withheld",
-          reason: liftStrandsReason(this.pieceSubject(track.piece)),
+          reason:
+            "plate" in track
+              ? liftStrandsReason(this.pieceSubject(track.piece), this.plateSubject(track.plate))
+              : liftStrandsReason(this.pieceSubject(track.piece)),
         };
       default: {
         const exhaustive: never = track;
@@ -8425,7 +8432,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (!restsOnTopOf(parts, b, plateBoxes)) continue;
           const seat = this.seatAfter(parts, b, held, lifted);
           if (seat === "pending") return SEATS_UNKNOWN;
-          if (seat === "lost") return { kind: "lost", model };
+          if (seat === "lost") return { kind: "lost", model, plate };
         }
       }
     }
@@ -8491,10 +8498,14 @@ export class Editor implements IEditor, IEditedWorld {
     return `${part?.title ?? part?.id ?? "a part"} in ${model.placeable.label}`;
   }
 
-  private trackAfterLift(held: SupportModel, lifted: LiftedModels): SupportAfter {
+  private trackAfterLift(
+    held: SupportModel,
+    lifted: LiftedModels,
+  ): SupportAfter | { readonly kind: "lost"; readonly piece: number; readonly plate: PlacedModel } {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
     const found = this.liftPieces;
+    const holders = this.liftPiecePlates;
     let count = 0;
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
@@ -8504,7 +8515,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.liftPlanModel = null;
       for (let w = 0; w < within; w++) {
         const piece = this.liftTrack[w] ?? 0;
-        if (!foundBefore(found, count, piece)) found[count++] = piece;
+        if (!foundBefore(found, count, piece)) {
+          holders[count] = model;
+          found[count++] = piece;
+        }
       }
     }
     if (count === 0) return TRACK_KEPT;
@@ -8513,7 +8527,7 @@ export class Editor implements IEditor, IEditedWorld {
     const vacated = [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
-    return track.supportAfter(pieces, (range, reach) => {
+    const after = track.supportAfter(pieces, (range, reach) => {
       const within = PlanReach.of(reach);
       const models: SupportModel[] = staying.filter((model) => within.reaches(model.box));
       if (within.reaches(held.box)) models.push(held);
@@ -8523,6 +8537,22 @@ export class Editor implements IEditor, IEditedWorld {
         pending: seatsPending(models, range),
       };
     });
+    if (after.kind !== "lost") return after;
+    const plate = holders[pieces.indexOf(after.piece)];
+    return plate ? { kind: "lost", piece: after.piece, plate } : after;
+  }
+
+  private plateSubject(plate: PlacedModel): Subject {
+    const subject = modelSubject(plate);
+    const { x, z, yPlates } = plate.handle;
+    return {
+      ...subject,
+      at: {
+        x: x * SIXTEENTHS_PER_LDU,
+        y: yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU,
+        z: z * SIXTEENTHS_PER_LDU,
+      },
+    };
   }
 
   private assistReachLdu(): number {
@@ -14611,6 +14641,8 @@ export class Editor implements IEditor, IEditedWorld {
     trackJoins: number,
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
+    const shown = queried ? this.query.placement : null;
+    const trackEnds = this.groupTrack?.ends.length ?? 0;
     return {
       kind: held.kind,
       models: held.models.length,
@@ -14621,7 +14653,7 @@ export class Editor implements IEditor, IEditedWorld {
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
-      placement: queried ? this.query.placement : null,
+      placement: shown && { ...shown, trackEnds, trackJoins },
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };

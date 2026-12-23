@@ -21212,7 +21212,8 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 480, 320);
     },
-    refusal: "Can't replace the plates under it: brick-2x4 would be left without support",
+    refusal:
+      "Can't replace the 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move it off the plate, or lift it before lifting the plate",
   },
   {
     what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
@@ -21221,7 +21222,7 @@ it.each([
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
     refusal:
-      "Can't replace the plates under it: Train Track 9V Straight would be left without support",
+      "Can't replace the 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off the plate, or lift that track before lifting the plate",
   },
   {
     what: "a brick stands on one of them where the module's own bricks would go",
@@ -21301,7 +21302,7 @@ it("my own capped brick held over the end of my own track-container module's tra
 }, 120_000);
 
 const MODULE_STRANDS_THE_BRICK =
-  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move it off the plate, or lift it before lifting the plate";
 
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();

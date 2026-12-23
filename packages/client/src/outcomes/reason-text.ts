@@ -306,8 +306,17 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
-  [REASON.replaceStrands]: ({ subjects }) =>
-    `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.replaceStrands]: ({ subjects }) => {
+    const [stranded, plate] = subjects;
+    const held = nameOf(stranded);
+    const track = stranded?.kind === SUBJECT.trackPiece;
+    const under = plate === undefined ? "the plates under it" : `the ${nameOf(plate)} under it`;
+    const piece = track ? `the ${held} laid there` : held;
+    const remedy = track
+      ? "move that track off the plate, or lift that track before lifting the plate"
+      : "move it off the plate, or lift it before lifting the plate";
+    return `can't replace ${under}: it holds up ${piece}. To place this, ${remedy}`;
+  },
   [REASON.belowTable]: "would go below the table",
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
