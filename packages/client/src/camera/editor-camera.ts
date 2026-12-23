@@ -80,6 +80,7 @@ export interface IEditorCamera {
   planLduPerPx(): number | null;
   target(): { readonly x: number; readonly z: number };
   savedView(): SavedViewV1;
+  storedView(): SavedViewV1;
   matchesView(view: SavedViewV1): boolean;
   copyView(out: SavedViewV1): void;
   restoreView(view: SavedViewV1 | null): void;
@@ -509,6 +510,10 @@ export class EditorCamera implements IEditorCamera {
     return this.view.savedView();
   }
 
+  storedView(): SavedViewV1 {
+    return this.view.storedView();
+  }
+
   matchesView(view: SavedViewV1): boolean {
     return this.view.matchesView(view);
   }
@@ -519,7 +524,6 @@ export class EditorCamera implements IEditorCamera {
 
   restoreView(view: SavedViewV1 | null): void {
     this.view.restore(view);
-    if (this.state.mode !== "orbit") this.update({ mode: "orbit" });
     this.view.apply(this.backend);
   }
 

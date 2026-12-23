@@ -727,3 +727,33 @@ it("sends the view to its target only when the eye, target or projection changes
     zoomChangesHalfHeight: true,
   });
 });
+
+it.each<ViewMode>(["orbit", "plan"])(
+  "opening a saved view from the %s view keeps that view, and leaving the plan returns to the saved 3D angle",
+  (mode) => {
+    const camera = settledCamera(mode);
+    const saved = {
+      targetX: 400,
+      targetY: 96,
+      targetZ: -200,
+      distance: 1800,
+      yaw: 0.7,
+      pitch: 0.45,
+    };
+    const expected = settledCamera("orbit");
+    expected.restore(saved);
+    camera.restore(saved);
+    camera.step(SETTLED_MS * 2);
+
+    expect(camera.capture().mode).toBe(mode);
+    const stored = camera.storedView();
+    expect(stored.yaw).toBeCloseTo(expected.savedView().yaw, 9);
+    expect(stored.pitch).toBeCloseTo(expected.savedView().pitch, 9);
+    expect(stored.targetY).toBe(expected.savedView().targetY);
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    expect(camera.savedView().yaw).toBeCloseTo(expected.savedView().yaw, 9);
+    expect(camera.savedView().pitch).toBeCloseTo(expected.savedView().pitch, 9);
+  },
+);

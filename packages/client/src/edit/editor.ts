@@ -1073,6 +1073,7 @@ export interface EditorSnapshot
   readonly keyboardCursor: LatticeCell | null;
   readonly hoverPick: string | null;
   readonly selectionOpensJoins: number;
+  readonly selectionLeaves: ReadonlyArray<LeftJoinView>;
   readonly selectionNote: string | null;
   readonly gesture: GestureView | null;
   readonly clipboard: number;
@@ -1213,6 +1214,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
+  onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
@@ -1852,6 +1854,7 @@ interface QueuedGroupCommit {
   readonly refused: string;
   readonly pivot: LatticePoint | null;
   readonly kitName: string | null;
+  readonly warnsOfJoins?: true;
   readonly pinFrame: number | null;
 }
 
@@ -2553,6 +2556,7 @@ const NO_SELECTION_NOTES = {
   selectionRefusal: null,
   selectionNote: null,
   selectionOpensJoins: 0,
+  selectionLeaves: NO_LEFT_JOINS,
 } as const;
 const GROUP_TURN_REFUSED = "Can't turn the group.";
 const PIECE_TURN_REFUSED = "Can't turn it.";
@@ -3549,6 +3553,7 @@ export class Editor implements IEditor, IEditedWorld {
     keyboardCursor: null,
     hoverPick: null,
     selectionOpensJoins: 0,
+    selectionLeaves: NO_LEFT_JOINS,
     selectionNote: null,
     gesture: null,
     clipboard: 0,
@@ -3705,6 +3710,7 @@ export class Editor implements IEditor, IEditedWorld {
   private stepTitles = new Map<number, string>();
   private historyBegan: HistoryBegan = "new";
   private worldsLoaded = 0;
+  private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
@@ -3836,7 +3842,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly jointsBefore = new JointsByPartner();
   private readonly jointsAfter = new JointsByPartner();
   private readonly leftJoints = new PartnerCounts();
-  private leftHeld: HeldGroup | null = null;
+  private leftHeld: GroupEdit | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
   private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
@@ -6966,6 +6972,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dropTrackEnd(): boolean {
+    if (this.state.mode === "track" && this.tracks.dragging()) {
+      this.tracks.interruptDrag();
+      this.update(this.tracks.view());
+      this.repaintTrackPreview();
+      return true;
+    }
     if (this.state.mode !== "track" || !this.tracks.dropExtension()) return false;
     this.repaintTrackPreview();
     return true;
@@ -13077,10 +13089,34 @@ export class Editor implements IEditor, IEditedWorld {
       },
       false,
     );
-    const refused = this.turnRefused(edit, turns);
+    this.commitSelectionEdit(
+      "rotate",
+      edit,
+      placement,
+      eventTimeMs,
+      this.turnRefused(edit, turns),
+      pivot,
+    );
+  }
+
+  private commitSelectionEdit(
+    kind: "move" | "rotate",
+    edit: GroupEdit,
+    placement: GroupPlacement,
+    eventTimeMs: number,
+    refused: string,
+    pivot: LatticePoint | null,
+  ): void {
     const opens = this.opensJoins(edit, placement);
-    this.commitGroup("rotate", edit, placement, eventTimeMs, refused, pivot);
-    if (opens > 0) this.update({ selectionOpensJoins: opens });
+    const leaves = this.leftJoins(edit, placement);
+    this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot);
+    if (this.queuedGroup !== null) {
+      this.queuedGroup = { ...this.queuedGroup, warnsOfJoins: true };
+      return;
+    }
+    if (placement.refusal === null && (opens > 0 || leaves.length > 0)) {
+      this.update({ selectionOpensJoins: opens, selectionLeaves: leaves });
+    }
   }
 
   private turnRefused(edit: GroupEdit, turns: number): string {
@@ -13178,9 +13214,7 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     const moved = { x: pivot.x + dx, z: pivot.z + dz };
-    const opens = this.opensJoins(edit, placement);
-    this.commitGroup("move", edit, placement, eventTimeMs, moveRefused(edit), moved);
-    if (opens > 0) this.update({ selectionOpensJoins: opens });
+    this.commitSelectionEdit("move", edit, placement, eventTimeMs, moveRefused(edit), moved);
   }
 
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void {
@@ -13263,8 +13297,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dismissSelectionNotes(): void {
-    const { selectionRefusal, selectionNote, selectionOpensJoins } = this.state;
-    if (selectionRefusal === null && selectionNote === null && selectionOpensJoins === 0) return;
+    const { selectionRefusal, selectionNote, selectionOpensJoins, selectionLeaves } = this.state;
+    if (
+      selectionRefusal === null &&
+      selectionNote === null &&
+      selectionOpensJoins === 0 &&
+      selectionLeaves.length === 0
+    )
+      return;
     this.update(NO_SELECTION_NOTES);
   }
 
@@ -14529,8 +14569,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions);
   }
 
-  private leftJoins(held: HeldGroup, placement: GroupPlacement): ReadonlyArray<LeftJoinView> {
-    if (held.kind !== "move" || placement.refusal !== null) return NO_LEFT_JOINS;
+  private leftJoins(held: GroupEdit, placement: GroupPlacement): ReadonlyArray<LeftJoinView> {
+    if (placement.refusal !== null) return NO_LEFT_JOINS;
     const known = this.shownLeftJoins;
     if (known !== null && known.placement === placement) return known.leaves;
     this.countLeftJoints(held, placement.modelPoses);
@@ -14544,7 +14584,7 @@ export class Editor implements IEditor, IEditedWorld {
     return leaves;
   }
 
-  private countLeftJoints(held: HeldGroup, targets: ReadonlyArray<PlacementPose>): void {
+  private countLeftJoints(held: GroupEdit, targets: ReadonlyArray<PlacementPose>): void {
     this.leftJoints.clear();
     this.leftHeld = held;
     this.leftTargets = targets;
@@ -14563,9 +14603,11 @@ export class Editor implements IEditor, IEditedWorld {
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets[index];
-      if (!member?.model || !target || samePose(target, member.pose)) continue;
+      if (!member?.model || !target) continue;
+      const standing = member.model.handle;
+      if (samePose(target, standing)) continue;
       const { model } = this.connectedOf(member.placeable);
-      this.search.evaluate(model, member.pose, this.memberMates);
+      this.search.evaluate(model, standing, this.memberMates);
       const before = this.jointsBefore.count(this.memberMates);
       this.search.evaluate(model, target, this.memberMates);
       addLeftJoints(before, this.jointsAfter.count(this.memberMates), this.leftJoints);
@@ -15156,17 +15198,23 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.releaseDeferredGroup();
       this.queuedGroup = null;
-      this.commitGroup(
-        kind,
-        edit,
-        placement,
-        eventTimeMs,
-        refused,
-        pivot,
-        kitName,
-        NO_LEFT_OUT,
-        pinFrame,
-      );
+      if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+        this.withSelectionPinned(() =>
+          this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+        );
+      } else {
+        this.commitGroup(
+          kind,
+          edit,
+          placement,
+          eventTimeMs,
+          refused,
+          pivot,
+          kitName,
+          NO_LEFT_OUT,
+          pinFrame,
+        );
+      }
     }
     this.settleQueuedClick();
   }
@@ -16546,7 +16594,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!restored.ok) return restored.issues;
     this.worldsLoaded += 1;
     this.historyBegan = historyStart(stored, this.worldsLoaded);
-    this.replaceWorld(restored.value);
+    this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
     this.unresolvedConsists = restored.value.unresolvedConsists;
@@ -16933,9 +16981,24 @@ export class Editor implements IEditor, IEditedWorld {
     return target;
   }
 
-  private replaceWorld({ world, handles }: RestoredWorld): void {
+  onWorldClosed(listener: () => void): void {
+    this.worldClosedListeners.push(listener);
+  }
+
+  private keepsToolOnReload(): boolean {
+    const { mode } = this.state;
+    return mode === "measure" || mode === "table" || noteToolOf(mode) !== null;
+  }
+
+  private replaceWorld({ world, handles }: RestoredWorld, opening: "opened" | "reloaded"): void {
     this.tracks.setPiering(false);
     this.cancelGesture();
+    for (const listener of this.worldClosedListeners) listener();
+    if (this.state.mode === "track") {
+      if (this.tracks.holding()) this.chooseItem(this.activeTrackTool());
+    } else if (opening !== "reloaded" || !this.keepsToolOnReload()) {
+      this.chooseItem(null);
+    }
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();
