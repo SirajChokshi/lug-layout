@@ -23,12 +23,16 @@ export function placementsBox(view: PlanPlacementsView): WorldBox | null {
   return { minX, minY, minZ, maxX, maxY, maxZ };
 }
 
-export function placementBoxes(view: PlanPlacementsView): Float64Array {
+export function placementBoxes(
+  view: PlanPlacementsView,
+  keep: (row: number) => boolean = everyRow,
+): Float64Array {
   let count = 0;
-  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) count++;
+  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) if (keep(row)) count++;
   const boxes = new Float64Array(count * BOX_FLOATS);
   let at = 0;
   for (let row = view.first(); row !== NO_ROW; row = view.next(row)) {
+    if (!keep(row)) continue;
     boxes[at++] = view.minX(row);
     boxes[at++] = view.minY(row);
     boxes[at++] = view.minZ(row);
@@ -37,4 +41,8 @@ export function placementBoxes(view: PlanPlacementsView): Float64Array {
     boxes[at++] = view.maxZ(row);
   }
   return boxes;
+}
+
+function everyRow(): boolean {
+  return true;
 }

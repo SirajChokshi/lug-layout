@@ -1,10 +1,11 @@
 import { lduFromMm } from "@brr/math";
-import { tableFitsType } from "@brr/schema/world";
+import { TABLE_NUMBER_MAX, tableFitsType } from "@brr/schema/world";
 import {
   regionAroundEach,
   type LduRect,
   type PlanRegion,
   type PlanTable,
+  type TablePair,
   type TableType,
 } from "./plan-region.ts";
 
@@ -23,11 +24,13 @@ export function lowestFreePlanName(plans: ReadonlyArray<Pick<PlanRegion, "name">
   return `Plan ${number}`;
 }
 
-export function freeTableName(tables: ReadonlyArray<Pick<PlanTable, "name">>): string {
-  const used = new Set(tables.map((table) => table.name));
-  let number = 1;
-  while (used.has(tableName(number))) number++;
-  return tableName(number);
+const NAMED_TABLE = /^table\s+([1-9][0-9]{0,4})$/iu;
+
+function numberInName(name: string): number | undefined {
+  const digits = NAMED_TABLE.exec(name.trim())?.[1];
+  if (digits === undefined) return undefined;
+  const number = Number(digits);
+  return number <= TABLE_NUMBER_MAX ? number : undefined;
 }
 
 export function lowestFreeTableNumber(tables: ReadonlyArray<Pick<PlanTable, "number">>): number {
@@ -35,6 +38,119 @@ export function lowestFreeTableNumber(tables: ReadonlyArray<Pick<PlanTable, "num
   let number = 1;
   while (used.has(number)) number++;
   return number;
+}
+
+function numbersFromNames(tables: ReadonlyArray<PlanTable>): Int32Array {
+  const numbers = new Int32Array(tables.length);
+  const taken = new Set<number>();
+  tables.forEach((table, i) => {
+    const named = numberInName(table.name);
+    if (named === undefined || taken.has(named)) return;
+    numbers[i] = named;
+    taken.add(named);
+  });
+  tables.forEach((table, i) => {
+    if (numbers[i] !== 0 || taken.has(table.number)) return;
+    numbers[i] = table.number;
+    taken.add(table.number);
+  });
+  let free = 1;
+  for (let i = 0; i < numbers.length; i++) {
+    if (numbers[i] !== 0) continue;
+    while (taken.has(free)) free++;
+    numbers[i] = free;
+    taken.add(free);
+  }
+  return numbers;
+}
+
+type TablePairs = ReadonlyArray<readonly [PlanTable, PlanTable]>;
+
+const lineages = new WeakMap<
+  ReadonlyArray<PlanTable>,
+  ReadonlyMap<ReadonlyArray<PlanTable>, TablePairs>
+>();
+
+function remember(
+  from: ReadonlyArray<PlanTable>,
+  to: ReadonlyArray<PlanTable>,
+  pairs: TablePairs,
+): void {
+  const known = new Map(lineages.get(from));
+  known.set(to, pairs);
+  lineages.set(from, known);
+}
+
+export function rememberTableEdit(
+  before: ReadonlyArray<PlanTable>,
+  edited: ReadonlyArray<PlanTable>,
+  after: ReadonlyArray<PlanTable>,
+): void {
+  const forward: Array<readonly [PlanTable, PlanTable]> = [];
+  edited.forEach((table, i) => {
+    const was = before.find((candidate) => candidate.id === table.id);
+    const now = after[i];
+    if (was && now) forward.push([was, now]);
+  });
+  remember(before, after, forward);
+  remember(
+    after,
+    before,
+    forward.map(([was, now]): readonly [PlanTable, PlanTable] => [now, was]),
+  );
+}
+
+export function survivingTables(
+  before: ReadonlyArray<PlanTable>,
+  after: ReadonlyArray<PlanTable>,
+): TablePairs {
+  const known = lineages.get(before)?.get(after);
+  if (known) return known;
+  const pairs: Array<readonly [PlanTable, PlanTable]> = [];
+  if (before.length === after.length) {
+    before.forEach((was, i) => {
+      const now = after[i];
+      if (now) pairs.push([was, now]);
+    });
+    return pairs;
+  }
+  for (const was of before) {
+    const now = after.find((candidate) => candidate.id === was.id);
+    if (now) pairs.push([was, now]);
+  }
+  return pairs;
+}
+
+export function numberedByName(region: PlanRegion): PlanRegion {
+  const { tables, joinedTables } = region.footprint;
+  const numbers = numbersFromNames(tables);
+  const idOf = (i: number): string => `${region.id}-table-${numbers[i] ?? 0}`;
+  if (tables.every((table, i) => table.number === numbers[i] && table.id === idOf(i))) {
+    return region;
+  }
+  const moved = new Map(tables.map((table, i) => [table.number, numbers[i] ?? table.number]));
+  const renumbered = (number: number): number => moved.get(number) ?? number;
+  return {
+    ...region,
+    footprint: {
+      ...region.footprint,
+      tables: tables.map((table, i) => {
+        const number = numbers[i] ?? table.number;
+        const id = idOf(i);
+        return number === table.number && id === table.id ? table : { ...table, id, number };
+      }),
+      ...(joinedTables === undefined
+        ? {}
+        : {
+            joinedTables: joinedTables
+              .map(([a, b]): TablePair => {
+                const [first, second] = [renumbered(a), renumbered(b)];
+                return first < second ? [first, second] : [second, first];
+              })
+              .toSorted((a, b) => a[0] - b[0] || a[1] - b[1]),
+          }),
+    },
+  };
 }
 
 export function tableTypeSize(type: TableType, turn: TableTurn) {

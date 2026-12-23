@@ -8,12 +8,14 @@ import {
   type PlayCameraMode,
   type PlayMissing,
   type PlaySnapshot,
+  type PlaySwitchView,
   type PlayTrainView,
   type ShellMode,
 } from "@brr/client";
 import { shortcutText } from "./keys.tsx";
 import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
+import { TrainRename } from "./train-rename.tsx";
 import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -42,8 +44,14 @@ function studsPerSecond(lduPerS: number): string {
   return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
-function heldText(train: number | null, label: string | null): string {
-  return train === null ? `held by ${label ?? "a train"}` : `held by train ${train + 1}`;
+function heldText(
+  train: number | null,
+  label: string | null,
+  trains: ReadonlyArray<PlayTrainView>,
+): string {
+  if (train === null) return `held by ${label ?? "a train"}`;
+  const holder = trains[train];
+  return holder?.named ? `held by ${holder.label}` : `held by train ${train + 1}`;
 }
 
 const AT_THE_END = "at the end of the line";
@@ -59,7 +67,7 @@ function motionText(snapshot: PlaySnapshot): string {
     if (atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
-    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy);
+    return heldText(driven?.heldByTrain ?? null, snapshot.heldBy, snapshot.trains);
   }
   const direction = snapshot.direction < 0 ? "backward" : "forward";
   if (driven?.endAhead && !snapshot.derailAtOpenEnds) {
@@ -83,12 +91,12 @@ function openEndsText(snapshot: PlaySnapshot): string | null {
     : `${ends}: trains stop short of them, as at a buffer stop.`;
 }
 
-function trainStateText(train: PlayTrainView): string {
+function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainView>): string {
   if (train.derailSpeedLduPerS > 0) return "derailed";
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
   if (train.heldBy !== null && train.speedLduPerS === 0) {
-    return heldText(train.heldByTrain, train.heldBy);
+    return heldText(train.heldByTrain, train.heldBy, trains);
   }
   if (train.speedLduPerS === 0) return "stopped";
   return `${studsPerSecond(train.speedLduPerS)} studs/s`;
@@ -97,6 +105,151 @@ function trainStateText(train: PlayTrainView): string {
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
   if (snapshot.status === "loading") return "Setting the trains on the rails…";
   return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
+}
+
+function switchState(view: PlaySwitchView): string {
+  if (view.lockedBy !== null) return "Locked";
+  return view.diverging ? "Branching" : "Straight";
+}
+
+function switchTitle(view: PlaySwitchView): string {
+  const set = view.diverging ? "branching" : "straight";
+  return view.lockedBy === null
+    ? `${view.label}, set ${set}. Click to throw it.`
+    : `${view.label}, set ${set}, locked while ${view.lockedBy} is on it.`;
+}
+
+function ConsoleNotice({
+  play,
+  snapshot,
+}: {
+  readonly play: ITrainPlay;
+  readonly snapshot: PlaySnapshot;
+}) {
+  const pullAway = pullAwayText(snapshot);
+  return (
+    <>
+      {snapshot.derailSpeedLduPerS > 0 && (
+        <div className="play-derailed" role="alert">
+          <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
+          <button type="button" data-action="rerail" onClick={() => play.rerail()}>
+            Rerail ({shortcutText("rerail")})
+          </button>
+        </div>
+      )}
+      {snapshot.derailSpeedLduPerS === 0 && pullAway !== null && (
+        <p className="play-end-of-line" role="status">
+          {pullAway}
+        </p>
+      )}
+      {snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
+    </>
+  );
+}
+
+export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
+  const snapshot = usePlaySnapshot(play);
+  if (snapshot.status !== "running") return null;
+  const derailed = snapshot.derailSpeedLduPerS > 0;
+  const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
+  const max = snapshot.maxSpeedLduPerS;
+  const target = snapshot.targetLduPerS;
+  const driven = snapshot.trains[snapshot.driven];
+  return (
+    <div className="play-console" role="group" aria-label="Driving console">
+      <ConsoleNotice play={play} snapshot={snapshot} />
+      <div className="play-console-row">
+        <p className="play-speedometer" aria-live="polite">
+          {driven !== undefined && snapshot.trains.length > 1 && (
+            <span className="play-console-train">{trainName(driven)}</span>
+          )}
+          <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
+          <span className="play-motion">{motionText(snapshot)}</span>
+        </p>
+        <div className="play-drive">
+          <button
+            type="button"
+            data-action="drive-back"
+            aria-pressed={target < 0}
+            disabled={derailed}
+            onClick={() => play.drive(-max / 2)}
+          >
+            ◀ Back
+          </button>
+          <button
+            type="button"
+            className="play-stop"
+            disabled={derailed || !moving}
+            onClick={() => play.drive(0)}
+          >
+            Stop ({shortcutText("stop-train")})
+          </button>
+          <button
+            type="button"
+            data-action="drive-forward"
+            aria-pressed={target > 0}
+            disabled={derailed}
+            onClick={() => play.drive(max / 2)}
+          >
+            Forward ▶
+          </button>
+        </div>
+        <div className="play-throttle">
+          <button
+            type="button"
+            data-action="throttle-down"
+            aria-label="Throttle back"
+            title={`Throttle back (${shortcutText("throttle-down")})`}
+            disabled={derailed || target <= -max}
+            onClick={() => play.drive(target - PLAY_THROTTLE_STEP_LDU_PER_S)}
+          >
+            −
+          </button>
+          <label className="play-throttle-track">
+            <span className="visually-hidden">Throttle</span>
+            <input
+              type="range"
+              min={-max}
+              max={max}
+              step={PLAY_THROTTLE_STEP_LDU_PER_S / 2}
+              value={target}
+              disabled={derailed}
+              onChange={(event) => play.drive(Number(event.target.value))}
+            />
+          </label>
+          <button
+            type="button"
+            data-action="throttle-up"
+            aria-label="Throttle forward"
+            title={`Throttle forward (${shortcutText("throttle-up")})`}
+            disabled={derailed || target >= max}
+            onClick={() => play.drive(target + PLAY_THROTTLE_STEP_LDU_PER_S)}
+          >
+            +
+          </button>
+        </div>
+      </div>
+      {snapshot.switches.length > 0 && (
+        <ul className="play-console-switches" aria-label="Switches">
+          {snapshot.switches.map((view) => (
+            <li key={view.index}>
+              <button
+                type="button"
+                className="play-switch"
+                data-switch={view.index}
+                data-locked={view.lockedBy !== null}
+                aria-pressed={view.diverging}
+                title={switchTitle(view)}
+                onClick={() => play.throwSwitch(view.index)}
+              >
+                <span className="play-switch-number">{view.index + 1}</span> {switchState(view)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 interface PlayPanelProps {
@@ -117,8 +270,17 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
       {listed.length > 0 && (
         <ul className="play-trains" aria-label="Trains on the rails">
           {listed.map(({ train, index }) => (
-            <li key={index} data-on-rails={train.onRails}>
-              {train.label}
+            <li key={train.slot} data-on-rails={train.onRails}>
+              {train.label}{" "}
+              {train.renamable && (
+                <TrainRename
+                  train={train.slot}
+                  name={train.label}
+                  named={train.named}
+                  disabled={editor.snapshot().readOnly}
+                  onRename={(name, eventTimeMs) => editor.renameTrain(index, name, eventTimeMs)}
+                />
+              )}
               {!train.onRails && (
                 <>
                   <span className="play-error"> — off the rails</span>{" "}
@@ -153,9 +315,6 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
   const snapshot = usePlaySnapshot(play);
   const editorSnapshot = useShellSnapshot(editor);
   const running = snapshot.status === "running";
-  const derailed = snapshot.derailSpeedLduPerS > 0;
-  const moving = snapshot.targetLduPerS !== 0 || snapshot.speedLduPerS !== 0;
-  const max = snapshot.maxSpeedLduPerS;
   const onRails = editorSnapshot.trains.filter((train) => train.onRails).length;
   return (
     <section
@@ -195,7 +354,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
         <div className="play-controls">
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.index}>
+              <li key={train.slot} className="play-train-row">
                 <button
                   type="button"
                   data-train={train.index}
@@ -208,56 +367,22 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                   onClick={() => play.chooseDriven(train.index)}
                 >
                   <span className="play-train-name">{trainName(train)}</span>
-                  <span className="play-train-state">{trainStateText(train)}</span>
+                  <span className="play-train-state">{trainStateText(train, snapshot.trains)}</span>
                 </button>
+                {train.renamable && (
+                  <TrainRename
+                    train={train.slot}
+                    name={train.label}
+                    named={train.named}
+                    disabled={editorSnapshot.readOnly}
+                    onRename={(name, eventTimeMs) =>
+                      play.renameTrain(train.index, name, eventTimeMs)
+                    }
+                  />
+                )}
               </li>
             ))}
           </ul>
-          <p className="play-speedometer" aria-live="polite">
-            <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
-            <span className="play-motion">{motionText(snapshot)}</span>
-          </p>
-          {pullAwayText(snapshot) !== null && (
-            <p className="play-end-of-line" role="status">
-              {pullAwayText(snapshot)}
-            </p>
-          )}
-          {snapshot.derailSpeedLduPerS > 0 && (
-            <div className="play-derailed" role="alert">
-              <span>Derailed at {studsPerSecond(snapshot.derailSpeedLduPerS)} studs/s</span>
-              <button type="button" data-action="rerail" onClick={() => play.rerail()}>
-                Rerail ({shortcutText("rerail")})
-              </button>
-            </div>
-          )}
-          <label className="play-throttle">
-            <span>Throttle</span>
-            <input
-              type="range"
-              min={-max}
-              max={max}
-              step={PLAY_THROTTLE_STEP_LDU_PER_S / 2}
-              value={snapshot.targetLduPerS}
-              disabled={derailed}
-              onChange={(event) => play.drive(Number(event.target.value))}
-            />
-          </label>
-          <div className="play-drive">
-            <button type="button" disabled={derailed} onClick={() => play.drive(-max / 2)}>
-              Back
-            </button>
-            <button
-              type="button"
-              className="play-stop"
-              disabled={derailed || !moving}
-              onClick={() => play.drive(0)}
-            >
-              Stop ({shortcutText("stop-train")})
-            </button>
-            <button type="button" disabled={derailed} onClick={() => play.drive(max / 2)}>
-              Forward
-            </button>
-          </div>
         </div>
       )}
       <PlayLeaveButton play={snapshot} returnTo={returnTo} onLeave={onLeave} />
@@ -294,7 +419,6 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
           </label>
         </div>
       )}
-      {running && snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
       <TrainLists editor={editor} running={running} />
       {running && <RunningGearPanel gear={runningGear} />}
     </section>

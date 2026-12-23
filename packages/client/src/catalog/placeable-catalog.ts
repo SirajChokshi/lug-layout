@@ -37,6 +37,7 @@ import type {
   ModelBake,
   PlacedImport,
   PlacementBake,
+  ImportProgressListener,
   PlacementListener,
   RefusedConnectorRecord,
   StudioReport,
@@ -143,6 +144,7 @@ import {
 } from "@brr/schema/outcome";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
+import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -296,7 +298,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   cancelImports(): void;
-  addImported(file: LibraryImport): Promise<ImportOutcome>;
+  addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -430,6 +432,7 @@ const PREPARED_IMPORTS_KEPT = 8;
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
   readonly imported: Promise<ImportResult>;
+  readonly progress: ImportProgressRelay;
 }
 
 class AdoptionCancelled extends ImportCancelled {}
@@ -1066,12 +1069,22 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (failed !== null) throw new Error(`the mesh of ${failed} didn't load`);
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+    onProgress: ImportProgressListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
-      return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
+      return this.importer.importStudio(
+        file.name,
+        file.bytes.slice(),
+        this.lod,
+        onPlaced,
+        onProgress,
+      );
     }
     const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress);
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1252,9 +1265,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const placement = new Promise<PlacedImport>((resolve) => {
       announce = resolve;
     });
+    const progress = new ImportProgressRelay();
     const started: StartedImport = {
       placement,
-      imported: this.importedResult(file, (placed) => announce?.(placed)),
+      imported: this.importedResult(file, (placed) => announce?.(placed), progress.report),
+      progress,
     };
     started.imported.then(
       () => this.finishedImports.add(started),
@@ -1270,10 +1285,14 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return prepared;
   }
 
-  async addImported(file: LibraryImport): Promise<ImportOutcome> {
+  async addImported(
+    file: LibraryImport,
+    onProgress?: ImportProgressWatcher,
+  ): Promise<ImportOutcome> {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
     const started = this.takePrepared(file);
+    if (onProgress !== undefined) started.progress.watch(onProgress);
     try {
       return await this.adoptImport(file, started);
     } catch (error) {
@@ -2014,6 +2033,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async claimFarModel(placeable: Placeable): Promise<number | null> {
+    await new Promise<void>((resume) => {
+      if (!this.meshes?.whenResumed(resume)) resume();
+    });
     if (!this.farReady) return null;
     const name = this.modelNames.get(placeable);
     if (name === undefined || this.farModelIndex.has(name)) return null;
@@ -2024,6 +2046,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       const mesh = await this.loader.loadFarModelMesh(name, "low");
       if (!mesh) {
         this.countFarModelMesh("absent");
+        this.backend.settleMissingFarModel?.(farModel);
         return null;
       }
       this.backend.setFarModelMesh(farModel, mesh);
@@ -2031,6 +2054,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return farModel;
     } catch (error) {
       this.countFarModelMesh("failed");
+      this.backend.settleMissingFarModel?.(farModel);
       throw error;
     }
   }

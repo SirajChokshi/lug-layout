@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
@@ -283,4 +283,96 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
     ],
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });
+});
+
+test("the parts list splits a user's own models by builder, and each builder gets their own wanted list and a printable member sheet", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const booth = await editor.importModel(BOOTH);
+  expect(booth.status, booth.text).toBe("placeable");
+  await editor.placeAt(booth.item, { x: 0, z: 0 });
+  await editor.escape();
+  const sign = await editor.importModel(SIGN);
+  expect(sign.status, sign.text).toBe("placeable");
+  await editor.placeAt(sign.item, { x: 400, z: 0 });
+  await editor.escape();
+  const bed = await editor.importModel(FLOWER_BED);
+  expect(bed.status, bed.text).toBe("placeable");
+  await editor.placeAt(bed.item, { x: 0, z: 300 });
+  await editor.escape();
+  await editor.escape();
+
+  await page.locator(".builders-panel > summary").click();
+  for (const name of ["Ada", "Grace"]) {
+    await page.locator('.builders-panel input[aria-label="New builder\'s name"]').fill(name);
+    await page.getByRole("button", { name: "Add builder" }).click();
+  }
+  for (const [target, builder] of [
+    [{ x: 0, z: 0 }, "Ada"],
+    [{ x: 400, z: 0 }, "Grace"],
+  ] as const) {
+    await editor.select(target);
+    await page.locator(".owner-field select").selectOption({ label: builder });
+  }
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: LIST_TIMEOUT_MS,
+  });
+  const world = numbers(await page.locator(".bom-glance").innerText())[0] ?? 0;
+
+  await page.getByRole("radio", { name: "By builder" }).check();
+  const members = page.locator(".member-row");
+  await expect(members).toHaveCount(3, { timeout: LIST_TIMEOUT_MS });
+  const byMember = await members.evaluateAll((rows) =>
+    rows.map((found) => [
+      found.getAttribute("data-member"),
+      Number(found.querySelector("[data-member-parts]")?.getAttribute("data-member-parts")),
+    ]),
+  );
+  expect(byMember.map(([member]) => member)).toEqual(["0", "1", "unowned"]);
+  expect(byMember.reduce((sum, [, parts]) => sum + Number(parts), 0)).toBe(world);
+
+  await page.locator('[data-member="1"] .member-open').click();
+  await expect(page.locator('.bom[data-parts-list="current"][data-scope="builder:1"]')).toHaveCount(
+    1,
+    { timeout: LIST_TIMEOUT_MS },
+  );
+  const graces = page.getByRole("group", { name: "Grace's list" });
+  const wanted = await downloaded(
+    page,
+    graces.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
+  const spreadsheet = await downloaded(
+    page,
+    graces.getByRole("button", { name: "Spreadsheet (.csv)" }),
+  );
+  expect(csvRows(spreadsheet).every((line) => !line.includes("my-booth"))).toBe(true);
+  expect(wantedQuantity(wanted)).toBeGreaterThan(0);
+  expect(numbers(await page.locator(".bom-glance").innerText())[0]).toBe(byMember[1]?.[1]);
+
+  const [sheet] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.getByRole("button", { name: "Open member sheet" }).click(),
+  ]);
+  await expect(sheet.locator(".member-sheet h1")).toHaveText("Grace");
+  await expect(sheet.locator(".member-sheet")).toContainText("my-sign.ldr");
+  await expect(sheet.locator(".member-sheet")).not.toContainText("my-booth-with-extras.mpd");
+  await sheet.close();
+
+  await editor.chooseMode("build");
+  await newWorldFromFileMenu(page, "Second show");
+  await page.getByRole("button", { name: /Start with an empty table/u }).click();
+  for (const name of ["Linus", "Mae"]) {
+    await page.locator(`.builders-panel input[aria-label="New builder's name"]`).fill(name);
+    await page.getByRole("button", { name: "Add builder" }).click();
+  }
+  await editor.chooseMode("plan");
+  await expect(page.locator('.bom[data-parts-list="current"]')).toHaveCount(1, {
+    timeout: LIST_TIMEOUT_MS,
+  });
+  await expect(page.getByRole("button", { name: "Open member sheet" })).toHaveCount(0);
+  await expect(page.locator(".member-head")).toHaveCount(0);
 });
