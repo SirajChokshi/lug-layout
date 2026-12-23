@@ -94,6 +94,12 @@ function fieldText(
     : base;
 }
 
+export function tableDepthText(size: ItemSize): string {
+  if (size.kind !== "field") return "";
+  const depth = studsText(size.reachLdu[1]);
+  return `needs ${depth}-deep table`;
+}
+
 function switchText(
   { lengthStuds, radiusStuds }: Extract<ItemSize, { kind: "switch" }>,
   style: SizeStyle,
