@@ -1,7 +1,9 @@
 import {
   commandEnabled,
   commandSpec,
+  type CommandId,
   type EditorSnapshot,
+  type HistoryView,
   type IEditor,
   type IInputController,
   type PlaySnapshot,
@@ -38,6 +40,22 @@ const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["open-palette", "show-shortcuts"],
 ];
 
+function historyStep(step: string, done: string | null): string {
+  return done === null ? step : `${step} ${done}`;
+}
+
+export function commandLabel(id: CommandId, history: HistoryView): string {
+  const title = commandSpec(id).title;
+  switch (id) {
+    case "undo":
+      return historyStep(title, history.undoTitle ?? history.undoLabel);
+    case "redo":
+      return historyStep(title, history.redoTitle ?? history.redoLabel);
+    default:
+      return title;
+  }
+}
+
 function CommandMenu({
   label,
   groups,
@@ -54,20 +72,21 @@ function CommandMenu({
   return (
     <Menu
       label={label}
-      items={() =>
-        groups.flatMap((ids, group) =>
+      items={() => {
+        const snapshot = editor.snapshot();
+        return groups.flatMap((ids, group) =>
           ids
-            .filter((id) => offered(id, editor.snapshot()))
+            .filter((id) => offered(id, snapshot))
             .map((id, index) => ({
               action: id,
-              label: commandSpec(id).title,
+              label: commandLabel(id, snapshot.history),
               shortcut: shortcutText(id),
               separatorBefore: group > 0 && index === 0,
-              disabled: !commandEnabled(id, editor.snapshot(), play),
+              disabled: !commandEnabled(id, snapshot, play),
               onSelect: () => input.run(id, performance.now()),
             })),
-        )
-      }
+        );
+      }}
     />
   );
 }

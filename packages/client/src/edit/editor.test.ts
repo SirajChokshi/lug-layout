@@ -8599,9 +8599,12 @@ function placedPartFrames(editor: IEditor, catalog: IPlaceableCatalog): Readonly
 it("imports an LDraw file's top-level submodels as separate placements held as laid out, places them where the file puts them, and leaves out one that doesn't sit at whole plates", async () => {
   const { editor, backend, catalog } = await startImportingEditor();
   const notices = new Set<string>();
+  const counted: string[] = [];
   const stopWatching = editor.subscribe(() => {
     const shown = editor.snapshot().modelImport;
     if (shown) notices.add(`${shown.file} ${shown.status}`);
+    const text = shown ? modelImportText(shown) : "";
+    if (/^Importing brick-layout\.ldr… \d+ of \d+ files$/u.test(text)) counted.push(text);
   });
 
   const held = await editor.importLayoutFile({
@@ -8610,12 +8613,14 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
   });
   stopWatching();
   const notice = editor.snapshot().modelImport;
+  const [, resolved, total] = /(\d+) of (\d+) files$/u.exec(counted.at(-1) ?? "") ?? [];
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   backend.aim(OPEN_TABLE_X, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 
   expect(held).toBe(true);
+  expect({ counted: counted.length > 0, resolved }).toEqual({ counted: true, resolved: total });
   expect([...notices]).toEqual(["brick-layout.ldr importing", "brick-layout.ldr held"]);
   expect(notice).toMatchObject({
     file: "brick-layout.ldr",
@@ -16046,6 +16051,53 @@ const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
 const UNSERVED_TRY_AGAIN = /^the part library didn't serve [^ ]+\.dat\. Try again$/u;
 
+it("counts, while a builder's import runs, the library files it has resolved of those asked for so far, as they resolve", async () => {
+  const { editor, container } = await startImportingEditor();
+  const notices = container.get(NOTICES);
+  const shown: string[] = [];
+  const importingIds = new Set<number>();
+  const unsubscribe = notices.subscribe(() => {
+    for (const notice of notices.notices()) {
+      shown.push(notice.text);
+      if (notice.text.startsWith("Importing my-signal-box.ldr…")) importingIds.add(notice.id);
+    }
+  });
+
+  const imported = await editor.importModelFile({
+    name: "my-signal-box.ldr",
+    bytes: new TextEncoder().encode(
+      ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat", "1 1 0 -24 0 0 0 1 0 1 0 -1 0 0 3004.dat", ""].join(
+        "\n",
+      ),
+    ),
+  });
+  unsubscribe();
+  const counts = [...new Set(shown)].flatMap((text) => {
+    const counted = /^Importing my-signal-box\.ldr… (\d+) of (\d+) files$/u.exec(text);
+    return counted ? [{ resolved: Number(counted[1]), total: Number(counted[2]) }] : [];
+  });
+
+  expect({
+    imported,
+    noticesWhileImporting: importingIds.size,
+    counted: counts.length > 2,
+    neverBack: counts.every(
+      (count, index) =>
+        count.resolved <= count.total &&
+        (index === 0 ||
+          (count.resolved >= (counts[index - 1]?.resolved ?? 0) &&
+            count.total >= (counts[index - 1]?.total ?? 0))),
+    ),
+    last: counts.at(-1)?.resolved === counts.at(-1)?.total,
+  }).toEqual({
+    imported: true,
+    noticesWhileImporting: 1,
+    counted: true,
+    neverBack: true,
+    last: true,
+  });
+}, 120_000);
+
 it("reports a builder's import the parts mirror fails, as on HTTP 500, as refused with the reason in one warning, keeps it in the World panel and leaves no file error behind", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
   const notices = container.get(NOTICES);
@@ -16685,7 +16737,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
       status: "importing",
     }),
   );
-  const whileTheWallImports = shown();
+  const whileTheWallImports = shown().map((text) => text.replace(/ \d+ of \d+ files$/u, ""));
   wallServed.resolve();
   const wallImported = await importingWall;
   const afterTheWall = {
@@ -45950,6 +46002,7 @@ describe("the showcase view, through the input controller", () => {
       },
       overlayOpen: () => false,
       closeOverlay: () => {},
+      focusLayout: () => {},
     };
     input.setShell(shell);
     await play.start();
