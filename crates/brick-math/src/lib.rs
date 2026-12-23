@@ -8,4 +8,5 @@ pub mod exact;
 pub mod identify;
 pub mod trig;
 pub mod units;
+pub mod vec3;
 pub mod zeta16;

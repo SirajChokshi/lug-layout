@@ -491,3 +491,175 @@ impl RoadWorld {
         Ok(refill.search(steps).map(|step| (step, refill.tiles())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snap::ANY_TURN;
+    use crate::surface::{SurfaceCells, NO_STUD};
+
+    fn road(id: u32, studs: usize) -> Rc<RoadSurface> {
+        let n = studs * studs;
+        let mut cells = SurfaceCells {
+            top: vec![0; n],
+            stud: vec![NO_STUD; n],
+            road: vec![0u8; n],
+            occupied: vec![1u8; n],
+        };
+        for r in 0..studs {
+            for c in 0..studs {
+                let i = r * studs + c;
+                if (r % 32) >= 13 && (r % 32) < 19 {
+                    cells.road[i] = 1;
+                } else {
+                    cells.stud[i] = 0;
+                }
+            }
+        }
+        Rc::new(RoadSurface::new(id, 0, 0, studs, studs, cells).unwrap())
+    }
+
+    fn block(id: i32, across: i32) -> Pose {
+        Pose {
+            x: (id % across) * 640,
+            z: (id / across) * 640,
+            y_ldu: 0,
+            rot: 0,
+        }
+    }
+
+    fn laid_block(straight: &Rc<RoadSurface>, count: i32) -> RoadWorld {
+        let mut world = RoadWorld::new();
+        for id in 0..count {
+            world.network_add(id, straight, &block(id, 6)).unwrap();
+            world.network_report();
+        }
+        world
+    }
+
+    fn held_over(world: &mut RoadWorld, view: u32, held: &Rc<RoadSurface>, at: i32) {
+        let Pose { x, z, .. } = block(at, 6);
+        world
+            .snaps(
+                view,
+                held,
+                0,
+                1,
+                x + 320,
+                z + 320,
+                ANY_TURN,
+                Heights::Fixed { y_ldu: 0 },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn grows_the_snap_memo_in_the_search_that_needs_it_and_not_when_roads_are_laid_or_a_view_opens()
+    {
+        let straight = road(1, 32);
+        let mut world = laid_block(&straight, 36);
+        let view = world.view_new(&[0], 0.0);
+        world.view_drop(view);
+        assert_eq!(world.scratch.memo_slots(), 0);
+
+        held_over(&mut world, LIVE_VIEW, &straight, 14);
+        let placed = world.scratch.memo_slots();
+        assert!(placed > 0);
+
+        held_over(&mut world, LIVE_VIEW, &road(2, 192), 14);
+        let held = world.scratch.memo_slots();
+        assert!(held > placed);
+        let view = world.view_new(&[1], 0.0);
+        world.view_drop(view);
+        assert_eq!(world.scratch.memo_slots(), held);
+    }
+
+    #[test]
+    fn leaves_the_snap_memo_as_grown_while_roads_are_laid_and_taken_up_after_a_wide_layout_is_held()
+    {
+        let straight = road(1, 32);
+        let mut world = laid_block(&straight, 36);
+        held_over(&mut world, LIVE_VIEW, &road(2, 192), 14);
+        let grown = world.scratch.memo_slots();
+        assert!(grown > 0);
+
+        for id in 0..36 {
+            world.network_remove(id).unwrap();
+            world.network_report();
+            assert_eq!(world.scratch.memo_slots(), grown);
+        }
+        for id in 0..36 {
+            world.network_add(id, &straight, &block(id, 6)).unwrap();
+            world.network_report();
+            assert_eq!(world.scratch.memo_slots(), grown);
+        }
+        world.network_clear();
+        world.network_report();
+        assert_eq!(world.scratch.memo_slots(), grown);
+    }
+
+    #[test]
+    fn grows_the_snap_memo_for_the_roads_laid_since_in_the_next_search_that_needs_room() {
+        let straight = road(1, 32);
+        let mut world = RoadWorld::new();
+        for (id, at) in [(0, 0), (1, 1)] {
+            world.network_add(id, &straight, &block(at, 6)).unwrap();
+        }
+        held_over(&mut world, LIVE_VIEW, &straight, 0);
+        let few = world.scratch.memo_slots();
+        assert!(few > 0);
+
+        for id in 2..38 {
+            world
+                .network_add(id, &straight, &block(id + 60, 6))
+                .unwrap();
+            world.network_report();
+        }
+        assert_eq!(world.scratch.memo_slots(), few);
+
+        held_over(&mut world, LIVE_VIEW, &straight, 74);
+        let many = world.scratch.memo_slots();
+        assert!(many > few);
+        let mut laid_at_once = RoadWorld::new();
+        for (id, at) in [(0, 0), (1, 1)]
+            .into_iter()
+            .chain((2..38).map(|id| (id, id + 60)))
+        {
+            laid_at_once
+                .network_add(id, &straight, &block(at, 6))
+                .unwrap();
+        }
+        held_over(&mut laid_at_once, LIVE_VIEW, &straight, 74);
+        assert_eq!(laid_at_once.scratch.memo_slots(), many);
+
+        for id in 2..38 {
+            world.network_remove(id).unwrap();
+            world.network_report();
+        }
+        held_over(&mut world, LIVE_VIEW, &straight, 0);
+        assert_eq!(world.scratch.memo_slots(), many);
+    }
+
+    #[test]
+    fn keeps_the_snap_memo_it_has_when_a_road_layout_is_picked_up_again_after_road_edits() {
+        let straight = road(1, 32);
+        let layout = road(2, 192);
+        let mut world = laid_block(&straight, 36);
+        held_over(&mut world, LIVE_VIEW, &layout, 14);
+        let grown = world.scratch.memo_slots();
+        let filled = world.scratch.memo_filled();
+        assert!(filled > 0);
+
+        for id in 6..36 {
+            world.network_remove(id).unwrap();
+            world.network_report();
+        }
+        assert_eq!(world.scratch.memo_filled(), filled);
+        held_over(&mut world, LIVE_VIEW, &layout, 2);
+        let view = world.view_new(&[0], 0.0);
+        held_over(&mut world, view, &straight, 2);
+        world.view_drop(view);
+        assert_eq!(world.scratch.memo_slots(), grown);
+        assert!(world.scratch.memo_filled() >= filled);
+    }
+}
