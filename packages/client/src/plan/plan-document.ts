@@ -1,12 +1,13 @@
-import type {
-  IsolatedLoop,
-  MarkedEnd,
-  PlanFootprint,
-  PlanRegion,
-  PlanState,
-  PlanVenue,
-  TablePair,
-  VenueList,
+import {
+  numberedByName,
+  type IsolatedLoop,
+  type MarkedEnd,
+  type PlanFootprint,
+  type PlanRegion,
+  type PlanState,
+  type PlanVenue,
+  type TablePair,
+  type VenueList,
 } from "@brr/domain";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
@@ -89,9 +90,10 @@ export function venueItemIdOf(planId: string, list: VenueList, index: number): s
 
 export function withPlanIds(region: PlanRegion, index: number): PlanRegion {
   const id = planIdAt(index);
-  const { footprint } = region;
+  const numbered = numberedByName(region);
+  const { footprint } = numbered;
   return {
-    ...region,
+    ...numbered,
     id,
     footprint: {
       ...footprint,
@@ -176,28 +178,54 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
   };
 }
 
+const storedNumbersOf = new WeakMap<PlanRegion, ReadonlyArray<number>>();
+
+export function storedTableIdsOf(
+  regions: ReadonlyArray<PlanRegion>,
+): ReadonlyMap<string, ReadonlyArray<string>> {
+  const stored = new Map<string, ReadonlyArray<string>>();
+  for (const region of regions) {
+    const numbers = storedNumbersOf.get(region);
+    if (numbers) {
+      stored.set(
+        region.id,
+        numbers.map((number) => tableIdOf(region.id, number)),
+      );
+    }
+  }
+  return stored;
+}
+
 function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
   const id = planIdAt(index);
   const { footprint } = record;
-  return {
-    id,
-    name: record.name,
-    originChunkX: record.originChunkX,
-    originChunkZ: record.originChunkZ,
-    footprint: {
-      roomWidthMm: footprint.roomWidthMm,
-      roomDepthMm: footprint.roomDepthMm,
-      tables: footprint.tables.map(({ type, ...table }) => ({
-        id: tableIdOf(id, table.number),
-        ...table,
-        ...(type === undefined ? {} : { typeId: type }),
-      })),
-      ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
-      ...marksOf(footprint),
+  const region = withPlanIds(
+    {
+      id,
+      name: record.name,
+      originChunkX: record.originChunkX,
+      originChunkZ: record.originChunkZ,
+      footprint: {
+        roomWidthMm: footprint.roomWidthMm,
+        roomDepthMm: footprint.roomDepthMm,
+        tables: footprint.tables.map(({ type, ...table }) => ({
+          id: tableIdOf(id, table.number),
+          ...table,
+          ...(type === undefined ? {} : { typeId: type }),
+        })),
+        ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
+        ...marksOf(footprint),
+      },
+      maxOverhangMm: record.maxOverhangMm,
+      maxReachMm: record.maxReachMm,
     },
-    maxOverhangMm: record.maxOverhangMm,
-    maxReachMm: record.maxReachMm,
-  };
+    index,
+  );
+  storedNumbersOf.set(
+    region,
+    footprint.tables.map((table) => table.number),
+  );
+  return region;
 }
 
 function planLayerIssues(plans: ReadonlyArray<PlanRegionRecordV2>): Issue[] {

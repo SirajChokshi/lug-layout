@@ -2008,6 +2008,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async claimFarModel(placeable: Placeable): Promise<number | null> {
+    await new Promise<void>((resume) => {
+      if (!this.meshes?.whenResumed(resume)) resume();
+    });
     if (!this.farReady) return null;
     const name = this.modelNames.get(placeable);
     if (name === undefined || this.farModelIndex.has(name)) return null;
@@ -2018,6 +2021,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       const mesh = await this.loader.loadFarModelMesh(name, "low");
       if (!mesh) {
         this.countFarModelMesh("absent");
+        this.backend.settleMissingFarModel?.(farModel);
         return null;
       }
       this.backend.setFarModelMesh(farModel, mesh);
@@ -2025,6 +2029,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return farModel;
     } catch (error) {
       this.countFarModelMesh("failed");
+      this.backend.settleMissingFarModel?.(farModel);
       throw error;
     }
   }
