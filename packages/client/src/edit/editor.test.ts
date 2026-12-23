@@ -46856,3 +46856,232 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  const house = await importUserFile(
+    editor,
+    "my-porch.ldr",
+    userRoadFile("my-porch.ldr", [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -8 30 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await placer(editor, backend)(baseplate, 0, 0);
+  const view = orbitCameraAt(0, 0, -1);
+  backend.camera = view;
+  const camera = container.get(EDITOR_CAMERA);
+  const input = container.get(INPUT_CONTROLLER);
+  await chosen(editor, house);
+  const spot = [0.3, -0.2] as const;
+  const settle = async (mode: "orbit" | "plan", at: number): Promise<void> => {
+    view.setMode(mode);
+    view.step(at);
+    view.step(at + 5_000);
+    await frame();
+  };
+  const aim = async () => {
+    input.hover(spot[0], spot[1]);
+    await framesToSettle(editor, frame);
+    const hover = editor.snapshot().hover;
+    return { x: hover?.x ?? null, z: hover?.z ?? null, pose: hover?.placement?.pose ?? null };
+  };
+  const held = await aim();
+
+  pressKey(input, "p");
+  await settle("plan", 20_000);
+  const inPlan = await aim();
+  pressKey(input, "p");
+  await settle("orbit", 30_000);
+  const backIn3D = await aim();
+  view.orbit(120, 40);
+  const underSkew = groundUnder(view, spot[0], spot[1]);
+  const keptThroughReturn = await aim();
+  view.orbit(-120, -40);
+  pressKey(input, "p");
+  await settle("plan", 40_000);
+  const before = editor.snapshot().placements;
+  editor.click(spot[0], spot[1], 0);
+  const placed = editor.snapshot().placements;
+  const { x: xs, z: zs } = editor.dump().placements;
+  const clickedAt = [xs.at(-1), zs.at(-1)];
+
+  editor.pointerMove(spot[0] + 0.2, spot[1]);
+  await framesToSettle(editor, frame);
+  const moved = editor.snapshot().hover;
+  const under = groundUnder(view, spot[0] + 0.2, spot[1]);
+
+  const zoomedSpot = [spot[0] + 0.2, spot[1]] as const;
+  pressKey(input, "p");
+  await settle("orbit", 50_000);
+  const keptAfterZoomSwap = editor.snapshot().hover;
+  camera.zoomStep(-1);
+  view.zoomAtSafeCentre(-0.5);
+  await frame();
+  input.hover(zoomedSpot[0], zoomedSpot[1]);
+  await framesToSettle(editor, frame);
+  const afterZoom = editor.snapshot().hover;
+  const underZoom = groundUnder(view, zoomedSpot[0], zoomedSpot[1]);
+
+  pressKey(input, "p");
+  await settle("plan", 60_000);
+  editor.chooseItem(null);
+  input.hover(zoomedSpot[0], zoomedSpot[1]);
+  const released = editor.snapshot().hover;
+  const underRelease = groundUnder(view, zoomedSpot[0], zoomedSpot[1]);
+
+  const hoverAt = async (at: readonly [number, number]) => {
+    input.hover(at[0], at[1]);
+    await framesToSettle(editor, frame);
+    const hover = editor.snapshot().hover;
+    return [hover?.x ?? null, hover?.z ?? null];
+  };
+  const liveAt = (at: readonly [number, number]) => {
+    const [x, z] = groundUnder(view, at[0], at[1]);
+    return [Math.round(x / STUD) * STUD, Math.round(z / STUD) * STUD];
+  };
+
+  await chosen(editor, house);
+  camera.setMode("orbit");
+  await settle("orbit", 70_000);
+  const beforeRestore = await hoverAt(spot);
+  pressKey(input, "p");
+  await settle("plan", 80_000);
+  camera.restoreView(null);
+  view.restore(null);
+  view.orbit(120, 40);
+  await frame();
+  const afterRestore = await hoverAt(spot);
+  const liveAfterRestore = liveAt(spot);
+
+  const hall = container.get(PLAN_SERVICE).createPlan({
+    name: "Hall",
+    roomWidthMm: 9000,
+    roomDepthMm: 7000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  await hoverAt(spot);
+  camera.viewPlan(hall);
+  await settle("plan", 90_000);
+  const afterViewPlan = await hoverAt(spot);
+  const liveAfterViewPlan = liveAt(spot);
+
+  editor.chooseItem(null);
+  pressKey(input, "p");
+  await settle("orbit", 100_000);
+  editor.setTableTool(true);
+  const tableEnd = [spot[0] + 0.3, spot[1] - 0.3] as const;
+  const tableSurface = () => {
+    const planId = container.get(PLAN_SERVICE).activePlanId();
+    const region = planId === null ? null : container.get(PLAN_SERVICE).regionView(planId);
+    return (region?.tables ?? []).map(({ surface }) => surface);
+  };
+  input.hover(spot[0], spot[1]);
+  const tableStarted = editor.dragStart(spot[0], spot[1]);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  editor.dragEnd(tableEnd[0], tableEnd[1], 0);
+  const tableDrawn = tableSurface();
+  editor.undo(0);
+  input.hover(spot[0], spot[1]);
+  editor.dragStart(spot[0], spot[1]);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  pressKey(input, "p");
+  await settle("plan", 110_000);
+  editor.dragMove(tableEnd[0], tableEnd[1]);
+  editor.dragEnd(tableEnd[0], tableEnd[1], 0);
+  const tableSwapped = tableSurface();
+  editor.undo(0);
+  const plans = container.get(PLAN_SERVICE);
+  const added = plans.addTableType({
+    name: "Club board",
+    widthMm: 1280,
+    depthMm: 640,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 2,
+  });
+  if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+  pressKey(input, "p");
+  await settle("orbit", 120_000);
+  editor.armTableType(added.value);
+  const stamp = (): void => {
+    editor.dragStart(spot[0], spot[1]);
+    editor.dragEnd(spot[0], spot[1], 0);
+  };
+  input.hover(spot[0], spot[1]);
+  stamp();
+  const stamped = tableSurface();
+  editor.undo(0);
+  editor.armTableType(added.value);
+  input.hover(spot[0], spot[1]);
+  pressKey(input, "p");
+  await settle("plan", 130_000);
+  stamp();
+  const stampedAfterSwap = tableSurface();
+  editor.armTableType(null);
+  editor.setTableTool(false);
+
+  pressKey(input, "p");
+  await settle("orbit", 140_000);
+  editor.chooseItem(TRACK_ITEM_ID);
+  await framesToSettle(editor, frame);
+  input.hover(spot[0], spot[1]);
+  const trackHover = editor.snapshot().hover;
+  pressKey(input, "p");
+  await settle("plan", 150_000);
+  editor.raiseTrack(32_767);
+  const trackAboveCamera = editor.snapshot().hover;
+  editor.raiseTrack(-32_767);
+  editor.chooseItem(null);
+  pressKey(input, "p");
+  await settle("orbit", 160_000);
+  pressKey(input, "p");
+  await settle("plan", 170_000);
+
+  expect(trackHover).not.toBeNull();
+  expect(trackAboveCamera).toBeNull();
+  expect(beforeRestore).not.toEqual(liveAfterRestore);
+  expect(afterRestore).toEqual(liveAfterRestore);
+  expect(afterViewPlan).toEqual(liveAfterViewPlan);
+  expect(tableStarted).toBe(true);
+  expect(tableDrawn).toHaveLength(1);
+  expect(tableSwapped).toEqual(tableDrawn);
+  expect(stamped).toHaveLength(1);
+  expect(stampedAfterSwap).toEqual(stamped);
+  expect(camera.snapshot().mode).toBe("plan");
+  expect(held.pose).not.toBeNull();
+  expect(inPlan).toEqual(held);
+  expect(backIn3D).toEqual(held);
+  expect([
+    Math.round(underSkew[0] / STUD) * STUD,
+    Math.round(underSkew[1] / STUD) * STUD,
+  ]).not.toEqual([held.x, held.z]);
+  expect(keptThroughReturn).toEqual(held);
+  expect(placed).toBe(before + 1);
+  expect(clickedAt).toEqual([held.pose?.x, held.pose?.z]);
+  expect(moved?.x).toBe(Math.round(under[0] / STUD) * STUD);
+  expect(moved?.z).toBe(Math.round(under[1] / STUD) * STUD);
+  expect([keptAfterZoomSwap?.x, keptAfterZoomSwap?.z]).toEqual([moved?.x, moved?.z]);
+  expect([afterZoom?.x, afterZoom?.z]).toEqual([
+    Math.round(underZoom[0] / STUD) * STUD,
+    Math.round(underZoom[1] / STUD) * STUD,
+  ]);
+  expect([released?.x, released?.z]).toEqual([
+    Math.round(underRelease[0] / STUD) * STUD,
+    Math.round(underRelease[1] / STUD) * STUD,
+  ]);
+}, 240_000);
+
+function groundUnder(view: ViewCamera, ndcX: number, ndcY: number): readonly [number, number] {
+  const ray = new Float64Array(6);
+  view.rayThrough(ndcX, ndcY, ray);
+  const t = -(ray[1] ?? 0) / (ray[4] ?? -1);
+  return [(ray[0] ?? 0) + (ray[3] ?? 0) * t, (ray[2] ?? 0) + (ray[5] ?? 0) * t];
+}
