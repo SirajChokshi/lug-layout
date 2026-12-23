@@ -180,7 +180,7 @@ class BaseplateWorld implements IEditedWorld {
   }
 
   async undoHistory(): Promise<unknown> {
-    return null;
+    return this.history.undoDepth;
   }
 
   async restoreUndoHistory(): Promise<boolean> {
@@ -546,6 +546,15 @@ class ViewRecordingRepository extends FailingSaveRepository {
   override async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     this.savedViews.push(change.header.view);
     return super.save(id, change);
+  }
+}
+
+class HistoryRecordingRepository extends ViewRecordingRepository {
+  readonly keptHistories: unknown[] = [];
+
+  override async putUndoHistory(id: string, history: unknown): Promise<void> {
+    this.keptHistories.push(history);
+    return super.putUndoHistory(id, history);
   }
 }
 
@@ -2991,6 +3000,40 @@ describe("camera saving", () => {
       settled: afterStart + 1,
       settledView: cameraWhenSettled,
       afterRestoredView: afterOpen,
+    });
+  });
+
+  it("keeps a world's undo history with its save after an edit, and leaves it unwritten when only the camera moved", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new HistoryRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    session.placementsEdited(edited.place(0));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(repository.keptHistories.at(-1)).toBe(1));
+    const afterEdit = [...repository.keptHistories];
+    const savesAfterEdit = repository.savedViews.length;
+
+    camera.orbit(5, 0);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(repository.savedViews.length).toBe(savesAfterEdit + 1));
+    const afterCamera = [...repository.keptHistories];
+
+    session.placementsEdited(edited.place(1));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(repository.keptHistories.at(-1)).toBe(2));
+
+    expect({ afterCamera, afterSecondEdit: repository.keptHistories }).toEqual({
+      afterCamera: afterEdit,
+      afterSecondEdit: [...afterEdit, 2],
     });
   });
 
