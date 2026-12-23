@@ -4381,6 +4381,7 @@ export class Editor implements IEditor, IEditedWorld {
     const table = this.layers.table();
     this.placed.showLayers(table);
     this.trackWorld.showLayers(table);
+    this.tracks.layersChanged();
   }
 
   private dropGoneFilterLayer(): void {
