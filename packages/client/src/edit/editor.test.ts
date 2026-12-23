@@ -269,6 +269,7 @@ import {
   SMART_TRACK_STORE,
   SNAP_MATING,
   SNAP_SHAPES,
+  PALETTE_DRAG,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -11287,6 +11288,53 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2, label: MY_WAGONS_LABEL });
   expect(after.selection?.primary).toEqual(picked);
   expect(trainLabels(editor)).toEqual(coupled);
+}, 240_000);
+
+it("keeps Measure and the ruler tool open in a read-only tab when the tab holding the world saves it", async () => {
+  const locks = new HeldElsewhereLocks();
+  const saves = new SavedElsewhere();
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+  });
+  const drag = container.get(PALETTE_DRAG);
+  await vi.waitFor(() =>
+    expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+  );
+  const world = editor.snapshot().world?.id;
+  if (!world) throw new Error("no current world");
+  expect(await editor.newWorld("Second")).toBe(true);
+  locks.held.add(world);
+  expect(await editor.openWorld(world)).toBe(true);
+  const reloadedWith = async (open: () => void) => {
+    open();
+    const opened = editor.snapshot().world?.openMs;
+    saves.save(world);
+    await vi.waitFor(
+      () => {
+        const { world: reopened, fileError } = editor.snapshot();
+        expect(reopened?.openMs !== opened || fileError !== null).toBe(true);
+      },
+      { timeout: 60_000 },
+    );
+    const { mode, readOnly, fileError } = editor.snapshot();
+    return { mode, readOnly, fileError };
+  };
+
+  expect({
+    measure: await reloadedWith(() => editor.setMeasuring(true)),
+    ruler: await reloadedWith(() => editor.setNoteTool("ruler")),
+    rulerDuringDrag: await reloadedWith(() => {
+      editor.setNoteTool("ruler");
+      drag.start(BASEPLATE);
+    }),
+  }).toEqual({
+    measure: { mode: "measure", readOnly: true, fileError: null },
+    ruler: { mode: "ruler", readOnly: true, fileError: null },
+    rulerDuringDrag: { mode: "ruler", readOnly: true, fileError: null },
+  });
+  drag.end();
 }, 240_000);
 
 it("refuses to turn a vehicle round so it would have no coupler facing its neighbour", async () => {
@@ -28210,6 +28258,131 @@ it("keeps a click made while an item loads through the pointer leaving that stud
     afterMove: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
     placed: [`${BASEPLATE} 640,640 y0`],
   });
+}, 120_000);
+
+it("opens another world with nothing held when a placement click waits with a follow-up click queued behind it", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend } = await startEditor([], gate, [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+
+  placerNow(editor, backend)(BASEPLATE, 640, 640);
+  backend.aim(1280, 640);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(gate.held).toBe(1));
+  const whileWaiting = { pendingItem: editor.snapshot().pendingItem, ...queuedOf(editor) };
+  expect(await editor.newWorld("Other")).toBe(true);
+  const opened = editor.snapshot();
+  gate.open();
+  await settledChoice(editor);
+  const settled = editor.snapshot();
+
+  expect({
+    whileWaiting,
+    opened: { mode: opened.mode, activeItem: opened.activeItem, pendingItem: opened.pendingItem },
+    settled: {
+      mode: settled.mode,
+      activeItem: settled.activeItem,
+      pendingItem: settled.pendingItem,
+      ...queuedOf(editor),
+    },
+    placed: posesOf(editor),
+  }).toEqual({
+    whileWaiting: {
+      pendingItem: BASEPLATE,
+      queuedPlacement: { item: BASEPLATE, x: 640, z: 640, rot: 0 },
+    },
+    opened: { mode: "select", activeItem: null, pendingItem: null },
+    settled: { mode: "select", activeItem: null, pendingItem: null, queuedPlacement: null },
+    placed: [],
+  });
+}, 120_000);
+
+it("opens another world with nothing held when a library drag that began in the closed world finishes", async () => {
+  const { editor, backend, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  await chosen(editor, `omr:${PLACEABLE_SET}`);
+  backend.aim(640, 640);
+  editor.pointerMove(0, 0);
+  drag.start(BASEPLATE);
+  const dragging = editor.snapshot().activeItem;
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.drop(0, 0, 0);
+  drag.end();
+  await settledChoice(editor);
+  const { mode, activeItem, pendingItem } = editor.snapshot();
+
+  expect({ dragging, mode, activeItem, pendingItem, placed: posesOf(editor) }).toEqual({
+    dragging: BASEPLATE,
+    mode: "select",
+    activeItem: null,
+    pendingItem: null,
+    placed: [],
+  });
+}, 120_000);
+
+it("keeps the Draw track tool and puts down a held track piece when another world opens", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:53401`);
+  const heldBefore = editor.snapshot().track?.held?.item ?? null;
+  expect(await editor.newWorld("Other")).toBe(true);
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({
+    heldBefore,
+    mode,
+    activeItem,
+    held: editor.snapshot().track?.held?.item ?? null,
+  }).toEqual({ heldBefore: "ldraw:53401", mode: "track", activeItem: tool, held: null });
+}, 120_000);
+
+it("keeps the Draw track tool when a library drag whose model failed to load is cut short by another world opening", async () => {
+  const gate = heldConnectivity();
+  const { editor, container } = await startEditor([], gate, [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  drag.start(BASEPLATE);
+  await vi.waitFor(() => expect(gate.held).toBe(1));
+  gate.fail("offline");
+  await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+  const afterFailure = editor.snapshot().activeItem;
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.end();
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({ afterFailure, mode, activeItem }).toEqual({
+    afterFailure: null,
+    mode: "track",
+    activeItem: tool,
+  });
+}, 120_000);
+
+it("keeps the Draw track tool when a library drag that began from it is cut short by another world opening", async () => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository()),
+  );
+  const drag = container.get(PALETTE_DRAG);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const tool = activeTool(editor);
+  drag.start(BASEPLATE);
+  expect(await editor.newWorld("Other")).toBe(true);
+  drag.end();
+  const { mode, activeItem } = editor.snapshot();
+
+  expect({ mode, activeItem }).toEqual({ mode: "track", activeItem: tool });
 }, 120_000);
 
 it("lists the held item's parts that have no connector record, and why, and still places it", async () => {
