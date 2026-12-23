@@ -10,6 +10,7 @@ import type {
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
 } from "./bluebrick-layout.ts";
+import type { LayoutFileInput } from "./layout-file.ts";
 import type { LayoutFramePiece, LayoutFrames } from "./layout-frames.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
@@ -83,6 +84,11 @@ export interface BlueBrickLayoutRequest {
   readonly bundle: BlueBrickBundle;
 }
 
+export interface WriteLayoutRequest {
+  readonly kind: "writeLayout";
+  readonly layout: LayoutFileInput;
+}
+
 export interface BlueBrickPartsRequest {
   readonly kind: "blueBrickParts";
   readonly bytes: Uint8Array;
@@ -125,6 +131,7 @@ export type ImportWorkerResponse =
     }
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
+  | { readonly kind: "writeLayout"; readonly text: string }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "thumbnail"; readonly url: string }
   | {

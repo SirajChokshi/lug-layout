@@ -114,6 +114,7 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "export-ldraw",
 ] as const;
 
 export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
@@ -342,6 +343,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",
+  },
+  {
+    id: "export-ldraw",
+    title: "Export the layout as LDraw (.mpd)",
+    group: "File",
+    keys: [],
+    keywords: "ldraw ldr mpd studio ldcad export download share layout file",
   },
   {
     id: "cancel",
@@ -1060,7 +1068,7 @@ function worldBlocker(
   if (snapshot.status !== "ready" || snapshot.world === null) {
     return refused(REASON.editorLoading);
   }
-  if (id === "export-world") return null;
+  if (id === "export-world" || id === "export-ldraw") return null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":

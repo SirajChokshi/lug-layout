@@ -2,6 +2,7 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { allocationWindows } from "@brr/config/allocation";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -122,6 +123,10 @@ class RestCopyImporter implements IModelImporter {
 
   layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
     return this.inner.layoutFrames(...args);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

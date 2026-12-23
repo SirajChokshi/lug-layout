@@ -15,6 +15,7 @@ import type {
   LayoutPart,
   LayoutPartsRequest,
   LibraryBakeSource,
+  WriteLayoutRequest,
   PlacementListener,
   PostedCompiler,
   RollingDiagnosticsRequest,
@@ -72,6 +73,7 @@ export interface IImportWorkerPool {
   studioSource(request: Omit<StudioSourceRequest, "kind">): Promise<StudioSource>;
   blueBrickLayout(request: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout>;
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
+  writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
   warmCompiler(): void;
   cancelImports(): void;
@@ -86,6 +88,7 @@ interface Primary {
     | StudioSourceRequest
     | BlueBrickLayoutRequest
     | BlueBrickPartsRequest
+    | WriteLayoutRequest
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
@@ -104,6 +107,7 @@ type PrimaryRequest =
   | StudioSourceRequest
   | BlueBrickLayoutRequest
   | BlueBrickPartsRequest
+  | WriteLayoutRequest
   | ThumbnailRequest;
 
 interface Listening {
@@ -209,6 +213,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
         case "studioSource":
         case "blueBrickLayout":
         case "blueBrickParts":
+        case "writeLayout":
         case "thumbnail":
           throw new Error(`the import worker answered an import with ${response.kind}`);
         default: {
@@ -244,6 +249,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(
           `the import worker answered a rolling diagnostics request with ${response.kind}`,
@@ -284,6 +290,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(`the import worker answered a layout request with ${response.kind}`);
       default: {
@@ -308,6 +315,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "layoutParts":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(`the import worker answered a Studio source request with ${response.kind}`);
       default: {
@@ -332,10 +340,36 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "layoutParts":
       case "studioSource":
       case "blueBrickParts":
+      case "writeLayout":
       case "thumbnail":
         throw new Error(
           `the import worker answered a BlueBrick layout request with ${response.kind}`,
         );
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled import worker response ${String(unhandled)}`);
+      }
+    }
+  }
+
+  async writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string> {
+    const { primary } = await this.withCompiler();
+    const response = await this.ask(primary, { ...request, kind: "writeLayout" }, []);
+    switch (response.kind) {
+      case "writeLayout":
+        return response.text;
+      case "failed":
+        throw failureFrom(response);
+      case "imported":
+      case "placed":
+      case "progress":
+      case "rollingDiagnostics":
+      case "layoutParts":
+      case "studioSource":
+      case "blueBrickLayout":
+      case "blueBrickParts":
+      case "thumbnail":
+        throw new Error(`the import worker answered a layout export with ${response.kind}`);
       default: {
         const unhandled: never = response;
         throw new Error(`unhandled import worker response ${String(unhandled)}`);
@@ -351,6 +385,10 @@ export class ImportWorkerPool implements IImportWorkerPool {
     switch (response.kind) {
       case "blueBrickParts":
         return response.placements;
+      case "writeLayout":
+        throw new Error(
+          `the import worker answered a BlueBrick parts request with ${response.kind}`,
+        );
       case "failed":
         throw failureFrom(response);
       case "imported":
@@ -390,6 +428,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
       case "studioSource":
       case "blueBrickLayout":
       case "blueBrickParts":
+      case "writeLayout":
         throw new Error(`the import worker answered a thumbnail request with ${response.kind}`);
       default: {
         const unhandled: never = response;

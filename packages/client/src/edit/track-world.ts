@@ -85,6 +85,7 @@ import {
   type KitPart,
   type ModelMeets,
   type LowClearance,
+  type LaidTrackPose,
   type PlacedTrackPiece,
   type PlayTrack,
   type TrackBlock,
@@ -252,6 +253,7 @@ export interface ITrackWorld extends PlanTrackSource {
   restore(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue>;
   adoptRestored(): void;
   records(): TrackRecordV2[];
+  laidPoses(): ReadonlyArray<LaidTrackPose>;
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
   closedCircuits(): number;
@@ -1016,6 +1018,10 @@ export class TrackWorld implements ITrackWorld {
 
   records(): TrackRecordV2[] {
     return this.track?.records() ?? [];
+  }
+
+  laidPoses(): ReadonlyArray<LaidTrackPose> {
+    return this.track?.laidPoses() ?? [];
   }
 
   routes(): ReadonlyArray<TrackRouteView> {

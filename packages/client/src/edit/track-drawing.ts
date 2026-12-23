@@ -582,6 +582,21 @@ interface CrossingShape {
   readonly system: string;
 }
 
+export interface LaidTrackPose {
+  readonly partId: string;
+  readonly color: number;
+  readonly layer: number;
+  readonly pose: Pose16;
+  readonly frame: readonly [number, number];
+  readonly frameHalfSteps: number;
+  readonly y: number;
+  readonly shear: {
+    readonly low: Pose16;
+    readonly high: Pose16;
+    readonly risePlates: number;
+  } | null;
+}
+
 export interface PlacedTrackPiece {
   readonly placement: number;
   readonly outline: PlacedOutline;
@@ -7763,6 +7778,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     return false;
+  }
+
+  laidPoses(): LaidTrackPose[] {
+    const laid: LaidTrackPose[] = [];
+    for (let index = 0; index < this.layout.count; index++) {
+      const placed = this.placedAt(index);
+      const { part } = placed;
+      const [low, high] = part.def.connectors;
+      laid.push({
+        partId: part.piece.part,
+        color: this.layout.color(index) ?? this.colors.codeAt(part.color),
+        layer: this.layout.layer(index),
+        pose: placed.placement,
+        frame: [part.piece.partFrame.xLdu, part.piece.partFrame.zLdu],
+        frameHalfSteps: part.piece.partFrame.headingHalfSteps,
+        y: part.yLdu + placed.yPlates * PLATE_LDU,
+        shear: placed.rise === 0 || !low || !high ? null : { low, high, risePlates: placed.rise },
+      });
+    }
+    return laid;
   }
 
   records(): TrackRecordV2[] {

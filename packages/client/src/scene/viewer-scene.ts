@@ -59,6 +59,10 @@ export class ColorTable {
     return code;
   }
 
+  definedColor(code: number): DefinedColor | null {
+    return this.defined.get(code) ?? null;
+  }
+
   get size(): number {
     return this.codes.length;
   }
