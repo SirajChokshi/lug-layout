@@ -242,8 +242,11 @@ footer {
 
 .menu-item-keys {
   flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.menu-item:disabled .menu-item-keys {
   color: inherit;
-  opacity: 0.7;
 }
 
 .world-title {
