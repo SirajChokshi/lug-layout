@@ -10,7 +10,6 @@ import {
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
-import type { NoReplaceView } from "../edit/editor.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -136,7 +135,6 @@ export type ImportedFileResult =
       readonly item: string;
       readonly listedAs: string | null;
       readonly skips: ImportSkips;
-      readonly noReplace?: NoReplaceView;
       readonly realSetUnread?: RealSetUnread;
       readonly vehicleIssue?: string;
       readonly vehicleRuns?: boolean;
@@ -193,16 +191,6 @@ export function importAction(results: ReadonlyArray<ImportedFileResult>): Outcom
     : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
 }
 
-function noReplaceReason(
-  { item, label, why, placedAuthor }: NoReplaceView,
-  scoped: ReadonlyArray<Subject>,
-): Reason {
-  const placed: Subject = { kind: SUBJECT.catalogItem, id: item, name: label };
-  return why === "author"
-    ? { code: REASON.replaceOtherAuthor, subjects: [...scoped, placed], detail: placedAuthor }
-    : { code: REASON.replaceOtherName, subjects: [...scoped, placed] };
-}
-
 function realSetUnreadReason(
   { set, reason }: RealSetUnread,
   scoped: ReadonlyArray<Subject>,
@@ -253,9 +241,6 @@ export function importOutcome(
           outcome.because({ code: REASON.numberedName, subjects: [file], detail: result.listedAs });
         }
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
-        if (result.noReplace !== undefined) {
-          outcome.because(noReplaceReason(result.noReplace, scoped));
-        }
         if (result.realSetUnread !== undefined) {
           outcome.because(realSetUnreadReason(result.realSetUnread, scoped));
         }
