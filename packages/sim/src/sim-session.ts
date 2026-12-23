@@ -2,6 +2,9 @@ import { NO_TRAIN } from "./blocks/block-keeper.ts";
 import type { BlockTopology } from "./blocks/block-map.ts";
 import { VEHICLE_POSE_FLOATS, type SimTrack } from "@brr/domain";
 import {
+  AUTOPILOT_DWELLING,
+  AUTOPILOT_OFF,
+  AUTOPILOT_RUNNING,
   POSE_FLOATS_PER_VEHICLE,
   type OpenEndRule,
   type SimCapacity,
@@ -18,7 +21,14 @@ export type SimCommand =
   | { readonly kind: "switch"; readonly switchIndex: number; readonly state: number }
   | { readonly kind: "reverse"; readonly train: number }
   | { readonly kind: "goTo"; readonly train: number; readonly placement: number }
-  | { readonly kind: "openEnds"; readonly rule: OpenEndRule };
+  | { readonly kind: "openEnds"; readonly rule: OpenEndRule }
+  | { readonly kind: "autopilot"; readonly train: number; readonly on: boolean }
+  | {
+      readonly kind: "station";
+      readonly edge: number;
+      readonly offsetLdu: number;
+      readonly on: boolean;
+    };
 
 export interface SimTrainLoad {
   readonly spec: TrainSpec;
@@ -42,6 +52,8 @@ export interface SimScenario {
 export type SimSessionFactory = (scenario: SimScenario) => SimSession;
 
 const ROUTE_STATE_CODES = { manual: 0, waiting: 1, routed: 2, arrived: 3, reversing: 4 } as const;
+export const ROUTE_AUTOPILOT_RUNNING = 5;
+export const ROUTE_AUTOPILOT_DWELLING = 6;
 const NOT_HELD = 0;
 
 export interface SimFrameLayout {
@@ -157,7 +169,15 @@ export class SimSession {
     }
     for (let t = 0; t < layout.trains; t++) {
       out[layout.arrivalsStart + t] = keeper?.arrivals[t] ?? 0;
-      out[layout.routeStateStart + t] = keeper ? ROUTE_STATE_CODES[keeper.routeState(t)] : 0;
+      const autopilot = sim.trainAutopilot[t] ?? AUTOPILOT_OFF;
+      out[layout.routeStateStart + t] =
+        autopilot === AUTOPILOT_RUNNING
+          ? ROUTE_AUTOPILOT_RUNNING
+          : autopilot === AUTOPILOT_DWELLING
+            ? ROUTE_AUTOPILOT_DWELLING
+            : keeper
+              ? ROUTE_STATE_CODES[keeper.routeState(t)]
+              : 0;
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
       out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
     }
@@ -186,6 +206,10 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
     case "openEnds":
       simulation.setOpenEnds(command.rule);
       return true;
+    case "autopilot":
+      return simulation.setAutopilot(command.train, command.on);
+    case "station":
+      return simulation.setStation(command.edge, command.offsetLdu, command.on);
     default: {
       const unhandled: never = command;
       throw new Error(`unhandled sim command ${String(unhandled)}`);

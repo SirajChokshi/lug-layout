@@ -104,6 +104,26 @@ describe("Simulation on a closed circle of arcs", () => {
     expect(worst).toBeLessThan(1e-9);
   });
 
+  it("runs itself to a station, waits there and moves on", () => {
+    const session = createSimSession(circle());
+    const sim = session.simulation;
+    const station = forwardEdge(8);
+    const stop = (sim.track.edgeLength[station] ?? 0) / 2;
+    expect(session.apply({ kind: "station", edge: station, offsetLdu: stop, on: true })).toBe(true);
+    expect(session.apply({ kind: "autopilot", train: 0, on: true })).toBe(true);
+    let dwelled = 0;
+    let left = false;
+    for (let tick = 0; tick < 30 * SIM_TICK_HZ && !left; tick++) {
+      sim.step();
+      const atStation =
+        sim.trainEdge[0] === station && Math.abs((sim.trainOffset[0] ?? 0) - stop) <= 1;
+      if (atStation && sim.trainSpeed[0] === 0) dwelled++;
+      if (dwelled > 0 && sim.trainEdge[0] !== station) left = true;
+    }
+    expect(dwelled).toBeGreaterThan(SIM_TICK_HZ);
+    expect(left).toBe(true);
+  });
+
   it("covers distance at its top speed once accelerated", () => {
     const sim = createSimSession(circle()).simulation;
     sim.setThrottle(0, 600);

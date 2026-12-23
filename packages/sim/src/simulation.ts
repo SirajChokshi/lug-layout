@@ -21,6 +21,12 @@ export const SIM_TICK_HZ = 60;
 export const SIM_TICK_SECONDS = 1 / SIM_TICK_HZ;
 export const POSE_FLOATS_PER_VEHICLE = 4;
 const PATH_CAPACITY = 64;
+const STATION_DWELL_TICKS = 3 * SIM_TICK_HZ;
+const STATION_CRUISE_SHARE = 0.5;
+const STATION_ARRIVED_LDU = 1;
+export const AUTOPILOT_OFF = 0;
+export const AUTOPILOT_RUNNING = 1;
+export const AUTOPILOT_DWELLING = 2;
 const PATH_MARGIN_EDGES = 2;
 const AXLES_PER_VEHICLE = 4;
 const FRONT_LEAD_AXLE = 0;
@@ -114,6 +120,12 @@ export class Simulation {
   private readonly clearance: TrainClearance | null;
   private readonly clearancePoses: Float64Array;
   private readonly heldPath = new Int32Array(PATH_CAPACITY);
+  private readonly stationOffset: Float64Array;
+  readonly trainAutopilot: Uint8Array;
+  private readonly trainDwell: Int32Array;
+  private readonly trainServedRoute: Int32Array;
+  private stationEdge = NO_EDGE;
+  private readonly trainAtEnd: Uint8Array;
 
   constructor(
     track: SimTrack,
@@ -139,6 +151,11 @@ export class Simulation {
     this.placementTick = new Int32Array(placements).fill(NOBODY);
     this.poseScratch = new Float64Array(capacity.vehicles * POSE_FLOATS_PER_VEHICLE);
     this.switchStates = new Uint8Array(track.switchCount);
+    this.stationOffset = new Float64Array(track.edgeCount).fill(Number.NaN);
+    this.trainAutopilot = new Uint8Array(capacity.trains);
+    this.trainDwell = new Int32Array(capacity.trains);
+    this.trainServedRoute = new Int32Array(capacity.trains).fill(NO_EDGE);
+    this.trainAtEnd = new Uint8Array(capacity.trains);
     this.trainEdge = new Int32Array(capacity.trains);
     this.trainOffset = new Float64Array(capacity.trains);
     this.trainSpeed = new Float64Array(capacity.trains);
@@ -265,8 +282,99 @@ export class Simulation {
     return train;
   }
 
+  setStation(edge: number, offsetLdu: number, on: boolean): boolean {
+    if (edge < 0 || edge >= this.track.edgeCount) return false;
+    const route = edge & ~1;
+    const length = this.track.edgeLength[route] ?? 0;
+    const clamped = Math.min(Math.max(offsetLdu, 0), length);
+    const forward = edge === route ? clamped : length - clamped;
+    this.stationOffset[route] = on ? forward : Number.NaN;
+    this.stationOffset[route + 1] = on ? length - forward : Number.NaN;
+    return true;
+  }
+
+  setAutopilot(train: number, on: boolean): boolean {
+    this.assertTrain(train);
+    if (!on) {
+      this.trainAutopilot[train] = AUTOPILOT_OFF;
+      return true;
+    }
+    if (this.derailed(train)) return false;
+    this.keeper?.drive(train);
+    this.trainTurnPending[train] = 0;
+    const ahead = this.stationAhead(train);
+    this.trainServedRoute[train] = ahead <= STATION_ARRIVED_LDU ? this.stationEdge & ~1 : NO_EDGE;
+    this.trainAutopilot[train] = AUTOPILOT_RUNNING;
+    this.trainDwell[train] = 0;
+    this.applyThrottle(train, (this.trainMaxSpeed[train] ?? 0) * STATION_CRUISE_SHARE);
+    return true;
+  }
+
+  private stationAhead(train: number): number {
+    let edge = this.trainEdge[train] ?? 0;
+    let offset = this.trainOffset[train] ?? 0;
+    let travelled = 0;
+    const served = this.trainServedRoute[train] ?? NO_EDGE;
+    this.stationEdge = NO_EDGE;
+    for (let i = 0; i < PATH_CAPACITY; i++) {
+      const stop = this.stationOffset[edge] ?? Number.NaN;
+      if (!Number.isNaN(stop) && stop >= offset && (edge & ~1) !== served) {
+        this.stationEdge = edge;
+        return travelled + stop - offset;
+      }
+      travelled += (this.track.edgeLength[edge] ?? 0) - offset;
+      const next = this.successor(edge);
+      if (next === NO_EDGE) return Number.POSITIVE_INFINITY;
+      edge = next;
+      offset = 0;
+    }
+    return Number.POSITIVE_INFINITY;
+  }
+
+  private runAutopilot(train: number): void {
+    const state = this.trainAutopilot[train] ?? AUTOPILOT_OFF;
+    if (state === AUTOPILOT_OFF || this.derailed(train)) return;
+    const served = this.trainServedRoute[train] ?? NO_EDGE;
+    if (served !== NO_EDGE) {
+      const edge = this.trainEdge[train] ?? 0;
+      const stop = this.stationOffset[edge] ?? Number.NaN;
+      if ((edge & ~1) !== served || (this.trainOffset[train] ?? 0) > stop + STATION_ARRIVED_LDU) {
+        this.trainServedRoute[train] = NO_EDGE;
+      }
+    }
+    if (state === AUTOPILOT_DWELLING) {
+      this.trainThrottle[train] = 0;
+      const left = (this.trainDwell[train] ?? 0) - 1;
+      this.trainDwell[train] = left;
+      if (left > 0) return;
+      if (this.trainAtEnd[train] === 1) {
+        this.trainAtEnd[train] = 0;
+        this.reverse(train);
+      }
+      this.trainAutopilot[train] = AUTOPILOT_RUNNING;
+      this.applyThrottle(train, (this.trainMaxSpeed[train] ?? 0) * STATION_CRUISE_SHARE);
+      return;
+    }
+    if ((this.trainSpeed[train] ?? 0) > 0) return;
+    const ahead = this.stationAhead(train);
+    if (ahead <= STATION_ARRIVED_LDU) {
+      this.trainServedRoute[train] = this.stationEdge & ~1;
+      this.trainAutopilot[train] = AUTOPILOT_DWELLING;
+      this.trainDwell[train] = STATION_DWELL_TICKS;
+      this.trainThrottle[train] = 0;
+      return;
+    }
+    if (this.endAhead(train)) {
+      this.trainAtEnd[train] = 1;
+      this.trainAutopilot[train] = AUTOPILOT_DWELLING;
+      this.trainDwell[train] = STATION_DWELL_TICKS;
+      this.trainThrottle[train] = 0;
+    }
+  }
+
   setThrottle(train: number, speedLduPerS: number): void {
     this.assertTrain(train);
+    this.trainAutopilot[train] = AUTOPILOT_OFF;
     this.keeper?.drive(train);
     this.trainTurnPending[train] = 0;
     this.applyThrottle(train, speedLduPerS);
@@ -275,6 +383,7 @@ export class Simulation {
   drive(train: number, signedSpeedLduPerS: number): boolean {
     this.assertTrain(train);
     if (this.derailed(train)) return false;
+    this.trainAutopilot[train] = AUTOPILOT_OFF;
     this.keeper?.drive(train);
     const wanted = signedSpeedLduPerS < 0 ? DIRECTION_BACKWARD : DIRECTION_FORWARD;
     const facing = this.trainReversed[train] === 1 ? DIRECTION_BACKWARD : DIRECTION_FORWARD;
@@ -438,6 +547,7 @@ export class Simulation {
     }
     for (let t = 0; t < this.trainCount; t++) {
       if (this.trainTurnPending[t] === 1) this.completeTurn(t);
+      this.runAutopilot(t);
       this.advanceTrain(t);
     }
     this.tickCount++;
@@ -667,13 +777,18 @@ export class Simulation {
         ? Number.POSITIVE_INFINITY
         : (keeper.clearAheadLdu[train] ?? 0);
     } else clear = this.freeClearAhead(train, speed, braking);
+    if ((this.trainAutopilot[train] ?? AUTOPILOT_OFF) !== AUTOPILOT_OFF) {
+      clear = Math.min(clear, this.stationAhead(train));
+    }
     const stopCap = Math.sqrt(2 * braking * clear);
     const target = Math.min(this.trainThrottle[train] ?? 0, stopCap);
     if (speed < target) speed = Math.min(target, speed + acceleration * SIM_TICK_SECONDS);
     else speed = Math.max(target, speed - braking * SIM_TICK_SECONDS);
     let edge = this.trainEdge[train] ?? 0;
     const travel = speed * SIM_TICK_SECONDS;
-    let offset = (this.trainOffset[train] ?? 0) + (keeper && travel > clear ? clear : travel);
+    const capped =
+      keeper !== null || (this.trainAutopilot[train] ?? AUTOPILOT_OFF) !== AUTOPILOT_OFF;
+    let offset = (this.trainOffset[train] ?? 0) + (capped && travel > clear ? clear : travel);
     let length = this.track.edgeLength[edge] ?? 0;
     while (offset > length) {
       const next = keeper

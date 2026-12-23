@@ -1,4 +1,4 @@
-import { rigidLift } from "@brr/domain";
+import { RAIL_SPOT_FLOATS, rigidLift, SPOT_DISTANCE, SPOT_EDGE, SPOT_OFFSET } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { PROJECTION_FLOATS, RAY_FLOATS, SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import type { SimFrameLayout, SimTrainLoad, TrainSpec } from "@brr/sim";
@@ -69,6 +69,15 @@ export interface PlayTrainView {
   readonly zLdu: number;
 }
 
+export type PlayAutopilot = "off" | "running" | "dwelling";
+
+export interface PlayStationView {
+  readonly index: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
 export interface PlaySnapshot {
   readonly status: PlayStatus;
   readonly missing: PlayMissing | null;
@@ -88,6 +97,9 @@ export interface PlaySnapshot {
   readonly trainXLdu: number;
   readonly trainZLdu: number;
   readonly switches: ReadonlyArray<PlaySwitchView>;
+  readonly stations: ReadonlyArray<PlayStationView>;
+  readonly markingStations: boolean;
+  readonly autopilot: PlayAutopilot;
   readonly openEnds: number;
   readonly derailAtOpenEnds: boolean;
   readonly camera: PlayCameraMode;
@@ -102,11 +114,15 @@ export interface ITrainPlay {
   drive(signedSpeedLduPerS: number): void;
   chooseDriven(train: number): void;
   throwSwitch(index: number): void;
+  setAutopilot(on: boolean): void;
+  setMarkingStations(on: boolean): void;
+  removeStation(index: number): void;
   rerail(): void;
   setCamera(mode: PlayCameraMode): void;
   setDerailAtOpenEnds(on: boolean): void;
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
+  projectStations(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
 }
 
@@ -124,6 +140,9 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
   train: REASON.noTrain,
 };
 
+const ROUTE_AUTOPILOT_RUNNING = 5;
+const ROUTE_AUTOPILOT_DWELLING = 6;
+const STATION_PICK_RADIUS_LDU = 40;
 const MAX_SPEED_LDU_PER_S = 400;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
@@ -220,6 +239,9 @@ const IDLE: PlaySnapshot = {
   trainXLdu: 0,
   trainZLdu: 0,
   switches: [],
+  stations: [],
+  markingStations: false,
+  autopilot: "off",
   openEnds: 0,
   derailAtOpenEnds: false,
   camera: "follow",
@@ -238,6 +260,8 @@ export class TrainPlay implements ITrainPlay {
   private readonly riding = new RidingCamera();
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
+  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly stationSpot = new Float64Array(RAIL_SPOT_FLOATS);
   private frameWhenReady = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
@@ -409,6 +433,8 @@ export class TrainPlay implements ITrainPlay {
       }
     }
     if (session !== this.session) return false;
+    this.rails = rails;
+    for (const station of this.state.stations) this.sendStation(station, true);
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
     this.rails = rails;
@@ -460,8 +486,8 @@ export class TrainPlay implements ITrainPlay {
   }
 
   private kept(): PlaySnapshot {
-    const { camera, derailAtOpenEnds } = this.state;
-    return { ...IDLE, camera, derailAtOpenEnds };
+    const { camera, derailAtOpenEnds, stations } = this.state;
+    return { ...IDLE, camera, derailAtOpenEnds, stations };
   }
 
   setDerailAtOpenEnds(on: boolean): void {
@@ -494,13 +520,79 @@ export class TrainPlay implements ITrainPlay {
     this.frameWhenReady = this.state.camera === "follow";
   }
 
+  setAutopilot(on: boolean): void {
+    const train = this.running[this.state.driven];
+    if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
+    void this.sim.command({ kind: "autopilot", train: this.state.driven, on }).then((accepted) => {
+      if (!accepted) return;
+      train.targetLduPerS = 0;
+      this.update({ autopilot: on ? "running" : "off", targetLduPerS: 0, notice: null });
+    });
+  }
+
+  setMarkingStations(on: boolean): void {
+    if (this.state.status !== "running") return;
+    this.update({ markingStations: on });
+  }
+
+  removeStation(index: number): void {
+    const station = this.state.stations[index];
+    if (!station) return;
+    this.sendStation(station, false);
+    this.update({
+      stations: this.state.stations
+        .filter((_, i) => i !== index)
+        .map((view, i) => ({ ...view, index: i })),
+    });
+  }
+
+  private sendStation(station: PlayStationView, on: boolean): void {
+    const rails = this.rails;
+    if (!rails) return;
+    if (!rails.network.nearest(station.x, station.z, this.spot)) return;
+    void this.sim.command({
+      kind: "station",
+      edge: this.spot[SPOT_EDGE] ?? 0,
+      offsetLdu: this.spot[SPOT_OFFSET] ?? 0,
+      on,
+    });
+  }
+
+  private toggleStation(x: number, z: number): boolean {
+    const rails = this.rails;
+    if (!rails || !rails.network.nearest(x, z, this.spot)) return false;
+    if ((this.spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) > STATION_PICK_RADIUS_LDU) {
+      return false;
+    }
+    const edge = this.spot[SPOT_EDGE] ?? 0;
+    const route = edge & ~1;
+    const existing = this.state.stations.findIndex((station) => {
+      rails.network.nearest(station.x, station.z, this.stationSpot);
+      return ((this.stationSpot[SPOT_EDGE] ?? 0) & ~1) === route;
+    });
+    if (existing >= 0) {
+      this.removeStation(existing);
+      return true;
+    }
+    rails.pointAt(edge, this.spot[SPOT_OFFSET] ?? 0, this.headPoint);
+    const station: PlayStationView = {
+      index: this.state.stations.length,
+      x: this.headPoint[0] ?? x,
+      y: rails.railTopY,
+      z: this.headPoint[1] ?? z,
+    };
+    this.sendStation(station, true);
+    this.update({ stations: [...this.state.stations, station] });
+    return true;
+  }
+
   drive(signedSpeedLduPerS: number): void {
     const train = this.running[this.state.driven];
     if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
     const max = this.state.maxSpeedLduPerS;
     const target = Math.min(Math.max(signedSpeedLduPerS, -max), max);
     train.targetLduPerS = target;
-    this.update({ targetLduPerS: target, notice: null });
+    this.update({ targetLduPerS: target, notice: null, autopilot: "off" });
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
   }
 
@@ -659,6 +751,15 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
+  projectStations(out: Float64Array): void {
+    const stations = this.state.stations;
+    const count = Math.min(stations.length, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let s = 0; s < count; s++) {
+      const view = stations[s];
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+    }
+  }
+
   projectTrains(out: Float64Array): void {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
@@ -688,6 +789,7 @@ export class TrainPlay implements ITrainPlay {
     const t = (rails.railTopY - (this.ray[1] ?? 0)) / directionY;
     const x = (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t;
     const z = (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t;
+    if (this.state.markingStations) return this.toggleStation(x, z);
     if (this.clickSwitch(x, z)) return true;
     const train = this.trainAt(x, z);
     if (train < 0) return false;
@@ -790,7 +892,15 @@ export class TrainPlay implements ITrainPlay {
       ? this.switchViews(states, held)
       : this.state.switches;
     const driven = trains[this.state.driven];
+    const route = data[layout.routeStateStart + this.state.driven] ?? 0;
+    const autopilot: PlayAutopilot =
+      route === ROUTE_AUTOPILOT_RUNNING
+        ? "running"
+        : route === ROUTE_AUTOPILOT_DWELLING
+          ? "dwelling"
+          : "off";
     this.update({
+      autopilot,
       ...(released && this.state.notice === this.lockNotice ? { notice: null } : {}),
       ...(notice === null ? {} : { notice, targetLduPerS: 0 }),
       trains,
