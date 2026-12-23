@@ -16,6 +16,15 @@ interface CargoMessage {
   readonly profile?: { readonly test?: boolean };
 }
 
+function addTarget(): void {
+  const added = spawnSync("rustup", ["target", "add", TARGET], {
+    cwd: repoRoot,
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  if (added.status !== 0)
+    throw new Error(`rustup target add ${TARGET} exited with ${added.status}`);
+}
+
 function testBinaries(cargoArguments: ReadonlyArray<string>): ReadonlyArray<string> {
   const build = spawnSync(
     "cargo",
@@ -56,6 +65,7 @@ async function exitCodeUnderWasi(binary: string): Promise<number> {
   }
 }
 
+addTarget();
 const binaries = testBinaries(argv.slice(2));
 if (binaries.length === 0) throw new Error(`no ${TARGET} test binary was built`);
 let failed = 0;

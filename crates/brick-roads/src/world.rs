@@ -4,7 +4,7 @@ use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use rustc_hash::FxHashMap;
 
 use crate::fit::RoadFit;
-use crate::lift::{shape_of, LiftCover, LiftVerdict, Shape};
+use crate::lift::{shape_of, LiftCover, LiftRefill, LiftVerdict, RefillTile, Shape};
 use crate::meeting::{RoadMeeting, Surroundings};
 use crate::network::{RoadNetwork, RoadReport, Segment, Side};
 use crate::placed::{cell_extent, FitSource, Nearby, NearbyNetwork, PlacedRoads, RoadPlacement};
@@ -89,6 +89,7 @@ pub struct RoadWorld {
     scratch: SnapScratch,
     meeting: RoadMeeting,
     lift: LiftCover,
+    refill: LiftRefill,
 }
 
 fn checked_rot(rot: u32) -> Result<u8, WorldError> {
@@ -463,5 +464,30 @@ impl RoadWorld {
             }
         }
         Ok(())
+    }
+
+    pub fn lift_refill(
+        &mut self,
+        held: &Footprint,
+        lifted: &[Footprint],
+        plates: &[u64],
+        steps: &[(i64, i64)],
+    ) -> Result<Option<(usize, &[RefillTile])>, WorldError> {
+        let cells = &self.cells;
+        let of = |key: u64| cells.get(&key).ok_or(WorldError::UnknownCells);
+        let refill = &mut self.refill;
+        let (held_cells, _) = of(held.cells)?;
+        refill.begin(held_cells, held.x, held.z, held.rot);
+        for footprint in lifted {
+            let (cells, shape) = of(footprint.cells)?;
+            if !refill.hole(cells, shape, footprint.x, footprint.z, footprint.rot) {
+                return Ok(None);
+            }
+        }
+        for (plate, &key) in plates.iter().enumerate() {
+            let (cells, shape) = of(key)?;
+            refill.plate(plate, cells, shape);
+        }
+        Ok(refill.search(steps).map(|step| (step, refill.tiles())))
     }
 }
