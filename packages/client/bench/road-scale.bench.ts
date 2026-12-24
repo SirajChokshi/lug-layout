@@ -290,9 +290,7 @@ for (let row = 0; row < FIELD; row += bandRows) {
 }
 const built = editor.dump().roadPlacements;
 if (built.length !== FIELD * FIELD) {
-  throw new Error(
-    `field laid ${built.length} of ${FIELD * FIELD}: ${editor.snapshot().lastRefusal?.reason}`,
-  );
+  throw new Error(`field laid ${built.length} of ${FIELD * FIELD}: ${editor.lastRefusal?.reason}`);
 }
 let minX = Infinity;
 let minZ = Infinity;
