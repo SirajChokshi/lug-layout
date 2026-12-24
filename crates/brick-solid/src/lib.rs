@@ -3,7 +3,6 @@
 pub mod coaxial;
 pub mod cover;
 pub mod lattice;
-pub mod mating;
 pub mod mesh;
 pub mod occlusion;
 pub mod pose;
