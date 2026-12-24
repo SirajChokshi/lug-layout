@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
-use crate::buffer_exchange::shown_at_the_end;
+use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
@@ -669,7 +669,7 @@ fn split_sections(source: &str) -> SplitSections {
     }
     SplitSections {
         names,
-        bodies: bodies.into_iter().map(shown_at_the_end).collect(),
+        bodies: bodies.into_iter().map(without_step_previews).collect(),
         first_lines,
     }
 }
