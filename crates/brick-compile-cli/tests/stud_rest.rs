@@ -26,7 +26,7 @@ use brick_solid::cover::{
 use brick_solid::cover::{BOX_BOTTOM, BOX_TOP, BOX_X0, BOX_X1, BOX_Z0, BOX_Z1, PART_BOX_INTS};
 use brick_solid::stud_fit::StudShape;
 
-const FIXTURE: &str = "packages/test-fixtures/support/my-stacked-yard.mpd";
+const FIXTURE: &str = "packages/test-fixtures/user-files/my-stacked-yard.mpd";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
