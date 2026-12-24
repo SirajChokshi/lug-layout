@@ -299,6 +299,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
+  prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   cancelImports(): void;
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
@@ -1241,6 +1242,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     for (const adoption of this.adoptionCancels) adoption.cancel();
   }
 
+  prefetchImports(files: ReadonlyArray<ImportedFile>): void {
+    const waiting = files.filter(({ sha256 }) => this.itemRefId(importRef(sha256)) === null);
+    this.importer.prefetchRecords(waiting, this.lod).catch(() => undefined);
+  }
+
   prepareImport(file: ImportedFile): void {
     if (
       this.prepared.has(file.sha256) ||
@@ -1486,9 +1492,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     authored: PlacementModel,
     parts: ImportedParts,
     set: PartBundle,
-    { label, shortName, officialSet, set: officialSetNumber }: ImportNaming,
+    naming: ImportNaming,
     realSets: RealSetLoad,
   ): AddedPlaceable {
+    const { set: officialSetNumber } = naming;
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
     const before = palette.parts.length;
@@ -1500,12 +1507,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const listing = this.listingOf(file, model, parts, set, {
-      label,
-      shortName,
-      officialSet,
-      set: officialSetNumber,
-    });
+    const listing = this.listingOf(file, model, parts, set, naming);
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);

@@ -227,7 +227,7 @@ async function waitReady(page: Page): Promise<void> {
 
 async function search(page: Page, query: string): Promise<void> {
   await page.locator(".palette-search").fill(query);
-  await page.waitForSelector(`.palette-library[data-library-status="ready"]`, {
+  await page.waitForSelector(`.palette-ranked[data-library-status="ready"]`, {
     timeout: READY_TIMEOUT_MS,
   });
 }
@@ -276,12 +276,12 @@ async function pick(
   first: boolean,
 ): Promise<PickResult> {
   const requested = page.locator(
-    `.palette-library [data-library-item="${part}@${requestedColor}"]`,
+    `.palette-ranked [data-library-item="${part}@${requestedColor}"]`,
   );
   const swatch =
     (await requested.count()) > 0
       ? requested
-      : page.locator(`.palette-library [data-library-item^="${part}@"]`).first();
+      : page.locator(`.palette-ranked [data-library-item^="${part}@"]`).first();
   const color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
   await swatch.scrollIntoViewIfNeeded();
   const canvas = await page.locator(".editor canvas").first().boundingBox();

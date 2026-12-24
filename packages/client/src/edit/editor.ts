@@ -6557,6 +6557,10 @@ export class Editor implements IEditor, IEditedWorld {
     void this.session.prepareModelFile(file);
   }
 
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void {
+    this.catalog.prefetchImports(files);
+  }
+
   prepareImportedModel(file: ImportedFile): void {
     this.catalog.prepareImport(file);
   }

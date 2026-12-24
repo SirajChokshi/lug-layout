@@ -3,6 +3,7 @@ import { retryAfterMs } from "./asset-retry.ts";
 import { BundlePartUnloaded } from "./part-library-failures.ts";
 import {
   ConnectorRecords,
+  packedConnectorJson,
   type ConnectorIndexPaths,
   type ConnectorLoad,
   type PackageAttribution,
@@ -11,8 +12,6 @@ import {
 } from "./connector-records.ts";
 import {
   BundleIndex,
-  ConnectorPackage,
-  ConnectorPackFile,
   CreditTableFile,
   CrosswalkFile,
   decodeCatalogPack,
@@ -30,7 +29,6 @@ import {
   type BundleManifest,
   type CatalogPackFiles,
   type CatalogPart,
-  type ConnectorPacks,
   type HashedFileRef,
   type LibraryFilesRef,
   type ManifestPart,
@@ -159,6 +157,18 @@ function connectorIndexPaths(
   };
 }
 
+function connectorPackPaths(
+  lod: BundleLod,
+  { connectorPacks }: Pick<BundleIndex, "connectorPacks">,
+): ConnectorIndexPaths | null {
+  return connectorPacks === undefined
+    ? null
+    : {
+        connectivity: `${lod}/${connectorPacks.connectivity.file}`,
+        connectors: `${lod}/${connectorPacks.connectors.file}`,
+      };
+}
+
 const utf8 = new TextDecoder();
 
 async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -253,7 +263,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   >();
   private readonly connectorRecords = new Map<BundleLod, Promise<ConnectorRecords>>();
   private readonly partConnectorReads = new Map<string, Promise<ConnectorLoad>>();
-  private readonly connectorPackFiles = new Map<BundleLod, Promise<ReadonlyMap<string, unknown>>>();
   private readonly sectionVocabularies = new Map<
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
@@ -506,26 +515,22 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private sectionVocabularyFile(lod: BundleLod): Promise<PinnedSectionVocabularyFile | null> {
-    let pinned = this.sectionVocabularies.get(lod);
-    if (pinned === undefined) {
-      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
-        if (!compiler) return null;
-        const { file, sha256 } = compiler.sectionVocabulary;
-        const path = `${lod}/${file}`;
-        const bytes = await this.bytes(path, "structural");
-        const digest = await sha256Hex(bytes);
-        if (digest !== sha256) {
-          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-        }
-        const text = new TextDecoder().decode(bytes);
-        return {
-          sha256,
-          file: decodedOrThrow(decode(SectionVocabularyFile, JSON.parse(text)), path),
-        };
-      });
-      this.sectionVocabularies.set(lod, pinned);
-    }
-    return pinned;
+    return this.cached(this.sectionVocabularies, lod, async () => {
+      const { compiler } = await this.loadIndex(lod);
+      if (!compiler) return null;
+      const { file, sha256 } = compiler.sectionVocabulary;
+      const path = `${lod}/${file}`;
+      const bytes = await this.bytes(path, "structural");
+      const digest = await sha256Hex(bytes);
+      if (digest !== sha256) {
+        throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+      }
+      const text = new TextDecoder().decode(bytes);
+      return {
+        sha256,
+        file: decodedOrThrow(decode(SectionVocabularyFile, JSON.parse(text)), path),
+      };
+    });
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
@@ -548,6 +553,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
       connectorIndexes: connectorIndexPaths(lod, manifest),
+      connectorPacks: connectorPackPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
       primitives: manifest.compiler.primitives ?? null,
@@ -567,45 +573,19 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private records(lod: BundleLod): Promise<ConnectorRecords> {
-    let records = this.connectorRecords.get(lod);
-    if (records === undefined) {
-      records = this.loadIndex(lod).then(
-        (index) =>
-          new ConnectorRecords(
-            this.connectorJson(lod, index.connectorPacks),
-            connectorIndexPaths(lod, index),
-            index.compiler?.sectionVocabulary.sha256 ?? null,
-          ),
+    return this.cached(this.connectorRecords, lod, async () => {
+      const index = await this.loadIndex(lod);
+      return new ConnectorRecords(
+        this.connectorJson(connectorPackPaths(lod, index)),
+        connectorIndexPaths(lod, index),
+        index.compiler?.sectionVocabulary.sha256 ?? null,
       );
-      this.connectorRecords.set(lod, records);
-    }
-    return records;
-  }
-
-  private connectorJson(lod: BundleLod, packs: ConnectorPacks | undefined): ReadJson {
-    if (packs === undefined) return async (path) => JSON.parse(await this.text(path));
-    return async (path) => {
-      const file = (await this.packedConnectorFiles(lod, packs)).get(path);
-      if (file === undefined) throw new Error(`neither connector pack holds ${path}`);
-      return file;
-    };
-  }
-
-  private packedConnectorFiles(
-    lod: BundleLod,
-    packs: ConnectorPacks,
-  ): Promise<ReadonlyMap<string, unknown>> {
-    return this.cached(this.connectorPackFiles, lod, async () => {
-      const loaded = await Promise.all(
-        ConnectorPackage.options.map(async (pkg) => {
-          const path = `${lod}/${packs[pkg].file}`;
-          const pack = await this.json(ConnectorPackFile, path);
-          if (pack.package !== pkg) throw new Error(`${path} packs ${pack.package}, not ${pkg}`);
-          return Object.entries(pack.files);
-        }),
-      );
-      return new Map(loaded.flat().map(([file, json]) => [`${lod}/${file}`, json]));
     });
+  }
+
+  private connectorJson(packs: ConnectorIndexPaths | null): ReadJson {
+    const read: ReadJson = async (path) => JSON.parse(await this.text(path));
+    return packs === null ? read : packedConnectorJson(read, packs);
   }
 
   async prefetchPartConnectors(lod: BundleLod): Promise<void> {

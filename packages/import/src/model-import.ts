@@ -346,7 +346,7 @@ function loadedConnectors(loads: ReadonlyArray<ConnectorLoad>): Array<PartConnec
 const NOTHING_INFERRED: ReadonlyArray<string> = [];
 const RESOLVER_DIRECTORIES: ReadonlyArray<string> = ["p/8/", "parts/", "p/"];
 const NOTHING_PROBED: Probe = { found: new Map(), absent: [] };
-const RECORDED_LOD: CompileLod = "standard";
+export const RECORDED_LOD: CompileLod = "standard";
 const PRIMARY_SLICES = 1;
 const HELPER_SLICES = 2;
 const HELPER_DEADLINE_PER_PRIMARY_MS = 4;

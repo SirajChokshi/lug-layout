@@ -445,6 +445,8 @@ class InProcessImportPool implements IImportWorkerPool {
   }
 
   warmCompiler(): void {}
+
+  async prefetchRecords(): Promise<void> {}
 }
 
 export interface HeadlessEditor {

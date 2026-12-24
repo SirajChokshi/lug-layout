@@ -1,4 +1,4 @@
-import { ConnectorRecords } from "@brr/catalog/connector-records";
+import { ConnectorRecords, packedConnectorJson } from "@brr/catalog/connector-records";
 import {
   BakeCache,
   BundleThenLibraryConnectors,
@@ -10,6 +10,7 @@ import {
   UNCOUNTED_FILES,
   PartFileCount,
   LibraryListing,
+  RecordPrefetch,
   PlanGlyphCache,
   ShadowMirror,
   blueBrickLayout,
@@ -22,6 +23,7 @@ import {
   type ImportProgressListener,
   type ImportResult,
   type PlacementListener,
+  type ImportSources,
   type ImportWorkerRequest,
   type IPartRecords,
   type IShadowLibrary,
@@ -31,6 +33,7 @@ import {
   type MirrorSource,
   type ModelImportEngine,
   type PartConnectorSource,
+  type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
   type ShadowLibrarySource,
@@ -57,6 +60,7 @@ export interface IImportWorkerService {
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
   ): Promise<ImportResult>;
+  prefetchRecords(request: PrefetchRecordsRequest): Promise<void>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
   studioSource(request: StudioSourceRequest): Promise<StudioSource>;
   blueBrickLayout(request: BlueBrickLayoutRequest): Promise<BlueBrickLayout>;
@@ -102,18 +106,25 @@ export class ImportWorkerService implements IImportWorkerService {
     @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {}
 
-  private connectorRecords(request: ImportWorkerRequest): ConnectorRecords {
+  private connectorRecords(request: ImportSources): ConnectorRecords {
     const base = new URL(request.bundleBaseUrl.replace(/\/?$/u, "/"));
-    const key = JSON.stringify([base.href, request.connectorIndexes, request.connectorVocabulary]);
+    const { connectorPacks } = request;
+    const key = JSON.stringify([
+      base.href,
+      request.connectorIndexes,
+      request.connectorVocabulary,
+      connectorPacks,
+    ]);
     let records = this.connectorStores.get(key);
     if (records === undefined) {
+      const read = async (path: string): Promise<unknown> => {
+        const url = new URL(path, base);
+        const response = await this.countedFetch(url.href);
+        if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
+        return response.json();
+      };
       records = new ConnectorRecords(
-        async (path) => {
-          const url = new URL(path, base);
-          const response = await this.countedFetch(url.href);
-          if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
-          return response.json();
-        },
+        connectorPacks === undefined ? read : packedConnectorJson(read, connectorPacks),
         request.connectorIndexes,
         request.connectorVocabulary,
       );
@@ -122,7 +133,7 @@ export class ImportWorkerService implements IImportWorkerService {
     return records;
   }
 
-  private partConnectors(request: ImportWorkerRequest): PartConnectorSource {
+  private partConnectors(request: ImportSources, ldraw: MirrorSource): PartConnectorSource {
     const bundle = this.connectorRecords(request);
     const source = request.libraryConnectors;
     if (source === undefined) return bundle;
@@ -133,7 +144,7 @@ export class ImportWorkerService implements IImportWorkerService {
       this.libraryConnectorStores.set(key, store);
     }
     const library = store.source({
-      source: request.input.job.source,
+      source: ldraw,
       sectionVocabulary: request.connectorVocabulary,
     });
     return new BundleThenLibraryConnectors(bundle, library);
@@ -172,6 +183,18 @@ export class ImportWorkerService implements IImportWorkerService {
     return listing;
   }
 
+  async prefetchRecords(request: PrefetchRecordsRequest): Promise<void> {
+    const { compiler } = await this.compilers.load();
+    const prefetch = new RecordPrefetch(
+      compiler,
+      this.partRecords(request.libraryBake),
+      this.partConnectors(request, request.job.source),
+      request.job,
+      () => new Promise((resolve) => setTimeout(resolve, 0)),
+    );
+    await prefetch.models(request.texts);
+  }
+
   async rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows> {
     const records = this.partRecords(request.libraryBake);
     if (records === null) return {};
@@ -205,7 +228,7 @@ export class ImportWorkerService implements IImportWorkerService {
   ): Promise<ImportResult> {
     const { compiler, key } = await this.compilers.load();
     const helpers = this.bakeHelpers.helpers();
-    const connectors = this.partConnectors(request);
+    const connectors = this.partConnectors(request, request.input.job.source);
     const records = this.partRecords(request.libraryBake);
     const { input } = request;
     const mirror = this.createMirror(

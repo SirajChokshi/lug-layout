@@ -5233,6 +5233,8 @@ class HeldImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   async importText(
     fileName: string,
     text: string,
@@ -16412,6 +16414,8 @@ class RefusingModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
 
   async importText(fileName: string): Promise<ImportResult> {
@@ -18029,6 +18033,8 @@ class FailsLaterStudCheckImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   release(): void {
     this.gate.resolve();
   }
@@ -18093,6 +18099,8 @@ class FailingStudCheckImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   async importText(
     fileName: string,
@@ -18647,6 +18655,8 @@ class CrashingImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   hang(): void {
     this.hung = true;
   }
@@ -19062,6 +19072,8 @@ class GatedModelImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   private result: ImportResult | null = null;
   private passing: {
@@ -20763,6 +20775,8 @@ class BakedRecordImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   constructor(private readonly record: ModelRecord) {}
 
@@ -30037,6 +30051,8 @@ class ImporterBringing implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   constructor(
     private readonly partIds: ReadonlyArray<string>,
@@ -40778,6 +40794,8 @@ class StudsLandLaterImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   private gate = Promise.withResolvers<void>();
 

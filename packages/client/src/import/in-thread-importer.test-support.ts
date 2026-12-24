@@ -482,6 +482,8 @@ export class InThreadModelImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   private readonly listings = new Map<string, PinnedLibraryListing>();
 
   cancelImports(): void {
