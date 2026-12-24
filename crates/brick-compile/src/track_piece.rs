@@ -18,7 +18,6 @@ use brick_math::zeta16::{
     to_studs, Zeta16, HALF_TURN, ONE, ORDER, ZERO,
 };
 
-const ROUTE_HEADING_DIFFERENCES: [i64; 3] = [HALF_TURN - 1, HALF_TURN, HALF_TURN + 1];
 const HALF_STEPS_PER_TURN: f64 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,45 +359,29 @@ fn order_connectors(ends: &[ExactEnd]) -> Vec<usize> {
     order
 }
 
-pub fn routes_of(headings: &[i64]) -> Vec<(usize, usize)> {
-    (0..headings.len())
-        .flat_map(|i| (i + 1..headings.len()).map(move |j| (i, j)))
-        .filter(|&(i, j)| {
-            ROUTE_HEADING_DIFFERENCES.contains(&heading_difference(headings[i], headings[j]))
-        })
-        .collect()
-}
-
 fn from_the_entry(face_ends: &[FaceEnd]) -> Vec<&FaceEnd> {
     let poses: Vec<EndPose> = face_ends.iter().map(EndPose::from).collect();
     let relative = relative_to_entry(&poses);
-    let headings: Vec<i64> = relative
-        .iter()
-        .map(|end| end.heading_steps as i64)
-        .collect();
-    let routes = routes_of(&headings);
+    let faces_away = |a: usize, b: usize| {
+        let turn = (relative[a].heading_steps - relative[b].heading_steps).abs() as i64;
+        (HALF_TURN / 2 + 1..HALF_TURN * 3 / 2).contains(&turn)
+    };
     let mut ordered: Vec<&FaceEnd> = face_ends.iter().collect();
-    let on_every_route = |&end: &usize| routes.iter().all(|&(from, to)| from == end || to == end);
+    let on_every_route =
+        |&end: &usize| (0..ordered.len()).all(|other| other == end || faces_away(end, other));
     if let Some(entry) = (0..ordered.len()).find(on_every_route) {
         ordered[..=entry].rotate_right(1);
     }
     ordered
 }
 
-fn kind_of(headings: &[i64], routes: &[(usize, usize)]) -> Result<PieceKind, String> {
-    match (headings, routes) {
-        ([_, 0], [(0, 1)]) => Ok(PieceKind::Straight),
-        ([_, _], [(0, 1)]) => Ok(PieceKind::Curve),
-        ([_, _, _], [(0, 1), (0, 2)]) => Ok(PieceKind::Switch),
-        ([_, _, _, _], [(0, 1), (2, 3)]) => Ok(PieceKind::Crossing),
-        _ => {
-            let pairs: Vec<String> = routes.iter().map(|(a, b)| format!("{a}-{b}")).collect();
-            Err(format!(
-                "{} ends with routes {} match no track piece kind",
-                headings.len(),
-                pairs.join(",")
-            ))
-        }
+fn kind_of(headings: &[i64], routes: &[Route]) -> PieceKind {
+    let used = |end: usize| routes.iter().filter(move |r| r.from == end || r.to == end);
+    match headings {
+        [_, 0] => PieceKind::Straight,
+        [_, _] => PieceKind::Curve,
+        ends if (0..ends.len()).any(|end| used(end).count() > 1) => PieceKind::Switch,
+        _ => PieceKind::Crossing,
     }
 }
 
@@ -478,8 +461,6 @@ pub fn build_track_piece(
     let order = order_connectors(&measured);
     let ordered: Vec<&ExactEnd> = order.iter().map(|&index| &measured[index]).collect();
     let headings: Vec<i64> = ordered.iter().map(|end| end.heading).collect();
-    let routes = routes_of(&headings);
-    let kind = kind_of(&headings, &routes).map_err(|e| format!("{part}: {e}"))?;
     let first = ends
         .first()
         .ok_or_else(|| format!("{part}: no track ends"))?;
@@ -509,25 +490,28 @@ pub fn build_track_piece(
         .ok_or_else(|| format!("{part}: no rail pair at the reference end"))?;
     let half_spacing = brick_ldraw::exact_tree::rational_to_f64(&reference.rail_half_spacing);
     let to_part = |point: FloatPoint| to_part_frame(&frame, point);
-    let fitted = routes
-        .iter()
-        .map(|&(from, to)| {
-            let start_pose = pose_in_entry_frame(&ordered[from].position, ordered[from].heading);
-            let finish = pose_in_entry_frame(&ordered[to].position, ordered[to].heading);
-            fit_route_path(
-                &heads,
-                &to_part,
-                RoutePose {
-                    heading: start_pose.heading + PI,
-                    ..start_pose
-                },
-                finish,
-                half_spacing,
-            )
+    let fit = |from: usize, to: usize| {
+        let mut start = pose_in_entry_frame(&ordered[from].position, ordered[from].heading);
+        let finish = pose_in_entry_frame(&ordered[to].position, ordered[to].heading);
+        start.heading += PI;
+        fit_route_path(&heads, &to_part, start, finish, half_spacing)
             .map(|path| Route { from, to, path })
             .map_err(|failure| no_path_message(&format!("{part} route {from}→{to}"), &failure))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    };
+    let pairs =
+        (0..ordered.len()).flat_map(|from| (from + 1..headings.len()).map(move |to| (from, to)));
+    let (mut routes, mut refusals) = (Vec::new(), Vec::new());
+    for (from, to) in pairs {
+        match fit(from, to) {
+            Ok(route) => routes.push(route),
+            Err(refusal) => refusals.push((from, to, refusal)),
+        }
+    }
+    let reached = |end: usize| routes.iter().any(|r| r.from == end || r.to == end);
+    let unreached = |&(from, to, _): &(usize, usize, String)| !(reached(from) && reached(to));
+    if let Some((_, _, refusal)) = refusals.into_iter().find(unreached) {
+        return Err(refusal);
+    }
     let certified = ordered
         .iter()
         .enumerate()
@@ -560,10 +544,10 @@ pub fn build_track_piece(
     Ok(BuiltPiece {
         part: part.to_string(),
         title: title.to_string(),
-        kind,
+        kind: kind_of(&headings, &routes),
         certified,
         connectors,
-        routes: fitted,
+        routes,
         part_frame: part_frame_in_bundle(&frame),
         rail_top_y: heads.top_y.canonical(),
         checks,
