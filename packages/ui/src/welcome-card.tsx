@@ -3,6 +3,9 @@ import { useRef } from "react";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
+const PICTURE_WIDTH = 640;
+const PICTURE_HEIGHT = 400;
+
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 function plural(count: number, one: string, many: string): string {
@@ -36,6 +39,16 @@ function StarterButton({
         aria-busy={opening}
         onClick={() => void starters.open(starter.id)}
       >
+        {starter.picture !== null && (
+          <img
+            className="starter-picture"
+            src={starter.picture}
+            alt=""
+            width={PICTURE_WIDTH}
+            height={PICTURE_HEIGHT}
+            decoding="async"
+          />
+        )}
         <strong className="starter-name">{starter.name}</strong>
         <span className="starter-summary">{starter.summary}</span>
         <span className="starter-meta">{opening ? "Opening…" : contentsText(starter)}</span>

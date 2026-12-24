@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use brick_connect::{axial_offset, EngagedOffsets, FacePose, Mate};
 use brick_layout::{
-    Axis, Bridge, Completion, ConnectorId, Gender, HeldView, LayoutPlugin, Orientation, PartKey,
-    PlacedFace, PlacementId, PluginRefusal, Probes, Proposals, RecordFace, Region, ShapeId,
-    UnmetJoin, Verdict, WorldView,
+    Axis, Bridge, Completion, ConnectorId, Gender, HeldView, LatticePose, LayoutPlugin,
+    Orientation, PartKey, PlacedFace, PlacementId, PluginRefusal, Probes, Proposals, RecordFace,
+    Region, ShapeId, UnmetJoin, Verdict, WorldView,
 };
 use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
@@ -69,6 +69,7 @@ pub struct Pins {
     snaps: Snaps,
     loaded: BTreeSet<PartKey>,
     part_holes: FxHashMap<PartKey, PartHoles>,
+    males_of: FxHashMap<PartKey, Vec<PinFace>>,
     world_shapes: RefCell<WorldShapes>,
     scratch: RefCell<Scratch>,
     holes: BTreeSet<Snap>,
@@ -261,7 +262,7 @@ impl Pins {
             .collect()
     }
 
-    fn lined_up(holes: &mut [Hole], with: Option<PlacementId>) -> Vec<(Hole, Hole)> {
+    fn lined_up(holes: &mut [Hole], with: Option<&HeldView<'_>>) -> Vec<(Hole, Hole)> {
         holes.sort_by_key(|hole| (hole.face.origin, hole.face.placement, hole.face.connector));
         let mut pairs = Vec::new();
         let mut claimed: BTreeSet<(PlacementId, ConnectorId)> = BTreeSet::new();
@@ -271,9 +272,9 @@ impl Pins {
                 .take_while(|other| other.face.origin == first.face.origin)
             {
                 let facing = second.face.axis == first.face.axis.opposite();
-                let involved = with.is_none_or(|placement| {
-                    first.face.placement == placement || second.face.placement == placement
-                });
+                let holds = |placement| with.is_some_and(|held| held.holds(placement));
+                let involved =
+                    with.is_none() || holds(first.face.placement) != holds(second.face.placement);
                 if !facing || !involved || second.face.placement == first.face.placement {
                     continue;
                 }
@@ -291,18 +292,20 @@ impl Pins {
         pairs
     }
 
-    fn held_faces(held: &HeldView<'_>, faces: &[PinFace]) -> Option<Vec<PlacedFace>> {
+    fn held_faces(
+        placement: PlacementId,
+        pose: LatticePose,
+        faces: &[PinFace],
+    ) -> Option<Vec<PlacedFace>> {
         faces
             .iter()
             .map(|face| {
-                let (x, y, z) =
-                    held.pose
-                        .place((face.origin[0], face.origin[1], face.origin[2]))?;
+                let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]))?;
                 Some(PlacedFace {
-                    placement: held.placement,
+                    placement,
                     connector: face.connector,
                     gender: face.gender,
-                    axis: face.axis.turned(held.pose.turn),
+                    axis: face.axis.turned(pose.turn),
                     origin: [x, y, z],
                     shape: ShapeId(face.snap.0),
                 })
@@ -410,6 +413,14 @@ impl LayoutPlugin for Pins {
         }
         self.unload(part);
         self.loaded.insert(part);
+        let males: Vec<PinFace> = faces
+            .iter()
+            .filter(|face| face.gender == Gender::Male)
+            .copied()
+            .collect();
+        if !males.is_empty() {
+            self.males_of.insert(part, males);
+        }
         let mut own = PartHoles::default();
         for face in &faces {
             if face.gender == Gender::Female && is_pin_hole(self.snaps.snap(face.snap)) {
@@ -462,6 +473,7 @@ impl LayoutPlugin for Pins {
     fn unload(&mut self, part: PartKey) {
         self.loaded.remove(&part);
         self.part_holes.remove(&part);
+        self.males_of.remove(&part);
         self.candidates.remove(&part);
     }
 
@@ -484,42 +496,65 @@ impl Pins {
         let Scratch { region, line } = &mut *scratch;
         let (mut holes, held_males) = match world.held.as_ref() {
             Some(held) => {
-                let Some(part) = self.part_holes.get(&held.part) else {
-                    return Vec::new();
-                };
-                let Some(own_holes) = Self::held_faces(held, &part.holes) else {
-                    return Vec::new();
-                };
-                let mut holes = Vec::new();
-                for (own, males) in own_holes.into_iter().zip(&part.males) {
-                    if !near.contains(own.origin) {
-                        continue;
-                    }
-                    let at = Region {
-                        min: own.origin,
-                        max: own.origin,
-                    };
-                    world.connectors.in_region(&at, region);
-                    probes.faces_visited += region.len() as u32 + 1;
-                    let facing = self.placed_holes(local, region, Some(held.placement));
-                    if facing.is_empty() {
-                        continue;
-                    }
-                    let Some(own_males) = Self::held_faces(held, males) else {
+                let mut bodies = Vec::with_capacity(held.carried.len() + 1);
+                bodies.push((held.placement, held.part, held.pose));
+                for member in held.carried {
+                    let Some(pose) = member.at(held.pose) else {
                         return Vec::new();
                     };
-                    holes.push((
-                        Hole {
-                            face: own,
-                            snap: Snap(own.shape.0),
-                        },
-                        own_males,
-                    ));
-                    holes.extend(facing.into_iter().map(|hole| (hole, Vec::new())));
+                    bodies.push((member.placement, member.part, pose));
+                }
+                let mut group_males = Vec::new();
+                if !held.carried.is_empty() {
+                    for &(placement, key, pose) in &bodies {
+                        let Some(part) = self.males_of.get(&key) else {
+                            continue;
+                        };
+                        let Some(males) = Self::held_faces(placement, pose, part) else {
+                            return Vec::new();
+                        };
+                        group_males.extend(males);
+                    }
+                }
+                let mut holes = Vec::new();
+                for (placement, key, pose) in bodies {
+                    let Some(part) = self.part_holes.get(&key) else {
+                        continue;
+                    };
+                    let Some(own_holes) = Self::held_faces(placement, pose, &part.holes) else {
+                        return Vec::new();
+                    };
+                    for (own, males) in own_holes.into_iter().zip(&part.males) {
+                        if !near.contains(own.origin) {
+                            continue;
+                        }
+                        let at = Region {
+                            min: own.origin,
+                            max: own.origin,
+                        };
+                        world.connectors.in_region(&at, region);
+                        probes.faces_visited += region.len() as u32 + 1;
+                        let facing = self.placed_holes(local, region, Some(held.placement));
+                        if facing.is_empty() {
+                            continue;
+                        }
+                        let Some(own_males) = Self::held_faces(placement, pose, males) else {
+                            return Vec::new();
+                        };
+                        holes.push((
+                            Hole {
+                                face: own,
+                                snap: Snap(own.shape.0),
+                            },
+                            own_males,
+                        ));
+                        holes.extend(facing.into_iter().map(|hole| (hole, Vec::new())));
+                    }
                 }
                 let males: Vec<PlacedFace> = holes
                     .iter()
                     .flat_map(|(_, males)| males.iter().copied())
+                    .chain(group_males.iter().copied())
                     .collect();
                 (
                     holes.into_iter().map(|(hole, _)| hole).collect::<Vec<_>>(),
@@ -532,7 +567,7 @@ impl Pins {
                 (self.placed_holes(local, region, None), Vec::new())
             }
         };
-        let with = world.held.as_ref().map(|held| held.placement);
+        let with = world.held.as_ref();
         Self::lined_up(&mut holes, with)
             .into_iter()
             .filter(|(first, second)| {
