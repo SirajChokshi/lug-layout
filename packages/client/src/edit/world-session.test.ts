@@ -19,6 +19,7 @@ import {
   type ISceneBackend,
   type RebaseEvent,
 } from "@brr/render";
+import { POSE16_IDENTITY } from "@brr/math";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import { planManifest, type PlanArchive } from "@brr/schema/plan";
 import {
@@ -54,6 +55,7 @@ import {
   WORLD_INDEX_DATABASE,
   WORLD_REPOSITORY,
   WORLD_SAVES,
+  WorldNotStored,
   contentSha256,
   worldDatabaseName,
   type IAssetCache,
@@ -197,6 +199,21 @@ class BaseplateWorld implements IEditedWorld {
     });
     this.placed.push(...edit.changes.map((change) => change.placement));
     return edit;
+  }
+
+  placeTrain(): AppliedEdit {
+    return this.history.placeConsist({
+      refId: 0,
+      colorId: 0,
+      leadReversed: false,
+      anchor: {
+        track: { kind: "laid", piece: 0, placement: POSE16_IDENTITY, yPlates: 0 },
+        route: 0,
+        reversed: false,
+        offsetLdu: 0,
+      },
+      coupled: [],
+    });
   }
 
   ungroup(outermost: number): AppliedGroupChange {
@@ -781,7 +798,7 @@ class GatedCreateRepository extends FailingSaveRepository {
   }
 }
 
-async function startedYard() {
+async function startedYard(edited = new YardWorld()) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
@@ -791,7 +808,6 @@ async function startedYard() {
   container.rebind(ASSET_CACHE).toConstantValue(new CountingAssetCache());
   container.rebind(BAKE_CACHE).toConstantValue(new CountingAssetCache());
   const session = container.get(WORLD_SESSION);
-  const edited = new YardWorld();
   await session.start(edited, "test");
   const editedWhileCreating = (): void => {
     repository.creating = async () => {
@@ -859,7 +875,51 @@ describe("leaving a world for a new one", () => {
   });
 });
 
+class LostModelWorld extends YardWorld {
+  override contents(): WorldContents {
+    const lost: PlacementRecordV2 = {
+      ref: importRef("a".repeat(64)),
+      color: 0,
+      x: 640,
+      z: 0,
+      yPlates: 0,
+      rot: 0,
+    };
+    return { ...super.contents(), unresolved: [lost] };
+  }
+}
+
+it("stores a world the browser cleared again though one of its model files is lost", async () => {
+  const { session, edited, repository } = await startedYard(new LostModelWorld());
+  const id = session.view().world?.id ?? "";
+  vi.spyOn(repository, "save").mockRejectedValueOnce(new WorldNotStored(id));
+
+  session.placementsEdited(edited.place(0));
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+
+  expect(session.view().fileError).toContain("It's saved again from this tab");
+});
+
 describe("unsaved edits after a failed save", () => {
+  it("refuses to open another world when only a train moved since the last save", async () => {
+    const { session, edited, repository } = await sessionWithFailingSaves();
+    expect(await session.discardUnsavedEdits()).toBe(true);
+    const other = repository.seed({
+      name: "Other",
+      bundleVersion: "test",
+      view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+      disclaimer: "disclaimer",
+      ...DEFAULT_WORLD_DOCUMENT,
+    });
+    session.placementsEdited(edited.placeTrain());
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+
+    expect(await session.openWorld(other.id)).toBe(false);
+
+    const { world, unsavedEdits } = session.view();
+    expect({ name: world?.name, unsavedEdits }).toEqual({ name: "World 1", unsavedEdits: true });
+  });
+
   it.each([
     ["New", (session: IWorldSession) => session.newWorld("Other")],
     ["Import", (session: IWorldSession) => session.importWorld(new Uint8Array())],
@@ -4749,6 +4809,33 @@ describe("floor-plan underlay", () => {
       error: null,
       underlay: null,
     });
+  });
+
+  it("opens a world whose image this browser lost without it, says so, and shows it again once the file is back", async () => {
+    const origin = new IDBFactory();
+    const author = await sessionOnIndexedDb({ origin });
+    const hall = { ...HALL, sha256: HALL_SHA256 };
+    expect(await author.session.importWorld(hallArchive(author.repository, [hall]))).toBe(true);
+    const name = author.session.view().world?.name;
+    const withoutImage = await sessionOnIndexedDb({
+      origin,
+      storage: (stored) => {
+        vi.spyOn(stored, "importedFile").mockResolvedValue(undefined);
+        return stored;
+      },
+    });
+    const { session, edited } = withoutImage;
+    const opened = session.view();
+    const shown = withoutImage.underlay.view();
+    session.placementsEdited(edited.place(4));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const reopened = await sessionOnIndexedDb({ origin });
+
+    expect({ name: opened.world?.name, shown }).toEqual({ name, shown: null });
+    expect(opened.storageWarnings).toEqual([
+      expect.stringContaining("opened without its floor plan"),
+    ]);
+    expect(reopened.underlay.view()?.record.image).toBe(HALL_SHA256);
   });
 
   it("warns that a world holding only a floor plan is unsaved when this browser can't store it", async () => {

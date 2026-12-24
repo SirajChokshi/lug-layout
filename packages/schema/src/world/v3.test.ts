@@ -96,6 +96,18 @@ describe("world schema v3", () => {
     );
   });
 
+  it("keeps the builder a train belongs to when a v2 world is written as v3 and read back", () => {
+    const [first] = v1Manifest.consists;
+    const [owner] = richManifest.contributors;
+    if (!first || !owner) throw new Error("the fixtures hold no train or no builder");
+    const consists = [{ ...first, owner: owner.id }];
+    const owned = new Map(RICH_V2).set(MANIFEST_FILE, canonicalJson({ ...richManifest, consists }));
+
+    const reopened = readOk(written(readOk(owned)));
+
+    expect(reopened.manifest.consists).toEqual(consists);
+  });
+
   it("stores a model at exactly the poses the placer admits", () => {
     const lduSteps = [0, 20, -40, 10, 7, -5];
     for (const x of lduSteps) {

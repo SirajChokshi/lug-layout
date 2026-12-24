@@ -189,7 +189,11 @@ const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next chang
 function sheetSetSaveFailure(reason: string): string {
   return `saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
 }
-function unreadableSheetSetsText({ version, newest }: UnreadableSheetSets): string {
+function unreadableSheetSetsText(unreadable: UnreadableSheetSets): string {
+  if ("error" in unreadable) {
+    return `The saved print sheets couldn't be read (${errorText(unreadable.error)}), so they can't be changed here: changes stay in this tab and aren't saved. Reload the page to read them again.`;
+  }
+  const { version, newest } = unreadable;
   const saved =
     typeof version === "number" && version > newest
       ? `saved by a newer version of the app (version ${version}, newer than version ${newest}, the newest this app reads)`
@@ -2809,11 +2813,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private unsavedRefusal(): Reason | null {
-    if (
-      this.openWorldDeleted() ||
-      this.state.storageError !== null ||
-      (this.dirty.size === 0 && !this.notesDirty && !this.documentDirty && !this.plansDirty)
-    ) {
+    if (this.openWorldDeleted() || this.state.storageError !== null || !this.unsavedContent()) {
       return null;
     }
     return {
