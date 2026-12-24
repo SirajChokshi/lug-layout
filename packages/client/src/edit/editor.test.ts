@@ -9735,6 +9735,7 @@ class StagelessGround implements ITableGround {
   }
   lay(): void {}
   setShowGrid(): void {}
+  setUnderlay(): void {}
   topHit(): number {
     return Number.POSITIVE_INFINITY;
   }
@@ -27984,7 +27985,7 @@ describe("selection groups", () => {
       );
       const { editor, backend, catalog, frame } = started;
       await loadCatalogItem(catalog, HELD_BRICK);
-      await loadCatalogItem(catalog, CABOOSE);
+      const caboose = await loadCatalogItem(catalog, CABOOSE);
       editor.setPlacementMode("precise");
       const place = placer(editor, backend);
       for (const [x, z] of [[0, 0], [200, 0], [0, 400], [0, 0], secondAt] as const) {
@@ -27994,6 +27995,7 @@ describe("selection groups", () => {
       dragTrack(editor, backend, [-400, 1200], [400, 1200]);
       editor.chooseItem(null);
       await place(CABOOSE, 0, 1200);
+      await catalog.loadPartSolids(new Set(Array.from(caboose.partTransforms.partIndex)));
       for (let frames = 0; frames < WAITING_FRAMES; frames++) await frame();
       return {
         ...started,
@@ -37161,6 +37163,54 @@ describe("worlds the round-2 critic hand-edited", () => {
     });
   }, 240_000);
 
+  it("refuses a world whose train has no running gear and leaves the open world's track as it was, so a pasted piece joins none of the refused world's track", async () => {
+    const { editor, backend, container } = await trainLoopEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const network = container.get(TRACK_NETWORK);
+    editor.setPlacementMode("precise");
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [4000, 4000], [4320, 4000]);
+    editor.chooseItem(null);
+    const pastedOntoRefusedEnd = () => {
+      boxSelect(editor, backend, [3900, 3800], [4500, 4200]);
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(1440, 800);
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      editor.cancelGesture();
+      return {
+        members: network.memberCount,
+        trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+      };
+    };
+    const before = pastedOntoRefusedEnd();
+    const source = await repository.readArchive(
+      await handEditedWorld("club-unknown-track.brr.zip"),
+    );
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const [loco] = source.value.manifest.consists ?? [];
+    if (!loco) throw new Error("the world has no train");
+    const manifest = {
+      ...source.value.manifest,
+      consists: [{ ...loco, ref: "ldraw:3811", color: 2 }],
+    };
+
+    const imported = await editor.importWorld(
+      repository.packArchive({ ...source.value, manifest }),
+    );
+
+    expect({
+      imported,
+      refusal: editor.snapshot().fileError,
+      after: pastedOntoRefusedEnd(),
+    }).toEqual({
+      imported: false,
+      refusal: expect.stringContaining("has no running gear to stand on rails"),
+      after: before,
+    });
+  }, 240_000);
+
   it("opens the world whose locomotive is in a colour no catalog has, keeps the train in the world file off the rails, lists it, and names the colour rather than the set", async () => {
     const opened = await openedHandEdited(new IDBFactory(), "club-unknown-loco-colour.brr.zip");
     const exported = await opened.repository.readArchive((await opened.editor.exportWorld()).bytes);
@@ -42353,8 +42403,16 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
   editor.chooseItem(null);
   const crossing = () => {
     const [view] = editor.snapshot().track?.crossings ?? [];
-    return { suggested: view?.suggested, placed: view?.placed, outlined: rampOutlines(backend) };
+    return {
+      suggested: view?.suggested,
+      placed: view?.placed,
+      drawn: editor.dump().rampPreviewParts,
+    };
   };
+  await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
+  expect(
+    editor.snapshot().catalog.filter((entry) => entry.label.startsWith("4515 Slope Brick")),
+  ).toEqual([]);
   const before = { placements: editor.snapshot().placements, ...crossing() };
   const placed = await editor.placeCrossingRamps(0, 0);
   const after = { placements: editor.snapshot().placements, ...crossing() };
@@ -42368,19 +42426,15 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
 
   expect(before.suggested).toBeGreaterThan(0);
   expect({ before, placed, after, ramps, undone }).toEqual({
-    before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
+    before: { placements: 2, suggested: before.suggested, placed: 0, drawn: placed },
     placed: before.suggested,
-    after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
+    after: { placements: 2 + placed, suggested: 0, placed, drawn: 0 },
     ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
 
-function rampOutlines(backend: HeadlessBackend): number {
-  return backend.markers.filter((marker) => marker.kind === "ramp").length;
-}
-
-it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and outlined that road's ramps", async () => {
+it("opens a world of track over a baseplate without drawing ramps for a crossing it doesn't have, though the world it replaces had a road where that track runs and drew that road's ramps", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
   await placer(editor, backend)(BASEPLATE_32, 0, 0);
@@ -42393,13 +42447,12 @@ it("opens a world of track over a baseplate without drawing ramps for a crossing
   await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
   expect(editor.dump().roadPlacements).toHaveLength(1);
   trackDrawer(editor, backend)([-480, 0], [480, 0]);
-  const outlinedOverTheRoad = rampOutlines(backend);
+  await vi.waitFor(() => expect(editor.dump().rampPreviewParts).toBeGreaterThan(0));
   expect(await editor.openWorld(trackOnly)).toBe(true);
   expect({
-    outlinedOverTheRoad: outlinedOverTheRoad > 0,
     crossings: editor.dump().crossings,
-    outlined: rampOutlines(backend),
-  }).toEqual({ outlinedOverTheRoad: true, crossings: [], outlined: 0 });
+    drawn: editor.dump().rampPreviewParts,
+  }).toEqual({ crossings: [], drawn: 0 });
 }, 240_000);
 
 const SUPPORT_SESSION_STEPS = 40;
