@@ -70,7 +70,7 @@ import {
   registrationMark,
   type LegendExtra,
 } from "./sheet-legend.ts";
-import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
+import { PAINTS, SMALL_MM, textStyle, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 import { TableHeights } from "./table-heights.ts";
@@ -1192,7 +1192,8 @@ export class SheetComposer implements ISheetComposer {
 
   private tileIndex(job: SheetJob, grid: TileGrid, factor: number): DrawItem[] {
     const items: DrawItem[] = [];
-    const style = job.type.style(TEXT_MM, { bold: true, anchor: "middle", halo: true });
+    const nameMm = this.tileNameMm(job, grid, factor);
+    const style = textStyle(nameMm, { bold: true, anchor: "middle", halo: true });
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
         const cell = grid.cell(column, row);
@@ -1205,10 +1206,7 @@ export class SheetComposer implements ISheetComposer {
         items.push(
           { kind: "rect", role: "tile-cell", paint: PAINTS.tileCell, box },
           text(
-            [
-              box.x + box.width / 2,
-              box.y + box.height / 2 + this.typeface.capHeightMm(job.type.textMm) / 2,
-            ],
+            [box.x + box.width / 2, box.y + box.height / 2 + this.typeface.capHeightMm(nameMm) / 2],
             grid.name(column, row),
             style,
             "tile-cell",
@@ -1217,6 +1215,17 @@ export class SheetComposer implements ISheetComposer {
       }
     }
     return [group("tile-index", items)];
+  }
+
+  private tileNameMm(job: SheetJob, grid: TileGrid, factor: number): number {
+    const { textMm } = job.type;
+    const { above, below, margin } = this.bounds.textExtent(textStyle(textMm, { halo: true }));
+    const smallest = gridTiles(grid).map(([column, row]) => {
+      const cell = grid.cell(column, row);
+      const width = this.typeface.widthMm(grid.name(column, row), textMm) + 2 * margin;
+      return Math.min((cell.width * factor) / width, (cell.height * factor) / (above + below));
+    });
+    return textMm * smallest.reduce((least, fit) => Math.min(least, fit), 1);
   }
 
   private tilePage(

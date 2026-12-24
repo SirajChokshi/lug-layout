@@ -543,6 +543,25 @@ describe("tiled sheets", () => {
     expect(fifth.length).toBeLessThan(life.length);
   });
 
+  it("name every page on the cover's index clear of the others, however many pages there are", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const cover = composer.compose(SHEET, TILED, WHOLE_PLAN_SELECTION).pages[0];
+    const names = walk(cover?.items ?? []).flatMap(({ item, transform }) => {
+      if (item.kind !== "text" || item.role !== "tile-cell") return [];
+      const unhaloed = { ...item, style: { ...item.style, halo: false } };
+      const box = bounds.boxOf(unhaloed, transform);
+      return box === null ? [] : [{ text: item.text, box }];
+    });
+    const touching = names.flatMap((a, i) =>
+      names
+        .slice(i + 1)
+        .filter((b) => boxesOverlap(a.box, b.box))
+        .map((b) => `${a.text} and ${b.text}`),
+    );
+
+    expect({ many: names.length > 50, touching }).toEqual({ many: true, touching: [] });
+  });
+
   it("turn the paper to the orientation that needs fewer pages when left to choose", () => {
     const auto = tilePages({ ...TILED, orientation: "auto", denominator: 5 });
     const portrait = tilePages({ ...TILED, orientation: "portrait", denominator: 5 });
