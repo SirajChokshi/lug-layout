@@ -37288,7 +37288,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       const gesture = editor.snapshot().gesture;
       editor.cancelGesture();
       return {
-        members: editor.dump().laidTrack.length,
+        members: sessionOf(container).search.network.memberCount,
         trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
       };
     };
