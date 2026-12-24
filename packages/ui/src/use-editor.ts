@@ -71,6 +71,22 @@ export function useChromeSnapshot(
   return useKeptSnapshot(editor, sameChrome);
 }
 
+export function useRefusedClicks(editor: Pick<IEditor, "subscribe" | "refusedClicks">): number {
+  return useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => editor.refusedClicks,
+  );
+}
+
+export function usePlacedModels(
+  editor: Pick<IEditor, "subscribe" | "placedModels">,
+): ReadonlyMap<string, number> {
+  return useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => editor.placedModels,
+  );
+}
+
 export function useFrameStats(editor: IEditor): EditorStats | null {
   return useSyncExternalStore(
     (listener) => editor.subscribeFrameStats(listener),

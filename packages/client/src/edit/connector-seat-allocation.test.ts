@@ -241,7 +241,7 @@ async function placeAt(
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
   await queueSettled(editor);
-  expect(editor.snapshot().lastRefusal?.reason ?? null).toBeNull();
+  expect(editor.lastRefusal?.reason ?? null).toBeNull();
 }
 
 function unsettled(placement: PlacementHover | null | undefined): boolean {

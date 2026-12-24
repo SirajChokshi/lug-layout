@@ -653,7 +653,7 @@ import {
   type IOutcomes,
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
@@ -1134,8 +1134,6 @@ export interface EditorSnapshot
   readonly placementMode: PlacementMode;
   readonly placementModeOverride: boolean;
   readonly snap: RoadSnapView | null;
-  readonly refusedClicks: number;
-  readonly lastRefusal: RefusedClick | null;
   readonly bundleVersion: string | null;
   readonly catalogError: string | null;
   readonly frameRefusal: string | null;
@@ -1143,8 +1141,6 @@ export interface EditorSnapshot
   readonly unloadedParts: Reason | null;
   readonly unloaded: ReadonlyArray<UnloadedView>;
   readonly modelImport: ModelImportView | null;
-  readonly moduleUpdate: ModuleUpdateView | null;
-  readonly placedModels: ReadonlyMap<string, number>;
   readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
@@ -1362,6 +1358,10 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   clearRulers(): void;
   projectLabels(out: Float64Array): void;
   rollingDiagnostics(item: string): Promise<RollingDiagnosticsPanel | null>;
+  readonly moduleUpdate: ModuleUpdateView | null;
+  readonly placedModels: ReadonlyMap<string, number>;
+  readonly refusedClicks: number;
+  readonly lastRefusal: RefusedClick | null;
   replacePlacedCopies(item: string, eventTimeMs: number): void;
   dismissModuleUpdate(): void;
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void;
@@ -1515,8 +1515,6 @@ function replacementPose(copy: PlacedModel, fresh: Placeable, refId: number): Ta
     yPlates: handle.yPlates + yPlates,
   };
 }
-
-const NO_PLACED_PATCH: Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> = {};
 
 function wholeImport(id: string): boolean {
   return importedSha256(id) !== null && pieceOfRef(id) === null;
@@ -3343,7 +3341,9 @@ function editLabel(edit: EditSummary | null): string | null {
     case "fill":
       return `fill (${counted(edit.placements, "placement", "placements")})`;
     case "replace":
-      return `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
+      return edit.pieces > 0
+        ? `replace ${counted(edit.pieces, "piece", "pieces")}`
+        : `replace ${counted(edit.placements, "placed copy", "placed copies")}`;
     case "lay-track": {
       const laid = `lay ${counted(edit.pieces, "piece", "pieces")}`;
       return edit.lifted === 0 ? laid : `${laid} in place of ${edit.lifted}`;
@@ -3732,8 +3732,6 @@ export class Editor implements IEditor, IEditedWorld {
     placementMode: "assist",
     placementModeOverride: false,
     snap: null,
-    refusedClicks: 0,
-    lastRefusal: null,
     track: null,
     bundleVersion: null,
     world: null,
@@ -3755,8 +3753,6 @@ export class Editor implements IEditor, IEditedWorld {
     unloaded: [],
     coldStartMs: null,
     modelImport: null,
-    moduleUpdate: null,
-    placedModels: new Map(),
     importReports: new Map(),
     studChecks: 0,
     engine: { layout: { state: "loading" } },
@@ -4627,15 +4623,17 @@ export class Editor implements IEditor, IEditedWorld {
     return this.frames.subscribeStats(listener);
   }
 
-  private update(patch: Partial<EditorSnapshot>): void {
+  private update(patch: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
     if (
       !changesAny(before, patch) &&
+      (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
       ghostSettles(before, before, this.dropping) === before.ghostSettled
     ) {
       return;
     }
-    const merged = { ...before, ...patch, ...this.placedModelState(before, patch) };
+    this.countPlacedModels(before, patch, moduleUpdate);
+    const merged = { ...before, ...patch };
     const ghostSettled = ghostSettles(before, merged, this.dropping);
     const next = merged.ghostSettled === ghostSettled ? merged : { ...merged, ghostSettled };
     this.state =
@@ -5080,7 +5078,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (reportedByOwner) return;
     const moduleUpdate = this.moduleUpdateOffer(item);
-    if (moduleUpdate) this.update({ moduleUpdate });
+    if (moduleUpdate) this.update({}, moduleUpdate);
   }
 
   private showAlreadyImported(file: LibraryImport, item: string): void {
@@ -5233,35 +5231,54 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private placedModelState(
+  private countPlacedModels(
     before: EditorSnapshot,
     patch: Partial<EditorSnapshot>,
-  ): Pick<Partial<EditorSnapshot>, "placedModels" | "moduleUpdate"> {
-    if (patch.placements === undefined && patch.moduleUpdate === undefined) return NO_PLACED_PATCH;
+    moduleUpdate: ModuleUpdateView | null | undefined,
+  ): void {
+    if (patch.placements === undefined && moduleUpdate === undefined) return;
     if (
-      patch.moduleUpdate === undefined &&
+      moduleUpdate === undefined &&
       patch.catalog === undefined &&
       this.placed === this.countedPlaced &&
       this.placed.version === this.countedVersion
     ) {
-      return NO_PLACED_PATCH;
+      return;
     }
     this.countedPlaced = this.placed;
     this.countedVersion = this.placed.version;
     const catalog = patch.catalog ?? before.catalog;
-    const placedModels = placedModelCounts(this.placed.models(), before.placedModels);
-    const standing = patch.moduleUpdate === undefined ? before.moduleUpdate : patch.moduleUpdate;
+    this.shownPlacedModels = placedModelCounts(this.placed.models(), this.shownPlacedModels);
+    const standing = moduleUpdate === undefined ? this.shownModuleUpdate : moduleUpdate;
     const freshRef = standing === null ? null : this.catalog.itemRefId(standing.item);
     const fresh = freshRef === null ? null : (this.catalog.placeables()[freshRef] ?? null);
-    const moduleUpdate = moduleUpdateNow(
+    this.shownModuleUpdate = moduleUpdateNow(
       standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog, fresh),
-      placedModels,
+      this.shownPlacedModels,
     );
-    return {
-      ...(placedModels === before.placedModels ? {} : { placedModels }),
-      ...(moduleUpdate === before.moduleUpdate ? {} : { moduleUpdate }),
-    };
   }
+
+  get moduleUpdate(): ModuleUpdateView | null {
+    return this.shownModuleUpdate;
+  }
+
+  get placedModels(): ReadonlyMap<string, number> {
+    return this.shownPlacedModels;
+  }
+
+  get refusedClicks(): number {
+    return this.refusals;
+  }
+
+  get lastRefusal(): RefusedClick | null {
+    return this.lastRefused;
+  }
+
+  private refusals = 0;
+  private lastRefused: RefusedClick | null = null;
+
+  private shownModuleUpdate: ModuleUpdateView | null = null;
+  private shownPlacedModels: ReadonlyMap<string, number> = new Map();
 
   private countedPlaced: PlacedChunks | null = null;
   private countedVersion = -1;
@@ -5279,16 +5296,16 @@ export class Editor implements IEditor, IEditedWorld {
   dismissModuleUpdate(): void {
     const manual = this.replacingWaits.filter((wait) => wait.from === "manual");
     this.replacingWaits.splice(0, this.replacingWaits.length, ...manual);
-    const standing = this.state.moduleUpdate;
+    const standing = this.shownModuleUpdate;
     if (standing !== null && !standing.dismissed) {
-      this.update({ moduleUpdate: { ...standing, dismissed: true } });
+      this.update({}, { ...standing, dismissed: true });
     }
   }
 
   replacePlacedCopies(item: string, eventTimeMs: number): void {
     const fresh = this.importedPlaceable(item);
     if (fresh === null || fresh.credit === null) return;
-    const standing = this.state.moduleUpdate;
+    const standing = this.shownModuleUpdate;
     const earlier =
       standing?.item === item ? standing.earlier : (this.moduleUpdatedBy(fresh)?.earlier ?? []);
     const copies = this.olderCopies(earlier);
@@ -5296,7 +5313,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.replacingWaits.push({
         from: "offer",
         retry: () => {
-          const now = this.state.moduleUpdate;
+          const now = this.shownModuleUpdate;
           if (now?.item !== item || now.dismissed) return;
           this.replacePlacedCopies(item, eventTimeMs);
         },
@@ -5307,14 +5324,18 @@ export class Editor implements IEditor, IEditedWorld {
     if (done === null) return;
     const name = standing?.item === item ? standing.earlierName : fresh.credit.name;
     const replaced = { name, ...done };
-    const after = this.state.moduleUpdate;
-    if (after?.item === item) this.update({ moduleUpdate: { ...after, replaced } });
+    const after = this.shownModuleUpdate;
+    if (after?.item === item) this.update({}, { ...after, replaced });
     const current = this.state.modelImport;
     if (current?.item !== item) return;
     this.update({ modelImport: { ...current, replaced } });
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
+    if (from.startsWith(TRACK_PIECE_PREFIX)) {
+      this.replaceTrack(from, to, eventTimeMs);
+      return;
+    }
     const fresh = this.importedPlaceable(to);
     if (fresh === null || from === to || importedSha256(from) === null) return;
     const copies = this.placed
@@ -5329,6 +5350,25 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.replaceCopies(copies, fresh, eventTimeMs);
+  }
+
+  private replaceTrack(from: string, to: string, eventTimeMs: number): void {
+    if (this.state.readOnly || this.gesture || this.tracks.piering()) return;
+    const replaced = this.tracks.replacePieces(from, to);
+    if (replaced === null) return;
+    const extra = keptSkips(replaced.kept);
+    if (replaced.change.lay.length > 0) {
+      this.show(
+        this.history.commit("replace", [], replaced.change),
+        eventTimeMs,
+        undefined,
+        undefined,
+        extra,
+      );
+    } else if (replaced.kept.length > 0) {
+      this.outcomes.report(REPLACE, settleOutcome(extra.changes, extra.reasons, "refused"));
+    }
+    this.update(this.tracks.view());
   }
 
   private importedPlaceable(item: string): Placeable | null {
@@ -5591,13 +5631,15 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const credits = this.state.credits;
     const moduleUpdate = modelImport ? this.moduleUpdateOffer(item.id) : null;
-    this.update({
-      catalog: [...this.state.catalog, item],
-      ...(modelImport ? { modelImport } : {}),
-      ...(moduleUpdate ? { moduleUpdate } : {}),
-      studChecks: this.studChecks.size,
-      ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
-    });
+    this.update(
+      {
+        catalog: [...this.state.catalog, item],
+        ...(modelImport ? { modelImport } : {}),
+        studChecks: this.studChecks.size,
+        ...(credits ? { credits: { ...credits, models: [...credits.models, credit] } } : {}),
+      },
+      moduleUpdate ?? undefined,
+    );
   }
 
   private studsChecked(pending: Placeable, checked: CheckedStuds): void {
@@ -11311,11 +11353,16 @@ export class Editor implements IEditor, IEditedWorld {
     selectionRefusal: string | null,
     action: OutcomeAction,
   ): void {
-    this.update({
-      refusedClicks: this.state.refusedClicks + 1,
-      lastRefusal: refusal,
-      selectionRefusal,
-    });
+    this.refusals++;
+    this.lastRefused = refusal;
+    const before = this.state;
+    this.update({ selectionRefusal });
+    const unsettled = this.state.ghostSettled;
+    if (unsettled) {
+      this.state = { ...this.state, ghostSettled: false };
+      this.showGhostVerdict();
+    }
+    if (unsettled || this.state === before) for (const listener of this.listeners) listener();
     reportRefused(this.outcomes, action, refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
   }
 
@@ -12026,7 +12073,14 @@ export class Editor implements IEditor, IEditedWorld {
     const layer = this.memberLayer(member);
     if (layer === null) return null;
     const record = this.layers.table().layer(layer);
-    return record?.locked ? `Layer "${record.name}" is locked` : null;
+    return record?.locked
+      ? reasonText({
+          code: REASON.layerLocked,
+          subjects: [],
+          detail: `Layer "${record.name}" is locked`,
+          remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+        })
+      : null;
   }
 
   private selectionRefusal(member: SelectionMember): string | null {
@@ -18080,15 +18134,17 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.trackWorld.setRoads([]);
     this.forgetLayout();
-    this.update({
-      placements: world.size,
-      moduleUpdate: null,
-      history: this.historyView(),
-      ...this.tracks.view(),
-      studs: this.placed.studTotals(),
-      catalogError: null,
-      lastFill: null,
-    });
+    this.update(
+      {
+        placements: world.size,
+        history: this.historyView(),
+        ...this.tracks.view(),
+        studs: this.placed.studTotals(),
+        catalogError: null,
+        lastFill: null,
+      },
+      null,
+    );
     this.repaintTrackPreview();
   }
 

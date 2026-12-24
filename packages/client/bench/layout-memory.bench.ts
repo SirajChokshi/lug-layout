@@ -552,9 +552,7 @@ class LayoutBuilder {
     editor.click(0, 0, 0);
     this.times.push(performance.now() - started);
     if (editor.snapshot().placements !== before + 1) {
-      throw new Error(
-        `${item} at ${x}, ${z} was refused: ${editor.snapshot().lastRefusal?.reason}`,
-      );
+      throw new Error(`${item} at ${x}, ${z} was refused: ${editor.lastRefusal?.reason}`);
     }
   }
 
@@ -572,7 +570,7 @@ class LayoutBuilder {
     editor.dragEnd(0, 0, 0);
     if ((editor.snapshot().track?.pieces ?? 0) <= before) {
       throw new Error(
-        `track from ${fromX} to ${toX} at ${z} laid nothing: ${editor.snapshot().lastRefusal?.reason}`,
+        `track from ${fromX} to ${toX} at ${z} laid nothing: ${editor.lastRefusal?.reason}`,
       );
     }
   }

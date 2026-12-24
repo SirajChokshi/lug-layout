@@ -13,6 +13,7 @@ import {
   type LayerTable,
   type TrackArrangement,
   type TrackChange,
+  type TrackPieceAt,
 } from "@brr/domain";
 import {
   PLATE_LDU,
@@ -57,8 +58,9 @@ import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
-import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
-import { REASON } from "../outcomes/outcome-codes.ts";
+import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
+import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -225,6 +227,18 @@ interface TrackEditSample {
   readonly z: number;
 }
 
+export interface KeptTrackPiece {
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly reason: string;
+}
+
+export interface TrackReplacement {
+  readonly change: TrackChange;
+  readonly kept: ReadonlyArray<KeptTrackPiece>;
+}
+
 export interface TrackClickRefusal {
   readonly item: string;
   readonly x: number;
@@ -341,6 +355,7 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
+  replacePieces(from: string, to: string): TrackReplacement | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
   edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
@@ -1601,6 +1616,33 @@ export class TrackEditSession implements ITrackEditSession {
     };
   }
 
+  replacePieces(from: string, to: string): TrackReplacement | null {
+    const track = this.trackWorld.drawing();
+    if (!track || worldReadOnly(this.worldSession.view())) return null;
+    const laid = this.trackPieceIndex(track, from);
+    const fresh = this.trackPieceIndex(track, to);
+    if (laid === null || fresh === null || laid === fresh) return null;
+    this.trackWorld.ensureObstacles();
+    const label = track.pieceSet.label(fresh);
+    const lift: TrackPieceAt[] = [];
+    const lay: TrackPieceAt[] = [];
+    const kept: KeptTrackPiece[] = [];
+    for (const swap of track.swaps(laid, fresh, (p) => this.lockedOn(p) ?? this.trainBlock(p))) {
+      if (swap.kind === "swap") {
+        lift.push(swap.before);
+        lay.push(swap.after);
+        continue;
+      }
+      const { label: was, xLdu, zLdu } = track.laidPieceView(swap.before.index);
+      const reason =
+        swap.kind === "unmatched"
+          ? `${label} has no pose whose ends land exactly on this piece's ends`
+          : reasonText(swap.block);
+      kept.push({ label: was, x: xLdu, z: zLdu, reason });
+    }
+    return { change: { lift, lay }, kept };
+  }
+
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
@@ -1625,13 +1667,21 @@ export class TrackEditSession implements ITrackEditSession {
     const id = track.pieceLayer(piece);
     const layer = this.layers.table().layer(id);
     if (!layer?.locked) return null;
-    return { code: REASON.trackLocked, subjects: [layerSubject(id, layer.name)] };
+    return {
+      code: REASON.trackLocked,
+      subjects: [layerSubject(id, layer.name)],
+      remedies: [{ code: REMEDY.unlockLayer, subjects: [] }],
+    };
   }
 
   private trainBlock(piece: number): TrackBlock | null {
     const train = this.trainOn(piece);
     if (train === null) return null;
-    return { code: TRACK_REASON.trainOnPiece, subjects: [trainSubject(train)] };
+    return {
+      code: TRACK_REASON.trainOnPiece,
+      subjects: [trainSubject(train)],
+      remedies: [{ code: TRACK_REMEDY.moveTrainOff, subjects: [] }],
+    };
   }
 
   finishLay(lay: TrackLayRequest, change: TrackChange): void {

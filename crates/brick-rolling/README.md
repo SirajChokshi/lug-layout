@@ -25,3 +25,6 @@ Every quantity is a `Real`, a closed interval of doubles rounded outward, which 
 Boxes that only touch are clear, as they are for placement.
 
 Positions are found by bracketing: a guide a chord ahead is located with doubles, then certified by an interval whose ends straddle the root with certain signs. A run is swept only while the vehicle's axles span less than four thirds of the run's smallest radius (`Sweep::steerable`). Along a centreline whose curvature is at most 1/R, a chord shorter than √2·R turns the tangent by less than a right angle, so the distance to a point ahead grows along the run: each bracket holds the only root, and every guide moves forward with the rearmost axle. Enclosures over a stretch of the run come from those monotone brackets, and the run is split until each obstacle is proved clear or in conflict.
+
+## Running trains
+`motion::Railway` runs the trains: it accelerates, brakes, reverses and derails them along the track, and `gear::Poser` poses each vehicle's running gear. Each tick, `play_clearance::PlayClearance` sweeps the train's parts through the distance it travels, so a thin part between two ticks still stops it, and bisects to the last clear pose before it stops.
