@@ -126,6 +126,8 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
+  carryGroup(subject: MovedGroup | null): void;
+  groupBridges(subject: MovedGroup, group: Group): ReadonlyArray<HoverBridgeCount>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
@@ -320,6 +322,10 @@ export class PlacementQuery<Group> {
     );
   }
 
+  bridgesSettled(): void {
+    this.cell.forget();
+  }
+
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
     const window = this.window;
     searchWindow(input, window);
@@ -376,9 +382,14 @@ export class PlacementQuery<Group> {
   private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
     if (subject.kind !== "group") return during();
     const { withheld, movingPieces } = subject;
-    return this.host.withoutLaid(movingPieces, () =>
-      withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
-    );
+    this.host.carryGroup(subject);
+    try {
+      return this.host.withoutLaid(movingPieces, () =>
+        withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
+      );
+    } finally {
+      this.host.carryGroup(null);
+    }
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
@@ -679,7 +690,8 @@ export class PlacementQuery<Group> {
       hit: null,
       mates,
       joints,
-      bridges: NO_BRIDGES,
+      bridges:
+        verdict.refusal === null ? this.host.groupBridges(subject, verdict.group) : NO_BRIDGES,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
       lifts: verdict.lifts,
