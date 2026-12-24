@@ -3,7 +3,8 @@ import { NO_STUD, NO_TOP, type RoadSurface } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { TOP_SURFACE_STEPS_PER_LDU, type PartTopSurface, type Vec3 } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { roadCells, type SurfaceGrid } from "./road-surface.ts";
+import { roadSurfaceOf, type SurfaceGrid } from "./kernel-roads.ts";
+import { testRoads } from "./layout-module.test-support.ts";
 
 const PLATE = 8;
 const TILE = 8;
@@ -88,7 +89,8 @@ function read(
 ) {
   const matrices = new Float64Array(instances.length * 12);
   instances.forEach(({ transform }, i) => matrices.set(transform, i * 12));
-  return roadCells(
+  return roadSurfaceOf(
+    testRoads,
     {
       count: instances.length,
       partIndex: Uint16Array.from(instances.map(({ part: index }) => index)),
@@ -97,7 +99,23 @@ function read(
     boxesOf(parts, instances),
     grid,
     parts,
-  );
+  ).road;
+}
+
+function skippedOf(parts: ReadonlyArray<PartShapeAsset>, instances: ReadonlyArray<Instance>) {
+  const matrices = new Float64Array(instances.length * 12);
+  instances.forEach(({ transform }, i) => matrices.set(transform, i * 12));
+  return roadSurfaceOf(
+    testRoads,
+    {
+      count: instances.length,
+      partIndex: Uint16Array.from(instances.map(({ part: index }) => index)),
+      matrices,
+    },
+    boxesOf(parts, instances),
+    { cellX0: -1, cellZ0: -1, width: 2, depth: 2 },
+    parts,
+  ).skippedRoadParts;
 }
 
 function onePart(shape: PartShapeAsset) {
@@ -131,7 +149,7 @@ function rowsOf(surface: RoadSurface | null): ReadonlyArray<string> {
   return rows;
 }
 
-describe("roadCells", () => {
+describe("roadSurfaceOf", () => {
   it.each(["ground", "road"] as const)(
     "makes a part's flat studless cells road and its studded cells not, whatever role it names (%s)",
     (role) => {
@@ -140,7 +158,7 @@ describe("roadCells", () => {
         { min: [-30, 0, -10], max: [30, PLATE, 10], cells: ["fff"], studs: [[20, PLATE, 0]] },
         role,
       );
-      const { road } = onePart(plate);
+      const road = onePart(plate);
       expect(rowsOf(road)).toEqual(["RR."]);
       expect([...(road?.studSixteenths ?? [])]).toEqual([
         NO_STUD,
@@ -162,10 +180,10 @@ describe("roadCells", () => {
       max: [30, PLATE, 10],
       cells: ["fpf"],
     });
-    const { road } = onePart(pocketed);
+    const road = onePart(pocketed);
     expect(rowsOf(road)).toEqual(["RRR"]);
     expect(road?.studSixteenths[1]).toBe((PLATE - 4) * SIXTEENTHS_PER_LDU);
-    expect(rowsOf(onePart(empty).road)).toEqual(["R.R"]);
+    expect(rowsOf(onePart(empty))).toEqual(["R.R"]);
   });
 
   it("blocks both cells a stud stands between, so a jumper presents no road", () => {
@@ -175,12 +193,10 @@ describe("roadCells", () => {
       cells: ["ff"],
       studs: [[0, PLATE, 0]],
     });
-    const { road, flatTopSixteenths } = onePart(jumper);
-    expect(road).toBeNull();
-    expect(flatTopSixteenths).toBe(PLATE * SIXTEENTHS_PER_LDU);
+    expect(onePart(jumper)).toBeNull();
   });
 
-  it("gives a studded plate with rounded corners no road but a flat top across its plan, and a slope neither", () => {
+  it("gives a studded plate with rounded corners and a slope no road", () => {
     const studs: Vec3[] = [];
     for (const x of [-20, 0, 20]) for (const z of [-20, 0, 20]) studs.push([x, PLATE, z]);
     const rounded = part("rounded", {
@@ -195,8 +211,8 @@ describe("roadCells", () => {
       cells: ["f", ".", "."],
       studs: [[0, 24, -20]],
     });
-    expect(onePart(rounded)).toEqual({ road: null, flatTopSixteenths: PLATE * SIXTEENTHS_PER_LDU });
-    expect(onePart(slope)).toEqual({ road: null, flatTopSixteenths: null });
+    expect(onePart(rounded)).toBeNull();
+    expect(onePart(slope)).toBeNull();
   });
 
   it("reads each instance of a model through its own quarter turn, and a tile on a plate owns the cells it covers at its own top", () => {
@@ -214,7 +230,7 @@ describe("roadCells", () => {
         ],
       }),
     ];
-    const { road } = read(
+    const road = read(
       parts,
       [
         { part: 1, transform: turned(0, [0, 0, 0]) },
@@ -231,40 +247,58 @@ describe("roadCells", () => {
     ]);
   });
 
-  it("presents no road for an instance turned off the quarter turns or mirrored", () => {
+  it("presents no road for an instance turned off the lattice's quarter turns, and presents it for the same tile on the lattice", () => {
     const tile = part("tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
     const eighth = Math.SQRT1_2;
     const offLattice = [eighth, 0, eighth, 0, 0, 1, 0, 0, -eighth, 0, eighth, 0];
-    const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
     const grid = { cellX0: -1, cellZ0: -1, width: 2, depth: 2 };
-    expect(read([tile], [{ part: 0, transform: offLattice }], grid).road).toBeNull();
-    expect(
-      read([tile], [{ part: 0, transform: mirrored }], gridOf([-10, 0, -10], [10, TILE, 10])).road,
-    ).toBeNull();
+    expect(read([tile], [{ part: 0, transform: offLattice }], grid)).toBeNull();
     expect(
       read(
         [tile],
         [{ part: 0, transform: turned(0, [0, 0, 0]) }],
         gridOf([-10, 0, -10], [10, TILE, 10]),
-      ).road,
+      ),
     ).not.toBeNull();
+  });
+
+  it("presents no road for an instance mirrored in x or z, and presents it for the same tile unmirrored", () => {
+    const corner = part("corner tile 2 x 2", {
+      min: [-20, 0, -20],
+      max: [20, TILE, 20],
+      cells: ["f.", "ff"],
+    });
+    const grid = { cellX0: -1, cellZ0: -1, width: 2, depth: 2 };
+    const plain = read([corner], [{ part: 0, transform: turned(0, [0, 0, 0]) }], grid);
+    const inX = read(
+      [corner],
+      [{ part: 0, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }],
+      grid,
+    );
+    const inZ = read(
+      [corner],
+      [{ part: 0, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0] }],
+      grid,
+    );
+    expect(rowsOf(plain)).toEqual(["R.", "RR"]);
+    expect([inX, inZ]).toEqual([null, null]);
   });
 
   it("presents no road for a tile half a stud off the grid, whose flat cells sit on no cell of it", () => {
     const tile = part("tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
     const grid = { cellX0: -1, cellZ0: -0.5, width: 2, depth: 1 };
-    const { road } = read([tile], [{ part: 0, transform: turned(0, [0, 0, 0]) }], grid);
+    const road = read([tile], [{ part: 0, transform: turned(0, [0, 0, 0]) }], grid);
     expect(road).toBeNull();
   });
 
   it("presents no road for a part without a top surface record", () => {
     const unread = part("unread", { min: [-10, 0, -10], max: [10, TILE, 10], cells: null });
-    expect(onePart(unread)).toEqual({ road: null, flatTopSixteenths: null });
+    expect(onePart(unread)).toBeNull();
   });
 
   it("gives a cell no part covers no top, so it holds no surface", () => {
     const tile = part("tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
-    const { road } = read([tile], [{ part: 0, transform: turned(0, [0, 0, 0]) }], {
+    const road = read([tile], [{ part: 0, transform: turned(0, [0, 0, 0]) }], {
       cellX0: -0.5,
       cellZ0: -0.5,
       width: 2,
@@ -281,7 +315,7 @@ describe("roadCells", () => {
       max: [10, 5 * TILE + 0.37, 10],
       cells: null,
     });
-    const { road } = read(
+    const road = read(
       [tile, figure],
       [
         { part: 0, transform: turned(0, [0, 0, 0]) },
@@ -299,8 +333,8 @@ describe("roadCells", () => {
     const tile = part("tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
     const grid = gridOf([-10, 0, -10], [10, TILE, 10]);
     const at = (y: number) => read([tile], [{ part: 0, transform: turned(0, [0, y, 0]) }], grid);
-    expect([...(at(0.25).road?.topSixteenths ?? [])]).toEqual([(TILE + 0.25) * SIXTEENTHS_PER_LDU]);
-    expect(at(0.1)).toEqual({ road: null, flatTopSixteenths: null });
+    expect([...(at(0.25)?.topSixteenths ?? [])]).toEqual([(TILE + 0.25) * SIXTEENTHS_PER_LDU]);
+    expect(at(0.1)).toBeNull();
   });
 
   it("leaves a cell unread when a part over a flat tile reaches a height that doesn't identify, rather than round it to the tile's top", () => {
@@ -318,12 +352,12 @@ describe("roadCells", () => {
         parts.map((_, index) => ({ part: index, transform: flush })),
         grid,
       );
-    expect(rowsOf(stacked([tile]).road)).toEqual(["R"]);
-    expect(stacked([tile, sliver])).toEqual({ road: null, flatTopSixteenths: null });
+    expect(rowsOf(stacked([tile]))).toEqual(["R"]);
+    expect(stacked([tile, sliver])).toBeNull();
   });
 });
 
-describe("roadCells at equal tops", () => {
+describe("roadSurfaceOf at equal tops", () => {
   const cornerTile = part("corner tile 2 x 2", {
     min: [-20, 0, -20],
     max: [20, TILE, 20],
@@ -344,7 +378,7 @@ describe("roadCells at equal tops", () => {
         { part: 1, transform: turned(0, [10, 0, -10]) },
       ],
     );
-    expect(rowsOf(first?.road ?? null)).toEqual(["RR", "RR"]);
+    expect(rowsOf(first ?? null)).toEqual(["RR", "RR"]);
     expect(reversed).toEqual(first);
   });
 
@@ -364,8 +398,8 @@ describe("roadCells at equal tops", () => {
     const line = { cellX0: -1.5, cellZ0: -0.5, width: 3, depth: 1 };
     const first = read(parts, instances, line);
     const reversed = read(parts, instances.toReversed(), line);
-    expect(rowsOf(first.road)).toEqual(["RRR"]);
-    expect(first.road?.studSixteenths[1]).toBe(NO_STUD);
+    expect(rowsOf(first)).toEqual(["RRR"]);
+    expect(first?.studSixteenths[1]).toBe(NO_STUD);
     expect(reversed).toEqual(first);
   });
 
@@ -383,7 +417,7 @@ describe("roadCells at equal tops", () => {
     ];
     const line = { cellX0: -1.5, cellZ0: -0.5, width: 3, depth: 1 };
     const first = read([pocketed, grille], instances, line);
-    expect(rowsOf(first.road)).toEqual(["R.R"]);
+    expect(rowsOf(first)).toEqual(["R.R"]);
     expect(read([pocketed, grille], instances.toReversed(), line)).toEqual(first);
   });
 
@@ -395,7 +429,7 @@ describe("roadCells at equal tops", () => {
       studs: [[0, 0, 0]],
     });
     const sunk = part("sunk tile", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
-    const { road } = read(
+    const road = read(
       [pocketed, sunk],
       [
         { part: 0, transform: turned(0, [0, 0, 0]) },
@@ -407,7 +441,7 @@ describe("roadCells at equal tops", () => {
   });
 });
 
-describe("roadCells beside studs", () => {
+describe("roadSurfaceOf beside studs", () => {
   const tile = part("tile 1 x 1", { min: [-10, 0, -10], max: [10, TILE, 10], cells: ["f"] });
   const studded = part("plate 1 x 1", {
     min: [-10, 0, -10],
@@ -427,12 +461,12 @@ describe("roadCells beside studs", () => {
 
   it("keeps a tile's road beside a studded plate a stud away, however far within the identification residual the plate's position sits", () => {
     for (const plateX of [20, 19.9996, 20.0004, 19.9999]) {
-      expect(rowsOf(beside(plateX).road), `${plateX}`).toEqual(["R."]);
+      expect(rowsOf(beside(plateX)), `${plateX}`).toEqual(["R."]);
     }
   });
 
   it("blocks the cells at its own height around a stud whose position doesn't identify to a sixteenth, rather than guess", () => {
-    expect(beside(19.99).road).toBeNull();
+    expect(beside(19.99)).toBeNull();
   });
 
   it("leaves road at another height alone around a stud turned off the lattice", () => {
@@ -452,8 +486,42 @@ describe("roadCells beside studs", () => {
         ],
         { cellX0: -0.5, cellZ0: -0.5, width: 2, depth: 1 },
       );
-    expect(rowsOf(at(3 * PLATE).road)).toEqual(["R."]);
-    expect(rowsOf(at(-2 * PLATE).road)).toEqual(["R."]);
-    expect(at(TILE - PLATE).road).toBeNull();
+    expect(rowsOf(at(3 * PLATE))).toEqual(["R."]);
+    expect(rowsOf(at(-2 * PLATE))).toEqual(["R."]);
+    expect(at(TILE - PLATE)).toBeNull();
+  });
+});
+
+describe("roadSurfaceOf skipping parts set off the studs' angles", () => {
+  const eighth = Math.SQRT1_2;
+  const TILTED = [eighth, 0, eighth, 0, 0, 1, 0, 0, -eighth, 0, eighth, 0];
+  const SIDEWAYS = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
+  const TIPPED = [1, 0, 0, 0, 0, eighth, -eighth, 0, 0, eighth, eighth, 0];
+  const tile = part("tile 2 x 2", { min: [-20, 0, -20], max: [20, TILE, 20], cells: ["ff", "ff"] });
+  const studded = part("plate 2 x 2", {
+    min: [-20, 0, -20],
+    max: [20, PLATE, 20],
+    cells: ["ff", "ff"],
+    studs: [
+      [-10, PLATE, -10],
+      [10, PLATE, -10],
+      [-10, PLATE, 10],
+      [10, PLATE, 10],
+    ],
+  });
+  it("counts a skipped part only when that part read upright on its own gives road cells", () => {
+    expect({
+      tiltedTile: skippedOf([tile], [{ part: 0, transform: TILTED }]),
+      tiltedStuddedPlate: skippedOf([studded], [{ part: 0, transform: TILTED }]),
+      sidewaysStuddedPlate: skippedOf([studded], [{ part: 0, transform: SIDEWAYS }]),
+      sidewaysTile: skippedOf([tile], [{ part: 0, transform: SIDEWAYS }]),
+      tippedTile: skippedOf([tile], [{ part: 0, transform: TIPPED }]),
+    }).toEqual({
+      tiltedTile: 1,
+      tiltedStuddedPlate: 0,
+      sidewaysStuddedPlate: 0,
+      sidewaysTile: 0,
+      tippedTile: 0,
+    });
   });
 });
