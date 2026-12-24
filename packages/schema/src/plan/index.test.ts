@@ -86,10 +86,12 @@ function byValue(records: ReadonlyArray<PlacementRecordV1>): PlacementRecordV1[]
   return sorted;
 }
 
-function planFiles(): Map<string, string> {
+function planFiles(
+  header: { event?: EventRecordV2; sheets?: ReadonlyArray<SheetSetRecordV2> } = {},
+): Map<string, string> {
   const shards = worldShardsV1(placements, track);
   const manifest = planManifest(
-    { bundleVersion: "1fd935a2278f8b65", plan, disclaimer: "disclaimer" },
+    { bundleVersion: "1fd935a2278f8b65", plan, disclaimer: "disclaimer", ...header },
     shards.map(shardEntry),
   );
   return new Map(
@@ -123,26 +125,6 @@ const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
   },
 ];
 
-function showPlanFiles(): Map<string, string> {
-  const shards = worldShardsV1(placements, track);
-  const manifest = planManifest(
-    {
-      bundleVersion: "1fd935a2278f8b65",
-      plan,
-      disclaimer: "disclaimer",
-      event: EVENT,
-      sheets: SHEETS,
-    },
-    shards.map(shardEntry),
-  );
-  return new Map(
-    planArchiveFiles({ manifest, shards, credits: "credits", outputs: OUTPUTS }).map((file) => [
-      file.name,
-      file.text,
-    ]),
-  );
-}
-
 function withManifest(files: Map<string, string>, patch: Record<string, unknown>) {
   const manifest: unknown = JSON.parse(files.get(MANIFEST_FILE) ?? "{}");
   return new Map([...files, [MANIFEST_FILE, canonicalJson({ ...Object(manifest), ...patch })]]);
@@ -161,7 +143,7 @@ describe("plan archive files", () => {
   });
 
   it("carry the event and the print sheets at plan schema 4, and read a schema 3 file as schema 4 with neither", () => {
-    const show = readPlanFiles(showPlanFiles());
+    const show = readPlanFiles(planFiles({ event: EVENT, sheets: SHEETS }));
     const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 3 }));
 
     expect({

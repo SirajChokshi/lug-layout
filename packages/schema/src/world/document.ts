@@ -33,13 +33,7 @@ export const UNSTATED_OBSTACLE_KIND: ObstacleKind = "pillar";
 export const AISLE_SIDES = ["public", "crew"] as const;
 export type AisleSide = (typeof AISLE_SIDES)[number];
 
-const MONTHS_IN_YEAR = 12;
-const FEBRUARY = 2;
-const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
-const LEAP_EVERY = 4;
-const LEAP_SKIP_EVERY = 100;
-const LEAP_RESTORE_EVERY = 400;
-const ISO_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 function idUpTo(max: number, what: string) {
   const message = `must be ${what} id 0-${max}`;
@@ -84,20 +78,9 @@ const OpacityPercent = v.config(
   { abortPipeEarly: true },
 );
 
-function isLeapYear(year: number): boolean {
-  return (
-    (year % LEAP_EVERY === 0 && year % LEAP_SKIP_EVERY !== 0) || year % LEAP_RESTORE_EVERY === 0
-  );
-}
-
 function isCalendarDate(text: string): boolean {
-  const groups = ISO_DATE.exec(text)?.groups;
-  const year = Number(groups?.["year"]);
-  const month = Number(groups?.["month"]);
-  const day = Number(groups?.["day"]);
-  if (month < 1 || month > MONTHS_IN_YEAR) return false;
-  const days = (DAYS_IN_MONTH[month - 1] ?? 0) + (month === FEBRUARY && isLeapYear(year) ? 1 : 0);
-  return day >= 1 && day <= days;
+  const midnight = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(midnight.getTime()) && midnight.toISOString().startsWith(text);
 }
 
 const IsoDate = v.config(
@@ -130,7 +113,7 @@ export const LayerRecordV2 = v.strictObject(
   {
     id: LayerId,
     name: Label,
-    kind: v.picklist(LAYER_KINDS, `must be ${LAYER_KINDS.map((kind) => `"${kind}"`).join(", ")}`),
+    kind: v.picklist(LAYER_KINDS, `must be ${quoted(LAYER_KINDS)}`),
     visible: v.boolean(),
     locked: v.boolean(),
     opacity: OpacityPercent,
@@ -291,7 +274,7 @@ function uniqueNumbers(tables: ReadonlyArray<PlanTableV2>): boolean {
   return new Set(tables.map((table) => table.number)).size === tables.length;
 }
 
-function quoted(values: ReadonlyArray<string>): string {
+export function quoted(values: ReadonlyArray<string>): string {
   return values.map((value) => `"${value}"`).join(", ");
 }
 

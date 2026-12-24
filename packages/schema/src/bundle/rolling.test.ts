@@ -63,14 +63,8 @@ describe("RollingDiagnosticsFile", () => {
     const decoded = decode(
       RollingDiagnosticsFile,
       diagnostics([
-        { reason: "unoriented", raw: raw(42.426407, 52.426407) },
-        {
-          reason: "centre",
-          axis: 2,
-          radii: [336, null],
-          from: -96,
-          raw: raw(-6, -5.003, [21, 19.97]),
-        },
+        UNORIENTED,
+        CENTRE,
         {
           reason: "radius",
           axis: 2,
@@ -78,24 +72,9 @@ describe("RollingDiagnosticsFile", () => {
           radii: [336, null],
           raw: raw(-6, 0, [21, 19.97]),
         },
-        {
-          reason: "width",
-          axis: 2,
-          at: [0, 0],
-          radii: [160, 160],
-          from: -96,
-          raw: raw(-6, 10.003),
-        },
+        WIDTH,
         { reason: "partial", axis: 1, radii: [160, 160], raw: raw(0, 8, [10, 10]) },
-        {
-          reason: "arcs",
-          axis: 1,
-          at: [0, 0],
-          radii: [320, 320],
-          from: -248,
-          to: -40,
-          raw: raw(-15.5, -2.5, [20, 20]),
-        },
+        ARCS,
       ]),
     );
     if (!decoded.ok) throw new Error(JSON.stringify(decoded.issues));

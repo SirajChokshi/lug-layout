@@ -15,7 +15,7 @@ import {
   strictMessage,
   superChunkOf,
 } from "./fields.ts";
-import { ContributorId, Label, LayerId, LongText, Rgb } from "./document.ts";
+import { ContributorId, Label, LayerId, LongText, Rgb, quoted } from "./document.ts";
 import { PlacementRecordV1 } from "./v1.ts";
 
 export const ZONE_VERTEX_MIN = 3;
@@ -153,10 +153,7 @@ export type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
 export const NoteRecordV2 = v.variant(
   "kind",
   [ZoneNoteV2, TextNoteV2, RulerNoteV2, LegendNoteV2],
-  (issue) =>
-    issue.received === "undefined"
-      ? "is missing"
-      : `must be ${NOTE_KINDS.map((kind) => `"${kind}"`).join(", ")}`,
+  (issue) => (issue.received === "undefined" ? "is missing" : `must be ${quoted(NOTE_KINDS)}`),
 );
 export type NoteRecordV2 = v.InferOutput<typeof NoteRecordV2>;
 

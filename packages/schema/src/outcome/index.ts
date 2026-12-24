@@ -9,7 +9,6 @@ export type CodeText = `${string}:${string}`;
 
 export const PLACEMENT_SUBJECT = "core:placement";
 export const PART_SUBJECT = "core:part";
-export const SECTION_SUBJECT = "core:section";
 
 export const CORE_REASON = {
   collides: "core:collides",

@@ -274,18 +274,12 @@ describe("world schema", () => {
     ]);
   });
 
-  it("reports a fractional heading once", () => {
-    const decoded = decode(WorldShardV1, withTrack({ heading: 16.5 }));
-    expect(decoded.ok ? [] : decoded.issues).toEqual([
-      { path: "$.track.0.heading", message: "must be an integer" },
-    ]);
-  });
-
-  it("reports a fractional coordinate once, as not an integer", () => {
-    const decoded = decode(WorldShardV1, withPlacement({ x: 620.5 }));
-    expect(decoded.ok ? [] : decoded.issues).toEqual([
-      { path: "$.placements.0.x", message: "must be an integer" },
-    ]);
+  it.each([
+    ["heading", withTrack({ heading: 16.5 }), "$.track.0.heading"],
+    ["coordinate", withPlacement({ x: 620.5 }), "$.placements.0.x"],
+  ])("reports a fractional %s once, as not an integer", (_name, value, path) => {
+    const decoded = decode(WorldShardV1, value);
+    expect(decoded.ok ? [] : decoded.issues).toEqual([{ path, message: "must be an integer" }]);
   });
 
   it("serializes with sorted keys whatever the insertion order", () => {
