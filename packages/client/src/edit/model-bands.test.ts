@@ -20,7 +20,7 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
@@ -134,6 +134,7 @@ async function modelPair(name: string): Promise<ModelPair> {
   const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
   const placeable = (studCover: typeof model.studCover | null): Placeable =>
     modelPlaceable(
+      testRoads,
       `${entry.origin}:${name}`,
       name,
       name,
@@ -160,6 +161,7 @@ async function baseplate(): Promise<Placeable> {
   if (!shape) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return partPlaceable(
+    testRoads,
     shape,
     0,
     shape.producedColors?.colors[0]?.ldraw ?? 0,

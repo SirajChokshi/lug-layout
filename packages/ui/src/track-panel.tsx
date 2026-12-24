@@ -12,7 +12,6 @@ import {
   reasonText,
   studsText,
   noFitText,
-  type CrossingView,
   type IEditor,
   type LoopClosureView,
   type TrackBlock,
@@ -28,6 +27,7 @@ import {
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { useId } from "react";
+import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -190,20 +190,6 @@ function lowBridgesText(track: TrackView): string {
   return `${integer.format(track.lowClearance)} too low for the tallest train${lastLaid}`;
 }
 
-function crossingText(crossing: CrossingView, index: number): string {
-  const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
-  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
-  if (crossing.ramps.length === 0) {
-    return crossing.placed > 0
-      ? `${where}.${placed}`
-      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
-  }
-  const ramps = crossing.ramps
-    .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
-    .join(", ");
-  return `${where}.${placed} Suggested ramps: ${ramps}.`;
-}
-
 function commitText(track: TrackView): string {
   switch (track.lastCommit) {
     case "joined":
@@ -316,7 +302,9 @@ export function TrackPanel({ snapshot }: { readonly snapshot: ShellSnapshot }) {
       {track.crossings.length > 0 && (
         <ul className="track-crossings" aria-label="Level crossings">
           {track.crossings.map((crossing, index) => (
-            <li key={`${index}-${crossing.roadwayCells}`}>{crossingText(crossing, index)}</li>
+            <li key={`${index}-${crossing.roadwayCells}`}>
+              <CrossingSummary crossing={crossing} index={index} />
+            </li>
           ))}
         </ul>
       )}
