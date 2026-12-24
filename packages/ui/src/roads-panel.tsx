@@ -1,6 +1,5 @@
 import {
   type CanvasCue,
-  type CrossingView,
   type IEditor,
   type IEditorCamera,
   type RoadIssueView,
@@ -8,6 +7,7 @@ import {
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
 import { CueGlyph } from "./canvas-key.tsx";
+import { CrossingSummary } from "./crossing-summary.tsx";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -68,21 +68,6 @@ function studs(count: number): string {
 function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
   const where = `${shortName(snapshot, issue.item)}, ${studs(issue.cells)}`;
   return issue.status === "mismatch" ? `Doesn't line up: ${where}` : `Open end: ${where}`;
-}
-
-function rampsText(crossing: CrossingView): string {
-  const parts = crossing.ramps.map((ramp) => `${ramp.part} ${ramp.title}`).join(", ");
-  if (crossing.suggested === 0 && crossing.placed === 0) {
-    return "No ramp part fits flush here: a ramp has to reach the rail top, sit against the track and grip a road stud.";
-  }
-  if (crossing.suggested === 0) return `Ramps: all ${integer.format(crossing.placed)} placed.`;
-  const placed = crossing.placed > 0 ? `${integer.format(crossing.placed)} placed, ` : "";
-  return `Ramps: ${placed}${integer.format(crossing.suggested)} more suggested (${parts}), outlined on the table.`;
-}
-
-function crossingText(crossing: CrossingView, index: number): string {
-  const pieces = `${integer.format(crossing.tracks)} track ${crossing.tracks === 1 ? "piece" : "pieces"}`;
-  return `Crossing ${index + 1}: ${pieces} over ${studs(crossing.roadwayCells)} of road. ${rampsText(crossing)}`;
 }
 
 interface RoadsPanelProps {
@@ -148,7 +133,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
                 data-suggested={crossing.suggested}
                 data-placed={crossing.placed}
               >
-                <p>{crossingText(crossing, index)}</p>
+                <CrossingSummary crossing={crossing} index={index} />
                 <div className="road-crossing-actions">
                   {crossing.suggested > 0 && (
                     <button

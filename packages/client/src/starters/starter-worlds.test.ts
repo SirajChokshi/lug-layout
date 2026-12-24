@@ -11,6 +11,7 @@ import {
   type BackendInfo,
   type BufferMemory,
   INSTANCE_MATRIX_FLOATS,
+  isCrossingRampPreviewChunk,
   type ChunkInstances,
   type ISceneBackend,
   type LookSettings,
@@ -19,7 +20,12 @@ import {
 } from "@brr/render";
 import { decode, decodedOrThrow, type Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
-import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
+import {
+  STARTER_SHELF_FILE,
+  StarterShelfV1,
+  starterFilePath,
+  starterPicturePath,
+} from "@brr/schema/starters";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
@@ -379,6 +385,10 @@ class MemoryStarterFiles implements IStarterFiles {
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
+
+  url(path: string): string | null {
+    return this.files.has(path) ? `memory:${path}` : null;
+  }
 }
 
 async function startEditor(
@@ -533,6 +543,7 @@ beforeAll(async () => {
       [MISSING_PART, withMissingPart(authored.files)],
     ]),
   );
+  starterFiles = new Map([...starterFiles, [starterPicturePath(LOOP), new Uint8Array([1, 2, 3])]]);
   vi.unstubAllGlobals();
 }, 120_000);
 
@@ -567,6 +578,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "A train on a run of track beside a baseplate with a brick on it.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: `memory:${starterPicturePath(LOOP)}`,
       },
       {
         id: MISSING_PART,
@@ -574,6 +586,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
         summary: "The same world, but its baseplate isn't a real part.",
         placements: authored.placed.length + authored.trains.length,
         track: authored.trackPieces,
+        picture: null,
       },
     ],
   });
@@ -984,7 +997,8 @@ function drawnPlacedParts(
 ): ReadonlyArray<string> {
   const laidTrack = new Set(shards.flatMap((shard) => shard.track.map((piece) => piece.ref)));
   const keys: string[] = [];
-  for (const chunk of backend.chunks.values()) {
+  for (const [key, chunk] of backend.chunks) {
+    if (isCrossingRampPreviewChunk(key)) continue;
     for (let i = 0; i < chunk.count; i++) {
       const partId = backend.partIds[chunk.partIndex[i] ?? 0] ?? "";
       if (!laidTrack.has(partId))
